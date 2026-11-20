@@ -1090,6 +1090,19 @@ robots:
           description: Move an A-750 arm with this computer's keyboard.
           recommended_config:
           - {module: a750connection, field: device_path, label: Serial port, placeholder: /dev/ttyACM0, required: true}
+    droid:
+      name: DROID Franka (RoboLab)
+      description: 'The DROID setup, a Franka Panda with a Robotiq 2F-85, simulated by NVIDIA RoboLab in Isaac Sim: no hardware.'
+      type: arm
+      manufacturer: Franka Robotics
+      dirs: [dimos/robot/manipulators/droid, dimos/simulation/robolab]
+      blueprints:
+        droid-robolab-sim:
+          title: DROID in RoboLab
+          description: Plan, grasp and place with the DROID arm in a RoboLab task, from its over-the-shoulder RGB-D camera. Needs RoboLab's runner running.
+        droid-robolab-graspgenx:
+          title: DROID in RoboLab with GraspGenX
+          description: DROID in RoboLab, with GraspGenX grasp proposals. Needs RoboLab's runner running.
     coordinators:
       name: Coordinators and mocks
       description: Arm combinations, mobile bases and mock hardware behind dimos's ControlCoordinator.
