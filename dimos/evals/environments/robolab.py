@@ -31,6 +31,7 @@ import contextlib
 from dataclasses import replace
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
@@ -40,7 +41,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.environments.sim import Sim, SimConfig
 from dimos.evals.types import RunningEnvironment
 from dimos.utils.logging_config import setup_logger
@@ -52,6 +53,8 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 RUNNER = DIMOS_PROJECT_ROOT / "dimos" / "simulation" / "robolab" / "runner"
+# RoboLab's results and log, kept after each case (copied once the agent is done).
+KEPT_DIR = STATE_DIR / "robolab"
 
 
 class RoboLabEnvironmentConfig(SimConfig):
@@ -180,6 +183,24 @@ class RoboLabEnvironment(Sim):
             runner.wait(timeout=self.config.results_timeout_s)
         except subprocess.TimeoutExpired:
             logger.warning("RoboLab did not finish the episode in time", task=self.config.task)
+
+    def stop(self) -> None:
+        try:
+            super().stop()
+        finally:
+            self._keep_output()
+
+    def _keep_output(self) -> None:
+        """Copy RoboLab's results and log out of the temp dir, so a failed case can be read."""
+        if not self._out.name:
+            return
+        dest = KEPT_DIR / self._out.name
+        try:
+            shutil.copytree(self._out, dest, dirs_exist_ok=True)
+        except OSError as e:
+            logger.warning("could not keep RoboLab output", error=str(e))
+            return
+        logger.info("RoboLab output kept", path=str(dest))
 
     def _stop_runner(self) -> None:
         runner, self._runner = self._runner, None
