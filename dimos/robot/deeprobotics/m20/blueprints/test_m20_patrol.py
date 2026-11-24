@@ -129,6 +129,7 @@ def _walk(
     silent: str | None = None,
     dock_at: str | None = None,
     release: bool = False,
+    lights: list[tuple[bool, str | None]] | None = None,
 ) -> tuple[list[str], list[str], list[float], list[FaultReport]]:
     """Run the file from the charger until the given undock.
 
@@ -136,7 +137,8 @@ def _walk(
     charges it to 75% and then 80%, except the next `stalled_docks`, which stop charging
     at 75%. Sitting down swaps in a battery at 25%. The planner never reports on the
     `silent` goal. An operator asks to dock during the first drive to `dock_at`, and asks to
-    undock once that dock has charged if `release`.
+    undock once that dock has charged if `release`. Each headlight switch goes in `lights`, with
+    the call before it.
     Time passes only when nothing else is waiting, so timers fire last.
     """
     checked = _checked()
@@ -207,6 +209,10 @@ def _walk(
                     queue.append(ReturnItem(call, True))
                     level = SWAPPED
                     queue.append(_battery(DISCHARGING, level))
+                case SendStart(call) if call.rpc == "M20Connection.set_lights":
+                    if lights is not None:
+                        lights.append((bool(call.args["front"]), calls[-1] if calls else None))
+                    queue.append(ReturnItem(call, True))
                 case SendStart(call) if call.rpc == "M20Connection.standup":
                     calls.append("stand")
                     queue.append(ReturnItem(call, True))
@@ -244,6 +250,16 @@ def test_the_robot_loops_until_the_battery_is_low_then_charges_and_resumes() -> 
     assert undocked_at == pytest.approx([0.85, 0.80, 0.80])
     # Only the two docking points ask the planner to turn to their heading.
     assert facing == ["dock_approach", "predock"] * 2
+
+
+def test_the_headlights_are_off_on_the_dock_and_on_before_each_undock() -> None:
+    lights: list[tuple[bool, str | None]] = []
+    calls, _, _, faults = _walk(undocks=3, lights=lights)
+
+    assert faults == []
+    assert calls.count("undock") == 3
+    # The run starts on the charger, so the first switch has no call before it.
+    assert lights == [(False, None), (True, None), *[(False, "dock"), (True, "dock")] * 2]
 
 
 def test_after_three_failed_docks_the_robot_walks_a_loop_and_docks_again() -> None:

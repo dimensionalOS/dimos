@@ -82,6 +82,10 @@ start = "M20Connection.liedown"
 name = "stand"
 start = "M20Connection.standup"
 
+[[activity]]
+name = "lights"
+start = "M20Connection.set_lights"
+
 [[node]]
 name = "Robot"
 children = ["Mission", "Depleted"]
@@ -189,7 +193,7 @@ set = { "goal.index" = "goal.index + 1", "goal.tries" = "0", skips = "skips + 1"
 # Everything about the charger, from heading for it until the robot has undocked again.
 [[node]]
 name = "Charging"
-children = ["Arrive", "ApproachLookup", "Approach", "ApproachRetry", "PredockLookup", "Predock", "Docking", "TopUp", "Redocking", "RedockRetry", "Undocking", "UndockRetry"]
+children = ["Arrive", "ApproachLookup", "Approach", "ApproachRetry", "PredockLookup", "Predock", "Docking", "TopUp", "RedockLights", "Redocking", "RedockRetry", "LightsOn", "Undocking", "UndockRetry"]
 initial = "Arrive"
 outcomes = ["done", "failed"]
 
@@ -314,13 +318,13 @@ set = { "dock.tries" = "0", "dock.wait" = "size(goals)", "dock.hold" = "0" }
 
 [[node]]
 name = "TopUp"
-children = ["Filling", "Stalled"]
-initial = "Filling"
+children = ["LightsOff", "Filling", "Stalled"]
+initial = "LightsOff"
 outcomes = ["failed"]
 
 [[node.transition]]
 if = "battery >= full_battery && dock.hold == 0"
-goto = "Undocking"
+goto = "LightsOn"
 
 [[node.transition]]
 on = "Orchestrator.orchestrator_request"
@@ -330,7 +334,21 @@ set = { "dock.hold" = "0" }
 
 [[node.transition]]
 on = "failed"
-goto = "Redocking"
+goto = "RedockLights"
+
+# The headlights are off while the robot sits on the dock. A failed switch doesn't hold up charging.
+[[node]]
+name = "LightsOff"
+activity = "lights"
+args = { front = "false", back = "false" }
+
+[[node.transition]]
+on = "succeeded"
+goto = "Filling"
+
+[[node.transition]]
+on = "failed"
+goto = "Filling"
 
 [[node]]
 name = "Filling"
@@ -351,6 +369,20 @@ goto = "Filling"
 after = "not_charging_s"
 goto = "failed"
 
+# The headlights come on before every undock.
+[[node]]
+name = "RedockLights"
+activity = "lights"
+args = { front = "true", back = "true" }
+
+[[node.transition]]
+on = "succeeded"
+goto = "Redocking"
+
+[[node.transition]]
+on = "failed"
+goto = "Redocking"
+
 [[node]]
 name = "Redocking"
 activity = "undock"
@@ -369,6 +401,19 @@ name = "RedockRetry"
 [[node.transition]]
 after = "retry_s"
 goto = "Redocking"
+
+[[node]]
+name = "LightsOn"
+activity = "lights"
+args = { front = "true", back = "true" }
+
+[[node.transition]]
+on = "succeeded"
+goto = "Undocking"
+
+[[node.transition]]
+on = "failed"
+goto = "Undocking"
 
 [[node]]
 name = "Undocking"
