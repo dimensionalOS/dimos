@@ -112,6 +112,7 @@ all_blueprints = {
     "makermods-metal-connection-control": "dimos.robot.manipulators.makermods_metal.blueprints.connection:makermods_metal_connection_control",
     "makermods-metal-planner-coordinator": "dimos.robot.manipulators.makermods_metal.blueprints.planning:makermods_metal_planner_coordinator",
     "metal-calibrate": "dimos.robot.manipulators.makermods_metal.blueprints.calibrate:metal_calibrate",
+    "metal-sim": "dimos.robot.manipulators.makermods_metal.blueprints.sim:metal_sim",
     "mid360": "dimos.hardware.sensors.lidar.livox.livox_blueprints:mid360",
     "mid360-pointlio": "dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints:mid360_pointlio",
     "mid360-pointlio-ray-trace": "dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints:mid360_pointlio_ray_trace",
