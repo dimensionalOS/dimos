@@ -1,0 +1,49 @@
+[package]
+name = "dimos-r1pro-canfd"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust module: the Galaxea R1 Pro CAN FD bus, receive only, published as IMU, battery, joint, wheel, e-stop and diagnostics messages"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_r1pro_canfd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "r1pro_canfd"
+path = "src/bin/r1pro_canfd.rs"
+
+[package.metadata.dimos.module.r1pro_canfd]
+path = "dimos_r1pro_canfd::module::R1ProCanFd"
+python = "dimos.robot.galaxea.r1pro.canfd.module:R1ProCanFd"
+
+[package.metadata.dimos.module.r1pro_canfd.outputs]
+chassis_imu = "sensor_msgs.Imu"
+torso_imu = "sensor_msgs.Imu"
+battery = "sensor_msgs.BatteryState"
+joint_state = "sensor_msgs.JointState"
+wheel_state = "sensor_msgs.JointState"
+estop = "std_msgs.Bool"
+diagnostics = "diagnostic_msgs.DiagnosticArray"
+
+[dependencies]
+# Not published yet: until it is, build against a local checkout with the git url rewrite in module.py's docstring.
+r1-canfd = { git = "https://github.com/jeff-hykin/r1-canfd-rust", rev = "7280b18ca7d962555c10105d04d81b6960387437" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5eb9e7ae757a82f3481d537a86f3a96884c77fb1" }
+lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+tracing = "0.1"
+validator = { version = "0.21", features = ["derive"] }
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

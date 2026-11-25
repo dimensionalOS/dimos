@@ -1,0 +1,103 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The R1 Pro CAN FD bus, receive only, by the native ``r1pro_canfd`` module.
+
+Reads every frame on ``can0`` (a raw SocketCAN FD socket, no filter, nothing transmitted) and publishes each as
+it arrives, stamped with the kernel's receive time:
+
+- ``chassis_imu`` / ``torso_imu``: orientation from the vendor's roll/pitch/yaw, gyro in rad/s (the vendor's
+  deg/s unit is inferred), acceleration in m/s^2.
+- ``battery``: voltage, current (sign unproven) and percentage; charging status is always UNKNOWN.
+- ``joint_state``: one message per CAN frame, so each carries one group: torso (4), left arm (7), right arm (7),
+  or one gripper (jaw opening in m). Names are ``joints.py``'s, prefixed ``r1pro/`` like the connection's.
+- ``wheel_state``: steer angles (rad) and rates, then wheel speeds in the vendor's m/s (UNVERIFIED, wheel
+  positions NaN).
+- ``estop``: true on every 0x001 frame; 0x033 chassis errors give their EMERGENCY_STOP bit. No release frame
+  is known, so nothing publishes false except a 0x033 frame.
+- ``diagnostics``: motor error words, arm temperatures and board versions.
+
+Adding it to an R1 Pro blueprint next to ``R1ProConnection``, whose ``joint_state`` it would otherwise share::
+
+    from dimos.robot.galaxea.r1pro.canfd.module import R1ProCanFd
+
+    autoconnect(
+        ...,
+        R1ProCanFd.blueprint().remappings(
+            [(R1ProCanFd, "joint_state", "canfd_joint_state")]
+        ),
+    )
+
+Building before ``r1-canfd`` is published (cargo, from ``rust/``), against a local checkout of it::
+
+    git config url."file://$HOME/repos/r1-canfd-rust".insteadOf https://github.com/jeff-hykin/r1-canfd-rust
+    CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --release
+
+or, per command, ``GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file://$HOME/repos/r1-canfd-rust.insteadOf
+GIT_CONFIG_VALUE_0=https://github.com/jeff-hykin/r1-canfd-rust`` in place of the ``git config``. Either way the
+local checkout must hold the pinned rev, and ``Cargo.lock`` stays as committed. ``nix build`` needs the
+published repo.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from dimos_lcm.diagnostic_msgs import DiagnosticArray
+from pydantic import Field
+
+from dimos.core.native_module import NativeModule, NativeModuleConfig
+from dimos.core.stream import Out
+from dimos.msgs.sensor_msgs.BatteryState import BatteryState
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.Bool import Bool
+from dimos.robot.galaxea.r1pro.joints import NAMESPACE
+
+
+class R1ProCanFdConfig(NativeModuleConfig):
+    source_dir: str | None = "dimos/robot/galaxea/r1pro/canfd/rust"
+    executable: str = "result/bin/r1pro_canfd"
+    build_command: str | None = "nix build -L path:."
+    stdin_config: bool = True
+    base_fields: frozenset[str] = frozenset({"frame_id"})
+
+    # SocketCAN interface, already up in FD mode by the vendor boot script.
+    interface: str = "can0"
+    # Stamped on joint_state, wheel_state, battery and diagnostics.
+    frame_id: str = "base_link"
+    # The IMU links of the vendor URDF (r1pro_2026.urdf).
+    chassis_imu_frame_id: str = "imu_chassis_link"
+    torso_imu_frame_id: str = "imu_torso_link"
+    joint_name_prefix: str = f"{NAMESPACE}/"
+    # Full-pack capacity in the BMS's units: HDAS's battery_capacity parameter on this robot.
+    battery_full_capacity: float = Field(default=3500.0, gt=0)
+
+
+class R1ProCanFd(NativeModule):
+    """Publish the R1 Pro's CAN FD feedback (IMUs, battery, joints, wheels, e-stop, diagnostics), receive only."""
+
+    config: R1ProCanFdConfig
+
+    chassis_imu: Out[Imu]
+    torso_imu: Out[Imu]
+    battery: Out[BatteryState]
+    joint_state: Out[JointState]
+    wheel_state: Out[JointState]
+    estop: Out[Bool]
+    diagnostics: Out[DiagnosticArray]
+
+
+if TYPE_CHECKING:
+    R1ProCanFd()
