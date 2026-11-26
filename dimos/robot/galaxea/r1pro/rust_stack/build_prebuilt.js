@@ -325,6 +325,11 @@ command
         // Without its dimos.yaml the tree is not a checkout to Desktop, so a run from it doesn't move Desktop's dimos
         // gateway (and every app) off the robot's own checkout onto this one.
         await onRobot(`rm -f ${remote}/dimos/dimos.yaml`)
+        // A .git makes dimos take this tree as its project root (utils/data.get_project_root); without one it falls back
+        // to a clone in ~/.local/share/dimos/repo and builds and runs that clone's recorder, not the staged one.
+        await onRobot(
+            `cd ${remote}/dimos && git init -q && git -c user.name=stage -c user.email=stage@localhost commit -q --allow-empty -m "staged ${sha} (files untracked)"`,
+        )
         await onRobot(`cd ${remote}/dimos && ~/.local/bin/uv sync --frozen`)
         const recorder = "dimos/experimental/memory/rust/result/bin"
         await onRobot(
