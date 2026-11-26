@@ -37,7 +37,8 @@ const localGit = {
 const sysrootFiles = {
     realsense: [["/usr/local/lib/librealsense2.so.2.57.5", "realsense/lib/librealsense2.so"]],
     jetson: [
-        ["/usr/src/jetson_multimedia_api/include", "jetson/include"],
+        // A tarball: it holds both nvbufsurface.h and NvBufSurface.h, which the Mac's disk would fold into one.
+        ["/usr/src/jetson_multimedia_api/include", "jetson/include.tar"],
         ["/usr/lib/aarch64-linux-gnu/nvidia/libnvbufsurface.so.1.0.0", "jetson/lib/libnvbufsurface.so"],
         ["/usr/lib/aarch64-linux-gnu/nvidia/libnvbufsurftransform.so.1.0.0", "jetson/lib/libnvbufsurftransform.so"],
     ],
@@ -125,7 +126,11 @@ command.command("sysroot", "copy the robot's link-time libraries and headers (on
             const dest = $.path(`${out}/sysroot/${local}`)
             dest.parentOrThrow().mkdirSync({ recursive: true })
             await $`rm -rf ${dest}`
-            await $`scp -rq ${host}:${robotPath} ${dest}`
+            if (local.endsWith(".tar")) {
+                await $`ssh ${host} ${`tar -c -C ${robotPath} .`} > ${dest}`
+            } else {
+                await $`scp -rq ${host}:${robotPath} ${dest}`
+            }
             console.log(`${robotPath} -> ${dest}`)
         }
     },
@@ -169,6 +174,13 @@ command
                 chosen.map((binary) => binary.crate)
             } | ssh ${builder} ${`tar -x -C ${remoteRoot}/src/${sha}`}`.cwd(repo)
             await $`rsync -a --delete ${out}/sysroot/ ${builder}:${remoteRoot}/sysroot/`
+        }
+        // Tarred sysroot directories unpacked on the build machine (needs a case-sensitive disk: not a Mac's).
+        for (const [, local] of Object.values(sysrootFiles).flat().filter(([, local]) => local.endsWith(".tar"))) {
+            const dir = `${root}/sysroot/${local.replace(/\.tar$/, "")}`
+            await runOn(builder, `rm -rf "${dir}" && mkdir -p "${dir}" && tar -x -C "${dir}" -f "${dir}.tar"`)
+        }
+        if (builder) {
             for (const path of Object.values(localGit)) {
                 const bare = `${remoteRoot}/git/${$.path(path).basename()}.git`
                 await $`ssh ${builder} ${`test -d ${bare} || git init -q --bare ${bare}`}`
