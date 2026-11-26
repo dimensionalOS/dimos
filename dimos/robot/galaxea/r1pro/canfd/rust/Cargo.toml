@@ -17,6 +17,14 @@ path = "src/bin/r1pro_canfd.rs"
 path = "dimos_r1pro_canfd::module::R1ProCanFd"
 python = "dimos.robot.galaxea.r1pro.canfd.module:R1ProCanFd"
 
+[package.metadata.dimos.module.r1pro_canfd.inputs]
+cmd_vel = "geometry_msgs.Twist"
+torso_command = "sensor_msgs.JointState"
+left_arm_command = "sensor_msgs.JointState"
+right_arm_command = "sensor_msgs.JointState"
+left_gripper_command = "std_msgs.Float32"
+right_gripper_command = "std_msgs.Float32"
+
 [package.metadata.dimos.module.r1pro_canfd.outputs]
 chassis_imu = "sensor_msgs.Imu"
 torso_imu = "sensor_msgs.Imu"

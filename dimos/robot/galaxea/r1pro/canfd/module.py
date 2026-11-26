@@ -28,6 +28,11 @@ it arrives, stamped with the kernel's receive time:
   is known, so nothing publishes false except a 0x033 frame.
 - ``diagnostics``: motor error words, arm temperatures and board versions.
 
+Command inputs (``cmd_vel``, ``torso_command``, ``left_arm_command``, ``right_arm_command``,
+``left_gripper_command``, ``right_gripper_command``) are wired but nothing is transmitted yet: each kind is logged
+once and dropped until r1-canfd's transmit encoders land (TX PLUG-IN in ``rust/src/module.rs``), and even then only
+with ``transmit`` on.
+
 Adding it to an R1 Pro blueprint next to ``R1ProConnection``, whose ``joint_state`` it would otherwise share::
 
     from dimos.robot.galaxea.r1pro.canfd.module import R1ProCanFd
@@ -58,11 +63,13 @@ from dimos_lcm.diagnostic_msgs import DiagnosticArray
 from pydantic import Field
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
-from dimos.core.stream import Out
+from dimos.core.stream import In, Out
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Bool import Bool
+from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.galaxea.r1pro.joints import NAMESPACE
 
 
@@ -83,6 +90,8 @@ class R1ProCanFdConfig(NativeModuleConfig):
     joint_name_prefix: str = f"{NAMESPACE}/"
     # Full-pack capacity in the BMS's units: HDAS's battery_capacity parameter on this robot.
     battery_full_capacity: float = Field(default=3500.0, gt=0)
+    # Off: commands are received and dropped (shadow mode beside the vendor). Nothing transmits yet either way.
+    transmit: bool = False
 
 
 class R1ProCanFd(NativeModule):
@@ -97,6 +106,14 @@ class R1ProCanFd(NativeModule):
     wheel_state: Out[JointState]
     estop: Out[Bool]
     diagnostics: Out[DiagnosticArray]
+
+    # TX PLUG-IN: chassis 0x031 (linear.x, linear.y, angular.z), torso 0x041, arms 0x050/0x060, grippers 0x051/0x061.
+    cmd_vel: In[Twist]
+    torso_command: In[JointState]
+    left_arm_command: In[JointState]
+    right_arm_command: In[JointState]
+    left_gripper_command: In[Float32]
+    right_gripper_command: In[Float32]
 
 
 if TYPE_CHECKING:

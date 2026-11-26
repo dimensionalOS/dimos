@@ -14,13 +14,16 @@
 
 //! The R1 Pro CAN FD bus as a native module: a raw SocketCAN FD socket (receive only, no filter), every frame
 //! converted as it arrives and published stamped with its kernel receive time. No timers, no throttling.
+//! Command inputs are wired but transmit nothing yet (see `transmit`).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use dimos_module::{native_config, Module, Output};
+use dimos_module::{native_config, Input, Module, Output};
 use lcm_msgs::diagnostic_msgs::DiagnosticArray;
+use lcm_msgs::geometry_msgs::Twist;
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
-use lcm_msgs::std_msgs::Bool;
+use lcm_msgs::std_msgs::{Bool, Float32};
 
 use crate::convert::{Message, Naming};
 
@@ -38,6 +41,8 @@ pub struct Config {
     /// Full-pack capacity in the BMS's units, the denominator of the battery percentage.
     #[validate(range(exclusive_min = 0.0))]
     battery_full_capacity: f64,
+    /// Off: commands are received and dropped (shadow mode beside the vendor).
+    transmit: bool,
 }
 
 impl Config {
@@ -98,10 +103,54 @@ pub struct R1ProCanFd {
     #[output(encode = DiagnosticArray::encode)]
     diagnostics: Output<DiagnosticArray>,
 
+    #[input(decode = Twist::decode, handler = on_cmd_vel)]
+    cmd_vel: Input<Twist>,
+    #[input(decode = JointState::decode, handler = on_torso_command)]
+    torso_command: Input<JointState>,
+    #[input(decode = JointState::decode, handler = on_left_arm_command)]
+    left_arm_command: Input<JointState>,
+    #[input(decode = JointState::decode, handler = on_right_arm_command)]
+    right_arm_command: Input<JointState>,
+    #[input(decode = Float32::decode, handler = on_left_gripper_command)]
+    left_gripper_command: Input<Float32>,
+    #[input(decode = Float32::decode, handler = on_right_gripper_command)]
+    right_gripper_command: Input<Float32>,
+
     #[config]
     config: Config,
 
     failed: Arc<tokio::sync::Notify>,
+    /// Command kinds already reported as dropped, so each is logged once.
+    dropped: BTreeSet<&'static str>,
+}
+
+/// One command for the bus, by the CAN frame it will become (PROTOCOL.md).
+pub enum Command {
+    /// 0x031: linear.x / linear.y (m/s) and angular.z (rad/s) through the vendor's swerve IK.
+    Chassis(Twist),
+    /// 0x041
+    Torso(JointState),
+    /// 0x050
+    LeftArm(JointState),
+    /// 0x060
+    RightArm(JointState),
+    /// 0x051: jaw opening in m.
+    LeftGripper(Float32),
+    /// 0x061
+    RightGripper(Float32),
+}
+
+impl Command {
+    fn kind(&self) -> &'static str {
+        match self {
+            Command::Chassis(_) => "cmd_vel",
+            Command::Torso(_) => "torso_command",
+            Command::LeftArm(_) => "left_arm_command",
+            Command::RightArm(_) => "right_arm_command",
+            Command::LeftGripper(_) => "left_gripper_command",
+            Command::RightGripper(_) => "right_gripper_command",
+        }
+    }
 }
 
 impl R1ProCanFd {
@@ -135,6 +184,44 @@ impl R1ProCanFd {
     /// Ends the module when the bus fails, so the framework runs every teardown.
     async fn wait(&mut self) {
         self.failed.notified().await;
+    }
+
+    async fn on_cmd_vel(&mut self, msg: Twist) {
+        self.transmit(Command::Chassis(msg));
+    }
+
+    async fn on_torso_command(&mut self, msg: JointState) {
+        self.transmit(Command::Torso(msg));
+    }
+
+    async fn on_left_arm_command(&mut self, msg: JointState) {
+        self.transmit(Command::LeftArm(msg));
+    }
+
+    async fn on_right_arm_command(&mut self, msg: JointState) {
+        self.transmit(Command::RightArm(msg));
+    }
+
+    async fn on_left_gripper_command(&mut self, msg: Float32) {
+        self.transmit(Command::LeftGripper(msg));
+    }
+
+    async fn on_right_gripper_command(&mut self, msg: Float32) {
+        self.transmit(Command::RightGripper(msg));
+    }
+
+    /// TX PLUG-IN: every command input ends here. With `transmit` on, encode `command` with r1-canfd's transmit
+    /// encoders and write it to a socket on `interface` (the reader thread owns its own). Until those exist, and
+    /// always with `transmit` off, each kind is logged once and dropped.
+    fn transmit(&mut self, command: Command) {
+        let kind = command.kind();
+        if self.dropped.insert(kind) {
+            tracing::warn!(
+                input = kind,
+                transmit = self.config.transmit,
+                "command received and dropped: no CAN transmit path yet"
+            );
+        }
     }
 }
 
