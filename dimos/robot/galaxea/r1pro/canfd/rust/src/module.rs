@@ -63,7 +63,7 @@ pub struct Config {
     /// chassis_control_node: drive only in RC mode 5, 200 ms twist timeout).
     chassis_authority: String,
     /// r1_gripper_controller's startup (1 s baseline, then open/close/open) once feedback arrives; off when joining
-    /// a vendor that already ran it.
+    /// a vendor that already ran it: then grippers and chassis continue from the vendor's own 0x051 / 0x061 / 0x031.
     gripper_startup: bool,
     /// The URDF jt's gravity feed-forward comes from (Galaxea's r1_pro.urdf on the robot); empty: no feed-forward.
     gravity_urdf: String,

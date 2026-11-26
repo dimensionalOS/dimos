@@ -1811,7 +1811,7 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 [[package]]
 name = "r1-canfd"
 version = "0.1.0"
-source = "git+https://github.com/jeff-hykin/r1-canfd-rust?rev=4d774d0aa09729dcb4c2983dbc7d27218e7f0f06#4d774d0aa09729dcb4c2983dbc7d27218e7f0f06"
+source = "git+https://github.com/jeff-hykin/r1-canfd-rust?rev=82f83eb0a64bea30ba902650ca666b36deff6c61#82f83eb0a64bea30ba902650ca666b36deff6c61"
 dependencies = [
  "libc",
  "roxmltree",

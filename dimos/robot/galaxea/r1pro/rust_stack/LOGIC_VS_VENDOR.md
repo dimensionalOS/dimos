@@ -1,6 +1,6 @@
 # Send-side logic: ours vs the vendor
 
-Copy of r1-canfd-rust's `LOGIC_VS_VENDOR.md` at 4d774d0 (paths like `tests/...` and `src/...` are in that repo).
+Copy of r1-canfd-rust's `LOGIC_VS_VENDOR.md` at 82f83eb (paths like `tests/...` and `src/...` are in that repo).
 
 This compares the r1-canfd send side, one command path at a time, with the decompiled Galaxea R1 Pro stack (HDAS
 atc_system V2.3.0 hotfix_2 plus the mobiman nodes that sit between dimos and HDAS).
@@ -77,7 +77,8 @@ HDAS itself also sends 0x023 (fan level) on its own.
 | Encode | `chassis_encode_impl` lpm@0x12bec0: ×1000; speed ±2 → 0x07D0/0xF830, angle ±30 → 0x7530/0x8AD0, rate ±5 → 0x1388/0xEC78 | Port |
 | Rate | ccn's 20 ms loop (immediate ccn@0x126944), with HDAS sending one frame per message | `tick()` every 20 ms from the caller's clock |
 | E-stop | None in ccn or HDAS | None (exposed only) |
-| Startup | Nothing extra: no auto-calibration, no wait for feedback | Same; `encode_chassis_auto_calibration` exists but is never called |
+| Steer memory | `last_angle_ref_fl/rl/rr` (.bss ccn@0x1d33e8 / 0x1d33e0 / 0x1d33d8): zero at process start, written only by vector_control (ccn@0x12a5e8 / 0x12a5f0 / 0x12a5f4), never from feedback. At zero twist atan2(0, 0) = 0 is flipped by π toward a memory more than π/2 away, so a robot that stopped with its wheels near ±π keeps sending ±π (the 2026-11-26 shadow run: `0C45 F3BB 0C45`) | `SwerveIk::last_angle_ref_rad`, same. Joining (`run_startup` false) waits for the vendor's own 0x031 and takes its p_des as the memory and its v_des as the low-pass state (`ChassisController::adopt_command`). Without a vendor it is seeded from the first 0x030 steer angles (deliberate difference, below) |
+| Startup | Nothing extra: no auto-calibration, no wait for feedback | Nothing is sent until the steer memory has its start (the vendor's 0x031 or the first 0x030); `encode_chassis_auto_calibration` exists but is never called |
 | FK | ccn@0x128d30: wheel-vector mean for vx and vy; wz from tangent projections, with every wheel divided by r (biased: wz reads 0.09 % low on a pure spin, and spinning leaks (2a − r)/3·wz into vy) | `swerve::forward_kinematics` is the port. Odometry defaults to a rigid least-squares FK. |
 | Odometry | None anywhere in the vendor stack | `WheelOdometry`: exact arc integration, stepped by 0x030's own timestamps |
 
@@ -86,7 +87,7 @@ HDAS itself also sends 0x023 (fan level) on its own.
 | Step | Vendor (rgc + lmm `Controller_Gripper`) | Ours (`GripperCommander`, `GripperController`) |
 |---|---|---|
 | Input | JointState `position[0]` = opening 0..100, clamped (rgc@0x15eb80). A new target more than 1 above the measured position drops FORCE back to POSITION. | `set(opening)` |
-| Startup | performInitialization (rgc main): waits up to 5 s for feedback ("[Init] Waiting for gripper feedback..."), then for 1.0 s calls updateForceBaseline alone on each side's offset effort every 5 ms (rgc@0x15a838, calls at rgc@0x15abf8 / 0x15ac34; no detection, no control). Then sweeps 50 → 0 → 50 → 100 %, each held 2 s, as buildDirectTarget (rgc@0x15e6e0: position gains, zero torque) handed straight to moveJOTG (lambda rgc@0x15e794); no control pass, so no grasp detection during the sweep. Then forces the target to 100. Commands that arrive meanwhile are overwritten. | `GripperCommander::new(.., run_startup)`: `GripperStartup::Gathering` (one sample per 5 ms boundary of the 2 ms clock: 200 samples, nothing sent), then `Sweeping` (`direct_target` + OTG step, no `control`), then control. `run_startup = false` (`Joining`) is for joining a vendor that already ran: nothing is sent until the vendor's own 0x051 / 0x061 for that side is seen, then the OTG starts at rest on its p_des and its target is adopted (a dimos target that came first is kept), and the feedback settles the baseline to its effort, as a long-running rgc's has converged (0.001 blend per 2 ms pass). |
+| Startup | performInitialization (rgc main): waits up to 5 s for feedback ("[Init] Waiting for gripper feedback..."), then for 1.0 s calls updateForceBaseline alone on each side's offset effort every 5 ms (rgc@0x15a838, calls at rgc@0x15abf8 / 0x15ac34; no detection, no control). Then sweeps 50 → 0 → 50 → 100 %, each held 2 s, as buildDirectTarget (rgc@0x15e6e0: position gains, zero torque) handed straight to moveJOTG (lambda rgc@0x15e794); no control pass, so no grasp detection during the sweep. Then forces the target to 100. Commands that arrive meanwhile are overwritten. | `GripperCommander::new(.., run_startup)`: `GripperStartup::Gathering` (one sample per 5 ms boundary of the 2 ms clock: 200 samples, nothing sent), then `Sweeping` (`direct_target` + OTG step, no `control`), then control. `run_startup = false` (`Joining`) is for joining a vendor that already ran: nothing is sent until the vendor's own 0x051 / 0x061 for that side is seen, then the OTG starts at rest on its p_des, its mode is read from its gains (kp, kd, t: POSITION (20, 10, 0), HYBRID (10, 5, 0), FORCE (0, 0, 2.0) with `is_grasping` set) and its target is adopted (a dimos target that came first is kept), and the feedback settles the baseline to its effort, as a long-running rgc's has converged (0.001 blend per 2 ms pass). |
 | Mapping | `applyGripperMapping` rgc@0x15de80: LUT inverse of the linkage (rgc@0x189a20 / 0x189d70), then p = −(θ − 0.1089) clamped to [−2.8, 0] | `gripper_geometry::InverseLut`: same samples, filter and interpolation |
 | Modes | `updateGripperControl` rgc@0x15df20. POSITION: kp 20, kd 10, t 0. HYBRID: kp 10, kd 5. FORCE: p = map(measured position), kp = kd = 0, t = min(2.0, 4.0). Grasp is detected (rgc@0x15d2e0) when \|effort − baseline\| > max(adaptive, 0.1)·1.0, \|vel\| < 1, the jaw is closing, and position > 5. Effort offsets are +0.1 left, +0.5 right. | Port |
 | OTG | Reflexxes Type II, vmax 30, amax 60, 2 ms cycle. Steps from its own state (feedback is dropped after `StartOTG`) and publishes every pass, about 415 Hz (a 2 ms sleep on top of the work). | `TrapezoidOtg`: time-optimal trapezoid with the same limits. `tick()` every 2 ms does control and one OTG step. |
@@ -131,6 +132,8 @@ Launched by `start_mobiman_r1pro_joint_pid.sh` (`ros2 launch mobiman r1_pro_join
 | 0x050 hold | jt's live MotorControl (`ros2 topic echo /motion_control/control_arm_left`) and the torso feedback; `ArmTracker` holding the same target with gravity from the vendor URDF (`tests/gravity_vendor.rs`, needs `R1_VENDOR_URDF`) | Identical bytes; t_ff within 1e-8 on both arms |
 | 0x041 | Mid-bin inputs rebuilt from the captured bytes (WIM RT sender) | Byte-exact re-encode |
 | 0x023 | The robot's thermal reading, 47.9 °C | Identical |
+| 0x031 joining | Shadow run 2026-11-26 (`shadow_can0_1s_20261126T174331.log`, 1 s): parked, wheels at 3.117 / −3.119 / 3.096, HDAS holding ±π; `ChassisCommander` joining from HDAS's 0x031, and cold from the first 0x030 | Identical, every frame (`0C45 F3BB 0C45` in the angles) |
+| 0x051 / 0x061 joining | Same window: left open in POSITION, right closed in FORCE (`0000 0000 0000 0000 04B0`) | Identical from the first frame on both sides |
 | 0x022 / 0x043 / 0x053 / 0x063 / 0x034 (1 B) | Not in the capture | Round-trip through the decoders plus clamp cases only |
 
 ## Deliberate differences
@@ -147,6 +150,7 @@ Launched by `start_mobiman_r1pro_joint_pid.sh` (`ros2 launch mobiman r1_pro_join
 | Odometry uses the rigid least-squares FK by default (`OdometryKinematics::Vendor` gives ccn's) | The vendor FK is biased and the vendor never integrates a pose, so there is nothing to match |
 | `ChassisAuthority::Gatekeeper` (no timeout) vs `RemoteMode` (the vendor's 200 ms timeout) is a choice the caller must make | Today's deployment is Gatekeeper, which holds the last twist forever. Prefer RemoteMode's timeout, or have dimos keep sending its 0.1 s stop. |
 | Write errors are returned, not dropped | Better diagnostics; frame content is unchanged |
+| A chassis start without a vendor to join seeds the IK's steer memory from the first 0x030 steer angles, and sends nothing before it | A fresh ccn starts its memory at 0 (.bss), so a robot parked with its wheels near ±π would be steered to 0. Seeded from feedback, zero twist sends ±π for wheels more than π/2 from 0 and 0 otherwise, which is what a ccn that had been running would send |
 
 ## Open unknowns, the ones that block driving first
 
