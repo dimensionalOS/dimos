@@ -166,8 +166,9 @@ command
                 [url, path],
             ) => [url, builder ? `${root}/git/${$.path(path).basename()}.git` : path]),
         )
+        // The same, relative to the builder's home, for ssh and rsync.
+        const remoteRoot = ".cache/r1pro_rust_stack"
         if (builder) {
-            const remoteRoot = ".cache/r1pro_rust_stack"
             console.log(`== sending sources @${sha}, sysroot and local git deps to ${builder}`)
             await $`ssh ${builder} ${`mkdir -p ${remoteRoot}/git && rm -rf ${remoteRoot}/src/${sha} && mkdir -p ${remoteRoot}/src/${sha}`}`
             await $`git archive ${sha} ${
