@@ -20,7 +20,7 @@ while [ $# -gt 0 ]; do
 done
 $shadow && transmit=false
 
-run_dir=$RUNS/$(date +%Y%m%d-%H%M%S)$($shadow && echo _shadow)
+run_dir=$RUNS/$(date +%Y%m%d-%H%M%S)$($shadow && echo _shadow || true)
 mkdir -p "$run_dir"
 ln -sfn "$run_dir" "$RUNS/latest"
 exec > >(tee -a "$run_dir/switch.log") 2>&1
