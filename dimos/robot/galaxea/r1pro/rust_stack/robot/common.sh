@@ -18,10 +18,11 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 # pids of `dimos run` processes, any checkout ([d] keeps pgrep from matching a shell that names the pattern).
 dimos_runs() { pgrep -u "$USER" -f '[d]imos run' || true; }
 
-# pids of anything run from a staged tree (its venv's python, its bin/), this script and its callers excepted.
+# pids of anything run from a staged tree, this script and its caller excepted (empty, never a failure, under set -e).
 staged_procs() {
     local self=$$ pid
-    pgrep -u "$USER" -f "$(readlink -f "$STACK")/([0-9a-f]+|current)/(dimos/\.venv|bin)/" | while read -r pid; do
+    # arg0 under the tree: its python, bin/ and the recorder; a shell running one of its scripts has arg0 bash
+    { pgrep -u "$USER" -f "^[^ ]*$(readlink -f "$STACK")/([0-9a-f]+|current)/" || true; } | while read -r pid; do
         [ "$pid" = "$self" ] || [ "$pid" = "$PPID" ] || echo "$pid"
     done
 }

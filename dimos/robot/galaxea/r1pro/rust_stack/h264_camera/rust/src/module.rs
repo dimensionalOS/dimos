@@ -109,7 +109,7 @@ fn clock_s(clock: libc::clockid_t) -> f64 {
     now.tv_sec as f64 + now.tv_nsec as f64 * 1e-9
 }
 
-/// A CLOCK_MONOTONIC capture time (both R1 drivers stamp it) on the wall clock.
+/// A CLOCK_MONOTONIC capture time on the wall clock.
 fn wall_time(monotonic: Duration) -> Time {
     let wall =
         clock_s(libc::CLOCK_REALTIME) - (clock_s(libc::CLOCK_MONOTONIC) - monotonic.as_secs_f64());
@@ -163,8 +163,9 @@ fn stream(
     let (mut frames, mut idrs, mut dropped, mut bytes) = (0u64, 0u64, 0u64, 0u64);
     // per stats window: the encode call, and capture -> published, in ms
     let (mut encode_ms, mut latency_ms) = (Vec::new(), Vec::new());
+    let mut off_clock_warned = false;
     loop {
-        let (encoded, captured) = capture.next(timeout, |frame| {
+        let (encoded, stamped) = capture.next(timeout, |frame| {
             let started = std::time::Instant::now();
             let encoded = match frame.image {
                 Image::Dmabuf(fd) => encoder.encode_dmabuf(fd, &mut access_unit),
@@ -181,6 +182,23 @@ fn stream(
             (encoded, frame.timestamp)
         })?;
         let encoded = encoded?;
+        // The wrist UVC driver stamps CLOCK_MONOTONIC; the Tegra VI head nodes stamp a clock ~14.5 s off it (seen on
+        // R36.3), which would date every frame in the future. A stamp over 1 s from now is taken as that: the frame is
+        // dated when it was dequeued instead.
+        let dequeued = Duration::from_secs_f64(clock_s(libc::CLOCK_MONOTONIC));
+        let captured = if (dequeued.as_secs_f64() - stamped.as_secs_f64()).abs() > 1.0 {
+            if !off_clock_warned {
+                warn!(
+                    device = %config.device,
+                    offset_s = stamped.as_secs_f64() - dequeued.as_secs_f64(),
+                    "frame timestamps are not on CLOCK_MONOTONIC; stamping frames when dequeued"
+                );
+                off_clock_warned = true;
+            }
+            dequeued
+        } else {
+            stamped
+        };
         frames += 1;
         if access_unit.is_empty() {
             dropped += 1;
