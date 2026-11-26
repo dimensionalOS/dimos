@@ -35,7 +35,7 @@ use lcm_msgs::tf2_msgs::TFMessage;
 use r1_canfd::arm::Side;
 use r1_canfd::commander::{ChassisAuthority, FrameSink, FAN_PERIOD_S, FAN_THERMAL_ZONE};
 use r1_canfd::encode::OutgoingFrame;
-use r1_canfd::frame::VENDOR_HOST_FLAGS;
+use r1_canfd::frame::{FLAG_FDF, VENDOR_HOST_FLAGS};
 use r1_canfd::joint_tracker::TrackerSettings;
 
 use crate::convert::{header, Message, Naming};
@@ -271,10 +271,12 @@ impl FrameSink for Sink {
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_nanos() as u64)
                 .unwrap_or(0);
+            // FDF as candump -L prints it on the vendor's frames (7), so the log diffs against a capture.
+            let flags = VENDOR_HOST_FLAGS | FLAG_FDF;
             let _ = writeln!(
                 log,
                 "{}",
-                r1_canfd::candump::format_line(now_ns, &self.label, &frame, VENDOR_HOST_FLAGS)
+                r1_canfd::candump::format_line(now_ns, &self.label, &frame, flags)
             );
         }
     }
