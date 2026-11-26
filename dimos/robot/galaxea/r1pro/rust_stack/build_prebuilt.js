@@ -2,7 +2,8 @@
 // Cross-builds every native binary r1pro-rust needs for the R1's Orin (glibc 2.31 floor, release with full debug info,
 // nothing stripped), and stages them on the robot. Run on the Mac, from anywhere in the dimos checkout.
 //   build_prebuilt.js sysroot                 copy the robot's link-time libraries here (read-only on the robot)
-//   build_prebuilt.js build [--only a,b]      build into <out>/<sha>/bin with a manifest.json
+//   build_prebuilt.js build [--only a,b]      build on --builder (default CudaLaptopTailscale; --local for here) from
+//                                             the committed sources, into <out>/<sha>/bin with a manifest.json
 //   build_prebuilt.js stage [--dry-run]       copy <out>/<sha> to the robot's ~/.dimos/rust_stack/<sha>, point `current` at it
 // The blueprint runs them with R1PRO_RUST_STACK_BIN=~/.dimos/rust_stack/current/bin (r1_rust_on does that).
 import { $ } from "https://esm.sh/dax-sh@0.42.0"
@@ -43,15 +44,12 @@ const sysrootFiles = {
     sqlite: [["/usr/lib/aarch64-linux-gnu/libsqlite3.so.0.8.6", "sqlite/lib/libsqlite3.so"]],
 }
 
-/** Environment a crate's build needs from the sysroot. */
+/** Environment a crate's build needs from a sysroot at `sysroot` on the build machine. */
 const sysrootEnv = (sysroot, parts) => {
     const env = {}
     if (parts.includes("realsense")) {
-        Deno.writeTextFileSync(
-            `${sysroot}/realsense/realsense2.pc`,
-            `prefix=${sysroot}/realsense\nlibdir=\${prefix}/lib\nincludedir=\${prefix}/include\n\nName: realsense2\nDescription: robot copy\nVersion: 2.57.5\nLibs: -L\${libdir} -lrealsense2\nCflags: -I\${includedir}\n`,
-        )
-        Object.assign(env, { PKG_CONFIG_PATH: `${sysroot}/realsense`, PKG_CONFIG_ALLOW_CROSS: "1" })
+        // LIBDIR, not PATH: the build machine's own (x86) librealsense must never be found.
+        Object.assign(env, { PKG_CONFIG_LIBDIR: `${sysroot}/realsense`, PKG_CONFIG_ALLOW_CROSS: "1" })
     }
     if (parts.includes("jetson")) {
         Object.assign(env, { JETSON_MULTIMEDIA_API: `${sysroot}/jetson/include`, JETSON_LIBS: `${sysroot}/jetson/lib` })
@@ -62,11 +60,19 @@ const sysrootEnv = (sysroot, parts) => {
     return env
 }
 
-/** Free GB on the Mac's data volume. */
-const freeGb = async () => {
-    const line = (await $`df -k /System/Volumes/Data`.lines()).at(-1).trim().split(/\s+/)
-    return Number(line[3]) / 1024 / 1024
+/** The realsense2.pc beside the robot's copy of the library, valid wherever the sysroot is copied to. */
+const writeRealsensePc = (sysroot) => {
+    Deno.writeTextFileSync(
+        `${sysroot}/realsense/realsense2.pc`,
+        "prefix=${pcfiledir}\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: realsense2\nDescription: robot copy\nVersion: 2.57.5\nLibs: -L${libdir} -lrealsense2\nCflags: -I${includedir}\n",
+    )
 }
+
+// The cross toolchain besides rustup's cargo: the same on the Mac and on a remote builder.
+const nixTools = ["nixpkgs#zig", "nixpkgs#cargo-zigbuild", "nixpkgs#sccache"]
+
+/** Runs a bash script here, or on `builder` over ssh. */
+const runOn = (builder, script) => builder ? $`ssh ${builder} bash -s`.stdinText(script) : $`bash -s`.stdinText(script)
 
 /** The commit the binaries come from: dimos HEAD, refused when a crate has uncommitted changes. */
 const dimosSha = async (crates) => {
@@ -82,30 +88,45 @@ const pinnedRev = (crate, url) => {
     return lock.match(new RegExp(`source = "git\\+${url.replaceAll("/", "\\/")}\\?rev=[0-9a-f]+#([0-9a-f]+)"`))?.[1]
 }
 
-const command = new Command()
-    .name("build_prebuilt.js")
-    .description("Cross-build and stage the R1 Pro all-Rust stack's native binaries")
-    .globalOption("--out <dir:string>", "where builds land", { default: `${home}/.cache/r1pro_rust_stack` })
-    .globalOption("--host <host:string>", "the robot", { default: "nvidia@r1-pro-0219" })
-
-command.command("sysroot", "copy the robot's link-time libraries and headers (only reads the robot)").action(
-    async ({ out, host }) => {
-        for (const [robotPath, local] of Object.values(sysrootFiles).flat()) {
-            const dest = $.path(`${out}/sysroot/${local}`)
-            dest.parentOrThrow().mkdirSync({ recursive: true })
-            await $`rm -rf ${dest}`
-            await $`scp -rq ${host}:${robotPath} ${dest}`
-            console.log(`${robotPath} -> ${dest}`)
+/** Links in binaries from earlier builds whose crates have not changed since, so `--only x` still makes a full set. */
+const carryOver = async (out, sha, bin, manifest, names) => {
+    const earlier = [...Deno.readDirSync(out)]
+        .map((entry) => $.path(`${out}/${entry.name}/manifest.json`))
+        .filter((path) => path.parentOrThrow().basename() != sha && path.existsSync())
+        .sort((a, b) => b.statSync().mtime - a.statSync().mtime)
+    for (const binary of binaries.filter((binary) => !names.includes(binary.name) && !manifest.binaries[binary.name])) {
+        for (const path of earlier) {
+            const old = path.readJsonSync()
+            const entry = old.binaries[binary.name]
+            const unchanged = entry &&
+                (await $`git diff --quiet ${old.dimos_sha} ${sha} -- ${binary.crate}`.cwd(repo).noThrow()).code == 0
+            if (unchanged) {
+                Deno.linkSync(
+                    path.parentOrThrow().join("bin", binary.name).toString(),
+                    bin.join(binary.name).toString(),
+                )
+                manifest.binaries[binary.name] = { ...entry, carried_from: entry.carried_from ?? old.dimos_sha }
+                console.log(`${binary.name}: unchanged since ${old.dimos_sha}, linked from there`)
+                break
+            }
         }
-    },
-)
+    }
+}
 
 command
-    .command("build", "cross-build every binary (or --only some) with debug info")
-    .option("--only <names:string[]>", "binaries to build")
-    .option("--min-free-gb <gb:number>", "stop before a build when the Mac has less free", { default: 50 })
-    .action(async ({ out, only, minFreeGb }) => {
-        const chosen = binaries.filter((binary) => !only || only.includes(binary.name))
+    .command("build", "cross-build every binary (or --only some) with debug info, by default on a remote builder")
+    .option("--only <names:string[]>", "binaries to build (the rest are linked from an earlier build when unchanged)")
+    .option("--skip <names:string[]>", "binaries not to build")
+    .option("--builder <host:string>", "the machine that builds (ssh); sources, sysroot and local git deps go to it", {
+        default: "CudaLaptopTailscale",
+    })
+    .option("--local", "build on this machine instead")
+    .option("--min-free-gb <gb:number>", "stop before a build when the build machine has less free", { default: 50 })
+    .action(async ({ out, only, skip, builder, local, minFreeGb }) => {
+        builder = local ? undefined : builder
+        const chosen = binaries.filter((binary) =>
+            (!only || only.includes(binary.name)) && !skip?.includes(binary.name)
+        )
         const sha = await dimosSha(chosen.map((binary) => binary.crate))
         const bin = $.path(`${out}/${sha}/bin`)
         bin.mkdirSync({ recursive: true })
@@ -113,60 +134,127 @@ command
         const manifest = manifestPath.existsSync()
             ? manifestPath.readJsonSync()
             : { dimos_sha: sha, target, binaries: {} }
-        const rewrites = Object.entries(localGit)
+        writeRealsensePc(`${out}/sysroot`)
+        // Where things live on the build machine.
+        const root = builder ? "$HOME/.cache/r1pro_rust_stack" : out
+        const src = builder ? `${root}/src/${sha}` : repo
+        const gitDeps = Object.fromEntries(
+            Object.entries(localGit).map((
+                [url, path],
+            ) => [url, builder ? `${root}/git/${$.path(path).basename()}.git` : path]),
+        )
+        if (builder) {
+            const remoteRoot = ".cache/r1pro_rust_stack"
+            console.log(`== sending sources @${sha}, sysroot and local git deps to ${builder}`)
+            await $`ssh ${builder} ${`mkdir -p ${remoteRoot}/git && rm -rf ${remoteRoot}/src/${sha} && mkdir -p ${remoteRoot}/src/${sha}`}`
+            await $`git archive ${sha} ${
+                chosen.map((binary) => binary.crate)
+            } | ssh ${builder} ${`tar -x -C ${remoteRoot}/src/${sha}`}`.cwd(repo)
+            await $`rsync -a --delete ${out}/sysroot/ ${builder}:${remoteRoot}/sysroot/`
+            for (const path of Object.values(localGit)) {
+                const bare = `${remoteRoot}/git/${$.path(path).basename()}.git`
+                await $`ssh ${builder} ${`test -d ${bare} || git init -q --bare ${bare}`}`
+                // Every committed ref, so whichever rev a Cargo.lock pins is there.
+                await $`git push -q --mirror ${builder}:${bare}`.cwd(path)
+            }
+        }
         const gitEnv = {
-            GIT_CONFIG_COUNT: `${rewrites.length}`,
+            GIT_CONFIG_COUNT: `${Object.keys(gitDeps).length}`,
             CARGO_NET_GIT_FETCH_WITH_CLI: "true",
             ...Object.fromEntries(
-                rewrites.flatMap((
+                Object.entries(gitDeps).flatMap((
                     [url, path],
                     i,
                 ) => [[`GIT_CONFIG_KEY_${i}`, `url.file://${path}.insteadOf`], [`GIT_CONFIG_VALUE_${i}`, url]]),
             ),
         }
+        const preamble = `set -euo pipefail\nexport PATH="$HOME/.cargo/bin:$PATH"\n`
+        manifest.toolchain = (await runOn(
+            builder,
+            `${preamble}nix shell ${
+                nixTools.join(" ")
+            } -c bash -c 'echo "$(rustc -V), zig $(zig version), $(cargo-zigbuild -V)"'`,
+        ).text()).trim()
         for (const binary of chosen) {
-            const free = await freeGb()
+            const free = Number((await runOn(builder, `df -Pk "$HOME" | tail -1`).text()).trim().split(/\s+/)[3]) /
+                1024 / 1024
             if (free < minFreeGb) {
-                throw new Error(`${free.toFixed(1)} GB free, under ${minFreeGb}: stopping before ${binary.name}`)
+                throw new Error(
+                    `${free.toFixed(1)} GB free on ${
+                        builder ?? "this machine"
+                    }, under ${minFreeGb}: stopping before ${binary.name}`,
+                )
             }
-            const targetDir = `${out}/target/${binary.name}`
+            const targetDir = `${root}/target/${binary.name}`
             const env = {
                 ...gitEnv,
-                ...sysrootEnv(`${out}/sysroot`, binary.sysroot ?? []),
+                ...sysrootEnv(`${root}/sysroot`, binary.sysroot ?? []),
                 CARGO_TARGET_DIR: targetDir,
                 // Full debug info kept in the binary: a crash on the robot symbolizes with nothing else.
                 CARGO_PROFILE_RELEASE_DEBUG: "true",
                 CARGO_PROFILE_RELEASE_STRIP: "none",
                 CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: "off",
+                // Dependencies compiled once across crates and rebuilds; the target dirs are deleted after each.
+                RUSTC_WRAPPER: "sccache",
+                SCCACHE_DIR: `${root}/sccache`,
             }
             if (binary.sysroot) {
                 // The robot's own copies of the linked libraries reference the rest of its driver stack.
                 env.RUSTFLAGS = "-C link-arg=-Wl,--allow-shlib-undefined"
             }
-            console.log(`== ${binary.name} (${binary.crate}), ${free.toFixed(1)} GB free`)
+            const built = `${targetDir}/aarch64-unknown-linux-gnu/release/${binary.name}`
+            console.log(
+                `== ${binary.name} (${binary.crate}) on ${builder ?? "this machine"}, ${free.toFixed(1)} GB free`,
+            )
             try {
-                await $`cargo zigbuild --release --locked --target ${target} --bin ${binary.name}`.cwd(
-                    `${repo}/${binary.crate}`,
-                ).env(env)
-                const built = $.path(`${targetDir}/aarch64-unknown-linux-gnu/release/${binary.name}`)
-                built.copyFileSync(bin.join(binary.name))
+                await runOn(
+                    builder,
+                    `${preamble}${
+                        Object.entries(env).map(([key, value]) => `export ${key}="${value}"\n`).join("")
+                    }cd "${src}/${binary.crate}"\nnix shell ${
+                        nixTools.join(" ")
+                    } -c cargo zigbuild --release --locked --target ${target} --bin ${binary.name}\n`,
+                )
+                // The newest glibc symbol version it needs (the robot has 2.35, the target floor is 2.31) and its shared libraries.
+                const elf = (await runOn(
+                    builder,
+                    `command -v readelf >/dev/null || exit 0\nreadelf -W --dyn-syms "${built}" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1\nreadelf -d "${built}" | sed -n 's/.*(NEEDED).*\\[\\(.*\\)\\]/\\1/p'\n`,
+                ).lines()).filter((line) => line)
+                const dest = bin.join(binary.name)
+                await $`rm -f ${dest}`
+                if (builder) {
+                    await $`scp -q ${builder}:${built.replace("$HOME/", "")} ${dest}`
+                } else {
+                    $.path(built).copyFileSync(dest)
+                }
                 manifest.binaries[binary.name] = {
                     crate: binary.crate,
-                    crate_sha: (await $`git log -1 --format=%h -- ${binary.crate}`.cwd(repo).text()).trim(),
+                    crate_sha: (await $`git log -1 --format=%h ${sha} -- ${binary.crate}`.cwd(repo).text()).trim(),
                     git_deps: Object.fromEntries(
                         Object.keys(localGit).map((url) => [url, pinnedRev(binary.crate, url)]).filter(([, rev]) =>
                             rev
                         ),
                     ),
-                    bytes: bin.join(binary.name).statSync().size,
-                    sha256: (await $`shasum -a 256 ${bin.join(binary.name)}`.text()).split(" ")[0],
+                    bytes: dest.statSync().size,
+                    sha256: (await $`shasum -a 256 ${dest}`.text()).split(" ")[0],
+                    glibc_max: elf[0],
+                    needed: elf.slice(1),
+                    built_on: builder ?? "local",
                 }
                 manifestPath.writeJsonPrettySync(manifest)
             } finally {
                 // Only the final binaries are kept.
-                await $`rm -rf ${targetDir}`
+                await runOn(builder, `rm -rf "${targetDir}"`)
             }
         }
+        await carryOver(out, sha, bin, manifest, chosen.map((binary) => binary.name))
+        manifestPath.writeJsonPrettySync(manifest)
+        await runOn(
+            builder,
+            `${preamble}nix shell nixpkgs#sccache -c sccache --stop-server >/dev/null 2>&1 || true\n${
+                builder ? `rm -rf "${src}"` : ""
+            }`,
+        )
         await $`ls -l ${bin}`
     })
 
