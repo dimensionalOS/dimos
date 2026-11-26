@@ -12,27 +12,41 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The R1 Pro CAN FD bus as a native module: a raw SocketCAN FD socket (receive only, no filter), every frame
-//! converted as it arrives and published stamped with its kernel receive time. No timers, no throttling.
-//! Command inputs are wired but transmit nothing yet (see `transmit`).
+//! The R1 Pro CAN FD bus as a native module: a raw SocketCAN FD socket (no filter) whose every frame is converted
+//! as it arrives and published stamped with its kernel receive time, plus the send side: r1-canfd's commanders and
+//! jt port stepped at the vendor's own loop rates (chassis 20 ms, grippers 2 ms, fan 0.5 s, arm and torso trackers),
+//! their frames written to a second, send-only socket when `transmit` is on, and to `frame_log` either way.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dimos_module::{native_config, Input, Module, Output};
 use lcm_msgs::diagnostic_msgs::DiagnosticArray;
-use lcm_msgs::geometry_msgs::Twist;
+use lcm_msgs::geometry_msgs::{
+    Point, Pose, PoseWithCovariance, Quaternion, Transform, TransformStamped, Twist,
+    TwistWithCovariance, Vector3,
+};
+use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
 use lcm_msgs::std_msgs::{Bool, Float32};
+use lcm_msgs::tf2_msgs::TFMessage;
+use r1_canfd::arm::Side;
+use r1_canfd::commander::{ChassisAuthority, FrameSink, FAN_PERIOD_S, FAN_THERMAL_ZONE};
+use r1_canfd::encode::OutgoingFrame;
+use r1_canfd::frame::VENDOR_HOST_FLAGS;
+use r1_canfd::joint_tracker::TrackerSettings;
 
-use crate::convert::{Message, Naming};
+use crate::convert::{header, Message, Naming};
+use crate::engine::{Command, Engine, WheelOdometry};
 
 #[native_config]
 #[derive(Clone)]
 pub struct Config {
     /// SocketCAN interface, already up in FD mode (the vendor boot script sets the bit rates).
     interface: String,
-    /// frame_id of joint_state, wheel_state, battery and diagnostics.
+    /// frame_id of joint_state, wheel_state, battery and diagnostics, and the wheel odometry's child frame.
     frame_id: String,
     chassis_imu_frame_id: String,
     torso_imu_frame_id: String,
@@ -41,8 +55,22 @@ pub struct Config {
     /// Full-pack capacity in the BMS's units, the denominator of the battery percentage.
     #[validate(range(exclusive_min = 0.0))]
     battery_full_capacity: f64,
-    /// Off: commands are received and dropped (shadow mode beside the vendor).
+    /// Off (shadow): every command is computed at the vendor's rates and only logged to `frame_log`. On: also sent.
     transmit: bool,
+    /// candump -L file of every frame sent (interface name) or that would be sent (`shadow`); empty: no log.
+    frame_log: String,
+    /// "gatekeeper" (today's deployment: software always drives, last twist held) or "remote_mode" (the vendor's
+    /// chassis_control_node: drive only in RC mode 5, 200 ms twist timeout).
+    chassis_authority: String,
+    /// r1_gripper_controller's startup (1 s baseline, then open/close/open) once feedback arrives; off when joining
+    /// a vendor that already ran it.
+    gripper_startup: bool,
+    /// The URDF jt's gravity feed-forward comes from (Galaxea's r1_pro.urdf on the robot); empty: no feed-forward.
+    gravity_urdf: String,
+    /// Wheel odometry's fixed frame.
+    odom_frame_id: String,
+    /// Also publish odom_frame_id -> frame_id on tf (off where Point-LIO owns base_link's parent).
+    publish_odom_tf: bool,
 }
 
 impl Config {
@@ -56,6 +84,25 @@ impl Config {
             interface: self.interface.clone(),
         }
     }
+
+    fn authority(&self) -> Result<ChassisAuthority, String> {
+        match self.chassis_authority.as_str() {
+            "gatekeeper" => Ok(ChassisAuthority::Gatekeeper),
+            "remote_mode" => Ok(ChassisAuthority::RemoteMode),
+            other => Err(format!(
+                "chassis_authority {other:?}: expected gatekeeper or remote_mode"
+            )),
+        }
+    }
+
+    fn tracker_settings(&self) -> Result<TrackerSettings, String> {
+        if self.gravity_urdf.is_empty() {
+            return TrackerSettings::vendor(None).map_err(|error| error.to_string());
+        }
+        let urdf = std::fs::read_to_string(&self.gravity_urdf)
+            .map_err(|error| format!("gravity_urdf {}: {error}", self.gravity_urdf))?;
+        TrackerSettings::vendor(Some(&urdf)).map_err(|error| error.to_string())
+    }
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -68,6 +115,8 @@ struct Outputs {
     wheel_state: Output<JointState>,
     estop: Output<Bool>,
     diagnostics: Output<DiagnosticArray>,
+    wheel_odometry: Output<Odometry>,
+    tf: Output<TFMessage>,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -83,10 +132,76 @@ impl Outputs {
             Message::Diagnostics(msg) => self.diagnostics.publish(msg).await,
         };
     }
+
+    async fn publish_odometry(&self, config: &Config, odometry: &WheelOdometry) {
+        let msg = odometry_message(config, odometry);
+        let _ = self.wheel_odometry.publish(&msg).await;
+        if config.publish_odom_tf {
+            let pose = &msg.pose.pose;
+            let edge = TransformStamped {
+                header: msg.header.clone(),
+                child_frame_id: msg.child_frame_id.clone(),
+                transform: Transform {
+                    translation: Vector3 {
+                        x: pose.position.x,
+                        y: pose.position.y,
+                        z: pose.position.z,
+                    },
+                    rotation: pose.orientation.clone(),
+                },
+            };
+            let _ = self
+                .tf
+                .publish(&TFMessage {
+                    transforms: vec![edge],
+                })
+                .await;
+        }
+    }
+}
+
+/// Planar pose and body twist of the wheel odometry (no covariance: the vendor has none to copy).
+fn odometry_message(config: &Config, odometry: &WheelOdometry) -> Odometry {
+    let half_yaw = odometry.pose.yaw_rad / 2.0;
+    Odometry {
+        header: header(&config.odom_frame_id, odometry.timestamp_ns),
+        child_frame_id: config.frame_id.clone(),
+        pose: PoseWithCovariance {
+            pose: Pose {
+                position: Point {
+                    x: odometry.pose.x_m,
+                    y: odometry.pose.y_m,
+                    z: 0.0,
+                },
+                orientation: Quaternion {
+                    x: 0.0,
+                    y: 0.0,
+                    z: half_yaw.sin(),
+                    w: half_yaw.cos(),
+                },
+            },
+            covariance: [0.0; 36],
+        },
+        twist: TwistWithCovariance {
+            twist: Twist {
+                linear: Vector3 {
+                    x: odometry.twist.vx_m_s,
+                    y: odometry.twist.vy_m_s,
+                    z: 0.0,
+                },
+                angular: Vector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: odometry.twist.wz_rad_s,
+                },
+            },
+            covariance: [0.0; 36],
+        },
+    }
 }
 
 #[derive(Module)]
-#[module(name = "r1pro_canfd", setup = start, handle = wait)]
+#[module(name = "r1pro_canfd", setup = start)]
 pub struct R1ProCanFd {
     #[output(encode = Imu::encode)]
     chassis_imu: Output<Imu>,
@@ -102,6 +217,12 @@ pub struct R1ProCanFd {
     estop: Output<Bool>,
     #[output(encode = DiagnosticArray::encode)]
     diagnostics: Output<DiagnosticArray>,
+    #[output(encode = Odometry::encode)]
+    wheel_odometry: Output<Odometry>,
+    /// odom -> base_link from the wheel odometry, only with `publish_odom_tf` (an output: `#[tf]` would subscribe
+    /// to /tf, and the module macro refuses input handlers beside `handle =`).
+    #[output(encode = TFMessage::encode)]
+    tf: Output<TFMessage>,
 
     #[input(decode = Twist::decode)]
     cmd_vel: Input<Twist>,
@@ -119,42 +240,71 @@ pub struct R1ProCanFd {
     #[config]
     config: Config,
 
-    failed: Arc<tokio::sync::Notify>,
-    /// Command kinds already reported as dropped, so each is logged once.
-    dropped: BTreeSet<&'static str>,
+    engine: Option<Arc<Mutex<Engine>>>,
+    /// Input kinds whose drop was already logged (like HDAS's throttled log: once per input).
+    reported: std::collections::BTreeSet<&'static str>,
 }
 
-/// One command for the bus, by the CAN frame it will become (PROTOCOL.md).
-pub enum Command {
-    /// 0x031: linear.x / linear.y (m/s) and angular.z (rad/s) through the vendor's swerve IK.
-    Chassis(Twist),
-    /// 0x041
-    Torso(JointState),
-    /// 0x050
-    LeftArm(JointState),
-    /// 0x060
-    RightArm(JointState),
-    /// 0x051: jaw opening in m.
-    LeftGripper(Float32),
-    /// 0x061
-    RightGripper(Float32),
+/// Where every frame the send side produces goes: the bus (transmit) and/or the frame log.
+struct Sink {
+    #[cfg(target_os = "linux")]
+    bus: Option<r1_canfd::Bus>,
+    log: Option<BufWriter<File>>,
+    label: String,
+    /// A write error was already reported, so a dead bus logs once.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    reported: bool,
 }
 
-impl Command {
-    fn kind(&self) -> &'static str {
-        match self {
-            Command::Chassis(_) => "cmd_vel",
-            Command::Torso(_) => "torso_command",
-            Command::LeftArm(_) => "left_arm_command",
-            Command::RightArm(_) => "right_arm_command",
-            Command::LeftGripper(_) => "left_gripper_command",
-            Command::RightGripper(_) => "right_gripper_command",
+impl FrameSink for Sink {
+    fn push(&mut self, frame: OutgoingFrame) {
+        #[cfg(target_os = "linux")]
+        if let Some(bus) = &self.bus {
+            if let Err(error) = bus.send(&frame, VENDOR_HOST_FLAGS) {
+                if !std::mem::replace(&mut self.reported, true) {
+                    tracing::error!(%error, id = frame.id, "CAN write failed (reported once)");
+                }
+            }
+        }
+        if let Some(log) = &mut self.log {
+            let now_ns = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            let _ = writeln!(
+                log,
+                "{}",
+                r1_canfd::candump::format_line(now_ns, &self.label, &frame, VENDOR_HOST_FLAGS)
+            );
         }
     }
 }
 
 impl R1ProCanFd {
     async fn start(&mut self) {
+        let config = self.config.clone();
+        let engine = match config.authority().and_then(|authority| {
+            Ok(Engine::new(
+                authority,
+                config.gripper_startup,
+                config.tracker_settings()?,
+            ))
+        }) {
+            Ok(engine) => Arc::new(Mutex::new(engine)),
+            Err(error) => {
+                fail(&format!("bad config: {error}"));
+                return;
+            }
+        };
+        self.engine = Some(engine.clone());
+        let sink = match open_sink(&config) {
+            Ok(sink) => Arc::new(Mutex::new(sink)),
+            Err(error) => {
+                fail(&format!("cannot open the send side: {error}"));
+                return;
+            }
+        };
+        tracing::info!(transmit = config.transmit, frame_log = %config.frame_log, authority = %config.chassis_authority, "send side up");
         let outputs = Outputs {
             chassis_imu: self.chassis_imu.clone(),
             torso_imu: self.torso_imu.clone(),
@@ -163,55 +313,185 @@ impl R1ProCanFd {
             wheel_state: self.wheel_state.clone(),
             estop: self.estop.clone(),
             diagnostics: self.diagnostics.clone(),
+            wheel_odometry: self.wheel_odometry.clone(),
+            tf: self.tf.clone(),
         };
-        let config = self.config.clone();
-        let failed = self.failed.clone();
         let runtime = tokio::runtime::Handle::current();
+        let reader_engine = engine.clone();
         // The socket read blocks, so it gets its own thread; the process exit ends it.
         let spawned = std::thread::Builder::new()
             .name(format!("canfd:{}", config.interface))
             .spawn(move || {
-                let error = read_bus(&config, &outputs, &runtime);
-                tracing::error!(interface = %config.interface, %error, "CAN bus closed, stopping");
-                failed.notify_one();
+                let error = read_bus(&config, &outputs, &runtime, &reader_engine);
+                fail(&format!("CAN bus {} closed: {error}", config.interface));
             });
         if let Err(error) = spawned {
-            tracing::error!(%error, "cannot spawn the CAN reader thread");
-            self.failed.notify_one();
+            fail(&format!("cannot spawn the CAN reader thread: {error}"));
+            return;
+        }
+        // One thread per vendor loop, each at that loop's own period.
+        let trackers = r1_canfd::joint_tracker::PERIODS;
+        let loops: [(&str, f64, LoopStep); 6] = [
+            (
+                "grippers",
+                r1_canfd::gripper_controller::OTG_CYCLE_S,
+                Box::new(|e, s| e.tick_grippers(s)),
+            ),
+            (
+                "chassis",
+                r1_canfd::chassis_controller::LOOP_PERIOD_S,
+                Box::new(|e, s| e.tick_chassis(s)),
+            ),
+            (
+                "fan",
+                FAN_PERIOD_S,
+                Box::new(|e, s| {
+                    if let Some(millicelsius) = read_thermal_zone() {
+                        e.tick_fan(millicelsius, s);
+                    }
+                }),
+            ),
+            (
+                "arm_targets",
+                trackers.target_loop,
+                Box::new(|e, _| e.tick_arm_targets()),
+            ),
+            ("arms", trackers.arm, Box::new(|e, s| e.tick_arms(s))),
+            ("torso", trackers.torso, Box::new(|e, s| e.tick_torso(s))),
+        ];
+        for (name, period_s, step) in loops {
+            if let Err(error) = spawn_loop(
+                name,
+                Duration::from_secs_f64(period_s),
+                engine.clone(),
+                sink.clone(),
+                step,
+            ) {
+                fail(&format!("cannot spawn the {name} send loop: {error}"));
+            }
         }
     }
 
-    /// Hands every command to `transmit` until the bus fails, then ends the module so the framework runs every
-    /// teardown.
-    async fn wait(&mut self) {
-        let failed = self.failed.clone();
-        loop {
-            let command = tokio::select! {
-                _ = failed.notified() => return,
-                Some(msg) = self.cmd_vel.recv() => Command::Chassis(msg),
-                Some(msg) = self.torso_command.recv() => Command::Torso(msg),
-                Some(msg) = self.left_arm_command.recv() => Command::LeftArm(msg),
-                Some(msg) = self.right_arm_command.recv() => Command::RightArm(msg),
-                Some(msg) = self.left_gripper_command.recv() => Command::LeftGripper(msg),
-                Some(msg) = self.right_gripper_command.recv() => Command::RightGripper(msg),
-            };
-            self.transmit(command);
-        }
-    }
-
-    /// TX PLUG-IN: every command input ends here. With `transmit` on, encode `command` with r1-canfd's transmit
-    /// encoders and write it to a socket on `interface` (the reader thread owns its own). Until those exist, and
-    /// always with `transmit` off, each kind is logged once and dropped.
-    fn transmit(&mut self, command: Command) {
+    /// Every command input lands here.
+    fn command(&mut self, command: Command) {
+        let Some(engine) = &self.engine else { return };
         let kind = command.kind();
-        if self.dropped.insert(kind) {
-            tracing::warn!(
-                input = kind,
-                transmit = self.config.transmit,
-                "command received and dropped: no CAN transmit path yet"
-            );
+        let result = engine.lock().map(|mut engine| engine.command(command));
+        if let Ok(Err(error)) = result {
+            if self.reported.insert(kind) {
+                tracing::warn!(input = kind, %error, "command dropped (reported once per input)");
+            }
         }
     }
+
+    async fn handle_cmd_vel(&mut self, msg: Twist) {
+        self.command(Command::Chassis(msg));
+    }
+
+    async fn handle_torso_command(&mut self, msg: JointState) {
+        self.command(Command::Torso(msg));
+    }
+
+    async fn handle_left_arm_command(&mut self, msg: JointState) {
+        self.command(Command::Arm(Side::Left, msg));
+    }
+
+    async fn handle_right_arm_command(&mut self, msg: JointState) {
+        self.command(Command::Arm(Side::Right, msg));
+    }
+
+    async fn handle_left_gripper_command(&mut self, msg: Float32) {
+        self.command(Command::Gripper(Side::Left, f64::from(msg.data)));
+    }
+
+    async fn handle_right_gripper_command(&mut self, msg: Float32) {
+        self.command(Command::Gripper(Side::Right, f64::from(msg.data)));
+    }
+}
+
+/// The bus or the send side is gone: nothing this module publishes or sends is meaningful any more, so end the
+/// process (the native-module host reports the exit).
+fn fail(reason: &str) {
+    tracing::error!(reason, "stopping");
+    std::process::exit(1);
+}
+
+/// The send-only socket (transmit) and the frame log.
+fn open_sink(config: &Config) -> std::io::Result<Sink> {
+    let log = if config.frame_log.is_empty() {
+        None
+    } else {
+        Some(BufWriter::new(File::create(&config.frame_log)?))
+    };
+    #[cfg(target_os = "linux")]
+    let bus = if config.transmit {
+        Some(r1_canfd::Bus::open_send_only(&config.interface)?)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    if config.transmit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "SocketCAN needs Linux",
+        ));
+    }
+    Ok(Sink {
+        #[cfg(target_os = "linux")]
+        bus,
+        log,
+        label: if config.transmit {
+            config.interface.clone()
+        } else {
+            "shadow".into()
+        },
+        reported: false,
+    })
+}
+
+/// HDAS's fan_control_thread input; `None` off the Orin.
+fn read_thermal_zone() -> Option<i64> {
+    std::fs::read_to_string(FAN_THERMAL_ZONE)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+type LoopStep = Box<dyn FnMut(&mut Engine, &mut Sink) + Send>;
+
+/// `step` every `period` on absolute deadlines (rclcpp::Rate-like: a late pass runs at once, a pass more than one
+/// period late resets the schedule instead of bursting).
+fn spawn_loop(
+    name: &str,
+    period: Duration,
+    engine: Arc<Mutex<Engine>>,
+    sink: Arc<Mutex<Sink>>,
+    mut step: LoopStep,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name(format!("canfd-tx:{name}"))
+        .spawn(move || {
+            let mut next = Instant::now();
+            loop {
+                {
+                    let (Ok(mut engine), Ok(mut sink)) = (engine.lock(), sink.lock()) else {
+                        return;
+                    };
+                    step(&mut engine, &mut sink);
+                    if let Some(log) = &mut sink.log {
+                        let _ = log.flush();
+                    }
+                }
+                next += period;
+                let now = Instant::now();
+                if now > next + period {
+                    next = now;
+                }
+                std::thread::sleep(next.saturating_duration_since(now));
+            }
+        })?;
+    Ok(())
 }
 
 /// Reads until the socket fails; returns why.
@@ -220,6 +500,7 @@ fn read_bus(
     config: &Config,
     outputs: &Outputs,
     runtime: &tokio::runtime::Handle,
+    engine: &Mutex<Engine>,
 ) -> std::io::Error {
     let bus = match r1_canfd::Bus::open(&config.interface) {
         Ok(bus) => bus,
@@ -232,8 +513,15 @@ fn read_bus(
             Ok(frame) => frame,
             Err(error) => return error,
         };
+        let odometry = match engine.lock() {
+            Ok(mut engine) => engine.on_frame(&frame),
+            Err(_) => return std::io::Error::other("engine lock poisoned"),
+        };
         for message in crate::convert::convert(&naming, &frame) {
             runtime.block_on(outputs.publish(&message));
+        }
+        if let Some(odometry) = odometry {
+            runtime.block_on(outputs.publish_odometry(config, &odometry));
         }
     }
     std::io::Error::other("the bus iterator ended")
@@ -244,6 +532,7 @@ fn read_bus(
     config: &Config,
     _outputs: &Outputs,
     _runtime: &tokio::runtime::Handle,
+    _engine: &Mutex<Engine>,
 ) -> std::io::Error {
     let _ = config.naming();
     std::io::Error::new(std::io::ErrorKind::Unsupported, "SocketCAN needs Linux")

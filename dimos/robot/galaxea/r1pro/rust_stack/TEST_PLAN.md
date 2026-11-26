@@ -26,15 +26,16 @@ bring-up may ask for sudo). Each run writes `~/.dimos/rust_stack/runs/<time>/`: 
 | 0.2 | robot safe | e-stop pressed, arms resting, clear floor | robot | as stated |
 | 0.3 | wrist sides | `ls /dev/v4l/by-id`; cover the left wrist camera in shadow mode (test 1) | `wrist_left_video` | goes dark; else swap `WRIST_SERIALS` in blueprint.py |
 
-## 1. Shadow (vendor stays up, ours receive-only)
+## 1. Shadow (vendor stays up, ours computes but does not send)
 
 | # | test | steps | watch | expected |
 |---|---|---|---|---|
 | 1.1 | start | `$S/r1_rust_on.sh --shadow` | its output | `RUST ON done`, a run id |
 | 1.2 | rates | 60 s | `joint_state`, `wheel_state`, `imu_chassis` (`r1pro/imu`), `imu_torso`, `battery` | joints 3 groups + 2 grippers; the 27 feedback IDs at their candump rates |
 | 1.3 | ours vs vendor | `dtk data summary <run>/recording/memory.mcap`; compare with HDAS `/hdas/feedback_*` (ros2 topic hz) | joint positions, IMU | same values to rounding |
-| 1.4 | commands dropped | drive from the controller app | canfd log | one `command received and dropped` per kind; robot does not move from ours |
-| 1.5 | stop | `$S/r1_rust_off.sh` | output | dimos stopped, candump stopped, vendor sessions already up |
+| 1.4 | would-be frames | 60 s idle, then `<run>/canfd_frames.log` (ours, interface `shadow`) vs `<run>/can0.log` (the vendor's real frames) per ID: `grep -h ' 031##' ... \| cut -d' ' -f3 \| sort \| uniq -c` for 031, 051, 061, 023 | payload counts | the same payloads: 0x031 all zero parked, 0x051/0x061 the held gripper bytes, 0x023 the fan level. Arms and torso send nothing (no dimos target in shadow) |
+| 1.5 | commands not sent | drive from the controller app | `canfd_frames.log`, `can0.log` | 0x031 changes in ours only; robot does not move from ours |
+| 1.6 | stop | `$S/r1_rust_off.sh` | output | dimos stopped, candump stopped, vendor sessions already up |
 
 ## 2. Switching
 
@@ -76,17 +77,19 @@ bring-up may ask for sudo). Each run writes `~/.dimos/rust_stack/runs/<time>/`: 
 | 5.1 | plug in | connect the charger | `battery` current sign, `can0.log` | current flips sign; note which frame/bit changes (charging bit is open) |
 | 5.2 | unplug | disconnect | same | flips back |
 
-## 6. Motion (needs the TX path; not possible yet)
+## 6. Motion
 
-Each runs with `$S/r1_rust_on.sh --transmit`, e-stop in hand, robot in open floor. Until r1-canfd's transmit encoders
-are plugged into `canfd/rust/src/module.rs` (`TX PLUG-IN`), every command is dropped and nothing moves.
+Each runs with `$S/r1_rust_on.sh --transmit`, e-stop in hand, robot in open floor. On start the grippers run the
+vendor's startup (1 s still, then open 50 % / close / 50 % / open, 2 s each) and the chassis sends zero speed every
+20 ms; arms and torso send nothing until their first target, then hold it with gravity feed-forward. Chassis
+authority is `gatekeeper` (as deployed): the last twist is held until a new one arrives, so the sender must send zero.
 
 | # | test | steps | watch | expected |
 |---|---|---|---|---|
 | 6.1 | chassis forward | controller app drive panel, small forward | `cmd_vel`, `wheel_state`, `pointlio_odometry` | moves forward, stops on release |
 | 6.2 | strafe | left / right | same | moves sideways, steer ~90 deg |
 | 6.3 | spin | rotate in place | same | spins, no translation |
-| 6.4 | command timeout | let go mid-drive / kill the app | `wheel_state` | stops (MCU timeout behaviour is open) |
+| 6.4 | command timeout | let go mid-drive / kill the app | `wheel_state` | gatekeeper: keeps the last twist unless the app sends zero (as the vendor deployment does); `-o r1procanfd.chassis_authority=remote_mode` gives the vendor's 200 ms stop but needs RC mode 5 |
 | 6.5 | torso | `torso_command` small step | `joint_state` torso | reaches it, holds |
 | 6.6 | left arm move + hold | `left_arm_command` one joint +0.1 rad | `joint_state` | reaches, holds 30 s without drift |
 | 6.7 | right arm move + hold | same, right | same | same |

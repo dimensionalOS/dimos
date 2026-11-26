@@ -1811,9 +1811,10 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 [[package]]
 name = "r1-canfd"
 version = "0.1.0"
-source = "git+https://github.com/jeff-hykin/r1-canfd-rust?rev=7280b18ca7d962555c10105d04d81b6960387437#7280b18ca7d962555c10105d04d81b6960387437"
+source = "git+https://github.com/jeff-hykin/r1-canfd-rust?rev=310dea010150b60c1c96dea172a315afbec9febc#310dea010150b60c1c96dea172a315afbec9febc"
 dependencies = [
  "libc",
+ "roxmltree",
  "serde",
  "serde_json",
 ]
@@ -1975,6 +1976,12 @@ dependencies = [
  "typeid",
  "unicode-ident",
 ]
+
+[[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
 
 [[package]]
 name = "rustc_version"

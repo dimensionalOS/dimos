@@ -15,7 +15,8 @@
 """The all-Rust R1 Pro: every device through a native module, no ROS, no HDAS, no ``R1ProConnection``.
 
 - ``R1ProCanFd``: the CAN FD bus (IMUs, battery, joints, wheels, e-stop, diagnostics); its command inputs
-  (``cmd_vel`` from the controller app or the viewer, torso, arms, grippers) transmit nothing yet.
+  (``cmd_vel`` from the controller app or the viewer, torso, arms, grippers) run through the vendor's command path
+  in Rust and reach the bus only with ``transmit`` on; ``wheel_odometry`` stays off tf (Point-LIO owns base_link).
 - Mid-360 into Point-LIO, with ``base_link`` hung under Point-LIO's lidar frame (``lio.R1ProLio``).
 - Head and wrist cameras: hardware H.264 (``--choice R1ProCameras=h264``, the default) or the NVJPG JPEG modules
   (``jpeg``).
@@ -26,7 +27,7 @@
 
 Usage:
     dimos run r1pro-rust
-    dimos run r1pro-rust -o r1procanfd.transmit=false    # shadow: commands dropped
+    dimos run r1pro-rust -o r1procanfd.transmit=false    # shadow: commands computed and logged, not sent
 """
 
 from __future__ import annotations
