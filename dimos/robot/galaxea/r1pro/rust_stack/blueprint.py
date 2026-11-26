@@ -27,7 +27,7 @@
 
 Usage:
     dimos run r1pro-rust
-    dimos run r1pro-rust -o r1procanfd.transmit=false    # shadow: commands computed and logged, not sent
+    dimos run r1pro-rust --r1procanfd.transmit false    # shadow: commands computed and logged, not sent
 """
 
 from __future__ import annotations

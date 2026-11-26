@@ -54,8 +54,8 @@ echo $! > "$run_dir/candump.pid"
 log "candump pid $(cat "$run_dir/candump.pid") -> can0.log"
 
 cd "$DIMOS"
-tokens=(--daemon --record mcap --record-engine rust -o "r1procanfd.transmit=$transmit"
-    -o "r1procanfd.frame_log=$run_dir/canfd_frames.log" -o "r1procanfd.gripper_startup=$($shadow && echo false || echo true)"
+tokens=(--daemon --record mcap --record-engine rust --r1procanfd.transmit "$transmit"
+    --r1procanfd.frame-log "$run_dir/canfd_frames.log" --r1procanfd.gripper-startup "$($shadow && echo false || echo true)"
     "${run_args[@]}")
 log "R1PRO_RUST_STACK_BIN=$CURRENT/bin dimos run r1pro-rust ${tokens[*]}"
 R1PRO_RUST_STACK_BIN=$CURRENT/bin .venv/bin/dimos run r1pro-rust "${tokens[@]}" > "$run_dir/dimos_run.out" 2>&1 < /dev/null \

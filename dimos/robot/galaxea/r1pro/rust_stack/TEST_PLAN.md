@@ -89,7 +89,7 @@ authority is `gatekeeper` (as deployed): the last twist is held until a new one 
 | 6.1 | chassis forward | controller app drive panel, small forward | `cmd_vel`, `wheel_state`, `pointlio_odometry` | moves forward, stops on release |
 | 6.2 | strafe | left / right | same | moves sideways, steer ~90 deg |
 | 6.3 | spin | rotate in place | same | spins, no translation |
-| 6.4 | command timeout | let go mid-drive / kill the app | `wheel_state` | gatekeeper: keeps the last twist unless the app sends zero (as the vendor deployment does); `-o r1procanfd.chassis_authority=remote_mode` gives the vendor's 200 ms stop but needs RC mode 5 |
+| 6.4 | command timeout | let go mid-drive / kill the app | `wheel_state` | gatekeeper: keeps the last twist unless the app sends zero (as the vendor deployment does); `--r1procanfd.chassis-authority remote_mode` gives the vendor's 200 ms stop but needs RC mode 5 |
 | 6.5 | torso | `torso_command` small step | `joint_state` torso | reaches it, holds |
 | 6.6 | left arm move + hold | `left_arm_command` one joint +0.1 rad | `joint_state` | reaches, holds 30 s without drift |
 | 6.7 | right arm move + hold | same, right | same | same |
