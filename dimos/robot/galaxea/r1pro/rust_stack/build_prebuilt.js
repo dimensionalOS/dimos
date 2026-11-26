@@ -193,40 +193,41 @@ command
                 nixTools.join(" ")
             } -c bash -c 'echo "$(rustc -V), zig $(zig version), $(cargo-zigbuild -V)"'`,
         ).text()).trim()
-        for (const binary of chosen) {
-            const free = Number((await runOn(builder, `df -Pk "$HOME" | tail -1`).text()).trim().split(/\s+/)[3]) /
-                1024 / 1024
-            if (free < minFreeGb) {
-                throw new Error(
-                    `${free.toFixed(1)} GB free on ${
-                        builder ?? "this machine"
-                    }, under ${minFreeGb}: stopping before ${binary.name}`,
+        // One target dir for the whole build (dependencies shared across crates, sccache keys stable), deleted after.
+        const targetDir = `${root}/target`
+        try {
+            for (const binary of chosen) {
+                const free = Number((await runOn(builder, `df -Pk "$HOME" | tail -1`).text()).trim().split(/\s+/)[3]) /
+                    1024 / 1024
+                if (free < minFreeGb) {
+                    throw new Error(
+                        `${free.toFixed(1)} GB free on ${
+                            builder ?? "this machine"
+                        }, under ${minFreeGb}: stopping before ${binary.name}`,
+                    )
+                }
+                const env = {
+                    ...gitEnv,
+                    ...sysrootEnv(`${root}/sysroot`, binary.sysroot ?? []),
+                    CARGO_TARGET_DIR: targetDir,
+                    // Full debug info kept in the binary: a crash on the robot symbolizes with nothing else.
+                    CARGO_PROFILE_RELEASE_DEBUG: "true",
+                    CARGO_PROFILE_RELEASE_STRIP: "none",
+                    CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: "off",
+                    // Dependencies compiled once across crates and rebuilds; the target dirs are deleted after each.
+                    RUSTC_WRAPPER: "sccache",
+                    SCCACHE_DIR: `${root}/sccache`,
+                    // zlib-compressed debug sections: the same info (gdb, addr2line, backtraces read it) at about a third the size.
+                    RUSTFLAGS: "-C link-arg=-Wl,--compress-debug-sections=zlib",
+                }
+                if (binary.sysroot) {
+                    // The robot's own copies of the linked libraries reference the rest of its driver stack.
+                    env.RUSTFLAGS += " -C link-arg=-Wl,--allow-shlib-undefined"
+                }
+                const built = `${targetDir}/aarch64-unknown-linux-gnu/release/${binary.name}`
+                console.log(
+                    `== ${binary.name} (${binary.crate}) on ${builder ?? "this machine"}, ${free.toFixed(1)} GB free`,
                 )
-            }
-            const targetDir = `${root}/target/${binary.name}`
-            const env = {
-                ...gitEnv,
-                ...sysrootEnv(`${root}/sysroot`, binary.sysroot ?? []),
-                CARGO_TARGET_DIR: targetDir,
-                // Full debug info kept in the binary: a crash on the robot symbolizes with nothing else.
-                CARGO_PROFILE_RELEASE_DEBUG: "true",
-                CARGO_PROFILE_RELEASE_STRIP: "none",
-                CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: "off",
-                // Dependencies compiled once across crates and rebuilds; the target dirs are deleted after each.
-                RUSTC_WRAPPER: "sccache",
-                SCCACHE_DIR: `${root}/sccache`,
-                // zlib-compressed debug sections: the same info (gdb, addr2line, backtraces read it) at about a third the size.
-                RUSTFLAGS: "-C link-arg=-Wl,--compress-debug-sections=zlib",
-            }
-            if (binary.sysroot) {
-                // The robot's own copies of the linked libraries reference the rest of its driver stack.
-                env.RUSTFLAGS += " -C link-arg=-Wl,--allow-shlib-undefined"
-            }
-            const built = `${targetDir}/aarch64-unknown-linux-gnu/release/${binary.name}`
-            console.log(
-                `== ${binary.name} (${binary.crate}) on ${builder ?? "this machine"}, ${free.toFixed(1)} GB free`,
-            )
-            try {
                 await runOn(
                     builder,
                     `${preamble}${
@@ -264,10 +265,10 @@ command
                     built_on: builder ?? "local",
                 }
                 manifestPath.writeJsonPrettySync(manifest)
-            } finally {
-                // Only the final binaries are kept.
-                await runOn(builder, `rm -rf "${targetDir}"`)
             }
+        } finally {
+            // Only the final binaries are kept (and the sccache).
+            await runOn(builder, `rm -rf "${targetDir}"`)
         }
         await carryOver(out, sha, bin, manifest, chosen.map((binary) => binary.name))
         manifestPath.writeJsonPrettySync(manifest)
