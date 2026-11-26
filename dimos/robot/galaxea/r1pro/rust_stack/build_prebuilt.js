@@ -113,6 +113,24 @@ const carryOver = async (out, sha, bin, manifest, names) => {
     }
 }
 
+const command = new Command()
+    .name("build_prebuilt.js")
+    .description("Cross-build and stage the R1 Pro all-Rust stack's native binaries")
+    .globalOption("--out <dir:string>", "where builds land", { default: `${home}/.cache/r1pro_rust_stack` })
+    .globalOption("--host <host:string>", "the robot", { default: "nvidia@r1-pro-0219" })
+
+command.command("sysroot", "copy the robot's link-time libraries and headers (only reads the robot)").action(
+    async ({ out, host }) => {
+        for (const [robotPath, local] of Object.values(sysrootFiles).flat()) {
+            const dest = $.path(`${out}/sysroot/${local}`)
+            dest.parentOrThrow().mkdirSync({ recursive: true })
+            await $`rm -rf ${dest}`
+            await $`scp -rq ${host}:${robotPath} ${dest}`
+            console.log(`${robotPath} -> ${dest}`)
+        }
+    },
+)
+
 command
     .command("build", "cross-build every binary (or --only some) with debug info, by default on a remote builder")
     .option("--only <names:string[]>", "binaries to build (the rest are linked from an earlier build when unchanged)")
@@ -197,10 +215,12 @@ command
                 // Dependencies compiled once across crates and rebuilds; the target dirs are deleted after each.
                 RUSTC_WRAPPER: "sccache",
                 SCCACHE_DIR: `${root}/sccache`,
+                // zlib-compressed debug sections: the same info (gdb, addr2line, backtraces read it) at about a third the size.
+                RUSTFLAGS: "-C link-arg=-Wl,--compress-debug-sections=zlib",
             }
             if (binary.sysroot) {
                 // The robot's own copies of the linked libraries reference the rest of its driver stack.
-                env.RUSTFLAGS = "-C link-arg=-Wl,--allow-shlib-undefined"
+                env.RUSTFLAGS += " -C link-arg=-Wl,--allow-shlib-undefined"
             }
             const built = `${targetDir}/aarch64-unknown-linux-gnu/release/${binary.name}`
             console.log(
@@ -221,7 +241,9 @@ command
                     `command -v readelf >/dev/null || exit 0\nreadelf -W --dyn-syms "${built}" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1\nreadelf -d "${built}" | sed -n 's/.*(NEEDED).*\\[\\(.*\\)\\]/\\1/p'\n`,
                 ).lines()).filter((line) => line)
                 const dest = bin.join(binary.name)
-                await $`rm -f ${dest}`
+                if (dest.existsSync()) {
+                    dest.removeSync()
+                }
                 if (builder) {
                     await $`scp -q ${builder}:${built.replace("$HOME/", "")} ${dest}`
                 } else {
