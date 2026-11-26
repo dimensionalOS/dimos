@@ -1,0 +1,45 @@
+# `go2-sim`: the MuJoCo Go2 sim from an installed (nix) dimos, with its LFS data in the store.
+{ pkgs, env, python, src }:
+let
+  # an LFS pointer names its object's sha256, so the fetch is pinned by the pointer itself;
+  # the object store hands out presigned URLs, so ask the LFS batch API for one
+  lfsUrl = "https://lfs.dimensionalos.com/dimensionalOS/dimos";
+  lfsArchive = name:
+    let
+      pointer = builtins.readFile (src + "/data/.lfs/${name}.tar.gz");
+      oid = builtins.head (builtins.match ".*oid sha256:([0-9a-f]+).*" pointer);
+      size = builtins.head (builtins.match ".*size ([0-9]+).*" pointer);
+    in
+    pkgs.runCommand "${name}.tar.gz" {
+      nativeBuildInputs = [ pkgs.curl pkgs.jq ];
+      SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+      outputHashAlgo = "sha256";
+      outputHash = oid;
+      outputHashMode = "flat";
+    } ''
+      href=$(curl -sSf -X POST ${lfsUrl}/objects/batch \
+        -H 'Accept: application/vnd.git-lfs+json' -H 'Content-Type: application/vnd.git-lfs+json' \
+        -d '{"operation":"download","transfers":["basic"],"objects":[{"oid":"${oid}","size":${size}}]}' \
+        | jq -r '.objects[0].actions.download.href')
+      curl -sSfL "$href" -o $out
+    '';
+
+  dataNames = [ "go2_sim" ];
+
+  data = pkgs.runCommand "dimos-sim-data" { } ''
+    mkdir -p $out
+    ${pkgs.lib.concatMapStrings (name: "tar -xzf ${lfsArchive name} -C $out\n") dataNames}
+  '';
+in
+pkgs.writeShellScriptBin "go2-sim" ''
+  # dimos treats a directory holding .git as its project root and keeps data/ and logs/ there,
+  # so give it a writable one whose dimos/ and data/ are the store's
+  root="''${DIMOS_SIM_ROOT:-''${TMPDIR:-/tmp}/dimos-sim-root}"
+  mkdir -p "$root/.git" "$root/data"
+  ln -sfn ${env}/${python.sitePackages}/dimos "$root/dimos"
+  for entry in ${data}/*; do
+    ln -sfn "$entry" "$root/data/$(basename "$entry")"
+  done
+  export PYTHONPATH="$root''${PYTHONPATH:+:$PYTHONPATH}"
+  exec ${env}/bin/dimos run go2-sim "$@"
+''
