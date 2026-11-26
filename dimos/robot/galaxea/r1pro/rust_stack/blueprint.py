@@ -20,7 +20,9 @@
 - Mid-360 into Point-LIO, with ``base_link`` hung under Point-LIO's lidar frame (``lio.R1ProLio``).
 - Head and wrist cameras: hardware H.264 (``--choice R1ProCameras=h264``, the default) or the NVJPG JPEG modules
   (``jpeg``).
-- Wrist D405 depth through the RealSense module (``--choice R1ProWristDepth=off`` drops it).
+- Wrist D405 depth: off by default. While a wrist's colour streams from its V4L2 node (both camera choices), librealsense
+  cannot open that D405's depth (``VIDIOC_S_FMT`` EIO, shadow run 2026-11-26); ``--choice R1ProWristDepth=realsense``
+  is for a run without the wrist colour modules.
 
 ``R1PRO_RUST_STACK_BIN=<dir>`` runs every native module from the prebuilt executables in ``<dir>``
 (``build_prebuilt.js``; ``TEST_PLAN.md`` has the whole flow) instead of building any.
@@ -284,7 +286,7 @@ r1pro_rust = (
         HeadCameraInfo.blueprint(),
         ChoiceAtom(
             name="R1ProWristDepth",
-            default="realsense",
+            default="off",
             choices={"realsense": _wrist_depth(), "off": Blueprint(blueprints=())},
         ),
     )
