@@ -161,8 +161,11 @@ fn stream(
     let timeout = Duration::from_secs_f64(config.frame_timeout_s);
     let mut access_unit = Vec::new();
     let (mut frames, mut idrs, mut dropped, mut bytes) = (0u64, 0u64, 0u64, 0u64);
+    // per stats window: the encode call, and capture -> published, in ms
+    let (mut encode_ms, mut latency_ms) = (Vec::new(), Vec::new());
     loop {
         let (encoded, captured) = capture.next(timeout, |frame| {
+            let started = std::time::Instant::now();
             let encoded = match frame.image {
                 Image::Dmabuf(fd) => encoder.encode_dmabuf(fd, &mut access_unit),
                 Image::Bytes(data) => encoder.encode_packed_422(
@@ -174,6 +177,7 @@ fn stream(
                     &mut access_unit,
                 ),
             };
+            encode_ms.push(started.elapsed().as_secs_f64() * 1e3);
             (encoded, frame.timestamp)
         })?;
         let encoded = encoded?;
@@ -190,6 +194,7 @@ fn stream(
                 format: "h264".into(),
             };
             runtime.block_on(output.publish(&message)).ok();
+            latency_ms.push((clock_s(libc::CLOCK_MONOTONIC) - captured.as_secs_f64()) * 1e3);
         }
         if frames % config.stats_every_frames as u64 == 0 {
             info!(
@@ -198,8 +203,24 @@ fn stream(
                 idrs,
                 dropped,
                 kbit_per_frame = bytes as f64 * 8e-3 / (frames - dropped).max(1) as f64,
+                encode_ms_p50 = percentile(&mut encode_ms, 0.5),
+                encode_ms_p99 = percentile(&mut encode_ms, 0.99),
+                encode_ms_max = percentile(&mut encode_ms, 1.0),
+                capture_to_publish_ms_p50 = percentile(&mut latency_ms, 0.5),
+                capture_to_publish_ms_max = percentile(&mut latency_ms, 1.0),
                 "h264 stats",
             );
+            encode_ms.clear();
+            latency_ms.clear();
         }
     }
+}
+
+/// The `q` quantile (nearest rank) of `values`, which it sorts; 0 when empty.
+fn percentile(values: &mut [f64], q: f64) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_by(f64::total_cmp);
+    values[((values.len() - 1) as f64 * q).round() as usize]
 }

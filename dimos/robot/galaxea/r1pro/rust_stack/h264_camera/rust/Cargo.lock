@@ -1109,7 +1109,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jetson-h264"
 version = "0.1.0"
-source = "git+https://github.com/jeff-hykin/jetson-h264?rev=9e88eda5114fd710e9c08bce693ddd66ec0048f6#9e88eda5114fd710e9c08bce693ddd66ec0048f6"
+source = "git+https://github.com/jeff-hykin/jetson-h264?rev=61300105e2245edebfff460d8e93aedc1a9924ee#61300105e2245edebfff460d8e93aedc1a9924ee"
 dependencies = [
  "anyhow",
  "libc",
