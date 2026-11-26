@@ -15,12 +15,27 @@
     lcm-extended.url = "github:jeff-hykin/lcm_extended";
     lcm-extended.inputs.nixpkgs.follows = "nixpkgs";
     lcm-extended.inputs.flake-utils.follows = "flake-utils";
+    # Python and its packages come from uv.lock, built by nix
+    pyproject-nix.url = "github:pyproject-nix/pyproject.nix";
+    pyproject-nix.inputs.nixpkgs.follows = "nixpkgs";
+    uv2nix.url = "github:pyproject-nix/uv2nix";
+    uv2nix.inputs.pyproject-nix.follows = "pyproject-nix";
+    uv2nix.inputs.nixpkgs.follows = "nixpkgs";
+    pyproject-build-systems.url = "github:pyproject-nix/build-system-pkgs";
+    pyproject-build-systems.inputs.pyproject-nix.follows = "pyproject-nix";
+    pyproject-build-systems.inputs.uv2nix.follows = "uv2nix";
+    pyproject-build-systems.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, flake-utils, lib, xome, diagon, lcm-extended, ... }:
+  outputs = { self, nixpkgs, flake-utils, lib, xome, diagon, lcm-extended, pyproject-nix, uv2nix, pyproject-build-systems, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
+        py = import ./nix/python.nix {
+          inherit pkgs uv2nix pyproject-nix pyproject-build-systems;
+          lib = pkgs.lib;
+          workspaceRoot = ./.;
+        };
 
         # ------------------------------------------------------------
         # 1. Shared package list (tool-chain + project deps)
@@ -48,41 +63,11 @@
           { vals.pkg=pkgs.unixtools.ifconfig; flags={}; }
           { vals.pkg=pkgs.unixtools.netstat;  flags={}; }
 
-          # when pip packages call cc with -I/usr/include, that causes problems on some machines, this swaps that out for the nix cc headers
-          # this is only necessary for pip packages from venv, pip packages from nixpkgs.python312Packages.* already have "-I/usr/include" patched with the nix equivalent
-          {
-            vals.pkg=(pkgs.writeShellScriptBin
-              "cc-no-usr-include"
-              ''
-                #!${pkgs.bash}/bin/bash
-                set -euo pipefail
-
-                real_cc="${pkgs.stdenv.cc}/bin/gcc"
-
-                args=()
-                for a in "$@"; do
-                case "$a" in
-                    -I/usr/include|-I/usr/local/include)
-                    # drop these
-                    ;;
-                    *)
-                    args+=("$a")
-                    ;;
-                esac
-                done
-
-                exec "$real_cc" "''${args[@]}"
-              ''
-            );
-            flags={};
-          }
 
           ### Python + static analysis
-          { vals.pkg=pkgs.python312;                    flags={}; vals.pythonMinorVersion="12";}
-          { vals.pkg=pkgs.python312Packages.pip;        flags={}; }
-          { vals.pkg=pkgs.python312Packages.setuptools; flags={}; }
-          { vals.pkg=pkgs.python312Packages.virtualenv; flags={}; }
-          { vals.pkg=pkgs.uv;                             flags={}; }
+          # interpreter + every dependency, from uv.lock; uv is only for editing the lock
+          { vals.pkg=py.editableEnv;                    flags={}; vals.pythonMinorVersion="12";}
+          { vals.pkg=pkgs.uv;                           flags={}; }
           { vals.pkg=pkgs.pre-commit;                   flags={}; }
 
           { vals.pkg=pkgs.cargo;                        flags={}; }
@@ -145,12 +130,8 @@
           { vals.pkg=diagon.legacyPackages.${system}.diagon;   flags={}; }
 
           ### LCM (Lightweight Communications and Marshalling)
-          # Only darwin took lcm's own python bindings before, and linux still
-          # gets them from the venv.
-          {
-            vals.pkg=lcm-extended.packages.${system}.lcm;
-            flags={ ldLibraryGroup=true; manualPythonPackages=pkgs.stdenv.hostPlatform.isDarwin; };
-          }
+          # the python `lcm` module comes from uv.lock like every other python package
+          { vals.pkg=lcm-extended.packages.${system}.lcm; flags.ldLibraryGroup=true; }
           { vals.pkg=pkgs.cyclonedds; flags.ldLibraryGroup=true; flags.packageConfGroup=true; }
         ];
 
@@ -171,12 +152,6 @@
             strAppend="/lib/pkgconfig";
             strJoin=":";
         });
-        manualPythonPackages = (aggregation.getAll {
-            hasAllFlags=[ "manualPythonPackages" ];
-            attrPath=[ "pkg" ];
-            strAppend="/lib/python3.${aggregation.mergedVals.pythonMinorVersion}/site-packages";
-            strJoin=":";
-        });
 
         # ------------------------------------------------------------
         # 3. Host interactive shell  →  `nix develop`
@@ -184,7 +159,6 @@
         shellHook = ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error
           if [ "$OSTYPE" = "linux-gnu" ]; then
-            export CC="cc-no-usr-include" # basically patching for nix
             # Create nvidia-only lib symlinks to avoid glibc conflicts
             NVIDIA_LIBS_DIR="/tmp/nix-nvidia-libs"
             mkdir -p "$NVIDIA_LIBS_DIR"
@@ -193,29 +167,19 @@
             done
           fi
           export LD_LIBRARY_PATH="$NVIDIA_LIBS_DIR:${pkgs.lib.makeLibraryPath ldLibraryPackages}:$LD_LIBRARY_PATH"
-          export LIBRARY_PATH="$LD_LIBRARY_PATH" # fixes python find_library for pyaudio
           export DISPLAY=:0
           export GI_TYPELIB_PATH="${giTypelibPackagesString}:$GI_TYPELIB_PATH"
           export PKG_CONFIG_PATH=${lib.escapeShellArg packageConfPackagesString}
-          export PYTHONPATH="$PYTHONPATH:"${lib.escapeShellArg manualPythonPackages}
-          # Strip 3.13 site-packages leaked by setup hooks of py-built tools
-          # (pre-commit etc). They shadow the uv-managed 3.12's _sysconfigdata,
-          # making sysconfig report SOABI=cpython-313, which trips setuptools
-          # wheel-tag validation.
-          export PYTHONPATH="$(printf '%s' "$PYTHONPATH" | tr ':' '\n' | grep -v '/python3\.13/' | paste -sd:)"
           export CYCLONEDDS_HOME="${pkgs.cyclonedds}"
           export CMAKE_PREFIX_PATH="${pkgs.cyclonedds}:$CMAKE_PREFIX_PATH"
-          # CC, CFLAGS, and LDFLAGS are bascially all for `pip install pyaudio`
-          export CFLAGS="$(pkg-config --cflags portaudio-2.0) $CFLAGS"
-          export LDFLAGS="-L$(pkg-config --variable=libdir portaudio-2.0) $LDFLAGS"
-
-          # without this alias, the pytest uses the non-venv python and fails
-          alias pytest="python -m pytest"
-
           PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
-          if [ -f "$PROJECT_ROOT/env/bin/activate" ]; then
-            . "$PROJECT_ROOT/env/bin/activate"
-          fi
+          # the editable env imports dimos from this checkout
+          export REPO_ROOT="$PROJECT_ROOT"
+          unset PYTHONPATH
+          # uv may edit uv.lock, but never builds or syncs an env of its own
+          export UV_NO_SYNC=1
+          export UV_PYTHON="${py.python}/bin/python"
+          export UV_PYTHON_DOWNLOADS=never
 
           [ -f "$PROJECT_ROOT/motd" ] && cat "$PROJECT_ROOT/motd"
           # Resolve the real hooks dir (shared across worktrees, where .git is a
@@ -293,6 +257,13 @@
       in {
         ## Local dev shell
         devShells = devShells;
+
+        ## dimos and its python deps, all from nix (`nix run .#dimos -- run go2-sim`)
+        packages.dimos = py.env;
+        packages.default = py.env;
+        packages.go2-sim = import ./nix/sim.nix { inherit pkgs; env = py.env; python = py.python; src = ./.; };
+        apps.go2-sim = { type = "app"; program = "${self.packages.${system}.go2-sim}/bin/go2-sim"; };
+        apps.dimos = { type = "app"; program = "${py.env}/bin/dimos"; };
 
         ## Layered docker image with DockerTools
         packages.devcontainer = pkgs.dockerTools.buildLayeredImage {
