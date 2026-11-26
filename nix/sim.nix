@@ -31,7 +31,13 @@ let
     ${pkgs.lib.concatMapStrings (name: "tar -xzf ${lfsArchive name} -C $out\n") dataNames}
   '';
 in
-pkgs.writeShellScriptBin "go2-sim" ''
+pkgs.writeShellApplication {
+  name = "go2-sim";
+  # GitPython (a dimos dependency) needs a git binary at import time
+  # dimos's system configurators run prlimit, sysctl and ip (as root) to raise limits
+  runtimeInputs = [ pkgs.coreutils pkgs.gitMinimal ]
+    ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.util-linux pkgs.procps pkgs.iproute2 ];
+  text = (''
   # dimos treats a directory holding .git as its project root and keeps data/ and logs/ there,
   # so give it a writable one whose dimos/ and data/ are the store's
   root="''${DIMOS_SIM_ROOT:-''${TMPDIR:-/tmp}/dimos-sim-root}"
@@ -41,5 +47,12 @@ pkgs.writeShellScriptBin "go2-sim" ''
     ln -sfn "$entry" "$root/data/$(basename "$entry")"
   done
   export PYTHONPATH="$root''${PYTHONPATH:+:$PYTHONPATH}"
+'' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+  # the mujoco viewer: nixpkgs' glfw (it finds X11/wayland), and libglvnd, which loads the
+  # driver from /run/opengl-driver as on NixOS
+  export PYGLFW_LIBRARY="''${PYGLFW_LIBRARY:-${pkgs.glfw}/lib/libglfw.so}"
+  export LD_LIBRARY_PATH="${pkgs.libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+'' + ''
   exec ${env}/bin/dimos run go2-sim "$@"
-''
+'');
+}
