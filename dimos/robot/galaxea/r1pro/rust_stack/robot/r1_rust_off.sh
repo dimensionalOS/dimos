@@ -15,6 +15,18 @@ if [ -n "$(dimos_runs)" ]; then
     [ -z "$(dimos_runs)" ] || { log "dimos run still up ($(dimos_runs | tr '\n' ' ')), vendor NOT started, abort"; exit 1; }
     log "dimos run stopped"
 fi
+# Whatever outlived the run (a module's child, the gateway Desktop started from this tree): SIGTERM by pid, then SIGKILL.
+left=$(staged_procs)
+if [ -n "$left" ]; then
+    log "still running from the staged tree: $(ps -o pid=,args= -p "$(echo $left | tr ' ' ,)" | cut -c1-120 | tr '\n' ';'); SIGTERM"
+    kill -TERM $left 2>/dev/null || true
+    for _ in 1 2 3 4 5; do
+        [ -z "$(staged_procs)" ] && break
+        sleep 1
+    done
+    left=$(staged_procs)
+    [ -n "$left" ] && { log "SIGKILL $left"; kill -KILL $left 2>/dev/null || true; }
+fi
 if [ -n "$run_dir" ] && [ -f "$run_dir/candump.pid" ]; then
     kill -INT "$(cat "$run_dir/candump.pid")" 2>/dev/null && log "candump stopped ($(wc -l < "$run_dir/can0.log") frames)"
     rm -f "$run_dir/candump.pid"

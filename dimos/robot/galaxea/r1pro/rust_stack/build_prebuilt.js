@@ -322,6 +322,9 @@ command
             `git archive ${sha} | ssh ${host} tar -x -C ${remote}/dimos`,
             () => $`git archive ${sha} | ssh ${host} tar -x -C ${remote}/dimos`.cwd(repo),
         )
+        // Without its dimos.yaml the tree is not a checkout to Desktop, so a run from it doesn't move Desktop's dimos
+        // gateway (and every app) off the robot's own checkout onto this one.
+        await onRobot(`rm -f ${remote}/dimos/dimos.yaml`)
         await onRobot(`cd ${remote}/dimos && ~/.local/bin/uv sync --frozen`)
         const recorder = "dimos/experimental/memory/rust/result/bin"
         await onRobot(

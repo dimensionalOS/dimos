@@ -18,6 +18,14 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 # pids of `dimos run` processes, any checkout ([d] keeps pgrep from matching a shell that names the pattern).
 dimos_runs() { pgrep -u "$USER" -f '[d]imos run' || true; }
 
+# pids of anything run from a staged tree (its venv's python, its bin/), this script and its callers excepted.
+staged_procs() {
+    local self=$$ pid
+    pgrep -u "$USER" -f "$(readlink -f "$STACK")/([0-9a-f]+|current)/(dimos/\.venv|bin)/" | while read -r pid; do
+        [ "$pid" = "$self" ] || [ "$pid" = "$PPID" ] || echo "$pid"
+    done
+}
+
 vendor_up() { tmux has-session -t "=$1" 2>/dev/null; }
 
 # Every descendant pid of $1.
