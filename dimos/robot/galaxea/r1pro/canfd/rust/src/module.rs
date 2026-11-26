@@ -103,17 +103,17 @@ pub struct R1ProCanFd {
     #[output(encode = DiagnosticArray::encode)]
     diagnostics: Output<DiagnosticArray>,
 
-    #[input(decode = Twist::decode, handler = on_cmd_vel)]
+    #[input(decode = Twist::decode)]
     cmd_vel: Input<Twist>,
-    #[input(decode = JointState::decode, handler = on_torso_command)]
+    #[input(decode = JointState::decode)]
     torso_command: Input<JointState>,
-    #[input(decode = JointState::decode, handler = on_left_arm_command)]
+    #[input(decode = JointState::decode)]
     left_arm_command: Input<JointState>,
-    #[input(decode = JointState::decode, handler = on_right_arm_command)]
+    #[input(decode = JointState::decode)]
     right_arm_command: Input<JointState>,
-    #[input(decode = Float32::decode, handler = on_left_gripper_command)]
+    #[input(decode = Float32::decode)]
     left_gripper_command: Input<Float32>,
-    #[input(decode = Float32::decode, handler = on_right_gripper_command)]
+    #[input(decode = Float32::decode)]
     right_gripper_command: Input<Float32>,
 
     #[config]
@@ -181,33 +181,22 @@ impl R1ProCanFd {
         }
     }
 
-    /// Ends the module when the bus fails, so the framework runs every teardown.
+    /// Hands every command to `transmit` until the bus fails, then ends the module so the framework runs every
+    /// teardown.
     async fn wait(&mut self) {
-        self.failed.notified().await;
-    }
-
-    async fn on_cmd_vel(&mut self, msg: Twist) {
-        self.transmit(Command::Chassis(msg));
-    }
-
-    async fn on_torso_command(&mut self, msg: JointState) {
-        self.transmit(Command::Torso(msg));
-    }
-
-    async fn on_left_arm_command(&mut self, msg: JointState) {
-        self.transmit(Command::LeftArm(msg));
-    }
-
-    async fn on_right_arm_command(&mut self, msg: JointState) {
-        self.transmit(Command::RightArm(msg));
-    }
-
-    async fn on_left_gripper_command(&mut self, msg: Float32) {
-        self.transmit(Command::LeftGripper(msg));
-    }
-
-    async fn on_right_gripper_command(&mut self, msg: Float32) {
-        self.transmit(Command::RightGripper(msg));
+        let failed = self.failed.clone();
+        loop {
+            let command = tokio::select! {
+                _ = failed.notified() => return,
+                Some(msg) = self.cmd_vel.recv() => Command::Chassis(msg),
+                Some(msg) = self.torso_command.recv() => Command::Torso(msg),
+                Some(msg) = self.left_arm_command.recv() => Command::LeftArm(msg),
+                Some(msg) = self.right_arm_command.recv() => Command::RightArm(msg),
+                Some(msg) = self.left_gripper_command.recv() => Command::LeftGripper(msg),
+                Some(msg) = self.right_gripper_command.recv() => Command::RightGripper(msg),
+            };
+            self.transmit(command);
+        }
     }
 
     /// TX PLUG-IN: every command input ends here. With `transmit` on, encode `command` with r1-canfd's transmit
