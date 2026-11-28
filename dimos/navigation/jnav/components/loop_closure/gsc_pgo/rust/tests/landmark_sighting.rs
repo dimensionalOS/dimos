@@ -14,7 +14,9 @@
 
 //! `solve_with_priors` landmark sightings correct a drifting closure-free square: rough-range bearings, or one tag pose.
 
-use dimos_gsc_pgo::big_picture_fit::{solve_with_priors, Edge, LandmarkSighting, SolveConfig};
+use dimos_gsc_pgo::big_picture_fit::{
+    solve_with_priors, Edge, GncBentState, LandmarkSighting, SolveConfig,
+};
 use dimos_gsc_pgo::landmarks::known_inverse;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 
@@ -81,6 +83,7 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
     let config = SolveConfig {
         gnc_variance_scale: 1.0,
         gnc_inlier_probability: 0.95,
+        gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,
         huber_weight_tolerance: 1e-4,
         evidence_core: false,
@@ -184,6 +187,7 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
     let config = SolveConfig {
         gnc_variance_scale: 1.0,
         gnc_inlier_probability: 0.95,
+        gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,
         huber_weight_tolerance: 1e-4,
         evidence_core: false,
@@ -346,6 +350,7 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
         let config = SolveConfig {
             gnc_variance_scale: 10.0,
             gnc_inlier_probability: 0.95,
+            gnc_bent_state: GncBentState::Rc4,
             huber_k: 1.345,
             huber_weight_tolerance: 1e-4,
             evidence_core: false,

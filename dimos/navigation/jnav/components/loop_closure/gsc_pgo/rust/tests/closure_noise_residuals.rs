@@ -14,7 +14,7 @@
 
 //! With closures stated 30x too loose, learning odometry noise alone underestimates it; learning closures too fixes both.
 
-use dimos_gsc_pgo::big_picture_fit::{solve, Edge, SolveConfig};
+use dimos_gsc_pgo::big_picture_fit::{solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 
 mod common;
@@ -106,6 +106,7 @@ fn helmert(with_closures: bool) -> (f64, f64, f64, f64) {
     let config = SolveConfig {
         gnc_variance_scale: 1.0,
         gnc_inlier_probability: 0.95,
+        gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,
         huber_weight_tolerance: 1e-4,
         evidence_core: false,

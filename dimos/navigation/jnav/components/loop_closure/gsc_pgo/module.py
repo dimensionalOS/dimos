@@ -217,6 +217,9 @@ class PGOConfig(NativeModuleConfig):
     closure_robust_huber_k: float = 1.345
     # Huber reweighting repeats until no kept closure's weight moves more than this (GNC's settled tolerance), at most 100 rounds
     closure_robust_huber_weight_tolerance: float = 1e-4
+    # GNC's bent state: "rc4" = rounds warm-start, the final solve also runs from the solve's start and the lower cost wins;
+    # "gtsam" = every GNC round starts from the solve's start (GTSAM's GncOptimizer), one final solve from it
+    gnc_bent_state_handling: str = "rc4"
 
     # reject closures the graph is already surer of than ICP
     closure_uninformative_gate: bool = True

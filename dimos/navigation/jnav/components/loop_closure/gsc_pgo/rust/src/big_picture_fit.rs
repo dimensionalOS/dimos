@@ -41,12 +41,31 @@ pub struct Edge {
     pub variances: [f64; 6],
 }
 
+/// `gnc_bent_state_handling`: LM from GNC's last state cannot undo a large bend its looser rounds put in (stiff edges on
+/// long levers leave its steps no descent), so a solve that rejects the closures that bent it would publish the bend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "native",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "lowercase")
+)]
+pub enum GncBentState {
+    /// Each GNC round warm-starts from the last; after GNC iterated, the final solve runs from both GNC's end state and
+    /// the solve's start, and the lower final cost wins.
+    Rc4,
+    /// Each GNC round starts from the solve's start (as GTSAM's GncOptimizer), so no bend is inherited; after GNC
+    /// iterated, the final solve runs once from the start.
+    Gtsam,
+}
+
 #[derive(Clone)]
 pub struct SolveConfig {
     /// Closure variances are multiplied by this while GNC decides inliers (looser, so drift alone is not an outlier).
     pub gnc_variance_scale: f64,
     /// Probability that an inlier closure's residual is within GNC's threshold (sets the chi-square cutoff).
     pub gnc_inlier_probability: f64,
+    /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
+    pub gnc_bent_state: GncBentState,
     /// Huber threshold on a kept closure's whitened residual; 0 = plain least squares.
     pub huber_k: f64,
     /// Huber reweighting repeats until no closure's weight moves more than this (at most 100 rounds, GNC's cap).
@@ -329,6 +348,8 @@ fn solve_from(
         landmark,
         landmark_rotation,
     };
+    // the solve's start (the seed where it fits, else the odometry), which `GncBentState` may solve from again
+    let start_state = state.clone();
     let sightings = &sightings[..];
     let pattern = Pattern::new(
         free,
@@ -445,6 +466,9 @@ fn solve_from(
                     *w = tls(r, 1.0, mu);
                 }
             }
+            if config.gnc_bent_state == GncBentState::Gtsam {
+                state = start_state.clone();
+            }
             converged = levenberg_marquardt(
                 &mut state,
                 &pattern,
@@ -523,46 +547,58 @@ fn solve_from(
         .collect();
 
     // the kept closures at their own variances, Huber-weighted
-    let mut huber = kept.clone();
-    for _ in 0..100 {
-        levenberg_marquardt(
-            &mut state,
-            &pattern,
-            odometry,
-            closures,
-            &huber,
-            unary,
-            &unary_kept,
-            sightings,
-            &sighting_kept,
-            1e-5,
-        );
-        let mut moved: f64 = 0.0;
-        for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
-            let r = whitened_squared(e, &state).sqrt();
-            let weight = if config.huber_k > 0.0 && r > config.huber_k {
-                k * config.huber_k / r
-            } else {
-                k
-            };
-            moved = moved.max((weight - *h).abs());
-            *h = weight;
+    let polish = |mut state: State| {
+        let mut huber = kept.clone();
+        for _ in 0..100 {
+            levenberg_marquardt(
+                &mut state,
+                &pattern,
+                odometry,
+                closures,
+                &huber,
+                unary,
+                &unary_kept,
+                sightings,
+                &sighting_kept,
+                1e-5,
+            );
+            let mut moved: f64 = 0.0;
+            for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
+                let r = whitened_squared(e, &state).sqrt();
+                let weight = if config.huber_k > 0.0 && r > config.huber_k {
+                    k * config.huber_k / r
+                } else {
+                    k
+                };
+                moved = moved.max((weight - *h).abs());
+                *h = weight;
+            }
+            if moved <= config.huber_weight_tolerance {
+                break;
+            }
         }
-        if moved <= config.huber_weight_tolerance {
-            break;
+        let error = 0.5
+            * cost(
+                &state,
+                odometry,
+                closures,
+                &huber,
+                unary,
+                &unary_kept,
+                sightings,
+                &sighting_kept,
+            );
+        (state, huber, error)
+    };
+    // only GNC's rounds bend the graph: without them the final solve continues from where the start's LM left it
+    let (state, huber, error) = match config.gnc_bent_state {
+        _ if gnc_iterations == 0 => polish(state),
+        GncBentState::Rc4 => {
+            let (from_gnc, from_start) = (polish(state), polish(start_state));
+            if from_start.2 < from_gnc.2 { from_start } else { from_gnc }
         }
-    }
-    let error = 0.5
-        * cost(
-            &state,
-            odometry,
-            closures,
-            &huber,
-            unary,
-            &unary_kept,
-            sightings,
-            &sighting_kept,
-        );
+        GncBentState::Gtsam => polish(start_state),
+    };
     let relative_position_covariance = relative_position_covariances(
         &state,
         &pattern,

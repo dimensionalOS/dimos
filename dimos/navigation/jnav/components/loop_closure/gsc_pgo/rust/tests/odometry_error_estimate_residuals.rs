@@ -14,7 +14,7 @@
 
 //! `odometry_error_estimate_evidence` recovers odometry noise stated 25x too high (xy) and 7x too low (yaw).
 
-use dimos_gsc_pgo::big_picture_fit::{solve, Edge, SolveConfig};
+use dimos_gsc_pgo::big_picture_fit::{solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 
 mod common;
@@ -84,6 +84,7 @@ fn residuals_measure_translation_and_heading_noise_apart() {
     let config = SolveConfig {
         gnc_variance_scale: 1.0,
         gnc_inlier_probability: 0.95,
+        gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,
         huber_weight_tolerance: 1e-4,
         evidence_core: false,

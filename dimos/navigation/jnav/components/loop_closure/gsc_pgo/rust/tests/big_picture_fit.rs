@@ -14,7 +14,7 @@
 
 //! The pose graph on a drifted square: a true closure closes it, a false one is voted out.
 
-use dimos_gsc_pgo::big_picture_fit::{consistent_closures, solve, Edge, SolveConfig};
+use dimos_gsc_pgo::big_picture_fit::{consistent_closures, solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 
 const SIDE: usize = 40;
@@ -80,6 +80,7 @@ fn a_true_closure_closes_the_drift_and_a_false_one_is_rejected() {
         &SolveConfig {
             gnc_variance_scale: 10.0,
             gnc_inlier_probability: 0.95,
+            gnc_bent_state: GncBentState::Rc4,
             huber_k: 1.345,
             huber_weight_tolerance: 1e-4,
             evidence_core: false,
@@ -143,6 +144,7 @@ fn relative_covariance_of_a_chain_is_its_odometry_error_estimate() {
     let config = SolveConfig {
         gnc_variance_scale: 10.0,
         gnc_inlier_probability: 0.95,
+        gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,
         huber_weight_tolerance: 1e-4,
         evidence_core: false,
@@ -252,6 +254,7 @@ fn look_alike_square() -> (Vec<f64>, f64, f64) {
         &SolveConfig {
             gnc_variance_scale: 10.0,
             gnc_inlier_probability: 0.95,
+            gnc_bent_state: GncBentState::Rc4,
             huber_k: 1.345,
             huber_weight_tolerance: 1e-4,
             evidence_core: false,
@@ -344,6 +347,7 @@ fn closures_agree_around_a_drifting_cycle() {
     let config = SolveConfig {
         gnc_variance_scale: 1.0,
         gnc_inlier_probability: 0.99,
+        gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,
         huber_weight_tolerance: 1e-4,
         evidence_core: false,
