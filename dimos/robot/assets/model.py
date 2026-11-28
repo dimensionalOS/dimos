@@ -226,8 +226,8 @@ class UsdModel:
         """The frame edges no joint makes, as fixed joints: a frame on its path-parent where its own prim transform puts it."""
         from dimos.robot.assets.usd_utils.frames import usd_frame_edges
 
-        # A floating joint's child keeps its rest pose here; what moves it (odometry) is another parent.
-        jointed = {joint.child_link for joint in self.joints if joint.type != "floating"}
+        # A floating or planar joint's child keeps its rest pose here; what moves it (odometry) is another parent.
+        jointed = {joint.child_link for joint in self.joints if joint.type not in _UNPOSABLE}
         return tuple(
             _fixed_edge(parent, child, transform)
             for parent, child, transform in usd_frame_edges(self.usd, self.asset_root)
@@ -260,8 +260,8 @@ class UsdModel:
 
     @cached_property
     def _single_position_joints(self) -> tuple[JointDescription, ...]:
-        # A floating joint has no single position: what moves its child (odometry) is another parent.
-        return tuple(joint for joint in self.joints if joint.type != "floating")
+        # A floating or planar joint has no single position: what moves its child (odometry) is another parent.
+        return tuple(joint for joint in self.joints if joint.type not in _UNPOSABLE)
 
     @cached_property
     def _static_joints(self) -> JointTransforms:
@@ -296,6 +296,7 @@ class UsdModel:
 
 
 _USD_SUFFIXES = frozenset({".usd", ".usda"})
+_UNPOSABLE = frozenset({"floating", "planar"})
 
 
 def _fixed_edge(parent: str, child: str, transform: NDArray[np.float64]) -> JointDescription:
