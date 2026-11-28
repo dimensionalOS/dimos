@@ -624,7 +624,7 @@ def test_hardware_without_a_usd_is_refused() -> None:
 
 
 def test_a_role_names_its_frame_on_tf_and_the_composed_usd_relates_it_to_its_prim() -> None:
-    """A role's frame goes out as <namespace>/<role>, and the provided USD's DimosFramesAPI turns that back into its prim; an unnamed frame stays its prim path."""
+    """A role's frame is <namespace>/<role> on tf, and DimosFramesAPI maps it back to its prim."""
     pytest.importorskip("pxr")
     from pxr import Sdf, Usd
 
