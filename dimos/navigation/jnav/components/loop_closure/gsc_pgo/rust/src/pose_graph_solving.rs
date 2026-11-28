@@ -183,8 +183,6 @@ impl GscPgo {
         if self.solving.is_none() && self.unsolved() {
             self.dispatch_solve();
         }
-        // after the GNC side, so a GNC solve adopted on this step makes a fast path result from before it stale
-        moved |= self.step_fast_path();
         moved
     }
     /// Whether a closure or a world position arrived after the newest solve started.
@@ -351,8 +349,6 @@ impl GscPgo {
     pub fn finish(&mut self) -> bool {
         // a closure search still running lands now; from here on the debounce and merge run inline
         self.land_remaining_closure_search();
-        // the final graph is GNC's: a fast path job still out is dropped
-        self.fast_path_job = None;
         let mut moved = false;
         while self.adoption_busy() {
             moved |= self.step_adoption(true);
@@ -666,7 +662,6 @@ impl GscPgo {
             ..
         } = finished;
         self.graph_version += 1;
-        self.adopted_solves += 1;
         if !landmark_ids.is_empty() {
             self.landmarks = landmark_ids
                 .into_iter()
@@ -770,7 +765,13 @@ impl GscPgo {
         }
         // the solve's closure weights swapped in (its thread built them): a closure committed while it ran stays unjudged
         let evidence = solution.odometry_error_estimate_evidence;
-        self.fast_path_superseded(&solution.closure_weights);
+        let now = (self.scans_seen, self.newest_scan_time());
+        for (latency, &weight) in self.closure_latency.iter_mut().zip(&solution.closure_weights) {
+            if latency.gnc.is_none() {
+                latency.gnc = Some(now);
+                latency.gnc_kept = Some(weight > 0.5);
+            }
+        }
         self.committed_closures
             .adopt(std::sync::Arc::new(std::mem::take(&mut solution.closure_weights)));
         self.simplify_note_adoption();
