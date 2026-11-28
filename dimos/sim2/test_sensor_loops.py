@@ -433,7 +433,7 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
 
     from dimos.robot.assets.model import UsdModel
     from dimos.robot.assets.usd_utils.layers import usd_under_namespace
-    from dimos.sim2.scene import layer_file, toy_robot
+    from dimos.sim2.scene import TOY, layer_file
     from dimos.sim2.sim import (
         ODOM_FRAME,
         ROBOT,
@@ -447,7 +447,7 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     room = UsdModel.from_file(scene).with_frames(
         {"dog": ("scene", (*SPOT_XY, 0.0), (0.0, 0.0, SPOT_YAW))}
     )
-    dog = toy_robot().with_frames(
+    dog = UsdModel.from_file(TOY).with_frames(
         {
             "lidar": ("toy/Geometry/base/head", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
             "l1": ("toy/Geometry/base", (0.0, 0.0, 0.0), (np.pi, 0.0, 0.0)),

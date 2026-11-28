@@ -25,7 +25,8 @@ from dimos.core.stream import Out
 from dimos.mapping.voxels.keys import KEY_OFFSET, pack_indices, unpack_keys
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.frames import usd_frame_pose, usd_world_frame_prims
+from dimos.robot.assets.usd_utils.frames import usd_frame_pose, world_frame_prims
+from dimos.robot.assets.usd_utils.pxr import open_stage
 from dimos.sim2.mujoco.sensor_mount import SensorMount
 from dimos.sim2.mujoco.sensor_world import WorldView, rotation_matrix
 from dimos.sim2.sim import ODOM_FRAME, SimSensorConfig
@@ -73,14 +74,10 @@ class L1Voxels:
         distance, _ = raycaster.cast(origin, directions, config.max_range)
         hit = distance > 0
         hits = _moved(from_world, origin + directions[hit] * distance[hit, None])
-        self._cells = np.union1d(self._cells, self._keys(hits))
+        keys = np.unique(pack_indices(np.floor(hits / config.cell).astype(np.int64) + KEY_OFFSET))
+        self._cells = np.union1d(self._cells, keys)
         self._cells = self._crop(self._cells, _moved(from_world, center))
         return np.asarray((unpack_keys(self._cells) + 0.5) * config.cell, dtype=np.float64)
-
-    def _keys(self, points: NDArray[np.float64]) -> NDArray[np.int64]:
-        return np.unique(
-            pack_indices(np.floor(points / self.config.cell).astype(np.int64) + KEY_OFFSET)
-        )
 
     def _crop(self, keys: NDArray[np.int64], center: NDArray[np.float64]) -> NDArray[np.int64]:
         config = self.config
@@ -144,7 +141,7 @@ class SimL1(ViewSensor):
             )
         # A robot's id is its namespace, the tf frame of the mount it started on.
         world = self.world_layer().read_text()
-        mount = usd_frame_pose(world, usd_world_frame_prims(world)[rider])
+        mount = usd_frame_pose(world, world_frame_prims(open_stage(world))[rider])
         return str(announced.cbor[ODOM_FRAME]), np.asarray(np.linalg.inv(mount), dtype=np.float64)
 
     def _center(self, rider: str | None, origin: NDArray[np.float64]) -> NDArray[np.float64]:
