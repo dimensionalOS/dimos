@@ -45,7 +45,7 @@ def applies_api(prim: Prim, api: str) -> bool:
 
 
 def frame_prims(stage: Stage, named: Iterable[str] = ()) -> list[Prim]:
-    """Every prim that carries a frame, parents before children: each rigid body and the prims above it, each spawn point, and each prim path ``named``."""
+    """Every prim that carries a frame, parents before children: each rigid body and the prims above it, each spawn point, each prim a DimosFramesAPI rel names, and each prim path ``named``."""
     pxr = load_pxr()
     framed = {pxr.Sdf.Path(f"/{path}") for path in named}
     default = stage.GetDefaultPrim()
@@ -63,6 +63,8 @@ def frame_prims(stage: Stage, named: Iterable[str] = ()) -> list[Prim]:
                 ]
         elif applies_api(prim, SPAWN_API):
             framed.add(prim.GetPath())
+        if has_frames_api(prim):
+            framed.update(named_frame_paths(prim))
     for prim in bodies:
         while prim and prim.GetPath() != pxr.Sdf.Path.absoluteRootPath:
             framed.add(prim.GetPath())
@@ -140,6 +142,16 @@ _NAMESPACE_ATTR = "dimos:namespace"
 def has_frames_api(prim: Prim) -> bool:
     """Whether ``prim`` applies DimosFramesAPI (a schema never registered)."""
     return applies_api(prim, FRAMES_API)
+
+
+def named_frame_paths(top: Prim) -> list[Any]:
+    """The prims a DimosFramesAPI prim names as tf frames, one per ``dimos:frame:<tf id>`` rel."""
+    return [
+        target
+        for rel in top.GetRelationships()
+        if rel.GetName().startswith(_FRAME_REL)
+        for target in rel.GetTargets()
+    ]
 
 
 def usd_with_frame_names(
