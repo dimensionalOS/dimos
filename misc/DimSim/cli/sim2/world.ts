@@ -2,7 +2,7 @@
  * DimSim's Rapier physics as a sim2 backend: one world, stepped only when asked.
  *
  * Reads one JSON request per line on stdin and writes one JSON reply per line on stdout:
- *   {op:"init", timestep, bodies:[scene_data.v1 body], robots:[{id, pos, yaw, halfExtents, center, mass}]}
+ *   {op:"init", timestep, bodies:[scene_data.v1 body], robots:[{id, pos, yaw, halfExtents, center, mass, planar}]}
  *   {op:"velocity", entity, linear:[x,y,z], angular:[x,y,z]}   (a robot's, in world axes, held)
  *   {op:"step", steps}  -> {time, entities:{name:{pos, quat, velocity, acceleration, yaw?}}}  (only the awake and
  *   those that fell asleep since the last reply: Rapier's sleeping bodies have not moved; init's reply has every one)
@@ -43,6 +43,7 @@ interface Robot {
     halfExtents: V3
     center: V3 // the box's center from the root body
     mass: number
+    planar: boolean // its height is no servo's, so it keeps the one it starts at
 }
 
 // The character controller's settings, as DimSim's ServerPhysics has them.
@@ -60,7 +61,7 @@ let time = 0
 const named = new Map<string, any>() // entity -> rigid body
 const robots = new Map<
     string,
-    { body: any; collider: any; controller: any; yaw: number; linear: V3; angular: V3 }
+    { body: any; collider: any; controller: any; yaw: number; linear: V3; angular: V3; planar: boolean }
 >()
 const motions = new Map<string, { velocity: number[]; acceleration: number[] }>() // entity -> its motion after the last timestep
 const awake = new Set<string>() // the entities the last reply held awake
@@ -139,8 +140,10 @@ function addRobot(robot: Robot): void {
     )
     const controller = world.createCharacterController(CONTROLLER_OFFSET)
     controller.setUp({ x: 0, y: 0, z: 1 })
-    controller.enableAutostep(MAX_STEP_HEIGHT, 0.15, true)
-    controller.enableSnapToGround(GROUND_SNAP)
+    if (!robot.planar) {
+        controller.enableAutostep(MAX_STEP_HEIGHT, 0.15, true)
+        controller.enableSnapToGround(GROUND_SNAP)
+    }
     controller.setSlideEnabled(true)
     controller.setMaxSlopeClimbAngle((MAX_SLOPE_DEG * Math.PI) / 180)
     // Walking into a dynamic body pushes it, as hard as a body this heavy would.
@@ -153,6 +156,7 @@ function addRobot(robot: Robot): void {
         yaw: robot.yaw,
         linear: [0, 0, 0],
         angular: [0, 0, 0],
+        planar: robot.planar,
     })
     named.set(robot.id, body)
 }
@@ -161,7 +165,7 @@ function moveRobots(dt: number): void {
     for (const robot of robots.values()) {
         robot.yaw += robot.angular[2] * dt
         const [vx, vy, vz] = robot.linear
-        const desired = { x: vx * dt, y: vy * dt, z: vz * dt + GRAVITY * dt * dt * 0.5 }
+        const desired = { x: vx * dt, y: vy * dt, z: robot.planar ? 0 : vz * dt + GRAVITY * dt * dt * 0.5 }
         robot.controller.computeColliderMovement(
             robot.collider,
             desired,
@@ -169,7 +173,11 @@ function moveRobots(dt: number): void {
         )
         const moved = robot.controller.computedMovement()
         const at = robot.body.translation()
-        robot.body.setNextKinematicTranslation({ x: at.x + moved.x, y: at.y + moved.y, z: at.z + moved.z })
+        robot.body.setNextKinematicTranslation({
+            x: at.x + moved.x,
+            y: at.y + moved.y,
+            z: robot.planar ? at.z : at.z + moved.z,
+        })
         robot.body.setNextKinematicRotation({
             x: 0,
             y: 0,

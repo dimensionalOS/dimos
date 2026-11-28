@@ -230,7 +230,10 @@ class WorldMirror:
         }
         if self._snapshot is None or (self.entities and mentioned <= self.entities.keys()):
             return
-        self._load(self._snapshot()["entities"], message.ts)
+        snapshot = self._snapshot()
+        self._load(snapshot["entities"], snapshot["ts"])
+        if snapshot["frame"] > self.frame:
+            self.frame, self.ts, self.time = snapshot["frame"], snapshot["ts"], snapshot["ts"] / 1e9
 
     def _load(self, entities: dict[int, dict[str, Any]], ts: int) -> None:
         for entity_id, state in entities.items():
@@ -260,31 +263,42 @@ class WorldMirror:
 
     def apply(self, message: WorldObservations) -> None:
         with self.lock:
+            before = self.frame
             self._catch_up(message)
-            self.received = []
-            for item in message.cbor_key_values:
-                value = cbor2.loads(bytes(item.value))
-                if item.key == PATH:
-                    self.entities.setdefault(item.entity_id, Entity(value))
-                    self.ids[value] = item.entity_id
-                entity = self.entities.get(item.entity_id)
-                if entity is not None:
-                    entity.cbor[item.key] = value
-                self.received.append((item.entity_id, item.key, value))
-            for item in message.body_states:
-                entity = self.entities.get(item.entity_id)
-                if entity is not None:
-                    entity._move((item.pose, item.velocity, item.acceleration), message.ts)
-            for item in message.joint_states:
-                entity = self.entities.get(item.entity_id)
-                if entity is not None:
-                    entity.joint = np.array([item.position, item.velocity, item.effort])
-            self.frame, self.ts, self.time = message.frame, message.ts, message.ts / 1e9
+            # A frame the mirror already holds (a snapshot was taken after it) would move it backward.
+            if message.frame > self.frame:
+                self._apply_frame(message)
+            elif self.frame == before:
+                return
+            else:
+                # Caught up to a snapshot, which says what is, not what this frame changed.
+                self.received = []
             waiters, self._waiters = self._waiters, []
         for loop, future in waiters:
             loop.call_soon_threadsafe(_resolve, future)
         for listener in self._listeners:
             listener(self)
+
+    def _apply_frame(self, message: WorldObservations) -> None:
+        self.received = []
+        for item in message.cbor_key_values:
+            value = cbor2.loads(bytes(item.value))
+            if item.key == PATH:
+                self.entities.setdefault(item.entity_id, Entity(value))
+                self.ids[value] = item.entity_id
+            entity = self.entities.get(item.entity_id)
+            if entity is not None:
+                entity.cbor[item.key] = value
+            self.received.append((item.entity_id, item.key, value))
+        for item in message.body_states:
+            entity = self.entities.get(item.entity_id)
+            if entity is not None:
+                entity._move((item.pose, item.velocity, item.acceleration), message.ts)
+        for item in message.joint_states:
+            entity = self.entities.get(item.entity_id)
+            if entity is not None:
+                entity.joint = np.array([item.position, item.velocity, item.effort])
+        self.frame, self.ts, self.time = message.frame, message.ts, message.ts / 1e9
 
     def entity(self, path: str) -> Entity | None:
         with self.lock:

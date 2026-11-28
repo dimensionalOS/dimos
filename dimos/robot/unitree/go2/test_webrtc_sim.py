@@ -158,3 +158,6 @@ def test_its_camera_sends_jpegs_with_its_lens_stamped_as_the_frame_was_drawn(
     assert (jpeg.ts, jpeg.frame_id) == (3.0, "main/camera_optical")
     assert (jpeg.decode().width, jpeg.decode().height) == (info.width, info.height)
     assert [i.ts for i in infos] == [3.0]
+    # The lens it renders with: centered, square pixels.
+    fx, _, cx, _, fy, cy = info.K[:6]
+    assert (fx, cx, cy) == (fy, info.width / 2, info.height / 2)

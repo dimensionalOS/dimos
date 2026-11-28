@@ -22,7 +22,7 @@ import pytest
 
 from dimos.core.hardware_file_client import fetch_hardware_files
 from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles, hardware_file_topics
-from dimos.core.test_hardware_files import _robot
+from dimos.core.test_hardware_files import _FOREARM, _HULL, _robot
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.files.FileInfo import FileInfo
 from dimos.robot.assets.usd_utils.assets import asset_hash, resolve_usd_assets
@@ -129,21 +129,23 @@ def Xform "robot"
         assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/base")
 
 
-def test_a_sublayer_also_called_hardware_usda_is_fetched_as_itself(tmp_path: Path) -> None:
+def test_a_layer_also_called_hardware_usda_is_fetched_as_itself(tmp_path: Path) -> None:
     from pxr import Usd
 
     root = tmp_path / "robot"
     (root / "base").mkdir(parents=True)
-    (root / "base" / HARDWARE_USD).write_text('#usda 1.0\n\ndef Xform "base"\n{\n}\n')
+    (root / "base" / HARDWARE_USD).write_text(
+        '#usda 1.0\n(\n    defaultPrim = "base"\n)\n\ndef Xform "base"\n{\n    def Xform "plate"\n    {\n    }\n}\n'
+    )
     robot = root / "robot.usda"
     robot.write_text(
-        '#usda 1.0\n(\n    subLayers = [@base/hardware.usda@]\n)\n\ndef Xform "robot"\n{\n}\n'
+        '#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @base/hardware.usda@\n)\n{\n}\n'
     )
     namespace = f"files_{uuid.uuid4().hex[:8]}"
     with _providing(robot, namespace) as (_files, announce):
         announce()
         usd = fetch_hardware_files(namespace, tmp_path / "cache")
-        assert Usd.Stage.Open(str(usd)).GetPrimAtPath("/base")
+        assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/plate")
 
 
 def test_a_relative_cache_still_links_to_its_files(
@@ -192,3 +194,42 @@ def test_a_layer_that_names_itself_is_fetched_once_and_one_not_provided_is_skipp
         requests.stop()
         responses.stop()
     assert sorted(asked) == sorted([HARDWARE_USD, "a.usda", "gone.usda"])
+
+
+def _part(mesh: bytes, prim: str = "part") -> str:
+    return (
+        f'#usda 1.0\n(\n    defaultPrim = "{prim}"\n)\n\ndef Mesh "{prim}" (\n    assetInfo = {{\n'
+        f'        asset identifier = @mesh.obj@\n        string version = "{asset_hash(mesh)}"\n'
+        f"    }}\n)\n{{\n}}\n"
+    )
+
+
+def test_each_copy_of_a_part_gets_its_own_files_even_when_declared_or_alike(
+    tmp_path: Path,
+) -> None:
+    from pxr import Usd
+
+    root = tmp_path / "robot"
+    meshes = {"a": _HULL, "b": _HULL, "c": _FOREARM}
+    for directory, mesh in meshes.items():
+        (root / directory).mkdir(parents=True)
+        (root / directory / "mesh.obj").write_bytes(mesh)
+        (root / directory / "part.usda").write_text(_part(mesh))
+    declared = asset_hash((root / "a" / "part.usda").read_bytes())
+    # left and right are alike once rewritten; extra shares right's prim but not its mesh; left declares its layer's sha256.
+    (root / "robot.usda").write_text(
+        '#usda 1.0\n(\n    defaultPrim = "robot"\n)\n\ndef Xform "robot"\n{\n'
+        f'    def Xform "left" (\n        assetInfo = {{\n            asset identifier = @a/part.usda@\n'
+        f'            string version = "{declared}"\n        }}\n'
+        "        prepend references = @a/part.usda@\n    )\n    {\n    }\n"
+        '    def Xform "right" (\n        prepend references = [@b/part.usda@, @c/part.usda@]\n    )\n'
+        "    {\n    }\n}\n"
+    )
+    namespace = f"files_{uuid.uuid4().hex[:8]}"
+    with _providing(root / "robot.usda", namespace) as (_files, announce):
+        announce()
+        usd = fetch_hardware_files(namespace, tmp_path / "cache")
+    # One mesh link per part copy, each beside the layer that names it.
+    linked = sorted(path.read_bytes() for path in usd.parent.rglob("*.obj"))
+    assert linked == sorted([_HULL, _HULL, _FOREARM])
+    assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/right")
