@@ -48,6 +48,8 @@ exclude = [
     "**/*.svg",
     "**/*.tcss",
     "**/*.usda",
+    # The AgX tone curve's LUT, which a camera renders through.
+    "sim2/mujoco/assets/*.npz",
     # orchestration workflow files (not every Cargo.toml / pyproject.toml)
     "orchestration/**/*.toml",
     "robot/**/blueprints/**/*.toml",

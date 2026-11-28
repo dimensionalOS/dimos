@@ -92,21 +92,23 @@ class Renders:
         if dimmer == 1.0 and direct:
             renderer.update_scene(data, camera=camera, scene_option=self._options)
             return renderer.render().copy()
-        model, sky = self.model, mujoco.mjtRndFlag.mjRND_SKYBOX
-        lights = model.light_ambient.copy(), model.light_diffuse.copy(), model.light_specular.copy()
-        emission, shown = model.mat_emission.copy(), renderer.scene.flags[sky]
-        model.light_ambient *= dimmer
-        model.light_diffuse *= dimmer * direct
-        model.light_specular *= dimmer * direct
-        model.mat_emission *= dimmer
+        # Dimmed in this renderer's own scene, never the model, which views rendering in other threads share.
+        sky = mujoco.mjtRndFlag.mjRND_SKYBOX
+        shown = renderer.scene.flags[sky]
         # The skybox's texels were scaled for the undimmed light, so a dimmed image leaves it out.
         renderer.scene.flags[sky] = int(shown and dimmer == 1.0)
         try:
             renderer.update_scene(data, camera=camera, scene_option=self._options)
+            scene = renderer.scene
+            for light in scene.lights[: scene.nlight]:
+                if not light.headlight:
+                    light.ambient *= dimmer
+                    light.diffuse *= dimmer * direct
+                    light.specular *= dimmer * direct
+            for geom in scene.geoms[: scene.ngeom]:
+                geom.emission *= dimmer
             return renderer.render().copy()
         finally:
-            model.light_ambient[:], model.light_diffuse[:], model.light_specular[:] = lights
-            model.mat_emission[:] = emission
             renderer.scene.flags[sky] = shown
 
     def render_each(
