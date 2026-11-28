@@ -70,6 +70,25 @@ def test_replays_odometry_from_sqlite_and_mcap(tmp_path: Path, suffix: str) -> N
     assert [message.lcm_encode() for message in received] == [recorded.lcm_encode()]
 
 
+def test_retry_after_recording_becomes_available(tmp_path: Path) -> None:
+    path = tmp_path / "g1.db"
+    module = G1Replay(dataset=str(path))
+    received: list[Odometry] = []
+    module.pointlio_odometry.subscribe(received.append)
+    try:
+        with pytest.raises(FileNotFoundError):
+            module.start()
+        with SqliteStore(path=str(path)) as store:
+            store.stream("pointlio_odometry", Odometry).append(Odometry(ts=2.0), ts=2.0)
+        module.start()
+        assert not received
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+        assert [msg.ts for msg in received] == [2.0]
+    finally:
+        module.stop()
+
+
 def test_replay_logs_source_duration_and_completion(tmp_path, mocker):
     path = tmp_path / "g1.db"
     with SqliteStore(path=str(path)) as store:
