@@ -17,7 +17,6 @@ from collections.abc import Iterable, Sequence
 import copy
 from pathlib import Path
 import sys
-from typing import Any
 
 import mujoco
 import numpy as np
@@ -27,7 +26,6 @@ from scipy.spatial.transform import Rotation
 from dimos.sim2.mujoco.lights import apply_lights, dome_sky
 from dimos.sim2.mujoco.look import (
     ambient_headroom,
-    blank_textures,
     light_headroom,
     linear_textures,
     scale_light,
@@ -48,12 +46,6 @@ _GRAVITY = np.array([0.0, 0.0, -9.81])
 _HIDDEN_GROUP = 5
 
 
-def _open_stage(scene: Path) -> Any:
-    from dimos.robot.assets.usd_utils.pxr import load_pxr
-
-    return load_pxr().Usd.Stage.Open(str(scene))
-
-
 class MujocoView:
     def __init__(
         self,
@@ -65,14 +57,22 @@ class MujocoView:
         self._quality = quality
         self._robots = set(ids)
         # Held while the view is built, so each reader of the scene below shares its parsed layers instead of reparsing them.
-        stage = _open_stage(Path(scene)) if Path(scene).suffix.lower() in USD_SUFFIXES else None
+        stage = None
+        if Path(scene).suffix.lower() in USD_SUFFIXES:
+            from dimos.robot.assets.usd_utils.pxr import load_pxr
+
+            stage = load_pxr().Usd.Stage.Open(str(scene))
         spec = compile_world(scene, ids=self._robots)
         # Only a camera draws the world, and decoding a scene's textures can take gigabytes a view.
         self._draws = mount is None or mount.kind == "camera"
         if stage is not None:
             apply_lights(spec, Path(scene))
         if not self._draws:
-            blank_textures(spec)
+            # Every texture one blank pixel, for a view that never renders; deleting them takes ~14 ms each.
+            for texture in spec.textures:
+                texture.file, texture.data = "", b""
+                texture.builtin = mujoco.mjtBuiltin.mjBUILTIN_FLAT
+                texture.width = texture.height = 1
         elif stage is not None:
             _textured_materials_win(spec)
         if mount is not None:
