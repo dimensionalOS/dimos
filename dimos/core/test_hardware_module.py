@@ -37,29 +37,50 @@ from dimos.core.stream import IO
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.joint_transforms import joint_position
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.robot.assets.model import UsdModel
 
-_ARM_URDF = """<robot name="arm">
-  <link name="base"/>
-  <link name="forearm"/>
-  <joint name="elbow" type="revolute">
-    <parent link="base"/><child link="forearm"/>
-    <origin xyz="0 0 0.5"/><axis xyz="0 0 1"/>
-    <limit lower="-3" upper="3" effort="1" velocity="1"/>
-  </joint>
-</robot>"""
+_BODY = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
 
-_CAMERA_URDF = """<robot name="camera">
-  <link name="camera_link"/>
-  <link name="optical"/>
-  <joint name="optical_joint" type="fixed">
-    <parent link="camera_link"/><child link="optical"/><origin xyz="0.02 0 0"/>
-  </joint>
-</robot>"""
+_ARM_USD = f"""#usda 1.0
+(defaultPrim = "arm")
+def Xform "arm" {{
+    def Xform "base" {_BODY} {{
+        def Xform "forearm" {_BODY} {{
+            double3 xformOp:translate = (0, 0, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }}
+    }}
+    def PhysicsRevoluteJoint "elbow" {{
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </arm/base>
+        rel physics:body1 = </arm/base/forearm>
+        point3f physics:localPos0 = (0, 0, 0.5)
+        float physics:lowerLimit = -171.88734
+        float physics:upperLimit = 171.88734
+    }}
+}}
+"""
+
+_CAMERA_USD = f"""#usda 1.0
+(defaultPrim = "camera")
+def Xform "camera" {{
+    def Xform "camera_link" {_BODY} {{
+        def Xform "optical" {_BODY} {{
+            double3 xformOp:translate = (0.02, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }}
+    }}
+    def PhysicsFixedJoint "optical_joint" {{
+        rel physics:body0 = </camera/camera_link>
+        rel physics:body1 = </camera/camera_link/optical>
+        point3f physics:localPos0 = (0.02, 0, 0)
+    }}
+}}
+"""
 
 
 def _arm_usd() -> UsdModel:
-    model = UsdModel.from_robot_model(RobotModel.from_urdf_string(_ARM_URDF))
+    model = UsdModel.from_layer(_ARM_USD)
     return model.with_frames({"wrist": ("arm/base/forearm", (0.0, 0.0, 0.1), (0.0, 0.0, 0.0))})
 
 
@@ -73,7 +94,7 @@ class Arm(HardwareModule):
 
 
 class WristCameraConfig(HardwareModuleConfig):
-    usd: UsdModel = UsdModel.from_robot_model(RobotModel.from_urdf_string(_CAMERA_URDF))
+    usd: UsdModel = UsdModel.from_layer(_CAMERA_USD)
 
 
 class WristCamera(HardwareModule):
@@ -144,7 +165,7 @@ def test_a_sensor_namespaced_without_its_parent_is_refused() -> None:
 
 
 def _camera_with(frame: str) -> UsdModel:
-    camera = UsdModel.from_robot_model(RobotModel.from_urdf_string(_CAMERA_URDF))
+    camera = UsdModel.from_layer(_CAMERA_USD)
     return camera.with_frames({frame: ("camera/camera_link", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))})
 
 
@@ -408,32 +429,55 @@ def test_a_subclass_publishes_its_moving_edges_through_the_checked_tf_port(
     )
 
 
-_LINKAGE_URDF = """<robot name="linkage">
-  <link name="base"/><link name="a"/><link name="b"/><link name="c"/><link name="d"/>
-  <joint name="hinge" type="revolute">
-    <parent link="base"/><child link="a"/>
-    <origin xyz="0.1 -0.2 0.3" rpy="0.4 -0.5 0.6"/><axis xyz="1 2 -3"/>
-    <limit lower="-3" upper="3" effort="1" velocity="1"/>
-  </joint>
-  <joint name="slide" type="prismatic">
-    <parent link="a"/><child link="b"/>
-    <origin xyz="0 0.2 0" rpy="-0.3 0.2 1.1"/><axis xyz="0 1 1"/>
-    <limit lower="-1" upper="1" effort="1" velocity="1"/>
-  </joint>
-  <joint name="follower" type="revolute">
-    <parent link="b"/><child link="c"/>
-    <origin xyz="0 0 0.1" rpy="3.0 0 0"/><axis xyz="0 0 1"/>
-    <limit lower="-3" upper="3" effort="1" velocity="1"/>
-    <mimic joint="hinge" multiplier="-2" offset="0.25"/>
-  </joint>
-  <joint name="weld" type="fixed">
-    <parent link="c"/><child link="d"/><origin xyz="0.3 0 0" rpy="0 1.2 0"/>
-  </joint>
-</robot>"""
+_LINKAGE_USD = f"""#usda 1.0
+(defaultPrim = "linkage")
+def Xform "linkage" {{
+    def Xform "base" {_BODY} {{
+        def Xform "a" {_BODY} {{
+            def Xform "b" {_BODY} {{
+                def Xform "c" {_BODY} {{
+                    def Xform "d" {_BODY} {{}}
+                }}
+            }}
+        }}
+    }}
+    def PhysicsRevoluteJoint "hinge" {{
+        uniform token physics:axis = "X"
+        rel physics:body0 = </linkage/base>
+        rel physics:body1 = </linkage/base/a>
+        point3f physics:localPos0 = (0.1, -0.2, 0.3)
+        quatf physics:localRot0 = (0.8, 0.4, -0.4, 0.2)
+        float physics:lowerLimit = -171.88734
+        float physics:upperLimit = 171.88734
+    }}
+    def PhysicsPrismaticJoint "slide" {{
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </linkage/base/a>
+        rel physics:body1 = </linkage/base/a/b>
+        point3f physics:localPos0 = (0, 0.2, 0)
+        quatf physics:localRot0 = (0.6, 0, 0.8, 0)
+        float physics:lowerLimit = -1
+        float physics:upperLimit = 1
+    }}
+    def PhysicsRevoluteJoint "follower" {{
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </linkage/base/a/b>
+        rel physics:body1 = </linkage/base/a/b/c>
+        point3f physics:localPos0 = (0, 0, 0.1)
+        quatf physics:localRot0 = (0, 1, 0, 0)
+    }}
+    def PhysicsFixedJoint "weld" {{
+        rel physics:body0 = </linkage/base/a/b/c>
+        rel physics:body1 = </linkage/base/a/b/c/d>
+        point3f physics:localPos0 = (0.3, 0, 0)
+        quatf physics:localRot0 = (0.8, 0, 0.6, 0)
+    }}
+}}
+"""
 
 
 class LinkageConfig(HardwareModuleConfig):
-    usd: UsdModel = UsdModel.from_robot_model(RobotModel.from_urdf_string(_LINKAGE_URDF))
+    usd: UsdModel = UsdModel.from_layer(_LINKAGE_USD)
 
 
 class Linkage(HardwareModule):
