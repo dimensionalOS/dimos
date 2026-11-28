@@ -28,7 +28,7 @@ from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.sensor_world import WorldView, open_view, robot_ids
 from dimos.sim2.mujoco.view import MujocoView
 from dimos.sim2.mujoco.world import compile_world
-from dimos.sim2.scene import layer_file, toy_robot
+from dimos.sim2.scene import TOY, layer_file
 from dimos.sim2.sim import ROBOT, WorldMirror, WorldWriter, compose_usds
 
 SCENE = Path(__file__).parent / "assets" / "scene.usda"
@@ -56,7 +56,7 @@ _TEXTURED = (
 
 def _compose(housed: bool = False) -> Path:
     head = "toy/Geometry/base/head"
-    robot = toy_robot().with_frames(
+    robot = UsdModel.from_file(TOY).with_frames(
         {
             "imu": ("toy/Geometry/base", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
             "eye": (head, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
