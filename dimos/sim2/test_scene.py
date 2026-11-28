@@ -29,7 +29,7 @@ from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils import lfs
-from dimos.robot.assets.usd_utils.frames import usd_frame_names, usd_with_frames
+from dimos.robot.assets.usd_utils.frames import usd_frame_names
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2 import scene
 from dimos.sim2.scene import (
@@ -221,10 +221,10 @@ def _toy_usd(name: str = "toy", physics_scene: bool = False) -> str:
 
 
 def _welds(stage: Any) -> list[Any]:
-    return [prim for prim in stage.Traverse() if prim.GetTypeName() == "PhysicsJoint"]
+    return [prim for prim in stage.Traverse() if prim.GetName() == "weld"]
 
 
-def test_a_mounted_part_overlays_under_its_mount_welded_with_no_offset_if_it_has_a_body() -> None:
+def test_a_mounted_part_overlays_under_its_mount_welded_where_it_stands() -> None:
     root = _toy_usd(physics_scene=True)
     arm = usd_under_namespace(_toy_usd("arm_sub", physics_scene=True), _MOUNT)
     composed = overlay_usds(root, [(arm, _MOUNT)])
@@ -238,7 +238,7 @@ def test_a_mounted_part_overlays_under_its_mount_welded_with_no_offset_if_it_has
         f"/{_MOUNT}/arm_sub/base_link"
     )
     (weld,) = _welds(stage)
-    assert weld.GetDisplayName() == "base_link_mount"
+    assert weld.IsA(UsdPhysics.FixedJoint)
     assert str(weld.GetRelationship("physics:body0").GetTargets()[0]) == f"/{_MOUNT}"
     assert str(weld.GetRelationship("physics:body1").GetTargets()[0]) == (
         f"/{_MOUNT}/arm_sub/base_link"
@@ -251,14 +251,18 @@ def test_a_mounted_part_overlays_under_its_mount_welded_with_no_offset_if_it_has
     assert scenes == ["/PhysicsScene"]
     assert usd_frame_names(composed) == usd_frame_names(root) | usd_frame_names(arm)
 
-    # A part mounts on an added frame, and one without a rigid body is not welded.
-    grown = usd_with_frames(
-        _toy_usd(), [("spot", "toy/base_link", (1.0, 2.0, 0.0), (0.0, 0.0, 0.0))]
+    # A part on a plain prim (a site) is welded to the body above it, where the prim puts it.
+    spot = "toy/base_link/spot"
+    sited = _toy_usd().replace(
+        'def Cube "box" {',
+        'def Xform "spot" {\ndouble3 xformOp:translate = (1, 2, 0)\n'
+        'uniform token[] xformOpOrder = ["xformOp:translate"]\n}\ndef Cube "box" {',
     )
-    arm = usd_under_namespace(_toy_usd("arm_sub"), "toy/base_link/spot")
-    stage = _stage(overlay_usds(grown, [(arm, "toy/base_link/spot")]))
-    assert stage.GetPrimAtPath("/toy/base_link/spot").HasAPI(UsdPhysics.RigidBodyAPI)
-    assert stage.GetPrimAtPath("/toy/base_link/spot/arm_sub/base_link")
+    arm = usd_under_namespace(_toy_usd("arm_sub"), spot)
+    stage = _stage(overlay_usds(sited, [(arm, spot)]))
+    (weld,) = _welds(stage)
+    assert str(weld.GetRelationship("physics:body0").GetTargets()[0]) == "/toy/base_link"
+    assert weld.GetAttribute("physics:localPos0").Get() == Gf.Vec3f(1.0, 2.0, 0.0)
 
     marker = '#usda 1.0\n(defaultPrim = "marker")\ndef Xform "marker" {}\n'
     stage = _stage(overlay_usds(_toy_usd(), [(usd_under_namespace(marker, _MOUNT), _MOUNT)]))
