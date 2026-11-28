@@ -25,8 +25,9 @@ import numpy as np
 from numpy.typing import NDArray
 import pytest
 
-# linux-aarch64 has no usd-core wheel, and every scene here is a USD layer.
+# Every scene here is a USD layer, which MuJoCo reads only with mujoco-usd (none on Python 3.10 or linux-aarch64).
 pytest.importorskip("pxr")
+pytest.importorskip("mujoco._usd")
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
