@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""A USD stage's bodies as DimSim's Rapier world reads them: a rigid body is dynamic, any other prim fixed."""
+"""A USD stage's bodies as DimSim's Rapier world reads them: a rigid body is dynamic unless welded to the world, any other prim fixed."""
 
 import base64
 from collections.abc import Iterable, Sequence
@@ -33,6 +33,7 @@ def stage_bodies(
     """Every body of the stage and the meshes they use, but those of ``exclude``."""
     cache = pxr.UsdGeom.BBoxCache(pxr.Usd.TimeCode.Default(), PURPOSES)
     owners = tuple(exclude)
+    welded = _welded_to_world(pxr, stage, owners)
     bodies: dict[str, dict[str, Any]] = {}
     frames: dict[str, Any] = {}
     meshes: dict[str, dict[str, str]] = {}
@@ -45,6 +46,8 @@ def stage_bodies(
             continue
         rigid = _rigid_body(pxr, prim)
         owner = rigid if rigid is not None else prim
+        if rigid is not None and rigid.GetPath().pathString in welded:
+            rigid = None
         path = owner.GetPath().pathString
         if path not in bodies:
             pose, frames[path] = _pose(pxr, owner)
@@ -70,6 +73,26 @@ def is_guide(pxr: Any, prim: Any) -> bool:
 
 def _owned(path: str, owners: Sequence[str]) -> bool:
     return any(f"/{owner}/" in path or path.startswith(f"{owner}/") for owner in owners)
+
+
+def _welded_to_world(pxr: Any, stage: Any, owners: Sequence[str]) -> set[str]:
+    """The bodies a fixed joint holds to the world (no body0, or one in no rigid body); a joint between scene bodies is refused."""
+    welded = set()
+    for prim in stage.Traverse():
+        if not prim.IsA(pxr.UsdPhysics.Joint) or _owned(prim.GetPath().pathString, owners):
+            continue
+        joint = pxr.UsdPhysics.Joint(prim)
+        held = [str(path) for path in joint.GetBody1Rel().GetTargets()]
+        holders = [stage.GetPrimAtPath(path) for path in joint.GetBody0Rel().GetTargets()]
+        to_world = not any(holder and _rigid_body(pxr, holder) is not None for holder in holders)
+        if prim.IsA(pxr.UsdPhysics.FixedJoint) and to_world:
+            welded.update(held)
+        elif not all(_owned(path, owners) for path in held):
+            raise ValueError(
+                f"{prim.GetPath()} joins {held} to {[str(h.GetPath()) for h in holders]}: the dimsim "
+                f"world has only free bodies and bodies welded to the world, no joint between bodies"
+            )
+    return welded
 
 
 def _rigid_body(pxr: Any, prim: Any) -> Any:

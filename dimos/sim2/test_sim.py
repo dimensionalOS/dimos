@@ -19,6 +19,7 @@ import sys
 import time
 from types import SimpleNamespace
 
+from dimos_lcm.world_msgs import WorldObservations
 import numpy as np
 import pytest
 
@@ -190,3 +191,24 @@ def test_ticks_wait_for_the_first_frame_and_frames_are_stamped_in_wall_time() ->
     writer.rebase(1.0)
     frame = writer.end_frame(1.0 + PERIOD)
     assert frame.ts / 1e9 == pytest.approx(time.time() + PERIOD, abs=SLACK)
+
+
+def test_a_mirror_caught_up_from_a_snapshot_never_moves_back_to_older_frames() -> None:
+    writer = WorldWriter()
+    writer.add("box")
+    still = [0.0] * 6
+
+    def frame_at(x: float, sim_time: float) -> WorldObservations:
+        writer.body_state("box", [x, 0, 0, 0, 0, 0, 1], still, still)
+        return writer.end_frame(sim_time)
+
+    first, second = frame_at(1.0, 0.1), frame_at(2.0, 0.2)
+    mirror = WorldMirror()
+    mirror._snapshot = writer.snapshot
+    # The first frame it hears is older than the snapshot it catches up from.
+    for late in (first, second):
+        mirror.apply(late)
+        box = mirror.entity("box")
+        assert box is not None and box.pose is not None
+        assert (mirror.frame, box.pose[0]) == (second.frame, 2.0)
+    assert mirror.ts == second.ts

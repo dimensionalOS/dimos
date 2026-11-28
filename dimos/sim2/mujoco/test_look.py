@@ -190,6 +190,8 @@ def test_the_render_settings_tone_map_makes_a_view_render_linear_light_and_a_dom
         assert stage_tone_map(_scene(settings=settings)) == tone_map
     assert stage_tone_map(SCENE) is None
 
+    # With no dome, the lights alone set the headroom.
+    assert MujocoView(_scene(settings=neutral))._headroom > 0
     bright = 'def DomeLight "sky"\n{\n    float inputs:intensity = 3\n}'
     assert MujocoView(_scene(bright)).model.light_ambient[0] == pytest.approx([3, 3, 3])
     # Scaled into MuJoCo's 8 bits, to be scaled back up after the read.
