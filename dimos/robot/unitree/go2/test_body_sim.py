@@ -28,10 +28,10 @@ pytestmark = pytest.mark.self_hosted
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
+from dimos.robot.assets.usd_utils.frames import applies_api
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.robot.unitree.go2.body_sim import GO2_BODY, GO2_JOINT_NAMES, Go2BodySim
-from dimos.sim2.body import is_site
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.scene import LOGISTICS, scene_usd
 from dimos.sim2.sim import compose_usds, read_actions
@@ -69,7 +69,7 @@ def test_its_mounts_and_imu_are_isaac_sim_sites_and_its_odometry_holds_its_body(
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "a robot", usd.asset_root))
     for frame in [*Go2BodySim.mounts, go2.config.imu_site]:
-        assert is_site(stage.GetPrimAtPath(f"/{frame}")), frame
+        assert applies_api(stage.GetPrimAtPath(f"/{frame}"), "IsaacSiteAPI"), frame
     assert go2.frame.lidar == f"{_SPOT}/lidar"
     assert go2.frame.camera == f"{_SPOT}/camera"
     # Nothing static places its body: its odometry does.
