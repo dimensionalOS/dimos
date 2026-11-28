@@ -30,13 +30,15 @@ from dimos.constants import CACHE_DIR
 from dimos.core.hardware_module import HardwareModuleConfig, Mount, Mounts
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.usd_utils.frames import SPAWN_API, applies_api
+from dimos.robot.assets.usd_utils.joints import weld
 from dimos.robot.assets.usd_utils.lfs import pull_usd_assets
 from dimos.robot.assets.usd_utils.pxr import (
     Layer,
     Prim,
     Pxr,
     Stage,
-    frame_name,
+    frame_path,
     layer_from,
     load_pxr,
 )
@@ -115,23 +117,9 @@ def _without_physics_scenes(pxr: Pxr, usd: str) -> Layer:
 
 
 def _weld_to_mount(pxr: Pxr, world: Stage, part: Stage, mount_frame: str) -> None:
-    mount_path = pxr.Sdf.Path(f"/{mount_frame}")
-    root_link = _first_link(pxr, part, mount_path)
-    if root_link is None:
-        return
-    # The part's own top prim, the child of its mount on the way to its first link.
-    top = next(
-        path for path in root_link.GetPath().GetPrefixes() if path.GetParentPath() == mount_path
-    )
-    name = str(pxr.Tf.MakeValidIdentifier(f"{mount_frame}_mount"))
-    joint = pxr.UsdPhysics.Joint.Define(world, top.AppendChild(name))
-    joint.CreateBody0Rel().SetTargets([mount_path])
-    joint.CreateBody1Rel().SetTargets([root_link.GetPath()])
-    joint.CreateLocalPos0Attr(pxr.Gf.Vec3f(0.0, 0.0, 0.0))
-    joint.CreateLocalRot0Attr(pxr.Gf.Quatf(1.0, 0.0, 0.0, 0.0))
-    joint.CreateLocalPos1Attr(pxr.Gf.Vec3f(0.0, 0.0, 0.0))
-    joint.CreateLocalRot1Attr(pxr.Gf.Quatf(1.0, 0.0, 0.0, 0.0))
-    joint.GetPrim().SetDisplayName(f"{frame_name(root_link)}_mount")
+    root_link = _first_link(pxr, part, pxr.Sdf.Path(f"/{mount_frame}"))
+    if root_link is not None:
+        weld(world, mount_frame, frame_path(root_link))
 
 
 def _first_link(pxr: Pxr, stage: Stage, path: Any) -> Prim:
@@ -146,7 +134,6 @@ def _first_link(pxr: Pxr, stage: Stage, path: Any) -> Prim:
 
 # Spawn points: a scene's ``DimosSpawnAPI`` prims (schema/generatedSchema.usda), each a pose plus the guide-purpose volume it accepts.
 
-SPAWN_API = "DimosSpawnAPI"
 _SCHEMA = Path(__file__).parent / "schema"
 # Volumes are float scales, so a part exactly as big as its spot may overshoot it by float32 rounding.
 _FIT_SLACK = float(np.finfo(np.float32).eps)
@@ -173,11 +160,8 @@ def register_spawn_schema() -> None:
 
 
 def is_spawn_point(prim: Prim) -> bool:
-    """Whether ``prim`` applies DimosSpawnAPI, read off its apiSchemas, so it holds whether or not the schema was registered in time."""
-    if SPAWN_API in prim.GetAppliedSchemas():
-        return True
-    listed = prim.GetMetadata("apiSchemas")
-    return listed is not None and SPAWN_API in listed.ApplyOperations([])
+    """Whether ``prim`` applies DimosSpawnAPI, whether or not the schema was registered in time."""
+    return applies_api(prim, SPAWN_API)
 
 
 def spawn_points(stage: Stage) -> list[SpawnPoint]:
@@ -249,19 +233,6 @@ def spawn_volume_paths(layer: Path) -> set[str]:
     }
 
 
-def with_spawn_frames(usd: str, root: Path | str | None = None) -> str:
-    """``usd`` with each spawn point made a tf frame: a rigid body welded where it stands to the rigid body it is under."""
-    pxr = load_pxr()
-    layer = layer_from(pxr, usd, "a scene", root)
-    stage = pxr.Usd.Stage.Open(layer)
-    cache = pxr.UsdGeom.XformCache()
-    for prim in stage.Traverse():
-        if not is_spawn_point(prim) or prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
-            continue
-        _weld_where_it_stands(pxr, stage, cache, prim)
-    return str(layer.ExportToString())
-
-
 def check_spawn_fits(root_usd: str, mounted: Sequence[tuple[str, str]]) -> None:
     """Refuse a mounted (usd, mount frame) whose bounding box does not fit in the spawn point it is mounted on."""
     pxr = load_pxr()
@@ -312,25 +283,6 @@ def _box(low: Iterable[float], high: Iterable[float]) -> str:
     return "x".join(f"{b - a:.2f}" for a, b in zip(low, high, strict=True)) + " m"
 
 
-def _weld_where_it_stands(pxr: Pxr, stage: Stage, cache: Any, prim: Prim) -> None:
-    body = prim.GetParent()
-    while body and not body.IsPseudoRoot() and not body.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
-        body = body.GetParent()
-    pxr.UsdPhysics.RigidBodyAPI.Apply(prim)
-    joint = pxr.UsdPhysics.FixedJoint.Define(stage, prim.GetPath().AppendChild("spawn_joint"))
-    if body and not body.IsPseudoRoot():
-        joint.CreateBody0Rel().SetTargets([body.GetPath()])
-        relative, _ = cache.ComputeRelativeTransform(prim, body)
-    else:
-        relative = cache.GetLocalToWorldTransform(prim)
-    joint.CreateBody1Rel().SetTargets([prim.GetPath()])
-    transform = pxr.Gf.Transform(relative)
-    joint.CreateLocalPos0Attr(pxr.Gf.Vec3f(transform.GetTranslation()))
-    joint.CreateLocalRot0Attr(pxr.Gf.Quatf(transform.GetRotation().GetQuat()))
-    joint.CreateLocalPos1Attr(pxr.Gf.Vec3f(0.0, 0.0, 0.0))
-    joint.CreateLocalRot1Attr(pxr.Gf.Quatf(1.0, 0.0, 0.0, 0.0))
-
-
 def _prim_specs(layer: Layer) -> Iterable[Any]:
     stack = list(layer.rootPrims)
     while stack:
@@ -353,24 +305,24 @@ if importlib.util.find_spec("pxr") is not None:
 
 
 def scene_usd(path: Path) -> UsdModel:
-    """A scene file as a scene's USD: its Git LFS files fetched and each spawn point made a tf frame."""
+    """A scene file as a scene's USD, its Git LFS files fetched; each spawn point is a tf frame."""
     from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 
     pull_lfs_files([path])
     text = path.read_text()
     pull_usd_assets([text], root=path.parent)
-    return UsdModel.from_layer(with_spawn_frames(text, path.parent), path)
+    return UsdModel.from_layer(text, path)
 
 
 class SpawnMounts(Mounts):
-    """A scene file's spawn points as its mounts, read from the file the first time one is asked for."""
+    """A scene file's spawn points as its mounts, and any other prims of it ``named`` (mount name -> prim path), read from the file the first time one is asked for."""
 
-    def __init__(self, path: Path) -> None:
-        self._path = path
+    def __init__(self, path: Path, **named: str) -> None:
+        self._path, self._named = path, named
 
     def _read(self) -> None:
         if "_frames" not in vars(self):
-            Mounts.__init__(self, *spawn_frames_in_file(self._path))
+            Mounts.__init__(self, *spawn_frames_in_file(self._path), **self._named)
 
     def __getattr__(self, name: str) -> Mount:
         if name.startswith("_"):
@@ -392,17 +344,8 @@ class SimSceneConfig(HardwareModuleConfig):
 
     @model_validator(mode="after")
     def _check_spawn_points(self) -> "SimSceneConfig":
-        frames = self.usd.tf_frames
-        unframed = [
-            point.frame
-            for point in scene_spawn_points(self.usd.usd, self.usd.asset_root)
-            if point.frame not in frames
-        ]
-        if unframed:
-            raise ValueError(
-                f"the {SPAWN_API} prims {unframed} are not tf frames; load a scene with "
-                f"scene_usd(), which makes each one a frame"
-            )
+        # Refuses a scene with no spawn points, or one whose spawn point has no volume.
+        scene_spawn_points(self.usd.usd, self.usd.asset_root)
         return self
 
 
