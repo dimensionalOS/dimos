@@ -42,10 +42,17 @@ let
     '';
   };
   # native libraries wheels expect from the system
-  # libraries wheels dlopen by name (ctypes), which nix's library search never sees: point the
-  # lookup at the nix copy
+  # source patches for things nix changes under a package: libraries it dlopens by name (ctypes),
+  # which nix's library search never sees, and files it copies out of the read-only store
   so = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
   dlopenPatches = {
+    # copies its include/ out of the (read-only) store keeping the modes, so a later rmtree of
+    # the generated output fails for a non-root user
+    dimos-cdrgen = ''
+      substituteInPlace $out/${python.sitePackages}/dimos_cdrgen/cpp.py --replace-fail \
+        'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True)' \
+        'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True, copy_function=shutil.copyfile); [p.chmod(p.stat().st_mode | 0o200) for p in [output / "include", *(output / "include").rglob("*")]]'
+    '';
     soundfile = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
       substituteInPlace $out/${python.sitePackages}/soundfile.py --replace-fail \
         "_explicit_libname = 'libsndfile.so'" \
