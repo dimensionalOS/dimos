@@ -12,12 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Fetches a HardwareModule's files over its hardware_file_request/response into a local cache that pxr and mujoco open.
-
-Every file is kept once at ``<cache>/<sha256 hex>/<name>``. A module's ``hardware.usda`` is kept the
-same way, and the directory holding it is laid out as the module provides it: each file it reaches
-is linked in at its relative path, so the names in the layers resolve as they do on the module.
-"""
+"""Fetches a HardwareModule's files into a cache at ``<sha256 hex>/<name>``, linked in as the module lays them out."""
 
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -156,7 +151,7 @@ def _held(tree: Path, uri: str) -> str | None:
 def _fetch_named(
     asking: _Asking, cache: Path, tree: Path, uri: str, stored: Path, visited: set[str]
 ) -> None:
-    """Fetch what the layer at ``uri`` names that is not kept yet, link it into the tree, and do the same for each layer among it not yet ``visited``."""
+    """Fetch and link in what the layer at ``uri`` names, then recurse into each layer not yet ``visited``."""
     pxr = load_pxr()
     if pxr.Sdf.FileFormat.FindByExtension(Path(uri).suffix[1:]) is None:
         return

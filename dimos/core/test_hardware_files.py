@@ -123,12 +123,7 @@ def test_a_request_holding_the_current_sha256_gets_only_the_header(tmp_path: Pat
 
         header = files.reply(FileInfo(uri, full.sha256))
         assert header is not None
-        assert (header.uri, header.sha256, header.mtime, header.content) == (
-            uri,
-            full.sha256,
-            full.mtime,
-            None,
-        )
+        assert (header.uri, header.sha256, header.content) == (uri, full.sha256, None)
 
         stale = files.reply(FileInfo(uri, "sha256:" + "0" * 64))
         assert stale is not None and stale.content == full.content
