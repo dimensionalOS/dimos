@@ -164,3 +164,14 @@ def test_a_position_command_drives_its_joints_with_groot_s_gains_once_the_world_
             )
         ]
     ]
+
+
+def test_its_static_tf_goes_out_through_its_checked_tf_port(
+    g1: G1BodySim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dimos.core.stream import IO
+
+    monkeypatch.setattr(IO, "publish", lambda _port, msg: None)
+    # Every edge it republishes, the mount holding its odometry frame included, is one it declares.
+    g1._create_tfbuffer(None).publish(*g1.static_transforms(ts=0.0))
+    assert (g1.namespace, g1.attach_frame) in g1.tf_edge_ids
