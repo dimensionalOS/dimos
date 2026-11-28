@@ -22,34 +22,41 @@ use crate::candidates::similarity_discovery::Descriptor;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-const CHUNK: usize = 1024;
-const CHUNKS: usize = 1 << 15;
+/// One arena segment: segment k holds slots 2^k - 1 .. 2^(k+1) - 1, so `usize::BITS` segments cover every index.
+type Segment<T> = Box<[OnceLock<T>]>;
 
-/// One arena chunk of `CHUNK` slots.
-type Chunk<T> = Box<[OnceLock<T>]>;
-
-/// A chunked arena, each slot set once; readers only read slots below a length they were handed.
+/// A segmented arena, each slot set once; readers only read slots below a length they were handed. Segments double
+/// in size (Dechev et al. 2006's lock-free vector layout), so it has no capacity limit and no chunk size to pick.
 struct Arena<T> {
-    chunks: Box<[OnceLock<Chunk<T>>]>,
+    segments: [OnceLock<Segment<T>>; usize::BITS as usize],
+}
+
+/// (segment, slot in it) of `index`: index + 1 = 2^segment + slot.
+fn locate(index: usize) -> (usize, usize) {
+    let position = index + 1;
+    let segment = (usize::BITS - 1 - position.leading_zeros()) as usize;
+    (segment, position - (1 << segment))
 }
 
 impl<T> Arena<T> {
     fn new() -> Arena<T> {
         Arena {
-            chunks: (0..CHUNKS).map(|_| OnceLock::new()).collect(),
+            segments: std::array::from_fn(|_| OnceLock::new()),
         }
     }
     fn set(&self, index: usize, value: T) {
-        let chunk = self.chunks[index / CHUNK]
-            .get_or_init(|| (0..CHUNK).map(|_| OnceLock::new()).collect());
-        if chunk[index % CHUNK].set(value).is_err() {
+        let (segment, slot) = locate(index);
+        let segment = self.segments[segment]
+            .get_or_init(|| (0..1usize << segment).map(|_| OnceLock::new()).collect());
+        if segment[slot].set(value).is_err() {
             panic!("arena slot {index} set twice");
         }
     }
     fn get(&self, index: usize) -> &T {
-        self.chunks[index / CHUNK]
+        let (segment, slot) = locate(index);
+        self.segments[segment]
             .get()
-            .and_then(|chunk| chunk[index % CHUNK].get())
+            .and_then(|segment| segment[slot].get())
             .expect("arena slot read before it was set")
     }
 }
@@ -340,5 +347,31 @@ impl Closures {
     /// Adopt a solve's weights (the closures dispatched to it): an `Arc` swap.
     pub(crate) fn adopt(&mut self, weights: Arc<Vec<f64>>) {
         self.weights = weights;
+    }
+}
+
+#[cfg(test)]
+mod arena_tests {
+    use super::{locate, Appended};
+
+    /// Segments tile the indices with no gap or overlap, and an appended sequence reads back what it was given.
+    #[test]
+    fn segments_tile_every_index() {
+        assert_eq!(locate(0), (0, 0));
+        assert_eq!((locate(1), locate(2), locate(3)), ((1, 0), (1, 1), (2, 0)));
+        for index in 1..5000usize {
+            let ((a, i), (b, j)) = (locate(index - 1), locate(index));
+            assert!((b == a && j == i + 1) || (b == a + 1 && j == 0 && i + 1 == 1 << a), "{index}");
+        }
+        assert_eq!(locate(usize::MAX - 1), (usize::BITS as usize - 1, (1 << (usize::BITS - 1)) - 1));
+        let mut sequence = Appended::default();
+        for k in 0..3000usize {
+            sequence.push(k * 7);
+        }
+        let snapshot = sequence.clone();
+        sequence.push(1);
+        assert_eq!(snapshot.len(), 3000);
+        assert!((0..3000).all(|k| snapshot[k] == k * 7));
+        assert_eq!(sequence[3000], 1);
     }
 }

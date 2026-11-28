@@ -94,7 +94,8 @@ impl GscPgo {
         if let Some(evidence) = evidence {
             for c in 0..4 {
                 let (sum, r) = evidence[c];
-                if r > 0.5 && sum.is_finite() {
+                // any redundancy measures it (the prior keeps a weak one near the stated estimate)
+                if r > 0.0 && sum.is_finite() {
                     // the solve whitens at the stated estimate, so the residuals' ln scale is 0
                     let (dispatched, prior_sd) = (0.0, self.learned_odometry_error_estimate_prior()[c]);
                     ln_odometry[c] = crate::odometry_error_estimate::residual_ln_ratio(

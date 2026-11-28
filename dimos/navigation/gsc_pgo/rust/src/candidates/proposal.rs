@@ -97,7 +97,7 @@ impl GscPgo {
         diag.target_time = self.key_poses.fixed(target_idx).time;
         diag.target_xyz = self.key_poses.position(target_idx);
         diag.candidate_distance = mat3::norm(&mat3::sub(&diag.source_xyz, &diag.target_xyz));
-        if diag.from_scan_context && sc_second > 1e-6 {
+        if diag.from_scan_context && sc_second > 0.0 {
             diag.scan_context_best = sc_best;
             diag.scan_context_second = sc_second;
             diag.lowe_ratio = sc_best / sc_second;
@@ -149,7 +149,7 @@ impl GscPgo {
             return;
         }
         // extra tries grow with pressure under a square root: retries far down the match list rarely close
-        let extra = (1.0 / (1.0 - rejected.pressure).max(f64::EPSILON))
+        let extra = (1.0 / (1.0 - rejected.pressure))
             .ceil()
             .min(self.scan_context_config.candidate_top_k.saturating_sub(1) as f64);
         let allowed = 1 + extra.sqrt().floor() as usize;
