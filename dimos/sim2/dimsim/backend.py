@@ -377,6 +377,8 @@ class DimSimBackend:
             "halfExtents": ((high - low) / 2).tolist(),
             "center": ((high + low) / 2).tolist(),
             "mass": _robot_mass(pxr, prims),
+            # With an anchored root, only x, y and yaw are published, so the world keeps its height.
+            "planar": root != moving,
         }
         return servos, box
 

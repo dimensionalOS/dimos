@@ -92,8 +92,8 @@ class MujocoView:
             sky = dome_sky(Path(scene))
             skies = [] if sky is None else [float(sky.max())]
             # Fitting a sun into 8 bits leaves the shade a code value or two, so the shade gets its own exposure.
-            self._headroom = max(ambient_headroom(self.model), *skies)
-            self._full_headroom = max(light_headroom(self.model), *skies)
+            self._headroom = max([ambient_headroom(self.model), *skies])
+            self._full_headroom = max([light_headroom(self.model), *skies])
             scale_light(self.model, 1.0 / self._headroom)
             if sky is not None:
                 show_sky(self.model, sky / self._headroom)
