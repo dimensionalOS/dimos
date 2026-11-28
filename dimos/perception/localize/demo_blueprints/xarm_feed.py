@@ -31,20 +31,14 @@ blueprint with its consumers.
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import sys
 import threading
-from typing import Any
 
-from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
-from dimos.memory.replay_progress import ReplayProgress
-from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.replay_module import ReplayModule, ReplayModuleConfig
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -55,59 +49,20 @@ XARM_DATASET = (
 )
 
 
-class DepthCameraFeedConfig(ModuleConfig):
+class DepthCameraFeedConfig(ReplayModuleConfig):
     dataset: str = XARM_DATASET
-    speed: float = 1.0
-    seek: float | None = None
-    duration: float | None = None
 
 
-class DepthCameraFeed(Module):
+class DepthCameraFeed(ReplayModule):
     """Replay a recording's colour, depth, camera_info and tf as the sensors published them."""
 
     config: DepthCameraFeedConfig
+    _require_sensor_data = True
 
     color_image: Out[Image]
     depth_image: Out[Image]
     camera_info: Out[CameraInfo]
     tf: Out[TFMessage]
-
-    @rpc
-    def start(self) -> None:
-        try:
-            self._play()
-        except BaseException:
-            self._rollback_start()
-            raise
-
-    def _play(self) -> None:
-        super().start()
-        given = Path(self.config.dataset)
-        path = given if given.exists() else get_data(self.config.dataset)
-        store = self.register_disposable(SqliteStore(path=str(path), must_exist=True))
-        store.start()
-        replay = store.replay(
-            speed=self.config.speed, seek=self.config.seek, duration=self.config.duration
-        )
-        ports: dict[str, Out[Any]] = {
-            "color_image": self.color_image,
-            "depth_image": self.depth_image,
-            "camera_info": self.camera_info,
-            "tf": self.tf,
-        }
-        streams = {
-            name: replay.typed_stream(name, port.type, source=path) for name, port in ports.items()
-        }
-        replay.require_recorded_frames(streams.values(), source=path)
-        progress = ReplayProgress(str(path))
-        progress.start(replay, streams.values())
-        for name, port in ports.items():
-            stream = streams[name]
-            logger.info(
-                f"feed: {path.name}:{name} ({stream.count()} frames at {self.config.speed}x)"
-            )
-            self.register_disposable(progress.track(stream.observable()).subscribe(port.publish))
-        progress.seal()
 
 
 xarm_feed = DepthCameraFeed.blueprint()
@@ -131,6 +86,7 @@ def main() -> int:
     for name, port in feed.outputs.items():
         feed.set_transport(name, make_transport(f"/{name}", port.type))
     feed.start()
+    feed.on_system_modules_ready([])
     try:
         threading.Event().wait()
     except KeyboardInterrupt:
