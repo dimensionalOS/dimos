@@ -170,20 +170,18 @@ class UsdModel:
 
     @cached_property
     def usd(self) -> str:
-        return self._with_added_frames(self._layer())
+        layer = self._layer()
+        if not self._added_frames:
+            return layer
+        from dimos.robot.assets.usd_utils.frames import usd_with_frames
+
+        return usd_with_frames(layer, self._added_frames, root=self.asset_root)
 
     @property
     def asset_root(self) -> Path | None:
         """Where the layer's relative asset paths resolve from."""
         source = self.source_path
         return source.parent if source is not None else None
-
-    def _with_added_frames(self, layer: str) -> str:
-        if not self._added_frames:
-            return layer
-        from dimos.robot.assets.usd_utils.frames import usd_with_frames
-
-        return usd_with_frames(layer, self._added_frames, root=self.asset_root)
 
     def _layer(self) -> str:
         if self._text is not None:
