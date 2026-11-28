@@ -151,6 +151,11 @@ class SimBody(HardwareModule):
         return f"{self.namespace}/{odom}" if self.namespace else odom
 
     @cached_property
+    def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
+        """Its USD's edges and its mount, which holds its odometry frame (not its USD's top prim)."""
+        return super().tf_edge_ids | {(self.namespace, self.attach_frame)}
+
+    @cached_property
     def body_frame(self) -> str:
         """Its root link's tf frame, which its odometry holds; worked out once, as reading the root link opens its USD."""
         return self.tf_frames[self.config.usd.root_link]
