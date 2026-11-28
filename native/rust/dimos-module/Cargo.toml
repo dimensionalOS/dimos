@@ -36,7 +36,3 @@ name = "transport_bench"
 
 [[example]]
 name = "rpc_counter"
-
-# The rpc_counter example, whose #[derive(Module)] checks its rpcs against this list.
-[package.metadata.dimos.module.counter]
-rpcs = ["add", "describe", "fail"]

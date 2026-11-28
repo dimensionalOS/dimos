@@ -17,7 +17,6 @@
 use dimos_module::{rpc_methods, Module, RpcInbox};
 
 #[derive(Module)]
-#[module(name = "counter")]
 struct Counter {
     #[rpc]
     rpc: RpcInbox,
