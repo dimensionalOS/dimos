@@ -282,6 +282,31 @@ With `#[module(name = ...)]`, the methods are also listed in Cargo.toml, and the
 rpcs = ["set_gain"]
 ```
 
+### Start and stop
+
+Methods named `start` and `stop` in the `#[rpc_methods]` block are not RPCs of their own. They run when the wrapper's `start()` and `stop()` do. Set `native_lifecycle = True` on the wrapper to turn this on:
+
+```python skip
+class GainDemo(NativeModule):
+    config: GainDemoConfig
+    native_lifecycle = True
+```
+
+```rust
+#[dimos_module::rpc_methods]
+impl GainDemo {
+    async fn start(&mut self) -> Result<(), String> {
+        self.device.open().map_err(|e| e.to_string())
+    }
+
+    async fn stop(&mut self) -> Result<(), String> {
+        self.device.close().map_err(|e| e.to_string())
+    }
+}
+```
+
+`start()` launches the process, waits until it reports ready, then runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
+
 A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_counter.rs).
 
 ## Examples

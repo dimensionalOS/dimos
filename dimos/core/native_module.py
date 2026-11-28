@@ -41,6 +41,7 @@ Example usage::
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import functools
 import json
@@ -249,6 +250,11 @@ class NativeModuleConfig(ModuleConfig):
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
+# The rpcs the Rust SDK serves for its start and stop hooks; see `LIFECYCLE_START` in native/rust/dimos-module/src/rpc.rs.
+NATIVE_START = "_native_start"
+NATIVE_STOP = "_native_stop"
+
+
 def native_rpc(fn: F) -> F:
     """An RPC the native process serves; the stub's signature is its spec and calling it forwards to the process."""
 
@@ -279,10 +285,14 @@ class NativeModule(Module):
 
     The native process should parse whichever it uses and pub/sub on the given
     topics directly. On ``stop()``, the process receives SIGTERM.
+
+    With ``native_lifecycle`` (Rust SDK only), ``start()`` waits for the process to
+    report ready and runs its start hook, and ``stop()`` runs its stop hook first.
     """
 
     config: NativeModuleConfig
     warm_up_inputs = False  # the native process subscribes and decodes itself
+    native_lifecycle: bool = False
 
     _process: subprocess.Popen[bytes] | None = None
     _watchdog: threading.Thread | None = None
@@ -291,6 +301,7 @@ class NativeModule(Module):
     _cwd: str | None = None
     _executable: str = ""
     _prepared: bool = False
+    _native_ready: threading.Event
 
     @functools.cached_property
     def _module_label(self) -> str:
@@ -301,6 +312,7 @@ class NativeModule(Module):
         _check_legacy_cwd(kwargs)
         super().__init__(**kwargs)
         self._stop_lock = threading.Lock()
+        self._native_ready = threading.Event()
 
         if self.config.source_dir is None:
             self._cwd, self._executable = self.config.resolve_paths()
@@ -370,7 +382,11 @@ class NativeModule(Module):
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
-            "rpc": {"name": self._rpc_address, "methods": self.native_rpc_names()},
+            "rpc": {
+                "name": self._rpc_address,
+                "methods": self.native_rpc_names(),
+                "lifecycle": self.native_lifecycle,
+            },
         }
         qos = self._collect_output_qos()
         if qos:
@@ -379,10 +395,14 @@ class NativeModule(Module):
 
     @rpc
     def start(self) -> None:
-        if self.native_rpc_names() and not self.config.stdin_config:
+        if (self.native_rpc_names() or self.native_lifecycle) and not self.config.stdin_config:
             raise ValueError(
-                f"[{self._module_label}] has @native_rpc methods, whose address only reaches "
-                "the process on the stdin line; set stdin_config"
+                f"[{self._module_label}] has @native_rpc methods or native_lifecycle, whose "
+                "address only reaches the process on the stdin line; set stdin_config"
+            )
+        if self.native_lifecycle and self.config.log_format != LogFormat.JSON:
+            raise ValueError(
+                f"[{self._module_label}] native_lifecycle reads the ready line from JSON logs"
             )
         self._prepare_native()
         super().start()
@@ -439,7 +459,19 @@ class NativeModule(Module):
         with self._stop_lock:
             self._stopping = False
             self._watchdog = watchdog
+            self._native_ready.clear()
         watchdog.start()
+        if self.native_lifecycle:
+            self._start_native()
+
+    def _start_native(self) -> None:
+        """Wait for the process's ready line, then run its start hook; its error raises here."""
+        timeout = self.rpc.rpc_timeouts.get("start", self.rpc.default_rpc_timeout)  # type: ignore[union-attr]
+        if not self._native_ready.wait(timeout):
+            raise TimeoutError(f"[{self._module_label}] never reported ready in {timeout}s")
+        if self._process is None or self._process.poll() is not None:
+            raise RuntimeError(f"[{self._module_label}] exited before it was ready")
+        self.rpc.call_sync(f"{self._rpc_address}/{NATIVE_START}", ((), {}), rpc_timeout=timeout)  # type: ignore[union-attr]
 
     @rpc
     def stop(self) -> None:
@@ -451,6 +483,12 @@ class NativeModule(Module):
             self._stopping = True
             proc = self._process
             watchdog = self._watchdog
+
+        if proc is not None and proc.poll() is None and self.native_lifecycle:
+            # The stop hook runs, then the process exits; SIGTERM below only if it does not.
+            self.rpc.call_nowait(f"{self._rpc_address}/{NATIVE_STOP}", ((), {}))  # type: ignore[union-attr]
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=self.config.shutdown_timeout)
 
         if proc is not None and proc.poll() is None:
             logger.info(
@@ -501,6 +539,8 @@ class NativeModule(Module):
         stdout_t = self._start_reader(proc.stdout, "info", pid)
         stderr_t = self._start_reader(proc.stderr, "warning", pid)
         rc = proc.wait()
+        # A start() still waiting for the ready line sees the exit instead.
+        self._native_ready.set()
         stdout_t.join(timeout=self.config.shutdown_timeout)
         stderr_t.join(timeout=self.config.shutdown_timeout)
 
@@ -556,6 +596,8 @@ class NativeModule(Module):
                     fields = data.pop("fields", None)
                     if fields:
                         data.update(fields)
+                    if data.get("dimos_native_ready") is True:
+                        self._native_ready.set()
                     message = data.pop("message", None) or _NO_MESSAGE
                     msg_level = data.pop("level", None)
                     method = (

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Python calls the rpcs of a rust module (the SDK's rpc_counter example) over each transport."""
+"""Python starts, calls and stops a rust module (the SDK's rpc_counter example) over each transport."""
 
 from __future__ import annotations
 
@@ -55,10 +55,13 @@ def counter_binary() -> Path:
 
 class CounterConfig(NativeModuleConfig):
     stdin_config: bool = True
+    stop_marker: str
+    fail_start: bool = False
 
 
 class Counter(NativeModule):
     config: CounterConfig
+    native_lifecycle = True
 
     @native_rpc
     def add(self, amount: float) -> float: ...
@@ -69,29 +72,54 @@ class Counter(NativeModule):
     @native_rpc
     def fail(self, message: str) -> None: ...
 
-
-def wait_until_served(module: Counter, timeout: float = 30.0) -> None:
-    """The process subscribes after it starts, so an early call would go unheard."""
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            module.rpc.call_sync(f"{module._rpc_address}/add", ((0,), {}), rpc_timeout=0.5)
-            return
-        except TimeoutError:
-            if time.monotonic() > deadline:
-                raise
+    @native_rpc
+    def started(self) -> bool: ...
 
 
 @pytest.fixture(params=["lcm", "zenoh"])
-def counter(request, counter_binary: Path, monkeypatch) -> Iterator[Counter]:
+def transport(request, monkeypatch) -> str:
     monkeypatch.setattr(global_config, "transport", request.param)
-    module = Counter(executable=str(counter_binary))
+    return str(request.param)
+
+
+@pytest.fixture
+def stop_marker(tmp_path: Path) -> Path:
+    return tmp_path / "stopped"
+
+
+@pytest.fixture
+def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator[Counter]:
+    module = Counter(executable=str(counter_binary), stop_marker=str(stop_marker))
     module.start()
     try:
-        wait_until_served(module)
         yield module
     finally:
         module.stop()
+
+
+def test_start_runs_the_rust_start_before_returning(counter: Counter) -> None:
+    assert counter.started() is True
+
+
+def test_stop_runs_the_rust_stop_and_the_process_exits(counter: Counter, stop_marker: Path) -> None:
+    counter.add(3)
+    process = counter._process
+    assert process is not None
+    counter.stop()
+    assert process.returncode == 0
+    assert stop_marker.read_text() == "stopped at 3"
+
+
+def test_a_failing_rust_start_raises_from_start(
+    transport: str, counter_binary: Path, stop_marker: Path
+) -> None:
+    module = Counter(executable=str(counter_binary), stop_marker=str(stop_marker), fail_start=True)
+    try:
+        with pytest.raises(RuntimeError, match="refusing to start"):
+            module.start()
+    finally:
+        module.stop()
+    assert not stop_marker.exists(), "stop runs only after a successful start"
 
 
 def test_calls_reach_the_rust_module_and_keep_its_state(counter: Counter) -> None:

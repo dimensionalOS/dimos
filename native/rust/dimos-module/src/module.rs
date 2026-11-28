@@ -312,6 +312,16 @@ pub trait Module: Sized + Send + 'static {
         async {}
     }
 
+    /// Runs once the module is set up: on the wrapper's `start()`, or right after setup without a wrapper.
+    fn start(&mut self) -> impl std::future::Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Runs before teardown when the module was started: on the wrapper's `stop()` or a shutdown signal.
+    fn stop(&mut self) -> impl std::future::Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+
     /// The methods this module serves as rpcs, each at `<module address>/<method>`.
     fn rpc_names() -> &'static [&'static str] {
         &[]
@@ -561,7 +571,7 @@ pub(crate) async fn run_module_core<M, T>(
     transport: Arc<T>,
     topics: HashMap<String, String>,
     config: M::Config,
-    rpc_name: Option<String>,
+    rpc: Option<crate::rpc::RpcWiring>,
     mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()>
 where
@@ -573,18 +583,79 @@ where
     builder.enforce_topics_match_ports()?;
 
     subscribe_routes(transport.as_ref(), builder.routes).await?;
-    serve_rpcs::<M, T>(&transport, rpc_name, builder.rpc_inbox).await?;
+    let lifecycle = match &rpc {
+        Some(rpc) => {
+            serve_rpcs::<M, T>(&transport, &rpc.name, builder.rpc_inbox).await?;
+            match rpc.lifecycle {
+                true => Some(serve_lifecycle(&transport, &rpc.name).await?),
+                false => None,
+            }
+        }
+        None => None,
+    };
     // Kept alive until teardown so the subscriptions stay live.
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
 
     module.setup().await;
 
-    // record whatever resolves first, then teardown unconditionally
-    let failure = tokio::select! {
-        _ = module.handle() => None,
-        _ = shutdown.changed() => None,
-        Some(res) = pub_tasks.join_next() => Some(("publish", res)),
+    let (started, mut stop_calls) = match lifecycle {
+        Some((mut start_calls, stop_calls)) => {
+            // The python wrapper waits for this line before it calls start.
+            info!(dimos_native_ready = true, "native module ready");
+            let started = tokio::select! {
+                Some(call) = start_calls.recv() => {
+                    let result = module.start().await;
+                    let ok = result.is_ok();
+                    call.respond(crate::rpc::RpcError::reply(result));
+                    ok
+                },
+                _ = shutdown.changed() => false,
+            };
+            (started, Some(stop_calls))
+        }
+        None => match module.start().await {
+            Ok(()) => (true, None),
+            Err(e) => {
+                error!(error = %e, "module start failed");
+                (false, None)
+            }
+        },
     };
+
+    // record whatever resolves first, then teardown unconditionally
+    let mut failure = None;
+    if started {
+        let next_stop_call = async {
+            match &mut stop_calls {
+                Some(calls) => calls.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        let stop_call = tokio::select! {
+            _ = module.handle() => None,
+            _ = shutdown.changed() => None,
+            Some(call) = next_stop_call => Some(call),
+            Some(res) = pub_tasks.join_next() => {
+                failure = Some(("publish", res));
+                None
+            },
+        };
+        let result = module.stop().await;
+        match stop_call {
+            Some(call) => call.respond(crate::rpc::RpcError::reply(result)),
+            None => {
+                if let Err(e) = result {
+                    error!(error = %e, "module stop failed");
+                }
+            }
+        }
+    } else if let Some(calls) = &mut stop_calls {
+        // Not started: wait for the wrapper to stop it, or a shutdown signal.
+        tokio::select! {
+            Some(call) = calls.recv() => call.respond(crate::rpc::RpcError::reply(Ok::<(), String>(()))),
+            _ = shutdown.changed() => {},
+        }
+    }
 
     module.teardown().await;
 
@@ -596,14 +667,35 @@ where
     Ok(())
 }
 
+/// Serve the wrapper's start and stop calls, each on its own queue.
+async fn serve_lifecycle<T: Transport>(
+    transport: &Arc<T>,
+    rpc_name: &str,
+) -> io::Result<(
+    mpsc::Receiver<crate::rpc::RpcCall>,
+    mpsc::Receiver<crate::rpc::RpcCall>,
+)> {
+    let mut queues = Vec::new();
+    for method in [crate::rpc::LIFECYCLE_START, crate::rpc::LIFECYCLE_STOP] {
+        let (tx, rx) = mpsc::channel(1);
+        Arc::clone(transport)
+            .serve_rpc(format!("{rpc_name}/{method}"), method.to_string(), tx)
+            .await?;
+        queues.push(rx);
+    }
+    let stop = queues.pop().expect("two queues");
+    let start = queues.pop().expect("two queues");
+    Ok((start, stop))
+}
+
 async fn serve_rpcs<M: Module, T: Transport>(
     transport: &Arc<T>,
-    rpc_name: Option<String>,
+    rpc_name: &str,
     inbox: Option<mpsc::Sender<crate::rpc::RpcCall>>,
 ) -> io::Result<()> {
-    let Some(rpc_name) = rpc_name else {
+    if M::rpc_names().is_empty() {
         return Ok(());
-    };
+    }
     let inbox = inbox.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -645,7 +737,7 @@ where
 {
     let (topics, config) = parse_config_value::<M::Config>(&json)?;
     validate_config(&config)?;
-    let rpc_name = crate::rpc::rpc_name_from_launch(&json, M::rpc_names())?;
+    let rpc = crate::rpc::rpc_wiring_from_launch(&json, M::rpc_names())?;
     transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
 
     log_wiring(&exe_name(), &topics, &config);
@@ -657,7 +749,7 @@ where
         }
     });
 
-    run_module_core::<M, T>(Arc::new(transport), topics, config, rpc_name, rx).await
+    run_module_core::<M, T>(Arc::new(transport), topics, config, rpc, rx).await
 }
 
 #[cfg(unix)]

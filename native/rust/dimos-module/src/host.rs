@@ -94,7 +94,7 @@ impl ModuleEntry {
 fn prepare_module<M: Module>(section: &Value) -> io::Result<Prepared> {
     let (topics, config) = parse_config_value::<M::Config>(section)?;
     validate_config(&config)?;
-    let rpc_name = crate::rpc::rpc_name_from_launch(section, M::rpc_names())?;
+    let rpc = crate::rpc::rpc_wiring_from_launch(section, M::rpc_names())?;
     let module_topics = topics.clone();
     Ok(Prepared {
         topics,
@@ -103,7 +103,7 @@ fn prepare_module<M: Module>(section: &Value) -> io::Result<Prepared> {
                 transport,
                 module_topics,
                 config,
-                rpc_name,
+                rpc,
                 shutdown,
             ))
         }),

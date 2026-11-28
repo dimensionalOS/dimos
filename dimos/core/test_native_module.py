@@ -358,7 +358,15 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
 
 def test_the_launch_line_names_the_rpcs_the_process_serves(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
-    assert rpc == {"name": "gain", "methods": ["set_gain"]}
+    assert rpc == {"name": "gain", "methods": ["set_gain"], "lifecycle": False}
+
+
+class StubLifecycleModule(NativeModule):
+    native_lifecycle = True
+
+
+def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
+    assert _launch(monkeypatch, "lcm", StubLifecycleModule)["rpc"]["lifecycle"] is True
 
 
 def test_a_module_without_native_rpcs_sends_none(monkeypatch) -> None:

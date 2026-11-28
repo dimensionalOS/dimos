@@ -101,6 +101,16 @@ pub trait RpcMethods {
     const NAMES: &'static [&'static str];
 
     fn call_rpc(&mut self, method: &str, body: Vec<u8>) -> impl Future<Output = RpcReply> + Send;
+
+    /// The block's `start` method, which python's `start()` runs.
+    fn start(&mut self) -> impl Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+
+    /// The block's `stop` method, which python's `stop()` runs.
+    fn stop(&mut self) -> impl Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
 }
 
 /// One incoming call, answered by the module's own loop.
@@ -112,15 +122,22 @@ pub struct RpcCall {
 }
 
 impl RpcCall {
-    /// Run the call on `module` and send the answer back to the caller.
-    pub async fn answer<M: RpcMethods>(self, module: &mut M) {
-        let reply = module.call_rpc(&self.method, self.body).await;
+    /// Send `reply` to the caller, when one waits for it.
+    pub(crate) fn respond(self, reply: RpcReply) {
         if let Err(e) = &reply {
             error!(method = %self.method, error = %e, "rpc failed");
         }
         if let Some(tx) = self.reply {
             let _ = tx.send(reply);
         }
+    }
+
+    /// Run the call on `module` and send the answer back to the caller.
+    pub async fn answer<M: RpcMethods>(mut self, module: &mut M) {
+        let reply = module
+            .call_rpc(&self.method, std::mem::take(&mut self.body))
+            .await;
+        self.respond(reply);
     }
 }
 
@@ -241,11 +258,23 @@ fn untag(value: Value) -> Result<Value, RpcError> {
     })
 }
 
-/// The module's rpc address from the launch line (None without rpcs), after checking the wrapper's methods.
-pub(crate) fn rpc_name_from_launch(
+/// The rpc that runs the module's `start` hook, called by the python wrapper's `start()`.
+pub const LIFECYCLE_START: &str = "_native_start";
+/// The rpc that runs the module's `stop` hook and ends the module, called by the wrapper's `stop()`.
+pub const LIFECYCLE_STOP: &str = "_native_stop";
+
+/// The launch line's `rpc` section: where to serve, and whether the wrapper drives start/stop.
+#[derive(Debug, PartialEq)]
+pub(crate) struct RpcWiring {
+    pub(crate) name: String,
+    pub(crate) lifecycle: bool,
+}
+
+/// The `rpc` section, after checking the wrapper's @native_rpc methods against the module's. None when unused.
+pub(crate) fn rpc_wiring_from_launch(
     launch: &serde_json::Value,
     methods: &[&str],
-) -> io::Result<Option<String>> {
+) -> io::Result<Option<RpcWiring>> {
     let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
     let rpc = launch.get("rpc").filter(|v| !v.is_null());
     let declared: BTreeSet<&str> = rpc
@@ -260,7 +289,11 @@ pub(crate) fn rpc_name_from_launch(
              #[rpc_methods] {served:?}"
         )));
     }
-    if served.is_empty() {
+    let lifecycle = rpc
+        .and_then(|rpc| rpc.get("lifecycle"))
+        .and_then(|l| l.as_bool())
+        .unwrap_or(false);
+    if served.is_empty() && !lifecycle {
         return Ok(None);
     }
     let name = rpc
@@ -269,7 +302,10 @@ pub(crate) fn rpc_name_from_launch(
         .ok_or_else(|| {
             invalid("launch config has no rpc.name to serve the module's rpcs at".into())
         })?;
-    Ok(Some(name.to_string()))
+    Ok(Some(RpcWiring {
+        name: name.to_string(),
+        lifecycle,
+    }))
 }
 
 /// Whether `a` and `b` hold the same names; `const` for `#[derive(Module)]`'s Cargo.toml check.
@@ -619,18 +655,35 @@ mod tests {
     #[test]
     fn the_launch_rpc_section_must_match_the_served_methods() {
         let launch = serde_json::json!({"rpc": {"name": "gain", "methods": ["set_gain"]}});
+        let wiring = rpc_wiring_from_launch(&launch, &["set_gain"]).unwrap();
         assert_eq!(
-            rpc_name_from_launch(&launch, &["set_gain"])
-                .unwrap()
-                .as_deref(),
-            Some("gain")
+            wiring,
+            Some(RpcWiring {
+                name: "gain".into(),
+                lifecycle: false
+            })
         );
-        assert!(rpc_name_from_launch(&launch, &[]).is_err());
-        assert!(rpc_name_from_launch(&serde_json::json!({}), &["set_gain"]).is_err());
+        assert!(rpc_wiring_from_launch(&launch, &[]).is_err());
+        assert!(rpc_wiring_from_launch(&serde_json::json!({}), &["set_gain"]).is_err());
         assert_eq!(
-            rpc_name_from_launch(&serde_json::json!({}), &[]).unwrap(),
+            rpc_wiring_from_launch(&serde_json::json!({}), &[]).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn a_lifecycle_alone_still_needs_an_address() {
+        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true}});
+        let wiring = rpc_wiring_from_launch(&launch, &[]).unwrap();
+        assert_eq!(
+            wiring,
+            Some(RpcWiring {
+                name: "gain".into(),
+                lifecycle: true
+            })
+        );
+        let nameless = serde_json::json!({"rpc": {"methods": [], "lifecycle": true}});
+        assert!(rpc_wiring_from_launch(&nameless, &[]).is_err());
     }
 
     #[test]

@@ -97,11 +97,17 @@ fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
     }
     let mut names = Vec::new();
     let mut arms = Vec::new();
+    let mut hooks = Vec::new();
     for item in &block.items {
         let syn::ImplItem::Fn(method) = item else {
             continue;
         };
         let sig = &method.sig;
+        // `start` and `stop` are the hooks python's start() and stop() run, not rpcs of their own.
+        if sig.ident == "start" || sig.ident == "stop" {
+            hooks.push(lifecycle_hook(sig)?);
+            continue;
+        }
         if !sig.generics.params.is_empty() {
             return Err(syn::Error::new_spanned(
                 &sig.generics,
@@ -157,6 +163,8 @@ fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
         impl ::dimos_module::rpc::RpcMethods for #self_ty {
             const NAMES: &'static [&'static str] = &[#(#names),*];
 
+            #(#hooks)*
+
             #[allow(unused_mut)]
             async fn call_rpc(
                 &mut self,
@@ -171,6 +179,28 @@ fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
                     )),
                 }
             }
+        }
+    })
+}
+
+/// The `RpcMethods` override that runs a `start` or `stop` method of the block.
+fn lifecycle_hook(sig: &syn::Signature) -> syn::Result<TokenStream2> {
+    let ident = &sig.ident;
+    let takes_mut_self = matches!(
+        sig.inputs.first(),
+        Some(syn::FnArg::Receiver(r)) if matches!(r.kind, syn::ReceiverKind::Reference(_, _, Some(_)))
+    );
+    if sig.asyncness.is_none() || sig.inputs.len() != 1 || !takes_mut_self {
+        return Err(syn::Error::new_spanned(
+            sig,
+            format!(
+                "`{ident}` is a lifecycle hook: `async fn {ident}(&mut self) -> Result<(), E>`"
+            ),
+        ));
+    }
+    Ok(quote! {
+        async fn #ident(&mut self) -> ::core::result::Result<(), ::std::string::String> {
+            Self::#ident(self).await.map_err(|e| e.to_string())
         }
     })
 }
@@ -529,6 +559,14 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         quote! {
             fn rpc_names() -> &'static [&'static str] {
                 <Self as ::dimos_module::rpc::RpcMethods>::NAMES
+            }
+
+            async fn start(&mut self) -> ::core::result::Result<(), ::std::string::String> {
+                <Self as ::dimos_module::rpc::RpcMethods>::start(self).await
+            }
+
+            async fn stop(&mut self) -> ::core::result::Result<(), ::std::string::String> {
+                <Self as ::dimos_module::rpc::RpcMethods>::stop(self).await
             }
         }
     });

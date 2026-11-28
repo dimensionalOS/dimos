@@ -12,19 +12,44 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A module whose only interface is rpcs, driven from python by `dimos/core/test_native_rpc_e2e.py`.
+//! A module with rpcs and start/stop hooks, driven from python by `dimos/core/test_native_rpc_e2e.py`.
 
-use dimos_module::{rpc_methods, Module, RpcInbox};
+use dimos_module::{native_config, rpc_methods, Module, RpcInbox};
+
+#[native_config]
+struct Config {
+    stop_marker: String,
+    fail_start: bool,
+}
 
 #[derive(Module)]
 struct Counter {
+    #[config]
+    config: Config,
     #[rpc]
     rpc: RpcInbox,
     count: f64,
+    is_started: bool,
 }
 
 #[rpc_methods]
 impl Counter {
+    async fn start(&mut self) -> Result<(), String> {
+        if self.config.fail_start {
+            return Err("refusing to start".into());
+        }
+        self.is_started = true;
+        Ok(())
+    }
+
+    async fn stop(&mut self) -> Result<(), String> {
+        std::fs::write(
+            &self.config.stop_marker,
+            format!("stopped at {}", self.count),
+        )
+        .map_err(|e| e.to_string())
+    }
+
     async fn add(&mut self, amount: f64) -> Result<f64, String> {
         self.count += amount;
         Ok(self.count)
@@ -36,6 +61,10 @@ impl Counter {
 
     fn fail(&self, message: String) -> Result<(), String> {
         Err(message)
+    }
+
+    fn started(&self) -> Result<bool, String> {
+        Ok(self.is_started)
     }
 }
 
