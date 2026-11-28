@@ -335,19 +335,19 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     )
 
     scene = Path(__file__).parent / "mujoco" / "assets" / "scene.usda"
-    room = UsdModel.from_file(scene).with_frames(
-        {"dog": ("scene", (*SPOT_XY, 0.0), (0.0, 0.0, SPOT_YAW))}
+    room = scene.read_text().replace(
+        'def Scope "Geometry"',
+        f'def Xform "dog" {{\ndouble3 xformOp:translate = ({SPOT_XY[0]}, {SPOT_XY[1]}, 0)\n'
+        f"double3 xformOp:rotateXYZ = (0, 0, {np.degrees(SPOT_YAW)})\n"
+        'uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]\n}\n'
+        'def Scope "Geometry"',
+        1,
     )
-    dog = UsdModel.from_file(TOY).with_frames(
-        {
-            "lidar": ("toy/Geometry/base/head", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-            "l1": ("toy/Geometry/base", (0.0, 0.0, 0.0), (np.pi, 0.0, 0.0)),
-            "l1_up": ("toy/Geometry/base", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-        }
-    )
+    # Its lidar, l1 (upside down) and l1_up sites are plain prims of its USD.
+    dog = UsdModel.from_file(TOY)
     world_usd = compose_usds(
         [
-            (room.usd, None),
+            (room, None),
             (usd_under_namespace(dog.usd, DOG), DOG),
             # The sensor's own files come over its hardware_file streams, as in a running blueprint.
             (fetched_usd(_providing_hardware_files(sensor)), mount),
