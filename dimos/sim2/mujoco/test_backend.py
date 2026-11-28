@@ -35,7 +35,7 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.frames import usd_frame_names
+from dimos.robot.assets.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2 import sim as sim_protocol
 from dimos.sim2.mujoco import sim as mujoco_sim
@@ -69,10 +69,15 @@ def _spot(x: float, y: float, z: float) -> tuple[float, float, float]:
 
 
 def _scene(**spots: tuple[float, float, float]) -> UsdModel:
-    """The test room with a frame at each spot a robot is mounted on, plus an overhead frame."""
-    frames = {name: ("scene", xyz, (0.0, 0.0, 0.0)) for name, xyz in spots.items()}
-    return UsdModel.from_file(SCENE).with_frames(
-        {"overhead": ("scene", (0.0, 0.0, 3.0), (0.0, 0.0, 0.0)), **frames}
+    """The test room with a plain prim at each spot a robot is mounted on, plus an overhead one."""
+    spots = {"overhead": (0.0, 0.0, 3.0), **spots}
+    prims = "".join(
+        f'def Xform "{name}" {{\ndouble3 xformOp:translate = {xyz}\n'
+        f'uniform token[] xformOpOrder = ["xformOp:translate"]\n}}\n'
+        for name, xyz in spots.items()
+    )
+    return UsdModel.from_layer(
+        SCENE.read_text().replace('def Scope "Geometry"', prims + 'def Scope "Geometry"', 1), SCENE
     )
 
 
@@ -120,6 +125,10 @@ def test_robots_mounted_in_a_scene_compile_into_one_world_free_or_held_by_their_
 
     with pytest.raises(ValueError, match=f"no body '{robot_model.root_link}' in the world"):
         compile_world(usd_layer(_scene()), [SimulatedRobot("dog", robot_model)])
+    # A prim the world names as a frame is a site on the body it rides (here the world).
+    named = usd_with_frame_names(_scene().usd, "", {"scene/overhead": "overhead"})
+    world = compile_world(layer_file(named, "named"), ids=()).compile()
+    assert world.site("overhead").pos.tolist() == pytest.approx([0, 0, 3])
     # A spawn point's volume neither collides nor renders.
     room = compile_world(layer_file(scene_usd(LOGISTICS).usd, "logistics"), ids=()).compile()
     names = [room.geom(geom).name for geom in range(room.ngeom)]
@@ -135,17 +144,15 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
         MujocoBackend(composed, [SimulatedRobot("dog", robot_model)] * 2)
     backend = MujocoBackend(composed, [SimulatedRobot("dog", robot_model)])
     assert backend.usd == composed.usd
-    # The frame a robot hangs off is jointed and shortens to its name; it must not take its place.
+    # Its mount is a plain prim, so its base is the body the world frees, where the mount puts it.
     base = backend.model.body("dog/base")
-    held = backend.model.body(int(backend.model.body_rootid[base.id]))
-    assert held.id != base.id, "the fixture is not composed; nothing holds the robot"
+    assert int(backend.model.body_rootid[base.id]) == base.id
     mirror = WorldMirror()
     mirror.apply(backend.frame())
     dog = mirror.entity("dog")
     assert dog is not None and dog.pose is not None
     assert dog.pose[:3] == pytest.approx(backend.data.xpos[base.id], abs=1e-6)
-    assert backend.data.xpos[held.id][2] == pytest.approx(mount, abs=1e-6)
-    assert dog.pose[2] != pytest.approx(mount, abs=1e-3)
+    assert dog.pose[:3] == pytest.approx([TOY_BASE[0], TOY_BASE[1], mount + TOY_BASE[2]], abs=1e-6)
 
 
 class _RoomConfig(HardwareModuleConfig):
