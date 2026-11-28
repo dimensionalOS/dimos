@@ -258,12 +258,13 @@
         ## Local dev shell
         devShells = devShells;
 
-        ## dimos and its python deps, all from nix (`nix run .#dimos -- run go2-sim`)
+        ## dimos and its python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
         packages.dimos = py.env;
         packages.default = py.env;
         packages.dimos-core = py.coreEnv;
-        packages.go2-sim = import ./nix/sim.nix { inherit pkgs; env = py.env; python = py.python; src = ./.; };
-        apps.go2-sim = { type = "app"; program = "${self.packages.${system}.go2-sim}/bin/go2-sim"; };
+        ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
+        packages.sim = import ./nix/sim.nix { inherit pkgs; env = py.env; python = py.python; src = ./.; };
+        apps.sim = { type = "app"; program = "${self.packages.${system}.sim}/bin/dimos-sim"; };
         apps.dimos = { type = "app"; program = "${py.env}/bin/dimos"; };
 
         ## Layered docker image with DockerTools
