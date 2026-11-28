@@ -249,10 +249,11 @@ impl ClosureSearch {
                 });
         diag.keep_rate = (kept + 1.0) / (judged + 2.0);
         // stage 4b, look-alike places: N equally fitting places cost ln N of evidence; the candidates checked grow with pressure
-        let cap = (self.scan_context_config.candidate_top_k as f64
-            / (1.0 - diag.pressure).max(f64::EPSILON))
-        .ceil()
-        .min(usize::MAX as f64) as usize;
+        // (top_k / (1 - pressure): the candidates it takes to meet top_k that are not the unclosed place, each
+        // candidate being that place with chance pressure; all of them at pressure 1)
+        let cap = (self.scan_context_config.candidate_top_k as f64 / (1.0 - diag.pressure))
+            .ceil()
+            .min(usize::MAX as f64) as usize;
         let mut look_alikes = similarity_discovery::LookAlikes::new(self.ranked.clone(), cap);
         let base = self.required_evidence(&diag);
         // two matching keyframes are one place if the odometry between them could have drifted that far apart
@@ -272,17 +273,18 @@ impl ClosureSearch {
             self.config.barely_fail_uncertainty_range,
             self.config.barely_pass_uncertainty_range,
         );
-        // extend as far as reaching the range's top takes at this scan's evidence per keyframe (at least one bit)
-        let per_keyframe = evidence.max(std::f64::consts::LN_2);
-        diag.extension_budget = ((single_required * high / per_keyframe).ceil().max(2.0) as usize)
-            .next_power_of_two()
-            .min(self.config.closure_extended_icp_max_keyframes);
+        // extend as far as reaching the range's top takes at this scan's evidence per cloud (the single scan and at
+        // least one more; no evidence: as far as allowed)
+        let clouds = if evidence > 0.0 {
+            (single_required * high / evidence).ceil()
+        } else {
+            f64::INFINITY
+        };
+        diag.extension_budget = (clouds.max(2.0) as usize).min(self.config.closure_extended_icp_max_keyframes);
         diag.required_confidence = 1.0 - (-single_required).exp();
         // a stack earns at most about the single scan's evidence per keyframe: one that can't reach its bar at full stack is decided now
         let reachable = !self.config.closure_extension_skip_unreachable
-            || evidence.max(std::f64::consts::LN_2)
-                * self.config.closure_extended_icp_max_keyframes as f64
-                >= single_required;
+            || evidence * self.config.closure_extended_icp_max_keyframes as f64 >= single_required;
         // outside the uncertainty range the single scan decides; inside it the match is extended until it does
         if ratio <= low || (ratio < 1.0 && !reachable) {
             return SearchStage::Done(rejected(diag, "yank_confidence_reject", timing));

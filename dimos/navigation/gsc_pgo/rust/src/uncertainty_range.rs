@@ -14,7 +14,9 @@
 
 //! Stage 5, the uncertainty range: the evidence/bar band an extension narrows round by round, stretched by pressure.
 
-/// Evidence/bar ratio band: >= high accepts, <= low rejects; closes linearly to 1, stretched by 1/(1-pressure)^rate.
+/// Evidence/bar ratio band: >= high accepts, <= low rejects; each end closes linearly from its configured value to 1 over
+/// the extension's rounds, stretched by 1/(1-pressure)^rate (so at step k of n: low = 1 - (1 - barely_fail)·(1 - k/n'),
+/// high = 1 + (barely_pass - 1)·(1 - k/n'), n' = n / (1 - pressure)^rate).
 pub(crate) struct UncertaintyRange {
     low: f64,
     high: f64,
@@ -28,8 +30,9 @@ impl UncertaintyRange {
         pressure: f64,
     ) -> UncertaintyRange {
         let rounds = (clouds.max(2) - 1) as f64;
+        // a probability; at 1 the stretch is infinite and the range stays at its configured ends
         let pressure = if pressure.is_finite() {
-            pressure.clamp(0.0, 0.999)
+            pressure.clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -72,5 +75,9 @@ mod uncertainty_range_tests {
         for step in 0..8 {
             assert!(pressed.at(step).0 <= calm.at(step).0 && pressed.at(step).1 >= calm.at(step).1);
         }
+        // certain pressure: the range never narrows
+        let certain = UncertaintyRange::new(&config, 5, 1.0);
+        assert!((certain.at(16).0 - config.barely_fail_uncertainty_range).abs() < 1e-12);
+        assert!((certain.at(16).1 - config.barely_pass_uncertainty_range).abs() < 1e-12);
     }
 }

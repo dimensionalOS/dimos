@@ -206,7 +206,8 @@ impl ClosureSearch {
         // consecutive alignments' agreement at the source compounds into `multiplier`
         let source_position = positions[cur_idx];
         let mut previous = (first.rotation, first.translation);
-        let mut multiplier = 1.0;
+        // ln of the agreement multiplier (-inf once a cloud did not fit)
+        let mut ln_multiplier = 0.0f64;
         let mut found: Option<Option<IcpResult>> = None;
         diag.extension_clouds_planned = clouds.len();
         for (step, &j) in clouds.iter().enumerate() {
@@ -317,14 +318,13 @@ impl ClosureSearch {
             let turn = mat3::angular_distance(&previous.0, &icp.rotation);
             let apart = (shift.powi(2) + (self.mean_reach * turn).powi(2)).sqrt()
                 / self.config.closure_icp_inlier_distance_m;
-            // capped at 5; a cloud that did not fit counts as 5
-            let apart = if apart.is_finite() {
-                apart.min(5.0)
-            } else {
-                5.0
-            };
-            multiplier *=
-                (self.config.compounding_agreement_sensitivity * (1.0 - apart.powi(2))).exp();
+            // a cloud that did not fit disagrees without bound: its factor is 0, which no later agreement undoes
+            let apart = if apart.is_finite() { apart } else { f64::INFINITY };
+            let sensitivity = self.config.compounding_agreement_sensitivity;
+            if sensitivity != 0.0 {
+                ln_multiplier += sensitivity * (1.0 - apart.powi(2));
+            }
+            let multiplier = ln_multiplier.exp();
             previous = (icp.rotation, icp.translation);
             diag.cloud_agreement.push(apart);
             diag.agreement_multiplier = multiplier;
@@ -333,7 +333,7 @@ impl ClosureSearch {
                 round_started.elapsed().as_secs_f64()
                     - (*self.dump_s.lock().expect("dump seconds") - dumped_before),
             );
-            let score = median * multiplier;
+            let score = if multiplier > 0.0 { median * multiplier } else { 0.0 };
             diag.cloud_ratios = ratios.clone();
             diag.extended_keyframes = ratios.len();
             diag.extended_source_points = round[0] as usize;
@@ -360,7 +360,8 @@ impl ClosureSearch {
         }
         match found {
             Some(verdict) => verdict,
-            None => accept(median_ratio(&ratios) * multiplier),
+            None if ln_multiplier > f64::NEG_INFINITY => accept(median_ratio(&ratios) * ln_multiplier.exp()),
+            None => None,
         }
     }
 }
