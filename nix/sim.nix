@@ -1,5 +1,8 @@
-# `go2-sim`: the MuJoCo Go2 sim from an installed (nix) dimos, with its LFS data in the store.
-{ pkgs, env, python, src }:
+# `dimos-sim <blueprint> [args]`: a MuJoCo sim blueprint from an installed (nix) dimos,
+# with its LFS data in the store.
+# dataNames: the data/.lfs archives to put in the store, each its own path so a lazily
+# fetched store (trynix) only downloads the ones a blueprint opens
+{ pkgs, env, python, src, dataNames ? [ "go2_sim" ] }:
 let
   # an LFS pointer names its object's sha256, so the fetch is pinned by the pointer itself;
   # the object store hands out presigned URLs, so ask the LFS batch API for one
@@ -24,15 +27,15 @@ let
       curl -sSfL "$href" -o $out
     '';
 
-  dataNames = [ "go2_sim" ];
-
-  data = pkgs.runCommand "dimos-sim-data" { } ''
+  lfsData = name: pkgs.runCommand "dimos-data-${name}" { } ''
     mkdir -p $out
-    ${pkgs.lib.concatMapStrings (name: "tar -xzf ${lfsArchive name} -C $out\n") dataNames}
+    tar -xzf ${lfsArchive name} -C $out
   '';
+
+  data = pkgs.symlinkJoin { name = "dimos-sim-data"; paths = map lfsData dataNames; };
 in
 pkgs.writeShellApplication {
-  name = "go2-sim";
+  name = "dimos-sim";
   # GitPython (a dimos dependency) needs a git binary at import time
   # dimos's system configurators run prlimit, sysctl and ip (as root) to raise limits
   runtimeInputs = [ pkgs.coreutils pkgs.gitMinimal ]
@@ -56,6 +59,10 @@ pkgs.writeShellApplication {
   export PYGLFW_LIBRARY="''${PYGLFW_LIBRARY:-${pkgs.glfw}/lib/libglfw.so}"
   export LD_LIBRARY_PATH="${pkgs.libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 '' + ''
-  exec ${env}/bin/dimos run go2-sim "$@"
+  if [ $# -eq 0 ] || [ "''${1#-}" != "$1" ]; then
+    echo "usage: dimos-sim <blueprint> [dimos run flags], e.g. dimos-sim go2-sim --viewer none" >&2
+    exit 2
+  fi
+  exec ${env}/bin/dimos run "$@"
 '');
 }
