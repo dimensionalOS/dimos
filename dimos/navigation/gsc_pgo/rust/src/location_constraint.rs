@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `jnav.LocationConstraint` (dimos/navigation/jnav/msgs/LocationConstraint.py), the landmark sighting GSC takes: its
+//! `gsc_msgs.LocationConstraint` (dimos/msgs/gsc_msgs/LocationConstraint.py), the landmark sighting GSC takes: its
 //! hand-packed big-endian wire format, decoded.
 
 use std::io;

@@ -24,15 +24,14 @@ from typing import Any
 
 from pydantic import Field, model_validator
 
-from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
+from dimos.msgs.gsc_msgs.LocationConstraint import LocationConstraint
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.navigation.jnav.msgs.LocationConstraint import LocationConstraint
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -78,7 +77,7 @@ class PGOConfig(NativeModuleConfig):
             "pressure_scans_per_closure": 1.2578234731596874e-05,
         }
     )
-    source_dir: str | None = "dimos/navigation/jnav/components/loop_closure/gsc_pgo/rust"
+    source_dir: str | None = "dimos/navigation/gsc_pgo/rust"
     executable: str = "result/bin/gsc-pgo"
     build_command: str | None = "nix build .#default --no-write-lock-file"
     stdin_config: bool = True
@@ -266,7 +265,7 @@ class GscPGO(NativeModule):
     # a sensor's position in a fixed world frame (GPS, mocap): header.frame_id = world frame, child_frame_id = mount
     coordinate_factor: In[Odometry]
     # landmark sighting: frame_id = sensor, to_id = landmark, (rotation, position) covariance (unknown dims: -1);
-    # a repeated constraint_instance_id replaces that sighting (TagSightings publishes these)
+    # a repeated constraint_instance_id replaces that sighting (AprilTags publishes these)
     landmark_factor: In[LocationConstraint]
     # any message asks for one pose_graph publish (for rendering); pose_graph is not sent otherwise
     pose_graph_request: In[Bool]
@@ -286,7 +285,3 @@ class GscPGO(NativeModule):
     closure_edges: Out[PointCloud2]
     # JSON lines tagged "kind" (pressure, closure, keyframe, solve, odometry_drift) and "ts"
     debug_log: Out[String]
-
-    @rpc
-    def stop(self) -> None:
-        super().stop()

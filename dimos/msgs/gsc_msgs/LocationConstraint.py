@@ -96,7 +96,7 @@ def variance_to_confidence(variance: float) -> float:
 
 
 class LocationConstraint(Timestamped):
-    msg_name = "jnav.LocationConstraint"
+    msg_name = "gsc_msgs.LocationConstraint"
 
     ts: float
     to_id: str  # location variable id — URL-like or UUID; the bridge/loop key

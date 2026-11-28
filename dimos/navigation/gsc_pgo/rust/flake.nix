@@ -2,7 +2,7 @@
   # Build/test workflow (this crate lives inside a larger git repo, so use
   # the path: ref to keep nix from copying the whole repo to the store):
   #
-  #   cd dimos/navigation/jnav/components/loop_closure/gsc_pgo/rust
+  #   cd dimos/navigation/gsc_pgo/rust
   #   nix develop path:. --command cargo test
   #   nix build path:.#checks.<system>.lint    # clippy, warnings as errors
   description = "dimos-gsc-pgo: lidar loop closure (Scan Context + ICP) and pose graph optimization, all Rust";

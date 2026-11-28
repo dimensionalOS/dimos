@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.navigation.jnav.components.loop_closure.gsc_pgo.module import GscPGO
+from dimos.navigation.gsc_pgo.module import GscPGO
 from dimos.robot.unitree.go2.connection import ConnectionConfig, GO2Connection
 from dimos.visualization.vis_module import vis_module
 

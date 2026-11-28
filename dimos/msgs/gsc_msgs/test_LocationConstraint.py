@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Roundtrip + field tests for the jnav LocationConstraint message."""
+"""Roundtrip + field tests for the GSC LocationConstraint message."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import pytest
 from dimos.memory.codecs.base import codec_for
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.navigation.jnav.msgs.LocationConstraint import LocationConstraint
+from dimos.msgs.gsc_msgs.LocationConstraint import LocationConstraint
 
 
 def _pose(x: float, y: float, z: float) -> Pose:
