@@ -132,6 +132,7 @@ all_blueprints = {
     "r1pro-mujoco-policy": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_mujoco_policy:r1pro_mujoco_policy",
     "r1pro-nav": "dimos.robot.galaxea.r1pro.blueprints.navigation.r1pro_nav:r1pro_nav",
     "r1pro-planar-preview": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_planar_preview:r1pro_planar_preview",
+    "r1pro-policy": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_policy:r1pro_policy",
     "r1pro-teleop": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_teleop:r1pro_teleop",
     "real-sense-camera-vis": "dimos.hardware.sensors.camera.realsense.blueprints:real_sense_camera_vis",
     "relocalize-mid360": "dimos.mapping.relocalization.blueprints:relocalize_mid360",

@@ -60,6 +60,12 @@ class RosTwistStamped:
 @dataclass
 class RosImu:
     header: RosHeader = field(default_factory=RosHeader)
+    angular_velocity: RosVector3 = field(default_factory=RosVector3)
+    linear_acceleration: RosVector3 = field(default_factory=RosVector3)
+    orientation: Any = field(default_factory=lambda: types.SimpleNamespace(x=0, y=0, z=0, w=1))
+    angular_velocity_covariance: list[float] = field(default_factory=lambda: [0.0] * 9)
+    linear_acceleration_covariance: list[float] = field(default_factory=lambda: [0.0] * 9)
+    orientation_covariance: list[float] = field(default_factory=lambda: [0.0] * 9)
 
 
 CHASSIS_FEEDBACK_TOPIC = "/motion_control/chassis_speed"

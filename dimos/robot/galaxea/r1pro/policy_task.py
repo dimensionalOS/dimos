@@ -22,11 +22,21 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control.task import BaseControlTask, ControlMode, JointCommandOutput, ResourceClaim
 from dimos.robot.galaxea.r1pro.connection import R1PRO_BASE_JOINTS, R1PRO_UPPER_BODY_JOINTS
-from dimos.robot.galaxea.r1pro.mujoco_plant import DT
+from dimos.robot.galaxea.r1pro.wrist_fk import wrist_fk
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 TASK_TYPE = "r1pro_policy"
+POLICY_DT = 0.02
+FEEDBACK_TIMEOUT_S = 0.15
+FEEDBACK_MAX_SKEW_S = 0.10
+# Desired PD positions need not lie within the passive position travel.
+POSITION_COMMAND_MARGIN_RAD = 0.5
+MAX_POSITION_ERROR_RAD = 0.75
+POLICY_COMMAND_KEYS = (
+    *(f"{joint}/velocity" for joint in R1PRO_BASE_JOINTS),
+    *(f"{joint}/position" for joint in R1PRO_UPPER_BODY_JOINTS),
+)
 
 
 def unpack_pose(pose):
@@ -111,13 +121,23 @@ class R1ProActor:
 
 
 class R1ProPolicyTask(BaseControlTask):
-    """Same-stamp physics feedback; world targets or grip-relative WebXR input.
+    """World targets or grip-relative WebXR, with explicit hardware feedback mode.
 
-    The coordinator serializes callbacks with compute. Missing or stale data
-    withdraws both claims; the normal source holds positions and zeros base speed.
+    Simulation selects exact same-stamp physics frames. The real connection
+    reports independently stamped sensor streams; it never uses planar odom
+    twist as a gyro substitute. The coordinator serializes callbacks and compute.
     """
 
-    def __init__(self, name, model_path, priority=40, timeout_s=0.15):
+    def __init__(
+        self,
+        name,
+        model_path,
+        priority=40,
+        timeout_s=FEEDBACK_TIMEOUT_S,
+        *,
+        hardware_limits=None,
+        chassis_imu_frame="imu_chassis_link",
+    ):
         self._name = name
         self.priority = priority
         self.timeout_s = timeout_s
@@ -126,9 +146,20 @@ class R1ProPolicyTask(BaseControlTask):
         self.target = None
         self.anchor = None
         self.samples = {}
+        self.latest = {}
         self.last_sample = 0.0
         self.last_step = None
         self.xr_rearm = True
+        self.input_after = 0.0
+        self.last_xr_stamp = 0.0
+        self.pending_write = None
+        self.chassis_imu_frame = chassis_imu_frame
+        self.command_bounds = None
+        if hardware_limits is not None:
+            bounds = [hardware_limits[key] for key in POLICY_COMMAND_KEYS]
+            if any(lim.clamp or lim.lo is None or lim.hi is None for lim in bounds):
+                raise ValueError("Policy commands require bounded, non-clamping limits")
+            self.command_bounds = np.asarray([(lim.lo, lim.hi) for lim in bounds]).T
 
     def claim(self):
         return ResourceClaim(
@@ -140,25 +171,54 @@ class R1ProPolicyTask(BaseControlTask):
 
     def set_estop(self, estopped):
         self.estopped = estopped
+        self.input_after = time.time()
         self._withdraw()
 
     def _withdraw(self):
         self.target = self.anchor = None
         self.xr_rearm = True
         self.last_step = None
+        self.pending_write = None
         self.actor.reset()
 
     def on_preempted(self, by_task, joints):
         self._withdraw()
 
     def _sample(self, msg, now, key):
-        # All three messages were acquired at the same physics step. Never mix
-        # a newly received root with old q/dq or measured wrist anchors.
-        if msg.ts <= self.last_sample or not 0 <= time.time() - msg.ts <= self.timeout_s:
+        wall = time.time()
+        if not self._fresh(msg.ts, wall):
+            return
+        if self.command_bounds is not None:
+            previous = self.latest.get(key)
+            if previous is not None and msg.ts <= previous.ts:
+                return
+            if key != "wrists" and previous is not None and not self._fresh(previous.ts, wall):
+                self._withdraw()  # recovery must not silently revive an engaged session
+            self.latest[key] = msg
+            return
+        if msg.ts <= self.last_sample:
             return
         self.samples.setdefault(msg.ts, {})[key] = msg
         for stamp in sorted(self.samples)[:-4]:
             del self.samples[stamp]
+
+    def _fresh(self, stamp, wall):
+        return 0 < stamp and 0 <= wall - stamp <= self.timeout_s
+
+    def _hardware_feedback(self, wall):
+        parts = [self.latest.get(key) for key in ("joints", "odometry", "imu")]
+        if any(msg is None or not self._fresh(msg.ts, wall) for msg in parts):
+            return None
+        joints, odom, imu = parts
+        stamps = [msg.ts for msg in parts]
+        if max(stamps) - min(stamps) > FEEDBACK_MAX_SKEW_S:
+            return None
+        wrists = self.latest.get("wrists")
+        if wrists is not None and (
+            not self._fresh(wrists.ts, wall) or abs(joints.ts - wrists.ts) > FEEDBACK_MAX_SKEW_S
+        ):
+            wrists = None
+        return joints, odom, wrists, imu
 
     def on_joints(self, msg, now):
         if list(msg.name) == R1PRO_UPPER_BODY_JOINTS:
@@ -170,12 +230,21 @@ class R1ProPolicyTask(BaseControlTask):
     def on_wrists(self, msg, now):
         self._sample(msg, now, "wrists")
 
+    def on_imu(self, msg, now):
+        if self.command_bounds is not None:  # simulation keeps exact odom omega
+            self._sample(msg, now, "imu")
+
     def on_world_target(self, msg, now):
         self._target(msg, now, relative=False)
 
     def on_controllers(self, msg, now):
-        if self.estopped or not 0 <= time.time() - msg.ts <= self.timeout_s:
+        if (
+            self.estopped
+            or msg.ts <= max(self.input_after, self.last_xr_stamp)
+            or not self._fresh(msg.ts, time.time())
+        ):
             return
+        self.last_xr_stamp = msg.ts
         if msg.frame_id == "webxr_released" and not msg.poses:
             if self.target is None or self.target[0]:
                 self._withdraw()
@@ -187,7 +256,11 @@ class R1ProPolicyTask(BaseControlTask):
             self._target(msg, now, relative=True)
 
     def _target(self, msg, now, relative):
-        if self.estopped or not 0 <= time.time() - msg.ts <= self.timeout_s:
+        wall = time.time()
+        if self.estopped or msg.ts <= self.input_after or not self._fresh(msg.ts, wall):
+            return
+        if self.command_bounds is not None and self._hardware_feedback(wall) is None:
+            self._withdraw()
             return
         if relative and self.target is not None and not self.target[0]:
             return  # programmatic input owns the current session
@@ -208,36 +281,72 @@ class R1ProPolicyTask(BaseControlTask):
             return
         self.target = relative, transforms, now, msg.ts, msg.frame_id
 
+    def admit_write(self, values):
+        """Fence invalidation between compute and the coordinator's port writes."""
+        if self.estopped or self.pending_write is None:
+            return False
+        command, monotonic_deadline, oldest_stamp = self.pending_write
+        self.pending_write = None  # single-use, no replay on idle arbitration
+        return (
+            time.perf_counter() <= monotonic_deadline
+            and self._fresh(oldest_stamp, time.time())
+            and all(
+                values.get(key) == value
+                for key, value in zip(POLICY_COMMAND_KEYS, command, strict=True)
+            )
+        )
+
     def compute(self, state):
-        if self.target is None:
+        self.pending_write = None
+        if not self.is_active():
             return None
         relative, wrists, received, target_stamp, frame = self.target
-        if state.t_now - received > self.timeout_s or time.time() - target_stamp > self.timeout_s:
+        wall = time.time()
+        if state.t_now - received > self.timeout_s or not self._fresh(target_stamp, wall):
             self._withdraw()
             return None
-        available = [t for t, parts in self.samples.items() if len(parts) == 3]
-        if not available or time.time() - max(available) > self.timeout_s:
-            # At initial engagement let the first coherent feedback arrive.
-            if self.last_step is not None:
+        if self.command_bounds is not None:
+            parts = self._hardware_feedback(wall)
+            if parts is None:
                 self._withdraw()
-            return None
-        stamp = max(available)
-        joints, odom, measured = (
-            self.samples[stamp][key] for key in ("joints", "odometry", "wrists")
-        )
+                return None
+            joints, odom, measured, imu = parts
+            stamp = joints.ts
+            oldest = min(joints.ts, odom.ts, imu.ts, target_stamp)
+            if relative and self.anchor is None and measured is not None:
+                oldest = min(oldest, measured.ts)
+        else:
+            available = [t for t, parts in self.samples.items() if len(parts) == 3]
+            if not available or not self._fresh(max(available), wall):
+                if self.last_step is not None:
+                    self._withdraw()
+                return None
+            stamp = max(available)
+            joints, odom, measured = (
+                self.samples[stamp][k] for k in ("joints", "odometry", "wrists")
+            )
+            imu = None
+            oldest = min(stamp, target_stamp)
         if stamp <= self.last_sample:
-            # No new physics; don't duplicate a history row or resend an action.
-            return None
+            return None  # No new acquisition; never repeat a history row or action.
         try:
             if len(joints.position) != 18 or len(joints.velocity) != 18:
                 raise ValueError("Expected 18 measured upper positions and velocities")
-            if measured.frame_id != odom.frame_id or len(measured.poses) != 2:
+            if measured is not None and (
+                measured.frame_id != odom.frame_id or len(measured.poses) != 2
+            ):
                 raise ValueError("Expected two measured wrists in the odometry frame")
             if not relative and frame != odom.frame_id:
                 raise ValueError(f"World targets must be expressed in {odom.frame_id!r}")
+            root = unpack_pose(odom.pose)
             if relative:
                 if self.anchor is None:
-                    self.anchor = wrists, tuple(map(unpack_pose, measured.poses))
+                    anchors = (
+                        wrist_fk(joints.position, root)
+                        if measured is None
+                        else tuple(map(unpack_pose, measured.poses))
+                    )
+                    self.anchor = wrists, anchors
                 inputs, anchors = self.anchor
                 wrists = tuple(
                     (start_p + p - input_p, r @ input_r.T @ start_r)
@@ -245,13 +354,33 @@ class R1ProPolicyTask(BaseControlTask):
                         wrists, inputs, anchors, strict=True
                     )
                 )
-            w = odom.twist.angular
+            if imu is not None:
+                # The pinned vendor URDF uses a zero-RPY mount. Translation
+                # has no effect on angular velocity; don't rotate by world yaw.
+                if (
+                    not odom.child_frame_id
+                    or joints.frame_id != odom.child_frame_id
+                    or imu.frame_id not in (self.chassis_imu_frame, odom.child_frame_id)
+                    or imu.angular_velocity_covariance[0] == -1
+                ):
+                    raise ValueError(
+                        "Expected available angular velocity in the aligned chassis frame"
+                    )
+                w = imu.angular_velocity
+            else:
+                w = odom.twist.angular
             self.actor.observe(joints.position, joints.velocity, [w.x, w.y, w.z])
-            raw, command = self.actor.infer(pack_goal(wrists, unpack_pose(odom.pose)))
-            if (
-                time.perf_counter() - state.t_now > DT
-                or time.time() - target_stamp > self.timeout_s
-            ):
+            raw, command = self.actor.infer(pack_goal(wrists, root))
+            if self.command_bounds is not None:
+                lo, hi = self.command_bounds
+                if (
+                    (command < lo).any()
+                    or (command > hi).any()
+                    or (np.abs(command[3:] - joints.position) > MAX_POSITION_ERROR_RAD).any()
+                ):
+                    raise ValueError("R1 Pro actor command outside the hardware sanity envelope")
+            deadline = state.t_now + POLICY_DT
+            if time.perf_counter() > deadline or not self._fresh(oldest, time.time()):
                 self._withdraw()
                 return None
         except Exception:
@@ -261,6 +390,7 @@ class R1ProPolicyTask(BaseControlTask):
         self.actor.raw[:] = raw
         self.last_sample = stamp
         self.last_step = state.t_now
+        self.pending_write = command.tolist(), deadline, oldest
         return [
             JointCommandOutput(R1PRO_UPPER_BODY_JOINTS, positions=command[3:].tolist()),
             JointCommandOutput(

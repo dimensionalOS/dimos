@@ -29,8 +29,8 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.galaxea.r1pro.connection import R1PRO_GRIPPER_JOINTS
 from dimos.robot.galaxea.r1pro.mujoco_connection import R1ProMujocoConfig, R1ProMujocoConnection
-from dimos.robot.galaxea.r1pro.mujoco_plant import CHECKPOINT, DT
-from dimos.robot.galaxea.r1pro.policy_task import TASK_TYPE, R1ProPolicyTask
+from dimos.robot.galaxea.r1pro.mujoco_plant import CHECKPOINT
+from dimos.robot.galaxea.r1pro.policy_task import POLICY_DT, TASK_TYPE, R1ProPolicyTask
 from dimos.robot.galaxea.r1pro.webxr_policy_input import R1ProPolicyWebXR
 
 
@@ -53,26 +53,27 @@ class R1ProPolicyCoordinator(ControlCoordinator):
             TASK_TYPE,
             consumes={
                 "r1pro_joint_state": ("on_joints", "direct"),
+                "r1pro_imu": ("on_imu", "direct"),
                 "odometry": ("on_odometry", "direct"),
                 "wrist_poses": ("on_wrists", "direct"),
                 "wrist_targets": ("on_world_target", "direct"),
                 "controller_pair": ("on_controllers", "direct"),
             },
         )
-        if self.config.tick_rate != 1 / DT:
+        if self.config.tick_rate != 1 / POLICY_DT:
             raise ValueError("R1 Pro policy requires a 50 Hz coordinator")
+        return self._new_policy(cfg)
+
+    def _new_policy(self, cfg):
         return R1ProPolicyTask(cfg.name, cfg.params["model_path"], cfg.priority)
 
 
-def _simulation():
-    bundle = os.environ.get("R1PRO_SIM_BUNDLE", "")
-    checkpoint = os.environ.get("R1PRO_POLICY_ONNX", str(Path(bundle) / "models" / CHECKPOINT))
-    declaration = R1ProMujocoConfig(bundle_dir=bundle, viser_port=8080)
+def policy_graph(connection, coordinator, declaration, *, checkpoint="", jaw_hold_s=0.0):
     return autoconnect(
-        R1ProMujocoConnection.blueprint(**declaration.model_dump()),
-        R1ProPolicyCoordinator.blueprint(
+        connection.blueprint(**declaration.model_dump()),
+        coordinator.blueprint(
             instance_name="ControlCoordinator",
-            tick_rate=1 / DT,
+            tick_rate=1 / POLICY_DT,
             connections=[
                 ConnectionConfig(
                     **declaration.model_dump(include=set(ConnectionConfig.model_fields))
@@ -80,10 +81,10 @@ def _simulation():
             ],
             tasks=[
                 TaskConfig(
-                    name="r1pro_policy",
+                    name=TASK_TYPE,
                     type=TASK_TYPE,
                     priority=40,
-                    params={"model_path": checkpoint},
+                    params={"model_path": checkpoint} if checkpoint else {},
                 ),
                 *(
                     TaskConfig(
@@ -91,6 +92,7 @@ def _simulation():
                         type="gripper",
                         joint_names=[jaw],
                         stream_bind={"gripper_command": f"{hand}_gripper_command"},
+                        params={"hold_duration": jaw_hold_s},
                     )
                     for hand, jaw in zip(("left", "right"), R1PRO_GRIPPER_JOINTS, strict=True)
                 ),
@@ -99,11 +101,22 @@ def _simulation():
         R1ProPolicyWebXR.blueprint(input_timeout_s=0.12),
     ).remappings(
         [
-            (R1ProMujocoConnection, "position_command", "r1pro_position_command"),
-            (R1ProMujocoConnection, "velocity_command", "r1pro_velocity_command"),
-            (R1ProPolicyCoordinator, "r1pro_joint_state", "joint_state"),
-            (R1ProPolicyCoordinator, "r1pro_imu", "imu_chassis"),
+            (connection, "position_command", "r1pro_position_command"),
+            (connection, "velocity_command", "r1pro_velocity_command"),
+            (coordinator, "r1pro_joint_state", "joint_state"),
+            (coordinator, "r1pro_imu", "imu_chassis"),
         ]
+    )
+
+
+def _simulation():
+    bundle = os.environ.get("R1PRO_SIM_BUNDLE", "")
+    checkpoint = os.environ.get("R1PRO_POLICY_ONNX", str(Path(bundle) / "models" / CHECKPOINT))
+    return policy_graph(
+        R1ProMujocoConnection,
+        R1ProPolicyCoordinator,
+        R1ProMujocoConfig(bundle_dir=bundle, viser_port=8080),
+        checkpoint=checkpoint,
     )
 
 

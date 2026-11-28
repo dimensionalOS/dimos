@@ -61,6 +61,10 @@ class ConnectionConfig(ModuleConfig):
     model: RobotModel | None = None
     joint_commands: dict[str, tuple[Interface, ...]] = {}
     deadman_timeout_s: float = 0.1
+    # Preserve the watchdog when a task withdraws instead of sending idle holds.
+    send_idle_holds: bool = True
+    # Command admission only (never alters measured feedback, or clamps).
+    position_command_margins: dict[str, float] = {}
 
 
 @dataclass(frozen=True, slots=True)

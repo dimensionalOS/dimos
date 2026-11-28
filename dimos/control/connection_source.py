@@ -180,6 +180,7 @@ class ConnectionSource:
         for raw_key in table:
             key = Key(raw_key)
             keys.setdefault(key.joint, {})[key.interface] = key
+        self._send_idle_holds = config.send_idle_holds
         self._joints = []
         for name, command_keys in keys.items():
             for interface in command_keys:
@@ -456,6 +457,8 @@ class ConnectionSource:
                     self._holds[joint.name] = value
                 else:
                     self._holds.pop(joint.name, None)
+                continue
+            if not self._send_idle_holds:
                 continue
             velocity_key = joint.command_keys.get(Interface.VELOCITY)
             hold = self._hold(joint, latest)

@@ -109,6 +109,18 @@ def limits(config: ConnectionConfig) -> dict[str, Limits]:
             if key.source != source:
                 raise ValueError(f"joint {name!r} belongs to another source than {source!r}")
             table[key] = model_limit(joint, interface)
+    for joint, margin in config.position_command_margins.items():
+        key = f"{joint}/position"
+        limit = table.get(key)
+        if (
+            limit is None
+            or limit.lo is None
+            or limit.hi is None
+            or not math.isfinite(margin)
+            or margin < 0
+        ):
+            raise ValueError(f"Invalid command position margin for {joint!r}: {margin}")
+        table[key] = Limits(limit.lo - margin, limit.hi + margin)
     if not table:
         raise ValueError(f"{source!r} is told nothing: set joint_commands")
     return table
