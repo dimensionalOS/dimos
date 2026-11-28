@@ -44,8 +44,8 @@ RATES = {
     "l1_lidar": 1 / L1_PERIOD,
 }
 _BASE = "toy/Geometry/base"
-# Each sensor's mount on the toy dog: a site of its USD (a plain prim) on its base.
-MOUNTS = {"imu": f"{_BASE}/imu", "l1": f"{_BASE}/l1_up"}
+# Each sensor's mount on the toy dog: a site of its USD (a plain prim), named as its prim is, as the world names it.
+MOUNTS = [f"{_BASE}/imu", f"{_BASE}/l1_up"]
 
 
 class _DogConfig(HardwareModuleConfig):
@@ -60,7 +60,7 @@ class _Dog(HardwareModule):
     """A toy robot nothing drives, so the world is not held for it."""
 
     config: _DogConfig
-    mounts = Mounts(**MOUNTS)
+    mounts = Mounts(*MOUNTS)
 
     @rpc
     def simulated_robot(self) -> SimulatedRobot:
@@ -103,7 +103,9 @@ def _run(seconds: float, speed: float) -> dict[str, Any]:
         _Dog.blueprint(attached_to=Logistics.mounts.go2.name),
         # A mount namespaces its sensor's streams; these take them back out to _Readings.
         SimImu.attach(_Dog.mounts.imu, rate_hz=RATES["imu"]).remappings([(SimImu, "imu", "imu")]),
-        SimL1.attach(_Dog.mounts.l1, period=L1_PERIOD).remappings([(SimL1, "lidar", "l1_lidar")]),
+        SimL1.attach(_Dog.mounts.l1_up, period=L1_PERIOD).remappings(
+            [(SimL1, "lidar", "l1_lidar")]
+        ),
     )
     blueprint = autoconnect(
         sim({"mujoco": MujocoSim.blueprint(speed=speed)}, default="mujoco"),
