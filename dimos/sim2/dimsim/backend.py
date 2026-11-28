@@ -341,7 +341,7 @@ class DimSimBackend:
                 f"world by mounting it, so mount it onto a frame of the scene"
             )
         # Its frames are under its namespace on tf; its prims are named as its own layer names them.
-        root = bodies[resolve(bodies, robot.root_body.rpartition("/")[2])]
+        root = bodies[resolve(bodies, robot.model.root_link.rpartition("/")[2])]
         x, y, yaw, moving = _planar_joints(pxr, robot.robot_id, prims)
         at = pxr.Usd.TimeCode.Default()
         placed = pxr.UsdGeom.Xformable(moving).ComputeLocalToWorldTransform(at)
