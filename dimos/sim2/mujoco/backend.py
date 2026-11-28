@@ -241,7 +241,7 @@ class MujocoBackend:
         bodies = [model.body(body).name for body in range(model.nbody)]
         # A root link is its prim path (toy/Geometry/base); the world names it under its robot (dog/base).
         roots = {
-            robot_id: model.body(resolve(bodies, f"{robot_id}/{r.root_body}")).id
+            robot_id: model.body(resolve(bodies, f"{robot_id}/{r.model.root_link}")).id
             for robot_id, r in self._robots.items()
         }
         robot_roots = set(roots.values())
