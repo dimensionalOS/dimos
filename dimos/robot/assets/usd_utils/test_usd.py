@@ -37,10 +37,11 @@ from dimos.robot.assets.usd_utils.frames import (
     usd_frame_names,
     usd_with_frame_names,
     usd_with_frames,
-    usd_world_frame_prims,
+    world_frame_prims,
 )
 from dimos.robot.assets.usd_utils.joints import usd_joints, usd_root_link
 from dimos.robot.assets.usd_utils.layers import usd_moved_under, usd_under_namespace
+from dimos.robot.assets.usd_utils.pxr import open_stage
 
 
 def _layer(usd: str) -> Any:
@@ -335,7 +336,7 @@ def test_a_namespaced_layer_moves_anywhere_and_its_frames_keep_their_tf_ids() ->
 
     named = usd_with_frame_names(_BOUND_ARM, "fleet/robot0", {"arm/tip": "fleet/robot0/tip"})
     served = usd_under_namespace(named, "fleet/robot0")
-    prims = usd_world_frame_prims(served)
+    prims = world_frame_prims(open_stage(served))
     assert prims["fleet/robot0/tip"] == "fleet/robot0/arm/tip"
     for under in ("room/spot", "left"):
         moved = usd_moved_under(served, "fleet/robot0", under)
@@ -345,7 +346,7 @@ def test_a_namespaced_layer_moves_anywhere_and_its_frames_keep_their_tf_ids() ->
         weld = stage.GetPrimAtPath(f"/{under}/arm/weld")
         assert _targets(weld, "physics:body1") == [f"/{under}/arm/tip"]
         assert stage.GetPrimAtPath(f"/{under}/arm/tip").HasAPI(UsdPhysics.RigidBodyAPI)
-        prims = usd_world_frame_prims(moved)
+        prims = world_frame_prims(open_stage(moved))
         assert prims["fleet/robot0/tip"] == f"{under}/arm/tip"
         assert prims["fleet/robot0/arm/base"] == f"{under}/arm/base"
         assert "fleet/robot0/arm/tip" not in prims
