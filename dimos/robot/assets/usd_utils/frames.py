@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -63,14 +63,15 @@ def frame_prims(stage: Stage) -> list[Prim]:
 
 
 def usd_with_frames(
-    usd: str, frames: Mapping[str, tuple[str, Vector, Vector]], root: Path | str | None = None
+    usd: str, frames: Sequence[tuple[str, str, Vector, Vector]], root: Path | str | None = None
 ) -> str:
+    """``usd`` with each (name, parent, xyz, rpy) frame welded under its parent."""
     if not frames:
         return usd
     pxr = load_pxr()
     layer = layer_from(pxr, usd, "a scene", root)
     stage = pxr.Usd.Stage.Open(layer)
-    for name, (parent, xyz, rpy) in frames.items():
+    for name, parent, xyz, rpy in frames:
         if "/" in name:
             raise ValueError(
                 f"cannot add the frame {name!r}: a frame is named on its own and hung off its "
