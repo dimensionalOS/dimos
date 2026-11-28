@@ -35,7 +35,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.imu import SimImu
 from dimos.sim2.l1 import SimL1
 from dimos.sim2.mujoco.sim import MujocoSim
-from dimos.sim2.scene import Logistics, toy_robot
+from dimos.sim2.scene import TOY, Logistics
 from dimos.sim2.sim import SimulatedRobot, on_mount, sim
 
 L1_PERIOD = 0.13
@@ -51,7 +51,8 @@ MOUNTS = {"imu": _BASE, "l1": _BASE}
 class _DogConfig(HardwareModuleConfig):
     # Its base where its spawn point stands, not 9 m off it as the toy's own USD puts it.
     usd: UsdModel = UsdModel.from_layer(
-        toy_robot().usd.replace("(9, 9, 9)", "(0, 0, 0.3)"), toy_robot().source_path
+        UsdModel.from_file(TOY).usd.replace("(9, 9, 9)", "(0, 0, 0.3)"),
+        UsdModel.from_file(TOY).source_path,
     ).with_frames(
         {frame: (body, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)) for frame, body in MOUNTS.items()}
     )
