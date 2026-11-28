@@ -12,29 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A piece of hardware described by its own USD, which other hardware can mount onto by name.
-
-A robot's USD holds the robot alone. A sensor on it is its own HardwareModule with its own USD,
-mounted onto one of the robot's mount frames::
-
-    autoconnect(Robot.blueprint(), Lidar.attach(Robot.mounts.lidar))
-
-A frame is named by its tf_frames_local role (role -> prim path), else by its prim path, with the
-namespace in front: the Go2's ``/go2/head`` is ``go2/head``, or ``go2/camera_mount`` given the role
-``camera_mount``, and a lidar whose USD holds ``/lidar/imu``, attached at ``go2/head``, is
-``go2/head/lidar/imu``. ``get_usd()`` provides the prims nested under the namespace, so the layers of
-an assembly overlay each other as they are, with DimosFramesAPI on its top prim relating each role's
-tf frame id to its prim, so whoever holds the composed USD turns that frame back into its prim
-(``world_frame_prims``). The USD fills the module's frames and ``tf_edges``, so TfModule's checks see
-every edge.
-
-Each HardwareModule publishes the tf of its own USD; a mounted one also publishes the edge from
-the mount frame it sits on to its top prim. The edges that never move (its USD's static ones and
-the mount) go out once on ``tf_static`` at start, then on ``tf`` at ``static_tf_rate_hz``. It provides its
-USD and every file it reaches on ``hardware_file_request``/``hardware_file_response``, named
-relative to itself, so whatever needs the whole assembly (a simulator, on this machine or another)
-fetches them with ``fetch_hardware_files`` and composes them (each already sits at its tf frames).
-"""
+"""Hardware described by its own USD, publishing its tf and files; other hardware mounts onto its frames by name."""
 
 import asyncio
 from collections import defaultdict
@@ -78,7 +56,7 @@ class Mount:
 
 
 class Mounts:
-    """The frames of a HardwareModule's USD that other hardware mounts onto, by name: ``Mounts("go2/base/lidar")`` is ``Robot.mounts.lidar`` (its last segment), ``Mounts(head_lidar="go2/base/lidar")`` is ``Robot.mounts.head_lidar``."""
+    """Mount frames by name: ``Mounts("go2/base/lidar")`` is ``mounts.lidar``, ``Mounts(head=...)`` is ``mounts.head``."""
 
     def __init__(self, *frames: str, **named: str) -> None:
         self._frames: dict[str, str] = {}
@@ -109,8 +87,7 @@ class Mounts:
 
 
 class HardwareModuleConfig(TfModuleConfig):
-    # This hardware alone: a robot's USD has no sensors in it, they mount on with their own.
-    # Required: hardware without a USD is not a HardwareModule.
+    # This hardware alone (sensors mount on with their own USD); required.
     usd: UsdModel
     # The name of the mount this sits on (set by HardwareModule.attach); None for the hardware everything mounts to.
     attached_to: str | None = None
@@ -129,10 +106,7 @@ class HardwareModuleConfig(TfModuleConfig):
 def check_declared_tf_against_usd(
     values: Mapping[str, Any], mounts: "Mounts | None" = None
 ) -> None:
-    """Refuse a HardwareModule's declared tf unless it names its USD: each local frame a USD prim path, each edge a USD edge, no global frames.
-
-    ``values`` are a HardwareModuleConfig's fields or a blueprint atom's kwargs.
-    """
+    """Refuse declared tf (config fields or atom kwargs) that is not its USD's frames and edges, or has global frames."""
     usd: UsdModel | None = values.get("usd")
     if usd is None:
         raise ValueError(
@@ -229,7 +203,7 @@ def hardware_frame_names(
 def hardware_frame_ids(
     usd: UsdModel, local: Mapping[str, str], namespace: str, mounts: "Mounts | None" = None
 ) -> dict[str, str]:
-    """Each USD frame path, each mount's name and each role -> its tf frame id: the frame's name under ``namespace`` (a later role on a named frame is another name for it)."""
+    """Each USD frame path, mount name and role -> its tf frame id: the frame's name under ``namespace``."""
     names = hardware_frame_names(usd, local, mounts)
     roles = {
         role: names[frame]
@@ -255,10 +229,7 @@ class HardwareSpec(Spec, Protocol):
 
 
 class HardwareModule(TfModule):
-    """Hardware with its own USD; each namespace has one unmounted HardwareModule, the rest are mounted.
-
-    It publishes only its USD's edges and its mount, never an estimate.
-    """
+    """Hardware with its own USD, publishing only its USD's edges and its mount; one unmounted per namespace."""
 
     config: HardwareModuleConfig
     # Frames of this hardware's USD that other hardware can mount onto.
@@ -344,19 +315,21 @@ class HardwareModule(TfModule):
 
     def provide_hardware_files(self) -> None:
         """Answer hardware_file_request and announce hardware.usda; start() does this once its streams are wired."""
+        # Built before subscribing, so no request can build it concurrently.
+        try:
+            files: HardwareFiles | None = self._hardware_files
+        except ImportError as error:
+            logger.warning(f"{self.config.instance_name} provides no hardware files: {error}")
+            files = None
         self.register_disposable(
             Disposable(self.hardware_file_request.subscribe(self._on_hardware_file_request))
         )
-        try:
-            files = self._hardware_files
-        except ImportError as error:
-            logger.warning(f"{self.config.instance_name} provides no hardware files: {error}")
-            return
-        self.hardware_file_response.publish(files.announcement())
+        if files is not None:
+            self.hardware_file_response.publish(files.announcement())
 
     @rpc
     def get_usd(self) -> str:
-        """This hardware's USD exactly as provided as hardware.usda: prims under the namespace, so an unnamed frame's prim path is its tf frame, and DimosFramesAPI on its top prim names each role's prim; files relative to it."""
+        """This hardware's USD as provided as hardware.usda: prims under the namespace, files relative to it."""
         return self._hardware_files.usd
 
     @rpc
@@ -381,7 +354,7 @@ class HardwareModule(TfModule):
             root or None,
         )
         usd = usd_under_namespace(named, self.namespace, root or None)
-        return HardwareFiles(usd, source.stat().st_mtime if source and source.is_file() else None)
+        return HardwareFiles(usd)
 
     def _on_hardware_file_request(self, request: FileInfo) -> None:
         # Answered on the request stream's own thread, so a burst (one per mesh) is never coalesced.

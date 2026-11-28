@@ -12,16 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Frames: the prims dimos treats as tf frames, each named by its prim path (``frame_path``).
-
-A frame is the default prim, a prim with RigidBodyAPI or named by a joint, or a prim on the path
-between them (a ``Geometry`` scope, say), so every frame's path-parent is a frame too.
-
-A HardwareModule's frame is called on tf ``<namespace>/<role>`` when a role (a mount's name or a
-tf_frames_local key) names it, else ``<namespace>/<prim path>``. It serves its USD with
-``DimosFramesAPI`` on the top prim: ``dimos:namespace``, and ``rel dimos:frame:<namespace>:<role> =
-<prim>`` per named frame, so whoever holds a world USD (its parts moved under their mounts) turns a
-tf frame id back into its prim (``world_frame_prims``)."""
+"""Frames: the prims dimos treats as tf frames, each named by its prim path (``frame_path``)."""
 
 from __future__ import annotations
 
@@ -41,6 +32,7 @@ from dimos.robot.assets.usd_utils.pxr import (
     frame_path,
     layer_from,
     load_pxr,
+    open_stage,
     prim_identifier,
     usd_matrix,
 )
@@ -107,13 +99,7 @@ def usd_with_frames(
 def _weld_frame(
     pxr: Pxr, stage: Stage, parent_path: str, path: str, name: str, xyz: Vector, rpy: Vector
 ) -> None:
-    """Weld the added frame where its own transform puts it.
-
-    A joint's local frames are what a reader has to go on -- the prim transform places the
-    body, but anything rebuilding the kinematics (usd_joints, and so tf) reads body0's local
-    pose. Leaving them identity says the child sits on top of its parent, which silently drops
-    the offset and the rotation the frame was added for.
-    """
+    """Weld the added frame with local frames matching its transform (usd_joints reads those, not the prim's)."""
     parent = stage.GetPrimAtPath(pxr.Sdf.Path(parent_path))
     joint = pxr.UsdPhysics.FixedJoint.Define(
         stage, pxr.Sdf.Path(path).AppendChild(prim_identifier(pxr, f"{name}_joint"))
@@ -130,16 +116,14 @@ def _weld_frame(
 
 
 def usd_frame_names(usd: str, root: Path | str | None = None) -> set[str]:
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a layer", root))
+    stage = open_stage(usd, root=root)
     return {frame_path(prim) for prim in frame_prims(stage)}
 
 
 def usd_top_frame(usd: str, root: Path | str | None = None) -> str:
     """The frame of the layer's default prim, the top of every frame in it."""
-    pxr = load_pxr()
     # The stage is kept in a name: a prim of a stage already collected reads as absent.
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a layer", root))
+    stage = open_stage(usd, root=root)
     default = stage.GetDefaultPrim()
     if not default:
         raise ValueError("the layer declares no defaultPrim, so it has no top frame")
@@ -151,7 +135,7 @@ def usd_frame_edges(
 ) -> list[tuple[str, str, NDArray[np.float64]]]:
     """Every frame's (path-parent, frame, 4x4 local transform): where its own prim transform puts it."""
     pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a layer", root))
+    stage = open_stage(usd, root=root)
     framed = frame_prims(stage)
     paths = {prim.GetPath() for prim in framed}
     edges = []
@@ -171,7 +155,7 @@ def usd_frame_edges(
 def usd_frame_pose(usd: str, frame: str, root: Path | str | None = None) -> NDArray[np.float64]:
     """Where ``frame`` sits in the frame this USD is mounted on (its default prim's parent), as a 4x4."""
     pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a layer", root))
+    stage = open_stage(usd, root=root)
     if frame not in {frame_path(prim) for prim in frame_prims(stage)}:
         raise KeyError(frame)
     prim = stage.GetPrimAtPath(f"/{frame}")
@@ -194,7 +178,7 @@ def has_frames_api(prim: Prim) -> bool:
 def usd_with_frame_names(
     usd: str, namespace: str, named: Mapping[str, str], root: Path | str | None = None
 ) -> str:
-    """``usd`` with DimosFramesAPI on its top prim: the ``namespace`` its frames' tf ids are under, and ``rel dimos:frame:<tf frame id, ':' for '/'> = <prim>`` for each named (prim path -> tf frame id)."""
+    """``usd`` with DimosFramesAPI on its top prim: its ``namespace``, and a ``dimos:frame:<tf id>`` rel per named prim."""
     pxr = load_pxr()
     layer = layer_from(pxr, usd, "a layer", root)
     stage = pxr.Usd.Stage.Open(layer)
@@ -213,7 +197,7 @@ def usd_with_frame_names(
 
 
 def world_frame_prims(stage: Stage) -> dict[str, str]:
-    """Every tf frame id of a stage -> its prim path (no leading "/"): a part's (DimosFramesAPI prim's) named frame by its rel, its other prims by its namespace and their path under where it was put, and a prim no part holds by its own path."""
+    """Every tf frame id of a stage -> its prim path: named by a part's rel, else its namespace + path, else its own path."""
     pxr = load_pxr()
     found: dict[str, str] = {}
 
@@ -259,5 +243,4 @@ def world_frame_prims(stage: Stage) -> dict[str, str]:
 
 
 def usd_world_frame_prims(usd: str, root: Path | str | None = None) -> dict[str, str]:
-    pxr = load_pxr()
-    return world_frame_prims(pxr.Usd.Stage.Open(layer_from(pxr, usd, "a layer", root)))
+    return world_frame_prims(open_stage(usd, root=root))
