@@ -104,7 +104,11 @@ def open_stage(usd: str, what: str = "a layer", root: Path | str | None = None) 
     return pxr.Usd.Stage.Open(layer_from(pxr, usd, what, root))
 
 
-def unused_name(name: str, taken: Callable[[str], bool]) -> str:
-    """``name``, else the first of ``name_2``, ``name_3``... that is not ``taken``."""
+def unused_name(name: str, taken: Callable[[str], bool] | set[str]) -> str:
+    """``name``, else the first of ``name_2``, ``name_3``... that is not ``taken``; a set of taken names gets it added."""
+    is_taken = taken.__contains__ if isinstance(taken, set) else taken
     tries = itertools.chain([name], (f"{name}_{n}" for n in itertools.count(2)))
-    return next(candidate for candidate in tries if not taken(candidate))
+    chosen = next(candidate for candidate in tries if not is_taken(candidate))
+    if isinstance(taken, set):
+        taken.add(chosen)
+    return chosen

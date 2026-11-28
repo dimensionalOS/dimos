@@ -37,7 +37,7 @@ from dimos.robot.assets.usd_utils.frames import (
     usd_with_frame_names,
     world_frame_prims,
 )
-from dimos.robot.assets.usd_utils.joints import usd_joints, usd_root_link, weld
+from dimos.robot.assets.usd_utils.joints import rigid_body_root, usd_joints, weld
 from dimos.robot.assets.usd_utils.layers import usd_moved_under, usd_under_namespace
 from dimos.robot.assets.usd_utils.pxr import open_stage
 
@@ -215,7 +215,7 @@ def test_a_usd_joint_turns_about_its_anchor_and_axis_and_loose_bodies_are_fixed(
     nested = next(joint for joint in usd_joints(rig) if joint.child_link == mast)
     assert (nested.type, nested.parent_link) == ("fixed", "rig/base")
     np.testing.assert_allclose(nested.origin_xyz, (0, 0, 0.5), atol=1e-9)
-    assert usd_root_link(rig) == "rig/base"
+    assert rigid_body_root(rig) == "rig/base"
     # A frame is named by its prim path through any scope on the way.
     assert {"rig/base/Geometry", mast} <= usd_frame_names(rig)
     edges = {(parent, child): pose for parent, child, pose in usd_frame_edges(rig)}
