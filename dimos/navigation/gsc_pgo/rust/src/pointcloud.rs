@@ -240,6 +240,33 @@ impl KdTree {
         best.iter().map(|&(d, i)| (i, d)).collect()
     }
 
+    /// Every point within `squared_radius` (squared distance) of `query`, ascending by squared distance.
+    pub fn within(&self, query: &[f32; 3], squared_radius: f32) -> Vec<(usize, f32)> {
+        let mut found = Vec::new();
+        if self.root >= 0 {
+            self.within_recursive(self.root, query, squared_radius, &mut found);
+        }
+        found.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        found
+    }
+
+    fn within_recursive(&self, node_index: i32, query: &[f32; 3], squared_radius: f32, found: &mut Vec<(usize, f32)>) {
+        let node = &self.nodes[node_index as usize];
+        let p = &self.points[node.point as usize];
+        let d = sq_dist(p, query);
+        if d <= squared_radius {
+            found.push((node.point as usize, d));
+        }
+        let delta = query[node.axis as usize] - p[node.axis as usize];
+        let (near, far) = if delta < 0.0 { (node.left, node.right) } else { (node.right, node.left) };
+        if near >= 0 {
+            self.within_recursive(near, query, squared_radius, found);
+        }
+        if far >= 0 && delta * delta <= squared_radius {
+            self.within_recursive(far, query, squared_radius, found);
+        }
+    }
+
     fn knn_recursive(
         &self,
         node_index: i32,
@@ -283,6 +310,8 @@ pub trait NearestIndex: Sync {
     fn nearest(&self, query: &[f32; 3]) -> Option<(usize, f32)>;
     /// k nearest neighbours, ascending by squared distance.
     fn knn(&self, query: &[f32; 3], k: usize) -> Vec<(usize, f32)>;
+    /// Every point within `squared_radius` of `query`, ascending by squared distance.
+    fn within(&self, query: &[f32; 3], squared_radius: f32) -> Vec<(usize, f32)>;
 }
 
 impl NearestIndex for KdTree {
@@ -291,6 +320,9 @@ impl NearestIndex for KdTree {
     }
     fn knn(&self, query: &[f32; 3], k: usize) -> Vec<(usize, f32)> {
         KdTree::knn(self, query, k)
+    }
+    fn within(&self, query: &[f32; 3], squared_radius: f32) -> Vec<(usize, f32)> {
+        KdTree::within(self, query, squared_radius)
     }
 }
 
@@ -348,6 +380,19 @@ impl NearestIndex for KdForest {
         all.truncate(k);
         all
     }
+    fn within(&self, query: &[f32; 3], squared_radius: f32) -> Vec<(usize, f32)> {
+        let mut all: Vec<(usize, f32)> = self
+            .trees
+            .iter()
+            .flat_map(|(first, tree)| {
+                tree.within(query, squared_radius)
+                    .into_iter()
+                    .map(move |(i, d)| (first + i, d))
+            })
+            .collect();
+        all.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        all
+    }
 }
 
 #[inline]
@@ -380,6 +425,11 @@ mod bucket_tree_tests {
             let brute = cloud.iter().map(|p| super::sq_dist(p, &q)).fold(f32::MAX, f32::min);
             assert_eq!(d, brute);
             assert_eq!(super::sq_dist(&cloud[i], &q), d);
+            // the radius search finds exactly the points brute force puts within the radius
+            let mut within: Vec<usize> = tree.within(&q, 0.09).iter().map(|&(i, _)| i).collect();
+            within.sort();
+            let brute: Vec<usize> = (0..cloud.len()).filter(|&i| super::sq_dist(&cloud[i], &q) <= 0.09).collect();
+            assert_eq!(within, brute);
         }
     }
 }
