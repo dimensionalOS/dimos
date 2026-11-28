@@ -133,7 +133,6 @@ config! {
     scan_context_top_k: i32,
     scan_context_match_threshold: f64,
     scan_context_lidar_height_m: f64,
-    closure_likelihood_confidence: bool,
     closure_alternative_places: bool,
     closure_likelihood_visibility: bool,
     learned_odometry_error_estimate_from_closures: bool,

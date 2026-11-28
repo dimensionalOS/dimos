@@ -142,11 +142,8 @@ pub struct ClosureCandidateDiag {
     /// Translation (m) / rotation (deg) between the ICP relative pose and the current graph's; a large yank flags a bad closure. NaN before ICP.
     pub yank_translation: f64,
     pub yank_rotation_deg: f64,
-    /// Yank gate (NaN before ICP): yank_stdevs = sqrt(v^T (P + cI)^-1 v); confidence = factors' product; required = 1 - exp(-z²/2k²).
+    /// Yank gate (NaN before ICP): yank_stdevs = sqrt(v^T (P + cI)^-1 v); confidence = 1 - exp(-likelihood_ratio); required = 1 - exp(-z²/2k²).
     pub yank_stdevs: f64,
-    pub scan_context_factor: f64,
-    pub icp_factor: f64,
-    pub degeneracy_factor: f64,
     pub confidence: f64,
     pub required_confidence: f64,
     /// Extended ICP (`closure_extended_icp_max_keyframes`) stats (0 / NaN if not run): keyframes, cloud sizes, inliers, fitness, confidence.
@@ -243,9 +240,6 @@ impl ClosureCandidateDiag {
             yank_translation: f64::NAN,
             yank_rotation_deg: f64::NAN,
             yank_stdevs: f64::NAN,
-            scan_context_factor: f64::NAN,
-            icp_factor: f64::NAN,
-            degeneracy_factor: f64::NAN,
             confidence: f64::NAN,
             required_confidence: f64::NAN,
             extended_keyframes: 0,
@@ -627,13 +621,11 @@ pub struct Config {
     pub scan_context_top_k: i32,
     pub scan_context_match_threshold: f64,
     pub scan_context_lidar_height_m: f64,
-    /// Evidence (yank units) is the likelihood ratio (`connection_fit::likelihood_ratio`) not scan context x ICP x degeneracy; sets the budget.
-    pub closure_likelihood_confidence: bool,
     /// On rejection, try the keyframe's next scan-context match, up to 1 + floor(sqrt(min(ceil(1 / (1 - pressure)), top_k - 1))) tries.
     pub closure_alternative_places: bool,
     /// Alternative places are tried only at or above this pressure.
     pub closure_alternative_places_min_pressure: f64,
-    /// With `closure_likelihood_confidence`: score only source points a target scan could see (`connection_fit::likelihood_ratio`).
+    /// Score only source points a target scan could see (`connection_fit::likelihood_ratio`).
     pub closure_likelihood_visibility: bool,
     /// Estimate the odometry noise variances from kept closures (`learned_odometry_error_estimate`); logged only, nothing uses them.
     pub learned_odometry_error_estimate_from_closures: bool,
@@ -825,7 +817,6 @@ impl Default for Config {
             scan_context_top_k: 10,
             scan_context_match_threshold: 0.4,
             scan_context_lidar_height_m: 2.0,
-            closure_likelihood_confidence: true,
             closure_alternative_places: true,
             closure_alternative_places_min_pressure: 0.8,
             closure_likelihood_visibility: true,
@@ -1598,20 +1589,18 @@ impl ClosureSearch {
         if self.config.closure_uninformative_gate && closure_variance >= known {
             return SearchStage::Done(rejected(diag, "uninformative", timing));
         }
-        if self.config.closure_likelihood_confidence {
-            let window: Vec<usize> = (target_idx.saturating_sub(half_range)
-                ..=(target_idx + half_range).min(self.key_poses.len() - 1))
-                .collect();
-            let lr = memo("lr", &mut || {
-                let (source_cloud, target_cloud, target_tree) = clouds();
-                let (ratio, count, width) =
-                    self.likelihood_ratio(source_cloud, target_cloud, target_tree, &icp, &window);
-                vec![ratio, count as f64, width]
-            });
-            let (ratio, width) = (lr[0], lr[2]);
-            diag.likelihood_ratio = ratio;
-            diag.likelihood_width = width;
-        }
+        let window: Vec<usize> = (target_idx.saturating_sub(half_range)
+            ..=(target_idx + half_range).min(self.key_poses.len() - 1))
+            .collect();
+        let lr = memo("lr", &mut || {
+            let (source_cloud, target_cloud, target_tree) = clouds();
+            let (ratio, count, width) =
+                self.likelihood_ratio(source_cloud, target_cloud, target_tree, &icp, &window);
+            vec![ratio, count as f64, width]
+        });
+        let (ratio, width) = (lr[0], lr[2]);
+        diag.likelihood_ratio = ratio;
+        diag.likelihood_width = width;
 
         // the closure's variance per axis: its inliers' mean squared distance, as LIO-SAM takes ICP's fitness score
         let score = icp.inlier_mean_square();
@@ -1675,18 +1664,14 @@ impl ClosureSearch {
             self.config.barely_fail_uncertainty_range,
             self.config.barely_pass_uncertainty_range,
         );
-        if self.config.closure_likelihood_confidence {
-            // extend as far as reaching the range's top takes at this scan's evidence per keyframe (at least one bit)
-            let per_keyframe = evidence.max(std::f64::consts::LN_2);
-            diag.extension_budget = ((single_required * high / per_keyframe).ceil().max(2.0)
-                as usize)
-                .next_power_of_two()
-                .min(self.config.closure_extended_icp_max_keyframes);
-        }
+        // extend as far as reaching the range's top takes at this scan's evidence per keyframe (at least one bit)
+        let per_keyframe = evidence.max(std::f64::consts::LN_2);
+        diag.extension_budget = ((single_required * high / per_keyframe).ceil().max(2.0) as usize)
+            .next_power_of_two()
+            .min(self.config.closure_extended_icp_max_keyframes);
         diag.required_confidence = 1.0 - (-single_required).exp();
         // a stack earns at most about the single scan's evidence per keyframe: one that can't reach its bar at full stack is decided now
         let reachable = !self.config.closure_extension_skip_unreachable
-            || !self.config.closure_likelihood_confidence
             || evidence.max(std::f64::consts::LN_2)
                 * self.config.closure_extended_icp_max_keyframes as f64
                 >= single_required;

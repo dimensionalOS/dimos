@@ -197,11 +197,9 @@ class PGOConfig(NativeModuleConfig):
     closure_icp_dump_dir: str = ""
     # re-check a weak match on the last 2, 4, 8, ... (up to this many) keyframes (0 = off)
     closure_extended_icp_max_keyframes: int = 16
-    # closure evidence = per-point likelihood ratio, instead of scan-context x ICP x degeneracy
-    closure_likelihood_confidence: bool = True
     # after a rejection, try the next scan-context match (up to 1 + floor(sqrt(min(ceil(1/(1-pressure)), top_k-1))))
     closure_alternative_places: bool = True
-    # with closure_likelihood_confidence: ignore source points no target scan saw
+    # closure likelihood ratio ignores source points no target scan saw
     closure_likelihood_visibility: bool = True
     # learn the odometry noise scale from kept closures (max likelihood)
     learned_odometry_error_estimate_from_closures: bool = True

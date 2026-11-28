@@ -120,37 +120,8 @@ impl ClosureSearch {
             }
             _ => f64::INFINITY,
         };
-        let unit = |v: f64| {
-            if v.is_finite() {
-                v.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        };
-        diag.scan_context_factor = if diag.scan_context_best.is_finite() {
-            unit(
-                1.0 - diag.scan_context_best as f64
-                    / self.config.scan_context_match_threshold.max(f64::EPSILON),
-            )
-        } else {
-            unit(
-                1.0 - diag.candidate_distance / self.config.closure_search_radius.max(f64::EPSILON),
-            )
-        };
-        diag.icp_factor =
-            unit(1.0 - diag.icp_fitness / self.config.closure_icp_max_fitness_m.powi(2).max(f64::EPSILON));
-        diag.degeneracy_factor =
-            if self.config.closure_min_degeneracy > 0.0 && diag.degeneracy_min >= 0.0 {
-                unit(diag.degeneracy_min as f64 / self.config.closure_min_degeneracy)
-            } else {
-                1.0
-            };
-        diag.confidence = if self.config.closure_likelihood_confidence {
-            // the ratio is the evidence: confidence = 1 - e^-evidence, none for a ratio that favours a misfit
-            1.0 - (-diag.likelihood_ratio.max(0.0)).exp()
-        } else {
-            diag.scan_context_factor * diag.icp_factor * diag.degeneracy_factor
-        };
+        // the ratio is the evidence: confidence = 1 - e^-evidence, none for a ratio that favours a misfit
+        diag.confidence = 1.0 - (-diag.likelihood_ratio.max(0.0)).exp();
         diag.required_confidence = 1.0 - (-self.required_evidence(diag)).exp();
     }
     /// `connection_fit::likelihood_ratio` of `source` moved by `icp` against `target`, out to the ICP match distance.
