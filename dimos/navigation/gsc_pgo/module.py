@@ -208,8 +208,6 @@ class PGOConfig(NativeModuleConfig):
 
     # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
     closure_gnc_inlier_probability: float = 0.95
-    # GNC's mu grows by this factor per round (> 1): nearer 1 decides closures more gradually, at more rounds
-    closure_gnc_mu_growth: float = 1.4
     # GNC's bent state: "rc4" = rounds warm-start, the final solve also runs from the solve's start and the lower cost wins;
     # "gtsam" = every GNC round starts from the solve's start (GTSAM's GncOptimizer), one final solve from it
     gnc_bent_state_handling: str = "rc4"

@@ -7,7 +7,7 @@ Replays the recordings in `recordings.json` through `pgo-eval` and scores each r
 python dimos/navigation/gsc_pgo/benchmark/benchmark.py run --build --base gsc_stable_0.0.6 --out runs/ab
 # one recording, a given binary, Jetson timings, one setting changed
 python dimos/navigation/gsc_pgo/benchmark/benchmark.py run --recordings small_l1 --binary path/to/pgo-eval \
-    --timing jetson --config '{"closure_gnc_mu_growth": 1.2}' --out runs/x
+    --timing jetson --config '{"closure_gnc_inlier_probability": 0.99}' --out runs/x
 # rescore (writes runs/ab/scores.json and prints cand vs base per map)
 python dimos/navigation/gsc_pgo/benchmark/benchmark.py score runs/ab
 ```

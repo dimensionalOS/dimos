@@ -107,7 +107,6 @@ fn helmert(with_closures: bool) -> (f64, f64, f64, f64) {
     let free: Vec<bool> = (0..rotations.len()).map(|k| k > 0).collect();
     let config = SolveConfig {
         gnc_inlier_probability: 0.95,
-        gnc_mu_growth: 1.4,
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,
         learned_evidence: true,

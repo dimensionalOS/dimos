@@ -227,11 +227,6 @@ pub struct Config {
     /// also sets the polish's Huber threshold, PCM's and the same-place test's cutoffs). 0.95 is 0.0.6's; GTSAM's default
     /// is 0.99.
     pub closure_gnc_inlier_probability: f64,
-    /// GNC's μ grows by this factor per round (> 1): the band of residuals it has not decided yet,
-    /// (μ/(μ+1), (μ+1)/μ)·c̄², narrows by about this factor a round once μ > 1, and each round re-solves, so nearer 1
-    /// tracks the continuation more closely (no closure decided before the solve has moved it) at more rounds; 1.4 is
-    /// Yang et al. 2020's (Remark 5), set by experiment.
-    pub closure_gnc_mu_growth: f64,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
     pub closure_uninformative_gate: bool,
     /// Odometry drift random walk per source (xy, z, yaw, tilt): sd per sqrt m travelled and per sqrt rad turned; defaults fit Mid-360 FAST-LIO.
@@ -338,9 +333,6 @@ impl Config {
         if self.odometry_error_estimate_from_lidar_range {
             self.lidar_range.validate()?;
         }
-        if !(self.closure_gnc_mu_growth > 1.0) {
-            return Err(format!("closure_gnc_mu_growth must be > 1 (got {})", self.closure_gnc_mu_growth));
-        }
         if !(self.closure_yank_gate_width > 0.0) {
             return Err(format!("closure_yank_gate_width must be > 0 (got {})", self.closure_yank_gate_width));
         }
@@ -444,7 +436,6 @@ impl Default for Config {
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
-            closure_gnc_mu_growth: 1.4,
             closure_uninformative_gate: true,
             odometry_error_estimate_xy_per_sqrt_m: 3.91e-4,
             odometry_error_estimate_xy_per_sqrt_rad: 6.35e-3,

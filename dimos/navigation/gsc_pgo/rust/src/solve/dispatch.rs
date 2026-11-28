@@ -266,7 +266,6 @@ impl GscPgo {
         };
         let solve_config = SolveConfig {
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
-            gnc_mu_growth: config.closure_gnc_mu_growth,
             gnc_bent_state: config.gnc_bent_state_handling,
             evidence_core: config.odometry_error_estimate_evidence_core,
             // the learned estimate's evidence only in `finish`'s last solve

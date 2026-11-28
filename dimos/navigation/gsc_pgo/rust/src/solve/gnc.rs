@@ -41,12 +41,18 @@ pub enum GncBentState {
     Gtsam,
 }
 
+/// GNC's μ grows by this factor per round. GNC starts at the μ whose band's outer edge, (μ+1)/μ·c̄², is twice the
+/// largest residual r: c̄²/(2r − c̄²) (Yang et al. 2020); read as each residual's start, past its cutoff its weight then
+/// reaches 0 at c̄²/(r − c̄²). That span's ratio, 1 + r/(r − c̄²), exceeds 2 for every r and tends to 2 as r grows, so
+/// 2 is the coarsest growth that solves every factor at least once between its start and the μ that drops it (Yang et
+/// al.'s 1.4 was set by experiment; jumping straight to the next settling μ skips those rounds and drops a true
+/// closure, and the peak-to-zero span of a weight, ratio > 4, is too short: 4 drops a true closure too).
+const MU_GROWTH: f64 = 2.0;
+
 #[derive(Clone)]
 pub struct SolveConfig {
     /// Probability that an inlier closure's residual is within GNC's threshold (sets the chi-square cutoff).
     pub gnc_inlier_probability: f64,
-    /// GNC's μ grows by this factor per round (`closure_gnc_mu_growth`).
-    pub gnc_mu_growth: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
     pub gnc_bent_state: GncBentState,
     /// The noise evidence reads only the kept closures' PCM core (`odometry_error_estimate_evidence_core`).
@@ -454,7 +460,7 @@ fn solve_from(
                 gnc_stop = "converged";
                 break;
             }
-            mu *= config.gnc_mu_growth;
+            mu *= MU_GROWTH;
         }
     } else if seeded_out.iter().any(|&out| out) {
         // no GNC: a closure that started out comes back in once the solve puts it under the cutoff
