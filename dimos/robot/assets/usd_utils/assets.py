@@ -17,12 +17,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 import hashlib
-import itertools
 from pathlib import Path
+import posixpath
 import re
 from typing import Any
 
-from dimos.robot.assets.usd_utils.pxr import Layer, Prim, Pxr, Spec, layer_from, load_pxr
+from dimos.robot.assets.usd_utils.pxr import (
+    Layer,
+    Prim,
+    Pxr,
+    Spec,
+    layer_from,
+    load_pxr,
+    unused_name,
+)
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -177,15 +185,8 @@ def _renamed_value(pxr: Pxr, value: Any, where: str, rename: AssetRename) -> Any
 
 def _public_asset_path(prim_path: str, real: str, taken: set[str]) -> str:
     where = prim_path.strip("/")
-    stem = f"{where + '/' if where else ''}{Path(real).name}"
-    if stem not in taken:
-        return stem
-    base, dot, extension = stem.rpartition(".")
-    for index in itertools.count(2):
-        candidate = f"{base}_{index}{dot}{extension}" if dot else f"{stem}_{index}"
-        if candidate not in taken:
-            return candidate
-    raise AssertionError("unreachable")
+    base, extension = posixpath.splitext(f"{where + '/' if where else ''}{Path(real).name}")
+    return unused_name(base, lambda name: name + extension in taken) + extension
 
 
 def asset_hash(data: bytes) -> str:
@@ -196,12 +197,7 @@ _HASH_PATTERN = re.compile(rf"^{_HASH_ALGORITHM}:[0-9a-f]{{64}}$")
 
 
 def is_asset_hash(version: object) -> bool:
-    """Whether an assetInfo version is the digest this API promises its consumers.
-
-    USD's `version` is free-form, so a layer authored elsewhere may carry a release number
-    like "1.0" there. Accepting that would let an asset through the hash check without giving
-    anyone a way to tell the file they fetched from the file that was meant.
-    """
+    """Whether an assetInfo version is a digest (USD's ``version`` is free-form, so "1.0" is refused)."""
     return bool(version) and _HASH_PATTERN.match(str(version)) is not None
 
 

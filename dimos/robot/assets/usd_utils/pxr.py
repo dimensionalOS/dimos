@@ -12,12 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Getting at USD at all: the lazily-loaded pxr handle, its type aliases, and the smallest
-helpers that every other module here needs."""
+"""The lazily-loaded pxr handle, its type aliases, and the small helpers every module here needs."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+import itertools
 from pathlib import Path
 from threading import Lock
 from types import ModuleType
@@ -106,6 +107,17 @@ def layer_from(pxr: Pxr, usd: str, what: str, root: Path | str | None) -> Layer:
     if not layer.ImportFromString(usd):
         raise ValueError(f"the USD for {what!r} is not a layer this build of USD can read")
     return layer
+
+
+def open_stage(usd: str, what: str = "a layer", root: Path | str | None = None) -> Stage:
+    pxr = load_pxr()
+    return pxr.Usd.Stage.Open(layer_from(pxr, usd, what, root))
+
+
+def unused_name(name: str, taken: Callable[[str], bool]) -> str:
+    """``name``, else the first of ``name_2``, ``name_3``... that is not ``taken``."""
+    tries = itertools.chain([name], (f"{name}_{n}" for n in itertools.count(2)))
+    return next(candidate for candidate in tries if not taken(candidate))
 
 
 def usd_matrix(pxr: Pxr, transform: NDArray[np.float64]) -> Matrix:
