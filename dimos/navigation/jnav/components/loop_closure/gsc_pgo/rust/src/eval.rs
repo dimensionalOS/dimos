@@ -125,9 +125,6 @@ struct EvalOutput {
     scan_thread_ms: Vec<f32>,
     /// Per pressure computation: keyframes, committed closures, seconds.
     pressure_calls: Vec<(usize, usize, f64)>,
-    /// Per adopted solve, (keyframes, seconds) of its change cost on the solve's thread; and how many the scan thread redid.
-    change_cost_calls: Vec<(usize, f64)>,
-    change_cost_recomputed: usize,
     /// Per LET (`GscPgo::runtime_profile`): p99 measured/estimated scans, its jobs, its coefficients scaled by it (diagnostics).
     runtime_profile: Vec<RuntimeProfileRow>,
     /// Cumulative wall seconds per GSC stage (GscPgo::stage_seconds).
@@ -941,8 +938,6 @@ fn run() -> Result<(), String> {
         keyframe_gnc_ms: recorder.keyframe_gnc_ms,
         scan_thread_ms: recorder.scan_thread_ms,
         pressure_calls: pgo.pressure_calls().to_vec(),
-        change_cost_calls: pgo.change_cost_calls().0.to_vec(),
-        change_cost_recomputed: pgo.change_cost_calls().1,
         runtime_profile: pgo
             .runtime_profile()
             .into_iter()
@@ -1009,11 +1004,9 @@ fn run() -> Result<(), String> {
             .join(", ")
     );
     eprintln!(
-        "pgo-eval: pressure: {} computations, {} overshot their estimate; graph change cost: {} measured on the solve's thread, {} recomputed on the scan thread",
+        "pgo-eval: pressure: {} computations, {} overshot their estimate",
         pgo.pressure_calls().len(),
         pgo.pressure_overshoots(),
-        pgo.change_cost_calls().0.len(),
-        pgo.change_cost_calls().1,
     );
     {
         let mut ms: Vec<f32> = output.scan_thread_ms.clone();

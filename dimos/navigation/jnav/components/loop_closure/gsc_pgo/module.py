@@ -72,7 +72,6 @@ class PGOConfig(NativeModuleConfig):
             "solve_rejected_power": 0.558,
             "solve_closure_free_scans_scale": 6.606e-4,
             "solve_closure_free_keyframe_power": 1.651,
-            "debounce_scans_per_keyframe": 6.093487031356368e-06,
             "merge_scans_per_keyframe": 3.0032671115943386e-07,
             "pressure_scans_fixed_overhead": 0.0007777038336858567,
             "pressure_scans_per_keyframe": 8.708997476399469e-06,
@@ -169,11 +168,6 @@ class PGOConfig(NativeModuleConfig):
     extension_cloud_spacing: float = 0.25
     # extension score = median cloud ratio x exp(this (1 - min(d, 5)^2)) per step, d = step disagreement (0 = median)
     compounding_agreement_sensitivity: float = 1.5
-    # adopt a solve only while heat <= threshold; adopting adds its largest move's yank above floor; decay per keyframe
-    graph_change_heat_enabled: bool = True
-    graph_change_heat_threshold: float = 30.0
-    graph_change_heat_floor: float = 20.0
-    graph_change_heat_decay: float = 0.995
     # seed a solve from the accepted graph (when it fits) and optionally from the last adopted GNC verdicts
     solve_seed_from_accepted: bool = True
     solve_seed_gnc_verdicts: bool = False

@@ -347,7 +347,7 @@ impl GscPgo {
     }
     /// Solve until every closure is in, then measure the learned estimate (`learned_odometry_error_estimate_from_closures`).
     pub fn finish(&mut self) -> bool {
-        // a closure search still running lands now; from here on the debounce and merge run inline
+        // a closure search still running lands now; from here on the merge runs inline
         self.land_remaining_closure_search();
         let mut moved = false;
         while self.adoption_busy() {
@@ -365,10 +365,6 @@ impl GscPgo {
             self.evidence_solve_due = true;
             moved |= self.settle();
         }
-        // the final graph is the solver's last output, whatever the graph change heat
-        let keyframes = self.key_poses.len();
-        let heat = self.heat_at(keyframes);
-        moved |= self.adopt_pending_solve(keyframes, heat);
         moved
     }
     /// Adopt solves until every closure, position and sighting has been through one.
@@ -633,22 +629,17 @@ impl GscPgo {
             dispatched: solving.dispatched,
             arrived_keyframes: self.key_poses.len(),
         };
-        // the debounce and the merge are their own jobs (`adoption_schedule`), except at the end of the data
+        // the merge is its own job (`adoption_schedule`), except at the end of the data
         if !self.adoption_inline {
-            self.offer_debounce(finished);
+            self.offer_merge(finished);
             return false;
         }
-        if !self.config.graph_change_heat_enabled {
-            return self.adopt_solution(finished, None, None);
-        }
-        let cost = graph_change_cost_on(&self.key_poses, &self.config, finished.poses(), finished.keyframes);
-        self.debounced(finished, cost, true)
+        self.adopt_solution(finished, None)
     }
-    /// Adopt a finished solve; `heat` = graph change heat before, its cost, after (for the solve log). Returns true.
+    /// Adopt a finished solve. Returns true.
     pub(crate) fn adopt_solution(
         &mut self,
         finished: FinishedSolve,
-        heat: Option<(f64, f64, f64)>,
         prepared: Option<crate::adoption_schedule::MergePrepared>,
     ) -> bool {
         let FinishedSolve {
@@ -760,7 +751,7 @@ impl GscPgo {
                 largest_move_keyframe,
                 largest_move,
                 seconds,
-                &heat_fields(arrived_keyframes, heat),
+                arrived_keyframes,
             );
         }
         // the solve's closure weights swapped in (its thread built them): a closure committed while it ran stays unjudged
@@ -809,7 +800,7 @@ impl GscPgo {
         largest_move_keyframe: usize,
         largest_move: f64,
         seconds: f64,
-        heat: &str,
+        arrived_keyframes: usize,
     ) {
         use std::fmt::Write as _;
         let Some(trace) = &solution.trace else {
@@ -845,7 +836,7 @@ impl GscPgo {
             }
         }
         let line = format!(
-            "{{{}{heat},\"weight_histogram\":{:?},\"largest_move_m\":{},\"largest_move_keyframe\":{largest_move_keyframe},\"changed\":[{changed}]}}\n",
+            "{{{},\"arrived_keyframes\":{arrived_keyframes},\"weight_histogram\":{:?},\"largest_move_m\":{},\"largest_move_keyframe\":{largest_move_keyframe},\"changed\":[{changed}]}}\n",
             self.solve_fields(n, dispatched, schedule, solution, seconds),
             histogram,
             json_number(largest_move),
@@ -915,7 +906,7 @@ impl GscPgo {
     }
 }
 
-/// A finished solve's result and what it was dispatched over, waiting to be adopted (`graph_change_heat_enabled`).
+/// A finished solve's result and what it was dispatched over, waiting for the merge.
 pub(crate) struct FinishedSolve {
     pub(crate) solution: Solution,
     seconds: f64,
@@ -927,82 +918,14 @@ pub(crate) struct FinishedSolve {
     arrived_keyframes: usize,
 }
 
-impl FinishedSolve {
-    /// The solved poses (rotations, positions), for `graph_change_cost_on`.
-    pub(crate) fn poses(&self) -> (&[Mat3], &[Vec3]) {
-        (&self.solution.rotations, &self.solution.positions)
-    }
-}
-
-/// The solve log's graph change heat fields: when it finished, heat before, its cost, heat after (none with the heat off).
-fn heat_fields(arrived_keyframes: usize, heat: Option<(f64, f64, f64)>) -> String {
-    match heat {
-        Some((before, cost, after)) => format!(
-            ",\"arrived_keyframes\":{arrived_keyframes},\"heat_before\":{},\"heat_cost\":{},\"heat_after\":{}",
-            json_number(before),
-            json_number(cost),
-            json_number(after)
-        ),
-        None => String::new(),
-    }
-}
-
 impl GscPgo {
-    /// The graph change heat decayed to keyframe count `keyframes` (`graph_change_heat_decay` per keyframe).
-    pub(crate) fn heat_at(&self, keyframes: usize) -> f64 {
-        self.heat
-            * self
-                .config
-                .graph_change_heat_decay
-                .powi(keyframes.saturating_sub(self.heat_keyframes) as i32)
-    }
-    /// Adopt the waiting solve if the heat at `keyframes` is <= `graph_change_heat_threshold`, adding its cost.
-    pub(crate) fn release_pending_solve(&mut self, keyframes: usize) -> bool {
-        if self.pending_solve.is_none() {
-            return false;
-        }
-        let heat = self.heat_at(keyframes);
-        if heat > self.config.graph_change_heat_threshold {
-            return false;
-        }
-        self.adopt_pending_solve(keyframes, heat)
-    }
-    /// Adopt the waiting solve whatever the heat (`finish`); its cost joins the heat and it goes to the merge.
-    pub(crate) fn adopt_pending_solve(&mut self, keyframes: usize, heat: f64) -> bool {
-        let Some((waiting, cost)) = self.pending_solve.take() else {
-            return false;
-        };
-        self.heat = heat + cost;
-        self.heat_keyframes = keyframes;
-        let heat = Some((heat, cost, self.heat));
-        if self.adoption_inline {
-            return self.adopt_solution(waiting, heat, None);
-        }
-        self.offer_merge(waiting, heat);
-        false
-    }
-    /// A debounced solve and its heat cost: adopted now if the heat allows, else held as the newest waiting one.
-    pub(crate) fn debounced(&mut self, finished: FinishedSolve, cost: f64, inline: bool) -> bool {
-        let arrived = self.key_poses.len();
-        let heat = self.heat_at(arrived);
-        if let Some((older, _)) = self.pending_solve.replace((finished, cost)) {
-            self.log_heat_event("superseded", &older, heat);
-        }
-        if heat <= self.config.graph_change_heat_threshold {
-            return self.adopt_pending_solve(arrived, heat) && inline;
-        }
-        if let Some((waiting, _)) = &self.pending_solve {
-            self.log_heat_event("held", waiting, heat);
-        }
-        false
-    }
-    /// A `GSC_SOLVE_LOG` line for a solve the graph change heat held or superseded, with the heat then.
-    pub(crate) fn log_heat_event(&self, event: &str, finished: &FinishedSolve, heat: f64) {
+    /// A `GSC_SOLVE_LOG` line for a finished solve a newer one replaced before the merge took it.
+    pub(crate) fn log_superseded_solve(&self, finished: &FinishedSolve) {
         let Some(dispatched) = &finished.dispatched else {
             return;
         };
         let line = format!(
-            "{{\"{event}_solve\":true,{},\"arrived_keyframes\":{},\"heat\":{},\"heat_threshold\":{}}}\n",
+            "{{\"superseded_solve\":true,{},\"arrived_keyframes\":{}}}\n",
             self.solve_fields(
                 finished.keyframes,
                 dispatched,
@@ -1011,29 +934,9 @@ impl GscPgo {
                 finished.seconds
             ),
             finished.arrived_keyframes,
-            json_number(heat),
-            json_number(self.config.graph_change_heat_threshold),
         );
         append_solve_log(&line);
     }
-}
-
-/// Yank cost (yank units) with drift up to `drift_range` x stated error: ~z²/2 small, ~3 ln z large, in log space.
-fn curbed_yank(z: f64, drift_range: f64) -> f64 {
-    const STEPS: usize = 64;
-    let top = drift_range.ln();
-    let log_sum = |z: f64| {
-        let terms: Vec<f64> = (0..=STEPS)
-            .map(|i| {
-                let ln_s = top * i as f64 / STEPS as f64;
-                let weight: f64 = if i == 0 || i == STEPS { 0.5 } else { 1.0 };
-                weight.ln() - 3.0 * ln_s - z * z / (2.0 * (2.0 * ln_s).exp())
-            })
-            .collect();
-        let most = terms.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        most + terms.iter().map(|t| (t - most).exp()).sum::<f64>().ln()
-    };
-    log_sum(0.0) - log_sum(z)
 }
 
 /// Append one line to the `GSC_SOLVE_LOG` file.
@@ -1049,103 +952,6 @@ fn append_solve_log(line: &str) {
         use std::io::Write;
         let _ = file.write_all(line.as_bytes());
     }
-}
-
-/// Graph change heat scan state: odometry travel/turn so far, previous odometry pose, largest move so far (odometry sds).
-#[derive(Clone, Default)]
-pub(crate) struct ChangeScan {
-    travelled: f64,
-    turned: f64,
-    previous_local: Option<(Mat3, Vec3)>,
-    largest: f64,
-}
-
-impl ChangeScan {
-    /// The next keyframe: its odometry pose, its accepted pose and its new one.
-    fn step(
-        &mut self,
-        config: &crate::gsc_pgo::Config,
-        (rotation_local, translation_local): (&Mat3, &Vec3),
-        (rotation_global, translation_global): (&Mat3, &Vec3),
-        (rotation, position): (Mat3, Vec3),
-    ) {
-        if let Some((before_rotation, before_translation)) = &self.previous_local {
-            self.travelled += mat3::norm(&mat3::sub(translation_local, before_translation));
-            self.turned += mat3::angular_distance(rotation_local, before_rotation);
-        }
-        self.previous_local = Some((*rotation_local, *translation_local));
-        let (travelled, turned) = (self.travelled, self.turned);
-        let spread = |per_sqrt_m: f64, per_sqrt_rad: f64| {
-            (per_sqrt_m * per_sqrt_m * (travelled + 1.0) + per_sqrt_rad * per_sqrt_rad * turned).sqrt()
-        };
-        let yaw = |r: &Mat3| r[1][0].atan2(r[0][0]);
-        let moved = mat3::sub(&position, translation_global);
-        let turn = (yaw(&rotation) - yaw(rotation_global) + std::f64::consts::PI)
-            .rem_euclid(std::f64::consts::TAU)
-            - std::f64::consts::PI;
-        let z = ((moved[0].hypot(moved[1])
-            / spread(
-                config.odometry_error_estimate_xy_per_sqrt_m,
-                config.odometry_error_estimate_xy_per_sqrt_rad,
-            ))
-        .powi(2)
-            + (moved[2]
-                / spread(
-                    config.odometry_error_estimate_z_per_sqrt_m,
-                    config.odometry_error_estimate_z_per_sqrt_rad,
-                ))
-            .powi(2)
-            + (turn
-                / spread(
-                    config.odometry_error_estimate_yaw_per_sqrt_m,
-                    config.odometry_error_estimate_yaw_per_sqrt_rad,
-                ))
-            .powi(2))
-        .sqrt();
-        self.largest = self.largest.max(z);
-    }
-}
-
-/// Heat cost of adopting solved poses over `keys`: largest move in accumulated-odometry sds, `curbed_yank`, minus the floor.
-pub(crate) fn graph_change_cost_on(
-    keys: &crate::store::KeyFrames,
-    config: &crate::gsc_pgo::Config,
-    (rotations, positions): (&[Mat3], &[Vec3]),
-    solved: usize,
-) -> f64 {
-    let mut scan = ChangeScan::default();
-    for (k, key_pose) in keys.range(0..solved).enumerate() {
-        scan.step(
-            config,
-            (&key_pose.rotation_local, &key_pose.translation_local),
-            (&key_pose.rotation_global, &key_pose.translation_global),
-            (rotations[k], positions[k]),
-        );
-    }
-    let newest = keys.fixed(solved - 1);
-    let ride_rotation = mat3::mat_mul(
-        &rotations[solved - 1],
-        &mat3::transpose(&newest.rotation_local),
-    );
-    let ride_translation = mat3::sub(
-        &positions[solved - 1],
-        &mat3::mat_vec(&ride_rotation, &newest.translation_local),
-    );
-    for key_pose in keys.range(solved..keys.len()) {
-        scan.step(
-            config,
-            (&key_pose.rotation_local, &key_pose.translation_local),
-            (&key_pose.rotation_global, &key_pose.translation_global),
-            (
-                mat3::mat_mul(&ride_rotation, &key_pose.rotation_local),
-                mat3::add(
-                    &mat3::mat_vec(&ride_rotation, &key_pose.translation_local),
-                    &ride_translation,
-                ),
-            ),
-        );
-    }
-    (curbed_yank(scan.largest, config.closure_yank_drift_range) - config.graph_change_heat_floor).max(0.0)
 }
 
 #[cfg(test)]

@@ -465,8 +465,6 @@ pub struct DeterministicConfig {
     /// A solve with no closures (only landmark sightings or world positions): closure_free_scale * keyframes^closure_free_power.
     pub solve_closure_free_scans_scale: f64,
     pub solve_closure_free_keyframe_power: f64,
-    /// The debounce (`adoption_schedule`): the graph change heat's cost of a finished solve, per keyframe.
-    pub debounce_scans_per_keyframe: f64,
     /// The merge (`adoption_schedule`): preparing the adoption's new graph version, per keyframe.
     pub merge_scans_per_keyframe: f64,
     /// The loop-overlap pressure: fixed, per keyframe and per committed closure.
@@ -495,7 +493,6 @@ impl Default for DeterministicConfig {
             // every solve has closures, overstates a closure-free one (huge_fastlio tags-only: 105 s modeled, 1.4 s on the Mac)
             solve_closure_free_scans_scale: 6.606e-4,
             solve_closure_free_keyframe_power: 1.651,
-            debounce_scans_per_keyframe: 6.093487031356368e-06,
             merge_scans_per_keyframe: 3.0032671115943386e-07,
             pressure_scans_fixed_overhead: 0.0007777038336858567,
             pressure_scans_per_keyframe: 8.708997476399469e-06,
@@ -565,11 +562,6 @@ pub struct Config {
     pub extension_cloud_spacing: f64,
     /// Yank gate scores an extension by median cloud ratio x exp(s (1 - min(d, 5)^2)) per step (d: disagreement, inlier distances); 0 = median.
     pub compounding_agreement_sensitivity: f64,
-    /// Graph change heat: a solve is adopted only at heat <= threshold, adding its curbed yank above floor; decays by decay per keyframe.
-    pub graph_change_heat_enabled: bool,
-    pub graph_change_heat_threshold: f64,
-    pub graph_change_heat_floor: f64,
-    pub graph_change_heat_decay: f64,
     /// Seed a solve from the accepted graph when it already fits every closure GNC would weigh; otherwise from the odometry.
     pub solve_seed_from_accepted: bool,
     /// GNC starts from the newest adopted solve's verdicts (rejected closures start out).
@@ -707,7 +699,6 @@ impl Config {
             ("pressure_scans_per_closure", self.deterministic_config.pressure_scans_per_closure),
             ("solve_scans_scale", self.deterministic_config.solve_scans_scale),
             ("solve_closure_free_scans_scale", self.deterministic_config.solve_closure_free_scans_scale),
-            ("debounce_scans_per_keyframe", self.deterministic_config.debounce_scans_per_keyframe),
         ];
         for (name, count) in [
             ("fast_match_workers", self.fast_match_workers),
@@ -770,10 +761,6 @@ impl Default for Config {
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
             compounding_agreement_sensitivity: 1.5,
-            graph_change_heat_enabled: true,
-            graph_change_heat_threshold: 30.0,
-            graph_change_heat_floor: 20.0,
-            graph_change_heat_decay: 0.995,
             solve_seed_from_accepted: true,
             solve_seed_gnc_verdicts: false,
             fast_match_workers: 2,
@@ -878,16 +865,9 @@ pub struct GscPgo {
     pub(crate) graph_error: f64,
     /// Per finished solve: dispatched keyframes, newest keyframe time, seconds on its thread.
     pub(crate) solve_records: Vec<(usize, f64, f64)>,
-    /// Graph change heat, the keyframe count it was last raised at, and the solve waiting for it to cool.
-    pub(crate) heat: f64,
-    pub(crate) heat_keyframes: usize,
-    pub(crate) pending_solve: Option<(crate::pose_graph_solving::FinishedSolve, f64)>,
-    /// Debounce and merge (`adoption_schedule`): jobs out, solves waiting, workers, and whether they run inline (end of data).
-    pub(crate) debounce_job: Option<crate::adoption_schedule::AdoptionJob<crate::adoption_schedule::Debounced>>,
-    pub(crate) debounce_waiting: Option<crate::pose_graph_solving::FinishedSolve>,
+    /// The merge (`adoption_schedule`): job out, solve waiting, worker, and whether it runs inline (end of data).
     pub(crate) merge_job: Option<crate::adoption_schedule::AdoptionJob<crate::adoption_schedule::Merged>>,
-    pub(crate) merge_waiting: Option<MergeWaiting>,
-    pub(crate) adoption_pool: Option<crate::closure_search_schedule::SearchPool>,
+    pub(crate) merge_waiting: Option<crate::pose_graph_solving::FinishedSolve>,
     pub(crate) merge_pool: Option<crate::closure_search_schedule::SearchPool>,
     pub(crate) adoption_inline: bool,
     /// A merge landed (keyframes moved) since the last `update`.
@@ -932,11 +912,8 @@ pub struct GscPgo {
     pub(crate) pressure_version: Option<u64>,
     /// The pressure job running or held (`pressure_schedule`).
     pub(crate) pressure_job: Option<crate::pressure_schedule::PressureJob>,
-    /// Graph change heat's cost per adopted solve, measured on its solve's thread (keyframes, seconds).
-    pub(crate) change_cost_calls: Vec<(usize, f64)>,
     /// Seconds the scan thread blocked joining finished-or-waited-for solves (a lockstep replay's wait, not work).
     pub(crate) solve_join_wait_s: f64,
-    pub(crate) graph_change_cost_recomputed: usize,
     pub(crate) pressure_requested: bool,
     pub(crate) pressure_pool: Option<crate::closure_search_schedule::SearchPool>,
     pub(crate) pressure_calls: Vec<(usize, usize, f64)>,
@@ -1105,8 +1082,6 @@ impl ClosureSearchResult {
 
 /// A landmark sighting (`add_landmark_factor`): time, landmark id, rotation, position and 6x6 information in the body frame.
 pub(crate) type LandmarkSightingRecord = (f64, u64, Mat3, Vec3, [[f64; 6]; 6]);
-/// A finished solve waiting for the merge, with what its debounce measured.
-pub(crate) type MergeWaiting = (crate::pose_graph_solving::FinishedSolve, Option<(f64, f64, f64)>);
 /// A search's place-recognition inputs for a retry: ring-key distances, the top-k matches under the threshold, and the next alternative.
 type RetryInputs = (Vec<(f32, usize)>, Vec<(f32, usize, i32)>, usize);
 
@@ -1985,7 +1960,7 @@ impl GscPgo {
         self.timing.scan_s += (checked - started).as_secs_f64();
         let frequency = self.config.pressure_check_frequency;
         let check_due = frequency > 0 && self.scans_seen.is_multiple_of(frequency);
-        // pressure is its own job (`pressure_schedule`); debounce and merge also land every scan, not only at keyframes
+        // pressure is its own job (`pressure_schedule`); the merge also lands every scan, not only at keyframes
         self.step_pressure(check_due);
         if !self.adoption_inline && self.step_adoption(false) {
             self.adopted_since_update = true;
@@ -2081,7 +2056,7 @@ impl GscPgo {
         speeds.sort_by(f64::total_cmp);
         speeds[speeds.len() / 2]
     }
-    /// Whether a scan moved the keyframes (debounce or merge) since the last `update`.
+    /// Whether a scan moved the keyframes (a merge) since the last `update`.
     pub fn adopted_since_update(&self) -> bool {
         self.adopted_since_update
     }
@@ -2480,9 +2455,6 @@ impl GscPgo {
     }
     /// Add a keyframe at `pose`, placed by the current correction.
     fn insert_keyframe(&mut self, pose: &PoseWithTime, cloud: Option<Arc<PointCloud>>) {
-        // a solve waiting on the graph change heat is adopted at the last keyframe count's end once the heat is under
-        let keyframes = self.key_poses.len();
-        self.release_pending_solve(keyframes);
         self.graph_version += 1;
         // stored voxelized at submap_resolution, as every use voxelizes it (a dense scan would otherwise be kept whole)
         let stored = match &cloud {

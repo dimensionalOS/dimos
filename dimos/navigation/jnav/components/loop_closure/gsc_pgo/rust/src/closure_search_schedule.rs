@@ -504,7 +504,6 @@ impl GscPgo {
                     "verification_scans_per_round_point" => &mut suggested.verification_scans_per_round_point,
                     "solve_scans_scale" => &mut suggested.solve_scans_scale,
                     "solve_closure_free_scans_scale" => &mut suggested.solve_closure_free_scans_scale,
-                    "debounce_scans_per_keyframe" => &mut suggested.debounce_scans_per_keyframe,
                     "merge_scans_per_keyframe" => &mut suggested.merge_scans_per_keyframe,
                     "pressure_scans_fixed_overhead" => &mut suggested.pressure_scans_fixed_overhead,
                     "pressure_scans_per_keyframe" => &mut suggested.pressure_scans_per_keyframe,
@@ -526,7 +525,7 @@ impl GscPgo {
             values[((values.len() - 1) as f64 * 0.99).round() as usize]
         };
         let c = &self.config;
-        let groups: [ProfileGroup; 6] = [
+        let groups: [ProfileGroup; 5] = [
             ("fast_match", vec![
                 ("fast_match_scans_fixed_overhead", c.deterministic_config.fast_match_scans_fixed_overhead),
                 ("fast_match_scans_per_keyframe", c.deterministic_config.fast_match_scans_per_keyframe),
@@ -542,7 +541,6 @@ impl GscPgo {
                 ("solve_scans_scale", c.deterministic_config.solve_scans_scale),
                 ("solve_closure_free_scans_scale", c.deterministic_config.solve_closure_free_scans_scale),
             ]),
-            ("debounce", vec![("debounce_scans_per_keyframe", c.deterministic_config.debounce_scans_per_keyframe)]),
             ("merge", vec![("merge_scans_per_keyframe", c.deterministic_config.merge_scans_per_keyframe)]),
             ("pressure", vec![
                 ("pressure_scans_fixed_overhead", c.deterministic_config.pressure_scans_fixed_overhead),

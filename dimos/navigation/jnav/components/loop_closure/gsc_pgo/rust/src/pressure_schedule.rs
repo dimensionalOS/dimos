@@ -59,10 +59,6 @@ impl GscPgo {
     pub fn pressure_overshoots(&self) -> usize {
         self.pressure_overshoots
     }
-    /// Per adopted solve (keyframes, change-cost seconds on its thread), and how many costs the scan thread recomputed.
-    pub fn change_cost_calls(&self) -> (&[(usize, f64)], usize) {
-        (&self.change_cost_calls, self.graph_change_cost_recomputed)
-    }
     /// Seconds the scan thread blocked on due jobs and joined solves (lockstep waits, excluded from its work).
     pub fn thread_waits_s(&self) -> f64 {
         self.closure_search_wait_s + self.solve_join_wait_s
