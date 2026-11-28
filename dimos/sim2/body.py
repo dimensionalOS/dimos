@@ -18,7 +18,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
 from functools import cached_property
-import time
 from typing import Any, ClassVar
 
 from dimos_lcm.world_msgs import WorldAction, WorldObservations
@@ -276,7 +275,8 @@ class SimBody(HardwareModule):
             names, rows = world.joints(self.namespace)
             base = world.entity(self.namespace)
             state = None if base is None else (base.pose, base.velocity, base.acceleration)
-        stamp = time.time()
+            # The world frame's own time, as its cameras and lidars stamp theirs.
+            stamp = world.time
         by_name = dict(zip(names, rows, strict=True))
         wanted = [self.usd_joint(name) for name in self.config.joint_names]
         if not all(joint in by_name for joint in wanted):
@@ -295,13 +295,15 @@ class SimBody(HardwareModule):
         if imu_in_body is None or state is None or any(part is None for part in state):
             return
         pose, velocity, acceleration = state
-        gyro, accelerometer, (x, y, z, w) = imu_reading(pose, velocity, acceleration, imu_in_body)
+        gyro, accelerometer, _ = imu_reading(pose, velocity, acceleration, imu_in_body)
+        # A site is no tf frame, so its reading is turned into its body's axes, the frame it is published in.
+        body_from_imu = imu_in_body[:3, :3]
+        x, y, z, w = pose[3:7]
         self.imu.publish(
             Imu(
-                angular_velocity=Vector3(*gyro),
-                linear_acceleration=Vector3(*accelerometer),
+                angular_velocity=Vector3(*(body_from_imu @ gyro)),
+                linear_acceleration=Vector3(*(body_from_imu @ accelerometer)),
                 orientation=Quaternion(x, y, z, w),
-                # A site is no tf frame: the IMU's is its body's, which it reads unturned on.
                 frame_id=self.body_frame,
                 ts=stamp,
             )
@@ -318,9 +320,9 @@ class SimBody(HardwareModule):
             names, rows = world.joints(self.namespace)
             base = world.entity(self.namespace)
             state = None if base is None else (base.pose, base.velocity)
+            stamp = world.time
         if state is None or state[0] is None or state[1] is None:
             return
-        stamp = time.time()
         self.odom.publish(self.odometry(state[0], state[1], stamp))
         positions = {joint: float(row[0]) for joint, row in zip(names, rows, strict=True)}
         transforms = self.moving_transforms(positions, ts=stamp)
