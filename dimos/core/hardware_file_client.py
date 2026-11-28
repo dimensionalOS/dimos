@@ -26,7 +26,6 @@ from dimos.core.hardware_files import (
     HARDWARE_USD,
     declared_hashes,
     hardware_file_topics,
-    is_relative_uri,
 )
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.files.FileInfo import FileInfo
@@ -222,7 +221,8 @@ def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
     layer = str(pxr.Sdf.Layer.OpenAsAnonymous(str(stored)).ExportToString())
     for name, sha256 in declared_hashes(layer).items():
         reached = posixpath.normpath(posixpath.join(directory, name))
-        if not is_relative_uri(reached):
+        # Only a uri inside the module: not absolute, and never stepping up with ``..``.
+        if not reached or reached.startswith("/") or ".." in reached.split("/"):
             logger.warning(f"{uri!r} names {name!r}, which is not relative to the module")
             continue
         named[reached] = sha256
