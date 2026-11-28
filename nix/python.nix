@@ -31,7 +31,7 @@ let
   depLibs = final: name: old: lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
     # only packages with native code get autoPatchelfHook, so only they have the function
     preFixup = (old.preFixup or "") + "if declare -F addAutoPatchelfSearchPath >/dev/null; then\n" + lib.concatMapStrings (dep: ''
-      for dir in ${final.${dep}}/${python.sitePackages}/*/lib ${final.${dep}}/${python.sitePackages}/*.libs; do
+      for dir in ${final.${dep}}/${python.sitePackages}/*/lib ${final.${dep}}/${python.sitePackages}/*/*/lib ${final.${dep}}/${python.sitePackages}/*.libs; do
         if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
       done
     '') (pythonDepsOf final name) + ''
@@ -81,6 +81,13 @@ let
     pyaudio = [ pkgs.portaudio ];
     # the x86_64 wheel ships an optional TBB threading layer
     numba = [ pkgs.tbb ];
+    open3d = [ pkgs.systemdLibs ];
+    nvidia-cufile-cu12 = [ pkgs.rdma-core ];
+  };
+  # optional parts of a wheel that link libraries it does not depend on: open3d's torch ops
+  # (loaded only with torch) and its CUDA build's runtime (from the driver)
+  ignoreMissingLibs = {
+    open3d = [ "libtorch.so" "libtorch_cpu.so" "libtorch_cuda.so" "libc10.so" "libc10_cuda.so" "libcudart.so.12" ];
   };
 
   # every lock package, with each fix that applies to it (overlay attribute names come from the
@@ -94,6 +101,9 @@ let
         }
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && systemLibs ? ${name}) {
           buildInputs = (old.buildInputs or [ ]) ++ systemLibs.${name};
+        }
+        // lib.optionalAttrs (ignoreMissingLibs ? ${name}) {
+          autoPatchelfIgnoreMissingDeps = ignoreMissingLibs.${name};
         }
         // lib.optionalAttrs (dlopenPatches ? ${name}) {
           postInstall = (old.postInstall or "") + dlopenPatches.${name};
