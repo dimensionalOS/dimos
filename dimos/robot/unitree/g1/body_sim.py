@@ -16,10 +16,10 @@
 """A simulated G1 body: its 29 joints driven by joint commands, its joint states and pelvis IMU read off the world, and mounts for a lidar and a camera."""
 
 import math
+from types import ModuleType
 
 from pydantic import Field
 
-from dimos.control.tasks.g1_groot_wbc_task.gains import G1_GROOT_KD, G1_GROOT_KP
 from dimos.core.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
 from dimos.robot.assets.model import UsdModel
@@ -70,12 +70,18 @@ def g1_body_usd() -> UsdModel:
     )
 
 
+def _groot_task() -> ModuleType:
+    from dimos.control.tasks.g1_groot_wbc_task import g1_groot_wbc_task
+
+    return g1_groot_wbc_task
+
+
 class G1BodySimConfig(SimBodyConfig):
     usd: UsdModel = Field(default_factory=g1_body_usd)
     joint_names: tuple[str, ...] = tuple(G1_JOINT_NAMES)
-    # GR00T's gains, as the real G1 runs them.
-    kp: tuple[float, ...] | None = tuple(G1_GROOT_KP)
-    kd: tuple[float, ...] | None = tuple(G1_GROOT_KD)
+    # GR00T's gains, as the real G1 runs them, read on use so the body loads without onnxruntime.
+    kp: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KP))
+    kd: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KD))
     imu_site: str | None = G1_IMU
     # The real G1's tf goes out at its mount publisher's rate.
     tf_rate_hz: float = G1TfPublisherConfig.model_fields["publish_hz"].default
