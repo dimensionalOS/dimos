@@ -471,6 +471,7 @@ impl GscPgo {
             gnc_variance_scale: config.closure_gnc_var_scale,
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
             huber_k: config.closure_robust_huber_k,
+            huber_weight_tolerance: config.closure_robust_huber_weight_tolerance,
             evidence_core: config.odometry_error_estimate_evidence_core,
             // the learned estimate's evidence only in `finish`'s last solve
             learned_evidence: config.learned_odometry_error_estimate_from_closures

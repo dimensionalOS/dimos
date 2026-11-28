@@ -104,6 +104,7 @@ config! {
     closure_icp_dump_dir: String,
     closure_extended_icp_max_keyframes: usize,
     closure_robust_huber_k: f64,
+    closure_robust_huber_weight_tolerance: f64,
     closure_icp_max_iterations: u64,
     closure_icp_max_correspondence_m: f64,
     closure_gnc_var_scale: f64,

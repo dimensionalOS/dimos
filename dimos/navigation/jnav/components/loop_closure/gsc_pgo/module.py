@@ -212,6 +212,8 @@ class PGOConfig(NativeModuleConfig):
     closure_gnc_inlier_probability: float = 0.95
     # Huber threshold on kept closures' whitened residuals in the final solve (0 = plain least squares)
     closure_robust_huber_k: float = 1.345
+    # Huber reweighting repeats until no kept closure's weight moves more than this (GNC's settled tolerance), at most 100 rounds
+    closure_robust_huber_weight_tolerance: float = 1e-4
 
     # reject closures the graph is already surer of than ICP
     closure_uninformative_gate: bool = True

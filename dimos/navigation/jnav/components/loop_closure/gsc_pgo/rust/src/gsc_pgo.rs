@@ -579,6 +579,9 @@ pub struct Config {
     pub closure_extended_icp_max_keyframes: usize,
     /// Huber threshold on a kept closure's whitened residual in the final solve; 0 = plain least squares.
     pub closure_robust_huber_k: f64,
+    /// The final solve's Huber reweighting stops once no kept closure's weight moves more than this (GNC's settled
+    /// tolerance, 1e-4), at most 100 rounds.
+    pub closure_robust_huber_weight_tolerance: f64,
     /// Closure-verification ICP: iteration cap and correspondence gate (m).
     pub closure_icp_max_iterations: u64,
     pub closure_icp_max_correspondence_m: f64,
@@ -771,6 +774,7 @@ impl Default for Config {
             closure_icp_dump_dir: String::new(),
             closure_extended_icp_max_keyframes: 16,
             closure_robust_huber_k: 1.345,
+            closure_robust_huber_weight_tolerance: 1e-4,
             closure_icp_max_iterations: 50,
             closure_icp_max_correspondence_m: 10.0,
             closure_gnc_var_scale: 10.0,

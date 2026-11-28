@@ -51,6 +51,8 @@ pub struct SolveConfig {
     pub gnc_inlier_probability: f64,
     /// Huber threshold on a kept closure's whitened residual; 0 = plain least squares.
     pub huber_k: f64,
+    /// Huber reweighting repeats until no closure's weight moves more than this (at most 100 rounds, GNC's cap).
+    pub huber_weight_tolerance: f64,
     /// The noise evidence reads only the kept closures' PCM core (`odometry_error_estimate_evidence_core`).
     pub evidence_core: bool,
     /// Compute that evidence (a polishing solve plus Hutchinson traces); it only feeds the logged learned estimate.
@@ -521,7 +523,7 @@ fn solve_from(
 
     // the kept closures at their own variances, Huber-weighted
     let mut huber = kept.clone();
-    for _ in 0..3 {
+    for _ in 0..100 {
         levenberg_marquardt(
             &mut state,
             &pattern,
@@ -534,13 +536,19 @@ fn solve_from(
             &sighting_kept,
             1e-5,
         );
+        let mut moved: f64 = 0.0;
         for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
             let r = whitened_squared(e, &state).sqrt();
-            *h = if config.huber_k > 0.0 && r > config.huber_k {
+            let weight = if config.huber_k > 0.0 && r > config.huber_k {
                 k * config.huber_k / r
             } else {
                 k
             };
+            moved = moved.max((weight - *h).abs());
+            *h = weight;
+        }
+        if moved <= config.huber_weight_tolerance {
+            break;
         }
     }
     let error = 0.5

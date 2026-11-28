@@ -141,6 +141,7 @@ fn main() {
             gnc_variance_scale: config.closure_gnc_var_scale,
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
             huber_k: config.closure_robust_huber_k,
+            huber_weight_tolerance: config.closure_robust_huber_weight_tolerance,
             evidence_core: false,
             learned_evidence: false,
             seed_closure_weights: Vec::new(),
