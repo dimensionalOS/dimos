@@ -79,6 +79,8 @@ let
   systemLibs = {
     open3d-unofficial-arm = [ pkgs.gfortran.cc.lib pkgs.zstd ];
     pyaudio = [ pkgs.portaudio ];
+    # the x86_64 wheel ships an optional TBB threading layer
+    numba = [ pkgs.tbb ];
   };
 
   # every lock package, with each fix that applies to it (overlay attribute names come from the
