@@ -143,7 +143,14 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
     if named is None:
         # Welded to the world: the child's own transform is where it sits.
         child_xyz, child_rotation = _decompose(
-            pxr, _pose_in(pxr, _body_prim(prim, "physics:body1"), prim.GetStage().GetDefaultPrim())
+            pxr,
+            _pose_in(
+                pxr,
+                prim.GetStage().GetPrimAtPath(
+                    prim.GetRelationship("physics:body1").GetTargets()[0]
+                ),
+                prim.GetStage().GetDefaultPrim(),
+            ),
         )
 
     name = frame_name(prim)
@@ -193,10 +200,6 @@ def _welds_of(
             )
         )
     return welds
-
-
-def _body_prim(prim: Prim, relationship: str) -> Prim:
-    return prim.GetStage().GetPrimAtPath(prim.GetRelationship(relationship).GetTargets()[0])
 
 
 def _body_name(prim: Prim, relationship: str) -> str | None:
