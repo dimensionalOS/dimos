@@ -115,6 +115,18 @@ def test_added_frames_are_welded_where_they_hang_or_refused() -> None:
     assert beacon_joint.parent_link == "toy", "a body0-less weld hangs off the scene root"
     assert beacon_joint.origin_xyz == pytest.approx((0.3, 0.0, 0.7))
 
+    # A frame hung off a grouping prim is held by the body above it, posed through the group.
+    grouped = _TOY.replace(
+        'def Xform "mount"',
+        'def Xform "rack" {\ndouble3 xformOp:translate = (0, 0, 0.1)\n'
+        'uniform token[] xformOpOrder = ["xformOp:translate"]\n'
+        'def Xform "tag" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {\n}\n}\ndef Xform "mount"',
+    )
+    racked = usd_with_frames(grouped, [("cam", "toy/base_link/rack", (0.2, 0, 0), (0, 0, 0))])
+    cam_joint = next(j for j in UsdModel.from_layer(racked).joints if j.name == "cam_joint")
+    assert cam_joint.parent_link == "toy/base_link"
+    assert cam_joint.origin_xyz == pytest.approx((0.2, 0.0, 0.1))
+
     for name, parent, complaint in (
         ("mount", "toy/base_link", "is taken"),
         ("a/b", "toy/base_link", "has no '/'"),
@@ -185,8 +197,12 @@ def test_a_usd_joint_turns_about_its_anchor_and_axis_and_loose_bodies_are_welded
 
     # A floating joint locked out of its plane is planar.
     locks = '(prepend apiSchemas = ["PhysicsLimitAPI:transZ", "PhysicsLimitAPI:rotX", "PhysicsLimitAPI:rotY"])'
-    (planar, *_) = usd_joints(_rig("PhysicsJoint", schemas=locks))
+    planar_rig = _rig("PhysicsJoint", schemas=locks)
+    (planar, *_) = usd_joints(planar_rig)
     assert planar.type == "planar"
+    # Like a floating joint, it has no single position, so tf holds no moving edge for it.
+    model = UsdModel.from_layer(planar_rig)
+    assert "rig/arm" in model.tf_frames and not model.moving_transforms()
 
     # A nested body no joint holds is welded where it sits, even through a scope.
     rig = _rig("PhysicsFixedJoint")
@@ -314,6 +330,8 @@ def test_a_namespaced_layer_moves_anywhere_and_its_frames_keep_their_tf_ids() ->
     assert usd_under_namespace(_BOUND_ARM, "") == _BOUND_ARM
     with pytest.raises(ValueError, match="'2nd' starts with '2'"):
         usd_under_namespace(_BOUND_ARM, "fleet/2nd")
+    with pytest.raises(ValueError, match="with sublayers"):
+        usd_under_namespace('#usda 1.0\n(subLayers = [@parts.usda@])\ndef Xform "arm" {}\n', "left")
 
     named = usd_with_frame_names(_BOUND_ARM, "fleet/robot0", {"arm/tip": "fleet/robot0/tip"})
     served = usd_under_namespace(named, "fleet/robot0")

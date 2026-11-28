@@ -104,6 +104,12 @@ class TfModule(Module):
             atom.name.rpartition("/")[0],
         )
 
+    @classmethod
+    def edge_ids_of(cls, atom: "BlueprintAtom") -> set[tuple[str, str]]:
+        """A blueprint atom's tf edges as frame ids, every one the module it builds will publish."""
+        frames = cls.frame_ids_of(atom)
+        return {(frames[parent], frames[child]) for parent, child in atom.kwargs["tf_edges"]}
+
     @cached_property
     def frame(self) -> SimpleNamespace:
         """Frame ids by role, local and global together: ``self.frame.body``."""
@@ -116,9 +122,8 @@ class TfModule(Module):
         for atom in atoms:
             if not _is_checked(atom):
                 continue
-            frames = cast("type[TfModule]", atom.module).frame_ids_of(atom)
-            for parent_role, child_role in atom.kwargs["tf_edges"]:
-                owners[frames[parent_role], frames[child_role]].append(atom.name)
+            for edge in cast("type[TfModule]", atom.module).edge_ids_of(atom):
+                owners[edge].append(atom.name)
 
         if not owners:
             return
