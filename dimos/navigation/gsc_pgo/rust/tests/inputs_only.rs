@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use dimos_gsc_pgo::gsc_pgo::{ClosureSources, CloudWithPose, Config, GscPgo, PoseWithTime};
-use dimos_gsc_pgo::landmarks::LandmarkSighting;
+use dimos_gsc_pgo::solve::landmarks::LandmarkSighting;
 use dimos_gsc_pgo::mat3::{self, Vec3};
 
 const TAG: Vec3 = [-3.0, -4.5, 0.5];

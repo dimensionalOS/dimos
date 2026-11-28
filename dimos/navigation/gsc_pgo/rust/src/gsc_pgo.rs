@@ -18,11 +18,11 @@
 use std::sync::Arc;
 
 use crate::store::KeyFrames;
-use crate::big_picture_fit::{closure_edges, Edge, Noise};
+use crate::solve::{closure_edges, Edge, Noise};
 use crate::connection_fit::{dump_icp, IcpParams};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{transform_cloud, voxel_downsample, KdTree, PointCloud};
-use crate::pose_graph_solving::Solving;
+use crate::solve::dispatch::Solving;
 use crate::similarity_discovery;
 use crate::uniqueness;
 
@@ -589,7 +589,7 @@ pub struct Config {
     pub closure_extended_icp_max_keyframes: usize,
     /// How the solve undoes the bend GNC's looser rounds put in before it rejected the closures behind it ("rc4": rounds
     /// warm-start, the final solve also runs from the start and the lower cost wins; "gtsam": every round from the start).
-    pub gnc_bent_state_handling: crate::big_picture_fit::GncBentState,
+    pub gnc_bent_state_handling: crate::solve::GncBentState,
     /// Closure-verification ICP: iteration cap and correspondence gate (m).
     pub closure_icp_max_iterations: u64,
     pub closure_icp_max_correspondence_m: f64,
@@ -792,7 +792,7 @@ impl Default for Config {
             solve_speed_window_poses: 500,
             closure_icp_dump_dir: String::new(),
             closure_extended_icp_max_keyframes: 16,
-            gnc_bent_state_handling: crate::big_picture_fit::GncBentState::Rc4,
+            gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_icp_max_correspondence_m: 10.0,
             closure_gnc_inlier_probability: 0.95,
@@ -888,8 +888,8 @@ pub struct GscPgo {
     /// Per finished solve: dispatched keyframes, newest keyframe time, seconds on its thread.
     pub(crate) solve_records: Vec<(usize, f64, f64)>,
     /// The merge (`adoption_schedule`): job out, solve waiting, worker, and whether it runs inline (end of data).
-    pub(crate) merge_job: Option<crate::adoption_schedule::AdoptionJob<crate::adoption_schedule::Merged>>,
-    pub(crate) merge_waiting: Option<crate::pose_graph_solving::FinishedSolve>,
+    pub(crate) merge_job: Option<crate::solve::adoption_schedule::AdoptionJob<crate::solve::adoption_schedule::Merged>>,
+    pub(crate) merge_waiting: Option<crate::solve::adoption::FinishedSolve>,
     pub(crate) merge_pool: Option<crate::closure_search_schedule::SearchPool>,
     pub(crate) adoption_inline: bool,
     /// A merge landed (keyframes moved) since the last `update`.
@@ -953,7 +953,7 @@ pub struct GscPgo {
     /// The newest applied solve's tip keyframe and every solved keyframe's position covariance relative to it.
     pub(crate) solved_relative_covariance: Option<(usize, Arc<Vec<Mat3>>)>,
     /// The reduced pose graph (`graph_simplify`).
-    pub(crate) simplify: crate::graph_simplify::GraphSimplify,
+    pub(crate) simplify: crate::solve::graph_simplify::GraphSimplify,
     pub(crate) scan_context_ring_keys: Vec<similarity_discovery::RingKey>,
     pub(crate) rotation_offset: Mat3,
     pub(crate) translation_offset: Vec3,
@@ -1035,7 +1035,7 @@ pub(crate) struct LandmarkPair {
 pub struct ClosureSearch {
     pub(crate) key_poses: KeyFrames,
     pub(crate) config: Config,
-    /// The odometry's mean xy variance per keyframe step at the reported noise (`big_picture_fit::mean_step_variances`).
+    /// The odometry's mean xy variance per keyframe step at the reported noise (`solve::mean_step_variances`).
     pub(crate) mean_step_xy_variance: f64,
     /// The closures the newest solve kept.
     pub(crate) kept_closures: Vec<Edge>,
@@ -1239,7 +1239,7 @@ impl ClosureSearch {
     /// Search setup from its snapshots on its own thread: kept closures, judged yanks, mean step variance, target overlap and covariance.
     fn prepare(&mut self) {
         self.mean_step_xy_variance =
-            crate::big_picture_fit::mean_step_variances(&self.key_poses, &self.config)[0];
+            crate::solve::mean_step_variances(&self.key_poses, &self.config)[0];
         // kept, or not judged yet
         self.kept_closures = closure_edges(
             self.closures
@@ -2223,10 +2223,10 @@ impl GscPgo {
             };
             // planar_pose_graph: seen from the keyframe's level frame
             let (_, position, information) = match self.keyframe_tilts.get(keyframe) {
-                Some(tilt) => crate::landmarks::leveled(tilt, &rotation, &position, &information),
+                Some(tilt) => crate::solve::landmarks::leveled(tilt, &rotation, &position, &information),
                 None => (rotation, position, information),
             };
-            let full = crate::landmarks::known_inverse(&information);
+            let full = crate::solve::landmarks::known_inverse(&information);
             // the position block only (a rotation-only sighting places nothing)
             let mut covariance: Mat3 =
                 std::array::from_fn(|i| std::array::from_fn(|j| full[3 + i][3 + j]));

@@ -15,7 +15,7 @@
 //! A closure search's alignments as stored values: relative to the target (so a stored fit survives graph moves), the
 //! fit's information as the closure edge's, and the `AlignmentCache` a search may route them through (`offline::icp_cache`).
 
-use crate::big_picture_fit::{blocks6, mat6_mul, transpose6, Mat6};
+use crate::solve::{blocks6, mat6_mul, transpose6, Mat6};
 use crate::connection_fit::IcpResult;
 use crate::mat3::{self, Mat3, Vec3};
 
@@ -159,7 +159,7 @@ pub fn decode_icp(v: &[f64]) -> IcpResult {
 #[cfg(test)]
 mod relative_icp_tests {
     use super::relative_icp;
-    use crate::big_picture_fit::Mat6;
+    use crate::solve::Mat6;
     use crate::mat3::{self, Mat3, Vec3};
 
     fn rot(axis: Vec3, angle: f64) -> Mat3 {
@@ -255,7 +255,7 @@ mod relative_icp_tests {
             &mat3::mat_mul(&step, &rc),
             &mat3::add(&mat3::mat_vec(&step, &tc), &[delta[3], delta[4], delta[5]]),
         );
-        let edge = crate::big_picture_fit::Edge {
+        let edge = crate::solve::Edge {
             from: 0,
             to: 1,
             rotation: rm,
@@ -264,7 +264,7 @@ mod relative_icp_tests {
             noise: None,
         };
         let source = (mat3::mat_mul(&rt, &rm2), mat3::add(&pt, &mat3::mat_vec(&rt, &tm2)));
-        let residual = crate::big_picture_fit::edge_residual(&edge, (&rt, &pt), (&source.0, &source.1));
+        let residual = crate::solve::residuals::edge_residual(&edge, (&rt, &pt), (&source.0, &source.1));
         let world = information();
         let want = quadratic(&world, &delta);
         let got = quadratic(&super::closure_information(&world, (&rt, &pt), (&rm, &tm)), &residual);

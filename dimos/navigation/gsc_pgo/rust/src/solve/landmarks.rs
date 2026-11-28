@@ -15,8 +15,9 @@
 //! Landmark factors: keyframe -> landmark between factors with a 6x6 information (any dimension may be unknown);
 //! a landmark never sighted with a rotation is a 3-entry point in the solve, else a 6-entry pose.
 
-use crate::big_picture_fit::{edge_residual, linearize_between, Edge, State};
 use crate::mat3::{self, Mat3, Vec3};
+use crate::solve::edges::Edge;
+use crate::solve::residuals::{edge_residual, linearize_between, State};
 
 /// Landmark `landmark` (dense index) seen from `keyframe`: body-frame pose and information (`Edge` order; 0 = unknown).
 #[derive(Clone, Copy, Debug)]

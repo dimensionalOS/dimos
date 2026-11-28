@@ -14,7 +14,7 @@
 
 //! With closures stated 30x too loose, learning odometry noise alone underestimates it; learning closures too fixes both.
 
-use dimos_gsc_pgo::big_picture_fit::{solve, Edge, GncBentState, SolveConfig};
+use dimos_gsc_pgo::solve::{solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 
 mod common;

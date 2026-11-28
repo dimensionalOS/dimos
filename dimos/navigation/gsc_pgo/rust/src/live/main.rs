@@ -275,7 +275,7 @@ impl GscPgoModule {
         let c = &msg.covariance;
         // the covariance is already (rotation, position), as the pose graph wants its information, zero where unknown
         let mut information: [[f64; 6]; 6] =
-            dimos_gsc_pgo::landmarks::known_inverse(&std::array::from_fn(|i| {
+            dimos_gsc_pgo::solve::landmarks::known_inverse(&std::array::from_fn(|i| {
                 std::array::from_fn(|j| c[6 * i + j])
             }));
         let norm = (qw * qw + qx * qx + qy * qy + qz * qz).sqrt();

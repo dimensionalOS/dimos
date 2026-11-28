@@ -16,7 +16,7 @@
 //! rounds, then GNC rejects them all; the published map must be the all-rejected optimum (the odometry chain, cost 0),
 //! not a half-undone bend.
 
-use dimos_gsc_pgo::big_picture_fit::{solve, Edge, GncBentState, SolveConfig};
+use dimos_gsc_pgo::solve::{solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 
 /// Keyframes on a straight 1 m-step walk: long enough that the bend's levers leave a warm-started LM stuck.

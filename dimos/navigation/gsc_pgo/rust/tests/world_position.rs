@@ -14,7 +14,7 @@
 
 //! `solve_with_priors` world-position priors on a drifting closure-free square, in world frames rotated/shifted from the map.
 
-use dimos_gsc_pgo::big_picture_fit::{solve_with_priors, GncBentState, PositionPrior, SolveConfig};
+use dimos_gsc_pgo::solve::{solve_with_priors, GncBentState, PositionPrior, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Vec3};
 
 mod common;

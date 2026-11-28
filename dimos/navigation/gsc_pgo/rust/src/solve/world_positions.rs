@@ -13,9 +13,9 @@
 // limitations under the License.
 
 //! Absolute position priors for the pose graph: positions of a sensor in one or more fixed world frames (GPS, motion
-//! capture, a total station), each its own map -> frame alignment, folded into `big_picture_fit`'s solve.
+//! capture, a total station), each its own map -> frame alignment, folded into the solve (`solve::gnc`).
 
-use crate::big_picture_fit::{solve_core, Edge, LandmarkSighting, Solution, SolveConfig, Unary};
+use crate::solve::{solve_core, Edge, LandmarkSighting, Solution, SolveConfig, Unary};
 use crate::mat3::{self, Mat3, Vec3};
 
 /// A sensor's position (m) in world frame `frame` (one id per coordinate system), mounted at `lever` on `keyframe`; cov m².

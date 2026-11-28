@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The odometry error estimate model (`big_picture_fit::motion_variances`) and the next run's starting drift.
+//! The odometry error estimate model (`solve::motion_variances`) and the next run's starting drift.
 
 use dimos_gsc_pgo::gsc_pgo::{Config, GscPgo};
 
@@ -24,7 +24,7 @@ fn odometry_drift_is_a_random_walk_in_distance_and_turn_and_starts_the_next_run_
         ..Config::default()
     };
     // 4 m travelled while turning 0.25 rad: (1 cm)^2 x 4 + (2 cm)^2 x 0.25
-    let [xy, ..] = dimos_gsc_pgo::big_picture_fit::motion_variances(&config, 4.0, 0.25);
+    let [xy, ..] = dimos_gsc_pgo::solve::motion_variances(&config, 4.0, 0.25);
     assert!((xy - (1e-4 * 4.0 + 4e-4 * 0.25)).abs() < 1e-12, "{xy}");
     // before any loop the next run's drift is the configured one, measured nowhere
     let (drift, measured) = GscPgo::new(config.clone()).odometry_error_estimate_for_next_run();

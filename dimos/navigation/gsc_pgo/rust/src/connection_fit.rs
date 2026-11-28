@@ -745,7 +745,7 @@ pub fn dump_icp(
 #[cfg(test)]
 mod fit_information_tests {
     use super::*;
-    use crate::big_picture_fit::Noise;
+    use crate::solve::Noise;
 
     /// Points on z = height over a 4 m square, every 0.1 m.
     fn plane(height: f32) -> Vec<[f32; 3]> {

@@ -16,7 +16,7 @@
 //! (solved covariance, then odometry chain) with a sensor-range blob, weighted by P(off by > `closure_search_radius`).
 
 use crate::store::KeyFrames;
-use crate::big_picture_fit::odometry_edges;
+use crate::solve::odometry_edges;
 use crate::gsc_pgo::{Config, GscPgo};
 use crate::mat3::{self, add_mat, det, skew, sub_mat, Mat3, Vec3};
 

@@ -21,7 +21,7 @@ use crate::loop_overlap::LoopOverlap;
 use std::sync::Arc;
 
 /// A pressure job's outcome: the pressure (None before a sensor range) and its seconds.
-type PressureSlot = crate::adoption_schedule::JobSlot<(Option<LoopOverlap>, f64)>;
+type PressureSlot = crate::solve::adoption_schedule::JobSlot<(Option<LoopOverlap>, f64)>;
 
 /// A dispatched pressure job: advancing scans and data time at dispatch, estimate (raw scans), graph size read.
 pub struct PressureJob {

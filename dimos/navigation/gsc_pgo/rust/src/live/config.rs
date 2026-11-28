@@ -84,7 +84,7 @@ config! {
     solve_speed_window_poses: usize,
     closure_icp_dump_dir: String,
     closure_extended_icp_max_keyframes: usize,
-    gnc_bent_state_handling: dimos_gsc_pgo::big_picture_fit::GncBentState,
+    gnc_bent_state_handling: dimos_gsc_pgo::solve::GncBentState,
     closure_icp_max_iterations: u64,
     closure_icp_max_correspondence_m: f64,
     closure_gnc_inlier_probability: f64,

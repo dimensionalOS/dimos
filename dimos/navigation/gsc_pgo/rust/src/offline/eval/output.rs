@@ -108,7 +108,7 @@ pub(crate) struct EvalOutput {
     pub(crate) odometry_drift: [[f64; 2]; 4],
     pub(crate) odometry_drift_measured: [bool; 4],
     /// The reduced pose graph at the end (`graph_simplify`; all keyframes nodes when off).
-    pub(crate) simplify: dimos_gsc_pgo::graph_simplify::SimplifyStats,
+    pub(crate) simplify: dimos_gsc_pgo::solve::graph_simplify::SimplifyStats,
 }
 
 

@@ -15,7 +15,7 @@
 //! Replays a pgo-eval run's solves every `step` closures, unseeded vs seeded (poses / poses+verdicts); JSON line per solve.
 //! usage: seeded_resolve <run dir> [step, 1]
 
-use dimos_gsc_pgo::big_picture_fit::{motion_variances, solve, Edge, Solution, SolveConfig};
+use dimos_gsc_pgo::solve::{motion_variances, solve, Edge, Solution, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 
 struct Chain {

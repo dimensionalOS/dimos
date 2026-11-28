@@ -45,7 +45,7 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
         let position = [v[2], v[3], v[4]];
         let (rotation, information) = match v.len() {
             14 => {
-                let point = dimos_gsc_pgo::landmarks::LandmarkSighting::point(
+                let point = dimos_gsc_pgo::solve::landmarks::LandmarkSighting::point(
                     0,
                     0,
                     position,
@@ -55,7 +55,7 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
             }
             44 => (
                 rotation_vector([v[5], v[6], v[7]]),
-                dimos_gsc_pgo::landmarks::known_inverse(&std::array::from_fn(|i| {
+                dimos_gsc_pgo::solve::landmarks::known_inverse(&std::array::from_fn(|i| {
                     std::array::from_fn(|j| v[8 + 6 * i + j])
                 })),
             ),

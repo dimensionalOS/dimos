@@ -17,7 +17,7 @@
 
 use crate::closure_search_schedule::{hold_scans, SearchPool};
 use crate::gsc_pgo::GscPgo;
-use crate::pose_graph_solving::FinishedSolve;
+use crate::solve::adoption::FinishedSolve;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// A job's result once it has finished (merge, pressure).

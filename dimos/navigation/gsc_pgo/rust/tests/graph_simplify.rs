@@ -15,7 +15,7 @@
 //! `graph_simplify` on a small synthetic run: a drifting robot laps a square six times with closures from truth; the
 //! simplified graph (far fewer nodes) keeps every true closure and puts the keyframes close to where the full graph does.
 
-use dimos_gsc_pgo::big_picture_fit::Noise;
+use dimos_gsc_pgo::solve::Noise;
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3;
 
