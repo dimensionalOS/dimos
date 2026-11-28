@@ -103,8 +103,9 @@ impl GscPgo {
             }
         }
         let line = format!(
-            "{{{},\"arrived_keyframes\":{arrived_keyframes},\"weight_histogram\":{:?},\"largest_move_m\":{},\"largest_move_keyframe\":{largest_move_keyframe},\"changed\":[{changed}]}}\n",
+            "{{{},\"adopted\":{},\"arrived_keyframes\":{arrived_keyframes},\"weight_histogram\":{:?},\"largest_move_m\":{},\"largest_move_keyframe\":{largest_move_keyframe},\"changed\":[{changed}]}}\n",
             self.solve_fields(n, dispatched, schedule, solution, seconds),
+            self.adopted_solves,
             histogram,
             json_number(largest_move),
         );
@@ -146,7 +147,7 @@ impl GscPgo {
             .count();
         let trace = solution.trace.as_ref();
         format!(
-            "\"dispatch_keyframes\":{},\"dispatch_time\":{},\"dispatch_wall\":{},\"adopt_keyframes\":{},\"adopt_time\":{},\"adopt_wall\":{},\"solve_s\":{},\"estimate_scans\":{},\"estimate_data_s\":{},\"dispatch_scan\":{},\"finished_scan\":{},\"adopted_scan\":{},\"overshoot\":{},\"closures\":{},\"closures_new\":{},\"closures_hash\":\"{:016x}\",\"kept\":{kept},\"converged\":{},\"gnc_iterations\":{},\"gnc_mu\":{},\"gnc_stop\":\"{}\",\"initial_cost\":[{}],\"final_cost\":[{}]",
+            "\"dispatch_keyframes\":{},\"dispatch_time\":{},\"dispatch_wall\":{},\"adopt_keyframes\":{},\"adopt_time\":{},\"adopt_wall\":{},\"solve_s\":{},\"estimate_scans\":{},\"estimate_data_s\":{},\"dispatch_scan\":{},\"finished_scan\":{},\"adopted_scan\":{},\"overshoot\":{},\"closures\":{},\"closures_new\":{},\"closures_hash\":\"{:016x}\",\"kept\":{kept},\"converged\":{},\"gnc_iterations\":{},\"gnc_mu\":{},\"gnc_stop\":\"{}\",\"initial_cost\":[{}],\"final_cost\":[{}],\"seed_adopted\":{},\"learned_evidence\":{},\"priors\":{},\"sightings\":{},\"odometry_error_estimate\":[{}]",
             n,
             json_number(dispatched.keyframe_time),
             json_number(dispatched.wall_time),
@@ -169,6 +170,11 @@ impl GscPgo {
             trace.map_or("", |t| t.gnc_stop),
             trace.map_or([f64::NAN; 3], |t| t.initial_cost).map(json_number).join(","),
             trace.map_or([f64::NAN; 3], |t| t.final_cost).map(json_number).join(","),
+            dispatched.seed_adopted,
+            dispatched.learned_evidence,
+            dispatched.priors,
+            dispatched.sightings,
+            dispatched.odometry_error_estimate.map(|pair| format!("[{},{}]", json_number(pair[0]), json_number(pair[1]))).join(","),
         )
     }
 }

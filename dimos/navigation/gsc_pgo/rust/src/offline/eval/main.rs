@@ -526,6 +526,12 @@ fn run() -> Result<(), String> {
         closure_diagnostics,
         graph_error,
         committed_closure_edges,
+        keyframe_odometry: (0..pgo.key_poses().len())
+            .map(|k| {
+                let fixed = pgo.key_poses().fixed(k);
+                std::array::from_fn(|i| if i < 9 { fixed.rotation_local[i / 3][i % 3] } else { fixed.translation_local[i - 9] })
+            })
+            .collect(),
         simplify: pgo.simplify_stats(),
         closure_latency: pgo.closure_latency().to_vec(),
     };

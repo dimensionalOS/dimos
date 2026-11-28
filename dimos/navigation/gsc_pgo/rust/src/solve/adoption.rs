@@ -107,6 +107,7 @@ impl GscPgo {
             ..
         } = finished;
         self.graph_version += 1;
+        self.adopted_solves += 1;
         if !landmark_ids.is_empty() {
             self.landmarks = landmark_ids
                 .into_iter()

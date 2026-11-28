@@ -45,6 +45,14 @@ pub(crate) struct SolveDispatch {
     /// Closures in this solve, and in the solve before it (the rest are new to this one).
     pub(crate) closures: usize,
     pub(crate) closures_before: usize,
+    /// The adopted solve (`adopted_solves`) whose map seeded this one, whether it measured the learned evidence, and
+    /// its position priors and landmark sightings: what an offline re-solve (`final_cost_check`) cannot rebuild itself.
+    pub(crate) seed_adopted: usize,
+    pub(crate) learned_evidence: bool,
+    pub(crate) priors: usize,
+    pub(crate) sightings: usize,
+    /// The stated odometry error estimate its odometry edges were weighed with (it follows the lidar range).
+    pub(crate) odometry_error_estimate: crate::odometry_error_estimate::lidar_range::OdometryErrorEstimate,
 }
 
 /// When a solve was dispatched, its estimated cost and when it was seen finished (scans).
@@ -280,6 +288,8 @@ impl GscPgo {
             landmark_warm_start_xy_variance_scale: config.landmark_warm_start_xy_variance_scale,
             landmark_warm_start_xy_variance_ladder: config.landmark_warm_start_xy_variance_ladder,
         };
+        let (solve_config_learned_evidence, prior_count, sighting_count) =
+            (solve_config.learned_evidence, priors.len(), sightings.len());
         let (estimate_raw_scans, estimate_scans) = self.solve_estimate_scans(m, &closure_index);
         // a simplified solve's nodes expand back to every keyframe (and its closures to every committed one) on its thread
         let expansion = simplified.then(|| crate::solve::graph_simplify::Expansion {
@@ -340,6 +350,11 @@ impl GscPgo {
             wall_time: wall_time(),
             closures: self.closures_dispatched,
             closures_before,
+            seed_adopted: self.adopted_solves,
+            learned_evidence: solve_config_learned_evidence,
+            priors: prior_count,
+            sightings: sighting_count,
+            odometry_error_estimate: self.config_odometry_error_estimate(),
         });
         self.solving = Some(Solving {
             handle,

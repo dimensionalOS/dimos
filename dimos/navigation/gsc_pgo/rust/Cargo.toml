@@ -55,3 +55,8 @@ required-features = ["native"]
 name = "long_run"
 path = "src/offline/harnesses/long_run.rs"
 required-features = ["native"]
+
+[[example]]
+name = "final_cost_check"
+path = "src/offline/harnesses/final_cost_check.rs"
+required-features = ["native"]

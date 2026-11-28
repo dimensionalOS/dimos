@@ -1,0 +1,237 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Re-solves a pgo-eval run's logged solves (solve.jsonl) in order, each from the keyframes' odometry (a.json
+//! `keyframe_odometry`) and the closures committed by then with their full noise (`committed_closure_edges`), seeded
+//! as the run seeded it: from the map of the adopted solve it logged as `seed_adopted`, here this harness's own re-solve
+//! of it. Prints a JSON line per solve: GNC's verdicts, final cost, the farthest keyframe from the raw odometry chain
+//! (an all-rejected solve's optimum is that chain), time, and whether it matches the run's logged solve (verdicts,
+//! costs, GNC iterations and μ, bit for bit); then a summary line.
+//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--first K] [--last K]
+
+use dimos_gsc_pgo::gsc_pgo::Config;
+use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::solve::{motion_variances, solve, Edge, Noise, Solution, SolveConfig};
+
+fn main() {
+    // the solve's trace (GNC stop, costs) is only kept when GSC_SOLVE_LOG is set
+    if std::env::var_os("GSC_SOLVE_LOG").is_none() {
+        std::env::set_var("GSC_SOLVE_LOG", "/dev/null");
+    }
+    let args: Vec<String> = std::env::args().collect();
+    let run = std::path::Path::new(args.get(1).expect("usage: final_cost_check <run dir> [options]"));
+    let option = |name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].clone());
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(run.join("a.json")).unwrap()).unwrap();
+    let mut config: Config = serde_json::from_value(json["config"].clone()).unwrap();
+    let run_bent_state = config.gnc_bent_state_handling;
+    if let Some(value) = option("--gnc-bent-state-handling") {
+        config.gnc_bent_state_handling = serde_json::from_value(serde_json::Value::String(value)).unwrap();
+    }
+    let (first, last): (usize, usize) = (
+        option("--first").map_or(0, |s| s.parse().unwrap()),
+        option("--last").map_or(usize::MAX, |s| s.parse().unwrap()),
+    );
+    assert!(!config.graph_simplify, "a simplified graph's solves are not rebuilt here");
+    let local: Vec<(Mat3, Vec3)> = json["keyframe_odometry"]
+        .as_array()
+        .expect("a.json has no keyframe_odometry (a run from before final_cost_check)")
+        .iter()
+        .map(|row| {
+            let v: [f64; 12] = serde_json::from_value(row.clone()).unwrap();
+            (std::array::from_fn(|i| std::array::from_fn(|j| v[3 * i + j])), [v[9], v[10], v[11]])
+        })
+        .collect();
+    // `odometry_edges` at a stated odometry error estimate (the learned factor is 1: it is logged only)
+    let odometry_edges = |config: &Config| -> Vec<Edge> { local
+        .windows(2)
+        .enumerate()
+        .map(|(i, pair)| {
+            let back = mat3::transpose(&pair[0].0);
+            let distance = mat3::norm(&mat3::sub(&pair[1].1, &pair[0].1));
+            let turn = mat3::angular_distance(&pair[0].0, &pair[1].0);
+            let [xy, z, yaw, tilt]: [f64; 4] = motion_variances(&config, distance, turn);
+            Edge {
+                from: i,
+                to: i + 1,
+                rotation: mat3::mat_mul(&back, &pair[1].0),
+                translation: mat3::mat_vec(&back, &mat3::sub(&pair[1].1, &pair[0].1)),
+                variances: [tilt, tilt, yaw, xy, xy, z],
+                noise: None,
+            }
+        })
+        .collect() };
+    let closures: Vec<Edge> = json["committed_closure_edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            let noise = Noise {
+                covariance: serde_json::from_value(e["covariance"].clone()).unwrap(),
+                whitening: serde_json::from_value(e["whitening"].clone()).expect("closures logged without whitening"),
+            };
+            Edge::correlated(
+                e["target_id"].as_u64().unwrap() as usize,
+                e["source_id"].as_u64().unwrap() as usize,
+                serde_json::from_value(e["rotation"].clone()).unwrap(),
+                serde_json::from_value(e["translation"].clone()).unwrap(),
+                noise,
+            )
+        })
+        .collect();
+    // per adopted solve (1-based, as logged), the map it left: its poses, and the ride of the keyframes past them
+    let mut adopted: Vec<(Vec<Mat3>, Vec<Vec3>, Mat3, Vec3, Vec<f64>)> = Vec::new();
+    // the run's own verdicts as its adopted solves left them (each line lists the closures it changed)
+    let mut run_kept: Vec<bool> = Vec::new();
+    let (mut solves, mut reproduced, mut mismatches) = (0usize, 0usize, Vec::new());
+    for (line_index, line) in std::fs::read_to_string(run.join("solve.jsonl")).unwrap().lines().enumerate() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let kind = if row.get("rejected_solve").is_some() {
+            "rejected"
+        } else if row.get("superseded_solve").is_some() {
+            "superseded"
+        } else {
+            "adopted"
+        };
+        let n = row["dispatch_keyframes"].as_u64().unwrap() as usize;
+        let count = row["closures"].as_u64().unwrap() as usize;
+        let seed = row["seed_adopted"].as_u64().expect("solve.jsonl without seed_adopted") as usize;
+        assert!(
+            row["priors"].as_u64() == Some(0) && row["sightings"].as_u64() == Some(0),
+            "solve {line_index} has position priors or landmark sightings, which are not logged"
+        );
+        let in_range = (first..=last).contains(&n);
+        // the accepted map at dispatch (`KeyFrames::global`): the seed solve's poses, newer keyframes riding its newest
+        let global = |k: usize| -> (Mat3, Vec3) {
+            match seed.checked_sub(1).map(|s| &adopted[s]) {
+                Some((rotations, positions, _, _, _)) if k < rotations.len() => (rotations[k], positions[k]),
+                Some((_, _, ride_rotation, ride_translation, _)) => (
+                    mat3::mat_mul(ride_rotation, &local[k].0),
+                    mat3::add(&mat3::mat_vec(ride_rotation, &local[k].1), ride_translation),
+                ),
+                None => local[k],
+            }
+        };
+        // `dispatch_solve`: keyframe 0 pins the map, the rest start from the odometry riding its correction
+        let pinned = global(0);
+        let offset_rotation = mat3::mat_mul(&pinned.0, &mat3::transpose(&local[0].0));
+        let offset_translation = mat3::sub(&pinned.1, &mat3::mat_vec(&offset_rotation, &local[0].1));
+        let mut rotations = vec![pinned.0];
+        let mut positions = vec![pinned.1];
+        for (rotation, translation) in &local[1..n] {
+            rotations.push(mat3::mat_mul(&offset_rotation, rotation));
+            positions.push(mat3::add(&mat3::mat_vec(&offset_rotation, translation), &offset_translation));
+        }
+        let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
+        // the stated odometry error estimate at dispatch (it follows the lidar range)
+        let stated: [[f64; 2]; 4] = serde_json::from_value(row["odometry_error_estimate"].clone()).unwrap();
+        [config.odometry_error_estimate_xy_per_sqrt_m, config.odometry_error_estimate_xy_per_sqrt_rad] = stated[0];
+        [config.odometry_error_estimate_z_per_sqrt_m, config.odometry_error_estimate_z_per_sqrt_rad] = stated[1];
+        [config.odometry_error_estimate_yaw_per_sqrt_m, config.odometry_error_estimate_yaw_per_sqrt_rad] = stated[2];
+        [config.odometry_error_estimate_tilt_per_sqrt_m, config.odometry_error_estimate_tilt_per_sqrt_rad] = stated[3];
+        let odometry = odometry_edges(&config);
+        let solve_config = SolveConfig {
+            gnc_inlier_probability: config.closure_gnc_inlier_probability,
+            gnc_mu_growth: config.closure_gnc_mu_growth,
+            gnc_bent_state: config.gnc_bent_state_handling,
+            evidence_core: config.odometry_error_estimate_evidence_core,
+            learned_evidence: row["learned_evidence"].as_bool().unwrap(),
+            seed_start: if config.solve_seed_from_accepted { (0..n).map(global).collect() } else { Vec::new() },
+            seed_closure_weights: if config.solve_seed_gnc_verdicts {
+                let weights = seed.checked_sub(1).map_or(&[][..], |s| &adopted[s].4[..]);
+                (0..count).map(|i| weights.get(i).copied().unwrap_or(f64::NAN)).collect()
+            } else {
+                Vec::new()
+            },
+            factorization_threads: config.solve_factorization_threads,
+            planar: config.planar_pose_graph,
+            landmark_warm_start_xy_variance_scale: config.landmark_warm_start_xy_variance_scale,
+            landmark_warm_start_xy_variance_ladder: config.landmark_warm_start_xy_variance_ladder,
+        };
+        let started = std::time::Instant::now();
+        let solution: Solution =
+            solve(&rotations, &positions, &free, &odometry[..n - 1], &closures[..count], &solve_config);
+        let seconds = started.elapsed().as_secs_f64();
+        let trace = solution.trace.as_ref().unwrap();
+        let verdicts: String = solution.closure_weights.iter().map(|&w| if w > 0.5 { '1' } else { '0' }).collect();
+        // the run's verdicts after this solve (adopted lines only) and whether this re-solve matches the logged one
+        if kind == "adopted" {
+            run_kept.resize(count, false);
+            for change in row["changed"].as_array().unwrap() {
+                run_kept[change["index"].as_u64().unwrap() as usize] = change["kept"].as_bool().unwrap();
+            }
+        }
+        let costs = |key: &str| -> Vec<Option<f64>> {
+            row[key].as_array().unwrap().iter().map(|v| v.as_f64()).collect()
+        };
+        let same = |logged: Vec<Option<f64>>, ours: [f64; 3]| {
+            logged.iter().zip(ours).all(|(l, o)| match l {
+                Some(l) => l.to_bits() == o.to_bits() || (*l == 0.0 && o == 0.0),
+                None => !o.is_finite(),
+            })
+        };
+        let kept = solution.closure_weights.iter().filter(|&&w| w > 0.5).count();
+        let logged_mu = row["gnc_mu"].as_f64();
+        let matches = row["kept"].as_u64() == Some(kept as u64)
+            && row["converged"].as_bool() == Some(solution.converged)
+            && row["gnc_iterations"].as_u64() == Some(trace.gnc_iterations as u64)
+            && row["gnc_stop"].as_str() == Some(trace.gnc_stop)
+            && logged_mu.map_or(!trace.gnc_mu.is_finite(), |m| m.to_bits() == trace.gnc_mu.to_bits())
+            && same(costs("initial_cost"), trace.initial_cost)
+            && same(costs("final_cost"), trace.final_cost)
+            && (kind != "adopted"
+                || run_kept.iter().zip(&solution.closure_weights).all(|(&r, &w)| r == (w > 0.5)));
+        if kind == "adopted" {
+            // `adopt_solution`: newer keyframes ride the newest solved keyframe's correction
+            let newest = &local[n - 1];
+            let ride_rotation = mat3::mat_mul(&solution.rotations[n - 1], &mat3::transpose(&newest.0));
+            let ride_translation =
+                mat3::sub(&solution.positions[n - 1], &mat3::mat_vec(&ride_rotation, &newest.1));
+            adopted.push((
+                solution.rotations.clone(),
+                solution.positions.clone(),
+                ride_rotation,
+                ride_translation,
+                solution.closure_weights.clone(),
+            ));
+            assert_eq!(adopted.len() as u64, row["adopted"].as_u64().unwrap(), "adopted solves out of order");
+        }
+        if !in_range {
+            continue;
+        }
+        solves += 1;
+        if matches {
+            reproduced += 1;
+        } else {
+            mismatches.push(line_index);
+        }
+        // the raw chain re-anchored at keyframe 0 (pinned), against which an all-rejected solve should land
+        let from_raw = (0..n)
+            .map(|k| mat3::norm(&mat3::sub(&solution.positions[k], &positions[k])))
+            .fold(0.0, f64::max);
+        println!(
+            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{n},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\"}}",
+            trace.gnc_iterations,
+            trace.gnc_stop,
+            solution.converged,
+            trace.initial_cost,
+            trace.final_cost,
+            row["solve_s"],
+        );
+    }
+    println!(
+        "{{\"summary\":true,\"gnc_bent_state_handling\":{},\"run_gnc_bent_state_handling\":{},\"solves\":{solves},\"matching_run\":{reproduced},\"mismatched_lines\":{mismatches:?}}}",
+        serde_json::to_string(&config.gnc_bent_state_handling).unwrap(),
+        serde_json::to_string(&run_bent_state).unwrap(),
+    );
+}

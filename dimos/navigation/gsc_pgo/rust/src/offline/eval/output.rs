@@ -30,6 +30,8 @@ pub(crate) struct CommittedClosureEdge {
     pub(crate) score: f64,
     /// The measurement's covariance as the solve weighs it (`Edge` order: rotation, then translation).
     pub(crate) covariance: [[f64; 6]; 6],
+    /// Its whitening (`Noise::whitening`), so an offline re-solve (`final_cost_check`) rebuilds the edge exactly.
+    pub(crate) whitening: [[f64; 6]; 6],
     /// 1 kept, 0 rejected by the newest applied solve; NaN until a solve has judged it.
     pub(crate) gnc_weight: f64,
 }
@@ -43,6 +45,7 @@ impl From<&CommittedClosure> for CommittedClosureEdge {
             translation: edge.translation_offset,
             score: edge.score,
             covariance: edge.noise.covariance,
+            whitening: edge.noise.whitening,
             gnc_weight: edge.gnc_weight,
         }
     }
@@ -98,6 +101,8 @@ pub(crate) struct EvalOutput {
     pub(crate) graph_error: f64,
     /// Every committed closure's refined relative pose (target->source), in commit order.
     pub(crate) committed_closure_edges: Vec<CommittedClosureEdge>,
+    /// Per keyframe, its odometry pose as the solve reads it (row-major rotation, then translation; `KeyFixed`).
+    pub(crate) keyframe_odometry: Vec<[f64; 12]>,
     /// Per committed closure: (scan, data time) committed and judged by an adopted GNC solve.
     pub(crate) closure_latency: Vec<dimos_gsc_pgo::gsc_pgo::ClosureLatency>,
     /// With an ICP cache replay: the cloud computations answered from it, and those it lacked (computed live).

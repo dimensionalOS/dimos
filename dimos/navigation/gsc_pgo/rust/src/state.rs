@@ -116,6 +116,8 @@ pub struct GscPgo {
     pub(crate) pressure: Option<(usize, crate::loop_overlap::LoopOverlap)>,
     /// Bumped on each keyframe or adopted solve; pressure recomputes only when it differs from `pressure_version`.
     pub(crate) graph_version: u64,
+    /// Solves adopted so far (the solve log's `adopted` / `seed_adopted`, which tell an offline re-solve its seed).
+    pub(crate) adopted_solves: usize,
     pub(crate) pressure_version: Option<u64>,
     /// The pressure job running or held (`schedule::pressure`).
     pub(crate) pressure_job: Option<crate::schedule::pressure::PressureJob>,
