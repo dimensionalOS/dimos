@@ -598,6 +598,11 @@ pub struct Config {
     pub closure_icp_max_correspondence_m: f64,
     /// Probability a true inlier's residual falls under GNC's chi-squared threshold, in (0, 1); lower rejects more.
     pub closure_gnc_inlier_probability: f64,
+    /// GNC's μ grows by this factor per round (> 1): the band of residuals it has not decided yet,
+    /// (μ/(μ+1), (μ+1)/μ)·c̄², narrows by about this factor a round once μ > 1, and each round re-solves, so nearer 1
+    /// tracks the continuation more closely (no closure decided before the solve has moved it) at more rounds; 1.4 is
+    /// Yang et al. 2020's (Remark 5), set by experiment.
+    pub closure_gnc_mu_growth: f64,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
     pub closure_uninformative_gate: bool,
     /// Odometry drift random walk per source (xy, z, yaw, tilt): sd per sqrt m travelled and per sqrt rad turned; defaults fit Mid-360 FAST-LIO.
@@ -685,6 +690,9 @@ impl Config {
     pub fn validate(&self) -> Result<(), String> {
         if self.odometry_error_estimate_from_lidar_range {
             self.lidar_range.validate()?;
+        }
+        if !(self.closure_gnc_mu_growth > 1.0) {
+            return Err(format!("closure_gnc_mu_growth must be > 1 (got {})", self.closure_gnc_mu_growth));
         }
         if !(self.barely_fail_uncertainty_range < 1.0) {
             return Err(format!(
@@ -789,6 +797,7 @@ impl Default for Config {
             closure_icp_max_iterations: 50,
             closure_icp_max_correspondence_m: 10.0,
             closure_gnc_inlier_probability: 0.95,
+            closure_gnc_mu_growth: 1.4,
             closure_uninformative_gate: true,
             odometry_error_estimate_xy_per_sqrt_m: 3.91e-4,
             odometry_error_estimate_xy_per_sqrt_rad: 6.35e-3,

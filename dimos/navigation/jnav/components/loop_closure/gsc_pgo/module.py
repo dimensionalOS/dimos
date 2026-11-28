@@ -212,6 +212,8 @@ class PGOConfig(NativeModuleConfig):
 
     # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
     closure_gnc_inlier_probability: float = 0.95
+    # GNC's mu grows by this factor per round (> 1): nearer 1 decides closures more gradually, at more rounds
+    closure_gnc_mu_growth: float = 1.4
     # Huber reweighting repeats until no kept closure's weight moves more than this (GNC's settled tolerance), at most 100 rounds
     closure_robust_huber_weight_tolerance: float = 1e-4
     # GNC's bent state: "rc4" = rounds warm-start, the final solve also runs from the solve's start and the lower cost wins;

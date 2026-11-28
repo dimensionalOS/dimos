@@ -109,6 +109,7 @@ config! {
     closure_icp_max_iterations: u64,
     closure_icp_max_correspondence_m: f64,
     closure_gnc_inlier_probability: f64,
+    closure_gnc_mu_growth: f64,
     closure_uninformative_gate: bool,
     odometry_error_estimate_xy_per_sqrt_m: f64,
     odometry_error_estimate_xy_per_sqrt_rad: f64,

@@ -110,6 +110,8 @@ pub enum GncBentState {
 pub struct SolveConfig {
     /// Probability that an inlier closure's residual is within GNC's threshold (sets the chi-square cutoff).
     pub gnc_inlier_probability: f64,
+    /// GNC's μ grows by this factor per round (`closure_gnc_mu_growth`).
+    pub gnc_mu_growth: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
     pub gnc_bent_state: GncBentState,
     /// Huber reweighting repeats until no closure's weight moves more than this (at most 100 rounds, GNC's cap).
@@ -154,7 +156,7 @@ fn in_plane(edges: &[Edge]) -> Vec<Edge> {
 pub struct Solution {
     pub rotations: Vec<Mat3>,
     pub positions: Vec<Vec3>,
-    /// Per closure: 1 kept, 0 rejected (GNC's final weight, rounded at 0.5).
+    /// Per closure: 1 kept, 0 rejected (TLS's verdict at GNC's final state: within the cutoff).
     pub closure_weights: Vec<f64>,
     /// Per position prior: 1 kept, 0 rejected; per observable world frame: (frame id, yaw about z, translation).
     pub prior_weights: Vec<f64>,
@@ -183,9 +185,10 @@ pub struct SolveTrace {
     pub gnc_iterations: usize,
     /// The mu of GNC's last iteration (NaN when nothing exceeded its cutoff, so GNC never ran).
     pub gnc_mu: f64,
-    /// "under_cutoff" (GNC never ran), "converged" (weights settled at 0/1), "cost_change" or "max_iterations".
+    /// "under_cutoff" (GNC never ran), "converged" (weights settled at 0/1) or "at_resolution" (μ past 2/ε with a
+    /// residual exactly at its cutoff).
     pub gnc_stop: &'static str,
-    /// Per closure, GNC's final weight before rounding at 0.5.
+    /// Per closure, GNC's final weight (the verdict is TLS's limit at the final state, `Solution::closure_weights`).
     pub gnc_weights: Vec<f64>,
     /// Whitened cost [odometry, closures, priors+sightings] at the start (all closures in) and solution (kept, Huber).
     pub initial_cost: [f64; 3],
@@ -465,8 +468,10 @@ fn solve_from(
     let mut r2 = residual(&state);
     let mut u2 = unary_residuals(&state);
     let mut s2 = sighting_residuals(&state);
-    if worst > threshold || unary_worst > unary_threshold || sighting_worst > 1.0 {
-        // the gentlest start any factor kind that exceeds its own cutoff needs (a kind under its cutoff sets none)
+    let gnc_ran = worst > threshold || unary_worst > unary_threshold || sighting_worst > 1.0;
+    if gnc_ran {
+        // the gentlest start any factor kind that exceeds its own cutoff needs (a kind under its cutoff sets none); the
+        // weights need μ > 0, and the least positive normal f64 is the least such μ
         let start = |worst: f64, threshold: f64| {
             (worst > threshold).then(|| threshold / (2.0 * worst - threshold))
         };
@@ -478,20 +483,28 @@ fn solve_from(
         .into_iter()
         .flatten()
         .fold(f64::INFINITY, f64::min)
-        .max(f64::EPSILON);
+        .max(f64::MIN_POSITIVE);
+        // the μ from which residual r's TLS weight is 0 or 1: r <= μ/(μ+1) c̄² or r >= (μ+1)/μ c̄² (never, at r = c̄²)
+        let settles_at = |r: f64, threshold: f64| {
+            if r < threshold {
+                r / (threshold - r)
+            } else if r > threshold {
+                threshold / (r - threshold)
+            } else {
+                f64::INFINITY
+            }
+        };
         let tls = |r: f64, threshold: f64, mu: f64| {
-            let (upper, lower) = ((mu + 1.0) / mu * threshold, mu / (mu + 1.0) * threshold);
-            if r >= upper {
-                0.0
-            } else if r <= lower {
-                1.0
+            if mu >= settles_at(r, threshold) {
+                if r < threshold { 1.0 } else { 0.0 }
             } else {
                 ((threshold * mu * (mu + 1.0) / r).sqrt() - mu).clamp(0.0, 1.0)
             }
         };
-        let mut previous_cost = f64::INFINITY;
-        gnc_stop = "max_iterations";
-        for _ in 0..100 {
+        // until every weight settles, or μ passes 2/ε: the band (μ/(μ+1), (μ+1)/μ)·c̄² is then narrower than f64 resolves
+        // around c̄², so only a residual exactly at its cutoff can still be between (the verdict below decides it)
+        gnc_stop = "at_resolution";
+        while mu < 2.0 / f64::EPSILON {
             gnc_iterations += 1;
             gnc_mu = mu;
             for (w, &r) in weights.iter_mut().zip(&r2) {
@@ -522,29 +535,18 @@ fn solve_from(
             r2 = residual(&state);
             u2 = unary_residuals(&state);
             s2 = sighting_residuals(&state);
-            // stop like GTSAM's GncOptimizer: weights settled, or the weighted cost stopped changing
-            let weighted_cost = cost(
-                &state,
-                odometry,
-                closures,
-                &weights,
-                unary,
-                &unary_weights,
-                sightings,
-                &sighting_weights,
-            );
+            // GTSAM's GncOptimizer stop: every weight this round solved with is 0 or 1 (the TLS weights are exactly
+            // binary outside their band, so no tolerance)
             let settled = weights
                 .iter()
                 .chain(&unary_weights)
                 .chain(&sighting_weights)
-                .all(|&w| !(1e-4..=1.0 - 1e-4).contains(&w));
-            // below mu 1 the surrogate is still convex, so neither stop applies until a weight can reach 1
-            if mu >= 1.0 && (settled || (previous_cost - weighted_cost).abs() <= 1e-5 * weighted_cost) {
-                gnc_stop = if settled { "converged" } else { "cost_change" };
+                .all(|&w| w == 0.0 || w == 1.0);
+            if settled {
+                gnc_stop = "converged";
                 break;
             }
-            previous_cost = weighted_cost;
-            mu *= 1.4;
+            mu *= config.gnc_mu_growth;
         }
     } else if seeded_out.iter().any(|&out| out) {
         // no GNC: a closure that started out comes back in once the solve puts it under the cutoff
@@ -569,19 +571,21 @@ fn solve_from(
             );
         }
     }
-    let kept: Vec<f64> = weights
-        .iter()
-        .map(|&w| if w >= 0.5 { 1.0 } else { 0.0 })
-        .collect();
+    // after GNC, TLS's own verdict (its μ -> ∞ limit) at GNC's final state: in iff within the cutoff; without GNC, the
+    // weights (1, or 0 for a seeded-out closure not readmitted)
+    let verdict = |residuals: &[f64], threshold: f64| -> Vec<f64> {
+        residuals.iter().map(|&r| if r <= threshold { 1.0 } else { 0.0 }).collect()
+    };
+    let (kept, unary_kept, sighting_kept) = if gnc_ran {
+        (
+            verdict(&r2, threshold),
+            verdict(&u2, unary_threshold),
+            if judge_sightings { verdict(&s2, 1.0) } else { sighting_weights.clone() },
+        )
+    } else {
+        (weights.clone(), unary_weights.clone(), sighting_weights.clone())
+    };
     let gnc_weights = if tracing { weights } else { Vec::new() };
-    let unary_kept: Vec<f64> = unary_weights
-        .iter()
-        .map(|&w| if w >= 0.5 { 1.0 } else { 0.0 })
-        .collect();
-    let sighting_kept: Vec<f64> = sighting_weights
-        .iter()
-        .map(|&w| if w >= 0.5 { 1.0 } else { 0.0 })
-        .collect();
 
     // the kept closures Huber-weighted past GNC's own cutoff on their whitened norm (the inlier probability's
     // chi-square quantile on the closure's dof), so a closure within the cutoff keeps its full weight

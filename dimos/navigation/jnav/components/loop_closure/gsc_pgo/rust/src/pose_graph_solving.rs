@@ -469,6 +469,7 @@ impl GscPgo {
         };
         let solve_config = SolveConfig {
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
+            gnc_mu_growth: config.closure_gnc_mu_growth,
             gnc_bent_state: config.gnc_bent_state_handling,
             huber_weight_tolerance: config.closure_robust_huber_weight_tolerance,
             evidence_core: config.odometry_error_estimate_evidence_core,
@@ -808,14 +809,17 @@ impl GscPgo {
             return;
         };
         let weights = &trace.gnc_weights;
-        // final GNC weights in [0, 1e-4), [1e-4, .25), [.25, .5), [.5, .75), [.75, 1 - 1e-4), [1 - 1e-4, 1]
+        // final GNC weights: exactly 0, quarters of (0, 1), exactly 1 (TLS weights are exactly 0 or 1 once settled)
         let mut histogram = [0usize; 6];
         for &w in weights {
-            let bin = [1e-4, 0.25, 0.5, 0.75, 1.0 - 1e-4]
-                .iter()
-                .take_while(|&&edge| w >= edge)
-                .count();
-            histogram[bin] += 1;
+            let bin = if w <= 0.0 {
+                0
+            } else if w >= 1.0 {
+                5
+            } else {
+                1 + (w * 4.0) as usize
+            };
+            histogram[bin.min(5)] += 1;
         }
         // closures new to this solve, or kept before and rejected now (or the reverse)
         let mut changed = String::new();
