@@ -50,6 +50,10 @@ def Xform "arm" {{
         def Xform "forearm" {_BODY} {{
             double3 xformOp:translate = (0, 0, 0.5)
             uniform token[] xformOpOrder = ["xformOp:translate"]
+            def Xform "wrist" {{
+                double3 xformOp:translate = (0, 0, 0.1)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }}
         }}
     }}
     def PhysicsRevoluteJoint "elbow" {{
@@ -81,13 +85,8 @@ def Xform "camera" {{
 """
 
 
-def _arm_usd() -> UsdModel:
-    model = UsdModel.from_layer(_ARM_USD)
-    return model.with_frames({"wrist": ("arm/base/forearm", (0.0, 0.0, 0.1), (0.0, 0.0, 0.0))})
-
-
 class ArmConfig(HardwareModuleConfig):
-    usd: UsdModel = _arm_usd()
+    usd: UsdModel = UsdModel.from_layer(_ARM_USD)
 
 
 class Arm(HardwareModule):
@@ -169,8 +168,9 @@ def test_a_sensor_namespaced_without_its_parent_is_refused() -> None:
 
 
 def _camera_with(frame: str) -> UsdModel:
-    camera = UsdModel.from_layer(_CAMERA_USD)
-    return camera.with_frames({frame: ("camera/camera_link", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))})
+    # The mount a plain prim on its camera_link, as a site is.
+    site = f'def Xform "{frame}" {{\n}}\n        def Xform "optical"'
+    return UsdModel.from_layer(_CAMERA_USD.replace('def Xform "optical"', site, 1))
 
 
 class GripperConfig(HardwareModuleConfig):
@@ -271,7 +271,7 @@ def test_a_usd_with_no_source_path_is_provided_and_published() -> None:
     from dimos.robot.assets.usd_utils.frames import usd_frame_names
 
     # A layer handed over as text: no file it came from, so no folder its assets resolve from.
-    usd = UsdModel.from_layer(_arm_usd().usd)
+    usd = UsdModel.from_layer(_ARM_USD)
     assert usd.source_path is None
     coordinator = _build(autoconnect(Arm.blueprint(usd=usd)))
     try:
