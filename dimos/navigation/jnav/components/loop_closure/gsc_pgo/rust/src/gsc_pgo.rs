@@ -593,7 +593,10 @@ pub struct Config {
     /// Closure-verification ICP: iteration cap and correspondence gate (m).
     pub closure_icp_max_iterations: u64,
     pub closure_icp_max_correspondence_m: f64,
-    /// Probability a true inlier's residual falls under GNC's chi-squared threshold, in (0, 1); lower rejects more.
+    /// The chance, in (0, 1), that GNC keeps a closure whose error is as its fit's covariance states: 1 minus it is the
+    /// share of such closures you accept losing for a tighter cutoff on the rest (chi-square on the closure's dof; it
+    /// also sets the polish's Huber threshold, PCM's and the same-place test's cutoffs). 0.95 is 0.0.6's; GTSAM's default
+    /// is 0.99.
     pub closure_gnc_inlier_probability: f64,
     /// GNC's μ grows by this factor per round (> 1): the band of residuals it has not decided yet,
     /// (μ/(μ+1), (μ+1)/μ)·c̄², narrows by about this factor a round once μ > 1, and each round re-solves, so nearer 1
