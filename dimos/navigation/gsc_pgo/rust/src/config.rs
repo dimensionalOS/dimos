@@ -148,8 +148,10 @@ pub struct Config {
     /// Point-to-plane closure ICP (false = point-to-point).
     pub closure_icp_point_to_plane: bool,
     /// Single-scan ICP aligns against the target voxelized at this (m; fitness/overlap still use the full target); 0 =
-    /// the full target. Rule: the coarsest grid that still keeps the structure the fit aligns on (well under the inlier
-    /// distance); coarser is faster and raises the closure covariance's grid floor ((this² + submap_resolution²) / 12).
+    /// the full target. A compute budget. Rule: the coarsest target grid whose quantization floor (this / √12 per axis,
+    /// with submap_resolution's added in quadrature) stays below the accuracy you need from a closure; coarser = faster
+    /// ICP, a wider closure covariance and a wider inlier gate (`ClosureSearch::inlier_squared_distance`). 0.15 m gives a
+    /// 5.2 cm floor sd with the 0.1 m submap grid.
     pub closure_icp_target_resolution_m: f64,
     /// Single-scan ICP stops early (an ICP reject) once its fitness can no longer pass `closure_icp_max_fitness_m`².
     pub closure_icp_early_stop: bool,

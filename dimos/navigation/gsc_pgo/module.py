@@ -100,8 +100,8 @@ class PGOConfig(NativeModuleConfig):
     closure_icp_max_fitness_m: float = 0.3872983346207417
     # closure ICP minimises gaps along surface normals (point-to-plane); False = point-to-point
     closure_icp_point_to_plane: bool = True
-    # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full); rule: the coarsest grid that
-    # keeps the structure a fit aligns on (also sets the closure covariance's grid floor)
+    # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full), a compute budget; rule: the
+    # coarsest grid whose quantization floor (r / sqrt(12)) stays below the accuracy you need from a closure; coarser = faster
     closure_icp_target_resolution_m: float = 0.15
     # stop single-scan ICP once its fitness can no longer pass the gate
     closure_icp_early_stop: bool = True
