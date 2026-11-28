@@ -109,4 +109,4 @@ def test_a_camera_looks_down_its_frame_s_x_and_its_camera_info_is_as_wide_as_its
     assert tuple(round(axis, 6) for axis in forward) == (1.0, 0.0, 0.0)
     rendered = 2 * math.atan(math.tan(math.radians(config.fovy) / 2) * config.width / config.height)
     assert 2 * math.atan(config.width / 2 / lens_info.K[0]) == pytest.approx(rendered)
-    assert lens_info.frame_id == "left/sim_camera/camera_link/camera_optical"
+    assert lens_info.frame_id == "left/camera_optical"

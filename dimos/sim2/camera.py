@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field, model_validator
 
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -33,31 +34,56 @@ from dimos.sim2.view_sensor import ViewSensor
 from dimos.spec import perception
 
 
-class SimCameraConfig(SimSensorConfig):
-    # Its frame (x forward), the optical frame under it (z forward, x right, y down) and a USD camera looking down its +x; images are drawn from fovy, width and height, never from this lens.
-    usd: UsdModel = UsdModel.from_layer("""#usda 1.0
+def _camera_usd(mass_kg: float, size_m: tuple[float, float, float]) -> UsdModel:
+    """Its body (x forward) with its mass and a box its size, the optical frame on it (z forward, x right, y down) as a plain prim, and a USD camera looking down its +x."""
+    depth, width, height = size_m
+    return UsdModel.from_layer(f"""#usda 1.0
 (defaultPrim = "sim_camera")
-def Xform "sim_camera" {
-    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
-        def Xform "camera_optical" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+def Xform "sim_camera" {{
+    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {{
+        float physics:mass = {mass_kg}
+        def Cube "housing" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {{
+            double size = 1
+            float3 xformOp:scale = ({depth}, {width}, {height})
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }}
+        def Xform "camera_optical" (prepend apiSchemas = ["IsaacSiteAPI"]) {{
+            custom string isaac:description = "optical frame"
+            custom uniform token isaac:forwardAxis = "Z"
             quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
             uniform token[] xformOpOrder = ["xformOp:orient"]
-            def PhysicsFixedJoint "camera_optical_joint" {
-                rel physics:body0 = </sim_camera/camera_link>
-                rel physics:body1 = </sim_camera/camera_link/camera_optical>
-                quatf physics:localRot0 = (0.5, -0.5, 0.5, -0.5)
-            }
-            def Camera "optics" {
+            def Camera "optics" {{
                 float focalLength = 20.784609
                 float horizontalAperture = 32
                 float verticalAperture = 24
                 float3 xformOp:rotateXYZ = (180, 0, 0)
                 uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
-            }
-        }
-    }
-}
+            }}
+        }}
+    }}
+}}
 """)
+
+
+class SimCameraConfig(SimSensorConfig):
+    # Its body's mass and size (x, y, z: depth, width, height), a RealSense D435's; its housing collides, as a real one would.
+    mass_kg: float = 0.072
+    size_m: tuple[float, float, float] = (0.025, 0.09, 0.025)
+    # Its USD, built from its mass and size unless given; its images are drawn from fovy, width and height, never from its lens.
+    usd: UsdModel = Field(default=None, validate_default=False)  # type: ignore[assignment]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _camera_body(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("usd") is None:
+            fields = cls.model_fields
+            mass = data.get("mass_kg", fields["mass_kg"].default)
+            size = data.get("size_m", fields["size_m"].default)
+            data = {**data, "usd": _camera_usd(mass, tuple(size))}
+        return data
+
+    # Its optical frame, which its images and camera_info are in.
+    tf_frames_local: dict[str, str] = {"camera_optical": "sim_camera/camera_link/camera_optical"}
     width: int = 640
     height: int = 480
     # Its vertical field of view, in degrees.
@@ -79,7 +105,7 @@ class SimCamera(ViewSensor, perception.Camera):
     @property
     def optical_frame_id(self) -> str:
         """Its optical frame (z forward, x right, y down), which its images and camera_info are in."""
-        return self.tf_frames[f"{self.config.usd.root_link}/camera_optical"]
+        return self.tf_frames["camera_optical"]
 
     def loops(self) -> list[Coroutine[Any, Any, None]]:
         return [self._capture()]
