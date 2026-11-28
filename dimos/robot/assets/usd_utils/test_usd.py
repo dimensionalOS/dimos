@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import Any
 
@@ -36,10 +35,9 @@ from dimos.robot.assets.usd_utils.frames import (
     usd_frame_edges,
     usd_frame_names,
     usd_with_frame_names,
-    usd_with_frames,
     world_frame_prims,
 )
-from dimos.robot.assets.usd_utils.joints import usd_joints, usd_root_link
+from dimos.robot.assets.usd_utils.joints import usd_joints, usd_root_link, weld
 from dimos.robot.assets.usd_utils.layers import usd_moved_under, usd_under_namespace
 from dimos.robot.assets.usd_utils.pxr import open_stage
 
@@ -60,82 +58,85 @@ def _pose(rotation: Any, xyz: Any) -> Any:
     return pose
 
 
-def _prim_by_link(stage: Any, link: str) -> Any:
-    for prim in stage.Traverse():
-        if prim.HasAPI(UsdPhysics.RigidBodyAPI) and prim.GetName() == link:
-            return prim
-    raise AssertionError(f"no prim for link {link!r}")
-
-
-def _welds_holding(stage: Any, frame: Any) -> list[Any]:
-    return [
-        prim
-        for prim in stage.Traverse()
-        if prim.IsA(UsdPhysics.FixedJoint)
-        and prim.GetRelationship("physics:body1").GetTargets() == [frame.GetPath()]
-    ]
-
-
 _TOY = """#usda 1.0
 (defaultPrim = "toy")
 def Xform "toy" {
     def Xform "base_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
-        def Xform "mount" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+        def Xform "rack" {
+            double3 xformOp:translate = (0, 0, 0.1)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            def Xform "cam" {
+                double3 xformOp:translate = (0.2, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+                def Xform "lens" {
+                    quatf xformOp:orient = (0.70710678, 0, 0, 0.70710678)
+                    uniform token[] xformOpOrder = ["xformOp:orient"]
+                }
+            }
+        }
+    }
+    def Xform "spawns" {
+        double3 xformOp:translate = (1, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "spot" (prepend apiSchemas = ["DimosSpawnAPI"]) {
+            double3 xformOp:translate = (0, 2, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
     }
 }
 """
 
 
-def test_added_frames_are_welded_where_they_hang_or_refused() -> None:
-    spot_xyz, spot_rpy = (0.1, 0.0, 0.42), (math.pi, -0.04, 0.0)
-    scene = usd_with_frames(
-        _TOY,
-        [
-            ("spot", "toy/base_link", spot_xyz, spot_rpy),
-            ("beacon", "toy", (0.3, 0.0, 0.7), (0.0, 0.0, 0.0)),
-            ("front_camera", "toy/base_link", (0.1, 0.0, 0.2), (0.0, 0.0, 0.0)),
-            ("lidar", "toy/base_link/front_camera", (0.0, 0.0, 0.05), (0.0, 0.0, 0.0)),
-        ],
+def test_spawn_points_and_named_prims_are_frames_on_the_nearest_frame_above() -> None:
+    assert usd_frame_names(_TOY) == {"toy", "toy/base_link", "toy/spawns/spot"}
+    cam, lens = "toy/base_link/rack/cam", "toy/base_link/rack/cam/lens"
+    assert usd_frame_names(_TOY, named=[cam, lens]) == {
+        "toy",
+        "toy/base_link",
+        "toy/spawns/spot",
+        cam,
+        lens,
+    }
+    edges = {
+        (parent, child): pose for parent, child, pose in usd_frame_edges(_TOY, named=[cam, lens])
+    }
+    assert set(edges) == {
+        ("toy", "toy/base_link"),
+        ("toy", "toy/spawns/spot"),
+        ("toy/base_link", cam),
+        (cam, lens),
+    }
+    # Through the grouping prims between, which are no frames.
+    np.testing.assert_allclose(edges["toy", "toy/spawns/spot"][:3, 3], [1, 2, 0])
+    np.testing.assert_allclose(edges["toy/base_link", cam][:3, 3], [0.2, 0, 0.1])
+    np.testing.assert_allclose(
+        edges[cam, lens], _pose(Rotation.from_euler("z", 90, degrees=True), (0, 0, 0)), atol=1e-6
     )
-    stage = _stage(scene)
+    named = UsdModel.from_layer(_TOY).with_named_frames([cam])
+    (edge,) = (e for e in named.static_transforms() if e.child == cam)
+    assert (edge.parent, edge.translation) == ("toy/base_link", pytest.approx((0.2, 0.0, 0.1)))
 
-    (spot_weld,) = _welds_holding(stage, _prim_by_link(stage, "spot"))
-    base_path = _prim_by_link(stage, "base_link").GetPath()
-    assert spot_weld.GetRelationship("physics:body0").GetTargets() == [base_path]
-    (beacon_weld,) = _welds_holding(stage, _prim_by_link(stage, "beacon"))
-    assert beacon_weld.GetRelationship("physics:body0").GetTargets() == []
-    camera = _prim_by_link(stage, "front_camera")
-    assert stage.GetPrimAtPath(camera.GetPath().AppendChild("lidar")), "the lidar is on the camera"
 
-    # The prim transform places the body, but tf is rebuilt from the weld's local frames.
-    joints = UsdModel.from_layer(scene).joints
-    spot_joint = next(joint for joint in joints if joint.name == "spot_joint")
-    expected = _pose(Rotation.from_euler("xyz", spot_rpy), spot_xyz)
-    np.testing.assert_allclose(spot_joint.parent_from_child(0.0), expected, atol=1e-6)
-    beacon_joint = next(joint for joint in joints if joint.child_link == "toy/beacon")
-    assert beacon_joint.parent_link == "toy", "a body0-less weld hangs off the scene root"
-    assert beacon_joint.origin_xyz == pytest.approx((0.3, 0.0, 0.7))
-
-    # A frame hung off a grouping prim is held by the body above it, posed through the group.
-    grouped = _TOY.replace(
-        'def Xform "mount"',
-        'def Xform "rack" {\ndouble3 xformOp:translate = (0, 0, 0.1)\n'
-        'uniform token[] xformOpOrder = ["xformOp:translate"]\n'
-        'def Xform "tag" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {\n}\n}\ndef Xform "mount"',
+def test_a_weld_holds_a_prim_where_it_stands_to_the_body_above_its_mount() -> None:
+    stage = _stage(
+        _TOY.replace(
+            'def Xform "lens" {',
+            'def Xform "lidar" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {\n'
+            'double3 xformOp:translate = (0, 0, 0.05)\nuniform token[] xformOpOrder = ["xformOp:translate"]\n}\n'
+            'def Xform "lens" {',
+        ).replace(
+            'def Xform "spot" (prepend apiSchemas = ["DimosSpawnAPI"]) {',
+            'def Xform "spot" (prepend apiSchemas = ["DimosSpawnAPI"]) {\n'
+            'def Xform "crate" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {\n}',
+        )
     )
-    racked = usd_with_frames(grouped, [("cam", "toy/base_link/rack", (0.2, 0, 0), (0, 0, 0))])
-    cam_joint = next(j for j in UsdModel.from_layer(racked).joints if j.name == "cam_joint")
-    assert cam_joint.parent_link == "toy/base_link"
-    assert cam_joint.origin_xyz == pytest.approx((0.2, 0.0, 0.1))
-
-    for name, parent, complaint in (
-        ("mount", "toy/base_link", "is taken"),
-        ("a/b", "toy/base_link", "has no '/'"),
-        ("front-camera", "toy/base_link", "'front-camera' has at position 5 '-'"),
-        ("spot", "nowhere", "no frame 'nowhere'"),
-    ):
-        with pytest.raises(ValueError, match=complaint):
-            usd_with_frames(_TOY, [(name, parent, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))])
+    on_body = weld(stage, "toy/base_link/rack/cam", "toy/base_link/rack/cam/lidar")
+    assert _targets(on_body, "physics:body0") == ["/toy/base_link"]
+    assert _targets(on_body, "physics:body1") == ["/toy/base_link/rack/cam/lidar"]
+    assert tuple(on_body.GetAttribute("physics:localPos0").Get()) == pytest.approx((0.2, 0, 0.15))
+    on_world = weld(stage, "toy/spawns/spot", "toy/spawns/spot/crate")
+    assert _targets(on_world, "physics:body0") == []
+    assert tuple(on_world.GetAttribute("physics:localPos0").Get()) == pytest.approx((1, 2, 0))
 
 
 def _rig(joint: str, axis: str = "X", pos1: str = "(0, 0, 0.2)", schemas: str = "") -> str:
@@ -176,7 +177,7 @@ def _arm_pose(joints: Any, angle: float) -> Any:
     return pose
 
 
-def test_a_usd_joint_turns_about_its_anchor_and_axis_and_loose_bodies_are_welded() -> None:
+def test_a_usd_joint_turns_about_its_anchor_and_axis_and_loose_bodies_are_fixed() -> None:
     # base_from_joint @ motion @ inverse(arm_from_joint), straight from UsdPhysics.
     base_from_joint = _pose(Rotation.identity(), (0, 0, 1))
     joint_from_arm = np.linalg.inv(_pose(Rotation.from_euler("z", np.pi / 2), (0, 0, 0.2)))
@@ -205,12 +206,12 @@ def test_a_usd_joint_turns_about_its_anchor_and_axis_and_loose_bodies_are_welded
     model = UsdModel.from_layer(planar_rig)
     assert "rig/arm" in model.tf_frames and not model.moving_transforms()
 
-    # A nested body no joint holds is welded where it sits, even through a scope.
+    # A nested body no joint holds is fixed where it sits, even through a scope.
     rig = _rig("PhysicsFixedJoint")
     mast = "rig/base/Geometry/mast"
-    weld = next(joint for joint in usd_joints(rig) if joint.child_link == mast)
-    assert (weld.type, weld.parent_link) == ("fixed", "rig/base")
-    np.testing.assert_allclose(weld.origin_xyz, (0, 0, 0.5), atol=1e-9)
+    nested = next(joint for joint in usd_joints(rig) if joint.child_link == mast)
+    assert (nested.type, nested.parent_link) == ("fixed", "rig/base")
+    np.testing.assert_allclose(nested.origin_xyz, (0, 0, 0.5), atol=1e-9)
     assert usd_root_link(rig) == "rig/base"
     # A frame is named by its prim path through any scope on the way.
     assert {"rig/base/Geometry", mast} <= usd_frame_names(rig)
