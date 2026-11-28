@@ -28,14 +28,18 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.frames import usd_frame_pose, usd_world_frame_prims
 from dimos.sim2.mujoco.sensor_mount import SensorMount
 from dimos.sim2.mujoco.sensor_world import WorldView, rotation_matrix
-from dimos.sim2.sensor_usd import frame_usd
 from dimos.sim2.sim import ODOM_FRAME, SimSensorConfig
 from dimos.sim2.view_sensor import ViewSensor
 from dimos.simulation.sensors.lidar import Raycaster
 
 
 class SimL1Config(SimSensorConfig):
-    usd: UsdModel = frame_usd("l1_link", name="sim_l1")
+    usd: UsdModel = UsdModel.from_layer("""#usda 1.0
+(defaultPrim = "sim_l1")
+def Xform "sim_l1" {
+    def Xform "l1_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+}
+""")
     period: float = 0.13
     points_per_second: float = 21_600.0
     max_range: float = 30.0
