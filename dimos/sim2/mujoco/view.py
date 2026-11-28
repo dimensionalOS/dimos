@@ -238,9 +238,11 @@ class MujocoView:
         return sorted(under)
 
     def _carried_by(self, frame: str) -> list[int]:
-        """The bodies welded (no joint between) under a body frame, such as a sensor's housing."""
+        """The bodies fixed (no joint between) under a body frame, or under the body a site rides, such as a sensor's housing."""
         kind, index = self._frame(frame)
-        if kind != mujoco.mjtObj.mjOBJ_BODY:
+        if kind == mujoco.mjtObj.mjOBJ_SITE:
+            index = int(self.model.site_bodyid[index])
+        elif kind != mujoco.mjtObj.mjOBJ_BODY:
             return []
         model, carried = self.model, []
         for body in range(index + 1, model.nbody):

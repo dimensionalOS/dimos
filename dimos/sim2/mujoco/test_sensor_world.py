@@ -23,6 +23,7 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.usd_utils.frames import usd_with_frame_names
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.sensor_world import WorldView, open_view, robot_ids
@@ -56,19 +57,22 @@ _TEXTURED = (
 
 def _compose(housed: bool = False) -> Path:
     head = "toy/Geometry/base/head"
-    robot = UsdModel.from_file(TOY).with_frames(
-        {
-            "imu": ("toy/Geometry/base", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-            "eye": (head, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-            "lidar": (head, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
-        }
+    # The toy's sensor sites named as frames, as the hardware.usda it provides names its mounts.
+    robot = usd_with_frame_names(
+        UsdModel.from_file(TOY).usd,
+        _DOG,
+        {"toy/Geometry/base/imu": f"{_DOG}/toy/Geometry/base/imu"}
+        | {f"{head}/{site}": f"{_DOG}/{head}/{site}" for site in ("eye", "lidar")},
     )
-    scene = UsdModel.from_file(SCENE).with_frames(
-        {"dog": ("scene", (0.0, 0.0, 1.0), (0.0, 0.0, 0.0))}
+    scene = SCENE.read_text().replace(
+        'def Scope "Geometry"',
+        'def Xform "dog" {\ndouble3 xformOp:translate = (0, 0, 1)\n'
+        'uniform token[] xformOpOrder = ["xformOp:translate"]\n}\ndef Scope "Geometry"',
+        1,
     )
     lidar = f"{_DOG}/{head}/lidar"
     housing = [(usd_under_namespace(_HOUSING, lidar), lidar)] if housed else []
-    layers = [(scene.usd, None), (usd_under_namespace(robot.usd, _DOG), _DOG), *housing]
+    layers = [(scene, None), (usd_under_namespace(robot, _DOG), _DOG), *housing]
     return layer_file(compose_usds(layers).usd, called="sensor-world")
 
 
@@ -193,11 +197,11 @@ def test_a_view_reads_its_scene_from_one_parse(
 def test_a_sensor_named_for_a_site_the_world_has_is_mounted_without_compiling(
     composed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The dog names its imu site a frame, so the world has it as a site already.
     spec = compile_world(composed, ids=["dog"])
-    mount_sensor(spec, SensorMount("imu", "dog/imu", "dog/imu"))
     monkeypatch.setattr(mujoco.MjSpec, "copy", lambda self: pytest.fail("compiled a copy"))
     mount_sensor(spec, SensorMount("imu", "dog/imu", "dog/imu"))
-    assert [site.name for site in spec.sites] == ["dog/imu"]
+    assert [site.name for site in spec.sites].count("dog/imu") == 1
 
 
 def test_only_a_camera_view_loads_the_textures_and_a_lidar_still_sees_the_textured_box(
