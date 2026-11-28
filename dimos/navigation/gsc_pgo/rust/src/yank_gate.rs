@@ -40,7 +40,7 @@ impl ClosureSearch {
 
     /// Evidence (-ln(1 - confidence)) needed before look-alikes: `yank_evidence` + max(0, ln((1 - keep_rate) / keep_rate)).
     pub(crate) fn required_evidence(&self, diag: &ClosureCandidateDiag) -> f64 {
-        let width = self.config.closure_yank_gate_width.max(f64::EPSILON);
+        let width = self.config.closure_yank_gate_width;
         let record = if diag.keep_rate.is_finite() {
             ((1.0 - diag.keep_rate) / diag.keep_rate).ln().max(0.0)
         } else {
@@ -95,24 +95,28 @@ impl ClosureSearch {
     }
 }
 
-/// Evidence cost of a `z`-stdev yank with drift scale log-uniform in [1, drift_range]: z^2/2 at 1, ~3 ln z when wide.
+/// Evidence cost of a `z`-stdev yank with drift scale s log-uniform in [1, drift_range]: ln N(0) - ln N(z), where
+/// N(z) = ∫ s⁻³ e^(-z²/2s²) d(ln s) is the 3-D Gaussian's density at the yank averaged over the scale; z²/2 at range 1,
+/// ~3 ln z when wide. In closed form (u = z²/2s²): N(0) = (1 - R⁻³)/3 and N(z) = √(π/2) z⁻³ (P(3/2, z²/2) - P(3/2, z²/2R²)).
 pub(crate) fn yank_evidence(z: f64, drift_range: f64) -> f64 {
     let range = drift_range.max(1.0);
     if range <= 1.0 || !z.is_finite() {
         return z * z / 2.0;
     }
-    const STEPS: usize = 64;
-    let top = range.ln();
-    let likelihood = |z: f64| {
-        (0..=STEPS)
-            .map(|i| {
-                let ln_s = top * i as f64 / STEPS as f64;
-                let weight = if i == 0 || i == STEPS { 0.5 } else { 1.0 };
-                weight * (-3.0 * ln_s - z * z / (2.0 * (2.0 * ln_s).exp())).exp()
-            })
-            .sum::<f64>()
+    if z == 0.0 {
+        return 0.0;
+    }
+    let gamma = |x: f64| crate::solve::landmarks::ln_regularized_gamma(1.5, x);
+    let (near, far) = (gamma(z * z / 2.0), gamma(z * z / (2.0 * range * range)));
+    // ln(P(near) - P(far)), from whichever of P and Q is the smaller at the near end (no cancellation)
+    let ln_difference = if near.0 <= near.1 {
+        near.0 + (-(far.0 - near.0).exp()).ln_1p()
+    } else {
+        far.1 + (-(near.1 - far.1).exp()).ln_1p()
     };
-    (likelihood(0.0) / likelihood(z).max(f64::MIN_POSITIVE)).ln()
+    let ln_at_zero = (-(-3.0 * range.ln()).exp_m1() / 3.0).ln();
+    let ln_at_z = 0.5 * (std::f64::consts::PI / 2.0).ln() - 3.0 * z.ln() + ln_difference;
+    ln_at_zero - ln_at_z
 }
 
 #[cfg(test)]
@@ -127,6 +131,28 @@ mod yank_evidence_tests {
         assert!(big > 10.0 && big < 14.0, "{big}");
         for z in [0.5, 1.0, 3.0, 10.0, 100.0] {
             assert!(yank_evidence(z, 100.0) <= z * z / 2.0 + 1e-9);
+        }
+    }
+
+    /// The closed form equals the defining integral over ln s (fine Simpson rule) from small to huge yanks.
+    #[test]
+    fn the_closed_form_is_the_integral() {
+        let integral = |z: f64, range: f64| {
+            let steps = 200_000;
+            let top = range.ln();
+            let f = |i: usize| {
+                let ln_s = top * i as f64 / steps as f64;
+                (-3.0 * ln_s - z * z / (2.0 * (2.0 * ln_s).exp())).exp()
+            };
+            let simpson = (0..=steps)
+                .map(|i| f(i) * if i == 0 || i == steps { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 })
+                .sum::<f64>();
+            simpson * top / steps as f64 / 3.0
+        };
+        for (z, range) in [(1e-3, 100.0), (0.5, 100.0), (3.0, 100.0), (30.0, 100.0), (79.0, 100.0), (2.0, 1.5), (300.0, 100.0)] {
+            let expected = (integral(0.0, range) / integral(z, range)).ln();
+            let got = yank_evidence(z, range);
+            assert!((got - expected).abs() < 1e-8 * expected.max(1.0), "{z} {range}: {got} vs {expected}");
         }
     }
 }

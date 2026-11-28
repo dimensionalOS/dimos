@@ -53,20 +53,6 @@ fn quadratic_inverse(m: &Mat3, v: &Vec3) -> f64 {
         / d
 }
 
-/// Complementary error function (Abramowitz & Stegun 7.1.26, |error| < 1.5e-7).
-fn erfc(x: f64) -> f64 {
-    let t = 1.0 / (1.0 + 0.3275911 * x.abs());
-    let poly = t
-        * (0.254829592
-            + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
-    let tail = poly * (-x * x).exp();
-    if x >= 0.0 {
-        tail
-    } else {
-        2.0 - tail
-    }
-}
-
 /// Prefix sums over odometry steps (translation T, rotation A, A S(q)^T, S(q) A S(q)^T) so any lever-arm sum is O(1).
 pub(crate) fn odometry_error_estimate_sums(
     key_poses: &KeyFrames,
@@ -125,9 +111,7 @@ pub(crate) fn odometry_covariance(sums: &[Sums], j: usize, to: usize, newest: &V
 
 /// Squared Mahalanobis distance a 3-D Gaussian stays under with probability `p` (inverse chi-square, 3 dof).
 pub(crate) fn chi2_inverse_3dof(p: f64) -> f64 {
-    chi2_inverse(p, |x| {
-        1.0 - erfc((x / 2.0).sqrt()) - (2.0 * x / std::f64::consts::PI).sqrt() * (-x / 2.0).exp()
-    })
+    crate::solve::landmarks::chi2_inverse(p, 3)
 }
 
 /// The x where the increasing `cdf` reaches `p`: the upper bound doubled from 1 until it brackets p, then bisected until
@@ -284,12 +268,10 @@ impl<'a> OverlapInputs<'a> {
             last_counted = Some(position);
             let (probability, unresolved, ln_chance) = model.overlap(j);
             let chance = (probability * unresolved).clamp(0.0, 1.0);
-            // ln of hazard -ln(1 - chance); for tiny chance use ln(chance) to avoid underflow
-            let ln_hazard = if chance > 1e-8 {
-                (-(-chance).ln_1p()).ln()
-            } else {
-                ln_chance.min(0.0)
-            };
+            // ln of hazard -ln(1 - chance), as ln(chance) + ln(-ln(1 - chance) / chance): the first term is finite where
+            // chance underflows, the second goes to 0 with chance
+            let ratio = if chance > 0.0 { -(-chance).ln_1p() / chance } else { 1.0 };
+            let ln_hazard = ln_chance.min(0.0) + ratio.ln();
             ln_hazards.push(ln_hazard);
             overlap.expected_overlaps += probability;
             none_overlap *= 1.0 - chance;
@@ -376,16 +358,10 @@ impl OverlapModel<'_> {
             .max(0.0)
             .sqrt();
         let (unresolved, ln_unresolved) = if spread > 0.0 {
+            // P(a 3-D Gaussian of this spread lands past the search radius) = Q(3/2, x² / 2), in logs so its far tail stays finite
             let x = self.search_radius / spread;
-            let tail = (erfc(x / std::f64::consts::SQRT_2)
-                + (2.0 / std::f64::consts::PI).sqrt() * x * (-0.5 * x * x).exp())
-            .clamp(0.0, 1.0);
-            // far tail: ln of asymptote sqrt(2/pi) (x + 1/x) e^(-x^2/2), which does not underflow
-            let ln_tail = if tail > 1e-300 {
-                tail.ln()
-            } else {
-                ((2.0 / std::f64::consts::PI).sqrt() * (x + 1.0 / x)).ln() - 0.5 * x * x
-            };
+            let ln_tail = crate::solve::landmarks::ln_regularized_gamma(1.5, 0.5 * x * x).1;
+            let tail = ln_tail.exp();
             (tail, ln_tail)
         } else {
             (0.0, f64::NEG_INFINITY)

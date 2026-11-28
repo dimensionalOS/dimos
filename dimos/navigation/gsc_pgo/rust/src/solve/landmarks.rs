@@ -206,7 +206,8 @@ fn invert(mut a: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
         .collect();
     for col in 0..n {
         let pivot = (col..n).max_by(|&x, &y| a[x][col].abs().total_cmp(&a[y][col].abs()))?;
-        if a[pivot][col].abs() <= 1e-15 * scale {
+        // singular: the pivot is within the round-off of an n x n elimination (n ε of the largest diagonal)
+        if a[pivot][col].abs() <= n as f64 * f64::EPSILON * scale {
             return None;
         }
         a.swap(col, pivot);
@@ -234,31 +235,107 @@ pub(crate) fn chi2_inverse(p: f64, dof: usize) -> f64 {
     crate::loop_overlap::chi2_inverse(p, |x| chi2_cdf(x, dof))
 }
 
-/// The regularized lower incomplete gamma P(dof / 2, x / 2), by its series.
+/// The chi-square CDF: the regularized lower incomplete gamma P(dof / 2, x / 2).
 fn chi2_cdf(x: f64, dof: usize) -> f64 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    let (a, half) = (dof as f64 / 2.0, x / 2.0);
-    // Γ(a + 1) from Γ(1) = 1 or Γ(3/2) = √π / 2
-    let mut gamma = if dof.is_multiple_of(2) {
-        1.0
+    ln_regularized_gamma(dof as f64 / 2.0, x / 2.0).0.exp()
+}
+
+/// ln Γ(a) for a positive multiple of ½, from Γ(1) = 1 or Γ(½) = √π by Γ(g + 1) = g Γ(g) (exact steps: g and a are
+/// multiples of ½, which f64 holds exactly).
+fn ln_gamma_half_integer(a: f64) -> f64 {
+    let (mut g, mut ln) = if a.fract() == 0.0 {
+        (1.0, 0.0)
     } else {
-        std::f64::consts::PI.sqrt() / 2.0
+        (0.5, 0.5 * std::f64::consts::PI.ln())
     };
-    let mut g = if dof.is_multiple_of(2) { 1.0 } else { 1.5 };
-    while g < a + 1.0 - 1e-9 {
-        gamma *= g;
+    while g < a {
+        ln += g.ln();
         g += 1.0;
     }
-    let mut term = (a * half.ln() - half).exp() / gamma;
-    let mut sum = term;
-    for n in 1..1000 {
-        term *= half / (a + n as f64);
-        sum += term;
-        if term < 1e-15 * sum {
+    ln
+}
+
+/// (ln P(a, x), ln Q(a, x)), the regularized lower and upper incomplete gamma functions as logs, for a a positive
+/// multiple of ½ (chi-square: a = dof / 2, x = chi² / 2). The smaller of the two is computed (the series for P when
+/// x < a + 1, else Lentz's continued fraction for Q, Numerical Recipes 6.2), each until one more term or factor no
+/// longer changes it in f64; the other is ln(1 - e^that). In logs, so a far tail stays finite where its value underflows.
+pub(crate) fn ln_regularized_gamma(a: f64, x: f64) -> (f64, f64) {
+    if x.is_nan() || a.is_nan() {
+        return (f64::NAN, f64::NAN);
+    }
+    if x <= 0.0 {
+        return (f64::NEG_INFINITY, 0.0);
+    }
+    if x == f64::INFINITY {
+        return (0.0, f64::NEG_INFINITY);
+    }
+    let ln_gamma = ln_gamma_half_integer(a);
+    let complement = |ln: f64| (-ln.exp_m1()).ln();
+    if x < a + 1.0 {
+        // P = x^a e^-x / Γ(a + 1) · Σ x^n / ((a + 1) ... (a + n))
+        let (mut term, mut sum, mut n) = (1.0f64, 1.0f64, 0.0);
+        loop {
+            n += 1.0;
+            term *= x / (a + n);
+            if sum + term == sum {
+                break;
+            }
+            sum += term;
+        }
+        let ln_p = a * x.ln() - x - (ln_gamma + a.ln()) + sum.ln();
+        let ln_p = ln_p.min(0.0);
+        return (ln_p, complement(ln_p));
+    }
+    // Q = x^a e^-x / Γ(a) · 1 / (x + 1 - a - 1·(1 - a) / (x + 3 - a - 2·(2 - a) / (x + 5 - a - ...))), modified Lentz;
+    // a zero denominator is replaced by the least positive normal f64, Lentz's stand-in for "far below every term"
+    let tiny = f64::MIN_POSITIVE;
+    let mut b = x + 1.0 - a;
+    let mut c = 1.0 / tiny;
+    let mut d = 1.0 / b;
+    let mut h = d;
+    let mut i = 0.0;
+    loop {
+        i += 1.0;
+        let an = -i * (i - a);
+        b += 2.0;
+        d = an * d + b;
+        if d.abs() < tiny {
+            d = tiny;
+        }
+        c = b + an / c;
+        if c.abs() < tiny {
+            c = tiny;
+        }
+        d = 1.0 / d;
+        let factor = d * c;
+        h *= factor;
+        if (factor - 1.0).abs() <= f64::EPSILON {
             break;
         }
     }
-    sum.min(1.0)
+    let ln_q = (a * x.ln() - x - ln_gamma + h.ln()).min(0.0);
+    (complement(ln_q), ln_q)
+}
+
+#[cfg(test)]
+mod incomplete_gamma_tests {
+    use super::{chi2_inverse, ln_regularized_gamma};
+
+    /// Known chi-square quantiles, P + Q = 1 on both branches, and a far tail that stays finite in logs.
+    #[test]
+    fn the_incomplete_gamma_matches_known_values() {
+        // chi-square 0.95 quantiles for 1, 2, 3 and 6 dof (tables: 3.841459, 5.991465, 7.814728, 12.591587)
+        for (dof, quantile) in [(1, 3.841458820694124), (2, 5.991464547107979), (3, 7.814727903251178), (6, 12.591587243743977)] {
+            let x = chi2_inverse(0.95, dof);
+            assert!((x - quantile).abs() < 1e-9 * quantile, "{dof}: {x} vs {quantile}");
+        }
+        for (a, x) in [(0.5, 0.1), (1.5, 0.3), (1.5, 2.4), (1.5, 2.6), (3.0, 10.0), (1.5, 40.0)] {
+            let (ln_p, ln_q) = ln_regularized_gamma(a, x);
+            assert!((ln_p.exp() + ln_q.exp() - 1.0).abs() < 1e-14, "{a} {x}");
+        }
+        // Q(1, x) = e^-x exactly: ln Q = -x, far past where e^-x underflows
+        assert!((ln_regularized_gamma(1.0, 1000.0).1 + 1000.0).abs() < 1e-9);
+        // P(1, x) = 1 - e^-x
+        assert!((ln_regularized_gamma(1.0, 0.25).0.exp() - (1.0 - (-0.25f64).exp())).abs() < 1e-15);
+    }
 }
