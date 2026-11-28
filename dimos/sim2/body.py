@@ -292,9 +292,11 @@ class SimBody(HardwareModule):
                 effort=ordered[:, 2].tolist(),
             )
         )
-        if imu_in_body is None or state is None or any(part is None for part in state):
+        if imu_in_body is None or state is None:
             return
         pose, velocity, acceleration = state
+        if pose is None or velocity is None or acceleration is None:
+            return
         gyro, accelerometer, _ = imu_reading(pose, velocity, acceleration, imu_in_body)
         # A site is no tf frame, so its reading is turned into its body's axes, the frame it is published in.
         body_from_imu = imu_in_body[:3, :3]
