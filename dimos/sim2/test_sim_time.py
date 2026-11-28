@@ -44,8 +44,8 @@ RATES = {
     "l1_lidar": 1 / L1_PERIOD,
 }
 _BASE = "toy/Geometry/base"
-# Each sensor's mount on the toy dog, and the frame it hangs off.
-MOUNTS = {"imu": _BASE, "l1": _BASE}
+# Each sensor's mount on the toy dog: a site of its USD (a plain prim) on its base.
+MOUNTS = {"imu": f"{_BASE}/imu", "l1": f"{_BASE}/l1_up"}
 
 
 class _DogConfig(HardwareModuleConfig):
@@ -53,8 +53,6 @@ class _DogConfig(HardwareModuleConfig):
     usd: UsdModel = UsdModel.from_layer(
         UsdModel.from_file(TOY).usd.replace("(9, 9, 9)", "(0, 0, 0.3)"),
         UsdModel.from_file(TOY).source_path,
-    ).with_frames(
-        {frame: (body, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)) for frame, body in MOUNTS.items()}
     )
 
 
@@ -62,7 +60,7 @@ class _Dog(HardwareModule):
     """A toy robot nothing drives, so the world is not held for it."""
 
     config: _DogConfig
-    mounts = Mounts(*(f"{body}/{frame}" for frame, body in MOUNTS.items()))
+    mounts = Mounts(**MOUNTS)
 
     @rpc
     def simulated_robot(self) -> SimulatedRobot:
