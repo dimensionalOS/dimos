@@ -22,6 +22,7 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.usd_utils.frames import usd_with_frame_names
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.world import compile_world
@@ -36,14 +37,17 @@ TOY_BASE = (9.0, 9.0, 9.0)
 def test_sensors_mount_on_the_frames_the_world_has_and_nowhere_else() -> None:
     robot = UsdModel.from_file(TOY)
     dog_frame = (-TOY_BASE[0], -TOY_BASE[1], 1.0 - TOY_BASE[2])
-    scene = UsdModel.from_file(SCENE).with_frames(
-        {
-            "overhead": ("scene", (0.0, 0.0, 3.0), (0.0, 0.0, 0.0)),
-            "dog": ("scene", dog_frame, (0.0, 0.0, 0.0)),
-        }
+    spots = {"overhead": (0.0, 0.0, 3.0), "dog": dog_frame}
+    prims = "".join(
+        f'def Xform "{name}" {{\ndouble3 xformOp:translate = {xyz}\n'
+        f'uniform token[] xformOpOrder = ["xformOp:translate"]\n}}\n'
+        for name, xyz in spots.items()
     )
+    scene = SCENE.read_text().replace('def Scope "Geometry"', prims + 'def Scope "Geometry"', 1)
+    # The overhead spot named as a frame, as a scene providing it as a mount names it.
+    named = usd_with_frame_names(scene, "", {"scene/overhead": "scene/overhead"})
     world = compose_usds(
-        [(scene.usd, None), (usd_under_namespace(robot.usd, "scene/dog"), "scene/dog")]
+        [(named, None), (usd_under_namespace(robot.usd, "scene/dog"), "scene/dog")]
     )
     spec = compile_world(usd_layer(world), [SimulatedRobot("dog", robot)])
     mount_sensor(spec, SensorMount("camera", "dog/head", "dog/eye", fovy=42.0))
