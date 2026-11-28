@@ -63,6 +63,17 @@ def test_a_robot_in_a_composed_room_is_left_out_of_it() -> None:
     bot = UsdModel.from_file(BOT_USD)
     room = resolve_usd_assets(scene_usd(ROOM).usd, str(ROOM.parent))
     composed = compose_usds([(room, None), (usd_under_namespace(bot.usd, BOT), BOT)])
-    assert len(_bodies(composed)) == 8, "the bot's box was never mounted in"
+    # Mounted in, its joints are there: only a robot the world moves itself may have them.
+    with pytest.raises(ValueError, match="no joint between bodies"):
+        _bodies(composed)
     left = _bodies(composed, exclude=(BOT,)).values()
     assert not [geom for body in left for geom in body["geoms"] if f"/{BOT}/" in geom["name"]]
+
+
+def test_a_body_welded_to_the_world_stays_fixed_and_a_joint_between_bodies_is_refused() -> None:
+    welded = UsdModel.from_file(Path(__file__).parents[1] / "mujoco" / "assets" / "scene.usda")
+    shelf = _bodies(welded)["/scene/Geometry/shelf"]
+    assert "mass" not in shelf, "the shelf would fall, its joint dropped"
+    hinged = welded.usd.replace("PhysicsFixedJoint", "PhysicsRevoluteJoint")
+    with pytest.raises(ValueError, match="no joint between bodies"):
+        _bodies(UsdModel.from_layer(hinged))
