@@ -1791,7 +1791,8 @@ fn normal_equations(
 pub(crate) fn exp(w: Vec3) -> Mat3 {
     let angle = mat3::norm(&w);
     let k = mat3::skew(&w);
-    let (a, b) = if angle < 1e-9 {
+    // the series (1, ½) once their next terms (angle²/6, angle²/24) are under f64's resolution
+    let (a, b) = if angle * angle < f64::EPSILON {
         (1.0, 0.5)
     } else {
         (angle.sin() / angle, (1.0 - angle.cos()) / (angle * angle))
@@ -1810,7 +1811,8 @@ pub(crate) fn exp(w: Vec3) -> Mat3 {
 pub(crate) fn log(r: &Mat3) -> Vec3 {
     let angle = mat3::rotation_angle(r);
     let v = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]];
-    let scale = if angle < 1e-9 {
+    // the series ½ once its next term (angle²/12) is under f64's resolution
+    let scale = if angle * angle < f64::EPSILON {
         0.5
     } else {
         angle / (2.0 * angle.sin())

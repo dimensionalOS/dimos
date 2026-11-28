@@ -54,7 +54,7 @@ fn upper_triangular_factor<const N: usize>(mut a: [[f64; N]; N]) -> [[f64; N]; N
     for k in 0..N {
         let norm = (k..N).map(|i| a[i][k] * a[i][k]).sum::<f64>().sqrt();
         let mut v: [f64; N] = std::array::from_fn(|i| if i >= k { a[i][k] } else { 0.0 });
-        v[k] +=if a[k][k] > 0.0 { norm } else { -norm };
+        v[k] += if a[k][k] > 0.0 { norm } else { -norm };
         let length = (k..N).map(|i| v[i] * v[i]).sum::<f64>();
         if length == 0.0 {
             continue;
