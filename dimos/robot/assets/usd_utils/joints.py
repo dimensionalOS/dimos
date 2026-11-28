@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A USD's kinematics read straight off its UsdPhysics joints: each joint, and the welds its nested bodies imply."""
+"""A USD's kinematics read straight off its UsdPhysics joints: each joint, and the fixed joints its nested bodies imply; and ``weld``, which writes one."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def usd_joints(usd: str, root: Path | str | None = None) -> tuple[JointDescripti
     # Every name the layer already uses: a frame or joint this reader adds must not take one.
     taken = set(links) | {frame_name(prim) for prim in joint_prims}
     joints = [joint for prim in joint_prims for joint in _joints_of(pxr, prim, taken, world)]
-    return (*joints, *_welds_of(pxr, links, joints, taken))
+    return (*joints, *_nested_fixed_joints(pxr, links, joints, taken))
 
 
 def usd_root_link(usd: str, root: Path | str | None = None) -> str:
@@ -83,6 +83,30 @@ def usd_root_link(usd: str, root: Path | str | None = None) -> str:
     if len(roots) > 1:
         logger.warning(f"this layer has more than one root link ({roots}); taking the first")
     return roots[0]
+
+
+def weld(stage: Stage, parent: str, child: str) -> Prim:
+    """For simulations to connect mounted/attached things to their mount-point."""
+    # A PhysicsFixedJoint in ``child`` holding it where it stands, from the nearest rigid body at or above ``parent`` (else the world).
+    pxr = load_pxr()
+    held = stage.GetPrimAtPath(f"/{child}")
+    body = stage.GetPrimAtPath(f"/{parent}")
+    while body and not body.IsPseudoRoot() and not body.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
+        body = body.GetParent()
+    joint = pxr.UsdPhysics.FixedJoint.Define(stage, held.GetPath().AppendChild("weld"))
+    cache = pxr.UsdGeom.XformCache()
+    if body and not body.IsPseudoRoot():
+        joint.CreateBody0Rel().SetTargets([body.GetPath()])
+        offset, _ = cache.ComputeRelativeTransform(held, body)
+    else:
+        offset = cache.GetLocalToWorldTransform(held)
+    joint.CreateBody1Rel().SetTargets([held.GetPath()])
+    placed = pxr.Gf.Transform(offset)
+    joint.CreateLocalPos0Attr(pxr.Gf.Vec3f(placed.GetTranslation()))
+    joint.CreateLocalRot0Attr(pxr.Gf.Quatf(placed.GetRotation().GetQuat()))
+    joint.CreateLocalPos1Attr(pxr.Gf.Vec3f(0.0, 0.0, 0.0))
+    joint.CreateLocalRot1Attr(pxr.Gf.Quatf(1.0, 0.0, 0.0, 0.0))
+    return joint.GetPrim()
 
 
 def _links_of(pxr: Pxr, stage: Stage) -> dict[str, Prim]:
@@ -114,7 +138,7 @@ def _claim(base: str, taken: set[str]) -> str:
 
 
 def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list[JointDescription]:
-    """One USD joint as joints whose frame is the child's: itself, plus a weld off its anchor when a moving joint sits off the child's origin."""
+    """One USD joint as joints whose frame is the child's: itself, plus a fixed joint off its anchor when a moving joint sits off the child's origin."""
     # UsdPhysics puts the joint at localPose0 in body0 and localPose1 in body1, so at rest child = parent_from_joint * inv(child_from_joint).
     joint = pxr.UsdPhysics.Joint(prim)
     named = _body_name(prim, "physics:body0")
@@ -141,7 +165,7 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
     child_rotation = rot0 * rot1.inv()
     child_xyz = pos0 - child_rotation.apply(pos1)
     if named is None:
-        # Welded to the world: the child's own transform is where it sits.
+        # Fixed to the world: the child's own transform is where it sits.
         child_xyz, child_rotation = _decompose(
             pxr,
             _pose_in(
@@ -168,30 +192,30 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
     )
     if not anchored:
         return [moving]
-    weld = JointDescription(
-        name=_claim(f"{name}_anchor_weld", taken),
+    anchor = JointDescription(
+        name=_claim(f"{name}_anchor_fixed", taken),
         type="fixed",
         parent_link=moving.child_link,
         child_link=child,
         origin_xyz=_triple(-pos1),
     )
-    return [moving, weld]
+    return [moving, anchor]
 
 
-def _welds_of(
+def _nested_fixed_joints(
     pxr: Pxr, links: dict[str, Prim], joints: list[JointDescription], taken: set[str]
 ) -> list[JointDescription]:
     """A fixed joint for each body nested in another that no joint holds, where its prim puts it."""
     held = {joint.child_link for joint in joints}
-    welds = []
+    fixed = []
     for name, prim in links.items():
         ancestor = _link_ancestor(pxr, prim)
         if name in held or ancestor is None:
             continue
         xyz, rotation = _decompose(pxr, _pose_in(pxr, prim, ancestor))
-        welds.append(
+        fixed.append(
             JointDescription(
-                name=_claim(f"{prim.GetName()}_weld", taken),
+                name=_claim(f"{prim.GetName()}_fixed", taken),
                 type="fixed",
                 parent_link=frame_path(ancestor),
                 child_link=name,
@@ -199,7 +223,7 @@ def _welds_of(
                 origin_rpy=_rpy_of(rotation),
             )
         )
-    return welds
+    return fixed
 
 
 def _body_name(prim: Prim, relationship: str) -> str | None:
