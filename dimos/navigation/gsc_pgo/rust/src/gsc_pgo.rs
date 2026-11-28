@@ -963,7 +963,7 @@ pub struct GscPgo {
     /// The newest proposal waiting for the search thread (`offer_proposal`).
     pub(crate) waiting_proposal: Option<ClosureProposal>,
     /// The ICP cache every closure search's cloud computations go through (`set_icp_cache`), if any.
-    pub(crate) icp_cache: Option<Arc<crate::icp_cache::IcpCache>>,
+    pub(crate) icp_cache: Option<Arc<dyn crate::alignment_memo::AlignmentCache>>,
     /// Each keyframe's voxelized scan and range image, built once and shared by every closure search.
     pub(crate) keyframe_clouds: Arc<crate::proportional_confidence::KeyframeClouds>,
     /// Called when a background solve finishes (`notify_when_solved`).
@@ -1055,7 +1055,7 @@ pub struct ClosureSearch {
     pub(crate) alternatives: Vec<(f32, usize, i32)>,
     pub(crate) tries: usize,
     /// The ICP cache the search's cloud computations go through (`icp_cache`), if any.
-    pub(crate) icp_cache: Option<Arc<crate::icp_cache::IcpCache>>,
+    pub(crate) icp_cache: Option<Arc<dyn crate::alignment_memo::AlignmentCache>>,
     /// Each keyframe's voxelized scan and range image, built once and shared by every closure search.
     pub(crate) keyframe_clouds: Arc<crate::proportional_confidence::KeyframeClouds>,
     /// Seconds spent writing debug dumps (`closure_icp_dump_dir`), taken out of the stage timings.
@@ -1295,25 +1295,25 @@ impl ClosureSearch {
             ),
         );
         let mut computed = None;
-        let stored = cache.get_or(format!("{cur_idx}:{target_idx}:{tag}{key_suffix}"), || {
+        let stored = cache.get_or(format!("{cur_idx}:{target_idx}:{tag}{key_suffix}"), &mut || {
             let value = compute();
             let mut relative = value.clone();
-            crate::icp_cache::relative_icp(&mut relative[at..], source_pose, target_pose, true);
+            crate::alignment_memo::relative_icp(&mut relative[at..], source_pose, target_pose, true);
             computed = Some(value);
             relative
         });
         computed.unwrap_or_else(|| {
             let mut value = stored;
-            crate::icp_cache::relative_icp(&mut value[at..], source_pose, target_pose, false);
+            crate::alignment_memo::relative_icp(&mut value[at..], source_pose, target_pose, false);
             value
         })
     }
     /// The closure measurement's noise (`Edge` order) from an alignment's fit information (`IcpResult::information`,
-    /// `icp_cache::closure_information`).
+    /// `alignment_memo::closure_information`).
     pub(crate) fn measured_noise(&self, icp: &crate::connection_fit::IcpResult) -> Option<Noise> {
         let target = (self.key_poses.rotation(self.target_idx), self.key_poses.position(self.target_idx));
         let measurement = self.measured(&icp.rotation, &icp.translation);
-        let information = crate::icp_cache::closure_information(&icp.information?, (&target.0, &target.1), (&measurement.0, &measurement.1));
+        let information = crate::alignment_memo::closure_information(&icp.information?, (&target.0, &target.1), (&measurement.0, &measurement.1));
         Noise::from_information(&information)
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
@@ -1500,9 +1500,9 @@ impl ClosureSearch {
             std::array::from_fn(|i| std::array::from_fn(|j| if i == j { isotropic } else { 0.0 }))
         };
         let (t0, built_before) = (std::time::Instant::now(), built_s.get());
-        let icp = crate::icp_cache::decode_icp(&memo_alignment("icpr", 0, &mut || {
+        let icp = crate::alignment_memo::decode_icp(&memo_alignment("icpr", 0, &mut || {
             let (source_cloud, target_cloud, target_tree) = clouds();
-            crate::icp_cache::encode_icp_logged(&crate::connection_fit::icp_thinned(
+            crate::alignment_memo::encode_icp_logged(&crate::connection_fit::icp_thinned(
                 source_cloud,
                 target_cloud,
                 target_tree,
@@ -1723,7 +1723,7 @@ impl GscPgo {
     }
 
     /// Send every closure search's cloud computations through `cache` (recording, or answering from a recording).
-    pub fn set_icp_cache(&mut self, cache: Arc<crate::icp_cache::IcpCache>) {
+    pub fn set_icp_cache(&mut self, cache: Arc<dyn crate::alignment_memo::AlignmentCache>) {
         self.icp_cache = Some(cache);
     }
 

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Mat3};
-use dimos_gsc_pgo::records::{GraphOutputs, CLOSED_WITH_NONE};
+use dimos_gsc_pgo::publish::{GraphOutputs, CLOSED_WITH_NONE};
 use lcm_msgs::sensor_msgs::PointCloud2;
 
 /// A scan at (x, 0, 0) facing +x whose body-frame points span x in [1, 3], y in [-1, 1], z in [0, 0.5].

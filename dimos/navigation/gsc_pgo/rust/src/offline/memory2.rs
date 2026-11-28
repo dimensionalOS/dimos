@@ -16,8 +16,8 @@
 //! A blob is `value.lcm_encode()` (8-byte fingerprint + message), so a stream's type is found by trying each decoder.
 //! Pose values in the metadata columns are deprecated; everything here comes from decoding the blob.
 
-use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
-use dimos_gsc_pgo::records::extract_xyz;
+use crate::mat3::{self, Mat3, Vec3};
+use crate::publish::extract_xyz;
 use lcm_msgs::geometry_msgs::PoseStamped;
 use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::PointCloud2;

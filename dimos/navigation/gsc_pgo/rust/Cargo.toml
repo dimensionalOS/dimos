@@ -14,14 +14,14 @@ path = "src/lib.rs"
 # the dependency-free PGO core alone.
 [[bin]]
 name = "gsc-pgo"
-path = "src/main.rs"
+path = "src/live/main.rs"
 required-features = ["native"]
 
-# Offline eval: replay a recorded db straight through GscPgo, faster than real
+# Offline eval (src/offline/eval): replay a recorded db straight through GscPgo, faster than real
 # time, and dump an eval.py-shaped JSON. Bypasses the zenoh/replay scaffolding.
 [[bin]]
 name = "pgo-eval"
-path = "src/eval.rs"
+path = "src/offline/eval/main.rs"
 required-features = ["native"]
 
 [features]
@@ -40,15 +40,18 @@ rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 tracing = { version = "0.1", optional = true }
 validator = { version = "0.21", features = ["derive"], optional = true }
 
-# the offline replays of a pgo-eval run read its JSON
-[[example]]
-name = "relearn"
-required-features = ["native"]
-
+# offline harnesses (src/offline/harnesses): fast re-solves / re-drives of a pgo-eval run's JSON, and a synthetic long run
 [[example]]
 name = "seeded_resolve"
+path = "src/offline/harnesses/seeded_resolve.rs"
 required-features = ["native"]
 
 [[example]]
-name = "landmark_resolve"
+name = "simplify_redrive"
+path = "src/offline/harnesses/simplify_redrive.rs"
+required-features = ["native"]
+
+[[example]]
+name = "long_run"
+path = "src/offline/harnesses/long_run.rs"
 required-features = ["native"]

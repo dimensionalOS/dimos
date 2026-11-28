@@ -1,0 +1,361 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The worker thread (the PGO main loop): feeds posed scans to GscPgo oldest-first and publishes the corrected odometry,
+//! tf, graph records and debug_log.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar};
+use std::time::Duration;
+
+use dimos_gsc_pgo::gsc_pgo::{GscPgo, PoseWithTime};
+use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::publish::{build_closure_edge_records, build_odometry};
+use dimos_module::nalgebra::{Isometry3, Matrix3, Rotation3, Translation3, UnitQuaternion};
+use dimos_module::{Output, Tf, Transform};
+use lcm_msgs::nav_msgs::Odometry;
+use lcm_msgs::sensor_msgs::PointCloud2;
+use lcm_msgs::std_msgs;
+use tracing::{error, warn};
+
+use crate::config::Config;
+use crate::graph_publisher::GraphPublisher;
+use crate::{Shared, SharedState};
+
+pub(crate) struct Worker {
+    pub(crate) state: Shared<SharedState>,
+    pub(crate) config: Config,
+    pub(crate) corrected_odometry: Output<Odometry>,
+    pub(crate) tf: Tf,
+    pub(crate) pose_graph: Output<PointCloud2>,
+    pub(crate) new_keyframe: Output<PointCloud2>,
+    pub(crate) loop_closure_event: Output<PointCloud2>,
+    pub(crate) closure_edges: Output<PointCloud2>,
+    pub(crate) debug_log: Output<std_msgs::String>,
+    pub(crate) rt: tokio::runtime::Handle,
+    pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) wake: Arc<Condvar>,
+}
+
+impl Worker {
+    fn publish<T>(&self, out: &Output<T>, msg: &T, what: &str) {
+        if let Err(e) = self.rt.block_on(out.publish(msg)) {
+            error!(error = %e, "{what} failed to publish");
+        }
+    }
+
+    pub(crate) fn run(self) {
+        if let Err(e) = rayon::ThreadPoolBuilder::new()
+            .num_threads(self.config.worker_threads)
+            .thread_name(|i| format!("gsc-worker-{i}"))
+            .build_global()
+        {
+            warn!(error = %e, "could not cap the worker threads");
+        }
+        let mut pgo = GscPgo::new(self.config.pgo());
+        let (state, wake) = (Arc::clone(&self.state), Arc::clone(&self.wake));
+        pgo.notify_when_solved(move || {
+            state.lock().expect("state").solve_finished = true;
+            wake.notify_one();
+        });
+        let frame_id = self.config.map_frame.clone();
+        let odom_frame = self.config.odom_frame.clone();
+        let body_frame = self.config.body_frame.clone();
+        // identity until the first correction, so map -> odom resolves from the start
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        self.publish_tf(&mat3::identity(), &[0.0; 3], now, &frame_id, &odom_frame);
+
+        // backstop in case a notify is missed
+        let wake_timeout = Duration::from_secs(1);
+
+        let publisher = GraphPublisher::spawn(&self, frame_id.clone());
+        // progress already sent on debug_log / closure_edges
+        let mut pressure_sent = 0usize;
+        let mut closures_logged = 0usize;
+        let mut edges_sent = 0usize;
+
+        while !self.stop.load(Ordering::Relaxed) {
+            // adopt a finished solve even without scans
+            let solve_finished =
+                std::mem::take(&mut self.state.lock().expect("state").solve_finished);
+            if solve_finished && pgo.update() {
+                let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
+                publisher.send(&pgo, false, last_time);
+                self.log_solve(&pgo, last_time);
+            }
+            // fixes and sightings join as they arrive; one alone starts a solve
+            let (fixes, sightings) = {
+                let mut state = self.state.lock().expect("state");
+                (
+                    std::mem::take(&mut state.world_fixes),
+                    std::mem::take(&mut state.landmark_factors),
+                )
+            };
+            if !fixes.is_empty() || !sightings.is_empty() {
+                for f in fixes {
+                    pgo.add_coordinate_factor(f.ts, f.frame, f.lever, f.position, f.covariance);
+                }
+                for s in sightings {
+                    match s.sighting {
+                        Some(sighting) => pgo.replace_landmark_factor(
+                            sighting,
+                            s.ts,
+                            s.landmark,
+                            s.rotation,
+                            s.position,
+                            s.information,
+                        ),
+                        None => pgo.add_landmark_factor(
+                            s.ts,
+                            s.landmark,
+                            s.rotation,
+                            s.position,
+                            s.information,
+                        ),
+                    }
+                }
+                if pgo.update() {
+                    let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
+                    publisher.send(&pgo, false, last_time);
+                    self.log_solve(&pgo, last_time);
+                }
+            }
+            if std::mem::take(&mut self.state.lock().expect("state").pose_graph_requested) {
+                let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
+                publisher.send(&pgo, true, last_time);
+            }
+            self.publish_closure_edges(&pgo, &mut edges_sent, &frame_id);
+            self.log_closures(&pgo, &mut closures_logged);
+            let cloud_with_pose = {
+                let mut state = self.state.lock().expect("state");
+                state.cloud_buffer.pop_front()
+            };
+            let Some(cloud_with_pose) = cloud_with_pose else {
+                // idle: re-check under the lock to avoid a lost wakeup, then wait
+                let state = self.state.lock().expect("state");
+                if state.cloud_buffer.is_empty()
+                    && !state.solve_finished
+                    && state.world_fixes.is_empty()
+                    && state.landmark_factors.is_empty()
+                    && !state.pose_graph_requested
+                {
+                    let _ = self.wake.wait_timeout(state, wake_timeout);
+                }
+                continue;
+            };
+
+            let cur_time = cloud_with_pose.pose.second;
+
+            let keyframe = pgo.add_key_pose(&cloud_with_pose);
+            if let Some((scan, overlap)) = pgo.pressure() {
+                if scan != pressure_sent {
+                    pressure_sent = scan;
+                    self.log(
+                        "pressure",
+                        cur_time,
+                        serde_json::to_value(overlap).unwrap_or_default(),
+                    );
+                }
+            }
+            // a correction landing on a non-keyframe scan goes out with its graph before scans carry it
+            if !keyframe && pgo.adopted_since_update() && pgo.update() {
+                publisher.send(&pgo, true, cur_time);
+                self.log_solve(&pgo, cur_time);
+            }
+            if !keyframe {
+                self.publish_corrected(
+                    &pgo,
+                    &cloud_with_pose.pose,
+                    cur_time,
+                    &frame_id,
+                    &body_frame,
+                    &odom_frame,
+                );
+                continue;
+            }
+
+            pgo.step_closure_search(false);
+            let moved = pgo.update();
+            publisher.send(&pgo, false, cur_time);
+            if moved {
+                self.log_solve(&pgo, cur_time);
+            }
+
+            self.publish_corrected(
+                &pgo,
+                &cloud_with_pose.pose,
+                cur_time,
+                &frame_id,
+                &body_frame,
+                &odom_frame,
+            );
+
+            let scan_queue = self.state.lock().expect("state").cloud_buffer.len();
+            self.log(
+                "keyframe",
+                cur_time,
+                serde_json::json!({
+                    "keyframes": pgo.key_poses().len(),
+                    "scan_queue": scan_queue,
+                    "closure_search_running": pgo.closure_search_running(),
+                    "solve_running": pgo.solve_started().is_some(),
+                    "stage_seconds": pgo.stage_seconds().iter().map(|(k, v)| (k.to_string(), *v)).collect::<std::collections::BTreeMap<_, _>>(),
+                }),
+            );
+        }
+        pgo.finish();
+        pgo.overshoot_report();
+        let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
+        self.log_odometry_drift(&pgo, last_time);
+    }
+
+    fn log(&self, kind: &str, ts: f64, mut fields: serde_json::Value) {
+        fields["kind"] = kind.into();
+        fields["ts"] = ts.into();
+        let msg = std_msgs::String {
+            data: fields.to_string(),
+        };
+        self.publish(&self.debug_log, &msg, "debug_log");
+    }
+
+    /// Log each new `ClosureCandidateDiag` as `kind` "closure".
+    fn log_closures(&self, pgo: &GscPgo, logged: &mut usize) {
+        for diag in &pgo.closure_diagnostics()[*logged..] {
+            self.log(
+                "closure",
+                diag.source_time,
+                serde_json::to_value(diag).unwrap_or_default(),
+            );
+        }
+        *logged = pgo.closure_diagnostics().len();
+    }
+
+    fn log_solve(&self, pgo: &GscPgo, ts: f64) {
+        if pgo.learned_odometry_error_estimate_measured() {
+            self.log_odometry_drift(pgo, ts);
+        }
+        let closures = pgo.committed_closures();
+        let judged = closures.iter().filter(|c| !c.gnc_weight.is_nan()).count();
+        let kept = closures.iter().filter(|c| c.gnc_weight > 0.5).count();
+        self.log(
+            "solve",
+            ts,
+            serde_json::json!({
+                "committed": closures.len(),
+                "judged": judged,
+                "kept": kept,
+                "graph_error": pgo.graph_error(),
+                "keyframes": pgo.key_poses().len(),
+                // landmark ids index `landmark_factor` names
+                "landmarks": pgo.landmarks().iter().map(|(id, _, p)| serde_json::json!([id, p])).collect::<Vec<_>>(),
+                "world_alignment": pgo.world_alignment().iter().map(|(f, yaw, t)| serde_json::json!([f, yaw, t])).collect::<Vec<_>>(),
+            }),
+        );
+    }
+
+    /// If a loop is kept, log the measured odometry error estimate as next-run config (`kind` "odometry_drift").
+    fn log_odometry_drift(&self, pgo: &GscPgo, ts: f64) {
+        let kept = pgo
+            .committed_closures()
+            .iter()
+            .filter(|c| c.gnc_weight > 0.5)
+            .count();
+        if kept > 0 {
+            let (drift, measured) = pgo.odometry_error_estimate_for_next_run();
+            let mut fields = serde_json::Map::new();
+            for (k, source) in ["xy", "z", "yaw", "tilt"].iter().enumerate() {
+                fields.insert(
+                    format!("odometry_error_estimate_{source}_per_sqrt_m"),
+                    drift[k][0].into(),
+                );
+                fields.insert(
+                    format!("odometry_error_estimate_{source}_per_sqrt_rad"),
+                    drift[k][1].into(),
+                );
+                fields.insert(format!("{source}_measured"), measured[k].into());
+            }
+            // plus the suggested deterministic_config and each LET's measured/estimated ratio (diagnostics)
+            if let Ok(suggested) = serde_json::to_value(pgo.suggested_deterministic_config()) {
+                fields.insert("suggested_deterministic_config".into(), suggested);
+            }
+            let mut ratios = serde_json::Map::new();
+            for (name, ratio, jobs, _) in pgo.runtime_profile() {
+                ratios.insert(name.into(), serde_json::json!({ "measured_over_estimated_p99": ratio, "jobs": jobs }));
+            }
+            fields.insert("let_measured".into(), serde_json::Value::Object(ratios));
+            self.log("odometry_drift", ts, serde_json::Value::Object(fields));
+        }
+    }
+
+    fn publish_closure_edges(&self, pgo: &GscPgo, sent: &mut usize, frame_id: &str) {
+        let events = pgo.closure_edge_events();
+        if events.len() <= *sent {
+            return;
+        }
+        let ts = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
+        let msg = build_closure_edge_records(&events[*sent..], pgo.key_poses(), ts, frame_id);
+        self.publish(&self.closure_edges, &msg, "closure_edges");
+        *sent = events.len();
+    }
+
+    fn publish_corrected(
+        &self,
+        pgo: &GscPgo,
+        pose: &PoseWithTime,
+        ts: f64,
+        frame_id: &str,
+        body_frame: &str,
+        odom_frame: &str,
+    ) {
+        let corrected_rotation = mat3::mat_mul(&pgo.rotation_offset(), &pose.rotation);
+        let corrected_translation = mat3::add(
+            &mat3::mat_vec(&pgo.rotation_offset(), &pose.translation),
+            &pgo.translation_offset(),
+        );
+        let corrected = build_odometry(
+            &corrected_rotation,
+            &corrected_translation,
+            ts,
+            frame_id,
+            body_frame,
+        );
+        self.publish(&self.corrected_odometry, &corrected, "corrected_odometry");
+
+        self.publish_tf(
+            &pgo.rotation_offset(),
+            &pgo.translation_offset(),
+            ts,
+            frame_id,
+            odom_frame,
+        );
+    }
+
+    /// The map -> odometry correction on tf.
+    fn publish_tf(&self, rotation: &Mat3, translation: &Vec3, ts: f64, parent: &str, child: &str) {
+        let iso = Isometry3::from_parts(
+            Translation3::new(translation[0], translation[1], translation[2]),
+            UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(
+                Matrix3::from_fn(|i, j| rotation[i][j]),
+            )),
+        );
+        if let Err(e) = self
+            .rt
+            .block_on(self.tf.publish(&[Transform::new(parent, child, ts, iso)]))
+        {
+            error!(error = %e, "tf failed to publish");
+        }
+    }
+}

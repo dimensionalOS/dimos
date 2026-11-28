@@ -248,7 +248,7 @@ impl ClosureSearch {
         let record_all = self
             .icp_cache
             .as_ref()
-            .is_some_and(|c| c.mode == crate::icp_cache::Mode::Record);
+            .is_some_and(|c| c.records());
         let submap_size = target_ids.len();
         let mut target = Stack::default();
         target.add(self, &target_ids);
@@ -335,7 +335,7 @@ impl ClosureSearch {
                     *self.dump_s.lock().expect("dump seconds") += t0.elapsed().as_secs_f64();
                 }
                 let mut v = vec![source.len() as f64];
-                v.extend(crate::icp_cache::encode_icp(&icp));
+                v.extend(crate::alignment_memo::encode_icp(&icp));
                 v.push(if icp.converged {
                     self.likelihood_ratio(&source, target_points, &target.index, &icp, &target_ids)
                         .0
@@ -344,7 +344,7 @@ impl ClosureSearch {
                 });
                 v
             });
-            let icp = crate::icp_cache::decode_icp(&round[1..16]);
+            let icp = crate::alignment_memo::decode_icp(&round[1..16]);
             // a cloud that did not fit, or fit > closure_search_radius from the single fit's placement, adds no evidence
             let moved = mat3::norm(&mat3::sub(
                 &mat3::add(&mat3::mat_vec(&icp.rotation, &positions[j]), &icp.translation),

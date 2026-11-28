@@ -16,12 +16,12 @@
 //! `connection_fit` (ICP), `proportional_confidence` (extended ICP), `big_picture_fit` (GNC solve).
 
 pub mod adoption_schedule;
+pub mod alignment_memo;
 pub mod big_picture_fit;
 pub mod closure_search_schedule;
 pub mod connection_fit;
 pub mod graph_simplify;
 pub mod gsc_pgo;
-pub mod icp_cache;
 pub mod landmarks;
 pub mod lidar_range;
 pub mod location_constraint;
@@ -29,13 +29,15 @@ pub mod loop_overlap;
 pub mod mat3;
 pub mod noise;
 pub mod odometry_error_estimate;
+#[cfg(feature = "native")]
+pub mod offline;
 pub mod pointcloud;
 pub mod pose_graph_solving;
 pub mod pressure_schedule;
+#[cfg(feature = "native")]
+pub mod publish;
 pub mod store;
 pub mod proportional_confidence;
-#[cfg(feature = "native")]
-pub mod records;
 pub mod similarity_discovery;
 pub mod uniqueness;
 pub mod world_positions;

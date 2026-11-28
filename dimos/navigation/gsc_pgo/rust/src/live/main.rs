@@ -1,0 +1,379 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Native PGO module (`dimos_module`): scans wait until tf covers their stamp, are posed (odom -> body) and put in the
+//! body frame from tf, and a worker thread feeds them to GscPgo oldest-first and publishes the corrected odometry, tf,
+//! graph records and debug_log.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+
+use dimos_gsc_pgo::gsc_pgo::CloudWithPose;
+use dimos_gsc_pgo::location_constraint::LocationConstraint;
+use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::publish::extract_xyz;
+use dimos_module::{run_with_transport, Input, Module, Output, Tf};
+use lcm_msgs::nav_msgs::Odometry;
+use lcm_msgs::sensor_msgs::PointCloud2;
+use lcm_msgs::std_msgs;
+use tokio::sync::Notify;
+use tracing::{error, info, warn};
+
+mod config;
+mod graph_publisher;
+mod tf_match;
+mod worker;
+
+use config::Config;
+use tf_match::{match_scans_to_tf, push_waiting_scan};
+use worker::Worker;
+
+
+// ---- shared state ---------------------------------------------------------------
+
+/// A scan waiting for tf to cover its stamp, its points still in its own frame.
+struct WaitingScan {
+    ts: f64,
+    frame_id: String,
+    points: dimos_gsc_pgo::pointcloud::PointCloud,
+}
+
+/// A landmark sighting in the body frame, waiting for the worker (`GscPgo::replace_landmark_factor` when it has a
+/// sighting id, else `add_landmark_factor`).
+struct LandmarkFix {
+    sighting: Option<u64>,
+    ts: f64,
+    landmark: u64,
+    rotation: Mat3,
+    position: Vec3,
+    information: [[f64; 6]; 6],
+}
+
+/// A sensor's measured position in a fixed world frame, waiting for the worker (`GscPgo::add_coordinate_factor`).
+struct WorldFix {
+    ts: f64,
+    frame: u32,
+    lever: Vec3,
+    position: Vec3,
+    covariance: Mat3,
+}
+
+#[derive(Default)]
+struct SharedState {
+    /// World-position fixes not yet handed to the pose graph.
+    world_fixes: Vec<WorldFix>,
+    /// World frame names; index = frame id in the pose graph.
+    world_frames: Vec<String>,
+    /// Landmark sightings not yet handed to the pose graph, and landmark names (index = id).
+    landmark_factors: Vec<LandmarkFix>,
+    landmark_names: Vec<String>,
+    /// Sighting ids (`constraint_instance_id`); index = id in the pose graph.
+    sighting_names: Vec<String>,
+    /// Reject out-of-order scans.
+    last_scan_time: f64,
+    /// Scans waiting for tf, oldest first.
+    waiting_scans: VecDeque<WaitingScan>,
+    /// Posed body-frame scans waiting for the worker.
+    cloud_buffer: VecDeque<CloudWithPose>,
+    /// A background solve finished and waits to be adopted.
+    solve_finished: bool,
+    /// A render asked for the whole pose graph and it hasn't been sent yet.
+    pose_graph_requested: bool,
+}
+
+type Shared<T> = Arc<Mutex<T>>;
+
+/// `name`'s index in `names`, appended if new.
+fn index_of(names: &mut Vec<String>, name: &str) -> usize {
+    names.iter().position(|n| n == name).unwrap_or_else(|| {
+        names.push(name.to_string());
+        names.len() - 1
+    })
+}
+
+
+// ---- module ----------------------------------------------------------------------
+
+#[derive(Module)]
+#[module(setup = spawn_worker, teardown = stop_worker)]
+struct GscPgoModule {
+    #[input(decode = PointCloud2::decode, handler = on_cloud)]
+    cloud: Input<PointCloud2>,
+
+    // World-frame position fix (GPS, mocap): frame_id = world frame, child_frame_id = sensor mount, xyz cov in m².
+    #[input(decode = Odometry::decode, handler = on_coordinate_factor)]
+    coordinate_factor: Input<Odometry>,
+
+    // Landmark sighting: frame_id = sensor, to_id = name, a repeated constraint_instance_id replaces its sighting;
+    // non-positive variance or zero quaternion = unknown.
+    #[input(decode = LocationConstraint::decode, handler = on_landmark_factor)]
+    landmark_factor: Input<LocationConstraint>,
+
+    // any message asks for one pose_graph publish (for rendering); pose_graph is not sent otherwise
+    #[input(decode = std_msgs::Bool::decode, handler = on_pose_graph_request)]
+    pose_graph_request: Input<std_msgs::Bool>,
+
+    #[output(encode = Odometry::encode)]
+    corrected_odometry: Output<Odometry>,
+
+    #[tf]
+    tf: Tf,
+
+    // every keyframe at its current pose, once per pose_graph_request
+    #[output(encode = PointCloud2::encode)]
+    pose_graph: Output<PointCloud2>,
+
+    // once per keyframe: its raw odometry pose and the box around every scan since the previous keyframe
+    #[output(encode = PointCloud2::encode)]
+    new_keyframe: Output<PointCloud2>,
+
+    // per keyframe when a solve moved any: its pose before, the delta, the event's version and closed_with
+    #[output(encode = PointCloud2::encode)]
+    loop_closure_event: Output<PointCloud2>,
+
+    // closure candidate lifecycle events with both keyframes' positions, for drawing closure edges
+    #[output(encode = PointCloud2::encode)]
+    closure_edges: Output<PointCloud2>,
+
+    // JSON lines tagged "kind" (pressure, closure, keyframe, solve, odometry_drift) and "ts"
+    #[output(encode = std_msgs::String::encode)]
+    debug_log: Output<std_msgs::String>,
+
+    #[config]
+    config: Config,
+
+    state: Shared<SharedState>,
+    /// Signaled by callbacks when new work is enqueued.
+    wake: Arc<Condvar>,
+    /// Signaled when a scan joins `waiting_scans`.
+    scan_arrived: Arc<Notify>,
+    worker: Option<WorkerHandle>,
+}
+
+struct WorkerHandle {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+    tf_matcher: tokio::task::JoinHandle<()>,
+}
+
+impl GscPgoModule {
+    async fn spawn_worker(&mut self) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            state: Arc::clone(&self.state),
+            config: self.config.clone(),
+            corrected_odometry: self.corrected_odometry.clone(),
+            pose_graph: self.pose_graph.clone(),
+            new_keyframe: self.new_keyframe.clone(),
+            loop_closure_event: self.loop_closure_event.clone(),
+            closure_edges: self.closure_edges.clone(),
+            debug_log: self.debug_log.clone(),
+            tf: self.tf.clone(),
+            rt: tokio::runtime::Handle::current(),
+            stop: Arc::clone(&stop),
+            wake: Arc::clone(&self.wake),
+        };
+        let thread = std::thread::Builder::new()
+            .name("gsc-pgo-worker".into())
+            .spawn(move || worker.run())
+            .expect("spawn PGO worker thread");
+        let tf_matcher = tokio::spawn(match_scans_to_tf(
+            self.tf.clone(),
+            Arc::clone(&self.state),
+            Arc::clone(&self.scan_arrived),
+            Arc::clone(&self.wake),
+            self.config.clone(),
+        ));
+        self.worker = Some(WorkerHandle {
+            stop,
+            thread,
+            tf_matcher,
+        });
+        info!("PGO native module started");
+    }
+
+    async fn stop_worker(&mut self) {
+        if let Some(WorkerHandle {
+            stop,
+            thread,
+            tf_matcher,
+        }) = self.worker.take()
+        {
+            tf_matcher.abort();
+            stop.store(true, Ordering::Relaxed);
+            self.wake.notify_all();
+            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+        }
+    }
+
+    async fn on_pose_graph_request(&mut self, _msg: std_msgs::Bool) {
+        self.state.lock().expect("state").pose_graph_requested = true;
+        self.wake.notify_one();
+    }
+
+    async fn on_coordinate_factor(&mut self, msg: Odometry) {
+        let ts = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 / 1e9;
+        let mount = &msg.child_frame_id;
+        let body = &self.config.body_frame;
+        let lever = if mount.is_empty() || mount == body {
+            [0.0; 3]
+        } else {
+            // no mount tf: drop rather than bias the map
+            let Some(t) = self.tf.lookup(body, mount).at(ts).get() else {
+                return;
+            };
+            let v = t.translation();
+            [v.x, v.y, v.z]
+        };
+        let c = &msg.pose.covariance;
+        let covariance = [
+            [c[0], c[1], c[2]],
+            [c[6], c[7], c[8]],
+            [c[12], c[13], c[14]],
+        ];
+        let p = &msg.pose.pose.position;
+        let position = [p.x, p.y, p.z];
+        if !position
+            .iter()
+            .chain(covariance.iter().flatten())
+            .all(|v| v.is_finite())
+        {
+            warn!(frame = %msg.header.frame_id, "world position not finite; dropped");
+            return;
+        }
+        let mut state = self.state.lock().expect("state");
+        let frame = index_of(&mut state.world_frames, &msg.header.frame_id) as u32;
+        state.world_fixes.push(WorldFix {
+            ts,
+            frame,
+            lever,
+            position,
+            covariance,
+        });
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    async fn on_landmark_factor(&mut self, msg: LocationConstraint) {
+        let ts = msg.ts;
+        let sensor = &msg.frame_id;
+        let body = &self.config.body_frame;
+        let p = msg.position;
+        let [qx, qy, qz, qw] = msg.orientation_xyzw;
+        let c = &msg.covariance;
+        // the covariance is already (rotation, position), as the pose graph wants its information, zero where unknown
+        let mut information: [[f64; 6]; 6] =
+            dimos_gsc_pgo::landmarks::known_inverse(&std::array::from_fn(|i| {
+                std::array::from_fn(|j| c[6 * i + j])
+            }));
+        let norm = (qw * qw + qx * qx + qy * qy + qz * qz).sqrt();
+        let seen: Mat3 = if norm > 0.0 {
+            mat3::rotation_from_quat(&[qw, qx, qy, qz])
+        } else {
+            for (i, row) in information.iter_mut().enumerate() {
+                for (j, v) in row.iter_mut().enumerate() {
+                    if i < 3 || j < 3 {
+                        *v = 0.0;
+                    }
+                }
+            }
+            mat3::identity()
+        };
+        let mut mount = mat3::identity();
+        let (mut rotation, mut position) = (seen, p);
+        if !sensor.is_empty() && sensor != body {
+            // no mount tf: drop rather than bias the map
+            let Some(t) = self.tf.lookup(body, sensor).at(ts).get() else {
+                return;
+            };
+            let r = t.rotation().to_rotation_matrix();
+            mount = std::array::from_fn(|i| std::array::from_fn(|j| r[(i, j)]));
+            let v = t.translation();
+            rotation = mat3::mat_mul(&mount, &seen);
+            position = mat3::add(&mat3::mat_vec(&mount, &position), &[v.x, v.y, v.z]);
+        }
+        // the residual in the pose graph's terms is A times the message's, A = diag(seen^T, mount), so I <- A I A^T
+        let seen_t = mat3::transpose(&seen);
+        let a = |i: usize, k: usize| match (i < 3, k < 3) {
+            (true, true) => seen_t[i][k],
+            (false, false) => mount[i - 3][k - 3],
+            _ => 0.0,
+        };
+        let information: [[f64; 6]; 6] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                (0..6)
+                    .flat_map(|k| (0..6).map(move |l| (k, l)))
+                    .map(|(k, l)| a(i, k) * information[k][l] * a(j, l))
+                    .sum()
+            })
+        });
+        if !position
+            .iter()
+            .chain(rotation.iter().flatten())
+            .chain(information.iter().flatten())
+            .all(|v| v.is_finite())
+        {
+            warn!(landmark = %msg.to_id, "landmark sighting not finite; dropped");
+            return;
+        }
+        let mut state = self.state.lock().expect("state");
+        let landmark = index_of(&mut state.landmark_names, &msg.to_id) as u64;
+        let sighting = (!msg.constraint_instance_id.is_empty())
+            .then(|| index_of(&mut state.sighting_names, &msg.constraint_instance_id) as u64);
+        state.landmark_factors.push(LandmarkFix {
+            sighting,
+            ts,
+            landmark,
+            rotation,
+            position,
+            information,
+        });
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// Queue a scan until tf covers its stamp (`match_scans_to_tf`).
+    async fn on_cloud(&mut self, msg: PointCloud2) {
+        let ts = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 / 1e9;
+        let points = match extract_xyz(&msg) {
+            Ok(points) => points,
+            Err(e) => {
+                error!(error = %e, "lidar PointCloud2 parse failed; dropped");
+                return;
+            }
+        };
+        let mut state = self.state.lock().expect("state");
+        if !push_waiting_scan(
+            &mut state,
+            WaitingScan {
+                ts,
+                frame_id: msg.header.frame_id,
+                points,
+            },
+            self.config.max_scan_queue,
+        ) {
+            return;
+        }
+        drop(state);
+        self.scan_arrived.notify_one();
+    }
+}
+
+
+
+#[tokio::main]
+async fn main() {
+    run_with_transport::<GscPgoModule>().await;
+}
