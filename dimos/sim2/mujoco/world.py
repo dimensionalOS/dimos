@@ -23,6 +23,8 @@ from dimos.sim2.mujoco.names import resolved, shorten
 from dimos.sim2.sim import SimulatedRobot, validate
 
 USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
+# A named frame's site: a point, never drawn.
+_SITE_SIZE = (0.001, 0.001, 0.001)
 
 
 def _register_usd_reader(scene: Path) -> None:
@@ -89,6 +91,45 @@ def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
         spec.delete(geom)
 
 
+def _add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
+    """A site for each prim the world names as a tf frame (a mount, a sensor's frame) that MuJoCo made no body of, on the body it rides."""
+    if layer.suffix.lower() not in USD_SUFFIXES:
+        return
+    from dimos.robot.assets.usd_utils.frames import named_frame_paths
+    from dimos.robot.assets.usd_utils.pxr import load_pxr
+
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(str(layer))
+    # MuJoCo names a body and a site by its prim path.
+    bodies = {body.name: body for body in spec.bodies}
+    taken = {*bodies, *(site.name for site in spec.sites)}
+    cache = pxr.UsdGeom.XformCache()
+    named = {path for top in stage.Traverse() for path in named_frame_paths(top)}
+    for path in sorted(named, key=str):
+        prim = stage.GetPrimAtPath(path)
+        if str(path) in taken or not prim or not prim.IsA(pxr.UsdGeom.Xformable):
+            continue
+        holder = prim.GetParent()
+        while holder and not holder.IsPseudoRoot() and str(holder.GetPath()) not in bodies:
+            holder = holder.GetParent()
+        if holder and not holder.IsPseudoRoot():
+            body, (offset, _) = (
+                bodies[str(holder.GetPath())],
+                cache.ComputeRelativeTransform(prim, holder),
+            )
+        else:
+            body, offset = spec.worldbody, cache.GetLocalToWorldTransform(prim)
+        placed = pxr.Gf.Transform(offset)
+        quat = placed.GetRotation().GetQuat()
+        body.add_site(
+            name=str(path),
+            size=_SITE_SIZE,
+            rgba=(0, 0, 0, 0),
+            pos=list(placed.GetTranslation()),
+            quat=[quat.GetReal(), *quat.GetImaginary()],
+        )
+
+
 def compile_world(
     scene: Path, simulated: Iterable[SimulatedRobot] = (), ids: Iterable[str] | None = None
 ) -> mujoco.MjSpec:
@@ -101,6 +142,7 @@ def compile_world(
     world = mujoco.MjSpec.from_file(str(scene))
     _apply_sliding_friction(world, Path(scene))
     _drop_spawn_volumes(world, Path(scene))
+    _add_named_sites(world, Path(scene))
     shorten(world, ids=owners)
     for robot in robots:
         standing = resolved(
