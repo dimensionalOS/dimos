@@ -126,8 +126,8 @@ pub struct SolveConfig {
     pub factorization_threads: usize,
     /// Per keyframe, the accepted graph as an alternate start used where it fits (`solve_seed_from_accepted`); empty = none.
     pub seed_start: Vec<(Mat3, Vec3)>,
-    /// `planar_pose_graph`: every keyframe's roll, pitch and z are held, and edges and priors weigh only x, y and yaw; GNC's
-    /// cutoffs stay the 3D ones (a 3-DoF cutoff on the stated odometry error estimate drops the true loop on huge_fastlio).
+    /// `planar_pose_graph`: every keyframe's roll, pitch and z are held, and edges and priors weigh only x, y and yaw (so a
+    /// closure's GNC cutoff is on its 3 in-plane components).
     pub planar: bool,
     /// With landmark sightings, the solve starts from solves with the odometry's xy variances times this, then divided by
     /// `landmark_warm_start_xy_variance_ladder` stage by stage down to the stated ones; either <= 1 = off.
@@ -328,7 +328,10 @@ fn solve_from(
     let seeded_out: Vec<bool> = (0..closures.len())
         .map(|i| config.seed_closure_weights.get(i) == Some(&0.0))
         .collect();
-    let threshold = chi2_inverse_6dof(config.gnc_inlier_probability);
+    // a closure residual's chi-square cutoff on the components the solve weighs: all 6 (the fit's covariance informs its
+    // rotation too), or the in-plane ones when planar
+    let closure_dof = if config.planar { 6 - OUT_OF_PLANE.len() } else { 6 };
+    let threshold = landmarks::chi2_inverse(config.gnc_inlier_probability, closure_dof);
     // use the seed only where it already fits what GNC would weigh; otherwise start from the odometry
     let seeded = config.seed_start.len() == rotations.len() && unary.is_empty() && sightings.is_empty() && {
         let (rotation, position) = config.seed_start.iter().copied().unzip();
@@ -1784,14 +1787,6 @@ fn normal_equations(
         }
     }
     (values, gradient, diagonal)
-}
-
-/// The chi-square value a 6-DoF residual stays under with probability `p` (CDF 1 - e^{-x/2}(1 + x/2 + x²/8)).
-fn chi2_inverse_6dof(p: f64) -> f64 {
-    crate::loop_overlap::chi2_inverse(p, |x| {
-        let half = x / 2.0;
-        1.0 - (-half).exp() * (1.0 + half + half * half / 2.0)
-    })
 }
 
 /// Rotation by axis-angle `w` (Rodrigues).
