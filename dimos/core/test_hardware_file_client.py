@@ -46,12 +46,7 @@ def _providing(robot: Path, namespace: str) -> Iterator[tuple[HardwareFiles, Cal
     requests.start()
     responses.start()
 
-    def answer(request: FileInfo) -> None:
-        reply = files.reply(request)
-        if reply is not None:
-            responses.publish(reply)
-
-    unsubscribe = requests.subscribe(answer)
+    unsubscribe = requests.subscribe(lambda request: responses.publish(files.reply(request)))
     try:
         yield files, lambda: responses.publish(files.announcement())
     finally:
@@ -164,9 +159,11 @@ def test_a_relative_cache_still_links_to_its_files(
         assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/arm/forearm")
 
 
-def test_a_layer_that_names_itself_is_fetched_once(tmp_path: Path) -> None:
+def test_a_layer_that_names_itself_is_fetched_once_and_one_not_provided_is_skipped(
+    tmp_path: Path,
+) -> None:
     layers = {
-        HARDWARE_USD: b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @a.usda@\n)\n{\n}\n',
+        HARDWARE_USD: b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = [@a.usda@, @gone.usda@]\n)\n{\n}\n',
         "a.usda": b'#usda 1.0\n\ndef Xform "a" (\n    prepend references = @a.usda@\n)\n{\n}\n',
     }
     namespace = f"files_{uuid.uuid4().hex[:8]}"
@@ -181,7 +178,10 @@ def test_a_layer_that_names_itself_is_fetched_once(tmp_path: Path) -> None:
 
     def answer(request: FileInfo) -> None:
         asked.append(request.uri)
-        content = layers[request.uri]
+        content = layers.get(request.uri)
+        if content is None:
+            responses.publish(FileInfo(request.uri))
+            return
         responses.publish(FileInfo(request.uri, asset_hash(content), content))
 
     unsubscribe = requests.subscribe(answer)
@@ -191,4 +191,4 @@ def test_a_layer_that_names_itself_is_fetched_once(tmp_path: Path) -> None:
         unsubscribe()
         requests.stop()
         responses.stop()
-    assert asked == [HARDWARE_USD, "a.usda"]
+    assert sorted(asked) == sorted([HARDWARE_USD, "a.usda", "gone.usda"])

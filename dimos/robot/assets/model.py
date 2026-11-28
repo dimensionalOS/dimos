@@ -164,13 +164,6 @@ class UsdModel:
         # source_path is where the layer's relative asset paths resolve from, as for from_file.
         return cls(source_path, _text=usd)
 
-    @classmethod
-    def from_robot_model(cls, model: RobotModel) -> UsdModel:
-        from dimos.robot.assets.usd_utils.from_urdf import urdf_to_usd
-
-        loaded = model.load()
-        return cls.from_layer(urdf_to_usd(loaded), loaded.source_path)
-
     @property
     def source_path(self) -> Path | None:
         return None if self._source_path is None else Path(self._source_path).expanduser()
@@ -190,11 +183,7 @@ class UsdModel:
             return layer
         from dimos.robot.assets.usd_utils.frames import usd_with_frames
 
-        return usd_with_frames(
-            layer,
-            {name: (parent, xyz, rpy) for name, parent, xyz, rpy in self._added_frames},
-            root=self.asset_root,
-        )
+        return usd_with_frames(layer, self._added_frames, root=self.asset_root)
 
     def _layer(self) -> str:
         if self._text is not None:
