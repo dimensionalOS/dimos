@@ -130,18 +130,24 @@ pub(crate) fn chi2_inverse_3dof(p: f64) -> f64 {
     })
 }
 
-/// The x in [0, 200] where the increasing `cdf` reaches `p`, by 100 bisection steps.
+/// The x where the increasing `cdf` reaches `p`: the upper bound doubled from 1 until it brackets p, then bisected until
+/// no f64 lies between the bounds.
 pub(crate) fn chi2_inverse(p: f64, cdf: impl Fn(f64) -> f64) -> f64 {
-    let (mut lo, mut hi) = (0.0f64, 200.0f64);
-    for _ in 0..100 {
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    while hi.is_finite() && cdf(hi) < p {
+        (lo, hi) = (hi, 2.0 * hi);
+    }
+    loop {
         let x = 0.5 * (lo + hi);
+        if x <= lo || x >= hi {
+            return x;
+        }
         if cdf(x) < p {
             lo = x;
         } else {
             hi = x;
         }
     }
-    0.5 * (lo + hi)
 }
 
 /// Whether `a` and `b` could be one place: offset within `cutoff` Mahalanobis of their odometry drift plus `radius`.

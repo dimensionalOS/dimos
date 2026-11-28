@@ -39,16 +39,19 @@ pub fn residual_ln_ratio(
 /// `residual_ln_ratio` with the prior's weight given.
 fn residual_ln_ratio_weighted(sum: f64, redundancy: f64, dispatched: f64, weight: f64) -> f64 {
     let f = |u: f64| redundancy * (u - dispatched) + sum * (dispatched - u).exp() + weight * u * u;
-    // Newton on a convex function, from the likelihood's own maximum
+    // Newton on a convex function, from the likelihood's own maximum, until its steps stop shrinking (converging, each
+    // step is smaller than the last; past f64's resolution of u they no longer are)
     let mut u = dispatched + (sum / redundancy).max(f64::MIN_POSITIVE).ln();
-    for _ in 0..50 {
+    let mut last_step = f64::INFINITY;
+    loop {
         let e = sum * (dispatched - u).exp();
         let (gradient, curvature) = (redundancy - e + 2.0 * weight * u, e + 2.0 * weight);
-        let next = u - gradient / curvature;
-        if (next - u).abs() < 1e-10 {
+        let step = gradient / curvature;
+        if !(step.abs() < last_step) {
             break;
         }
-        u = next;
+        u -= step;
+        last_step = step.abs();
     }
     if f(u).is_finite() {
         u
