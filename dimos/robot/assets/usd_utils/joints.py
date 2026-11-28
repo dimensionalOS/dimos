@@ -75,11 +75,11 @@ def rigid_body_root(usd: str, root: Path | str | None = None) -> str:
     stage = open_stage(usd, root=root)
     links = _links_of(pxr, stage)
     joints = _joint_prims(pxr, stage)
-    held = {_body_name(prim, "physics:body1") for prim in joints}
+    held = {joint_body_frame(prim, "physics:body1") for prim in joints}
     held |= {name for name, prim in links.items() if _link_ancestor(pxr, prim) is not None}
     roots = [name for name in links if name not in held]
     if not roots:
-        parents = {name for prim in joints if (name := _body_name(prim, "physics:body0"))}
+        parents = {name for prim in joints if (name := joint_body_frame(prim, "physics:body0"))}
         return next(iter(parents)) if len(parents) == 1 else next(iter(links), "")
     if len(roots) > 1:
         logger.warning(f"this layer has more than one root link ({roots}); taking the first")
@@ -135,9 +135,9 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
     """One USD joint as joints whose frame is the child's: itself, plus a fixed joint off its anchor when a moving joint sits off the child's origin."""
     # UsdPhysics puts the joint at localPose0 in body0 and localPose1 in body1, so at rest child = parent_from_joint * inv(child_from_joint).
     joint = pxr.UsdPhysics.Joint(prim)
-    named = _body_name(prim, "physics:body0")
+    named = joint_body_frame(prim, "physics:body0")
     parent = named or world
-    child = _body_name(prim, "physics:body1")
+    child = joint_body_frame(prim, "physics:body1")
     if parent is None or child is None:
         logger.warning(f"skipping joint {prim.GetPath()}: it does not name both bodies")
         return []
@@ -178,11 +178,11 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
         type=kind,
         parent_link=parent,
         child_link=unused_name(f"{name}_anchor", taken) if anchored else child,
-        origin_xyz=_triple(child_xyz + child_rotation.apply(pos1) if anchored else child_xyz),
+        origin_xyz=_float_triple(child_xyz + child_rotation.apply(pos1) if anchored else child_xyz),
         origin_rpy=_rpy_of(child_rotation),
         lower=lower,
         upper=upper,
-        axis=_triple(rot1.apply(_axis_of(prim))),
+        axis=_float_triple(rot1.apply(_axis_of(prim))),
     )
     if not anchored:
         return [moving]
@@ -191,7 +191,7 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
         type="fixed",
         parent_link=moving.child_link,
         child_link=child,
-        origin_xyz=_triple(-pos1),
+        origin_xyz=_float_triple(-pos1),
     )
     return [moving, anchor]
 
@@ -213,14 +213,14 @@ def _nested_fixed_joints(
                 type="fixed",
                 parent_link=frame_path(ancestor),
                 child_link=name,
-                origin_xyz=_triple(xyz),
+                origin_xyz=_float_triple(xyz),
                 origin_rpy=_rpy_of(rotation),
             )
         )
     return fixed
 
 
-def _body_name(prim: Prim, relationship: str) -> str | None:
+def joint_body_frame(prim: Prim, relationship: str) -> str | None:
     targets = prim.GetRelationship(relationship).GetTargets()
     if not targets:
         return None
@@ -292,8 +292,8 @@ def _vector_of(value: Any) -> NDArray[np.float64]:
 def _rpy_of(rotation: Rotation) -> tuple[float, float, float]:
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="Gimbal lock detected")
-        return _triple(rotation.as_euler("xyz"))
+        return _float_triple(rotation.as_euler("xyz"))
 
 
-def _triple(values: Any) -> tuple[float, float, float]:
+def _float_triple(values: Any) -> tuple[float, float, float]:
     return float(values[0]), float(values[1]), float(values[2])
