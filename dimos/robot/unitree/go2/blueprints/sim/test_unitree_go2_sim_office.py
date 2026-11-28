@@ -21,6 +21,8 @@ from dimos.core.hardware_module import HardwareModule
 from dimos.core.tf_module import TfModule
 
 pytest.importorskip("pxr")
+# The Go2 and office 555 USDs are Git LFS archives, over the hosted runner's pull cap.
+pytestmark = pytest.mark.self_hosted
 
 
 def test_the_go2_sits_on_office_555s_main_spot_with_its_streams_where_a_real_one_has_them() -> None:
