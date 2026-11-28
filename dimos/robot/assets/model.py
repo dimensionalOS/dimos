@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 import math
@@ -126,7 +126,7 @@ class LoadedRobotModel:
 class UsdModel:
     _source_path: Path | str | os.PathLike[str] | None = None
     _text: str | None = None
-    _added_frames: tuple[tuple[str, str, Vector, Vector], ...] = ()
+    _named_frames: tuple[str, ...] = ()
 
     @classmethod
     def from_file(cls, source_path: Path | str | os.PathLike[str]) -> UsdModel:
@@ -137,25 +137,9 @@ class UsdModel:
             )
         return cls(source_path)
 
-    def with_frames(self, frames: Mapping[str, tuple[str, Vector, Vector]]) -> UsdModel:
-        # A frame added again replaces the earlier one in place, so frames hung off it still follow it.
-        from dimos.protocol.tf.frame_paths import check_frame_path
-
-        for name in frames:
-            if "/" in name:
-                raise ValueError(
-                    f"cannot add the frame {name!r}: it is hung off its parent, so its name has no '/'"
-                )
-            check_frame_path(name, "the added frame")
-        # A frame is its path (parent/name), so the same name under another parent is another frame.
-        merged = {
-            f"{parent}/{name}": (name, parent, xyz, rpy)
-            for name, parent, xyz, rpy in (
-                *self._added_frames,
-                *((name, *spec) for name, spec in frames.items()),
-            )
-        }
-        return replace(self, _added_frames=tuple(merged.values()))
+    def with_named_frames(self, paths: Iterable[str]) -> UsdModel:
+        """This USD with each prim at ``paths`` a tf frame as well, on the nearest frame above it: a prim its hardware names, such as a mount."""
+        return replace(self, _named_frames=tuple(sorted({*self._named_frames, *paths})))
 
     @classmethod
     def from_layer(
@@ -170,12 +154,7 @@ class UsdModel:
 
     @cached_property
     def usd(self) -> str:
-        layer = self._layer()
-        if not self._added_frames:
-            return layer
-        from dimos.robot.assets.usd_utils.frames import usd_with_frames
-
-        return usd_with_frames(layer, self._added_frames, root=self.asset_root)
+        return self._layer()
 
     @property
     def asset_root(self) -> Path | None:
@@ -228,7 +207,9 @@ class UsdModel:
         jointed = {joint.child_link for joint in self.joints if joint.type not in _UNPOSABLE}
         return tuple(
             _fixed_edge(parent, child, transform)
-            for parent, child, transform in usd_frame_edges(self.usd, self.asset_root)
+            for parent, child, transform in usd_frame_edges(
+                self.usd, self.asset_root, self._named_frames
+            )
             if child not in jointed
         )
 
@@ -290,7 +271,7 @@ class UsdModel:
     def frame_names(self) -> set[str]:
         from dimos.robot.assets.usd_utils.frames import usd_frame_names
 
-        return usd_frame_names(self.usd, self.asset_root)
+        return usd_frame_names(self.usd, self.asset_root, self._named_frames)
 
 
 _USD_SUFFIXES = frozenset({".usd", ".usda"})

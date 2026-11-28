@@ -14,7 +14,7 @@
 
 import pytest
 
-from dimos.protocol.tf.frame_paths import check_frame_path
+from dimos.protocol.tf.utils import check_frame_path
 
 
 @pytest.mark.parametrize(
