@@ -142,8 +142,6 @@ impl GscPgo {
             sector_shift: 0,
             similarity: 0.0,
             ranked: Vec::new(),
-            alternatives: Vec::new(),
-            tries: 0,
             landmark_pair: Some(pair),
         });
     }

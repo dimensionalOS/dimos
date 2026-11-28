@@ -355,7 +355,7 @@ impl crate::gsc_pgo::GscPgo {
             .map(|k| self.key_poses.descriptor(k))
             .filter(|d| !d.is_empty())
         else {
-            return (None, 0, best_dist, second_dist, Vec::new(), Vec::new());
+            return (None, 0, best_dist, second_dist, Vec::new());
         };
         let mut ranked = ring_key_distances(
             self.scan_context_ring_keys.last().unwrap(),
@@ -366,12 +366,8 @@ impl crate::gsc_pgo::GscPgo {
         let mut best_dist_filtered = self.scan_context_config.match_threshold as f32;
         let mut best: Option<usize> = None;
         let mut best_shift = 0i32;
-        let mut matches = Vec::new();
         for &(_, idx) in ranked.iter().take(top_k) {
             let (distance, shift) = best_distance(&query, &self.key_poses.descriptor(idx));
-            if (distance as f64) < self.scan_context_config.match_threshold {
-                matches.push((distance, idx, shift));
-            }
             if distance < best_dist {
                 second_dist = best_dist; // demote previous best
                 best_dist = distance;
@@ -384,11 +380,9 @@ impl crate::gsc_pgo::GscPgo {
                 best_shift = shift;
             }
         }
-        matches.retain(|&(_, idx, _)| Some(idx) != best);
-        matches.sort_by(|a, b| a.0.total_cmp(&b.0));
-        (best, best_shift, best_dist, second_dist, ranked, matches)
+        (best, best_shift, best_dist, second_dist, ranked)
     }
 }
 
-/// (accepted target, shift, best/2nd cosine distance (2 = none), ring-key ranking, other matches (dist, idx, shift)).
-pub(crate) type ScanContextMatch = (Option<usize>, i32, f32, f32, Vec<(f32, usize)>, Vec<(f32, usize, i32)>);
+/// (accepted target, shift, best/2nd cosine distance (2 = none), ring-key ranking).
+pub(crate) type ScanContextMatch = (Option<usize>, i32, f32, f32, Vec<(f32, usize)>);

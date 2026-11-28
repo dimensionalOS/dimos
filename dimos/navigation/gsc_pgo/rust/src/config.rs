@@ -50,7 +50,7 @@ pub enum ClosureSources {
     serde(default, deny_unknown_fields)
 )]
 pub struct DeterministicConfig {
-    /// Fast match (search up to the extension): fixed, per keyframe (scan-context lookup; none for a retry), per point, per source point.
+    /// Fast match (search up to the extension): fixed, per keyframe (scan-context lookup), per point, per source point.
     pub fast_match_scans_fixed_overhead: f64,
     pub fast_match_scans_per_keyframe: f64,
     pub fast_match_scans_per_point: f64,
@@ -280,11 +280,6 @@ pub struct Config {
     /// A scan's reach (loop-overlap sensor range, extension spacing and lever, auto scan-context range) is the planar
     /// range within which this share of its points lie. Rule: all but the stray far returns (glass, rain, sky).
     pub scan_reach_share: f64,
-    /// On rejection, try the keyframe's next scan-context match, up to 1 + floor(sqrt(min(ceil(1 / (1 - pressure)), top_k - 1))) tries.
-    pub closure_alternative_places: bool,
-    /// Alternative places are tried only at or above this pressure. Rule: the chance of an unclosed loop being near at
-    /// which a rejected match's runners-up are worth their fast matches.
-    pub closure_alternative_places_min_pressure: f64,
     /// Score only source points a target scan could see (`connection_fit::likelihood_ratio`).
     pub closure_likelihood_visibility: bool,
     /// The likelihood's width (the clouds' median thickness and spacing) is measured on about this many points per cloud
@@ -487,8 +482,6 @@ impl Default for Config {
             scan_context_match_threshold: 0.4,
             scan_context_lidar_height_m: 2.0,
             scan_reach_share: 0.95,
-            closure_alternative_places: true,
-            closure_alternative_places_min_pressure: 0.8,
             closure_likelihood_visibility: true,
             closure_likelihood_width_samples: 500,
             learned_odometry_error_estimate_from_closures: true,

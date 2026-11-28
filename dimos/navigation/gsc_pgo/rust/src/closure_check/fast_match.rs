@@ -303,7 +303,6 @@ impl ClosureSearch {
                 look_alikes,
                 error_estimate_sums,
                 base,
-                retry: None,
                 fast_s: 0.0,
             }));
         }
@@ -313,7 +312,6 @@ impl ClosureSearch {
             diag,
             accepted: Some((rotation_offset, translation_offset, score, noise)),
             timing,
-            retry: None,
         })
     }
 }

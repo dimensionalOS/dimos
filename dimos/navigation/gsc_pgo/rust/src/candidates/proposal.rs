@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! Stage 2, finding candidates: the newest keyframe's place match (scan context, else the nearest keyframe by position)
-//! becomes the waiting proposal; a rejected match's next alternative is offered again.
+//! becomes the waiting proposal.
 
 use crate::candidates::landmark_proposal::LandmarkPair;
 use crate::candidates::similarity_discovery;
@@ -30,9 +30,6 @@ pub struct ClosureProposal {
     pub(crate) similarity: f32,
     /// Every earlier keyframe's ring-key distance (the top k in order), for the search's look-alike count.
     pub(crate) ranked: Vec<(f32, usize)>,
-    /// The keyframe's other scan-context matches still untried (distance, index, shift), and the tries so far.
-    pub(crate) alternatives: Vec<(f32, usize, i32)>,
-    pub(crate) tries: usize,
     /// A landmark seen from both keyframes (`inputs_only`), which seeds the ICP instead of a place match.
     pub(crate) landmark_pair: Option<LandmarkPair>,
 }
@@ -80,7 +77,7 @@ impl GscPgo {
 
         // stage 2, similarity discovery: scan context, else the nearest past keyframe by position
         let t0 = std::time::Instant::now();
-        let (scan_context_target, sector_shift, sc_best, sc_second, ranked, alternatives) =
+        let (scan_context_target, sector_shift, sc_best, sc_second, ranked) =
             self.search_by_scan_context();
         let lookup_s = t0.elapsed().as_secs_f64();
         self.timing.scan_context_s += lookup_s;
@@ -110,8 +107,6 @@ impl GscPgo {
             sector_shift,
             similarity,
             ranked,
-            alternatives,
-            tries: 0,
             landmark_pair: None,
         };
         self.offer_proposal(proposal);
@@ -131,57 +126,5 @@ impl GscPgo {
         let mut diag = loser.diag;
         diag.outcome = "outranked";
         self.record_search(diag);
-    }
-
-    /// Offer the rejected keyframe again at its next scan-context match while tries remain (`closure_alternative_places`).
-    pub(crate) fn retry_alternative(
-        &mut self,
-        rejected: &ClosureCandidateDiag,
-        ranked: Vec<(f32, usize)>,
-        mut alternatives: Vec<(f32, usize, i32)>,
-        tries: usize,
-    ) {
-        if !self.config.closure_alternative_places
-            || rejected.pressure < self.config.closure_alternative_places_min_pressure
-            || alternatives.is_empty()
-            || rejected.source_id >= self.key_poses.len()
-        {
-            return;
-        }
-        // extra tries grow with pressure under a square root: retries far down the match list rarely close
-        let extra = (1.0 / (1.0 - rejected.pressure))
-            .ceil()
-            .min(self.scan_context_config.candidate_top_k.saturating_sub(1) as f64);
-        let allowed = 1 + extra.sqrt().floor() as usize;
-        if tries >= allowed {
-            return;
-        }
-        let (distance, target_idx, sector_shift) = alternatives.remove(0);
-        let mut diag = ClosureCandidateDiag::new(
-            rejected.source_id,
-            rejected.source_time,
-            rejected.source_xyz,
-        );
-        diag.descriptor_occupancy = rejected.descriptor_occupancy;
-        diag.from_scan_context = true;
-        diag.target_id = target_idx as i64;
-        diag.target_time = self.key_poses.fixed(target_idx).time;
-        diag.target_xyz = self.key_poses.position(target_idx);
-        diag.candidate_distance = mat3::norm(&mat3::sub(&diag.source_xyz, &diag.target_xyz));
-        diag.scan_context_best = distance;
-        diag.scan_context_second = rejected.scan_context_second;
-        diag.cost_lookup_s = 0.0;
-        diag.speed_mps = self.recent_speed();
-        diag.scan_index_proposed = self.scans_seen;
-        self.offer_proposal(ClosureProposal {
-            diag,
-            target_idx,
-            sector_shift,
-            similarity: distance,
-            ranked,
-            alternatives,
-            tries,
-            landmark_pair: None,
-        });
     }
 }

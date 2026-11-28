@@ -59,8 +59,6 @@ pub struct ClosureSearch {
     pub(crate) keyframe_reach: (f64, usize),
     pub(crate) error_estimate: [f64; 4],
     pub(crate) solved_relative_covariance: Option<(usize, Arc<Vec<Mat3>>)>,
-    pub(crate) alternatives: Vec<(f32, usize, i32)>,
-    pub(crate) tries: usize,
     /// The ICP cache the search's cloud computations go through (`icp_cache`), if any.
     pub(crate) icp_cache: Option<Arc<dyn crate::closure_check::alignment_memo::AlignmentCache>>,
     /// Each keyframe's voxelized scan and range image, built once and shared by every closure search.
@@ -83,8 +81,6 @@ pub struct ClosureSearchResult {
     pub(crate) diag: ClosureCandidateDiag,
     pub(crate) accepted: Option<(Mat3, Vec3, f64, Noise)>,
     pub(crate) timing: TimingStats,
-    /// The search's place-recognition inputs, for a retry on the next alternative (`closure_alternative_places`).
-    pub(crate) retry: Option<RetryInputs>,
 }
 
 impl ClosureSearchResult {
@@ -99,18 +95,14 @@ impl ClosureSearchResult {
         diag.cost_search_s = t.search_s;
         diag.cost_gates_s = t.search_s - t.submap_s - t.degeneracy_s - t.icp_s - t.extended_icp_s;
     }
-    /// A match the verification buffer dropped (`verification_buffer_slots`): a rejection, its alternatives still open.
+    /// A match the verification buffer dropped (`verification_buffer_slots`): a rejection.
     pub(crate) fn dropped(pending: PendingExtension) -> ClosureSearchResult {
         let mut result = rejected(pending.diag, "verification_dropped", pending.timing);
         result.timing.search_s = pending.fast_s;
         result.finalize_costs();
-        result.retry = pending.retry;
         result
     }
 }
-
-/// A search's place-recognition inputs for a retry: ring-key distances, the top-k matches under the threshold, and the next alternative.
-pub(crate) type RetryInputs = (Vec<(f32, usize)>, Vec<(f32, usize, i32)>, usize);
 
 /// Where a search stands after its fast match: decided, or inside the uncertainty range and handed to the extension.
 #[allow(clippy::large_enum_variant)]
@@ -130,18 +122,12 @@ pub(crate) fn rejected(
         diag,
         accepted: None,
         timing,
-        retry: None,
     }
 }
 
 impl ClosureSearch {
     /// Fast match (`schedule::closure_search`): up to the extension; a clear pass/fail is decided here, else `SearchStage::Extend`.
     pub(crate) fn run_stage(mut self) -> SearchStage {
-        let retry = (
-            self.ranked.clone(),
-            std::mem::take(&mut self.alternatives),
-            self.tries,
-        );
         let (started, dumps) = (std::time::Instant::now(), self.dump_s.clone());
         self.prepare();
         let stage = self.search_stage();
@@ -150,12 +136,10 @@ impl ClosureSearch {
             SearchStage::Done(mut result) => {
                 result.timing.search_s = seconds;
                 result.finalize_costs();
-                result.retry = Some(retry);
                 SearchStage::Done(result)
             }
             SearchStage::Extend(mut pending) => {
                 pending.fast_s = seconds;
-                pending.retry = Some(retry);
                 SearchStage::Extend(pending)
             }
         }
@@ -367,8 +351,6 @@ impl GscPgo {
             diag.cost_begin_s = seconds;
             diag.map_keyframes = search.key_poses.len();
             diag.scan_context_candidates = search.ranked.len();
-            diag.alternatives_left = search.alternatives.len();
-            diag.alternative_try = search.tries;
         }
         search
     }
@@ -378,8 +360,6 @@ impl GscPgo {
             target_idx,
             sector_shift,
             ranked,
-            alternatives,
-            tries,
             landmark_pair,
             ..
         } = self.waiting_proposal.take()?;
@@ -444,8 +424,6 @@ impl GscPgo {
             scan_context_config: self.scan_context_config,
             ranked,
             judged_yanks: Vec::new(),
-            alternatives,
-            tries: tries + 1,
             icp_cache: self.icp_cache.clone(),
             keyframe_clouds: self.keyframe_clouds.clone(),
             debug_io_s: std::cell::Cell::new(0.0),
@@ -466,7 +444,6 @@ impl GscPgo {
             mut diag,
             accepted,
             timing,
-            retry,
         } = result;
         diag.scan_index_finished = self.scans_seen;
         self.timing.submap_s += timing.submap_s;
@@ -475,9 +452,6 @@ impl GscPgo {
         self.timing.extended_icp_s += timing.extended_icp_s;
         self.timing.search_s += timing.search_s;
         let Some((rotation_offset, translation_offset, score, noise)) = accepted else {
-            if let Some((ranked, alternatives, tries)) = retry {
-                self.retry_alternative(&diag, ranked, alternatives, tries);
-            }
             self.record_search(diag);
             return;
         };

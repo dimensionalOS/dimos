@@ -17,7 +17,7 @@
 
 use crate::candidates::similarity_discovery;
 use crate::closure_check::connection_fit::{dump_icp, icp, IcpParams, IcpResult};
-use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult, RetryInputs};
+use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult};
 use crate::diagnostics::ClosureCandidateDiag;
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{transform_cloud, KdForest, PointCloud};
@@ -34,14 +34,12 @@ pub struct PendingExtension {
     pub(crate) look_alikes: similarity_discovery::LookAlikes,
     pub(crate) error_estimate_sums: Option<Vec<crate::loop_overlap::Sums>>,
     pub(crate) base: f64,
-    pub(crate) retry: Option<RetryInputs>,
     pub(crate) fast_s: f64,
 }
 
 impl PendingExtension {
     /// Verification stage: extension rounds and the yank verdict; the result's seconds include the fast match's.
     pub(crate) fn run(mut self) -> ClosureSearchResult {
-        let retry = self.retry.take();
         let fast_s = self.fast_s;
         let dumps = self.search.dump_s.clone();
         let dumped_before = *dumps.lock().expect("dump seconds");
@@ -50,7 +48,6 @@ impl PendingExtension {
         let dumped = *dumps.lock().expect("dump seconds") - dumped_before;
         result.timing.search_s = fast_s + started.elapsed().as_secs_f64() - dumped;
         result.finalize_costs();
-        result.retry = retry;
         result
     }
     fn extend(self) -> ClosureSearchResult {
@@ -100,7 +97,6 @@ impl PendingExtension {
             diag,
             accepted: Some((rotation_offset, translation_offset, score, noise)),
             timing,
-            retry: None,
         }
     }
 }

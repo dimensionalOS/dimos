@@ -114,7 +114,7 @@ impl GscPgo {
     /// Per keyframe, the closure search: land due jobs (`wait`: lockstep), buffer this keyframe's proposal, and fill free
     /// workers.
     pub fn step_closure_search(&mut self, wait: bool) {
-        // 3-6. searches whose hold passed land: an accepted one is committed (`closures`), a rejected one may retry
+        // 3-6. searches whose hold passed land: an accepted one is committed (`closures`)
         self.land_due_closure_searches(wait, false);
         // 2. this keyframe's place match becomes the waiting proposal if it beats the one waiting
         self.propose_closure();

@@ -100,7 +100,7 @@ pub struct ClosureCandidateDiag {
     pub cloud_ratios: Vec<f64>,
     /// Each extension step's alignment distance from the previous at the source keyframe (inlier distances; `compounding_agreement_sensitivity`).
     pub cloud_agreement: Vec<f64>,
-    /// Search cost in seconds per step (NaN where it did not run; lookup 0 for a retry), for fitting pre-search cost estimates.
+    /// Search cost in seconds per step (NaN where it did not run), for fitting pre-search cost estimates.
     pub cost_lookup_s: f64,
     pub cost_begin_s: f64,
     pub cost_submap_s: f64,
@@ -110,11 +110,9 @@ pub struct ClosureCandidateDiag {
     pub cost_extension_rounds_s: Vec<f64>,
     pub cost_gates_s: f64,
     pub cost_search_s: f64,
-    /// Known before the search: map size, scan-context candidates, alternatives (try 1 = best), clouds, ICP points, speed (m/s), scan indices.
+    /// Known before the search: map size, scan-context candidates, clouds, ICP points, speed (m/s), scan indices.
     pub map_keyframes: usize,
     pub scan_context_candidates: usize,
-    pub alternatives_left: usize,
-    pub alternative_try: usize,
     pub extension_clouds_planned: usize,
     pub extension_clouds_used: usize,
     pub single_source_points: usize,
@@ -205,8 +203,6 @@ impl ClosureCandidateDiag {
             cost_search_s: f64::NAN,
             map_keyframes: 0,
             scan_context_candidates: 0,
-            alternatives_left: 0,
-            alternative_try: 0,
             extension_clouds_planned: 0,
             extension_clouds_used: 0,
             single_source_points: 0,

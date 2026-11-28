@@ -179,7 +179,7 @@ impl GscPgo {
     fn jobs_of(&self, kind: JobKind) -> usize {
         self.closure_searches.iter().filter(|job| job.kind == kind).count()
     }
-    /// Move the waiting proposal (new match or a rejected search's next alternative) into the scan-context buffer.
+    /// Move the waiting proposal into the scan-context buffer.
     pub(crate) fn buffer_waiting_proposal(&mut self) {
         if let Some(proposal) = self.waiting_proposal.take() {
             self.sc_arrivals += 1;
@@ -339,8 +339,6 @@ impl GscPgo {
                 .expect("a due job is out");
             let job = self.closure_searches.remove(index).expect("index found above");
             self.land_closure_search(job);
-            // a rejected search's next alternative joins the scan-context buffer as its result lands
-            self.buffer_waiting_proposal();
         }
         self.trim_search_scan_times();
         due.len()
@@ -453,7 +451,7 @@ impl GscPgo {
             .map(points)
             .sum::<usize>();
         let (source, target) = (source_points.max(1) as f64, target_points.max(2) as f64);
-        // lookup grows with the map (none for a retry)
+        // lookup grows with the map (none when no scan-context lookup ran)
         let lookup = if search.diag.cost_lookup_s > 0.0 {
             config.deterministic_config.fast_match_scans_per_keyframe * search.diag.map_keyframes as f64
         } else {

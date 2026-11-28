@@ -105,8 +105,6 @@ class PGOConfig(NativeModuleConfig):
     closure_icp_target_resolution_m: float = 0.15
     # stop single-scan ICP once its fitness can no longer pass the gate
     closure_icp_early_stop: bool = True
-    # retry alternative places only at or above this pressure
-    closure_alternative_places_min_pressure: float = 0.8
     # drop points a scan re-sends from the previous scan (Go2 L1 republishes its last seconds)
     drop_reseen_points: bool = True
     # min points per keyframe cloud; a due keyframe aggregates scans until reached (0 = off)
@@ -189,8 +187,6 @@ class PGOConfig(NativeModuleConfig):
     closure_icp_dump_dir: str = ""
     # re-check a weak match on the last 2, 4, 8, ... (up to this many) keyframes (0 = off)
     closure_extended_icp_max_keyframes: int = 16
-    # after a rejection, try the next scan-context match (up to 1 + floor(sqrt(min(ceil(1/(1-pressure)), top_k-1))))
-    closure_alternative_places: bool = True
     # closure likelihood ratio ignores source points no target scan saw
     closure_likelihood_visibility: bool = True
     # the likelihood's width (median thickness and spacing) is measured on about this many points per cloud; the
