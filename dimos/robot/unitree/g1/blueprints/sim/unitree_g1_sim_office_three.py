@@ -19,48 +19,23 @@ Only ``main`` takes ``cmd_vel`` from outside its namespace, so what drives one G
 ``left`` and ``right`` stand under their own walkers.
 """
 
-import math
-
-from pydantic import Field
-
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
-from dimos.core.hardware_module import Mount, Mounts
-from dimos.robot.assets.model import UsdModel
+from dimos.core.hardware_module import Mount
 from dimos.robot.unitree.g1.body_sim import G1_ODOM_TF, G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
 from dimos.sim2.camera import SimCamera
 from dimos.sim2.livox import LivoxSim
 from dimos.sim2.mujoco.sim import MujocoSim
 from dimos.sim2.odom_tf import OdomTf
-from dimos.sim2.scene import SpawnMounts, scene_usd, spawn_frames_in_file
+from dimos.sim2.scene import SpawnMounts
 from dimos.sim2.sim import on_mount, sim
-from dimos.simulation.scenes.office_555.room import SCENE, Office555, Office555Config
-
-# A room camera (x forward) off the spots' corner, turned to see all three apart and 22 degrees down at their waists.
-WATCHING = ((-3.5, -10.0, 2.4), (0.0, math.radians(22), math.radians(42)))
-
-
-class Office555WatchedConfig(Office555Config):
-    usd: UsdModel = Field(
-        default_factory=lambda: scene_usd(SCENE).with_frames(
-            {"watching": ("office_555", *WATCHING)}
-        )
-    )
-
-
-class _WatchedMounts(SpawnMounts):
-    """Office 555's spawn points and the room camera's mount, read from the scene the first time one is asked for."""
-
-    def _read(self) -> None:
-        if "_frames" not in vars(self):
-            Mounts.__init__(self, *spawn_frames_in_file(self._path), watching="office_555/watching")
+from dimos.simulation.scenes.office_555.room import SCENE, Office555
 
 
 class Office555Watched(Office555):
-    """Office 555 with a room camera mount, ``watching``, that sees its main, left and right spots."""
+    """Office 555 with its room camera mount, ``watching`` (a site of its USD), that sees its main, left and right spots."""
 
-    config: Office555WatchedConfig
-    mounts = _WatchedMounts(SCENE)
+    mounts = SpawnMounts(SCENE, watching="office_555/watching")
 
 
 def _g1(spot: Mount, driven: bool) -> MetaBlueprint:
