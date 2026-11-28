@@ -34,6 +34,7 @@ from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2 import scene
 from dimos.sim2.scene import (
     LOGISTICS,
+    TOY,
     SimScene,
     SimSceneConfig,
     SpawnMounts,
@@ -42,7 +43,6 @@ from dimos.sim2.scene import (
     scene_usd,
     spawn_frames_in_file,
     spawn_volume_paths,
-    toy_robot,
 )
 from dimos.sim2.sim import compose_usds
 from dimos.simulation.scenes.office_555.room import SCENE
@@ -377,10 +377,10 @@ def test_a_robot_is_placed_only_where_it_fits_its_spawn_point(
         )
     )
     assert spawn_volume_paths(logistics) == {f"/{_SPOT}/volume"}
-    toy = usd_under_namespace(toy_robot().usd.replace("(9, 9, 9)", toy_at), _SPOT)
+    toy = usd_under_namespace(UsdModel.from_file(TOY).usd.replace("(9, 9, 9)", toy_at), _SPOT)
     usds = [(scene_usd(logistics).usd, None), (toy, _SPOT)]
     if refusal is None:
-        assert f"{_SPOT}/{toy_robot().root_link}" in compose_usds(usds).frame_names()
+        assert f"{_SPOT}/{UsdModel.from_file(TOY).root_link}" in compose_usds(usds).frame_names()
     else:
         with pytest.raises(ValueError, match=refusal):
             compose_usds(usds)

@@ -30,7 +30,7 @@ from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.hardware_module import HardwareSpec, Mount
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
-from dimos.sim2.scene import LOGISTICS, Logistics, toy_robot
+from dimos.sim2.scene import LOGISTICS, TOY, Logistics
 from dimos.sim2.sim import (
     SimulatedRobot,
     SimulatedRobotSpec,
@@ -51,7 +51,7 @@ _ROOM = UsdModel.from_file(LOGISTICS).with_frames({"dog": ("logistics", (0, 0, 0
 
 
 def _dog(namespace: str = _SPOT) -> str:
-    return usd_under_namespace(toy_robot().usd, namespace)
+    return usd_under_namespace(UsdModel.from_file(TOY).usd, namespace)
 
 
 def test_a_world_needs_exactly_one_unmounted_usd_and_mounts_something_offers() -> None:
@@ -78,9 +78,14 @@ def test_the_sim_finds_parts_by_their_rpcs_names_robots_once_and_imports_no_engi
     assert meeting(HardwareSpec, [room, dog, other]) == [room, dog]
     assert meeting(SimulatedRobotSpec, [room, dog, other]) == [dog]
     with pytest.raises(ValueError, match="duplicate"):
-        validate([SimulatedRobot("dog", toy_robot()), SimulatedRobot("dog", toy_robot())])
+        validate(
+            [
+                SimulatedRobot("dog", UsdModel.from_file(TOY)),
+                SimulatedRobot("dog", UsdModel.from_file(TOY)),
+            ]
+        )
     with pytest.raises(ValueError, match="namespace"):
-        validate([SimulatedRobot("", toy_robot())])
+        validate([SimulatedRobot("", UsdModel.from_file(TOY))])
 
     choice = sim({"mujoco": SimWorld.blueprint(), "other": SimWorld.blueprint()}, default="mujoco")
     assert (choice.name, choice.default, set(choice.choices)) == (
