@@ -30,9 +30,10 @@ pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
+from dimos.robot.assets.usd_utils.frames import usd_with_frame_names
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.robot.unitree.go2 import webrtc_sim
-from dimos.robot.unitree.go2.webrtc_sim import BODY, SERVOS, Go2WebRtcSim, go2_usd
+from dimos.robot.unitree.go2.webrtc_sim import BODY, SERVOS, Go2WebRtcSim, Go2WebRtcSimConfig
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.scene import LOGISTICS, scene_usd
@@ -42,8 +43,14 @@ _SPOT = "logistics/spawns/go2"
 
 
 def _world() -> MujocoBackend:
-    go2 = go2_usd()
-    served = usd_under_namespace(resolve_usd_assets(go2.usd, str(go2.asset_root)), _SPOT)
+    go2 = Go2WebRtcSimConfig().usd
+    # Its camera named as a frame, as the hardware.usda it provides names it.
+    named = usd_with_frame_names(
+        resolve_usd_assets(go2.usd, str(go2.asset_root)),
+        _SPOT,
+        {f"{BODY}/camera_link": f"{_SPOT}/camera_link"},
+    )
+    served = usd_under_namespace(named, _SPOT)
     scene = resolve_usd_assets(scene_usd(LOGISTICS).usd, str(LOGISTICS.parent))
     world = compose_usds([(scene, None), (served, _SPOT)])
     return MujocoBackend(world, [SimulatedRobot(_SPOT, go2, free=False)])
@@ -51,7 +58,8 @@ def _world() -> MujocoBackend:
 
 def _drive(backend: MujocoBackend, velocity: tuple[float, ...], seconds: float) -> Iterator[None]:
     """Steps the world with its servos commanded at `velocity`, yielding after every step."""
-    gains = tuple(usd_drives(go2_usd().usd, go2_usd().asset_root)[name][1] for name in SERVOS)
+    go2 = Go2WebRtcSimConfig().usd
+    gains = tuple(usd_drives(go2.usd, go2.asset_root)[name][1] for name in SERVOS)
     for _ in range(round(seconds / backend.model.opt.timestep)):
         backend.apply([JointCommand(_SPOT, SERVOS, velocity=velocity, kp=(0.0,) * 3, kd=gains)])
         backend._apply_pending()
@@ -63,7 +71,10 @@ def test_driven_its_body_tracks_its_servos_stays_up_and_stops_nose_first_at_a_wa
     """Its body moves at its commanded velocities without falling or rising; then, driven nose first into the logistics room's north wall 5 m off, it stops there and its camera stays beyond its near plane."""
     backend = _world()
     servo = {name: backend.data.joint(f"{_SPOT}/{name}") for name in SERVOS}
-    base, camera = (backend.data.body(f"{_SPOT}/{name}") for name in ("base_link", "camera_link"))
+    base, camera = (
+        backend.data.body(f"{_SPOT}/base_link"),
+        backend.data.site(f"{_SPOT}/camera_link"),
+    )
     mujoco.mj_forward(backend.model, backend.data)
     height = float(base.xpos[2])
     spawn_qpos, spawn_qvel = backend.data.qpos.copy(), backend.data.qvel.copy()
