@@ -109,7 +109,7 @@ def _provided(files: HardwareFiles) -> dict[str, bytes]:
     provided = {}
     for uri in _uris(files):
         reply = files.reply(FileInfo(uri))
-        assert reply is not None and reply.content is not None, uri
+        assert reply.content is not None, uri
         provided[uri] = reply.content
     return provided
 
@@ -118,26 +118,26 @@ def test_a_request_holding_the_current_sha256_gets_only_the_header(tmp_path: Pat
     files = _files(tmp_path)
     for uri in _uris(files):
         full = files.reply(FileInfo(uri))
-        assert full is not None and full.content is not None
+        assert full.content is not None
         assert full.sha256 == asset_hash(full.content)
 
         header = files.reply(FileInfo(uri, full.sha256))
-        assert header is not None
         assert (header.uri, header.sha256, header.content) == (uri, full.sha256, None)
 
         stale = files.reply(FileInfo(uri, "sha256:" + "0" * 64))
-        assert stale is not None and stale.content == full.content
+        assert stale.content == full.content
 
 
 @pytest.mark.parametrize(
     "uri", ["/etc/passwd", "../robot.usda", "robot/../../robot.usda", "", "not/provided.obj"]
 )
-def test_a_uri_it_did_not_publish_gets_no_reply(tmp_path: Path, uri: str) -> None:
+def test_a_uri_it_did_not_publish_gets_a_header_with_no_sha256(tmp_path: Path, uri: str) -> None:
     files = _files(tmp_path)
-    absolute = tmp_path / "robot" / "meshes" / "hull.obj"
+    absolute = str(tmp_path / "robot" / "meshes" / "hull.obj")
 
-    assert files.reply(FileInfo(uri)) is None
-    assert files.reply(FileInfo(str(absolute))) is None
+    for asked in (uri, absolute):
+        reply = files.reply(FileInfo(asked))
+        assert (reply.uri, reply.sha256, reply.content) == (asked, None, None)
 
 
 def test_no_provided_file_or_uri_holds_a_host_path_nested_layers_included(tmp_path: Path) -> None:
