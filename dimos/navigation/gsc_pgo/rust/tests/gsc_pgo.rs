@@ -12,14 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Unit tests for voxel downsampling, ICP (recovers a known transform) and normal-scatter degeneracy.
+//! Unit tests for voxel downsampling and ICP (recovers a known transform).
 
 #![allow(clippy::needless_range_loop)]
 
 use dimos_gsc_pgo::closure_check::connection_fit::{icp, IcpParams};
 use dimos_gsc_pgo::mat3;
 use dimos_gsc_pgo::pointcloud::{voxel_downsample, KdTree};
-use dimos_gsc_pgo::closure_check::uniqueness::degeneracy;
 
 #[test]
 fn voxel_downsample_emits_per_voxel_centroids() {
@@ -54,21 +53,6 @@ fn voxel_downsample_emits_per_voxel_centroids() {
     );
     // resolution <= 0 passes through
     assert_eq!(voxel_downsample(&cloud, 0.0).len(), cloud.len());
-}
-
-/// Three orthogonal regular wall grids (floor, y=0, x=0).
-fn synthetic_corner_cloud() -> Vec<[f32; 3]> {
-    let mut cloud = Vec::new();
-    for i in 0..20 {
-        for j in 0..20 {
-            let a = i as f32 * 0.25;
-            let b = j as f32 * 0.25;
-            cloud.push([a, b, 0.0]); // floor z=0
-            cloud.push([a, 0.0, b]); // wall y=0
-            cloud.push([0.0, a, b]); // wall x=0
-        }
-    }
-    cloud
 }
 
 /// A seeded pseudo-random three-wall cloud (a regular lattice makes ICP correspondences alias).
@@ -130,29 +114,4 @@ fn icp_recovers_known_transform() {
         translation_err < 1e-2,
         "translation recovered: err {translation_err} m"
     );
-}
-
-#[test]
-fn cloud_degeneracy_separates_planes_from_corners() {
-    let mut plane = Vec::new();
-    for i in 0..30 {
-        for j in 0..30 {
-            plane.push([i as f32 * 0.2, j as f32 * 0.2, 0.0]);
-        }
-    }
-    let e_min = degeneracy(&plane);
-    assert!(
-        (0.0..0.01).contains(&e_min),
-        "flat plane is degenerate: e_min {e_min}"
-    );
-
-    let corner = synthetic_corner_cloud();
-    let e_min = degeneracy(&corner);
-    assert!(
-        e_min > 0.15,
-        "corner scene constrains all axes: e_min {e_min}"
-    );
-
-    // no point with the 3 neighbours a plane needs -> the -1 sentinel
-    assert_eq!(degeneracy(&plane[..2]), -1.0);
 }

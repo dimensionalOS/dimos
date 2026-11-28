@@ -169,12 +169,6 @@ pub struct Config {
     /// Structure-spread gate: minimum occupied Scan-Context cells. 0 disables. Rule: the fewest cells (of rings x
     /// sectors) a scan must fill to be told apart from other places; open ground or a scan of one wall fills few.
     pub closure_min_occupancy: i32,
-    /// Observability gate (Zhang 2016 / X-ICP degeneracy factor): the share of a scan's surface-normal scatter along its
-    /// least-constrained direction (0 = a plane or corridor a fit can slide along, 1/3 = every direction equally) under
-    /// which it is not fit. 0 disables. Rule: the least share of the scan's surfaces that must face its weakest direction
-    /// for a single fit to pin it; the fit's covariance already widens along weak directions, so this only spares the
-    /// fit's compute. 0.05 is 0.0.6's, not derived.
-    pub closure_min_degeneracy: f64,
     /// k (> 0) in the yank gate's required confidence 1 - exp(-yank_stdevs^2 / 2k^2): the yank is measured in k
     /// predicted standard deviations. Rule: 1 when the graph's and the closure's covariances are as stated; k > 1 widens
     /// both by k for covariances believed too small.
@@ -444,7 +438,6 @@ impl Default for Config {
             closure_target_extra_keyframes: 3,
             submap_resolution: 0.1,
             closure_min_occupancy: 80,
-            closure_min_degeneracy: 0.05,
             closure_yank_gate_width: 1.0,
             closure_yank_drift_range: 113.0,
             closure_extension_skip_unreachable: true,

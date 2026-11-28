@@ -141,7 +141,7 @@ fn main() {
     let mut time = 1.0e9;
     let total_scans = (hours * 3600.0 * rate) as usize;
     let started = std::time::Instant::now();
-    let mut last_report = (0.0f64, 0usize, 0usize, 0usize, [0.0f64; 10]);
+    let mut last_report = (0.0f64, 0usize, 0usize, 0usize, [0.0f64; 9]);
     let (mut peak_rss, mut peak_heap) = (0.0f64, 0.0f64);
     for scan in 0..total_scans {
         // drive toward the next corner, turning at up to 0.8 rad/s

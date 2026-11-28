@@ -128,6 +128,13 @@ pub(crate) fn closure_noise(information: &Mat6, floor: &[f64; 6]) -> Option<Nois
     }))
 }
 
+/// A closure's sd (m) along its least-constrained translation direction: the square root of its translation block's
+/// largest eigenvalue.
+pub(crate) fn weakest_translation_sd(noise: &Noise) -> f64 {
+    let translation: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+    mat3::jacobi_eigen(translation).0.iter().fold(0.0f64, |m, v| m.max(*v)).sqrt()
+}
+
 #[cfg(test)]
 mod fit_information_tests {
     use super::*;
@@ -163,6 +170,30 @@ mod fit_information_tests {
         assert!((0..6).all(|k| variance(k).is_finite() && variance(k) > 0.0), "{:?}", noise.covariance);
         // z is held by every point; x, y and yaw by none
         assert!(variance(3) > 1e6 * variance(5) && variance(4) > 1e6 * variance(5) && variance(2) > 1e6 * variance(5));
+        // so the degeneracy gate's sd (the slide along the plane) is far past any search radius, the floor or not
+        let floored = closure_noise(&information, &quantization_floor(0.15, 0.1, 4.0)).expect("positive");
+        assert!(weakest_translation_sd(&floored) > 1e3, "{}", weakest_translation_sd(&floored));
+    }
+
+    /// A room corner pins every translation: its weakest sd is the grid floor's scale (cm), far under a search radius.
+    #[test]
+    fn a_corner_pins_every_translation_direction() {
+        let target = corner(0.1);
+        let tree = KdTree::build(&target);
+        let params = IcpParams {
+            max_iterations: 1,
+            max_correspondence_distance: 1.0,
+            inlier_squared_distance: 0.04,
+            point_to_plane: true,
+            settled_motion: 0.0,
+        };
+        let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
+            (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
+        let information = fit_information(&target, &target, &tree, &params, &normals).expect("enough residuals");
+        let noise = closure_noise(&information, &quantization_floor(0.15, 0.1, 4.0)).expect("positive");
+        let floor_sd = quantization_floor(0.15, 0.1, 0.0)[3].sqrt();
+        let sd = weakest_translation_sd(&noise);
+        assert!(sd >= floor_sd * (1.0 - 1e-9) && sd < 2.0 * floor_sd, "weakest sd {sd} vs floor {floor_sd}");
     }
 
     /// A room corner (floor and two walls) sampled every `step` along one axis and 0.1 m along the other, each point

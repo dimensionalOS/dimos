@@ -36,7 +36,6 @@ pub mod alignment_memo;
 pub mod clouds;
 pub mod connection_fit;
 pub mod fast_match;
-pub mod uniqueness;
 
 /// The ICP half of a closure search, on its own keyframe copy so it runs off the scan thread (`begin_closure_search` -> `finish_closure_search`).
 pub struct ClosureSearch {
@@ -89,11 +88,10 @@ impl ClosureSearchResult {
         let (t, diag) = (&self.timing, &mut self.diag);
         let ran = |seconds: f64, ran: bool| if ran { seconds } else { f64::NAN };
         diag.cost_submap_s = t.submap_s;
-        diag.cost_degeneracy_s = t.degeneracy_s;
         diag.cost_icp_s = ran(t.icp_s, !diag.icp_fitness.is_nan());
         diag.cost_extension_s = ran(t.extended_icp_s, !diag.cost_extension_rounds_s.is_empty());
         diag.cost_search_s = t.search_s;
-        diag.cost_gates_s = t.search_s - t.submap_s - t.degeneracy_s - t.icp_s - t.extended_icp_s;
+        diag.cost_gates_s = t.search_s - t.submap_s - t.icp_s - t.extended_icp_s;
     }
     /// A match the verification buffer dropped (`verification_buffer_slots`): a rejection.
     pub(crate) fn dropped(pending: PendingExtension) -> ClosureSearchResult {
@@ -228,6 +226,13 @@ impl ClosureSearch {
             self.mean_reach,
         );
         crate::closure_check::connection_fit::closure_noise(&information, &floor)
+    }
+    /// Whether a closure of this noise is degenerate: along its least-constrained translation direction its sd exceeds
+    /// `closure_search_radius`, so the fit places the scan no better than the area searched (a plane or corridor it
+    /// slides along). Its weakest sd goes in the diagnostics.
+    pub(crate) fn degenerate(&self, noise: &Noise, diag: &mut ClosureCandidateDiag) -> bool {
+        diag.weakest_translation_sd_m = crate::closure_check::connection_fit::weakest_translation_sd(noise);
+        !(diag.weakest_translation_sd_m <= self.config.closure_search_radius)
     }
     /// The single fit's target grid (m): the target stack is on the submap grid, then thinned to the ICP target grid.
     pub(crate) fn single_fit_target_grid(&self) -> f64 {
@@ -448,7 +453,6 @@ impl GscPgo {
         diag.scan_index_finished = self.scans_seen;
         self.timing.submap_s += timing.submap_s;
         self.timing.icp_s += timing.icp_s;
-        self.timing.degeneracy_s += timing.degeneracy_s;
         self.timing.extended_icp_s += timing.extended_icp_s;
         self.timing.search_s += timing.search_s;
         let Some((rotation_offset, translation_offset, score, noise)) = accepted else {

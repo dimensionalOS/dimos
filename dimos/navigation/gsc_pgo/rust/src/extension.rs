@@ -92,6 +92,9 @@ impl PendingExtension {
         let Some(noise) = search.measured_noise(&extended) else {
             return rejected(diag, "icp_reject", timing);
         };
+        if search.degenerate(&noise, &mut diag) {
+            return rejected(diag, "degeneracy_reject", timing);
+        }
         diag.outcome = "accepted";
         ClosureSearchResult {
             diag,

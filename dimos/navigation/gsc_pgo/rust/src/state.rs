@@ -165,7 +165,6 @@ pub(crate) struct TimingStats {
     pub(crate) scan_context_s: f64,
     pub(crate) submap_s: f64,
     pub(crate) icp_s: f64,
-    pub(crate) degeneracy_s: f64,
     pub(crate) extended_icp_s: f64,
     pub(crate) solve_s: f64,
     /// `add_key_pose` without the pressure check (drop-reseen, aggregation, voxelizing, keyframe, descriptor).

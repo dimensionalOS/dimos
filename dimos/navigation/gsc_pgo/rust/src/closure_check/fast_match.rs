@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 3's fast match (`ClosureSearch::search_stage`): degeneracy, single-scan ICP, the uninformative bound, evidence, then the
+//! Stage 3's fast match (`ClosureSearch::search_stage`): single-scan ICP, degeneracy, the uninformative bound, evidence, then the
 //! yank gate on the single scan: a clear pass or fail is decided here, a match inside the uncertainty range goes to the extension.
 
 use crate::candidates::similarity_discovery;
 use crate::closure_check::connection_fit::{dump_icp, IcpParams};
-use crate::closure_check::{rejected, uniqueness, ClosureSearch, ClosureSearchResult, SearchStage};
+use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult, SearchStage};
 use crate::diagnostics::ClosureCandidateDiag;
 use crate::extension::PendingExtension;
 use crate::mat3::{self, Mat3, Vec3};
@@ -31,7 +31,7 @@ impl ClosureSearch {
         let (init_rotation, init_translation) = (self.init_rotation, self.init_translation);
         let mut timing = TimingStats::default();
         let half_range = self.config.target_half_range(1);
-        // source scan (all the degeneracy gate reads) and target submap + tree, built lazily (never on full cache hits); build seconds kept apart
+        // source scan and target submap + tree, built lazily (never on full cache hits); build seconds kept apart
         let built_s = std::cell::Cell::new(0.0);
         let source_cell = std::cell::OnceCell::new();
         let source_cloud = || -> &PointCloud {
@@ -72,21 +72,6 @@ impl ClosureSearch {
         let memo_alignment = |tag: &str, at: usize, compute: &mut dyn FnMut() -> Vec<f64>| -> Vec<f64> {
             self.memo_alignment(&key_suffix, tag, at, compute)
         };
-
-        // Observability gate: a degenerate source scan leaves in-plane alignment unconstrained; source-only, so it runs before ICP
-        let degenerate = |degeneracy_min: f32| {
-            self.config.closure_min_degeneracy > 0.0
-                && degeneracy_min >= 0.0
-                && (degeneracy_min as f64) < self.config.closure_min_degeneracy
-        };
-        let (t0, built_before) = (std::time::Instant::now(), built_s.get());
-        diag.degeneracy_min = memo("deg", &mut || {
-            vec![uniqueness::degeneracy(source_cloud()) as f64]
-        })[0] as f32;
-        timing.degeneracy_s += t0.elapsed().as_secs_f64() - (built_s.get() - built_before);
-        if degenerate(diag.degeneracy_min) {
-            return SearchStage::Done(rejected(diag, "degeneracy_reject", timing));
-        }
 
         // uninformative gate: when the graph is already surer of the two ends' relative position than ICP's fitness, the closure adds nothing
         let gate_error_estimate = diag.odometry_error_estimate_gate;
@@ -184,6 +169,9 @@ impl ClosureSearch {
         let Some(noise) = self.measured_noise(&icp) else {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
         };
+        if self.degenerate(&noise, &mut diag) {
+            return SearchStage::Done(rejected(diag, "degeneracy_reject", timing));
+        }
         // the closure's translation covariance in world axes, as the graph takes it (`measured_noise`)
         let target_rotation = self.key_poses.rotation(target_idx);
         let translation_block: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));

@@ -179,8 +179,8 @@ impl Speed {
     ) -> Speed {
         let stage: BTreeMap<&str, f64> = pgo.stage_seconds().into_iter().collect();
         let at = |name: &str| stage.get(name).copied().unwrap_or(0.0);
-        let scan = at("scan") + at("degeneracy");
-        let search = at("propose") + at("pressure") + at("search") - at("degeneracy");
+        let scan = at("scan");
+        let search = at("propose") + at("pressure") + at("search");
         let search_parts = BTreeMap::from([
             ("lookup".to_string(), at("scan_context")),
             ("proposals".to_string(), at("propose") - at("scan_context")),
@@ -189,7 +189,7 @@ impl Speed {
             ("extension".to_string(), at("extended_icp")),
             (
                 "other".to_string(),
-                at("search") - at("icp") - at("extended_icp") - at("degeneracy"),
+                at("search") - at("icp") - at("extended_icp"),
             ),
         ]);
         let times: Vec<f64> = pgo.key_poses().iter().map(|k| k.time).collect();

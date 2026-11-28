@@ -66,8 +66,8 @@ pub struct ClosureCandidateDiag {
     pub look_alike_places: usize,
     /// Global distance between source and candidate keyframe.
     pub candidate_distance: f64,
-    /// Minimum degeneracy (observability) of the source submap; -1 if not computed.
-    pub degeneracy_min: f32,
+    /// The single fit's closure sd (m) along its least-constrained translation direction; NaN if not computed.
+    pub weakest_translation_sd_m: f64,
     pub icp_converged: bool,
     /// Single ICP's iterations and stop reason (`IcpStop::name`; "" if ICP did not run).
     pub icp_iterations: u32,
@@ -104,7 +104,6 @@ pub struct ClosureCandidateDiag {
     pub cost_lookup_s: f64,
     pub cost_begin_s: f64,
     pub cost_submap_s: f64,
-    pub cost_degeneracy_s: f64,
     pub cost_icp_s: f64,
     pub cost_extension_s: f64,
     pub cost_extension_rounds_s: Vec<f64>,
@@ -169,7 +168,7 @@ impl ClosureCandidateDiag {
             extension_budget: 0,
             look_alike_places: 0,
             candidate_distance: f64::NAN,
-            degeneracy_min: -1.0,
+            weakest_translation_sd_m: f64::NAN,
             icp_converged: false,
             icp_iterations: 0,
             icp_stop: "",
@@ -195,7 +194,6 @@ impl ClosureCandidateDiag {
             cost_lookup_s: f64::NAN,
             cost_begin_s: f64::NAN,
             cost_submap_s: f64::NAN,
-            cost_degeneracy_s: f64::NAN,
             cost_icp_s: f64::NAN,
             cost_extension_s: f64::NAN,
             cost_extension_rounds_s: Vec::new(),
@@ -238,7 +236,7 @@ impl ClosureCandidateDiag {
 pub enum ClosureEdgeState {
     /// The search found a candidate keyframe for this one.
     Proposed = 0,
-    /// A gate (distance, degeneracy, ICP, yank, ...) turned it down; it never reaches GNC.
+    /// A gate (distance, ICP, degeneracy, yank, ...) turned it down; it never reaches GNC.
     GateRejected = 1,
     /// Passed every gate; waits for GNC to vote it into the graph.
     Committed = 2,
@@ -291,8 +289,8 @@ impl ClosureEdgeEvent {
 }
 
 impl GscPgo {
-    /// Cumulative wall seconds per stage: scan context, submaps, ICP, degeneracy, extended ICP, pose-graph solves.
-    pub fn stage_seconds(&self) -> [(&'static str, f64); 10] {
+    /// Cumulative wall seconds per stage: scan context, submaps, ICP, extended ICP, pose-graph solves.
+    pub fn stage_seconds(&self) -> [(&'static str, f64); 9] {
         let t = &self.timing;
         [
             ("scan", t.scan_s),
@@ -302,7 +300,6 @@ impl GscPgo {
             ("scan_context", t.scan_context_s),
             ("submap", t.submap_s),
             ("icp", t.icp_s),
-            ("degeneracy", t.degeneracy_s),
             ("extended_icp", t.extended_icp_s),
             ("solve", t.solve_s),
         ]

@@ -64,7 +64,6 @@ config! {
     closure_target_extra_keyframes: usize,
     submap_resolution: f64,
     closure_min_occupancy: i32,
-    closure_min_degeneracy: f64,
     closure_yank_gate_width: f64,
     closure_yank_drift_range: f64,
     closure_extension_skip_unreachable: bool,

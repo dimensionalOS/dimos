@@ -115,9 +115,6 @@ class PGOConfig(NativeModuleConfig):
     submap_resolution: float = 0.1
     # min occupied Scan-Context cells (0 = off)
     closure_min_occupancy: int = 80
-    # ICP degeneracy (observability) gate: least share of the normals' scatter along the weakest direction (0 = off,
-    # 1/3 = isotropic); 0.0.6's value, not derived
-    closure_min_degeneracy: float = 0.05
 
     # keyframe dump file for offline checks (f64 ts, raw xyz+q, corrected xyz+q); "" = none
     dump_path: str = ""
