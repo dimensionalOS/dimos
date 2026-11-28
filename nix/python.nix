@@ -53,7 +53,7 @@ let
     )
     // {
       dimos = (withBuildSystem final prev "dimos").overrideAttrs (old: {
-        # the cockpit web UI is built by deno outside nix; the sims do not serve it
+        # setup.py otherwise expects web assets that a deno build makes outside nix
         env = (old.env or { }) // { DIMOS_ALLOW_MISSING_COCKPIT = "1"; };
       });
     };
