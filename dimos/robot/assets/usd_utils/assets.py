@@ -55,7 +55,7 @@ def resolve_usd_assets(usd: str, root: str) -> str:
 def publish_usd_assets(
     usd: str, root: Path | str | None = None, reserved: Iterable[str] = ()
 ) -> tuple[str, dict[str, str]]:
-    """The layer with each file it needs renamed `<prim path>/<file>` (never one of ``reserved``), relative so no host path leaves, and name -> path."""
+    """The layer with each needed file renamed relative ``<prim path>/<file>`` (none ``reserved``), and name -> path."""
     pxr = load_pxr()
     layer = layer_from(pxr, usd, "a scene", root)
     public: dict[str, str] = {}
