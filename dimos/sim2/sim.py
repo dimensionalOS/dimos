@@ -66,23 +66,6 @@ def cbor_key_value(entity: int, key: str, value: Any) -> CborKeyValue:
     return CborKeyValue(entity_id=entity, key=key, value_length=len(encoded), value=encoded)
 
 
-def body_state(
-    entity: int, pose: Sequence[float], velocity: Sequence[float], acceleration: Sequence[float]
-) -> BodyState:
-    return BodyState(
-        entity_id=entity,
-        pose=list(map(float, pose)),
-        velocity=list(map(float, velocity)),
-        acceleration=list(map(float, acceleration)),
-    )
-
-
-def joint_state(entity: int, position: float, velocity: float, effort: float) -> JointState:
-    return JointState(
-        entity_id=entity, position=float(position), velocity=float(velocity), effort=float(effort)
-    )
-
-
 def merged(earlier: WorldObservations, later: WorldObservations) -> WorldObservations:
     """One frame saying what both did: every cbor value in order, the latest body state and joint of each entity."""
     cbor = [*earlier.cbor_key_values, *later.cbor_key_values]
@@ -142,7 +125,12 @@ class WorldWriter:
         acceleration: Sequence[float],
     ) -> None:
         """Pose x, y, z, qx, qy, qz, qw; velocity and acceleration linear then angular, world axes, at the body's origin; no gravity."""
-        state = body_state(self.ids[path], pose, velocity, acceleration)
+        state = BodyState(
+            entity_id=self.ids[path],
+            pose=list(map(float, pose)),
+            velocity=list(map(float, velocity)),
+            acceleration=list(map(float, acceleration)),
+        )
         self._body_states.append(state)
         self._state.setdefault(self.ids[path], {})[_BODY] = [
             state.pose,
@@ -151,7 +139,14 @@ class WorldWriter:
         ]
 
     def joint(self, path: str, position: float, velocity: float, effort: float) -> None:
-        self._joint_states.append(joint_state(self.ids[path], position, velocity, effort))
+        self._joint_states.append(
+            JointState(
+                entity_id=self.ids[path],
+                position=float(position),
+                velocity=float(velocity),
+                effort=float(effort),
+            )
+        )
         self._state.setdefault(self.ids[path], {})[_JOINT] = [position, velocity, effort]
 
     def snapshot(self) -> dict[str, Any]:
@@ -317,11 +312,6 @@ class WorldMirror:
             rows = [m.joint if m.joint is not None else np.zeros(3) for m in members]
         return names, np.array(rows, dtype=np.float64).reshape(-1, 3)
 
-    def got(self, path: str, key: str) -> bool:
-        with self.lock:
-            entity_id = self.ids.get(path)
-            return any(e == entity_id and k == key for e, k, _ in self.received)
-
     async def ready(self) -> None:
         """Until it has a frame of the world, taking the world as it is if its first frame went out before it listened."""
         if not self.frame and self._snapshot is not None:
@@ -374,10 +364,6 @@ class SimulatedRobot:
     odom_frame: str | None = None
     # Free to move on its own (a floating base the world gives it); a robot driven on its own joints off its mount is not.
     free: bool = True
-
-    @property
-    def root_body(self) -> str:
-        return self.model.root_link
 
 
 def validate(simulated: Iterable[SimulatedRobot]) -> None:
@@ -659,9 +645,10 @@ def fetched_usd(namespace: str) -> str:
 
 def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
     """Overlay each (namespaced USD, its mount's tf frame) onto the one USD that is mounted on nothing, each moved under its mount's prim, refusing one too big for the spawn point it is on."""
-    from dimos.robot.assets.usd_utils.frames import usd_world_frame_prims
+    from dimos.robot.assets.usd_utils.frames import world_frame_prims
     from dimos.robot.assets.usd_utils.layers import usd_moved_under
     from dimos.robot.assets.usd_utils.lfs import pull_usd_assets
+    from dimos.robot.assets.usd_utils.pxr import open_stage
     from dimos.sim2.scene import check_spawn_fits, overlay_usds
 
     roots = [usd for usd, attached_to in described if attached_to is None]
@@ -673,7 +660,7 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
     # Before any stage is opened on them: a stage opens every layer they reference, such as a scene's hulls.
     pull_usd_assets(usd for usd, _ in described)
     # A part's namespace is its mount's tf frame, which some part already placed has, so parents go first.
-    prims = usd_world_frame_prims(roots[0])
+    prims = world_frame_prims(open_stage(roots[0]))
     waiting = [(usd, frame) for usd, frame in described if frame is not None]
     mounted: list[tuple[str, str]] = []
     while waiting:
@@ -686,7 +673,7 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
             )
         for usd, frame in ready:
             moved = usd_moved_under(usd, frame, prims[frame])
-            prims.update(usd_world_frame_prims(moved))
+            prims.update(world_frame_prims(open_stage(moved)))
             mounted.append((moved, prims[frame]))
             waiting.remove((usd, frame))
     check_spawn_fits(roots[0], mounted)
