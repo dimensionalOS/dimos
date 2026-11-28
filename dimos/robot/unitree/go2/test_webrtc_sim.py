@@ -25,6 +25,8 @@ from numpy.typing import NDArray
 import pytest
 
 pytest.importorskip("pxr")
+# Its Go2 USD is a Git LFS archive, over the hosted runner's pull cap.
+pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
