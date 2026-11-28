@@ -877,17 +877,39 @@ def test_a_usd_model_grows_welded_frames_and_says_which_tf_edges_move() -> None:
     from dimos.robot.assets.usd_utils.frames import usd_frame_pose
 
     # Fixed joints, added frames and prim edges never move; a floating child keeps its rest pose.
-    bare = UsdModel.from_robot_model(
-        robot_model.RobotModel.from_urdf_string(
-            '<robot name="leg"><link name="world"/><link name="hip"/><link name="knee"/>'
-            '<link name="foot"/><joint name="float" type="floating"><parent link="world"/>'
-            '<child link="hip"/></joint><joint name="bend" type="revolute"><parent link="hip"/>'
-            '<child link="knee"/><origin xyz="0 0 -0.3"/>'
-            '<axis xyz="0 1 0"/><limit lower="-2" upper="2" effort="1" velocity="1"/></joint>'
-            '<joint name="ankle" type="fixed"><parent link="knee"/><child link="foot"/>'
-            '<origin xyz="0 0 -0.3"/></joint></robot>'
-        )
-    )
+    body = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
+    bare = UsdModel.from_layer(f"""#usda 1.0
+(defaultPrim = "leg")
+def Xform "leg" {{
+    def Xform "world" {body} {{
+        def Xform "hip" {body} {{
+            def Xform "knee" {body} {{
+                double3 xformOp:translate = (0, 0, -0.3)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+                def Xform "foot" {body} {{
+                    double3 xformOp:translate = (0, 0, -0.3)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }}
+            }}
+        }}
+    }}
+    def PhysicsJoint "float" {{
+        rel physics:body0 = </leg/world>
+        rel physics:body1 = </leg/world/hip>
+    }}
+    def PhysicsRevoluteJoint "bend" {{
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </leg/world/hip>
+        rel physics:body1 = </leg/world/hip/knee>
+        point3f physics:localPos0 = (0, 0, -0.3)
+    }}
+    def PhysicsFixedJoint "ankle" {{
+        rel physics:body0 = </leg/world/hip/knee>
+        rel physics:body1 = </leg/world/hip/knee/foot>
+        point3f physics:localPos0 = (0, 0, -0.3)
+    }}
+}}
+""")
     foot = "leg/world/hip/knee/foot"
     model = bare.with_frames({"toe": (foot, (0.1, 0.0, 0.2), (0.0, 0.0, np.pi / 2))})
 
@@ -919,6 +941,8 @@ def test_a_usd_model_grows_welded_frames_and_says_which_tf_edges_move() -> None:
     welded = [joint for joint in moved.joints if joint.child_link == f"{foot}/toe"]
     assert [joint.origin_xyz for joint in welded] == [pytest.approx((0.3, 0.0, 0.0))]
     assert moved.usd.count('def Xform "toe"') == 1
+    twins = moved.with_frames({"toe": ("leg/world/hip/knee", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))})
+    assert {f"{foot}/toe", "leg/world/hip/knee/toe"} <= twins.frame_names()
     with pytest.raises(ValueError, match="no frame 'foot'"):
         bare.with_frames({"toe": ("foot", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))}).frame_names()
     with pytest.raises(ValueError, match="has no '/'"):

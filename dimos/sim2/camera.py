@@ -21,20 +21,43 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import model_validator
 
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.robot.assets.model import UsdModel
 from dimos.sim2.mujoco.renders import RenderQuality
 from dimos.sim2.mujoco.sensor_mount import SensorMount
-from dimos.sim2.sensor_usd import OPTICAL_FRAME, camera_usd
 from dimos.sim2.sim import SimSensorConfig
 from dimos.sim2.view_sensor import ViewSensor
 from dimos.spec import perception
 
 
 class SimCameraConfig(SimSensorConfig):
+    # Its frame (x forward), the optical frame under it (z forward, x right, y down) and a USD camera looking down its +x; images are drawn from fovy, width and height, never from this lens.
+    usd: UsdModel = UsdModel.from_layer("""#usda 1.0
+(defaultPrim = "sim_camera")
+def Xform "sim_camera" {
+    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "camera_optical" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+            quatf xformOp:orient = (0.5, -0.5, 0.5, -0.5)
+            uniform token[] xformOpOrder = ["xformOp:orient"]
+            def PhysicsFixedJoint "camera_optical_joint" {
+                rel physics:body0 = </sim_camera/camera_link>
+                rel physics:body1 = </sim_camera/camera_link/camera_optical>
+                quatf physics:localRot0 = (0.5, -0.5, 0.5, -0.5)
+            }
+            def Camera "optics" {
+                float focalLength = 20.784609
+                float horizontalAperture = 32
+                float verticalAperture = 24
+                float3 xformOp:rotateXYZ = (180, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            }
+        }
+    }
+}
+""")
     width: int = 640
     height: int = 480
     # Its vertical field of view, in degrees.
@@ -44,17 +67,6 @@ class SimCameraConfig(SimSensorConfig):
     views: int = 4
     # Shadows, multisampling, reflections, sky, textures, tone curve and headlight.
     render: RenderQuality = RenderQuality()
-
-    @model_validator(mode="before")
-    @classmethod
-    def _camera_with_this_fovy(cls, data: Any) -> Any:
-        # Unless one is given, the camera's USD is as wide as the images it renders.
-        if not isinstance(data, dict) or data.get("usd") is not None:
-            return data
-        fields = cls.model_fields
-        fovy, width, height = (data.get(n, fields[n].default) for n in ("fovy", "width", "height"))
-        usd = camera_usd("camera_link", name="sim_camera", fovy=fovy, aspect=width / height)
-        return {**data, "usd": usd}
 
 
 class SimCamera(ViewSensor, perception.Camera):
@@ -67,7 +79,7 @@ class SimCamera(ViewSensor, perception.Camera):
     @property
     def optical_frame_id(self) -> str:
         """Its optical frame (z forward, x right, y down), which its images and camera_info are in."""
-        return self.tf_frames[f"{self.config.usd.root_link}/{OPTICAL_FRAME}"]
+        return self.tf_frames[f"{self.config.usd.root_link}/camera_optical"]
 
     def loops(self) -> list[Coroutine[Any, Any, None]]:
         return [self._capture()]

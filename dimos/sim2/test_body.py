@@ -65,9 +65,11 @@ def test_a_site_carries_isaac_s_site_api_and_one_that_is_no_prim_is_refused() ->
     from dimos.robot.assets.model import UsdModel
     from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
     from dimos.sim2.body import is_site, with_sites
-    from dimos.sim2.sensor_usd import frame_usd
 
-    frame = frame_usd("base_link", name="robot")
+    frame = UsdModel.from_layer(
+        '#usda 1.0\n(defaultPrim = "robot")\ndef Xform "robot" {\n'
+        '    def Xform "base_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}\n}\n'
+    )
     framed = frame.with_frames({"lidar": (frame.root_link, (0.1, 0.0, 0.2), (0.0, 0.0, 0.0))})
     sited = with_sites(
         UsdModel.from_layer(framed.usd),
