@@ -1,0 +1,277 @@
+{
+  "recordings": [
+    {
+      "name": "small_l1",
+      "cloud": "cd84b786a09c41c8a5435a02534a4355",
+      "odom": "go2_odometry",
+      "lidar": "l1_cloud",
+      "gt": [
+        {
+          "stream": "fastlio_odometry_corrected",
+          "odom_stream": "go2_odometry",
+          "body_tf": true
+        }
+      ],
+      "fit_scale": true,
+      "gt_note": "not Point-LIO: this recording has no Point-LIO stream, so GT is FAST-LIO corrected",
+      "tags": {}
+    },
+    {
+      "name": "small_fastlio",
+      "cloud": "cd84b786a09c41c8a5435a02534a4355",
+      "odom": "fastlio_odometry",
+      "lidar": "fastlio_lidar",
+      "gt": [
+        {
+          "tf": [
+            "map",
+            "odom"
+          ]
+        }
+      ],
+      "gt_note": "not Point-LIO: this recording has no Point-LIO stream, so GT is its map->odom correction of FAST-LIO",
+      "tags": {}
+    },
+    {
+      "name": "huge_l1",
+      "cloud": "dbf5283feeb446d49f065a100985a78e",
+      "odom": "go2_odometry",
+      "lidar": "l1_cloud",
+      "gt": [
+        {
+          "stream": "odometry_corrected",
+          "odom_stream": "go2_odometry",
+          "body_tf": true,
+          "direct": true
+        }
+      ],
+      "fit_scale": true,
+      "tags": {
+        "moving": [
+          17
+        ]
+      },
+      "timings": [
+        "mac",
+        "jetson"
+      ]
+    },
+    {
+      "name": "huge_fastlio",
+      "cloud": "dbf5283feeb446d49f065a100985a78e",
+      "odom": "fastlio_odometry",
+      "lidar": "fastlio_lidar",
+      "gt": [
+        {
+          "stream": "odometry_corrected",
+          "odom_stream": "fastlio_odometry",
+          "direct": true
+        }
+      ],
+      "tags": {
+        "moving": [
+          17
+        ]
+      },
+      "timings": [
+        "mac",
+        "jetson"
+      ]
+    },
+    {
+      "name": "huge_realsense",
+      "cloud": null,
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected_v5",
+          "odom_stream": "pointlio_odometry"
+        }
+      ],
+      "note": "its cloud copy (b534a3db43424661b8f6710ef73dd4e9) lacks the GT stream pointlio_odometry_corrected_v5"
+    },
+    {
+      "name": "gir1_pointlio",
+      "cloud": "9304690ee5934f729ed0eea406fb95af",
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "pointlio_odometry",
+          "direct": true
+        }
+      ],
+      "tags": {}
+    },
+    {
+      "name": "gir1_l1",
+      "cloud": "9304690ee5934f729ed0eea406fb95af",
+      "odom": "go2_odometry",
+      "lidar": "l1_cloud",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "go2_odometry",
+          "body_tf": true,
+          "direct": true
+        }
+      ],
+      "fit_scale": true,
+      "tags": {}
+    },
+    {
+      "name": "gir2_pointlio",
+      "cloud": "40ccb5dbd512406192c4233fd65a5821",
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "pointlio_odometry",
+          "direct": true
+        }
+      ],
+      "tags": {}
+    },
+    {
+      "name": "gir2_l1",
+      "cloud": "40ccb5dbd512406192c4233fd65a5821",
+      "odom": "go2_odometry",
+      "lidar": "l1_cloud",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "go2_odometry",
+          "body_tf": true,
+          "direct": true
+        }
+      ],
+      "fit_scale": true,
+      "tags": {}
+    },
+    {
+      "name": "gir_park_pointlio",
+      "cloud": "7b3e61034adb468793d200c03a9e9e60",
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "pointlio_odometry"
+        }
+      ],
+      "tags": {}
+    },
+    {
+      "name": "gir_park_l1",
+      "cloud": "7b3e61034adb468793d200c03a9e9e60",
+      "odom": "go2_odometry",
+      "lidar": "l1_cloud",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "go2_odometry",
+          "body_tf": true,
+          "direct": true
+        }
+      ],
+      "fit_scale": true,
+      "tags": {}
+    },
+    {
+      "name": "park1_fastlio",
+      "cloud": "7b3e61034adb468793d200c03a9e9e60",
+      "odom": "fastlio_odometry",
+      "lidar": "fastlio_lidar",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "fastlio_odometry",
+          "direct": true
+        }
+      ],
+      "tags": {}
+    },
+    {
+      "name": "china_drifty_pointlio",
+      "cloud": "30854b88623e4201a6b9355e22b87a03",
+      "odom": "pointlio_odometry_drifty",
+      "lidar": "pointlio_lidar_drifty",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "pointlio_odometry_drifty",
+          "direct": true
+        }
+      ],
+      "tags": {}
+    },
+    {
+      "name": "office555",
+      "cloud": "24e8505e8e3e4825bc57c879109284c3",
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "tf": [
+            "world",
+            "odom"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "athens_pointlio",
+      "cloud": "6578647bb2954528b7fae418588857da",
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "tf": [
+            "world",
+            "odom"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hotel",
+      "cloud": null,
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "pointlio_odometry"
+        }
+      ],
+      "note": "not in the dimos cloud"
+    },
+    {
+      "name": "hotel_jog",
+      "cloud": "b3a3cfa8c3cd4ae080509eeea709c2f2",
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "pointlio_odometry"
+        }
+      ]
+    },
+    {
+      "name": "hotel_normal",
+      "cloud": "3048a4772c4a41c095e12be45162a774",
+      "odom": "pointlio_odometry",
+      "lidar": "pointlio_lidar",
+      "gt": [
+        {
+          "stream": "pointlio_odometry_corrected",
+          "odom_stream": "pointlio_odometry"
+        }
+      ]
+    }
+  ]
+}
