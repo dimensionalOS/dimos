@@ -39,7 +39,7 @@ pub struct PendingExtension {
 
 impl PendingExtension {
     /// Verification stage: extension rounds and the yank verdict; the result's seconds include the fast match's.
-    pub(crate) fn run(mut self) -> ClosureSearchResult {
+    pub(crate) fn run(self) -> ClosureSearchResult {
         let fast_s = self.fast_s;
         let dumps = self.search.dump_s.clone();
         let dumped_before = *dumps.lock().expect("dump seconds");
