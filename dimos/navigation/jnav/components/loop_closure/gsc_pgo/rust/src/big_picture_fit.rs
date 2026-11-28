@@ -167,7 +167,7 @@ pub struct Solution {
     pub error: f64,
     /// The newest keyframe's position covariance seen from each keyframe (m², world axes); empty if unfactorable.
     pub relative_position_covariance: Vec<Mat3>,
-    /// Whether GNC's last Levenberg-Marquardt pass reached a minimum.
+    /// Whether the published state's Levenberg-Marquardt reached a minimum (a stall is not one).
     pub converged: bool,
     /// Per source (xy, z, yaw, tilt, closure rotation, translation): (whitened sum of squares, redundancy).
     pub odometry_error_estimate_evidence: Option<[(f64, f64); 6]>,
@@ -451,8 +451,7 @@ fn solve_from(
         [f64::NAN; 3]
     };
     let (mut gnc_iterations, mut gnc_mu, mut gnc_stop) = (0, f64::NAN, "under_cutoff");
-    // whether the newest Levenberg-Marquardt pass of GNC (or of its start, when GNC never runs) reached a minimum
-    let mut converged = levenberg_marquardt(
+    levenberg_marquardt(
         &mut state,
         &pattern,
         odometry,
@@ -462,7 +461,6 @@ fn solve_from(
         &unary_weights,
         sightings,
         &sighting_weights,
-        1e-5,
     );
     let mut r2 = residual(&state);
     let mut u2 = unary_residuals(&state);
@@ -510,7 +508,7 @@ fn solve_from(
             if config.gnc_bent_state == GncBentState::Gtsam {
                 state = start_state.clone();
             }
-            converged = levenberg_marquardt(
+            levenberg_marquardt(
                 &mut state,
                 &pattern,
                 odometry,
@@ -520,7 +518,6 @@ fn solve_from(
                 &unary_weights,
                 sightings,
                 &sighting_weights,
-                1e-5,
             );
             r2 = residual(&state);
             u2 = unary_residuals(&state);
@@ -559,7 +556,7 @@ fn solve_from(
             }
         }
         if readmitted {
-            converged = levenberg_marquardt(
+            levenberg_marquardt(
                 &mut state,
                 &pattern,
                 odometry,
@@ -569,7 +566,6 @@ fn solve_from(
                 &unary_weights,
                 sightings,
                 &sighting_weights,
-                1e-5,
             );
         }
     }
@@ -592,8 +588,9 @@ fn solve_from(
     let huber_k = threshold.sqrt();
     let polish = |mut state: State| {
         let mut huber = kept.clone();
+        let mut converged = false;
         for _ in 0..100 {
-            levenberg_marquardt(
+            converged = levenberg_marquardt(
                 &mut state,
                 &pattern,
                 odometry,
@@ -603,7 +600,6 @@ fn solve_from(
                 &unary_kept,
                 sightings,
                 &sighting_kept,
-                1e-5,
             );
             let mut moved: f64 = 0.0;
             for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
@@ -631,10 +627,10 @@ fn solve_from(
                 sightings,
                 &sighting_kept,
             );
-        (state, huber, error)
+        (state, huber, error, converged)
     };
     // only GNC's rounds bend the graph: without them the final solve continues from where the start's LM left it
-    let (state, huber, error) = match config.gnc_bent_state {
+    let (state, huber, error, converged) = match config.gnc_bent_state {
         _ if gnc_iterations == 0 => polish(state),
         GncBentState::Rc4 => {
             let (from_gnc, from_start) = (polish(state), polish(start_state));
@@ -683,7 +679,7 @@ fn solve_from(
     // evidence is read only at the minimum of a solve of what it weighs: residuals a solve left are no one's noise
     let odometry_error_estimate_evidence = if learned_evidence {
         let mut evidence_state = state.clone();
-        let converged = levenberg_marquardt_steps(
+        let converged = levenberg_marquardt(
             &mut evidence_state,
             &pattern,
             odometry,
@@ -693,10 +689,6 @@ fn solve_from(
             &unary_kept,
             sightings,
             &sighting_kept,
-            1e-5,
-            // a bound on time only: from the solve's state this is near its minimum, but a flat direction can creep
-            1000,
-            true,
         );
         converged
             .then(|| {
@@ -772,7 +764,7 @@ fn odometry_error_estimate_evidence(
         let (mut values, _, diagonal) = normal_equations(
             state, pattern, odometry, closures, cw, unary, uw, sightings, sw,
         );
-        values.extend(diagonal.iter().map(|d| 1e-9 * (d + 1e-9)));
+        values.extend(damping_diagonal(&diagonal).map(|d| LEAST_DAMPING * d));
         let hessian =
             SparseColMat::new_from_argsort(pattern.symbolic.clone(), &pattern.order, &values)
                 .ok()?;
@@ -1076,7 +1068,7 @@ fn relative_position_covariances(
         sighting_weights,
     );
     // the pattern's damping diagonal, at Levenberg-Marquardt's smallest damping
-    values.extend(diagonal.iter().map(|d| 1e-9 * (d + 1e-9)));
+    values.extend(damping_diagonal(&diagonal).map(|d| LEAST_DAMPING * d));
     let hessian =
         SparseColMat::new_from_argsort(pattern.symbolic.clone(), &pattern.order, &values).ok()?;
     let symbolic = factorize_symbolic_cholesky(
@@ -1515,7 +1507,26 @@ fn block_entries(a: usize, b: usize) -> impl Iterator<Item = (usize, usize, usiz
         .filter(|&(_, _, r, c)| r >= c)
 }
 
-/// `levenberg_marquardt_steps` with at most 100 steps, stopping at the first small drop.
+/// The least Levenberg-Marquardt damping with any effect: λ·D under ε·D vanishes beside H's diagonal in f64.
+const LEAST_DAMPING: f64 = f64::EPSILON;
+
+/// A cost change no larger than this is not resolved: the round-off bound of summing `terms` non-negative terms
+/// (n·ε·cost), or n·ε of one whitened unit (one residual at 1 sd) for a cost under it (Gill, Murray & Wright's
+/// (1 + |F|) form of the cost test, at the accuracy the cost is computed to).
+fn cost_resolution(cost: f64, terms: usize) -> f64 {
+    terms as f64 * f64::EPSILON * (1.0 + cost)
+}
+
+/// The damping diagonal of `diagonal` (JᵀWJ's): itself, a direction with no curvature at f64's resolution beside the
+/// stiffest (ε·max), so H + λD stays positive definite.
+fn damping_diagonal(diagonal: &[f64]) -> impl Iterator<Item = f64> + '_ {
+    let floor = f64::EPSILON * diagonal.iter().copied().fold(0.0, f64::max);
+    diagonal.iter().map(move |d| d.max(floor))
+}
+
+/// Levenberg-Marquardt (Madsen, Nielsen & Tingleff 2004, Alg. 3.16, damping D = diag(JᵀWJ)) from `state`, until the
+/// undamped model sees no decrease the cost resolves (`cost_resolution`): true. False if it stalled: no damping found a
+/// step that lowers the cost while the undamped model still predicts one.
 #[allow(clippy::too_many_arguments)]
 fn levenberg_marquardt(
     state: &mut State,
@@ -1527,42 +1538,11 @@ fn levenberg_marquardt(
     unary_weights: &[f64],
     sightings: &[Sighting],
     sighting_weights: &[f64],
-    tolerance: f64,
-) -> bool {
-    levenberg_marquardt_steps(
-        state,
-        pattern,
-        odometry,
-        closures,
-        closure_weights,
-        unary,
-        unary_weights,
-        sightings,
-        sighting_weights,
-        tolerance,
-        100,
-        false,
-    )
-}
-
-/// LM steps until a drop < `tolerance` x (cost + 1); `to_minimum` counts only near-undamped drops. False if stalled.
-#[allow(clippy::too_many_arguments)]
-fn levenberg_marquardt_steps(
-    state: &mut State,
-    pattern: &Pattern,
-    odometry: &[Edge],
-    closures: &[Edge],
-    closure_weights: &[f64],
-    unary: &[Unary],
-    unary_weights: &[f64],
-    sightings: &[Sighting],
-    sighting_weights: &[f64],
-    tolerance: f64,
-    steps: usize,
-    to_minimum: bool,
 ) -> bool {
     let size = pattern.size;
-    let mut damping = 1e-6;
+    let terms = 6 * (odometry.len() + closures.len() + sightings.len()) + 3 * unary.len();
+    // start undamped (Gauss-Newton); Nielsen's growth on a refused step
+    let (mut damping, mut growth) = (LEAST_DAMPING, 2.0);
     let mut current = cost(
         state,
         odometry,
@@ -1573,7 +1553,7 @@ fn levenberg_marquardt_steps(
         sightings,
         sighting_weights,
     );
-    for _ in 0..steps {
+    loop {
         let (mut values, gradient, diagonal) = normal_equations(
             state,
             pattern,
@@ -1587,29 +1567,39 @@ fn levenberg_marquardt_steps(
         );
         let filled = values.len();
         values.resize(filled + size, 0.0);
-        let (mut stepped, mut accepted, mut predicted) = (false, false, None);
-        while damping < 1e12 {
-            for (i, d) in diagonal.iter().enumerate() {
-                values[filled + i] = damping * (d + 1e-9);
+        let damped: Vec<f64> = damping_diagonal(&diagonal).collect();
+        // the step at `damping` and the decrease the model predicts for it, gᵀh + λ hᵀDh (cost Σr², (H + λD) h = g)
+        let mut step_at = |damping: f64| -> Option<(Mat<f64>, f64)> {
+            for (i, d) in damped.iter().enumerate() {
+                values[filled + i] = damping * d;
             }
             let hessian =
                 SparseColMat::new_from_argsort(pattern.symbolic.clone(), &pattern.order, &values)
                     .expect("pose graph hessian");
-            let Some(llt) = Factor::new(pattern, &hessian) else {
-                damping *= 10.0;
-                continue;
-            };
+            let llt = Factor::new(pattern, &hessian)?;
             let mut step = Mat::<f64>::from_fn(size, 1, |i, _| gradient[i]);
             llt.solve_in_place(step.as_mut());
-            // the cost the quadratic model says the least damped step would remove, g^T step
-            predicted
-                .get_or_insert_with(|| (0..size).map(|i| gradient[i] * step[(i, 0)]).sum::<f64>());
-            let mut trial = State {
-                rotation: state.rotation.clone(),
-                position: state.position.clone(),
-                landmark: state.landmark.clone(),
-                landmark_rotation: state.landmark_rotation.clone(),
+            let predicted = (0..size)
+                .map(|i| step[(i, 0)] * (gradient[i] + damping * damped[i] * step[(i, 0)]))
+                .sum::<f64>();
+            Some((step, predicted))
+        };
+        loop {
+            if !damping.is_finite() {
+                return false;
+            }
+            let tolerance = cost_resolution(current, terms);
+            let Some((step, predicted)) = step_at(damping) else {
+                damping *= growth;
+                growth *= 2.0;
+                continue;
             };
+            if predicted <= tolerance {
+                // nothing left this damping sees: a minimum if the undamped model agrees, else a stall
+                return damping == LEAST_DAMPING
+                    || step_at(LEAST_DAMPING).is_some_and(|(_, undamped)| undamped <= tolerance);
+            }
+            let mut trial = state.clone();
             for j in 0..trial.landmark.len() {
                 let (at, dims) = (pattern.landmark_at[j], pattern.landmark_dims[j]);
                 let entry = |i: usize| step[(at + i, 0)];
@@ -1639,23 +1629,22 @@ fn levenberg_marquardt_steps(
                 sightings,
                 sighting_weights,
             );
-            if trial_cost.is_finite() && trial_cost <= current {
-                stepped = current - trial_cost > tolerance * (current + 1.0)
-                    || (to_minimum && damping > 1e-6);
-                accepted = true;
+            let decrease = current - trial_cost;
+            // a step is taken only if it lowers the cost (gain ratio ρ > 0)
+            if trial_cost.is_finite() && decrease > 0.0 {
+                // Nielsen's update (MNT 2004 eq. 3.16): the damping follows the gain ratio ρ = actual / predicted
+                // decrease smoothly, held at ρ = ½, cut at most to a third as the model gets exact
+                let rho = decrease / predicted;
+                damping = (damping * (1.0f64 / 3.0).max(1.0 - (2.0 * rho - 1.0).powi(3))).max(LEAST_DAMPING);
+                growth = 2.0;
                 *state = trial;
                 current = trial_cost;
-                damping = (damping / 10.0).max(1e-9);
                 break;
             }
-            damping *= 10.0;
-        }
-        if !stepped {
-            // no step lowering the cost is a minimum only if the model sees nothing left there either
-            return accepted || predicted.is_some_and(|p| p <= tolerance * (current + 1.0));
+            damping *= growth;
+            growth *= 2.0;
         }
     }
-    false
 }
 
 /// Gauss-Newton normal equations at `state`: J^T W J in `Pattern` fill order (no damping), -J^T W r, and its diagonal.
@@ -1790,7 +1779,7 @@ fn normal_equations(
 }
 
 /// Rotation by axis-angle `w` (Rodrigues).
-fn exp(w: Vec3) -> Mat3 {
+pub(crate) fn exp(w: Vec3) -> Mat3 {
     let angle = mat3::norm(&w);
     let k = mat3::skew(&w);
     let (a, b) = if angle < 1e-9 {
