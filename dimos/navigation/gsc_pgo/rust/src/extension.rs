@@ -12,60 +12,96 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 4, proportional confidence: the evidence a connection needs grows with its yank (stdevs of predicted spread);
-//! confidence must reach 1 - exp(-required evidence), and a shortfall gets extended ICP on more keyframes.
+//! Stage 6, extension: a match inside the uncertainty range fits more source clouds on a growing target, round by round,
+//! until its median ratio x agreement leaves the range.
 
-use crate::connection_fit::{self, dump_icp, icp, IcpParams, IcpResult};
-use crate::gsc_pgo::{ClosureCandidateDiag, ClosureSearch};
+use crate::candidates::similarity_discovery;
+use crate::closure_check::connection_fit::{dump_icp, icp, IcpParams, IcpResult};
+use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult, RetryInputs};
+use crate::diagnostics::ClosureCandidateDiag;
 use crate::mat3::{self, Mat3, Vec3};
-use crate::pointcloud::{
-    transform_cloud, voxel_downsample, KdForest, KdTree, NearestIndex, PointCloud,
-};
-use std::sync::{Arc, Mutex, OnceLock};
+use crate::pointcloud::{transform_cloud, KdForest, PointCloud};
+use crate::state::TimingStats;
+use crate::uncertainty_range::UncertaintyRange;
 
-/// One keyframe's body-frame scan, lazily voxelized and range-binned; pose-independent, so solves never stale it.
-pub struct KeyframeCloud {
-    body: Arc<PointCloud>,
-    voxelized: OnceLock<PointCloud>,
-    bins: OnceLock<Arc<connection_fit::RangeBins>>,
+/// A match inside the uncertainty range and what its extension needs (snapshot, single fit, ratio = verification promise, bar base).
+pub struct PendingExtension {
+    pub(crate) search: ClosureSearch,
+    pub(crate) diag: ClosureCandidateDiag,
+    pub(crate) timing: TimingStats,
+    pub(crate) icp: crate::closure_check::connection_fit::IcpResult,
+    pub(crate) ratio: f64,
+    pub(crate) look_alikes: similarity_discovery::LookAlikes,
+    pub(crate) error_estimate_sums: Option<Vec<crate::loop_overlap::Sums>>,
+    pub(crate) base: f64,
+    pub(crate) retry: Option<RetryInputs>,
+    pub(crate) fast_s: f64,
 }
 
-impl KeyframeCloud {
-    pub(crate) fn voxelized(&self, resolution: f64) -> &PointCloud {
-        self.voxelized
-            .get_or_init(|| voxel_downsample(&self.body, resolution))
+impl PendingExtension {
+    /// Verification stage: extension rounds and the yank verdict; the result's seconds include the fast match's.
+    pub(crate) fn run(mut self) -> ClosureSearchResult {
+        let retry = self.retry.take();
+        let fast_s = self.fast_s;
+        let dumps = self.search.dump_s.clone();
+        let dumped_before = *dumps.lock().expect("dump seconds");
+        let started = std::time::Instant::now();
+        let mut result = self.extend();
+        let dumped = *dumps.lock().expect("dump seconds") - dumped_before;
+        result.timing.search_s = fast_s + started.elapsed().as_secs_f64() - dumped;
+        result.finalize_costs();
+        result.retry = retry;
+        result
     }
-    pub(crate) fn bins(&self) -> Arc<connection_fit::RangeBins> {
-        self.bins
-            .get_or_init(|| Arc::new(connection_fit::RangeBins::build(&self.body)))
-            .clone()
-    }
-}
-
-/// The keyframes' `KeyframeCloud`s, shared by the searches.
-#[derive(Default)]
-pub struct KeyframeClouds {
-    entries: Mutex<std::collections::HashMap<usize, Arc<KeyframeCloud>>>,
-}
-
-impl KeyframeClouds {
-    pub(crate) fn get(&self, k: usize, body: &Arc<PointCloud>) -> Arc<KeyframeCloud> {
-        self.entries
-            .lock()
-            .unwrap()
-            .entry(k)
-            .or_insert_with(|| {
-                Arc::new(KeyframeCloud {
-                    body: body.clone(),
-                    voxelized: OnceLock::new(),
-                    bins: OnceLock::new(),
-                })
-            })
-            .clone()
-    }
-    /// Drop keyframe `k`'s entry (it was simplified away and no search can ask for it again).
-    pub(crate) fn forget(&self, k: usize) {
-        self.entries.lock().unwrap().remove(&k);
+    fn extend(self) -> ClosureSearchResult {
+        let PendingExtension {
+            search,
+            mut diag,
+            mut timing,
+            icp,
+            ratio,
+            mut look_alikes,
+            mut error_estimate_sums,
+            base,
+            ..
+        } = self;
+        let (cur_idx, target_idx) = (diag.source_id, search.target_idx);
+        let key_suffix = search.icp_key_suffix();
+        let memo_alignment =
+            |tag: &str, at: usize, compute: &mut dyn FnMut() -> Vec<f64>| -> Vec<f64> {
+                search.memo_alignment(&key_suffix, tag, at, compute)
+            };
+        let mut required = |evidence: f64, diag: &mut ClosureCandidateDiag| -> f64 {
+            search.bar_with_places(evidence, diag, &mut look_alikes, &mut error_estimate_sums, base)
+        };
+        let t0 = std::time::Instant::now();
+        let extended = search.extended_icp(
+            cur_idx,
+            target_idx,
+            &icp,
+            ratio,
+            &mut diag,
+            &mut required,
+            &memo_alignment,
+        );
+        timing.extended_icp_s += t0.elapsed().as_secs_f64() - search.debug_io_s.take();
+        let Some(extended) = extended else {
+            return rejected(diag, "yank_confidence_reject", timing);
+        };
+        // the closure measurement comes from the extended alignment, which saw more of both places
+        let (rotation_offset, translation_offset) =
+            search.measured(&extended.rotation, &extended.translation);
+        let score = extended.inlier_mean_square();
+        let Some(noise) = search.measured_noise(&extended) else {
+            return rejected(diag, "icp_reject", timing);
+        };
+        diag.outcome = "accepted";
+        ClosureSearchResult {
+            diag,
+            accepted: Some((rotation_offset, translation_offset, score, noise)),
+            timing,
+            retry: None,
+        }
     }
 }
 
@@ -104,93 +140,6 @@ impl Stack {
 }
 
 impl ClosureSearch {
-    /// Fill in the yank / confidence gate's fields for a candidate ICP has scored.
-    pub(crate) fn score_candidate(&self, diag: &mut ClosureCandidateDiag) {
-        // yank = Mahalanobis innovation against graph covariance plus the closure's translation covariance
-        let covariance = mat3::add_mat(&diag.innovation_covariance, &diag.closure_translation_covariance);
-        let v = diag.innovation;
-        diag.yank_stdevs = match mat3::inverse(&covariance) {
-            Some(inverse) if v.iter().all(|x| x.is_finite()) => {
-                let iv = mat3::mat_vec(&inverse, &v);
-                (v[0] * iv[0] + v[1] * iv[1] + v[2] * iv[2]).max(0.0).sqrt()
-            }
-            _ => f64::INFINITY,
-        };
-        // the ratio is the evidence: confidence = 1 - e^-evidence, none for a ratio that favours a misfit
-        diag.confidence = 1.0 - (-diag.likelihood_ratio.max(0.0)).exp();
-        diag.required_confidence = 1.0 - (-self.required_evidence(diag)).exp();
-    }
-    /// `connection_fit::likelihood_ratio` of `source` moved by `icp` against `target`, out to the ICP match distance.
-    pub(crate) fn likelihood_ratio(
-        &self,
-        source: &[[f32; 3]],
-        target: &[[f32; 3]],
-        tree: &impl NearestIndex,
-        icp: &IcpResult,
-        target_ids: &[usize],
-    ) -> (f64, usize, f64) {
-        let moved = transform_cloud(source, &icp.rotation, &icp.translation);
-        if !self.config.closure_likelihood_visibility {
-            let tree_points = KdTree::build(target);
-            return connection_fit::likelihood_ratio(
-                &moved,
-                target,
-                &tree_points,
-                self.config.closure_icp_max_correspondence_m,
-                None,
-            );
-        }
-        let views: Vec<connection_fit::RangeImage> = target_ids
-            .iter()
-            .filter_map(|&k| {
-                let key_pose = &self.key_poses.get(k);
-                let cloud = self.keyframe_clouds.get(k, key_pose.body_cloud.as_ref()?);
-                Some(connection_fit::RangeImage::at(
-                    cloud.bins(),
-                    &key_pose.rotation_global,
-                    &key_pose.translation_global,
-                ))
-            })
-            .collect();
-        connection_fit::likelihood_ratio(
-            &moved,
-            target,
-            tree,
-            self.config.closure_icp_max_correspondence_m,
-            Some((self.config.closure_inlier_squared_distance(), &views)),
-        )
-    }
-    /// Evidence (-ln(1 - confidence)) needed before look-alikes: `yank_evidence` + max(0, ln((1 - keep_rate) / keep_rate)).
-    pub(crate) fn required_evidence(&self, diag: &ClosureCandidateDiag) -> f64 {
-        let width = self.config.closure_yank_gate_width.max(f64::EPSILON);
-        let record = if diag.keep_rate.is_finite() {
-            ((1.0 - diag.keep_rate) / diag.keep_rate).ln().max(0.0)
-        } else {
-            0.0
-        };
-        yank_evidence(
-            diag.yank_stdevs / width,
-            self.config.closure_yank_drift_range,
-        ) + record
-    }
-    /// Global-frame cloud of keyframes `ids`, voxel-downsampled at `submap_resolution`.
-    pub(crate) fn stacked_cloud(&self, ids: impl Iterator<Item = usize>) -> PointCloud {
-        let resolution = self.config.submap_resolution;
-        let mut cloud = PointCloud::new();
-        for k in ids {
-            let key_pose = &self.key_poses.get(k);
-            if let Some(body_cloud) = &key_pose.body_cloud {
-                cloud.extend(transform_cloud(
-                    self.keyframe_clouds
-                        .get(k, body_cloud)
-                        .voxelized(resolution),
-                    &key_pose.rotation_global,
-                    &key_pose.translation_global,
-                ));
-            }
-        }
-        voxel_downsample(&cloud, resolution)
-    }
     /// Fit one more source cloud per round on a growing target; median ratio x agreement vs `UncertaintyRange` decides.
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     pub(crate) fn extended_icp(
@@ -335,7 +284,7 @@ impl ClosureSearch {
                     *self.dump_s.lock().expect("dump seconds") += t0.elapsed().as_secs_f64();
                 }
                 let mut v = vec![source.len() as f64];
-                v.extend(crate::alignment_memo::encode_icp(&icp));
+                v.extend(crate::closure_check::alignment_memo::encode_icp(&icp));
                 v.push(if icp.converged {
                     self.likelihood_ratio(&source, target_points, &target.index, &icp, &target_ids)
                         .0
@@ -344,7 +293,7 @@ impl ClosureSearch {
                 });
                 v
             });
-            let icp = crate::alignment_memo::decode_icp(&round[1..16]);
+            let icp = crate::closure_check::alignment_memo::decode_icp(&round[1..16]);
             // a cloud that did not fit, or fit > closure_search_radius from the single fit's placement, adds no evidence
             let moved = mat3::norm(&mat3::sub(
                 &mat3::add(&mat3::mat_vec(&icp.rotation, &positions[j]), &icp.translation),
@@ -457,71 +406,10 @@ pub(crate) fn extension_clouds(
     chosen
 }
 
-/// Evidence/bar ratio band: >= high accepts, <= low rejects; closes linearly to 1, stretched by 1/(1-pressure)^rate.
-pub(crate) struct UncertaintyRange {
-    low: f64,
-    high: f64,
-    steps: f64,
-}
-
-impl UncertaintyRange {
-    pub(crate) fn new(
-        config: &crate::gsc_pgo::Config,
-        clouds: usize,
-        pressure: f64,
-    ) -> UncertaintyRange {
-        let rounds = (clouds.max(2) - 1) as f64;
-        let pressure = if pressure.is_finite() {
-            pressure.clamp(0.0, 0.999)
-        } else {
-            0.0
-        };
-        UncertaintyRange {
-            low: config.barely_fail_uncertainty_range,
-            high: config.barely_pass_uncertainty_range,
-            steps: rounds
-                * (1.0 / (1.0 - pressure)).powf(config.decisive_pressure_rate.max(0.0)),
-        }
-    }
-    /// (low, high) after `step` extension steps (0: the single scan).
-    pub(crate) fn at(&self, step: usize) -> (f64, f64) {
-        let left = (1.0 - step as f64 / self.steps).max(0.0);
-        (
-            1.0 - (1.0 - self.low) * left,
-            1.0 + (self.high - 1.0) * left,
-        )
-    }
-}
-
-#[cfg(test)]
-mod uncertainty_range_tests {
-    use super::UncertaintyRange;
-
-    /// The range starts at the configured ratios, closes by the last step at no pressure, and takes twice as long at 50%.
-    #[test]
-    fn pressure_keeps_the_uncertainty_range_open_longer() {
-        let config = crate::gsc_pgo::Config::default();
-        // 5 clouds: the single scan and 4 more, so 4 rounds
-        let calm = UncertaintyRange::new(&config, 5, 0.0);
-        // 1 - (1 - low) is low only to rounding
-        let (low, high) = calm.at(0);
-        assert!((low - config.barely_fail_uncertainty_range).abs() < 1e-12);
-        assert!((high - config.barely_pass_uncertainty_range).abs() < 1e-12);
-        assert_eq!(calm.at(4), (1.0, 1.0));
-        let pressed = UncertaintyRange::new(&config, 5, 0.5);
-        let half = 1.0 + (config.barely_pass_uncertainty_range - 1.0) / 2.0;
-        assert!((pressed.at(4).1 - half).abs() < 1e-12);
-        assert_eq!(pressed.at(8), (1.0, 1.0));
-        for step in 0..8 {
-            assert!(pressed.at(step).0 <= calm.at(step).0 && pressed.at(step).1 >= calm.at(step).1);
-        }
-    }
-}
-
 #[cfg(test)]
 mod extension_tests {
     use super::{extension_clouds, median_ratio};
-    use crate::connection_fit::{icp, IcpParams};
+    use crate::closure_check::connection_fit::{icp, IcpParams};
     use crate::mat3;
     use crate::pointcloud::{KdForest, KdTree, NearestIndex, PointCloud};
 
@@ -623,41 +511,5 @@ mod extension_tests {
             "{:?}",
             a.translation
         );
-    }
-}
-
-/// Evidence cost of a `z`-stdev yank with drift scale log-uniform in [1, drift_range]: z^2/2 at 1, ~3 ln z when wide.
-pub(crate) fn yank_evidence(z: f64, drift_range: f64) -> f64 {
-    let range = drift_range.max(1.0);
-    if range <= 1.0 || !z.is_finite() {
-        return z * z / 2.0;
-    }
-    const STEPS: usize = 64;
-    let top = range.ln();
-    let likelihood = |z: f64| {
-        (0..=STEPS)
-            .map(|i| {
-                let ln_s = top * i as f64 / STEPS as f64;
-                let weight = if i == 0 || i == STEPS { 0.5 } else { 1.0 };
-                weight * (-3.0 * ln_s - z * z / (2.0 * (2.0 * ln_s).exp())).exp()
-            })
-            .sum::<f64>()
-    };
-    (likelihood(0.0) / likelihood(z).max(f64::MIN_POSITIVE)).ln()
-}
-
-#[cfg(test)]
-mod yank_evidence_tests {
-    use super::yank_evidence;
-
-    /// drift_range 1 prices a yank at z^2 / 2; 100x prices a 79-sigma jump at ~a dozen and never exceeds z^2 / 2.
-    #[test]
-    fn a_wide_drift_range_caps_large_yanks() {
-        assert!((yank_evidence(3.0, 1.0) - 4.5).abs() < 1e-12);
-        let big = yank_evidence(79.0, 100.0);
-        assert!(big > 10.0 && big < 14.0, "{big}");
-        for z in [0.5, 1.0, 3.0, 10.0, 100.0] {
-            assert!(yank_evidence(z, 100.0) <= z * z / 2.0 + 1e-9);
-        }
     }
 }

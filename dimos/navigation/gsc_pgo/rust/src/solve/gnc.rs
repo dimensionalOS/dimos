@@ -68,7 +68,6 @@ pub struct SolveConfig {
     pub landmark_warm_start_xy_variance_ladder: f64,
 }
 
-
 pub struct Solution {
     pub rotations: Vec<Mat3>,
     pub positions: Vec<Vec3>,

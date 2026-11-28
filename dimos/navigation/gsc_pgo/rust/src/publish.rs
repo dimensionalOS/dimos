@@ -489,7 +489,7 @@ mod tests {
             [1.0, 2.0, 0.0],
             0.0,
             None,
-            Arc::new(crate::similarity_discovery::Descriptor::empty()),
+            Arc::new(crate::candidates::similarity_discovery::Descriptor::empty()),
         ));
         let mut heard = HeardPoses::new(0.04, 1e-3);
         heard.add_new(&key_poses);

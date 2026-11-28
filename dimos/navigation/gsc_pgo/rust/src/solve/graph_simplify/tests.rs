@@ -26,7 +26,7 @@ fn chain(poses: &[(f64, f64, f64)]) -> KeyFrames {
             [x, y, 0.1 * i as f64],
             i as f64,
             None,
-            Arc::new(crate::similarity_discovery::Descriptor::empty()),
+            Arc::new(crate::candidates::similarity_discovery::Descriptor::empty()),
         ));
     }
     key_poses

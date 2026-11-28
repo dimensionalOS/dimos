@@ -176,7 +176,6 @@ pub(crate) fn cost(
             .sum::<f64>()
 }
 
-
 /// Rotation by axis-angle `w` (Rodrigues).
 pub(crate) fn exp(w: Vec3) -> Mat3 {
     let angle = mat3::norm(&w);

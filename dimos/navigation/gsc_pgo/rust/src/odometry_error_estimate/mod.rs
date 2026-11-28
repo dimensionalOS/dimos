@@ -15,6 +15,9 @@
 //! The odometry's real noise, measured per source (xy, z, yaw, tilt) from the solved graph's residuals (Helmert /
 //! Förstner variance components), the reported noise as the prior (`learned_odometry_error_estimate_prior_ln_sd_*`).
 
+pub mod learned;
+pub mod lidar_range;
+
 /// The noise components in order: xy translation, z translation, yaw, roll/pitch (per keyframe step, m² or rad²).
 pub const COMPONENTS: usize = 4;
 /// Axes of a 3-D innovation each component shows in; half of it is a component's unit-information prior weight.

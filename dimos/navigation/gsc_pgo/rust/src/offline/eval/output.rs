@@ -20,7 +20,6 @@ use dimos_gsc_pgo::gsc_pgo::{ClosureCandidateDiag, CommittedClosure, GscPgo};
 use dimos_gsc_pgo::loop_overlap::LoopOverlap;
 use serde::Serialize;
 
-
 /// A committed closure's ICP-refined relative pose (target frame -> source, row-major rotation) for an offline PCM pass.
 #[derive(Serialize)]
 pub(crate) struct CommittedClosureEdge {
@@ -110,7 +109,6 @@ pub(crate) struct EvalOutput {
     /// The reduced pose graph at the end (`graph_simplify`; all keyframes nodes when off).
     pub(crate) simplify: dimos_gsc_pgo::solve::graph_simplify::SimplifyStats,
 }
-
 
 /// A `runtime_profile` row: job kind, p99 measured/estimated scans, job count, coefficients scaled by it.
 pub(crate) type RuntimeProfileRow = (String, f64, usize, Vec<(String, f64)>);

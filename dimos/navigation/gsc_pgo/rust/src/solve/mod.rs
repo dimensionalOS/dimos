@@ -20,11 +20,10 @@
 //!   `levenberg_marquardt` run over `residuals`; `edges` builds the odometry and closure edges.
 //! - `covariance`: relative position covariances; `odometry_evidence`: what the residuals say about the odometry error
 //!   estimate.
-//! - `adoption` (+ `adoption_schedule`): a finished solve becomes the map; `solve_log`: `GSC_SOLVE_LOG`.
+//! - `adoption` (its jobs in `schedule::adoption`): a finished solve becomes the map; `solve_log`: `GSC_SOLVE_LOG`.
 //! - `graph_simplify`: the reduced graph for very long runs.
 
 pub mod adoption;
-pub mod adoption_schedule;
 pub mod covariance;
 pub mod dispatch;
 pub mod edges;

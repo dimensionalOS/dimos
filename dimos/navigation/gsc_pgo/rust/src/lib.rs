@@ -12,26 +12,34 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Lidar keyframe loop closure; stages: `gsc_pgo` (keyframes, threads), `uniqueness`, `similarity_discovery`,
-//! `connection_fit` (ICP), `proportional_confidence` (extended ICP), `big_picture_fit` (GNC solve).
+//! GSC: lidar keyframe loop closure (Scan Context + ICP) and pose graph optimization. `gsc_pgo` is the entrypoint: its
+//! `GscPgo` methods run the stages below in order, one call per step.
 
-pub mod alignment_memo;
-pub mod closure_search_schedule;
-pub mod connection_fit;
 pub mod gsc_pgo;
-pub mod lidar_range;
-pub mod location_constraint;
-pub mod loop_overlap;
-pub mod mat3;
-pub mod odometry_error_estimate;
-#[cfg(feature = "native")]
-pub mod offline;
-pub mod pointcloud;
-pub mod pressure_schedule;
+
+// the stages, in pipeline order
+pub mod keyframes;
+pub mod candidates;
+pub mod closure_check;
+pub mod yank_gate;
+pub mod uncertainty_range;
+pub mod extension;
+pub mod closures;
+pub mod solve;
 #[cfg(feature = "native")]
 pub mod publish;
+pub mod loop_overlap;
+pub mod odometry_error_estimate;
+pub mod schedule;
+
+// what the stages share
+pub mod config;
+pub mod diagnostics;
+pub mod location_constraint;
+pub mod mat3;
+pub mod pointcloud;
+pub mod state;
 pub mod store;
-pub mod proportional_confidence;
-pub mod similarity_discovery;
-pub mod solve;
-pub mod uniqueness;
+
+#[cfg(feature = "native")]
+pub mod offline;

@@ -40,7 +40,6 @@ use config::Config;
 use tf_match::{match_scans_to_tf, push_waiting_scan};
 use worker::Worker;
 
-
 // ---- shared state ---------------------------------------------------------------
 
 /// A scan waiting for tf to cover its stamp, its points still in its own frame.
@@ -102,7 +101,6 @@ fn index_of(names: &mut Vec<String>, name: &str) -> usize {
         names.len() - 1
     })
 }
-
 
 // ---- module ----------------------------------------------------------------------
 
@@ -370,8 +368,6 @@ impl GscPgoModule {
         self.scan_arrived.notify_one();
     }
 }
-
-
 
 #[tokio::main]
 async fn main() {

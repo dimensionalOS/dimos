@@ -1,0 +1,315 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Stage 3's fast match (`ClosureSearch::search_stage`): degeneracy, single-scan ICP, the uninformative bound, evidence, then the
+//! yank gate on the single scan: a clear pass or fail is decided here, a match inside the uncertainty range goes to the extension.
+
+use crate::candidates::similarity_discovery;
+use crate::closure_check::connection_fit::{dump_icp, IcpParams};
+use crate::closure_check::{rejected, uniqueness, ClosureSearch, ClosureSearchResult, SearchStage};
+use crate::diagnostics::ClosureCandidateDiag;
+use crate::extension::PendingExtension;
+use crate::mat3::{self, Mat3, Vec3};
+use crate::pointcloud::{KdTree, PointCloud};
+use crate::state::TimingStats;
+
+impl ClosureSearch {
+    pub(crate) fn search_stage(self) -> SearchStage {
+        let mut diag = self.diag.clone();
+        let (cur_idx, target_idx) = (diag.source_id, self.target_idx);
+        let (init_rotation, init_translation) = (self.init_rotation, self.init_translation);
+        let mut timing = TimingStats::default();
+        let half_range = self.config.target_half_range(1);
+        // source scan (all the degeneracy gate reads) and target submap + tree, built lazily (never on full cache hits); build seconds kept apart
+        let built_s = std::cell::Cell::new(0.0);
+        let source_cell = std::cell::OnceCell::new();
+        let source_cloud = || -> &PointCloud {
+            source_cell.get_or_init(|| {
+                let started = std::time::Instant::now();
+                let cloud = self.stacked_cloud(std::iter::once(cur_idx));
+                built_s.set(built_s.get() + started.elapsed().as_secs_f64());
+                cloud
+            })
+        };
+        let clouds_cell = std::cell::OnceCell::new();
+        let clouds = || -> &(PointCloud, PointCloud, KdTree) {
+            let source = source_cloud();
+            clouds_cell.get_or_init(|| {
+                let started = std::time::Instant::now();
+                let target_cloud = self.stacked_cloud(
+                    target_idx.saturating_sub(half_range)
+                        ..=(target_idx + half_range).min(self.key_poses.len() - 1),
+                );
+                let target_tree = KdTree::build(&target_cloud);
+                built_s.set(built_s.get() + started.elapsed().as_secs_f64());
+                (source.clone(), target_cloud, target_tree)
+            })
+        };
+        // a cloud computation, through the ICP cache when there is one
+        let cache = self.icp_cache.clone();
+        // point-to-plane, the thinned target and the early stop change ICP's result, so they are part of the key
+        let key_suffix = self.icp_key_suffix();
+        let memo = |tag: &str, compute: &mut dyn FnMut() -> Vec<f64>| -> Vec<f64> {
+            match &cache {
+                Some(cache) => {
+                    cache.get_or(format!("{cur_idx}:{target_idx}:{tag}{key_suffix}"), compute)
+                }
+                None => compute(),
+            }
+        };
+        // an alignment through the cache (`memo_alignment`)
+        let memo_alignment = |tag: &str, at: usize, compute: &mut dyn FnMut() -> Vec<f64>| -> Vec<f64> {
+            self.memo_alignment(&key_suffix, tag, at, compute)
+        };
+
+        // Observability gate: a degenerate source scan leaves in-plane alignment unconstrained; source-only, so it runs before ICP
+        let degenerate = |degeneracy_min: f32| {
+            self.config.closure_min_degeneracy > 0.0
+                && degeneracy_min >= 0.0
+                && (degeneracy_min as f64) < self.config.closure_min_degeneracy
+        };
+        let (t0, built_before) = (std::time::Instant::now(), built_s.get());
+        diag.degeneracy_min = memo("deg", &mut || {
+            vec![uniqueness::degeneracy(source_cloud()) as f64]
+        })[0] as f32;
+        timing.degeneracy_s += t0.elapsed().as_secs_f64() - (built_s.get() - built_before);
+        if degenerate(diag.degeneracy_min) {
+            return SearchStage::Done(rejected(diag, "degeneracy_reject", timing));
+        }
+
+        // uninformative gate: when the graph is already surer of the two ends' relative position than ICP's fitness, the closure adds nothing
+        let gate_error_estimate = diag.odometry_error_estimate_gate;
+        let odometry_step = self.mean_step_xy_variance * gate_error_estimate[0];
+        let step = |a: usize, b: usize| a.abs_diff(b) as f64 * odometry_step;
+        let by_graph = diag
+            .innovation_covariance
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite());
+        let known: Mat3 = if by_graph {
+            // the graph's covariance of the two ends' offset (heading swing and solved closures included)
+            diag.innovation_covariance
+        } else {
+            // isotropic along the odometry and the kept closures, each closure at its weakest direction's variance
+            let isotropic = self
+                .kept_closures
+                .iter()
+                .fold(step(cur_idx, target_idx), |known, l| {
+                    let weakest = mat3::jacobi_eigen(l.covariance_block(3, 3)).0[2];
+                    let via = |a: usize, b: usize| step(target_idx, a) + weakest + step(cur_idx, b);
+                    known.min(via(l.from, l.to)).min(via(l.to, l.from))
+                });
+            std::array::from_fn(|i| std::array::from_fn(|j| if i == j { isotropic } else { 0.0 }))
+        };
+        let (t0, built_before) = (std::time::Instant::now(), built_s.get());
+        let icp = crate::closure_check::alignment_memo::decode_icp(&memo_alignment("icpr", 0, &mut || {
+            let (source_cloud, target_cloud, target_tree) = clouds();
+            crate::closure_check::alignment_memo::encode_icp_logged(&crate::closure_check::connection_fit::icp_thinned(
+                source_cloud,
+                target_cloud,
+                target_tree,
+                &init_rotation,
+                &init_translation,
+                &IcpParams {
+                    max_iterations: self.config.closure_icp_max_iterations as usize,
+                    max_correspondence_distance: self.config.closure_icp_max_correspondence_m,
+                    inlier_squared_distance: self.config.closure_inlier_squared_distance(),
+                    point_to_plane: self.config.closure_icp_point_to_plane,
+                },
+                self.config
+                    .closure_icp_early_stop
+                    .then(|| self.config.closure_icp_max_fitness_m.powi(2)),
+                self.config.closure_icp_target_resolution_m,
+            ))
+        }));
+        timing.icp_s += t0.elapsed().as_secs_f64() - (built_s.get() - built_before);
+        timing.submap_s = built_s.get();
+        if let Some((source, target, _)) = clouds_cell.get() {
+            diag.single_source_points = source.len();
+            diag.single_target_points = target.len();
+        }
+        diag.single_target_points_thinned = icp.target_points;
+        if !self.config.closure_icp_dump_dir.is_empty() && cache.is_none() {
+            let dump_started = std::time::Instant::now();
+            let (source_cloud, target_cloud, _) = clouds();
+            dump_icp(
+                &self.config.closure_icp_dump_dir,
+                cur_idx,
+                target_idx,
+                source_cloud,
+                target_cloud,
+                (&init_rotation, &init_translation),
+                &icp,
+                "",
+            );
+            *self.dump_s.lock().expect("dump seconds") += dump_started.elapsed().as_secs_f64();
+        }
+        diag.icp_converged = icp.converged;
+        diag.icp_iterations = icp.iterations;
+        diag.icp_stop = icp.stop.name();
+        // where each puts the source keyframe
+        let source_position = &self.key_poses.position(cur_idx);
+        diag.icp_init_offset_m = mat3::norm(&mat3::sub(
+            &mat3::add(
+                &mat3::mat_vec(&icp.rotation, source_position),
+                &icp.translation,
+            ),
+            &mat3::add(
+                &mat3::mat_vec(&init_rotation, source_position),
+                &init_translation,
+            ),
+        ));
+        diag.icp_init_offset_deg =
+            mat3::angular_distance(&icp.rotation, &init_rotation).to_degrees();
+        diag.icp_fitness = icp.fitness;
+        diag.icp_overlap = icp.overlap;
+        diag.icp_translation_norm = mat3::norm(&icp.translation);
+
+        if !icp.converged || icp.fitness > self.config.closure_icp_max_fitness_m.powi(2) {
+            return SearchStage::Done(rejected(diag, "icp_reject", timing));
+        }
+        // a fit without a covariance (under 7 residuals) is no measurement
+        let Some(noise) = self.measured_noise(&icp) else {
+            return SearchStage::Done(rejected(diag, "icp_reject", timing));
+        };
+        // the closure's translation covariance in world axes, as the graph takes it (`measured_noise`)
+        let target_rotation = self.key_poses.rotation(target_idx);
+        let translation_block: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+        let closure_covariance = mat3::mat_mul(
+            &mat3::mat_mul(&target_rotation, &translation_block),
+            &mat3::transpose(&target_rotation),
+        );
+        diag.closure_translation_covariance = closure_covariance;
+        // uninformative: the closure is no surer than the graph in any direction (its covariance minus the graph's is
+        // positive semidefinite; for an isotropic closure this is its variance >= the graph's largest eigenvalue)
+        let excess = mat3::sub_mat(&closure_covariance, &known);
+        if self.config.closure_uninformative_gate && mat3::jacobi_eigen(excess).0[0] >= 0.0 {
+            return SearchStage::Done(rejected(diag, "uninformative", timing));
+        }
+        let window: Vec<usize> = (target_idx.saturating_sub(half_range)
+            ..=(target_idx + half_range).min(self.key_poses.len() - 1))
+            .collect();
+        let lr = memo("lr", &mut || {
+            let (source_cloud, target_cloud, target_tree) = clouds();
+            let (ratio, count, width) =
+                self.likelihood_ratio(source_cloud, target_cloud, target_tree, &icp, &window);
+            vec![ratio, count as f64, width]
+        });
+        let (ratio, width) = (lr[0], lr[2]);
+        diag.likelihood_ratio = ratio;
+        diag.likelihood_width = width;
+
+        // recorded with the closure: its inliers' mean squared distance
+        let score = icp.inlier_mean_square();
+        // the closure measurement an alignment gives: the source keyframe moved by it, in the target's frame
+        let measured = |rotation: &Mat3, translation: &Vec3| self.measured(rotation, translation);
+        let (rotation_offset, translation_offset) =
+            measured(&icp.rotation, &icp.translation);
+
+        // graph yank: how far this constraint pulls the source from the current graph's relative pose (large = likely false closure);
+        // a landmark-seeded search measures it from the pose the landmark implies, at that seed's covariance
+        let (current_relative_rotation, current_relative_translation) =
+            match self.landmark_seed_covariance {
+                Some(covariance) => {
+                    diag.innovation_covariance = covariance;
+                    measured(&init_rotation, &init_translation)
+                }
+                None => measured(&mat3::identity(), &[0.0; 3]),
+            };
+        diag.yank_translation = mat3::norm(&mat3::sub(
+            &translation_offset,
+            &current_relative_translation,
+        ));
+        diag.yank_rotation_deg =
+            mat3::angular_distance(&rotation_offset, &current_relative_rotation).to_degrees();
+        diag.innovation = mat3::mat_vec(
+            &self.key_poses.rotation(target_idx),
+            &mat3::sub(&translation_offset, &current_relative_translation),
+        );
+
+        self.score_candidate(&mut diag);
+        // the solve's record on closures that pulled about as hard as this one, so a gentle closure isn't charged for rejected hard pullers
+        let (kept, judged) =
+            self.judged_yanks
+                .iter()
+                .fold((0.0, 0.0), |(kept, judged), &(z, was_kept)| {
+                    let weight = (-0.5 * (z - diag.yank_stdevs).powi(2)).exp();
+                    (kept + weight * was_kept as u8 as f64, judged + weight)
+                });
+        diag.keep_rate = (kept + 1.0) / (judged + 2.0);
+        // stage 4b, look-alike places: N equally fitting places cost ln N of evidence; the candidates checked grow with pressure
+        let cap = (self.scan_context_config.candidate_top_k as f64
+            / (1.0 - diag.pressure).max(f64::EPSILON))
+        .ceil()
+        .min(usize::MAX as f64) as usize;
+        let mut look_alikes = similarity_discovery::LookAlikes::new(self.ranked.clone(), cap);
+        let base = self.required_evidence(&diag);
+        // two matching keyframes are one place if the odometry between them could have drifted that far apart
+        let mut error_estimate_sums: Option<Vec<crate::loop_overlap::Sums>> = None;
+        let mut required = |evidence: f64, diag: &mut ClosureCandidateDiag| -> f64 {
+            self.bar_with_places(evidence, diag, &mut look_alikes, &mut error_estimate_sums, base)
+        };
+        let evidence = -(1.0 - diag.confidence).ln();
+        let single_required = required(evidence, &mut diag);
+        // evidence over its bar, both in yank units (an unmet bar of 0 counts as passed)
+        let ratio = if single_required > 0.0 {
+            evidence / single_required
+        } else {
+            f64::INFINITY
+        };
+        let (low, high) = (
+            self.config.barely_fail_uncertainty_range,
+            self.config.barely_pass_uncertainty_range,
+        );
+        // extend as far as reaching the range's top takes at this scan's evidence per keyframe (at least one bit)
+        let per_keyframe = evidence.max(std::f64::consts::LN_2);
+        diag.extension_budget = ((single_required * high / per_keyframe).ceil().max(2.0) as usize)
+            .next_power_of_two()
+            .min(self.config.closure_extended_icp_max_keyframes);
+        diag.required_confidence = 1.0 - (-single_required).exp();
+        // a stack earns at most about the single scan's evidence per keyframe: one that can't reach its bar at full stack is decided now
+        let reachable = !self.config.closure_extension_skip_unreachable
+            || evidence.max(std::f64::consts::LN_2)
+                * self.config.closure_extended_icp_max_keyframes as f64
+                >= single_required;
+        // outside the uncertainty range the single scan decides; inside it the match is extended until it does
+        if ratio <= low || (ratio < 1.0 && !reachable) {
+            return SearchStage::Done(rejected(diag, "yank_confidence_reject", timing));
+        }
+        // inside the uncertainty range the extension decides (`PendingExtension::extend`, the verification stage)
+        if ratio < high {
+            diag.promise = ratio;
+            return SearchStage::Extend(Box::new(PendingExtension {
+                search: self,
+                diag,
+                timing,
+                icp,
+                ratio,
+                look_alikes,
+                error_estimate_sums,
+                base,
+                retry: None,
+                fast_s: 0.0,
+            }));
+        }
+
+        diag.outcome = "accepted";
+        SearchStage::Done(ClosureSearchResult {
+            diag,
+            accepted: Some((rotation_offset, translation_offset, score, noise)),
+            timing,
+            retry: None,
+        })
+    }
+}

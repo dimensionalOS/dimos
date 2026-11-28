@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
 //! Offline PGO eval: replay a recorded db through `GscPgo` as fast as possible, then dump an eval.py-shaped JSON.
 //! Reads the SQLite recording directly (no module/transport scaffolding) and drives the same worker loop as the live module (`live/worker.rs`).
 //! Usage: pgo-eval --db <db> --odom-stream <s> --lidar-stream <s> --output <json> [--config <json>] [--live] ...
@@ -642,7 +641,6 @@ fn run() -> Result<(), String> {
     );
     Ok(())
 }
-
 
 fn main() {
     if let Err(error) = run() {

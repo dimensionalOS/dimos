@@ -17,7 +17,7 @@
 use std::f32::consts::PI as PI32;
 use std::f64::consts::PI;
 
-use dimos_gsc_pgo::similarity_discovery::{
+use dimos_gsc_pgo::candidates::similarity_discovery::{
     self, auto_max_range, best_distance, column_cosine_distance, descriptor_occupancy,
     make_descriptor, make_ring_key, yaw_from_shift, Config,
 };

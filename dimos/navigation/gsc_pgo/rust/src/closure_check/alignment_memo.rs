@@ -16,7 +16,7 @@
 //! fit's information as the closure edge's, and the `AlignmentCache` a search may route them through (`offline::icp_cache`).
 
 use crate::solve::{blocks6, mat6_mul, transpose6, Mat6};
-use crate::connection_fit::IcpResult;
+use crate::closure_check::connection_fit::IcpResult;
 use crate::mat3::{self, Mat3, Vec3};
 
 /// A store every closure search's alignments go through (`GscPgo::set_icp_cache`), keyed by (source, target, what).
@@ -103,7 +103,6 @@ pub(crate) fn target_from_world((rotation, position): (&Mat3, &Vec3)) -> Mat6 {
     blocks6(&back, &[[0.0; 3]; 3], &lever, &back)
 }
 
-
 /// An ICP result as cached: converged, rotation (row-major), translation, fitness, overlap.
 pub fn encode_icp(icp: &IcpResult) -> Vec<f64> {
     let mut v = vec![icp.converged as u8 as f64];
@@ -147,11 +146,11 @@ pub fn decode_icp(v: &[f64]) -> IcpResult {
         iterations: v.get(15).map_or(0, |&n| n as u32),
         stop: v.get(16).map_or(
             if v[0] != 0.0 {
-                crate::connection_fit::IcpStop::Converged
+                crate::closure_check::connection_fit::IcpStop::Converged
             } else {
-                crate::connection_fit::IcpStop::Diverged
+                crate::closure_check::connection_fit::IcpStop::Diverged
             },
-            |&c| crate::connection_fit::IcpStop::from_code(c as u8),
+            |&c| crate::closure_check::connection_fit::IcpStop::from_code(c as u8),
         ),
     }
 }

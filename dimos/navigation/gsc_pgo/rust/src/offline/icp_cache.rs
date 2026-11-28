@@ -19,8 +19,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::alignment_memo::AlignmentCache;
-
+use crate::closure_check::alignment_memo::AlignmentCache;
 
 /// Whether the cache stores what is computed or answers from what was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

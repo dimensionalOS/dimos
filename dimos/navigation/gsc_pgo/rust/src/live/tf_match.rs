@@ -228,7 +228,6 @@ pub(crate) fn push_waiting_scan(state: &mut SharedState, scan: WaitingScan, cap:
     true
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

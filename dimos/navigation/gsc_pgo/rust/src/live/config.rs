@@ -99,7 +99,7 @@ config! {
     odometry_error_estimate_tilt_per_sqrt_m: f64,
     odometry_error_estimate_tilt_per_sqrt_rad: f64,
     odometry_error_estimate_from_lidar_range: bool,
-    lidar_range: dimos_gsc_pgo::lidar_range::LidarRangeConfig,
+    lidar_range: dimos_gsc_pgo::odometry_error_estimate::lidar_range::LidarRangeConfig,
     learned_odometry_error_estimate_stiffness: f64,
     scan_context_num_rings: i32,
     scan_context_num_sectors: i32,

@@ -15,13 +15,15 @@
 //! Loop-overlap pressure as a logical-execution-time job: one worker, one pending request (newest replaces it); a
 //! result lands at dispatch + estimate, and readers see the newest landed value.
 
-use crate::closure_search_schedule::SearchPool;
+use crate::schedule::hold_scans;
+
+use crate::schedule::closure_search::SearchPool;
 use crate::gsc_pgo::GscPgo;
 use crate::loop_overlap::LoopOverlap;
 use std::sync::Arc;
 
 /// A pressure job's outcome: the pressure (None before a sensor range) and its seconds.
-type PressureSlot = crate::solve::adoption_schedule::JobSlot<(Option<LoopOverlap>, f64)>;
+type PressureSlot = crate::schedule::adoption::JobSlot<(Option<LoopOverlap>, f64)>;
 
 /// A dispatched pressure job: advancing scans and data time at dispatch, estimate (raw scans), graph size read.
 pub struct PressureJob {
@@ -35,7 +37,7 @@ pub struct PressureJob {
 
 impl PressureJob {
     fn estimate_scans(&self) -> usize {
-        crate::closure_search_schedule::hold_scans(self.estimate_raw_scans)
+        hold_scans(self.estimate_raw_scans)
     }
 }
 

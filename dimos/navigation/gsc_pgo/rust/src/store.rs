@@ -18,7 +18,7 @@
 use crate::gsc_pgo::{CommittedClosure, KeyPoseWithCloud};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::PointCloud;
-use crate::similarity_discovery::Descriptor;
+use crate::candidates::similarity_discovery::Descriptor;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 

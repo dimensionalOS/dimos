@@ -89,7 +89,6 @@ pub(crate) fn rotation_vector(w: [f64; 3]) -> [[f64; 3]; 3] {
     ])
 }
 
-
 /// A `--world-positions` fix: time, frame, sensor lever, position and covariance.
 pub(crate) type WorldPositionFix = (f64, u32, [f64; 3], [f64; 3], [[f64; 3]; 3]);
 

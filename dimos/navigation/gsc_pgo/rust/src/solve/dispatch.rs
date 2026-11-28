@@ -15,6 +15,8 @@
 //! When a solve starts (`update`), what it is handed (`dispatch_solve`), and the end-of-data settle (`finish`); each
 //! solve runs on its own thread.
 
+use crate::schedule::hold_scans;
+
 use std::thread::JoinHandle;
 
 use crate::gsc_pgo::GscPgo;
@@ -73,17 +75,6 @@ impl GscPgo {
     pub fn committed_closures(&self) -> &crate::store::Closures {
         &self.committed_closures
     }
-    /// Non-blocking: adopt a finished solve past its hold, start one if due; true if moved.
-    pub fn update(&mut self) -> bool {
-        self.track_solve();
-        let hold = self.config.deterministic();
-        let scans = self.scans_seen;
-        let ready = self.solving.as_ref().is_some_and(|solving| {
-            solving.schedule.finished_scan.is_some()
-                && (!hold || scans >= solving.schedule.due_scan())
-        });
-        self.adopt(ready)
-    }
     /// `update`, but waiting for the running solve once its hold passes, so a replay gives the same graph on any machine.
     pub fn wait_for_due_solve(&mut self) -> bool {
         self.track_solve();
@@ -107,7 +98,7 @@ impl GscPgo {
         self.solve_overshoots
     }
     /// Note the scan the running solve was first seen finished at.
-    fn track_solve(&mut self) {
+    pub(crate) fn track_solve(&mut self) {
         let scans = self.scans_seen;
         if let Some(solving) = self.solving.as_mut() {
             if solving.schedule.finished_scan.is_none() && solving.handle.is_finished() {
@@ -133,7 +124,7 @@ impl GscPgo {
                 * (1.0 + closures).powf(d.solve_closure_power)
                 * (1.0 + rejected).powf(d.solve_rejected_power)
         };
-        (estimate_raw_scans, crate::closure_search_schedule::hold_scans(estimate_raw_scans))
+        (estimate_raw_scans, hold_scans(estimate_raw_scans))
     }
     /// The running solve's keyframe count and free keyframe count when it started, if one is running.
     pub fn solve_started(&self) -> Option<(usize, usize)> {
@@ -145,7 +136,7 @@ impl GscPgo {
     pub fn notify_when_solved(&mut self, solved: impl Fn() + Send + Sync + 'static) {
         self.solved = Some(std::sync::Arc::new(solved));
     }
-    fn adopt(&mut self, ready: bool) -> bool {
+    pub(crate) fn adopt(&mut self, ready: bool) -> bool {
         self.new_closure = false;
         let mut moved = std::mem::take(&mut self.adopted_since_update) | self.step_adoption(false);
         moved |= ready && self.apply_solve();
@@ -165,30 +156,8 @@ impl GscPgo {
                 || self.evidence_solve_due)
     }
 
-    /// Solve until every closure is in, then measure the learned estimate (`learned_odometry_error_estimate_from_closures`).
-    pub fn finish(&mut self) -> bool {
-        // a closure search still running lands now; from here on the merge runs inline
-        self.land_remaining_closure_search();
-        let mut moved = false;
-        while self.adoption_busy() {
-            moved |= self.step_adoption(true);
-        }
-        self.adoption_inline = true;
-        moved |= self.settle();
-        // the learned estimate for the next run's config: one more solve of the final graph with the evidence on
-        // (a planar solve measures none)
-        if self.config.learned_odometry_error_estimate_from_closures
-            && !self.config.planar_pose_graph
-            && self.committed_closures.iter().any(|c| c.gnc_weight > 0.5)
-        {
-            self.learned_evidence_requested = true;
-            self.evidence_solve_due = true;
-            moved |= self.settle();
-        }
-        moved
-    }
     /// Adopt solves until every closure, position and sighting has been through one.
-    fn settle(&mut self) -> bool {
+    pub(crate) fn settle(&mut self) -> bool {
         let mut moved = false;
         loop {
             moved |= self.apply_solve();

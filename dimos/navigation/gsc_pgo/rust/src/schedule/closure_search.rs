@@ -15,6 +15,8 @@
 //! Closure search as two stages of logical-execution-time jobs: scan-context buffer -> fast match -> (if uncertain)
 //! verification buffer -> rounds. Jobs land at dispatch + ceil(estimate) scans (deterministic) or on finish (fast).
 
+use crate::schedule::hold_scans;
+
 use crate::gsc_pgo::{ClosureSearch, ClosureSearchResult, GscPgo, SearchStage};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -143,13 +145,6 @@ impl SearchJob {
 }
 
 impl GscPgo {
-    /// Per keyframe: land due jobs (`wait`: lockstep), buffer this keyframe's proposal, and fill free workers.
-    pub fn step_closure_search(&mut self, wait: bool) {
-        self.land_due_closure_searches(wait, false);
-        self.propose_closure();
-        self.buffer_waiting_proposal();
-        self.fill_workers();
-    }
     /// End of data: run and land every outstanding and buffered job, waiting for each.
     pub fn land_remaining_closure_search(&mut self) {
         loop {
@@ -185,14 +180,14 @@ impl GscPgo {
         self.closure_searches.iter().filter(|job| job.kind == kind).count()
     }
     /// Move the waiting proposal (new match or a rejected search's next alternative) into the scan-context buffer.
-    fn buffer_waiting_proposal(&mut self) {
+    pub(crate) fn buffer_waiting_proposal(&mut self) {
         if let Some(proposal) = self.waiting_proposal.take() {
             self.sc_arrivals += 1;
             self.sc_buffer.push((proposal, self.sc_arrivals));
         }
     }
     /// Free workers take the best buffered entries, then each buffer drops its worst past its size.
-    fn fill_workers(&mut self) {
+    pub(crate) fn fill_workers(&mut self) {
         while self.jobs_of(JobKind::FastMatch) < self.config.fast_match_workers && !self.sc_buffer.is_empty() {
             // lowest scan-context distance, ties by arrival
             let best = (0..self.sc_buffer.len())
@@ -304,7 +299,7 @@ impl GscPgo {
         self.advancing_scans >= job.dispatch_scan + job.estimate_scans(rounds)
     }
     /// Land finished jobs whose hold passed (all if `now`; `wait` blocks on unfinished) in due order; returns count.
-    fn land_due_closure_searches(&mut self, wait: bool, now: bool) -> usize {
+    pub(crate) fn land_due_closure_searches(&mut self, wait: bool, now: bool) -> usize {
         let hold = self.config.deterministic() && !now;
         // (due scan, dispatch number, kind)
         let mut due: Vec<(usize, u64, u8)> = Vec::new();
@@ -470,112 +465,5 @@ impl GscPgo {
             + config.deterministic_config.fast_match_scans_per_source_point * source;
         (scans, source_points, target_points)
     }
-    /// Newest advancing scan's data time (-inf before any).
-    pub(crate) fn newest_scan_time(&self) -> f64 {
-        self.newest_advancing_time.unwrap_or(f64::NEG_INFINITY)
-    }
-    /// Record measured scans (seconds x scan rate) / raw estimate for `runtime_profile`; diagnostics only.
-    pub(crate) fn record_job_ratio(&mut self, kind: &'static str, seconds: f64, estimate_raw_scans: f64) {
-        let rate = match self.first_advancing_time {
-            Some(first) if self.newest_scan_time() > first => {
-                (self.advancing_scans - 1) as f64 / (self.newest_scan_time() - first)
-            }
-            _ => f64::NAN,
-        };
-        if estimate_raw_scans > 0.0 && (seconds * rate).is_finite() {
-            self.job_ratios.push((kind, seconds * rate / estimate_raw_scans));
-        }
-    }
-    /// `deterministic_config` with each LET's coefficients scaled by its p99 measured/estimated ratio (diagnostics).
-    pub fn suggested_deterministic_config(&self) -> crate::gsc_pgo::DeterministicConfig {
-        let mut suggested = self.config.deterministic_config.clone();
-        for (_, ratio, _, coefficients) in self.runtime_profile() {
-            if !ratio.is_finite() {
-                continue;
-            }
-            for (field, value) in coefficients {
-                let slot = match field {
-                    "fast_match_scans_fixed_overhead" => &mut suggested.fast_match_scans_fixed_overhead,
-                    "fast_match_scans_per_keyframe" => &mut suggested.fast_match_scans_per_keyframe,
-                    "fast_match_scans_per_point" => &mut suggested.fast_match_scans_per_point,
-                    "fast_match_scans_per_source_point" => &mut suggested.fast_match_scans_per_source_point,
-                    "verification_scans_fixed_overhead" => &mut suggested.verification_scans_fixed_overhead,
-                    "verification_scans_per_round" => &mut suggested.verification_scans_per_round,
-                    "verification_scans_per_round_point" => &mut suggested.verification_scans_per_round_point,
-                    "solve_scans_scale" => &mut suggested.solve_scans_scale,
-                    "solve_closure_free_scans_scale" => &mut suggested.solve_closure_free_scans_scale,
-                    "merge_scans_per_keyframe" => &mut suggested.merge_scans_per_keyframe,
-                    "pressure_scans_fixed_overhead" => &mut suggested.pressure_scans_fixed_overhead,
-                    "pressure_scans_per_keyframe" => &mut suggested.pressure_scans_per_keyframe,
-                    "pressure_scans_per_closure" => &mut suggested.pressure_scans_per_closure,
-                    _ => continue,
-                };
-                *slot = value;
-            }
-        }
-        suggested
-    }
-    pub fn runtime_profile(&self) -> Vec<RuntimeProfileRow> {
-        let percentile = |mut values: Vec<f64>| -> f64 {
-            values.retain(|v| v.is_finite());
-            if values.is_empty() {
-                return f64::NAN;
-            }
-            values.sort_by(f64::total_cmp);
-            values[((values.len() - 1) as f64 * 0.99).round() as usize]
-        };
-        let c = &self.config;
-        let groups: [ProfileGroup; 5] = [
-            ("fast_match", vec![
-                ("fast_match_scans_fixed_overhead", c.deterministic_config.fast_match_scans_fixed_overhead),
-                ("fast_match_scans_per_keyframe", c.deterministic_config.fast_match_scans_per_keyframe),
-                ("fast_match_scans_per_point", c.deterministic_config.fast_match_scans_per_point),
-                ("fast_match_scans_per_source_point", c.deterministic_config.fast_match_scans_per_source_point),
-            ]),
-            ("verification", vec![
-                ("verification_scans_fixed_overhead", c.deterministic_config.verification_scans_fixed_overhead),
-                ("verification_scans_per_round", c.deterministic_config.verification_scans_per_round),
-                ("verification_scans_per_round_point", c.deterministic_config.verification_scans_per_round_point),
-            ]),
-            ("solve", vec![
-                ("solve_scans_scale", c.deterministic_config.solve_scans_scale),
-                ("solve_closure_free_scans_scale", c.deterministic_config.solve_closure_free_scans_scale),
-            ]),
-            ("merge", vec![("merge_scans_per_keyframe", c.deterministic_config.merge_scans_per_keyframe)]),
-            ("pressure", vec![
-                ("pressure_scans_fixed_overhead", c.deterministic_config.pressure_scans_fixed_overhead),
-                ("pressure_scans_per_keyframe", c.deterministic_config.pressure_scans_per_keyframe),
-                ("pressure_scans_per_closure", c.deterministic_config.pressure_scans_per_closure),
-            ]),
-        ];
-        groups
-            .into_iter()
-            .map(|(name, coefficients)| {
-                let ratios: Vec<f64> = self
-                    .job_ratios
-                    .iter()
-                    .filter(|(k, _)| *k == name)
-                    .map(|&(_, ratio)| ratio)
-                    .collect();
-                let count = ratios.len();
-                let ratio = percentile(ratios);
-                let suggested = coefficients.into_iter().map(|(field, value)| (field, value * ratio)).collect();
-                (name, ratio, count, suggested)
-            })
-            .collect()
-    }
-}
 
-/// Scans a job holds: its estimate rounded up, at least one.
-pub(crate) fn hold_scans(estimate_raw_scans: f64) -> usize {
-    if estimate_raw_scans.is_finite() {
-        (estimate_raw_scans.ceil() as usize).max(1)
-    } else {
-        1
-    }
 }
-
-/// `runtime_profile` row: job kind, p99 measured/estimated ratio, job count, suggested coefficients.
-pub type RuntimeProfileRow = (&'static str, f64, usize, Vec<(&'static str, f64)>);
-/// Job kind and its coefficients.
-type ProfileGroup = (&'static str, Vec<(&'static str, f64)>);

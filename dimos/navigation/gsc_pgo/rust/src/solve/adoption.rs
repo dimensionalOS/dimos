@@ -20,11 +20,6 @@ use crate::solve::dispatch::{SolveDispatch, SolveSchedule};
 use crate::solve::gnc::Solution;
 
 impl GscPgo {
-    /// Whether the newest adopted solve measured the learned odometry error estimate (`learned_evidence_requested`).
-    pub fn learned_odometry_error_estimate_measured(&self) -> bool {
-        self.learned_evidence_measured
-    }
-
     /// Wait for the running solve and adopt it (poses, ride correction, closure verdicts). Returns whether there was one.
     pub(crate) fn apply_solve(&mut self) -> bool {
         let Some(solving) = self.solving.take() else {
@@ -88,7 +83,7 @@ impl GscPgo {
             dispatched: solving.dispatched,
             arrived_keyframes: self.key_poses.len(),
         };
-        // the merge is its own job (`adoption_schedule`), except at the end of the data
+        // the merge is its own job (`schedule::adoption`), except at the end of the data
         if !self.adoption_inline {
             self.offer_merge(finished);
             return false;
@@ -99,7 +94,7 @@ impl GscPgo {
     pub(crate) fn adopt_solution(
         &mut self,
         finished: FinishedSolve,
-        prepared: Option<crate::solve::adoption_schedule::MergePrepared>,
+        prepared: Option<crate::schedule::adoption::MergePrepared>,
     ) -> bool {
         let FinishedSolve {
             mut solution,

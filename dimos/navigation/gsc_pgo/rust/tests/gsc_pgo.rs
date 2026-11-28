@@ -16,10 +16,10 @@
 
 #![allow(clippy::needless_range_loop)]
 
-use dimos_gsc_pgo::connection_fit::{icp, IcpParams};
+use dimos_gsc_pgo::closure_check::connection_fit::{icp, IcpParams};
 use dimos_gsc_pgo::mat3;
 use dimos_gsc_pgo::pointcloud::{voxel_downsample, KdTree};
-use dimos_gsc_pgo::uniqueness::degeneracy;
+use dimos_gsc_pgo::closure_check::uniqueness::degeneracy;
 
 #[test]
 fn voxel_downsample_emits_per_voxel_centroids() {

@@ -19,7 +19,6 @@ use std::path::PathBuf;
 use dimos_gsc_pgo::gsc_pgo::Config as PgoConfig;
 use serde::{Deserialize, Serialize};
 
-
 /// `PgoConfig` (module.py defaults) plus scan arrival; `--config` JSON overlays any subset, unknown keys ignored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -70,7 +69,6 @@ pub(crate) struct Args {
     /// `--stationary-tail-s <s>`: after the last scan the robot stands still for s seconds (lockstep only); no finish().
     pub(crate) stationary_tail_s: f64,
 }
-
 
 pub(crate) fn parse_args() -> Result<Args, String> {
     let mut db = None;
