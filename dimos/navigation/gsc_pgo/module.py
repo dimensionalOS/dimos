@@ -93,11 +93,6 @@ class PGOConfig(NativeModuleConfig):
 
     # Loop closure knobs
     closure_search_radius: float = 3.0
-    # a source point this close (m) to the target overlaps it (refinement pairing, inliers, normal/thickness patch);
-    # rule: the largest gap between the same surface seen twice after a correct fit (0.0.6's value, not derived)
-    closure_icp_inlier_distance_m: float = 0.3872983346207417
-    # reject a closure whose fitness (inlier mean square / overlap) exceeds this squared (m); rule: the inlier distance
-    closure_icp_max_fitness_m: float = 0.3872983346207417
     # closure ICP minimises gaps along surface normals (point-to-plane); False = point-to-point
     closure_icp_point_to_plane: bool = True
     # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full), a compute budget; rule: the

@@ -53,8 +53,6 @@ config! {
     keyframe_min_rotation_degrees: f64,
     keyframe_min_distance_meters: f64,
     closure_search_radius: f64,
-    closure_icp_inlier_distance_m: f64,
-    closure_icp_max_fitness_m: f64,
     closure_icp_point_to_plane: bool,
     closure_icp_target_resolution_m: f64,
     closure_icp_early_stop: bool,

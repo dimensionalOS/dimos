@@ -187,10 +187,11 @@ impl ClosureSearch {
             return accept(first_ratio);
         }
         // refine only (inlier distance, not the single fit's max correspondence), so a half-overlapping cloud can't drift
+        let inliers = self.inlier_squared_distance(self.config.submap_resolution);
         let params = IcpParams {
             max_iterations: self.config.closure_icp_max_iterations as usize,
-            max_correspondence_distance: self.config.closure_icp_inlier_distance_m,
-            inlier_squared_distance: self.config.closure_inlier_squared_distance(),
+            max_correspondence_distance: inliers.sqrt(),
+            inlier_squared_distance: inliers,
             point_to_plane: self.config.closure_icp_point_to_plane,
             settled_motion: self.grid_resolution(self.config.submap_resolution),
         };
@@ -287,7 +288,7 @@ impl ClosureSearch {
                 let mut v = vec![source.len() as f64];
                 v.extend(crate::closure_check::alignment_memo::encode_icp(&icp));
                 v.push(if icp.converged {
-                    self.likelihood_ratio(&source, target_points, &target.index, &icp, &target_ids)
+                    self.likelihood_ratio(&source, target_points, &target.index, &icp, &target_ids, inliers)
                         .0
                 } else {
                     f64::NAN
@@ -317,7 +318,7 @@ impl ClosureSearch {
             ));
             let turn = mat3::angular_distance(&previous.0, &icp.rotation);
             let apart = (shift.powi(2) + (self.mean_reach * turn).powi(2)).sqrt()
-                / self.config.closure_icp_inlier_distance_m;
+                / inliers.sqrt();
             // a cloud that did not fit disagrees without bound: its factor is 0, which no later agreement undoes
             let apart = if apart.is_finite() { apart } else { f64::INFINITY };
             let sensitivity = self.config.compounding_agreement_sensitivity;

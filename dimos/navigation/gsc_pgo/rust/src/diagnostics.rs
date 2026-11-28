@@ -68,6 +68,8 @@ pub struct ClosureCandidateDiag {
     pub candidate_distance: f64,
     /// The single fit's closure sd (m) along its least-constrained translation direction; NaN if not computed.
     pub weakest_translation_sd_m: f64,
+    /// The single fit's inlier gate (m, `ClosureSearch::inlier_squared_distance`); NaN if not computed.
+    pub inlier_distance_m: f64,
     pub icp_converged: bool,
     /// Single ICP's iterations and stop reason (`IcpStop::name`; "" if ICP did not run).
     pub icp_iterations: u32,
@@ -169,6 +171,7 @@ impl ClosureCandidateDiag {
             look_alike_places: 0,
             candidate_distance: f64::NAN,
             weakest_translation_sd_m: f64::NAN,
+            inlier_distance_m: f64::NAN,
             icp_converged: false,
             icp_iterations: 0,
             icp_stop: "",

@@ -135,16 +135,6 @@ pub struct Config {
     /// Rule: the offset between two visits' paths at which their scans still share most of their structure (under the
     /// scan reach; a corridor's width indoors).
     pub closure_search_radius: f64,
-    /// A source point within this distance (m) of its nearest target point overlaps it: the refinement's pairing gate,
-    /// the fitness's inliers, the patch a surface normal and a point's thickness are fit over. Rule: the largest gap
-    /// between the same surface seen on two visits after a correct fit (both clouds' grids, the lidar's noise, the
-    /// submap's own odometry distortion); larger lets a wrong fit's points count as overlapping. 0.387 m (sqrt 0.15 m²,
-    /// the old squared cutoff) is 0.0.6's, not derived.
-    pub closure_icp_inlier_distance_m: f64,
-    /// A closure whose fitness (inlier mean squared distance / overlap) exceeds this squared (m) is rejected. Rule: the
-    /// inlier distance (the default): a fully overlapping fit never fails it (every inlier is within it), and a fit
-    /// fails as its overlap falls under its inliers' mean square / this²; smaller also rejects close but loose fits.
-    pub closure_icp_max_fitness_m: f64,
     /// Point-to-plane closure ICP (false = point-to-point).
     pub closure_icp_point_to_plane: bool,
     /// Single-scan ICP aligns against the target voxelized at this (m; fitness/overlap still use the full target); 0 =
@@ -153,7 +143,8 @@ pub struct Config {
     /// ICP, a wider closure covariance and a wider inlier gate (`ClosureSearch::inlier_squared_distance`). 0.15 m gives a
     /// 5.2 cm floor sd with the 0.1 m submap grid.
     pub closure_icp_target_resolution_m: f64,
-    /// Single-scan ICP stops early (an ICP reject) once its fitness can no longer pass `closure_icp_max_fitness_m`².
+    /// Single-scan ICP stops early (an ICP reject) once its fitness can no longer pass the inlier gate
+    /// (`ClosureSearch::inlier_squared_distance`).
     pub closure_icp_early_stop: bool,
     /// Drop points a scan re-sends from the previous scan (e.g. the Go2 L1 republishing) from every keyframe cloud: a
     /// point within both copies' f32 rounding of a previous point in the odometry frame (`keyframes::reseen`).
@@ -412,10 +403,6 @@ impl Config {
         }
         Ok(())
     }
-    /// `closure_icp_inlier_distance_m` squared, the form ICP compares against.
-    pub fn closure_inlier_squared_distance(&self) -> f64 {
-        self.closure_icp_inlier_distance_m.powi(2)
-    }
 }
 
 impl Default for Config {
@@ -427,8 +414,6 @@ impl Default for Config {
             keyframe_min_rotation_degrees: 10.0,
             keyframe_min_distance_meters: 0.5,
             closure_search_radius: 3.0,
-            closure_icp_inlier_distance_m: 0.3872983346207417,
-            closure_icp_max_fitness_m: 0.3872983346207417,
             closure_icp_point_to_plane: true,
             closure_icp_target_resolution_m: 0.15,
             closure_icp_early_stop: true,

@@ -64,6 +64,9 @@ pub struct ClosureSearch {
     pub(crate) keyframe_clouds: Arc<crate::closure_check::clouds::KeyframeClouds>,
     /// Seconds spent writing debug dumps (`closure_icp_dump_dir`), taken out of the stage timings.
     pub(crate) debug_io_s: std::cell::Cell<f64>,
+    /// The source scan's and target submap's squared surface thicknesses, summed (m²; `inlier_squared_distance`), measured
+    /// once at the fast match; NaN before.
+    pub(crate) surface_variance: std::cell::Cell<f64>,
     /// Every debug dump's seconds in this search (`closure_icp_dump_dir`), left out of `TimingStats::search_s`.
     pub(crate) dump_s: Arc<std::sync::Mutex<f64>>,
     /// The keyframes' mean scan reach (m), which spaces an extension's separate source clouds.
@@ -234,6 +237,16 @@ impl ClosureSearch {
         diag.weakest_translation_sd_m = crate::closure_check::connection_fit::weakest_translation_sd(noise);
         !(diag.weakest_translation_sd_m <= self.config.closure_search_radius)
     }
+    /// The squared gap (m²) a correct fit against a target on `target_grid` leaves between a source point and its nearest
+    /// target point with probability `closure_gnc_inlier_probability`: the inlier gate (refinement pairing, fitness, the
+    /// fit's independent cells, the likelihood's seen-through test) and the fitness gate. Each axis of the gap varies by at
+    /// most σ² = the grids' floor ((target_grid² + submap_resolution²) / 12, `quantization_floor`) + both clouds' surface
+    /// thickness² (`surface_variance`), so the 3-D gap² stays under σ² χ²₃⁻¹(p) with at least that probability.
+    pub(crate) fn inlier_squared_distance(&self, target_grid: f64) -> f64 {
+        let floor = crate::closure_check::connection_fit::quantization_floor(target_grid, self.config.submap_resolution, 0.0)[3];
+        crate::solve::landmarks::chi2_inverse(self.config.closure_gnc_inlier_probability, 3)
+            * (floor + self.surface_variance.get())
+    }
     /// The single fit's target grid (m): the target stack is on the submap grid, then thinned to the ICP target grid.
     pub(crate) fn single_fit_target_grid(&self) -> f64 {
         self.config.closure_icp_target_resolution_m.max(self.config.submap_resolution)
@@ -288,9 +301,10 @@ impl ClosureSearch {
         tree: &impl NearestIndex,
         icp: &IcpResult,
         target_ids: &[usize],
+        inliers: f64,
     ) -> (f64, usize, f64) {
         let moved = transform_cloud(source, &icp.rotation, &icp.translation);
-        let (inliers, samples) = (self.config.closure_inlier_squared_distance(), self.config.closure_likelihood_width_samples);
+        let samples = self.config.closure_likelihood_width_samples;
         if !self.config.closure_likelihood_visibility {
             let tree_points = KdTree::build(target);
             return connection_fit::likelihood_ratio(&moved, target, &tree_points, self.mean_reach, inliers, samples, None);
@@ -313,9 +327,11 @@ impl ClosureSearch {
     /// The ICP cache key suffix: what besides the pair changes a cloud computation's result.
     pub(crate) fn icp_key_suffix(&self) -> String {
         // ":ne": the stored information counts independent residuals (`fit_information`); ":fp": fixed-point stop,
-        // settled cap, radius normals, derived pairing distance and reach-wide likelihood; older entries miss
+        // settled cap, radius normals, derived pairing distance and reach-wide likelihood; ":pn": the inlier gate from the
+        // point noise at this inlier probability; older entries miss
         format!(
-            ":ne:fp{}{}{}",
+            ":ne:fp:pn{}{}{}{}",
+            self.config.closure_gnc_inlier_probability,
             if self.config.closure_icp_point_to_plane {
                 ":pl"
             } else {
@@ -432,6 +448,7 @@ impl GscPgo {
             icp_cache: self.icp_cache.clone(),
             keyframe_clouds: self.keyframe_clouds.clone(),
             debug_io_s: std::cell::Cell::new(0.0),
+            surface_variance: std::cell::Cell::new(f64::NAN),
             dump_s: Arc::new(std::sync::Mutex::new(0.0)),
             progress: None,
             mean_reach: if self.keyframe_reach.1 > 0 {

@@ -16,7 +16,7 @@
 //! yank gate on the single scan: a clear pass or fail is decided here, a match inside the uncertainty range goes to the extension.
 
 use crate::candidates::similarity_discovery;
-use crate::closure_check::connection_fit::{dump_icp, IcpParams};
+use crate::closure_check::connection_fit::{dump_icp, noise_and_spacing, IcpParams};
 use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult, SearchStage};
 use crate::diagnostics::ClosureCandidateDiag;
 use crate::extension::PendingExtension;
@@ -98,6 +98,19 @@ impl ClosureSearch {
             std::array::from_fn(|i| std::array::from_fn(|j| if i == j { isotropic } else { 0.0 }))
         };
         let (t0, built_before) = (std::time::Instant::now(), built_s.get());
+        // the clouds' surface thickness (the sd off a point's surface patch, as the likelihood's width), which sets the gates
+        let thickness = memo("pn", &mut || {
+            let (source_cloud, target_cloud, target_tree) = clouds();
+            let samples = self.config.closure_likelihood_width_samples;
+            let source_tree = KdTree::build(source_cloud);
+            vec![
+                noise_and_spacing(source_cloud, &source_tree, samples).0,
+                noise_and_spacing(target_cloud, target_tree, samples).0,
+            ]
+        });
+        self.surface_variance.set(thickness[0].powi(2) + thickness[1].powi(2));
+        let inliers = self.inlier_squared_distance(self.single_fit_target_grid());
+        diag.inlier_distance_m = inliers.sqrt();
         let icp = crate::closure_check::alignment_memo::decode_icp(&memo_alignment("icpr", 0, &mut || {
             let (source_cloud, target_cloud, target_tree) = clouds();
             crate::closure_check::alignment_memo::encode_icp_logged(&crate::closure_check::connection_fit::icp_thinned(
@@ -109,13 +122,11 @@ impl ClosureSearch {
                 &IcpParams {
                     max_iterations: self.config.closure_icp_max_iterations as usize,
                     max_correspondence_distance: self.seed_correspondence_distance(),
-                    inlier_squared_distance: self.config.closure_inlier_squared_distance(),
+                    inlier_squared_distance: inliers,
                     point_to_plane: self.config.closure_icp_point_to_plane,
                     settled_motion: self.grid_resolution(self.single_fit_target_grid()),
                 },
-                self.config
-                    .closure_icp_early_stop
-                    .then(|| self.config.closure_icp_max_fitness_m.powi(2)),
+                self.config.closure_icp_early_stop.then_some(inliers),
                 self.config.closure_icp_target_resolution_m,
             ))
         }));
@@ -162,7 +173,9 @@ impl ClosureSearch {
         diag.icp_overlap = icp.overlap;
         diag.icp_translation_norm = mat3::norm(&icp.translation);
 
-        if !icp.converged || icp.fitness > self.config.closure_icp_max_fitness_m.powi(2) {
+        // a fully overlapping correct fit passes (every inlier is within the gate); a fit fails as its overlap falls
+        // under its inliers' mean square / the gate
+        if !icp.converged || icp.fitness > inliers {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
         }
         // a fit without a covariance (under 7 residuals) is no measurement
@@ -192,7 +205,7 @@ impl ClosureSearch {
         let lr = memo("lr", &mut || {
             let (source_cloud, target_cloud, target_tree) = clouds();
             let (ratio, count, width) =
-                self.likelihood_ratio(source_cloud, target_cloud, target_tree, &icp, &window);
+                self.likelihood_ratio(source_cloud, target_cloud, target_tree, &icp, &window, inliers);
             vec![ratio, count as f64, width]
         });
         let (ratio, width) = (lr[0], lr[2]);
