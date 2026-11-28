@@ -24,11 +24,10 @@ from scipy.spatial.transform import Rotation
 
 pytest.importorskip("pxr")
 
-from pxr import Sdf, Usd, UsdGeom, UsdPhysics
+from pxr import Sdf, Usd, UsdPhysics
 
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.assets import (
-    asset_hash,
     publish_usd_assets,
     referenced_asset_paths,
     resolve_usd_assets,
@@ -40,55 +39,8 @@ from dimos.robot.assets.usd_utils.frames import (
     usd_with_frames,
     usd_world_frame_prims,
 )
-from dimos.robot.assets.usd_utils.from_urdf import PASSTHROUGH_KEY, urdf_to_usd
 from dimos.robot.assets.usd_utils.joints import usd_joints, usd_root_link
 from dimos.robot.assets.usd_utils.layers import usd_moved_under, usd_under_namespace
-
-_TOY_URDF = """<robot name="toy">
-  <material name="green"><color rgba="0 0 1 1"/></material>
-  <link name="base_link">
-    <visual>
-      <origin xyz="0 0 0.05"/><geometry><box size="0.4 0.3 0.1"/></geometry>
-      <material name="green"><color rgba="0.2 0.6 0.2 1"/></material>
-    </visual>
-    <collision><geometry><cylinder radius="0.2" length="0.1"/></geometry></collision>
-    <inertial>
-      <origin xyz="0 0 -0.076" rpy="0 0 0"/><mass value="3.813"/>
-      <inertia ixx="0.010549" iyy="0.0093089" izz="0.0079184" ixy="0" ixz="0" iyz="0"/>
-    </inertial>
-    <vendor:thing xmlns:vendor="http://example.com" note="keep me"/>
-  </link>
-  <link name="mount"/><link name="spin"/><link name="slider"/>
-  <link name="arm_1">
-    <visual><geometry><sphere radius="0.05"/></geometry><material name="green"/></visual>
-    <inertial>
-      <mass value="2"/><inertia ixx="0.02" iyy="0.03" izz="0.04" ixy="0.005" ixz="0" iyz="0"/>
-    </inertial>
-  </link>
-  <joint name="base_to_mount" type="fixed">
-    <parent link="base_link"/><child link="mount"/>
-    <origin xyz="0.1 0 0.1" rpy="0 0 0.3"/><dynamics damping="0.7"/>
-  </joint>
-  <joint name="mount_to_arm" type="revolute">
-    <parent link="mount"/><child link="arm_1"/>
-    <origin xyz="0 0 0.02" rpy="0 0.2 0"/><axis xyz="0.6 0.8 0"/>
-    <limit lower="-1.5707963267948966" upper="1.5707963267948966" effort="10" velocity="1"/>
-  </joint>
-  <joint name="arm_to_spin" type="continuous"><parent link="arm_1"/><child link="spin"/>
-    <axis xyz="0 0 1"/></joint>
-  <joint name="base_to_slider" type="prismatic">
-    <parent link="base_link"/><child link="slider"/>
-    <origin xyz="0.01 0.02 0.03" rpy="0.1 0.2 0.3"/><axis xyz="0 1 0"/>
-    <limit lower="-0.05" upper="0.05" effort="5" velocity="1"/>
-  </joint>
-  <gazebo reference="base_link"><mu1>0.2</mu1></gazebo>
-</robot>
-"""
-
-
-@pytest.fixture
-def toy() -> Any:
-    return RobotModel.from_urdf_string(_TOY_URDF).load()
 
 
 def _layer(usd: str) -> Any:
@@ -107,10 +59,6 @@ def _pose(rotation: Any, xyz: Any) -> Any:
     return pose
 
 
-def _converted(urdf: str) -> Any:
-    return _stage(urdf_to_usd(RobotModel.from_urdf_string(urdf).load()))
-
-
 def _prim_by_link(stage: Any, link: str) -> Any:
     for prim in stage.Traverse():
         if prim.HasAPI(UsdPhysics.RigidBodyAPI) and prim.GetName() == link:
@@ -127,136 +75,26 @@ def _welds_holding(stage: Any, frame: Any) -> list[Any]:
     ]
 
 
-def test_a_urdf_becomes_a_usd_physics_layer_that_reads_back_the_same(toy: Any) -> None:
-    usd = urdf_to_usd(toy)
-    stage = _stage(usd)
-
-    assert stage.GetDefaultPrim().GetName() == "toy"
-    arm = _prim_by_link(stage, "arm_1")
-    assert str(arm.GetPath()) == "/toy/base_link/mount/arm_1"
-    assert {"toy", "toy/base_link/mount/arm_1"} <= usd_frame_names(usd)
-    assert not arm.HasAuthoredDisplayName()
-    mount_joint = toy.get_joint("base_to_mount")
-    local = UsdGeom.Xformable(_prim_by_link(stage, "mount")).GetLocalTransformation()
-    np.testing.assert_allclose(np.array(local).T, mount_joint.parent_from_child(0.0), atol=1e-9)
-
-    revolute = stage.GetPrimAtPath("/toy/joints/mount_to_arm")
-    assert revolute.GetAttribute("physics:lowerLimit").Get() == pytest.approx(-90.0, abs=1e-3)
-    assert revolute.GetAttribute("physics:upperLimit").Get() == pytest.approx(90.0, abs=1e-3)
-    assert str(revolute.GetAttribute("physics:axis").Get()) == "Z"
-    rot = revolute.GetAttribute("physics:localRot0").Get()
-    rotation = Rotation.from_quat([*rot.GetImaginary(), rot.GetReal()])
-    arm_joint = toy.get_joint("mount_to_arm")
-    expected_axis = Rotation.from_euler("xyz", arm_joint.origin_rpy).apply(arm_joint.axis)
-    np.testing.assert_allclose(rotation.apply([0.0, 0.0, 1.0]), expected_axis, atol=1e-6)
-
-    continuous = stage.GetPrimAtPath("/toy/joints/arm_to_spin")
-    assert continuous.GetTypeName() == "PhysicsRevoluteJoint"
-    assert not continuous.GetAttribute("physics:lowerLimit").HasAuthoredValue()
-
-    collision = stage.GetPrimAtPath("/toy/base_link/collision_1")
-    assert collision.GetTypeName() == "Cylinder"
-    assert str(collision.GetAttribute("visibility").Get()) == "invisible"
-    assert "PhysicsCollisionAPI" in collision.GetAppliedSchemas()
-    cube = stage.GetPrimAtPath("/toy/base_link/visual_0")
-    assert cube.GetAttribute("size").Get() == pytest.approx(1.0)
-    np.testing.assert_allclose(cube.GetAttribute("xformOp:scale").Get(), (0.4, 0.3, 0.1), atol=1e-9)
-    np.testing.assert_allclose(
-        cube.GetAttribute("primvars:displayColor").Get()[0], (0.2, 0.6, 0.2), atol=1e-6
-    )
-    # A visual naming a robot-level material takes its colour; an inline one wins over it.
-    sphere = stage.GetPrimAtPath("/toy/base_link/mount/arm_1/visual_0")
-    np.testing.assert_allclose(
-        sphere.GetAttribute("primvars:displayColor").Get()[0], (0.0, 0.0, 1.0), atol=1e-6
-    )
-
-    joints = usd_joints(usd)
-    assert [joint.name for joint in joints] == [joint.name for joint in toy.joints]
-    for got, original in zip(joints, toy.joints, strict=True):
-        parent, child = (
-            str(_prim_by_link(stage, link).GetPath()).lstrip("/")
-            for link in (original.parent_link, original.child_link)
-        )
-        assert (got.type, got.parent_link, got.child_link) == (original.type, parent, child)
-        for position in (0.0, 0.3):
-            np.testing.assert_allclose(
-                got.parent_from_child(position), original.parent_from_child(position), atol=1e-6
-            )
-        assert (got.lower, got.upper) == pytest.approx((original.lower, original.upper), abs=1e-6)
-    assert usd_root_link(usd) == "toy/base_link"
-
-
-def test_urdf_names_become_prim_names_or_are_refused() -> None:
-    stage = _converted(
-        '<robot name="twins"><link name="base"/><link name="mid"/><link name="tip"/>'
-        '<joint name="turn-1" type="fixed"><parent link="base"/><child link="mid"/></joint>'
-        '<joint name="turn_1" type="fixed"><parent link="mid"/><child link="tip"/></joint></robot>'
-    )
-    named = {
-        prim.GetDisplayName(): str(prim.GetPath())
-        for prim in stage.Traverse()
-        if str(prim.GetPath()).startswith("/twins/joints/")
+_TOY = """#usda 1.0
+(defaultPrim = "toy")
+def Xform "toy" {
+    def Xform "base_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "mount" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
     }
-    assert set(named) == {"turn-1", "turn_1"} and len(set(named.values())) == 2, named
-
-    for link, complaint in (
-        ("arm-1", "'arm-1' has at position 3 '-'"),
-        ("1arm", "'1arm' starts with '1'"),
-        ("a/b", "has a '/'"),
-    ):
-        with pytest.raises(ValueError, match=complaint):
-            _converted(
-                f'<robot name="bad"><link name="base"/><link name="{link}"/><joint name="j" '
-                f'type="fixed"><parent link="base"/><child link="{link}"/></joint></robot>'
-            )
+}
+"""
 
 
-def test_a_mesh_is_a_hashed_asset_and_scaled_shapes_sit_at_their_origin(tmp_path: Path) -> None:
-    contents = b"solid arm\nendsolid arm\n"
-    (tmp_path / "meshes").mkdir()
-    (tmp_path / "meshes" / "box.stl").write_bytes(contents)
-    origin = '<origin xyz="0.2 -0.1 0.05" rpy="0 0 0.3"/>'
-    urdf = tmp_path / "meshy.urdf"
-    urdf.write_text(
-        f'<robot name="meshy"><link name="base_link"><visual>{origin}<geometry>'
-        '<box size="0.4 0.3 0.1"/></geometry></visual><visual>'
-        f'{origin}<geometry><mesh filename="meshes/box.stl" scale="0.4 0.3 0.1"/></geometry>'
-        "</visual></link></robot>"
-    )
-    stage = _stage(urdf_to_usd(RobotModel.from_file(urdf).load()))
-    mesh = stage.GetPrimAtPath("/meshy/base_link/visual_1")
-
-    assert mesh.GetAssetInfo()["identifier"].path.endswith("meshes/box.stl")
-    assert mesh.GetAssetInfo()["version"] == asset_hash(contents)
-    assert not mesh.GetAttribute("points").HasAuthoredValue()
-    references = [
-        ref.assetPath
-        for prim in stage.Traverse()
-        for spec in prim.GetPrimStack()
-        for ref in spec.referenceList.GetAddedOrExplicitItems()
-    ]
-    assert all(path.endswith((".usd", ".usda", ".usdc", ".usdz")) for path in references)
-    for shape in ("visual_0", "visual_1"):
-        prim = stage.GetPrimAtPath(f"/meshy/base_link/{shape}")
-        world = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
-        world = np.array(world)
-        # USD matrices are row-vector: the translation is the last row, the axes scaled rows.
-        np.testing.assert_allclose(world[3, :3], (0.2, -0.1, 0.05), atol=1e-9)
-        np.testing.assert_allclose(
-            np.linalg.norm(world[:3, :3], axis=1), (0.4, 0.3, 0.1), atol=1e-9
-        )
-
-
-def test_added_frames_are_welded_where_they_hang_or_refused(toy: Any) -> None:
+def test_added_frames_are_welded_where_they_hang_or_refused() -> None:
     spot_xyz, spot_rpy = (0.1, 0.0, 0.42), (math.pi, -0.04, 0.0)
     scene = usd_with_frames(
-        urdf_to_usd(toy),
-        {
-            "spot": ("toy/base_link", spot_xyz, spot_rpy),
-            "beacon": ("toy", (0.3, 0.0, 0.7), (0.0, 0.0, 0.0)),
-            "front_camera": ("toy/base_link", (0.1, 0.0, 0.2), (0.0, 0.0, 0.0)),
-            "lidar": ("toy/base_link/front_camera", (0.0, 0.0, 0.05), (0.0, 0.0, 0.0)),
-        },
+        _TOY,
+        [
+            ("spot", "toy/base_link", spot_xyz, spot_rpy),
+            ("beacon", "toy", (0.3, 0.0, 0.7), (0.0, 0.0, 0.0)),
+            ("front_camera", "toy/base_link", (0.1, 0.0, 0.2), (0.0, 0.0, 0.0)),
+            ("lidar", "toy/base_link/front_camera", (0.0, 0.0, 0.05), (0.0, 0.0, 0.0)),
+        ],
     )
     stage = _stage(scene)
 
@@ -284,76 +122,10 @@ def test_added_frames_are_welded_where_they_hang_or_refused(toy: Any) -> None:
         ("spot", "nowhere", "no frame 'nowhere'"),
     ):
         with pytest.raises(ValueError, match=complaint):
-            usd_with_frames(urdf_to_usd(toy), {name: (parent, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))})
+            usd_with_frames(_TOY, [(name, parent, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))])
 
 
-def test_a_links_mass_is_where_an_engine_looks_and_the_rest_rides_along(toy: Any) -> None:
-    usd = urdf_to_usd(toy)
-    stage = _stage(usd)
-
-    base = UsdPhysics.MassAPI(_prim_by_link(stage, "base_link"))
-    assert base.GetMassAttr().Get() == pytest.approx(3.813)
-    assert tuple(base.GetCenterOfMassAttr().Get()) == pytest.approx((0.0, 0.0, -0.076))
-    assert tuple(base.GetDiagonalInertiaAttr().Get()) == pytest.approx(
-        (0.0079184, 0.0093089, 0.010549), rel=1e-5
-    )
-    # An off-diagonal inertia is diagonalised rather than dropped.
-    tilted = UsdPhysics.MassAPI(_prim_by_link(stage, "arm_1"))
-    assert sum(tilted.GetDiagonalInertiaAttr().Get()) == pytest.approx(0.02 + 0.03 + 0.04)
-    assert tilted.GetPrincipalAxesAttr().Get() is not None
-    assert not _prim_by_link(stage, "mount").HasAPI(UsdPhysics.MassAPI)
-
-    def kept(path: str) -> list[str]:
-        return list(stage.GetPrimAtPath(path).GetCustomDataByKey(PASSTHROUGH_KEY) or [])
-
-    link_kept = kept("/toy/base_link")
-    assert any("inertial" in fragment and "3.813" in fragment for fragment in link_kept)
-    assert any("keep me" in fragment for fragment in link_kept)
-    assert not any("<visual" in fragment for fragment in link_kept)
-    joint_kept = kept("/toy/joints/base_to_mount")
-    assert any("dynamics" in fragment and "0.7" in fragment for fragment in joint_kept)
-    assert not any("<origin" in fragment for fragment in joint_kept)
-    assert not kept("/toy/base_link/mount")
-    assert "customData" in usd and "custom " not in usd and "dimos:" not in usd
-
-
-def test_floating_planar_and_mimic_joints_survive_the_trip_through_usd() -> None:
-    revolute = '<axis xyz="0 0 1"/><limit lower="0" upper="1" effort="1" velocity="1"/>'
-    urdf = (
-        '<robot name="cart"><link name="world"/><link name="base"/><link name="body"/>'
-        '<link name="left"/><link name="right"/>'
-        '<joint name="float" type="floating"><parent link="world"/><child link="base"/>'
-        '<origin xyz="0 0 0.8"/></joint>'
-        '<joint name="planar" type="planar"><parent link="base"/><child link="body"/>'
-        '<axis xyz="1 0 0"/></joint>'
-        '<joint name="lead" type="revolute"><parent link="base"/><child link="left"/>'
-        f"{revolute}</joint>"
-        f'<joint name="follow" type="revolute"><parent link="base"/><child link="right"/>{revolute}'
-        '<mimic joint="lead" multiplier="-1" offset="0.5"/></joint></robot>'
-    )
-    stage = _converted(urdf)
-
-    base = stage.GetPrimAtPath("/cart/world/base")
-    translation = UsdGeom.Xformable(base).GetLocalTransformation().ExtractTranslation()
-    np.testing.assert_allclose(tuple(translation), (0, 0, 0.8), atol=1e-9)
-    floating = stage.GetPrimAtPath("/cart/joints/float")
-    assert str(floating.GetTypeName()) == "PhysicsJoint"
-    assert not floating.GetAttribute("physics:axis")
-    planar = stage.GetPrimAtPath("/cart/joints/planar")
-    applied = {str(name) for name in planar.GetAppliedSchemas()}
-    assert {"PhysicsLimitAPI:transZ", "PhysicsLimitAPI:rotX", "PhysicsLimitAPI:rotY"} <= applied
-    assert planar.GetAttribute("limit:transZ:physics:high").Get() == 0.0
-
-    joints = {
-        joint.name: joint
-        for joint in UsdModel.from_robot_model(RobotModel.from_urdf_string(urdf)).joints
-    }
-    # URDF's planar axis is the plane's normal, and the locks USD writes are about joint Z.
-    np.testing.assert_allclose(joints["planar"].axis, [1.0, 0.0, 0.0], atol=1e-6)
-    assert joints["follow"].mimic == ("lead", -1.0, 0.5), "the follower came back independent"
-
-
-def _rig(joint: str, axis: str = "X", pos1: str = "(0, 0, 0.2)") -> str:
+def _rig(joint: str, axis: str = "X", pos1: str = "(0, 0, 0.2)", schemas: str = "") -> str:
     body = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
     return f"""#usda 1.0
 (defaultPrim = "rig")
@@ -367,7 +139,7 @@ def Xform "rig" {{
         }}
     }}
     def Xform "arm" {body} {{
-        def {joint} "elbow" {{
+        def {joint} "elbow" {schemas} {{
             uniform token physics:axis = "{axis}"
             rel physics:body0 = </rig/base>
             rel physics:body1 = </rig/arm>
@@ -410,6 +182,11 @@ def test_a_usd_joint_turns_about_its_anchor_and_axis_and_loose_bodies_are_welded
     np.testing.assert_allclose(
         elbow.axis, Rotation.from_euler("z", np.pi / 2).apply([0, 1, 0]), atol=1e-6
     )
+
+    # A floating joint locked out of its plane is planar.
+    locks = '(prepend apiSchemas = ["PhysicsLimitAPI:transZ", "PhysicsLimitAPI:rotX", "PhysicsLimitAPI:rotY"])'
+    (planar, *_) = usd_joints(_rig("PhysicsJoint", schemas=locks))
+    assert planar.type == "planar"
 
     # A nested body no joint holds is welded where it sits, even through a scope.
     rig = _rig("PhysicsFixedJoint")

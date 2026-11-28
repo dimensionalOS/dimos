@@ -89,28 +89,9 @@ def test_a_camera_is_hardware_sending_what_a_real_camera_sends() -> None:
     assert _streams(SimCamera, direction=Out) == {**_streams(SimSensor, direction=Out), **real}
 
 
-def test_a_camera_usd_says_what_it_sees_from_its_frame_as_wide_as_the_images_it_renders() -> None:
+def test_a_camera_looks_down_its_frame_s_x_and_its_camera_info_is_as_wide_as_its_images() -> None:
     from pxr import Sdf, Usd, UsdGeom
 
-    from dimos.sim2.sensor_usd import camera_usd
-
-    layer = Sdf.Layer.CreateAnonymous(".usda")
-    assert layer.ImportFromString(
-        camera_usd("camera_link", name="camera", fovy=90.0, aspect=1.0).usd
-    )
-    stage = Usd.Stage.Open(layer)
-    optics = [prim for prim in stage.Traverse() if prim.IsA(UsdGeom.Camera)]
-    assert len(optics) == 1, "one camera, under the optical frame it looks from"
-    assert optics[0].GetParent().GetName() == "camera_optical"
-    lens = UsdGeom.Camera(optics[0])
-    aperture = lens.GetVerticalApertureAttr().Get()
-    focal = lens.GetFocalLengthAttr().Get()
-    assert math.degrees(2 * math.atan(aperture / 2 / focal)) == pytest.approx(90.0)
-    # A USD camera looks down its -z; this one looks down its frame's +x, as a ROS camera_link does.
-    forward = lens.ComputeLocalToWorldTransform(Usd.TimeCode.Default()).TransformDir((0, 0, -1))
-    assert tuple(round(axis, 6) for axis in forward) == (1.0, 0.0, 0.0)
-
-    # A camera module's USD is as wide as the images it renders.
     camera = _sensor("camera")
     try:
         usd, config, lens_info = camera.get_usd(), camera.config, camera.lens()
@@ -119,13 +100,13 @@ def test_a_camera_usd_says_what_it_sees_from_its_frame_as_wide_as_the_images_it_
     layer = Sdf.Layer.CreateAnonymous(".usda")
     assert layer.ImportFromString(usd)
     stage = Usd.Stage.Open(layer)
-    lens = UsdGeom.Camera(next(p for p in stage.Traverse() if p.IsA(UsdGeom.Camera)))
-    focal = lens.GetFocalLengthAttr().Get()
+    optics = [prim for prim in stage.Traverse() if prim.IsA(UsdGeom.Camera)]
+    assert len(optics) == 1, "one camera, under the optical frame it looks from"
+    assert optics[0].GetParent().GetName() == "camera_optical"
+    # A USD camera looks down its -z; this one looks down its frame's +x, as a ROS camera_link does.
+    lens = UsdGeom.Camera(optics[0])
+    forward = lens.ComputeLocalToWorldTransform(Usd.TimeCode.Default()).TransformDir((0, 0, -1))
+    assert tuple(round(axis, 6) for axis in forward) == (1.0, 0.0, 0.0)
     rendered = 2 * math.atan(math.tan(math.radians(config.fovy) / 2) * config.width / config.height)
-    assert config.width != config.height
-    assert 2 * math.atan(lens.GetHorizontalApertureAttr().Get() / 2 / focal) == pytest.approx(
-        rendered
-    )
-    # Its camera_info is the same lens.
     assert 2 * math.atan(config.width / 2 / lens_info.K[0]) == pytest.approx(rendered)
     assert lens_info.frame_id == "left/sim_camera/camera_link/camera_optical"

@@ -19,13 +19,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 import warnings
-import xml.etree.ElementTree as ET
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.robot.assets.model import JointDescription
-from dimos.robot.assets.usd_utils.from_urdf import OUT_OF_PLANE, PASSTHROUGH_KEY
 from dimos.robot.assets.usd_utils.pxr import (
     Prim,
     Pxr,
@@ -49,6 +47,9 @@ _JOINT_TYPES = {
     "PhysicsFixedJoint": "fixed",
     "PhysicsJoint": "floating",
 }
+
+# A floating joint with these axes locked is planar.
+_OUT_OF_PLANE = ("transZ", "rotX", "rotY")
 
 _AXIS_TOKENS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 
@@ -126,7 +127,7 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
     kind = _JOINT_TYPES.get(str(prim.GetTypeName()), "fixed")
     if kind == "floating" and all(
         f"PhysicsLimitAPI:{axis}" in {str(name) for name in prim.GetAppliedSchemas()}
-        for axis in OUT_OF_PLANE
+        for axis in _OUT_OF_PLANE
     ):
         kind = "planar"
     lower, upper = _limits_of(prim, kind)
@@ -157,7 +158,6 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
         lower=lower,
         upper=upper,
         axis=_triple(rot1.apply(_axis_of(prim))),
-        mimic=_mimic_of(prim),
     )
     if not anchored:
         return [moving]
@@ -231,22 +231,6 @@ def _axis_of(prim: Prim) -> NDArray[np.float64]:
     if token not in _AXIS_TOKENS:
         logger.warning(f"{prim.GetPath()} turns about {token!r}, which is no axis; taking X")
     return np.asarray(_AXIS_TOKENS.get(token, _AXIS_TOKENS["X"]))
-
-
-def _mimic_of(prim: Prim) -> tuple[str, float, float] | None:
-    """The URDF mimic a joint carries as an unconverted fragment: USD cannot say one joint follows another."""
-    fragments = ((prim.GetCustomData() or {}).get("urdf") or {}).get(
-        PASSTHROUGH_KEY.split(":", 1)[1], ()
-    )
-    for fragment in fragments:
-        element = ET.fromstring(str(fragment))
-        if element.tag == "mimic":
-            return (
-                element.attrib["joint"],
-                float(element.get("multiplier", 1.0)),
-                float(element.get("offset", 0.0)),
-            )
-    return None
 
 
 def _pose_in(pxr: Pxr, prim: Prim, owner: Prim | None) -> Any:

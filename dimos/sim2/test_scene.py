@@ -27,10 +27,9 @@ pytest.importorskip("pxr")
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
-from dimos.robot.assets.model import RobotModel, UsdModel
+from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils import lfs
 from dimos.robot.assets.usd_utils.frames import usd_frame_names, usd_with_frames
-from dimos.robot.assets.usd_utils.from_urdf import urdf_to_usd
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2 import scene
 from dimos.sim2.scene import (
@@ -182,15 +181,27 @@ def test_a_mesh_the_layer_names_that_is_a_git_lfs_pointer_is_fetched_before_it_i
     assert (meshes / "arm.usdc").read_bytes() == b"PXR-USDC fetched"
 
 
-_URDF = """<?xml version="1.0"?>
-<robot name="toy">
-  <link name="base_link"><visual><geometry><box size="0.4 0.3 0.1"/></geometry></visual></link>
-  <link name="mount"/>
-  <joint name="base_to_mount" type="fixed">
-    <parent link="base_link"/><child link="mount"/>
-    <origin xyz="0.1 0 0.1" rpy="0 0 0.3"/>
-  </joint>
-</robot>
+_TOY = """#usda 1.0
+(defaultPrim = "{name}")
+def Xform "{name}" {{
+    def Xform "base_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {{
+        def Cube "box" {{
+            double3 xformOp:scale = (0.4, 0.3, 0.1)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }}
+        def Xform "mount" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {{
+            double3 xformOp:translate = (0.1, 0, 0.1)
+            float3 xformOp:rotateXYZ = (0, 0, 17.188734)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }}
+    }}
+    def PhysicsFixedJoint "base_to_mount" {{
+        rel physics:body0 = </{name}/base_link>
+        rel physics:body1 = </{name}/base_link/mount>
+        point3f physics:localPos0 = (0.1, 0, 0.1)
+        quatf physics:localRot0 = (0.98877108, 0, 0, 0.14943813)
+    }}
+}}
 """
 
 # The toy's frame an arm mounts on in these tests, and so the arm's namespace.
@@ -205,12 +216,8 @@ def _stage(usd: str) -> Any:
 
 def _toy_usd(name: str = "toy", physics_scene: bool = False) -> str:
     """The toy as USD, under another robot name so its top prim is another prim."""
-    toy = RobotModel.from_urdf_string(_URDF.replace('name="toy"', f'name="{name}"', 1)).load()
-    if not physics_scene:
-        return urdf_to_usd(toy)
-    stage = _stage(urdf_to_usd(toy))
-    UsdPhysics.Scene.Define(stage, "/PhysicsScene")
-    return str(stage.GetRootLayer().ExportToString())
+    toy = _TOY.format(name=name)
+    return toy + 'def PhysicsScene "PhysicsScene" {}\n' if physics_scene else toy
 
 
 def _welds(stage: Any) -> list[Any]:
@@ -226,7 +233,7 @@ def test_a_mounted_part_overlays_under_its_mount_welded_with_no_offset_if_it_has
     assert stage.GetPrimAtPath(f"/{_MOUNT}/arm_sub/base_link")
     assert stage.GetDefaultPrim().GetName() == "toy"
     # Its joints still point at its own links.
-    joint = stage.GetPrimAtPath(f"/{_MOUNT}/arm_sub/joints/base_to_mount")
+    joint = stage.GetPrimAtPath(f"/{_MOUNT}/arm_sub/base_to_mount")
     assert str(joint.GetRelationship("physics:body0").GetTargets()[0]) == (
         f"/{_MOUNT}/arm_sub/base_link"
     )
@@ -246,7 +253,7 @@ def test_a_mounted_part_overlays_under_its_mount_welded_with_no_offset_if_it_has
 
     # A part mounts on an added frame, and one without a rigid body is not welded.
     grown = usd_with_frames(
-        _toy_usd(), {"spot": ("toy/base_link", (1.0, 2.0, 0.0), (0.0, 0.0, 0.0))}
+        _toy_usd(), [("spot", "toy/base_link", (1.0, 2.0, 0.0), (0.0, 0.0, 0.0))]
     )
     arm = usd_under_namespace(_toy_usd("arm_sub"), "toy/base_link/spot")
     stage = _stage(overlay_usds(grown, [(arm, "toy/base_link/spot")]))
