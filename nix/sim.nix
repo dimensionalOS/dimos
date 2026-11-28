@@ -47,6 +47,9 @@ pkgs.writeShellApplication {
     ln -sfn "$entry" "$root/data/$(basename "$entry")"
   done
   export PYTHONPATH="$root''${PYTHONPATH:+:$PYTHONPATH}"
+  # pydantic's plugin lookup reads every installed package's entry_points.txt, which on a
+  # lazily fetched store (trynix) downloads every package
+  export PYDANTIC_DISABLE_PLUGINS="''${PYDANTIC_DISABLE_PLUGINS:-__all__}"
 '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
   # the mujoco viewer: nixpkgs' glfw (it finds X11/wayland), and libglvnd, which loads the
   # driver from /run/opengl-driver as on NixOS

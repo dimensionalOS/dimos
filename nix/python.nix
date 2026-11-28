@@ -78,6 +78,9 @@ in
   # dimos installed into a nix-built environment
   env = pythonSet.mkVirtualEnv "dimos-env" { dimos = extras; };
 
+  # dimos and only its core deps (no extras)
+  coreEnv = pythonSet.mkVirtualEnv "dimos-core-env" { dimos = [ ]; };
+
   # same deps, but dimos itself is imported from the checkout so edits apply without a rebuild
   editableEnv = editableSet.mkVirtualEnv "dimos-dev-env" { dimos = extras; };
 }

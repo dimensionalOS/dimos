@@ -261,6 +261,7 @@
         ## dimos and its python deps, all from nix (`nix run .#dimos -- run go2-sim`)
         packages.dimos = py.env;
         packages.default = py.env;
+        packages.dimos-core = py.coreEnv;
         packages.go2-sim = import ./nix/sim.nix { inherit pkgs; env = py.env; python = py.python; src = ./.; };
         apps.go2-sim = { type = "app"; program = "${self.packages.${system}.go2-sim}/bin/go2-sim"; };
         apps.dimos = { type = "app"; program = "${py.env}/bin/dimos"; };
