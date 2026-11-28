@@ -39,7 +39,6 @@ from dimos.robot.assets.usd_utils.pxr import (
     frame_name,
     layer_from,
     load_pxr,
-    prim_identifier,
 )
 from dimos.sim2.sim import SimSensor
 from dimos.utils.logging_config import setup_logger
@@ -124,7 +123,7 @@ def _weld_to_mount(pxr: Pxr, world: Stage, part: Stage, mount_frame: str) -> Non
     top = next(
         path for path in root_link.GetPath().GetPrefixes() if path.GetParentPath() == mount_path
     )
-    name = prim_identifier(pxr, f"{mount_frame}_mount")
+    name = str(pxr.Tf.MakeValidIdentifier(f"{mount_frame}_mount"))
     joint = pxr.UsdPhysics.Joint.Define(world, top.AppendChild(name))
     joint.CreateBody0Rel().SetTargets([mount_path])
     joint.CreateBody1Rel().SetTargets([root_link.GetPath()])
@@ -449,7 +448,3 @@ class Logistics(SimScene):
 # A toy robot, for tests.
 
 TOY = Path(__file__).parent / "assets" / "toy.usda"
-
-
-def toy_robot() -> UsdModel:
-    return UsdModel.from_file(TOY)
