@@ -31,11 +31,10 @@ from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
 )
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.usd_utils.frames import applies_api
 from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_TF, G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.sim2.body import is_site
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.odom_tf import OdomTf
@@ -83,8 +82,8 @@ def test_its_usd_drives_every_joint_and_its_mounts_and_pelvis_imu_are_isaac_sim_
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "a robot", usd.asset_root))
     for frame in [*G1BodySim.mounts, G1_IMU]:
-        assert is_site(stage.GetPrimAtPath(f"/{frame}")), frame
-    assert set(G1BodySim.mounts) <= usd.frame_names()
+        assert applies_api(stage.GetPrimAtPath(f"/{frame}"), "IsaacSiteAPI"), frame
+    assert set(G1BodySim.mounts) <= g1.tf_usd.frame_names()
     assert g1.frame.lidar == f"{MOUNT}/lidar"
     assert g1.frame.camera == f"{MOUNT}/camera"
     # The IMU site sits below the pelvis origin, unturned, as the vendored MJCF puts it.
@@ -108,10 +107,16 @@ def test_its_mount_holds_its_odom_and_the_odom_tf_its_body_with_the_pelvis_above
     finally:
         odom_tf.stop()
 
-    scene = UsdModel.from_file(SCENE).with_frames(
-        {"g1": ("scene", MOUNT_XYZ, (0.0, 0.0, MOUNT_YAW))}
+    x, y, z = MOUNT_XYZ
+    scene = SCENE.read_text().replace(
+        'def Scope "Geometry"',
+        f'def Xform "g1" {{\ndouble3 xformOp:translate = ({x}, {y}, {z})\n'
+        f"double3 xformOp:rotateXYZ = (0, 0, {math.degrees(MOUNT_YAW)})\n"
+        'uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]\n}\n'
+        'def Scope "Geometry"',
+        1,
     )
-    world = compose_usds([(scene.usd, None), (fetched_usd(_providing_hardware_files(g1)), MOUNT)])
+    world = compose_usds([(scene, None), (fetched_usd(_providing_hardware_files(g1)), MOUNT)])
     backend = MujocoBackend(world, [g1.simulated_robot()])
     g1._world.apply(backend.frame())
     base = g1._world.entity(g1.namespace)

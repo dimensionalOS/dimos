@@ -15,7 +15,6 @@
 
 """A simulated G1 body: its 29 joints driven by joint commands, its joint states and pelvis IMU read off the world, and mounts for a lidar and a camera."""
 
-import math
 from types import ModuleType
 
 from pydantic import Field
@@ -25,13 +24,9 @@ from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.g1_tf_publisher import (
-    _TORSO_D435_XYZ,
-    _TORSO_MID360_XYZ,
-    D435_PITCH,
-    MID360_PITCH,
     G1TfPublisherConfig,
 )
-from dimos.sim2.body import SimBody, SimBodyConfig, with_sites
+from dimos.sim2.body import SimBody, SimBodyConfig
 from dimos.utils.data import get_data
 
 # Its root link, the pelvis; named here so building a blueprint needs no USD read.
@@ -51,25 +46,6 @@ G1_ODOM_TF: dict[str, dict[str, str]] = {
 }
 
 
-def g1_body_usd() -> UsdModel:
-    """The G1, with its Mid-360 and D435 mounts (each x forward) and its pelvis IMU marked as Isaac Sim sites."""
-    framed = UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda").with_frames(
-        {
-            # The real Mid-360 hangs upside down under the head.
-            "lidar": (G1_TORSO, _TORSO_MID360_XYZ, (math.pi, MID360_PITCH, 0.0)),
-            "camera": (G1_TORSO, _TORSO_D435_XYZ, (0.0, D435_PITCH, 0.0)),
-        }
-    )
-    return with_sites(
-        framed,
-        {
-            f"{G1_TORSO}/lidar": ("lidar mount", "X"),
-            G1_CAMERA: ("head camera mount", "X"),
-            G1_IMU: ("pelvis IMU", "X"),
-        },
-    )
-
-
 def _groot_task() -> ModuleType:
     from dimos.control.tasks.g1_groot_wbc_task import g1_groot_wbc_task
 
@@ -77,7 +53,10 @@ def _groot_task() -> ModuleType:
 
 
 class G1BodySimConfig(SimBodyConfig):
-    usd: UsdModel = Field(default_factory=g1_body_usd)
+    # The G1: its Mid-360 (upside down) and D435 mounts (each x forward) and its pelvis IMU are Isaac Sim site prims of its USD.
+    usd: UsdModel = Field(
+        default_factory=lambda: UsdModel.from_file(get_data("g1_sim_usd") / "g1.usda")
+    )
     joint_names: tuple[str, ...] = tuple(G1_JOINT_NAMES)
     # GR00T's gains, as the real G1 runs them, read on use so the body loads without onnxruntime.
     kp: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KP))
