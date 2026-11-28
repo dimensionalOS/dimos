@@ -19,6 +19,7 @@ from typing import Any
 import mujoco
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 pytest.importorskip("pxr")
 # Its USD names its Git LFS meshes, over the hosted runner's pull cap.
@@ -129,6 +130,13 @@ def test_held_at_its_standing_pose_by_world_actions_it_stands_and_reads_its_join
     [imu] = imus
     assert imu.linear_acceleration.z == pytest.approx(9.81, abs=0.5)
     assert abs(imu.angular_velocity.z) < 0.1
+    # Stamped with the world frame's time, as its sensors are.
+    assert state.ts == imu.ts == go2._world.time
+    # A site turned on its body still reads in its body's axes, the frame it is published in.
+    turned = go2._imu_in_body.copy()
+    turned[:3, :3] = turned[:3, :3] @ Rotation.from_euler("x", 90, degrees=True).as_matrix()
+    go2._publish_reading(turned)
+    assert imus[-1].linear_acceleration.z == pytest.approx(9.81, abs=0.5)
 
 
 def test_its_odometry_starts_on_its_mount_and_its_twist_is_in_its_body_s_frame(

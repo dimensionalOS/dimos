@@ -22,7 +22,6 @@ from functools import cached_property
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, get_type_hints
 
-import numpy as np
 from pydantic import model_validator
 from reactivex.disposable import Disposable
 
@@ -64,6 +63,10 @@ class Mounts:
         for name, frame in [*unnamed, *named.items()]:
             check_frame_path(frame, "the mount")
             check_frame_path(name, "the mount's name")
+            if frame in self._frames.values():
+                raise ValueError(
+                    f"the mount {frame!r} is offered twice; tf names a frame once, so offer it once"
+                )
             if name in self._frames:
                 raise ValueError(
                     f"the mounts {self._frames[name]!r} and {frame!r} are both named {name!r}; "
@@ -265,16 +268,15 @@ class HardwareModule(TfModule):
             config.usd, config.tf_frames_local, atom.name.rpartition("/")[0], cls.mounts
         )
 
+    @classmethod
+    def edge_ids_of(cls, atom: "BlueprintAtom") -> set[tuple[str, str]]:
+        config = get_type_hints(cls)["config"].model_validate(atom.kwargs)
+        return _hardware_edge_ids(config, cls.frame_ids_of(atom), atom.name.rpartition("/")[0])
+
     @cached_property
     def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
         """What tf and tf_static may carry, as frame ids: the declared edges, the USD's, and the mount."""
-        frames = self.tf_frames
-        usd_edges = {(frames[parent], frames[child]) for parent, child in self.config.usd.tf_edges}
-        declared = {(frames[parent], frames[child]) for parent, child in self.config.tf_edges}
-        mount = (
-            {(self.namespace, self.attach_frame)} if self.config.attached_to is not None else set()
-        )
-        return frozenset(declared | usd_edges | mount)
+        return frozenset(_hardware_edge_ids(self.config, self.tf_frames, self.namespace))
 
     @staticmethod
     def blueprint_checks(atoms: "list[BlueprintAtom]") -> None:
@@ -414,14 +416,31 @@ class HardwareModule(TfModule):
             self.config.usd.static_transforms(), None
         )
         if self.config.attached_to is not None:
+            from dimos.robot.assets.usd_utils.frames import usd_frame_pose
+
+            usd = self.config.usd
             transforms.append(
                 Transform.from_matrix(
-                    np.eye(4),
+                    # The top prim's own transform, which its USD keeps when moved under the mount.
+                    usd_frame_pose(usd.usd, usd.top_frame, usd.asset_root),
                     frame_id=self.namespace,
                     child_frame_id=self.attach_frame,
                 )
             )
         return transforms
+
+
+def _hardware_edge_ids(
+    config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
+) -> set[tuple[str, str]]:
+    """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids."""
+    edges = {
+        (frames[parent], frames[child])
+        for parent, child in (*config.tf_edges, *config.usd.tf_edges)
+    }
+    if config.attached_to is not None:
+        edges.add((namespace, frames[config.usd.top_frame]))
+    return edges
 
 
 def _check_mount_tree(hardware: "list[BlueprintAtom]") -> None:

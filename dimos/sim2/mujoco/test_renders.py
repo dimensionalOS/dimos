@@ -92,6 +92,28 @@ def _render_shadowed_view(scene: str, images: Connection) -> None:
     view.close()
 
 
+def test_a_dimmed_render_matches_dimmed_lights_and_leaves_the_shared_model_alone(
+    renders: None,
+) -> None:
+    model = mujoco.MjModel.from_xml_string(SHADOWED)
+    model.vis.headlight.active = 0
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    mujoco.mj_camlight(model, data)
+    lights = model.light_diffuse.copy()
+    draws = Renders(model)
+    try:
+        dimmed = draws.render(data, "eye", 64, 48, dimmer=0.5)
+        assert np.array_equal(model.light_diffuse, lights)
+        model.light_ambient *= 0.5
+        model.light_diffuse *= 0.5
+        model.light_specular *= 0.5
+        # The sky is left out of a dimmed render, and this scene has none.
+        assert np.array_equal(dimmed, draws.render(data, "eye", 64, 48))
+    finally:
+        draws.close()
+
+
 def test_a_view_renders_shadows_in_a_forked_worker_and_places_its_cameras(
     renders: None, tmp_path: Path
 ) -> None:
