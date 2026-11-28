@@ -506,6 +506,9 @@ jobs:
       # Needs Python and Rust: `dimos bake` is Python that writes a Rust program and compiles it, and the tests jobs have no Rust.
       - name: Bake e2e tests
         run: uv run pytest -m bake_e2e dimos/cli/bake/test_bake_e2e.py --no-cov
+      # Python calling a Rust module's rpcs: builds an SDK example, so it needs Rust too.
+      - name: Native rpc e2e tests
+        run: uv run pytest -m native_e2e dimos/core/test_native_rpc_e2e.py --no-cov
 
       - name: Save cargo build cache
         if: github.ref == 'refs/heads/main'

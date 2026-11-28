@@ -65,7 +65,7 @@ pub(crate) fn init_tracing() {
 
 // Only absorbs jitter between the transport and the handler. A full buffer
 // blocks the transport so congestion reaches the publisher's QoS.
-const INPUT_BUFFER_LEN: usize = 8;
+pub(crate) const INPUT_BUFFER_LEN: usize = 8;
 const PUBLISH_CHANNEL_CAPACITY: usize = 32;
 
 // Each input() call produces a TypedRoute that decodes its message type
@@ -311,6 +311,11 @@ pub trait Module: Sized + Send + 'static {
     fn teardown(&mut self) -> impl std::future::Future<Output = ()> + Send {
         async {}
     }
+
+    /// The methods this module serves as rpcs, each at `<module address>/<method>`.
+    fn rpc_names() -> &'static [&'static str] {
+        &[]
+    }
 }
 
 pub struct Builder {
@@ -321,6 +326,7 @@ pub struct Builder {
     // One publish queue per output channel, drained by its own worker.
     outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
     tf: Option<crate::tf::Tf>,
+    rpc_inbox: Option<mpsc::Sender<crate::rpc::RpcCall>>,
 }
 
 impl Builder {
@@ -331,6 +337,7 @@ impl Builder {
             routes: HashMap::new(),
             outputs: Vec::new(),
             tf: None,
+            rpc_inbox: None,
         }
     }
 
@@ -436,6 +443,17 @@ impl Builder {
         self.routes.entry(topic).or_default().push(route);
         self.tf = Some(tf.clone());
         tf
+    }
+
+    /// Where the transport queues the module's incoming rpc calls.
+    pub fn rpc_inbox(&mut self) -> crate::rpc::RpcInbox {
+        assert!(
+            self.rpc_inbox.is_none(),
+            "a module has at most one rpc inbox"
+        );
+        let (tx, inbox) = crate::rpc::RpcInbox::new();
+        self.rpc_inbox = Some(tx);
+        inbox
     }
 }
 
@@ -543,6 +561,7 @@ pub(crate) async fn run_module_core<M, T>(
     transport: Arc<T>,
     topics: HashMap<String, String>,
     config: M::Config,
+    rpc_name: Option<String>,
     mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()>
 where
@@ -554,6 +573,7 @@ where
     builder.enforce_topics_match_ports()?;
 
     subscribe_routes(transport.as_ref(), builder.routes).await?;
+    serve_rpcs::<M, T>(&transport, rpc_name, builder.rpc_inbox).await?;
     // Kept alive until teardown so the subscriptions stay live.
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
 
@@ -573,6 +593,32 @@ where
         propagate_task_failure(name, res);
     }
 
+    Ok(())
+}
+
+async fn serve_rpcs<M: Module, T: Transport>(
+    transport: &Arc<T>,
+    rpc_name: Option<String>,
+    inbox: Option<mpsc::Sender<crate::rpc::RpcCall>>,
+) -> io::Result<()> {
+    let Some(rpc_name) = rpc_name else {
+        return Ok(());
+    };
+    let inbox = inbox.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the module declares rpcs but never asked the builder for an rpc inbox",
+        )
+    })?;
+    for method in M::rpc_names() {
+        Arc::clone(transport)
+            .serve_rpc(
+                format!("{rpc_name}/{method}"),
+                method.to_string(),
+                inbox.clone(),
+            )
+            .await?;
+    }
     Ok(())
 }
 
@@ -599,6 +645,7 @@ where
 {
     let (topics, config) = parse_config_value::<M::Config>(&json)?;
     validate_config(&config)?;
+    let rpc_name = crate::rpc::rpc_name_from_launch(&json, M::rpc_names())?;
     transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
 
     log_wiring(&exe_name(), &topics, &config);
@@ -610,7 +657,7 @@ where
         }
     });
 
-    run_module_core::<M, T>(Arc::new(transport), topics, config, rx).await
+    run_module_core::<M, T>(Arc::new(transport), topics, config, rpc_name, rx).await
 }
 
 #[cfg(unix)]

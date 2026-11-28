@@ -51,7 +51,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from pydantic import Field, model_validator
 
@@ -65,6 +65,9 @@ from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
 from dimos.utils.data import get_project_root
 from dimos.utils.logging_config import setup_logger
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 if sys.platform.startswith("linux"):
     import ctypes
@@ -84,6 +87,8 @@ if sys.version_info < (3, 13):
     from typing_extensions import TypeVar
 else:
     from typing import TypeVar
+
+F = TypeVar("F", bound="Callable[..., Any]")
 
 logger = setup_logger()
 
@@ -244,6 +249,19 @@ class NativeModuleConfig(ModuleConfig):
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
+def native_rpc(fn: F) -> F:
+    """An RPC the native process serves; the stub's signature is its spec and calling it forwards to the process."""
+
+    @functools.wraps(fn)
+    def forward(self: NativeModule, *args: Any, **kwargs: Any) -> Any:
+        result, _ = self.rpc.call_sync(f"{self._rpc_address}/{fn.__name__}", (args, kwargs))
+        return result
+
+    forward.__rpc__ = True  # type: ignore[attr-defined]
+    forward.__native_rpc__ = True  # type: ignore[attr-defined]
+    return forward  # type: ignore[return-value]
+
+
 class NativeModule(Module):
     """
     Module that wraps a native executable as a managed subprocess.
@@ -287,6 +305,15 @@ class NativeModule(Module):
         if self.config.source_dir is None:
             self._cwd, self._executable = self.config.resolve_paths()
             self.config.executable = self._executable
+
+    @property
+    def _rpc_address(self) -> str:
+        return self.config.rpc_name or self.config.instance_name or type(self).__name__
+
+    @classmethod
+    def native_rpc_names(cls) -> list[str]:
+        """The ``@native_rpc`` methods, which the native process serves."""
+        return sorted(name for name, fn in cls.rpcs.items() if getattr(fn, "__native_rpc__", False))
 
     @rpc
     def build(self) -> None:
@@ -343,6 +370,7 @@ class NativeModule(Module):
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
+            "rpc": {"name": self._rpc_address, "methods": self.native_rpc_names()},
         }
         qos = self._collect_output_qos()
         if qos:
@@ -351,6 +379,11 @@ class NativeModule(Module):
 
     @rpc
     def start(self) -> None:
+        if self.native_rpc_names() and not self.config.stdin_config:
+            raise ValueError(
+                f"[{self._module_label}] has @native_rpc methods, whose address only reaches "
+                "the process on the stdin line; set stdin_config"
+            )
         self._prepare_native()
         super().start()
         if self._process is not None and self._process.poll() is None:

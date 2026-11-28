@@ -17,6 +17,10 @@ use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use tokio::sync::mpsc;
+
+use crate::rpc::RpcCall;
+
 /// Per-channel delivery handed to a transport on `subscribe`. The transport
 /// calls it with each message's raw payload. Decode and routing happen inside.
 pub trait Deliver: Send + Sync {
@@ -58,6 +62,19 @@ pub trait Transport: Send + Sync + 'static {
     /// the `qos` object from the stdin config, or null when absent. Transports
     /// without per-topic QoS ignore it.
     fn set_publisher_qos(&self, _qos: &serde_json::Value) {}
+
+    /// Queue calls to rpc `name` on `inbox`; the default speaks python's pubsub rpc envelope.
+    fn serve_rpc(
+        self: Arc<Self>,
+        name: String,
+        method: String,
+        inbox: mpsc::Sender<RpcCall>,
+    ) -> impl Future<Output = io::Result<()>> + Send
+    where
+        Self: Sized,
+    {
+        crate::rpc::serve_over_pubsub(self, name, method, inbox)
+    }
 }
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -73,6 +90,12 @@ pub(crate) trait DynTransport: Send + Sync + 'static {
         on_msg: Dispatch,
     ) -> BoxFuture<'a, io::Result<()>>;
     fn set_publisher_qos_dyn(&self, qos: &serde_json::Value);
+    fn serve_rpc_dyn(
+        self: Arc<Self>,
+        name: String,
+        method: String,
+        inbox: mpsc::Sender<RpcCall>,
+    ) -> BoxFuture<'static, io::Result<()>>;
 }
 
 impl<T: Transport> DynTransport for T {
@@ -90,6 +113,15 @@ impl<T: Transport> DynTransport for T {
 
     fn set_publisher_qos_dyn(&self, qos: &serde_json::Value) {
         self.set_publisher_qos(qos)
+    }
+
+    fn serve_rpc_dyn(
+        self: Arc<Self>,
+        name: String,
+        method: String,
+        inbox: mpsc::Sender<RpcCall>,
+    ) -> BoxFuture<'static, io::Result<()>> {
+        Box::pin(self.serve_rpc(name, method, inbox))
     }
 }
 
@@ -116,5 +148,14 @@ impl Transport for SharedTransport {
 
     fn set_publisher_qos(&self, qos: &serde_json::Value) {
         self.0.set_publisher_qos_dyn(qos)
+    }
+
+    async fn serve_rpc(
+        self: Arc<Self>,
+        name: String,
+        method: String,
+        inbox: mpsc::Sender<RpcCall>,
+    ) -> io::Result<()> {
+        Arc::clone(&self.0).serve_rpc_dyn(name, method, inbox).await
     }
 }

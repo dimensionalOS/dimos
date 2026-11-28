@@ -17,14 +17,20 @@ use std::io;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use ::zenoh::bytes::Encoding;
 use ::zenoh::pubsub::Publisher;
 use ::zenoh::qos::{CongestionControl, Reliability};
+use ::zenoh::query::Query;
 use ::zenoh::sample::Locality;
 use ::zenoh::Session;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
+use crate::rpc::RpcCall;
 use crate::transport::{Dispatch, Transport};
+
+/// `EXCEPTION_ENCODING` in `dimos/protocol/rpc/zenohrpc.py`.
+const RPC_EXCEPTION_ENCODING: &str = "dimos/rpc-exception";
 
 pub(crate) const SESSION_KEY: &str = "session";
 
@@ -324,6 +330,49 @@ impl Transport for ZenohTransport {
 
     fn set_publisher_qos(&self, qos: &serde_json::Value) {
         let _ = self.qos.set(parse_channel_qos(qos));
+    }
+
+    /// `ZenohRPC.serve_rpc`: a queryable on `dimos/rpc/<name>`.
+    async fn serve_rpc(
+        self: Arc<Self>,
+        name: String,
+        method: String,
+        inbox: tokio::sync::mpsc::Sender<RpcCall>,
+    ) -> io::Result<()> {
+        let runtime = tokio::runtime::Handle::current();
+        self.session
+            .declare_queryable(format!("dimos/rpc/{name}"))
+            .complete(true)
+            .callback(move |query| {
+                runtime.spawn(answer_query(query, inbox.clone(), method.clone()));
+            })
+            .background()
+            .await
+            .map_err(to_io)
+    }
+}
+
+async fn answer_query(query: Query, inbox: tokio::sync::mpsc::Sender<RpcCall>, method: String) {
+    // python's call_nowait marks its query with an attachment.
+    let nowait = query.attachment().is_some();
+    let body = query
+        .payload()
+        .map(|p| p.to_bytes().into_owned())
+        .unwrap_or_default();
+    let Some(reply) = crate::rpc::submit(&inbox, method, body, !nowait).await else {
+        return;
+    };
+    let sent = match reply {
+        Ok(result) => query.reply(query.key_expr().clone(), result).await,
+        Err(e) => {
+            query
+                .reply_err(e.encode())
+                .encoding(Encoding::from(RPC_EXCEPTION_ENCODING))
+                .await
+        }
+    };
+    if let Err(e) = sent {
+        tracing::error!(key = %query.key_expr(), error = %e, "failed to send an rpc reply");
     }
 }
 

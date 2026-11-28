@@ -94,6 +94,7 @@ impl ModuleEntry {
 fn prepare_module<M: Module>(section: &Value) -> io::Result<Prepared> {
     let (topics, config) = parse_config_value::<M::Config>(section)?;
     validate_config(&config)?;
+    let rpc_name = crate::rpc::rpc_name_from_launch(section, M::rpc_names())?;
     let module_topics = topics.clone();
     Ok(Prepared {
         topics,
@@ -102,6 +103,7 @@ fn prepare_module<M: Module>(section: &Value) -> io::Result<Prepared> {
                 transport,
                 module_topics,
                 config,
+                rpc_name,
                 shutdown,
             ))
         }),
@@ -333,6 +335,7 @@ fn prepare_all(spec: &HostSpec, stdin: &Value) -> io::Result<Vec<Prepared>> {
         let merged = json!({
             "topics": merge_topics(defaults.get(entry.name), section.get("topics")),
             "config": section.get("config").cloned().unwrap_or(Value::Null),
+            "rpc": section.get("rpc").cloned().unwrap_or(Value::Null),
         });
         let one = (entry.prepare)(&merged)
             .map_err(|e| invalid(format!("module `{}`: {e}", entry.name)))?;

@@ -17,7 +17,7 @@ use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{parse_macro_input, Data, DeriveInput, Field, Fields, Ident, LitStr, Path, Type};
 
-#[proc_macro_derive(Module, attributes(input, output, io, config, tf, module))]
+#[proc_macro_derive(Module, attributes(input, output, io, config, tf, rpc, module))]
 pub fn derive_module(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match expand(input) {
@@ -73,6 +73,106 @@ pub fn native_config(_attr: TokenStream, item: TokenStream) -> TokenStream {
         #maybe_err
     }
     .into()
+}
+
+/// Serves every method of the impl block as an rpc; see "RPCs served by a Rust module" in docs/usage/native_modules.md.
+#[proc_macro_attribute]
+pub fn rpc_methods(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let block = parse_macro_input!(item as syn::ItemImpl);
+    match expand_rpc_methods(&block) {
+        Ok(ts) => quote!(#block #ts).into(),
+        Err(e) => {
+            let e = e.to_compile_error();
+            quote!(#block #e).into()
+        }
+    }
+}
+
+fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
+    if block.trait_.is_some() || !block.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &block.self_ty,
+            "#[rpc_methods] goes on a plain, non-generic `impl Module { ... }` block",
+        ));
+    }
+    let mut names = Vec::new();
+    let mut arms = Vec::new();
+    for item in &block.items {
+        let syn::ImplItem::Fn(method) = item else {
+            continue;
+        };
+        let sig = &method.sig;
+        if !sig.generics.params.is_empty() {
+            return Err(syn::Error::new_spanned(
+                &sig.generics,
+                "an rpc method cannot be generic",
+            ));
+        }
+        if !matches!(sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if matches!(r.kind, syn::ReceiverKind::Reference(..)))
+        {
+            return Err(syn::Error::new_spanned(
+                sig,
+                "an rpc method takes `&self` or `&mut self`",
+            ));
+        }
+        let mut params = Vec::new();
+        for (index, arg) in sig.inputs.iter().skip(1).enumerate() {
+            let syn::FnArg::Typed(arg) = arg else {
+                unreachable!("only the first argument can be a receiver")
+            };
+            let syn::Pat::Ident(pat) = arg.pat.as_ref() else {
+                return Err(syn::Error::new_spanned(
+                    &arg.pat,
+                    "an rpc parameter must be a plain name: python can pass it by that name",
+                ));
+            };
+            let binding = format_ident!("__arg{}", index);
+            let param_name = pat.ident.to_string();
+            let ty = &arg.ty;
+            params.push((binding, param_name, ty));
+        }
+        let ident = &sig.ident;
+        let name = ident.to_string();
+        let count = params.len();
+        let takes = params.iter().enumerate().map(|(index, (binding, param_name, ty))| {
+            quote!(let #binding: #ty = args.take(#index, #param_name)?;)
+        });
+        let bindings = params.iter().map(|(binding, _, _)| binding);
+        let call = if sig.asyncness.is_some() {
+            quote!(self.#ident(#(#bindings),*).await)
+        } else {
+            quote!(self.#ident(#(#bindings),*))
+        };
+        arms.push(quote! {
+            #name => {
+                #(#takes)*
+                args.finish(#count)?;
+                ::dimos_module::rpc::RpcError::reply(#call)
+            }
+        });
+        names.push(name);
+    }
+    let self_ty = &block.self_ty;
+    Ok(quote! {
+        impl ::dimos_module::rpc::RpcMethods for #self_ty {
+            const NAMES: &'static [&'static str] = &[#(#names),*];
+
+            #[allow(unused_mut)]
+            async fn call_rpc(
+                &mut self,
+                method: &str,
+                body: ::std::vec::Vec<u8>,
+            ) -> ::dimos_module::rpc::RpcReply {
+                let mut args = ::dimos_module::rpc::RpcArgs::decode(&body)?;
+                match method {
+                    #(#arms)*
+                    other => ::core::result::Result::Err(::dimos_module::rpc::RpcError::type_error(
+                        ::std::format!("no rpc method '{other}'"),
+                    )),
+                }
+            }
+        }
+    })
 }
 
 fn check_native_config(input: &DeriveInput) -> syn::Result<()> {
@@ -175,7 +275,7 @@ fn is_option(ty: &Type) -> bool {
 }
 
 const ONE_ATTR_ONLY: &str = "field has multiple module attributes; only one of #[input], \
-                             #[output], #[io], #[config], #[tf] is allowed";
+                             #[output], #[io], #[config], #[tf], #[rpc] is allowed";
 
 /// What a `#[tf]` port carries, for the Cargo.toml registry cross-check.
 const TF_PAYLOAD_TYPE: &str = "TFMessage";
@@ -195,6 +295,7 @@ enum FieldKind {
     },
     Config,
     Tf,
+    Rpc,
     State,
 }
 
@@ -262,6 +363,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     let mut classified: Vec<ClassifiedField> = Vec::new();
     let mut config_seen: Option<&Ident> = None;
+    let mut rpc_field: Option<&Ident> = None;
 
     for field in fields {
         let name = field.ident.as_ref().expect("named field has an identifier");
@@ -277,6 +379,15 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             }
             config_seen = Some(name);
         }
+        if matches!(attr.kind, FieldKind::Rpc) {
+            if let Some(prev) = rpc_field {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    format!("multiple #[rpc] fields (previous: `{prev}`); at most one is allowed"),
+                ));
+            }
+            rpc_field = Some(name);
+        }
         classified.push(ClassifiedField {
             name,
             ty: &field.ty,
@@ -285,8 +396,8 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         });
     }
 
-    if let Some(name) = &registry_name {
-        check_registry_ports(name, &classified).map_err(|msg| {
+    let manifest_rpcs = match &registry_name {
+        Some(name) => Some(check_registry_ports(name, &classified).map_err(|msg| {
             syn::Error::new_spanned(
                 struct_name,
                 format!(
@@ -294,8 +405,35 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                     name.value()
                 ),
             )
-        })?;
+        })?),
+        None => None,
+    };
+    if let (Some(rpcs), None) = (&manifest_rpcs, rpc_field) {
+        if !rpcs.is_empty() {
+            return Err(syn::Error::new_spanned(
+                struct_name,
+                format!("Cargo.toml lists rpcs {rpcs:?}, but the struct has no #[rpc] field"),
+            ));
+        }
     }
+    // This derive cannot see the #[rpc_methods] block, so a const compares its names with Cargo.toml.
+    let manifest_rpc_check = match (&manifest_rpcs, rpc_field) {
+        (Some(rpcs), Some(_)) => {
+            let message = format!(
+                "Cargo.toml lists rpcs {rpcs:?}; the #[rpc_methods] block must define exactly these"
+            );
+            quote! {
+                const _: () = ::core::assert!(
+                    ::dimos_module::rpc::same_names(
+                        <#struct_name as ::dimos_module::rpc::RpcMethods>::NAMES,
+                        &[#(#rpcs),*],
+                    ),
+                    #message,
+                );
+            }
+        }
+        _ => quote!(),
+    };
 
     // check_registry_ports reads Cargo.toml behind rustc's back, so cargo would
     // not rerun the check on a manifest edit. Embedding the manifest records it
@@ -334,6 +472,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             }
             FieldKind::Config => quote!(#name: config),
             FieldKind::Tf => quote!(#name: builder.tf()),
+            FieldKind::Rpc => quote!(#name: builder.rpc_inbox()),
             FieldKind::State => quote!(#name: ::core::default::Default::default()),
         }
     });
@@ -350,14 +489,14 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         .collect();
 
     let handle_body = if let Some(method) = &handle_method {
-        if !handled_fields.is_empty() {
+        if !handled_fields.is_empty() || rpc_field.is_some() {
             return Err(syn::Error::new_spanned(
                 &input,
-                "`handle = ...` cannot be combined with input handler ports",
+                "`handle = ...` cannot be combined with input handler ports or an #[rpc] field",
             ));
         }
         quote!(self.#method().await)
-    } else if handled_fields.is_empty() {
+    } else if handled_fields.is_empty() && rpc_field.is_none() {
         quote!(::std::future::pending::<()>().await)
     } else {
         let handle_arms = handled_fields.iter().map(|(name, handler)| {
@@ -367,15 +506,32 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                 }
             )
         });
+        // Calls run between messages, on the same &mut self as the handlers.
+        let rpc_arm = rpc_field.map(|name| {
+            quote!(
+                ::core::option::Option::Some(call) = self.#name.recv() => {
+                    call.answer(self).await
+                },
+            )
+        });
         quote! {
             loop {
                 ::tokio::select! {
                     #(#handle_arms,)*
+                    #rpc_arm
                     else => break,
                 }
             }
         }
     };
+
+    let rpc_names_impl = rpc_field.map(|_| {
+        quote! {
+            fn rpc_names() -> &'static [&'static str] {
+                <Self as ::dimos_module::rpc::RpcMethods>::NAMES
+            }
+        }
+    });
 
     let setup_impl = setup_method.map(|m| {
         quote! {
@@ -395,6 +551,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     Ok(quote! {
         #manifest_dep
+        #manifest_rpc_check
 
         impl ::dimos_module::Module for #struct_name {
             type Config = #config_type;
@@ -415,6 +572,8 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             }
 
             #teardown_impl
+
+            #rpc_names_impl
         }
     })
 }
@@ -475,7 +634,11 @@ fn port_decls(classified: &[ClassifiedField], want_input: bool) -> Vec<PortDecl>
 /// Compare the struct's ports against `[package.metadata.dimos.module.<name>]`
 /// in the crate's own Cargo.toml, which `dimos bake` reads to draw the graph
 /// before anything is compiled. The two must not drift.
-fn check_registry_ports(name: &syn::LitStr, classified: &[ClassifiedField]) -> Result<(), String> {
+/// Returns the `rpcs` the manifest lists, for the caller to check.
+fn check_registry_ports(
+    name: &syn::LitStr,
+    classified: &[ClassifiedField],
+) -> Result<Vec<String>, String> {
     if let Some(io) = classified
         .iter()
         .find(|f| matches!(f.kind, FieldKind::Io { .. }))
@@ -506,7 +669,7 @@ fn check_manifest_ports(
     module_name: &str,
     inputs: &[PortDecl],
     outputs: &[PortDecl],
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let manifest: toml::Value =
         toml::from_str(manifest).map_err(|e| format!("failed to parse Cargo.toml: {e}"))?;
     let entry = ["package", "metadata", "dimos", "module", module_name]
@@ -518,7 +681,20 @@ fn check_manifest_ports(
 
     check_port_table(entry, "inputs", inputs)?;
     check_port_table(entry, "outputs", outputs)?;
-    Ok(())
+    manifest_rpcs(entry)
+}
+
+/// `rpcs = ["method", ...]`: the methods the module serves.
+fn manifest_rpcs(entry: &toml::Value) -> Result<Vec<String>, String> {
+    let Some(rpcs) = entry.get("rpcs") else {
+        return Ok(Vec::new());
+    };
+    let not_a_list = || "`rpcs` must be a list of method names".to_string();
+    rpcs.as_array()
+        .ok_or_else(not_a_list)?
+        .iter()
+        .map(|v| v.as_str().map(str::to_string).ok_or_else(not_a_list))
+        .collect()
 }
 
 fn check_port_table(entry: &toml::Value, kind: &str, declared: &[PortDecl]) -> Result<(), String> {
@@ -650,6 +826,11 @@ fn classify_field(field: &Field, name: &Ident) -> syn::Result<FieldAttr> {
                 return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
             }
             found = Some(FieldKind::Tf);
+        } else if path.is_ident("rpc") {
+            if found.is_some() {
+                return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
+            }
+            found = Some(FieldKind::Rpc);
         }
     }
 
@@ -788,6 +969,31 @@ mod tests {
             &[port("global_map", "PointCloud2")],
         )
         .expect("matching ports should pass");
+    }
+
+    #[test]
+    fn returns_the_rpcs_the_manifest_lists() {
+        let manifest =
+            format!("{MANIFEST}\n[package.metadata.dimos.module.demo2]\nrpcs = [\"a\", \"b\"]\n");
+        assert_eq!(
+            check_manifest_ports(&manifest, "demo2", &[], &[]).unwrap(),
+            ["a", "b"]
+        );
+        assert!(check_manifest_ports(
+            MANIFEST,
+            "demo",
+            &[port("lidar", "PointCloud2")],
+            &[port("global_map", "PointCloud2")]
+        )
+        .unwrap()
+        .is_empty());
+    }
+
+    #[test]
+    fn rejects_rpcs_that_are_not_a_list_of_names() {
+        let manifest = format!("{MANIFEST}\n[package.metadata.dimos.module.demo2]\nrpcs = \"a\"\n");
+        let err = check_manifest_ports(&manifest, "demo2", &[], &[]).unwrap_err();
+        assert!(err.contains("rpcs"), "{err}");
     }
 
     #[test]

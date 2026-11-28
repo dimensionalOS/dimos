@@ -9,6 +9,7 @@ license = "Apache-2.0"
 
 [dependencies]
 async-channel = "2"
+ciborium = "0.2"
 dimos-lcm = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 dimos-module-macros = { version = "=0.1.0", path = "../dimos-module-macros" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
@@ -19,6 +20,7 @@ serde = { version = "1", features = ["derive"] }
 # Without preserve_order a Value::Object is a BTreeMap, so parsing the stdin line
 # alphabetises every key before the config struct ever sees it.
 serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 url = "2"
@@ -31,3 +33,10 @@ tracing-test = "0.2"
 
 [[example]]
 name = "transport_bench"
+
+[[example]]
+name = "rpc_counter"
+
+# The rpc_counter example, whose #[derive(Module)] checks its rpcs against this list.
+[package.metadata.dimos.module.counter]
+rpcs = ["add", "describe", "fail"]

@@ -37,7 +37,7 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
-from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
+from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import IO, In, Out
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
@@ -47,6 +47,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
+from dimos.protocol.rpc.spec import RPCServer
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
 
@@ -100,6 +101,11 @@ class StubNativeModule(NativeModule):
 
 class StubBuildModule(NativeModule):
     pass
+
+
+class StubRpcModule(NativeModule):
+    @native_rpc
+    def set_gain(self, gain: float) -> bool: ...
 
 
 class StubIoModule(NativeModule):
@@ -312,7 +318,12 @@ def test_build_native_forces_build(tmp_path: Path, mocker) -> None:
     assert run_build(tmp_path, mocker, build_native=True).exists()
 
 
-def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> dict[str, Any]:
+def _launch(
+    monkeypatch,
+    transport: TransportBackend,
+    module_cls: type[NativeModule] = StubBuildModule,
+    **config_kwargs: Any,
+) -> dict[str, Any]:
     """The launch line the native subprocess would get, without spawning it."""
 
     def unexpected_open(*args, **kwargs):
@@ -332,7 +343,7 @@ def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> d
     monkeypatch.setattr(backend, "start", Mock())
     monkeypatch.setattr(backend, "serve_module_rpc", Mock())
     monkeypatch.setattr(backend, "stop", Mock())
-    module = StubBuildModule(executable=_ECHO, stdin_config=True, **config_kwargs)
+    module = module_cls(executable=_ECHO, stdin_config=True, **config_kwargs)
     try:
         return json.loads(module._stdin_blob({}))
     finally:
@@ -343,6 +354,32 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
     session = _launch(monkeypatch, "zenoh")["session"]
     assert session["mode"] == "peer"
     assert session["connect"] == ["tcp/192.0.2.10:7447"]
+
+
+def test_the_launch_line_names_the_rpcs_the_process_serves(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
+    assert rpc == {"name": "gain", "methods": ["set_gain"]}
+
+
+def test_a_module_without_native_rpcs_sends_none(monkeypatch) -> None:
+    assert _launch(monkeypatch, "lcm")["rpc"]["methods"] == []
+
+
+def test_native_rpcs_are_rpcs_the_wrapper_does_not_serve() -> None:
+    assert "set_gain" in StubRpcModule.rpcs
+    server = Mock()
+    module = SimpleNamespace(rpcs={"start": lambda: None, "set_gain": StubRpcModule.set_gain})
+    RPCServer.serve_module_rpc(server, module, name="gain")
+    assert [c.args[1] for c in server.serve_rpc.call_args_list] == ["gain/start"]
+
+
+def test_native_rpcs_need_the_stdin_line() -> None:
+    module = StubRpcModule(executable=_ECHO)
+    try:
+        with pytest.raises(ValueError, match="stdin_config"):
+            module.start()
+    finally:
+        module.stop()
 
 
 def test_lcm_sends_no_session_settings(monkeypatch) -> None:

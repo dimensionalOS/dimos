@@ -235,6 +235,55 @@ The config is a plain aggregate struct. `config.parse<PongConfig>()` reflects ov
 
 A complete ping-pong pair lives at [/examples/native-modules/cpp/](/examples/native-modules/cpp/).
 
+## RPCs served by a Rust module
+
+A Rust module can serve its own RPCs. Callers use them like any `@rpc`. The Python wrapper declares each one as a typed stub with `@native_rpc`, which is the RPC's signature for callers and skills. The wrapper does not serve the stub. The process does, at the same address, over LCM or zenoh. Calling the stub from Python forwards the call to the process.
+
+```python skip
+class GainDemoConfig(NativeModuleConfig):
+    executable: str = "result/bin/gain_demo"
+    stdin_config: bool = True  # the rpc address reaches the process on stdin
+
+
+class GainDemo(NativeModule):
+    config: GainDemoConfig
+    cmd: In[Twist]
+
+    @native_rpc
+    def set_gain(self, gain: float) -> bool: ...
+```
+
+On the Rust side, an `#[rpc]` field receives the calls, and every method of a `#[rpc_methods]` impl block is an RPC. Each call runs on the module's own loop, between messages, so it gets `&mut self` with no locks. Arguments arrive by position or by name and are deserialized with serde. A method returns `Result<T, E>`: `T` goes back to the caller, and an `Err` raises `RuntimeError` there. Bad arguments raise `TypeError`.
+
+```rust
+#[derive(Module)]
+#[module(name = "gain_demo")]
+struct GainDemo {
+    #[input(decode = Twist::decode, handler = on_cmd)]
+    cmd: Input<Twist>,
+    #[rpc]
+    rpc: RpcInbox,
+    gain: f64,
+}
+
+#[dimos_module::rpc_methods]
+impl GainDemo {
+    async fn set_gain(&mut self, gain: f64) -> Result<bool, String> {
+        self.gain = gain;
+        Ok(true)
+    }
+}
+```
+
+With `#[module(name = ...)]`, the methods are also listed in Cargo.toml, and the build fails when the two drift. At startup the process also checks its methods against the wrapper's `@native_rpc` stubs.
+
+```toml
+[package.metadata.dimos.module.gain_demo]
+rpcs = ["set_gain"]
+```
+
+A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_counter.rs).
+
 ## Examples
 
 For language interop examples (subscribing to dimOS topics from C++, TypeScript, Lua), see [/examples/language-interop/](/examples/language-interop/README.md).

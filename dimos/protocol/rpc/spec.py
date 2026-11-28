@@ -108,7 +108,10 @@ class RPCServer(Protocol):
     def serve_rpc(self, f: Callable, name: str) -> Callable[[], None]: ...  # type: ignore[type-arg]
 
     def serve_module_rpc(self, module: RPCInspectable, name: str | None = None) -> None:
-        for fname in module.rpcs.keys():
+        for fname, fn in module.rpcs.items():
+            # A native module's own process serves these at the same address.
+            if getattr(fn, "__native_rpc__", False):
+                continue
             if not name:
                 name = module.__class__.__name__
 
