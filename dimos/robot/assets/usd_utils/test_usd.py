@@ -112,6 +112,9 @@ def test_spawn_points_and_named_prims_are_frames_on_the_nearest_frame_above() ->
     np.testing.assert_allclose(
         edges[cam, lens], _pose(Rotation.from_euler("z", 90, degrees=True), (0, 0, 0)), atol=1e-6
     )
+    # As provided (hardware.usda), a named prim is a frame by its DimosFramesAPI rel.
+    provided = usd_with_frame_names(_TOY, "robot", {cam: "robot/front_camera"})
+    assert cam in usd_frame_names(provided)
     named = UsdModel.from_layer(_TOY).with_named_frames([cam])
     (edge,) = (e for e in named.static_transforms() if e.child == cam)
     assert (edge.parent, edge.translation) == ("toy/base_link", pytest.approx((0.2, 0.0, 0.1)))

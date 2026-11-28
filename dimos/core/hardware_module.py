@@ -18,7 +18,7 @@ import asyncio
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cache, cached_property
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, get_type_hints
 
@@ -34,7 +34,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.protocol.tf.frame_paths import check_frame_path
+from dimos.protocol.tf.utils import check_frame_path
 from dimos.robot.assets.model import TfEdge, UsdModel
 from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
@@ -126,7 +126,7 @@ def check_declared_tf_against_usd(
             "a HardwareModule cannot skip_tf_checks: it publishes its USD's edges and its mount, "
             "and the check is what keeps it to those"
         )
-    frames = usd.tf_frames
+    frames = hardware_usd(usd, values["tf_frames_local"], mounts).tf_frames
     for mount in mounts or ():
         if mount not in frames:
             raise ValueError(
@@ -180,7 +180,7 @@ def check_declared_tf_against_usd(
                 f"the mount {name!r} would be called like the prim path {name!r} on tf: name it "
                 f"apart, e.g. Mounts({name}_mount={mount!r})"
             )
-    usd_edges = set(usd.tf_edges)
+    usd_edges = set(hardware_usd(usd, local, mounts).tf_edges)
     for parent, child in values["tf_edges"]:
         if (local.get(parent), local.get(child)) not in usd_edges:
             raise ValueError(
@@ -190,11 +190,24 @@ def check_declared_tf_against_usd(
             )
 
 
+def hardware_usd(
+    usd: UsdModel, local: Mapping[str, str], mounts: "Mounts | None" = None
+) -> UsdModel:
+    """``usd`` with each prim its mounts and tf_frames_local name a tf frame too (a mount or sensor site is a plain prim)."""
+    return _with_named_frames(usd, frozenset({*local.values(), *(mounts or ())}))
+
+
+@cache
+def _with_named_frames(usd: UsdModel, paths: frozenset[str]) -> UsdModel:
+    # One model per USD and names, so its stage is read once however often a blueprint asks.
+    return usd.with_named_frames(paths)
+
+
 def hardware_frame_names(
     usd: UsdModel, local: Mapping[str, str], mounts: "Mounts | None" = None
 ) -> dict[str, str]:
     """Each of the USD's tf frames -> its name on tf: its mount's name, else the first tf_frames_local role naming it, else its prim path."""
-    names = {frame: frame for frame in usd.tf_frames}
+    names = {frame: frame for frame in hardware_usd(usd, local, mounts).tf_frames}
     named: set[str] = set()
     for role, frame in [*(mounts.roles() if mounts is not None else {}).items(), *local.items()]:
         if frame not in named:
@@ -271,12 +284,16 @@ class HardwareModule(TfModule):
     @classmethod
     def edge_ids_of(cls, atom: "BlueprintAtom") -> set[tuple[str, str]]:
         config = get_type_hints(cls)["config"].model_validate(atom.kwargs)
-        return _hardware_edge_ids(config, cls.frame_ids_of(atom), atom.name.rpartition("/")[0])
+        return _hardware_edge_ids(
+            config, cls.frame_ids_of(atom), atom.name.rpartition("/")[0], cls.mounts
+        )
 
     @cached_property
     def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
         """What tf and tf_static may carry, as frame ids: the declared edges, the USD's, and the mount."""
-        return frozenset(_hardware_edge_ids(self.config, self.tf_frames, self.namespace))
+        return frozenset(
+            _hardware_edge_ids(self.config, self.tf_frames, self.namespace, self.mounts)
+        )
 
     @staticmethod
     def blueprint_checks(atoms: "list[BlueprintAtom]") -> None:
@@ -368,6 +385,11 @@ class HardwareModule(TfModule):
             return
         self.hardware_file_response.publish(files.reply(request))
 
+    @cached_property
+    def tf_usd(self) -> UsdModel:
+        """Its USD, with the prims its mounts and tf_frames_local name as tf frames."""
+        return hardware_usd(self.config.usd, self.config.tf_frames_local, self.mounts)
+
     @property
     def attach_frame(self) -> str:
         """The frame the mount holds this hardware by: its USD's top prim, whose path-parent the mount is."""
@@ -391,7 +413,7 @@ class HardwareModule(TfModule):
     ) -> list[Transform]:
         """The USD's edges that move, at ``positions`` (the USD's own names; one not named sits at zero)."""
         return self._usd_edges_as_namespaced_transforms(
-            self.config.usd.moving_transforms(positions), ts
+            self.tf_usd.moving_transforms(positions), ts
         )
 
     def _usd_edges_as_namespaced_transforms(
@@ -412,9 +434,7 @@ class HardwareModule(TfModule):
     @cached_property
     def _static_edges(self) -> list[Transform]:
         """The USD's static edges and the mount, worked out once and only restamped; a subclass may narrow them."""
-        transforms = self._usd_edges_as_namespaced_transforms(
-            self.config.usd.static_transforms(), None
-        )
+        transforms = self._usd_edges_as_namespaced_transforms(self.tf_usd.static_transforms(), None)
         if self.config.attached_to is not None:
             from dimos.robot.assets.usd_utils.frames import usd_frame_pose
 
@@ -431,13 +451,11 @@ class HardwareModule(TfModule):
 
 
 def _hardware_edge_ids(
-    config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
+    config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str, mounts: Mounts
 ) -> set[tuple[str, str]]:
     """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids."""
-    edges = {
-        (frames[parent], frames[child])
-        for parent, child in (*config.tf_edges, *config.usd.tf_edges)
-    }
+    usd = hardware_usd(config.usd, config.tf_frames_local, mounts)
+    edges = {(frames[parent], frames[child]) for parent, child in (*config.tf_edges, *usd.tf_edges)}
     if config.attached_to is not None:
         edges.add((namespace, frames[config.usd.top_frame]))
     return edges
