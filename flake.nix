@@ -175,6 +175,7 @@
           PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
           # the editable env imports dimos from this checkout
           export REPO_ROOT="$PROJECT_ROOT"
+          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
           unset PYTHONPATH
           # uv may edit uv.lock, but never builds or syncs an env of its own
           export UV_NO_SYNC=1
@@ -262,9 +263,31 @@
         packages.dimos = py.env;
         packages.default = py.env;
         packages.dimos-core = py.coreEnv;
-        ## pytest against this checkout: `REPO_ROOT=$PWD nix run .#tests -- -n auto`
+        ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
         packages.dimos-tests = py.testEnv;
-        apps.tests = { type = "app"; program = "${py.testEnv}/bin/pytest"; };
+        apps.tests = {
+          type = "app";
+          # some tests shell out to these
+          program = "${pkgs.writeShellApplication {
+            name = "dimos-tests";
+            # py.python after the env: uv only finds interpreters outside virtual envs; a C++
+            # compiler for the uv-made envs that build dimos from source
+            runtimeInputs = [ py.testEnv pkgs.uv pkgs.procps pkgs.git pkgs.git-lfs pkgs.deno py.python pkgs.stdenv.cc ];
+            # some tests set TZ to a named zone
+            text = ''
+              export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
+              export DIMOS_REPO_ROOT="''${DIMOS_REPO_ROOT:-$PWD}"
+              # uv-made envs (isolated_python) use nix's python; a downloaded one can't run here
+              export UV_PYTHON_DOWNLOADS=never
+            '' + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              # their pip wheels (numpy, opencv, ...) expect system libraries a nix-only machine lacks;
+              # the same set the dev shell provides
+              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath ldLibraryPackages}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            '' + ''
+              exec pytest "$@"
+            '';
+          }}/bin/dimos-tests";
+        };
         ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
         packages.sim = import ./nix/sim.nix {
           inherit pkgs; env = py.env; python = py.python; src = ./.;

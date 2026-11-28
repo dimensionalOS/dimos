@@ -42,6 +42,40 @@ let
     '';
   };
   # native libraries wheels expect from the system
+  # libraries wheels dlopen by name (ctypes), which nix's library search never sees: point the
+  # lookup at the nix copy
+  so = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
+  dlopenPatches = {
+    soundfile = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+      substituteInPlace $out/${python.sitePackages}/soundfile.py --replace-fail \
+        "_explicit_libname = 'libsndfile.so'" \
+        "_explicit_libname = '${pkgs.libsndfile.out}/lib/libsndfile.so'"
+    '';
+    sounddevice = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+      substituteInPlace $out/${python.sitePackages}/sounddevice.py --replace-fail \
+        "from ctypes.util import find_library as _find_library" \
+        "from ctypes.util import find_library as _ctypes_find_library
+      _find_library = lambda name: '${pkgs.portaudio}/lib/libportaudio${so}' if name == 'portaudio' else _ctypes_find_library(name)"
+    '';
+    pyturbojpeg = ''
+      substituteInPlace $out/${python.sitePackages}/turbojpeg.py --replace-fail \
+        "for lib_path in DEFAULT_LIB_PATHS[platform.system()]:" \
+        "for lib_path in ['${pkgs.libjpeg_turbo.out}/lib/libturbojpeg${so}'] + DEFAULT_LIB_PATHS[platform.system()]:"
+    '';
+  };
+  # wheels whose py3-none-any build has no native library, which the wheel picker still prefers
+  # over the platform one: use this platform's manylinux/macosx wheel from the lock
+  platformWheelPackages = [ "wasmtime" ];
+  platformTag = {
+    "aarch64-linux" = "manylinux2014_aarch64"; "x86_64-linux" = "manylinux1_x86_64";
+    "aarch64-darwin" = "macosx_11_0_arm64"; "x86_64-darwin" = "macosx_10_13_x86_64";
+  }.${pkgs.stdenv.hostPlatform.system};
+  platformWheel = name:
+    let
+      wheels = (lib.findFirst (p: p.name == name) null lockPackages).wheels;
+      wheel = lib.findFirst (w: lib.hasInfix platformTag w.url) null wheels;
+    in
+    pkgs.fetchurl { inherit (wheel) url; hash = wheel.hash; name = baseNameOf wheel.url; };
   systemLibs = {
     open3d-unofficial-arm = [ pkgs.gfortran.cc.lib pkgs.zstd ];
     pyaudio = [ pkgs.portaudio ];
@@ -59,6 +93,12 @@ let
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && systemLibs ? ${name}) {
           buildInputs = (old.buildInputs or [ ]) ++ systemLibs.${name};
         }
+        // lib.optionalAttrs (dlopenPatches ? ${name}) {
+          postInstall = (old.postInstall or "") + dlopenPatches.${name};
+        }
+        // lib.optionalAttrs (builtins.elem name platformWheelPackages) {
+          src = platformWheel name;
+        }
         // lib.optionalAttrs (name == "dimos") {
           # setup.py otherwise expects web assets that a deno build makes outside nix
           env = (old.env or { }) // { DIMOS_ALLOW_MISSING_COCKPIT = "1"; };
@@ -75,7 +115,9 @@ let
   # the extras the mujoco sims need on top of the core deps
   extras = [ "sim" "cpu" ];
 
-  editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$REPO_ROOT"; };
+  # the editable install finds the checkout through this variable at import time; DIMOS_-prefixed
+  # so it survives dimos's env scrubbing when it starts child processes
+  editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; };
   editableSet = pythonSet.overrideScope editableOverlay;
 in
 {
