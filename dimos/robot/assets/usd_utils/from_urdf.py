@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-import itertools
 from pathlib import Path
 from typing import TYPE_CHECKING
 import xml.etree.ElementTree as ET
@@ -34,6 +33,7 @@ from dimos.robot.assets.usd_utils.pxr import (
     Stage,
     load_pxr,
     prim_identifier,
+    unused_name,
     usd_matrix,
 )
 from dimos.utils.logging_config import setup_logger
@@ -221,22 +221,6 @@ def _write_link_tree(
         )
 
 
-def _free_identifier(pxr: Pxr, stage: Stage, parent_path: str, name: str) -> str:
-    """A USD identifier for the joint `name` that nothing under `parent_path` has taken yet.
-
-    Tf.MakeValidIdentifier is not injective -- `arm-1` and `arm_1` both come out `arm_1` -- so
-    two joints URDF considers distinct would otherwise define the same prim. A joint's real name
-    is in displayName, which is what every reader here maps back from (links are named by path).
-    """
-    identifier = prim_identifier(pxr, name)
-    tries = itertools.chain([identifier], (f"{identifier}_{n}" for n in itertools.count(2)))
-    return next(
-        candidate
-        for candidate in tries
-        if not stage.GetPrimAtPath(pxr.Sdf.Path(f"{parent_path}/{candidate}"))
-    )
-
-
 def _geometry_name(geometry: _Geometry, index: int) -> str:
     return f"{'collision' if geometry.collision else 'visual'}_{index}"
 
@@ -253,8 +237,7 @@ def _write_geometry(
     gprim = _define_gprim(pxr, stage, path, geometry, base_dir)
     if gprim is None:
         return
-    # The origin goes before the scale: ops apply right to left, so a scale authored first would
-    # scale the URDF offset along with the shape and move it off where the URDF places it.
+    # The origin goes before the scale, so the scale does not stretch the URDF offset too.
     gprim.AddTransformOp().Set(usd_matrix(pxr, geometry.origin))
     if (scale := _scale_of(geometry)) is not None:
         gprim.AddScaleOp().Set(pxr.Gf.Vec3f(*scale))
@@ -327,7 +310,11 @@ def _write_joints(
         if parent is None or child is None:
             logger.warning(f"skipping joint {joint.name!r}: it names a link outside the tree")
             continue
-        path = _free_identifier(pxr, stage, str(scope.GetPath()), joint.name)
+        # MakeValidIdentifier is not injective (arm-1, arm_1), so a joint's real name goes in displayName.
+        path = unused_name(
+            prim_identifier(pxr, joint.name),
+            lambda name: bool(stage.GetPrimAtPath(scope.GetPath().AppendChild(name))),
+        )
         prim = _define_joint(pxr, stage, f"{scope.GetPath()}/{path}", joint)
         if prim is None:
             continue
@@ -360,9 +347,7 @@ def _define_joint(pxr: Pxr, stage: Stage, path: str, joint: JointDescription) ->
 
 def _set_joint_frames(pxr: Pxr, prim: Prim, joint: JointDescription) -> None:
     single_axis = joint.type not in {"fixed", *_MULTI_DOF_JOINT_TYPES}
-    # A planar joint's axis is the plane's normal, and _define_joint locks the joint's own Z
-    # and X/Y rotations -- so its frames have to put that normal on Z too, or a joint whose
-    # normal is x would move in xy.
+    # A planar joint's axis is its plane's normal, which its frames put on Z (where _define_joint locks it).
     to_z = (
         _rotation_to_z(joint.axis) if single_axis or joint.type == "planar" else Rotation.identity()
     )
@@ -428,8 +413,7 @@ def _urdf_links_of(xml: str) -> dict[str, list[_Geometry]]:
 
 
 _UNDERSTOOD_LINK_TAGS = frozenset({"visual", "collision"})
-# mimic is not in here on purpose: USD has no way to say "this joint follows that one", so
-# it travels as an unconverted fragment and usd_joints reads it back off the joint.
+# No mimic: USD cannot say one joint follows another, so it rides as an unconverted fragment.
 _UNDERSTOOD_JOINT_TAGS = frozenset({"origin", "parent", "child", "axis", "limit"})
 
 

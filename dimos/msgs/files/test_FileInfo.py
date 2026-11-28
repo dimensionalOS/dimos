@@ -22,18 +22,14 @@ _SHA256 = "sha256:" + "ab" * 32
 
 @pytest.mark.parametrize("content", [None, b"", b"\x00mesh bytes\xff"])
 @pytest.mark.parametrize("sha256", [None, _SHA256])
-@pytest.mark.parametrize("mtime", [None, 1764000000.25])
-def test_every_field_survives_a_round_trip(
-    content: bytes | None, sha256: str | None, mtime: float | None
-) -> None:
-    sent = FileInfo("meshes/base.obj", sha256, mtime, content, ts=12.5)
+def test_every_field_survives_a_round_trip(content: bytes | None, sha256: str | None) -> None:
+    sent = FileInfo("meshes/base.obj", sha256, content, ts=12.5)
 
     received = FileInfo.lcm_decode(sent.lcm_encode())
 
-    assert (received.uri, received.sha256, received.mtime, received.content, received.ts) == (
+    assert (received.uri, received.sha256, received.content, received.ts) == (
         "meshes/base.obj",
         sha256,
-        mtime,
         content,
         12.5,
     )
@@ -49,14 +45,14 @@ def test_a_header_and_an_empty_file_differ_on_the_wire() -> None:
 
 
 def test_the_layout_is_the_one_the_controller_reads() -> None:
-    encoded = FileInfo("a", _SHA256, 2.0, b"xy", ts=1.0).lcm_encode()
+    encoded = FileInfo("a", _SHA256, b"xy", ts=1.0).lcm_encode()
 
-    # f64 ts, u8 flags (sha256 | mtime | content), u32 uri length, uri, u16 hash length, hash, f64 mtime, content.
-    assert encoded[8] == 0b111
+    # f64 ts, u8 flags (sha256 | content), u32 uri length, uri, u16 hash length, hash, content.
+    assert encoded[8] == 0b101
     assert encoded[9:13] == (1).to_bytes(4, "little")
     assert encoded[13:14] == b"a"
     assert encoded[14:16] == len(_SHA256).to_bytes(2, "little")
-    assert encoded[-2:] == b"xy"
+    assert encoded[16 + len(_SHA256) :] == b"xy"
 
 
 def test_its_name_resolves_to_it() -> None:

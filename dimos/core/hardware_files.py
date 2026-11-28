@@ -43,7 +43,6 @@ class _Layer:
 
     content: bytes
     sha256: str
-    mtime: float | None
 
 
 @dataclass(frozen=True)
@@ -54,9 +53,8 @@ class _File:
     sha256: str
 
 
-def _layer(text: str, mtime: float | None) -> _Layer:
-    content = text.encode()
-    return _Layer(content, asset_hash(content), mtime)
+def _layer(content: bytes) -> _Layer:
+    return _Layer(content, asset_hash(content))
 
 
 def hardware_file_topics(namespace: str) -> tuple[str, str]:
@@ -93,17 +91,13 @@ def declared_hashes(usd: str) -> dict[str, str | None]:
 
 
 class HardwareFiles:
-    def __init__(self, usd: str, mtime: float | None = None) -> None:
-        """``usd`` names its files by absolute path; what is provided names them relative to it.
-
-        Every file a layer names, other than a layer, needs its sha256 declared in the assetInfo of
-        the prim naming it (urdf_to_usd writes it), so nothing is hashed here but the rewritten layers.
-        """
+    def __init__(self, usd: str) -> None:
+        """``usd`` names files by absolute path; each non-layer file needs a declared sha256 (urdf_to_usd writes it)."""
         # Before any layer is opened: a clone without LFS smudging has pointers, not meshes.
         pull_usd_assets([usd])
         # Reserved, so a sublayer that is also called hardware.usda never takes the root's name.
         provided, published = publish_usd_assets(usd, reserved={HARDWARE_USD})
-        self._usd = _layer(provided, mtime)
+        self._usd = _layer(provided.encode())
         # None: named by a provided layer but not providable, which is said in a header with no sha256.
         self._files: dict[str, _File | _Layer | None] = {}
         self._unhashed: dict[str, Path] = {}
@@ -124,7 +118,7 @@ class HardwareFiles:
 
     def announcement(self) -> FileInfo:
         """The header of ``hardware.usda``, published when the module starts."""
-        return FileInfo(HARDWARE_USD, self._usd.sha256, self._usd.mtime)
+        return FileInfo(HARDWARE_USD, self._usd.sha256)
 
     def reply(self, request: FileInfo) -> FileInfo | None:
         """The whole file, or only its header when the request already has its sha256; None for a uri this does not provide."""
@@ -138,14 +132,11 @@ class HardwareFiles:
         found = self._usd if uri == HARDWARE_USD else self._files[uri]
         if found is None:
             return FileInfo(uri)
+        if request.sha256 == found.sha256:
+            return FileInfo(uri, found.sha256)
         if isinstance(found, _Layer):
-            if request.sha256 == found.sha256:
-                return FileInfo(uri, found.sha256, found.mtime)
-            return FileInfo(uri, found.sha256, found.mtime, found.content)
+            return FileInfo(uri, found.sha256, found.content)
         try:
-            mtime = found.path.stat().st_mtime
-            if request.sha256 == found.sha256:
-                return FileInfo(uri, found.sha256, mtime)
             content = found.path.read_bytes()
         except OSError as error:
             logger.warning(
@@ -153,7 +144,7 @@ class HardwareFiles:
             )
             return FileInfo(uri)
         # The declared sha256, not one computed here: the renderer checks the content against it.
-        return FileInfo(uri, found.sha256, mtime, content)
+        return FileInfo(uri, found.sha256, content)
 
     def _provide_reached(
         self, directory: str, layer: str, published: Mapping[str, str], walking: frozenset[Path]
@@ -189,8 +180,7 @@ class HardwareFiles:
             return None
         if not layer_asset_paths(pxr, layer):
             # A layer is read whole when it is opened anyway, so it needs no declared sha256.
-            content = path.read_bytes()
-            return _Layer(content, asset_hash(content), path.stat().st_mtime)
+            return _layer(path.read_bytes())
         if path.suffix == ".usdc":
             logger.warning(
                 f"{path} is a binary layer naming other files, so its names cannot be made "
@@ -204,4 +194,4 @@ class HardwareFiles:
             text, reserved={HARDWARE_USD} if not directory else ()
         )
         self._provide_reached(directory, provided, reached, walking | {path.resolve()})
-        return _layer(provided, path.stat().st_mtime)
+        return _layer(provided.encode())

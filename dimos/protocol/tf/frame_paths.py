@@ -12,10 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""tf frame ids as paths: ``go2_A/go2/base`` is the prim ``/go2/base`` under the namespace ``go2_A``.
-
-Each "/"-separated segment is a USD prim name, so a frame id is a prim path without its leading "/".
-"""
+"""tf frame ids as prim paths without the leading "/": ``go2_A/go2/base`` is ``/go2/base`` under ``go2_A``."""
 
 import re
 
