@@ -79,7 +79,6 @@ fn a_true_closure_closes_the_drift_and_a_false_one_is_rejected() {
         &odometry_edges,
         &[true_closure, false_closure],
         &SolveConfig {
-            gnc_variance_scale: 10.0,
             gnc_inlier_probability: 0.95,
             gnc_bent_state: GncBentState::Rc4,
             huber_k: 1.345,
@@ -144,7 +143,6 @@ fn relative_covariance_of_a_chain_is_its_odometry_error_estimate() {
         .collect();
     let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
     let config = SolveConfig {
-        gnc_variance_scale: 10.0,
         gnc_inlier_probability: 0.95,
         gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,
@@ -254,7 +252,6 @@ fn look_alike_square() -> (Vec<f64>, f64, f64) {
         &odometry_edges,
         &closures,
         &SolveConfig {
-            gnc_variance_scale: 10.0,
             gnc_inlier_probability: 0.95,
             gnc_bent_state: GncBentState::Rc4,
             huber_k: 1.345,
@@ -349,7 +346,6 @@ fn closures_agree_around_a_drifting_cycle() {
         closure(150, 150 + steps_per_lap, [8.0, 0.0, 0.0]),
     ];
     let config = SolveConfig {
-        gnc_variance_scale: 1.0,
         gnc_inlier_probability: 0.99,
         gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,

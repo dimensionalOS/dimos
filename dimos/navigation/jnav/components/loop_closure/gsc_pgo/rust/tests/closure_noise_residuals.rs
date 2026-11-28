@@ -106,7 +106,6 @@ fn helmert(with_closures: bool) -> (f64, f64, f64, f64) {
     let (mut odometry, rotations, positions, mut closures) = graph(30.0);
     let free: Vec<bool> = (0..rotations.len()).map(|k| k > 0).collect();
     let config = SolveConfig {
-        gnc_variance_scale: 1.0,
         gnc_inlier_probability: 0.95,
         gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,

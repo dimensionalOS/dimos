@@ -210,8 +210,7 @@ class PGOConfig(NativeModuleConfig):
     closure_icp_max_iterations: int = 50
     closure_icp_max_correspondence_m: float = 10.0
 
-    # GNC: var_scale loosens closure variance while deciding; inlier_probability sets the chi-squared cutoff
-    closure_gnc_var_scale: float = 10.0
+    # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
     closure_gnc_inlier_probability: float = 0.95
     # Huber threshold on kept closures' whitened residuals in the final solve (0 = plain least squares)
     closure_robust_huber_k: float = 1.345

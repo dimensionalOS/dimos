@@ -54,7 +54,6 @@ fn fixes(
 
 fn config() -> SolveConfig {
     SolveConfig {
-        gnc_variance_scale: 1.0,
         gnc_inlier_probability: 0.95,
         gnc_bent_state: GncBentState::Rc4,
         huber_k: 0.0,

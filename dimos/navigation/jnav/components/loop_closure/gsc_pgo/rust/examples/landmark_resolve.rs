@@ -140,7 +140,6 @@ fn main() {
         &[],
         &sightings,
         &SolveConfig {
-            gnc_variance_scale: config.closure_gnc_var_scale,
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
             gnc_bent_state: config.gnc_bent_state_handling,
             huber_k: config.closure_robust_huber_k,

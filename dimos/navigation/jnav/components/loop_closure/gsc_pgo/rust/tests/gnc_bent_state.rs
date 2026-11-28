@@ -59,7 +59,6 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
         &odometry,
         &closures,
         &SolveConfig {
-            gnc_variance_scale: 10.0,
             gnc_inlier_probability: 0.95,
             gnc_bent_state: handling,
             huber_k: 1.345,

@@ -111,13 +111,6 @@ impl Noise {
     pub fn transformed(&self, jacobian: &Mat6) -> Option<Noise> {
         Noise::from_covariance(&mat6_mul(&mat6_mul(jacobian, &self.covariance), &transpose6(jacobian)))
     }
-    /// The covariance times `scale` (> 0).
-    pub fn scaled(&self, scale: f64) -> Noise {
-        Noise {
-            covariance: self.covariance.map(|row| row.map(|v| v * scale)),
-            whitening: self.whitening.map(|row| row.map(|v| v / scale.sqrt())),
-        }
-    }
     /// `SolveConfig::planar`: only the in-plane components' marginal (its covariance block) is weighed.
     pub(crate) fn in_plane(&self) -> Noise {
         let block: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| self.covariance[IN_PLANE[i]][IN_PLANE[j]]));

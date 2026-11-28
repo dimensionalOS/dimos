@@ -108,8 +108,6 @@ pub enum GncBentState {
 
 #[derive(Clone)]
 pub struct SolveConfig {
-    /// Closure variances are multiplied by this while GNC decides inliers (looser, so drift alone is not an outlier).
-    pub gnc_variance_scale: f64,
     /// Probability that an inlier closure's residual is within GNC's threshold (sets the chi-square cutoff).
     pub gnc_inlier_probability: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
@@ -331,14 +329,6 @@ fn solve_from(
         .map(|i| config.seed_closure_weights.get(i) == Some(&0.0))
         .collect();
     let threshold = chi2_inverse_6dof(config.gnc_inlier_probability);
-    let scaled: Vec<Edge> = closures
-        .iter()
-        .map(|e| Edge {
-            variances: e.variances.map(|v| v * config.gnc_variance_scale),
-            noise: e.noise.map(|noise| noise.scaled(config.gnc_variance_scale)),
-            ..*e
-        })
-        .collect();
     // use the seed only where it already fits what GNC would weigh; otherwise start from the odometry
     let seeded = config.seed_start.len() == rotations.len() && unary.is_empty() && sightings.is_empty() && {
         let (rotation, position) = config.seed_start.iter().copied().unzip();
@@ -348,7 +338,7 @@ fn solve_from(
             landmark: Vec::new(),
             landmark_rotation: Vec::new(),
         };
-        scaled
+        closures
             .iter()
             .zip(&seeded_out)
             .all(|(e, &out)| out || whitened_squared(e, &probe) <= threshold)
@@ -412,7 +402,7 @@ fn solve_from(
     );
     // GNC with truncated least squares (Yang et al. 2020): start convex, tighten until each closure is in or out
     let residual =
-        |state: &State| -> Vec<f64> { scaled.iter().map(|e| whitened_squared(e, state)).collect() };
+        |state: &State| -> Vec<f64> { closures.iter().map(|e| whitened_squared(e, state)).collect() };
     // GNC's starting mu from the start's residuals (as GTSAM's GncOptimizer): worse start, gentler tightening
     let worst = residual(&state)
         .into_iter()
@@ -465,7 +455,7 @@ fn solve_from(
         &mut state,
         &pattern,
         odometry,
-        &scaled,
+        closures,
         &weights,
         unary,
         &unary_weights,
@@ -523,7 +513,7 @@ fn solve_from(
                 &mut state,
                 &pattern,
                 odometry,
-                &scaled,
+                closures,
                 &weights,
                 unary,
                 &unary_weights,
@@ -538,7 +528,7 @@ fn solve_from(
             let weighted_cost = cost(
                 &state,
                 odometry,
-                &scaled,
+                closures,
                 &weights,
                 unary,
                 &unary_weights,
@@ -572,7 +562,7 @@ fn solve_from(
                 &mut state,
                 &pattern,
                 odometry,
-                &scaled,
+                closures,
                 &weights,
                 unary,
                 &unary_weights,

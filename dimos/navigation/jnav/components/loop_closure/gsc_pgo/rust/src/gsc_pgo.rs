@@ -598,8 +598,6 @@ pub struct Config {
     /// Closure-verification ICP: iteration cap and correspondence gate (m).
     pub closure_icp_max_iterations: u64,
     pub closure_icp_max_correspondence_m: f64,
-    /// GNC closure-factor variance = `score * closure_gnc_var_scale` (the raw ICP score makes GNC over-reject).
-    pub closure_gnc_var_scale: f64,
     /// Probability a true inlier's residual falls under GNC's chi-squared threshold, in (0, 1); lower rejects more.
     pub closure_gnc_inlier_probability: f64,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
@@ -793,7 +791,6 @@ impl Default for Config {
             closure_robust_huber_weight_tolerance: 1e-4,
             closure_icp_max_iterations: 50,
             closure_icp_max_correspondence_m: 10.0,
-            closure_gnc_var_scale: 10.0,
             closure_gnc_inlier_probability: 0.95,
             closure_uninformative_gate: true,
             odometry_error_estimate_xy_per_sqrt_m: 3.91e-4,
