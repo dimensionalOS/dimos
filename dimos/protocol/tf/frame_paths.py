@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""tf frame ids as prim paths without the leading "/": ``go2_A/go2/base`` is ``/go2/base`` under ``go2_A``."""
+"""tf frame ids: "/"-separated segments, each a valid USD prim name, so any frame can also be a prim."""
 
 import re
 
@@ -22,30 +22,19 @@ _FIRST = re.compile(r"[A-Za-z_]")
 _REST = re.compile(r"[A-Za-z0-9_]")
 
 
-def frame_path_error(path: str) -> str | None:
-    """Why ``path`` is not a frame path (which segment, which character), or None if it is one."""
-    if not path:
-        return "it is empty"
+def check_frame_path(path: str, what: str) -> None:
+    """Raise if ``path`` is not "/"-separated USD prim names, naming ``what`` it is and the bad segment."""
     for segment in path.split("/"):
-        if not segment:
-            return f"{path!r} has an empty segment (a leading, trailing or doubled '/')"
         if _SEGMENT.fullmatch(segment):
             continue
-        bad = next(
-            (index, char)
-            for index, char in enumerate(segment)
-            if not (_FIRST if index == 0 else _REST).fullmatch(char)
-        )
-        where = "starts with" if bad[0] == 0 else f"has at position {bad[0]}"
-        return (
-            f"its segment {segment!r} {where} {bad[1]!r}; a segment is a USD prim name: a letter or "
-            f"'_', then letters, digits or '_'"
-        )
-    return None
-
-
-def check_frame_path(path: str, what: str) -> None:
-    """Raise if ``path`` is not a frame path, naming ``what`` it is (a link, a tf frame, ...)."""
-    error = frame_path_error(path)
-    if error is not None:
-        raise ValueError(f"{what} {path!r} cannot be a tf frame / USD prim path: {error}")
+        if not segment:
+            problem = "it has an empty segment (empty, or a leading, trailing or doubled '/')"
+        else:
+            index, char = next(
+                (index, char)
+                for index, char in enumerate(segment)
+                if not (_FIRST if index == 0 else _REST).fullmatch(char)
+            )
+            where = "starts with" if index == 0 else f"has at position {index}"
+            problem = f"its segment {segment!r} {where} {char!r}; a segment is a letter or '_', then letters, digits or '_'"
+        raise ValueError(f"{what} {path!r} cannot be a tf frame: {problem}")
