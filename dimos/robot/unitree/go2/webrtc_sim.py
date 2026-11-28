@@ -42,12 +42,6 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.frames import usd_frame_pose
 from dimos.robot.unitree.go2.connection import _camera_info_static
 from dimos.robot.unitree.go2.constants import CMD_VEL_TIMEOUT
-from dimos.robot.unitree.go2.go2_mid360_static_transforms import (
-    CAMERA_XYZ,
-    L1_MOUNT,
-    L1_XYZ,
-    OPTICAL_RPY,
-)
 from dimos.sim2.l1 import L1Voxels, SimL1Config
 from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.mujoco.renders import RenderQuality
@@ -67,23 +61,11 @@ BODY = "go2/Geometry/base_link"
 SERVOS = ("x", "y", "yaw")
 
 
-def go2_usd() -> UsdModel:
-    """The kinematic Go2, with the frames the real one has on tf: its front camera (and its optical frame) and its L1."""
-    return UsdModel.from_file(get_data("go2_sim_usd") / "go2_kinematic.usda").with_frames(
-        {
-            "camera_link": (BODY, CAMERA_XYZ, (0.0, 0.0, 0.0)),
-            "camera_optical": (f"{BODY}/camera_link", (0.0, 0.0, 0.0), OPTICAL_RPY),
-            "l1": (
-                BODY,
-                L1_XYZ,
-                (math.radians(L1_MOUNT[0]), math.radians(L1_MOUNT[1]), math.radians(L1_MOUNT[2])),
-            ),
-        }
-    )
-
-
 class Go2WebRtcSimConfig(SimSensorConfig):
-    usd: UsdModel = Field(default_factory=go2_usd)
+    # The kinematic Go2, with the frames the real one has on tf (its front camera, its optical frame, its L1) as plain prims.
+    usd: UsdModel = Field(
+        default_factory=lambda: UsdModel.from_file(get_data("go2_sim_usd") / "go2_kinematic.usda")
+    )
     # Its frames by the names the real Go2 gives them on tf.
     tf_frames_local: dict[str, str] = {
         "base_link": BODY,
