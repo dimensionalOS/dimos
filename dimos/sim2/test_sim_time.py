@@ -44,8 +44,8 @@ RATES = {
     "l1_lidar": 1 / L1_PERIOD,
 }
 _BASE = "toy/Geometry/base"
-# Each sensor's mount on the toy dog: a site of its USD (a plain prim) on its base.
-MOUNTS = {"imu": f"{_BASE}/imu", "l1": f"{_BASE}/l1_up"}
+# Each sensor's mount on the toy dog: a site of its USD (a plain prim), named as its prim is, as the world names it.
+MOUNTS = [f"{_BASE}/imu", f"{_BASE}/l1_up"]
 
 
 class _DogConfig(HardwareModuleConfig):
