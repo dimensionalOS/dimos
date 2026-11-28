@@ -102,3 +102,67 @@ with Ctrl+C after post-roll, allowing the recorder to flush.
   The tap drops on overflow and the bus/recorder may also lose samples; sort
   cross-thread events by `monotonic_ns`. Record run ID, git revision, case,
   posture/payload, abort reason and robot firmware alongside the artifact.
+
+## 4. Fit and review the recording offline
+
+From the DimOS environment (no ROS, GPU, or robot required):
+
+```sh
+python -m dimos.robot.galaxea.r1pro.sysid_fit memory.mcap \
+  --out report.json --markdown report.md
+```
+
+Use `--window START END` (repeatable) to limit automatic trial detection to
+known intervals. Bounds are in seconds relative to the first diagnostic
+`monotonic_ns` in the file, not ROS or MCAP time; include the return-to-zero
+command and post-roll for coast-down. The tool can read pre-roll immediately
+before the window for the response baseline. Collect at least 0.25 s of quiet
+feedback before a trial, and at least 1 s after the chassis stop if practical.
+Use one tap session per artifact. A v1 diagnostic `.jsonl` file is accepted as
+well; without `--out`, JSON goes to stdout. Library entry points are
+`read_recording`, `audit_recording`, `analyze` / `analyze_file`, and
+`render_markdown` in `dimos.robot.galaxea.r1pro.sysid_fit`.
+
+Read the results in this order:
+
+1. **`quality` / `segments`:** Inspect decoded and corrupt counts, global
+   diagnostic `seq` gaps, and per-topic TX/RX rates, period jitter (standard
+   deviation), and raw `unix_ns - header_ns` percentiles. Rate/jitter use
+   inter-sample intervals up to 250 ms; longer gaps are reported separately.
+   Negative ages are retained. Review trial classification and missing streams
+   before using fits. Rust MCAP stores LCM-encoded messages, including the String
+   wrapper around diagnostic JSON. If raw RX is absent, decoded `odometry` or
+   `joint_state` can provide a proxy fit on the recorder clock, but never a
+   qualified latency or DR estimate. IMUs are decoded and audited, not used as
+   interchangeable velocity/position feedback. With no raw TX, only the audit
+   is meaningful.
+2. **P0 latency:** Compare `model_dead_time`, `step_onset`, and
+   `cross_correlation` in each axis's fits. Each delay is reported in ms and
+   fractional 50 Hz ticks. The model estimates dead time *jointly* with plant
+   dynamics using the raw TX-to-RX monotonic clock. Step onset is the first
+   sustained detectable motion at the RX callback, limited by the RX interval
+   and detection threshold. Cross-correlation is a derivative-alignment lag
+   and can be later due to dynamics. When the ROS source stamp is usable, the
+   step also reports `rx_header_to_callback_proxy` and an age-corrected source
+   onset proxy. Those assume a common wall clock and meaningful sensor stamps;
+   none of these measurements alone identifies command transport latency or RTT.
+3. **P0 chassis:** Compare `tau_s`, `bw_hz` and gain across signs and amplitudes.
+   The ramp fits a dead zone plus first-order response. With no usable step on
+   the same axis in the file, zero delay is assumed for the ramp and the
+   deadband is provisional. The coast estimate is a linear speed-decay slope
+   after return-to-zero, not a measurement of floor friction. `vx`/`vy` use SI
+   linear units; `wz` uses rad/s and rad/s².
+4. **P1 upper body:** Compare `wn_rad_s`, `zeta`, −3 dB `bw_hz`, predicted
+   overshoot and 2% settling time between steps and chirps. Check residual,
+   direction-asymmetry and possible tracking-speed saturation flags; they do
+   not separate friction, rate limiting or other nonlinear dynamics. The last
+   second of each recognized gravity hold reports signed `q_des - q_meas` and
+   vendor effort distributions per joint. Effort is not calibrated torque.
+5. **`sim2real_recommendations`:** Treat the ranges as observed calibration
+   targets for MuJoCo/SuperReach domain randomization, not confidence intervals
+   or deployment limits. `null` means the data did not support the estimate.
+   The inclusive ≥30 ms / ≥40 ms flags compare the largest qualified measured
+   model dead time, not the cross-correlation peak. Offline SuperReach stress
+   results were near nominal at 20 ms, degraded at 40 ms and did not settle at
+   60 ms. Validate the fitted delay and plant dynamics together before changing
+   simulation settings. Synthetic regression tests are not hardware evidence.
