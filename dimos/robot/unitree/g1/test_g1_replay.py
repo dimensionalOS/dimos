@@ -17,11 +17,13 @@ import threading
 
 from mcap.writer import Writer
 import pytest
+from reactivex import operators as ops
 
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.robot.unitree.g1.g1_replay import G1Replay
+from dimos.utils.threadpool import run_in_thread
 
 
 @pytest.mark.parametrize("suffix", [".db", ".mcap"])
@@ -68,6 +70,16 @@ def test_replays_odometry_from_sqlite_and_mcap(tmp_path: Path, suffix: str) -> N
     finally:
         replay.stop()
     assert [message.lcm_encode() for message in received] == [recorded.lcm_encode()]
+
+
+def test_observation_can_stop_replay_during_startup_rollback(tmp_path: Path) -> None:
+    replay = G1Replay(dataset=str(tmp_path / "missing.db"))
+    observation = replay.pointlio_odometry.pure_observable().pipe(ops.finally_action(replay.stop))
+    replay.register_disposable(observation.subscribe())
+    with pytest.raises(FileNotFoundError, match=r"missing\.db"):
+        run_in_thread(replay.start, "start-replay").result(timeout=5.0)
+    assert replay.rpc is None
+    replay.start()  # The finalizer explicitly stopped this instance.
 
 
 def test_retry_after_recording_becomes_available(tmp_path: Path) -> None:

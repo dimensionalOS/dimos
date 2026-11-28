@@ -28,7 +28,7 @@ import heapq
 from math import inf
 from pathlib import Path
 import sys
-from threading import Condition, Event, Lock, Thread, current_thread
+from threading import Condition, Event, RLock, Thread, current_thread
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -135,8 +135,9 @@ class ReplayModule(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._stopped = Event()
-        # RPCs run on their own threads, so start() and on_system_modules_ready() take turns.
-        self._start_lock = Lock()
+        # Serialize startup and readiness across threads. A subscription finalizer
+        # can call stop() on the startup thread while a failed start rolls back.
+        self._start_lock = RLock()
         self._reset_reader()
         self._publisher: Thread | None = None
         self.replay_done = Event()  # set once the last frame is published, or the replay failed
