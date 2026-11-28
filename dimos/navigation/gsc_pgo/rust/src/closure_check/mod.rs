@@ -232,13 +232,17 @@ impl ClosureSearch {
             value
         })
     }
-    /// The closure measurement's noise (`Edge` order) from an alignment's fit information (`IcpResult::information`,
-    /// `alignment_memo::closure_information`).
+    /// The closure measurement's noise (`Edge` order) from the single fit's information (`IcpResult::information`,
+    /// `alignment_memo::closure_information`) plus its clouds' grid floor (`connection_fit::quantization_floor`).
     pub(crate) fn measured_noise(&self, icp: &crate::closure_check::connection_fit::IcpResult) -> Option<Noise> {
         let target = (self.key_poses.rotation(self.target_idx), self.key_poses.position(self.target_idx));
         let measurement = self.measured(&icp.rotation, &icp.translation);
         let information = crate::closure_check::alignment_memo::closure_information(&icp.information?, (&target.0, &target.1), (&measurement.0, &measurement.1));
-        Noise::from_information(&information)
+        // the source is stored on the submap grid; the target stack is too, then thinned to the ICP target grid
+        let source_grid = self.config.submap_resolution;
+        let target_grid = self.config.closure_icp_target_resolution_m.max(source_grid);
+        let floor = crate::closure_check::connection_fit::quantization_floor(target_grid, source_grid, self.mean_reach);
+        crate::closure_check::connection_fit::closure_noise(&information, &floor)
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {

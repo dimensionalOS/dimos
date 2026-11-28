@@ -19,6 +19,8 @@ use rayon::prelude::*;
 use crate::closure_check::connection_fit::{normal_at, Correspondence, IcpParams};
 use crate::mat3;
 use crate::pointcloud::NearestIndex;
+use crate::solve::noise::Mat6;
+use crate::solve::Noise;
 
 /// The fit's information about its correction (Censi 2007): JᵀJ / σ² over the inlier pairs of the placed `moved` points,
 /// J the residuals' Jacobian in the step the fit takes (p -> p + ω x p + τ, `plane_fit` / `rigid_fit`, the target cloud's
@@ -105,6 +107,25 @@ pub(crate) fn fit_information(
     let ulp = f32::EPSILON as f64 * (magnitude / used as f64).sqrt();
     let variance = (squares / (n * (1.0 - 6.0 / independent))).max(ulp * ulp / 12.0);
     Some(information.map(|row| row.map(|v| v / variance * independent / n)))
+}
+
+/// The closure covariance's floor (`Edge` order: rotation, then translation) from the clouds' voxel grids: a cloud's offset
+/// from its grid is common to all its points, so no point count averages it out. Each grid's offset is uniform over its
+/// cell (variance r² / 12 per axis) and the two clouds' grids are independent, so their variances add; the same shared
+/// offset at the cloud's extent (`reach`, the lever arm) turns the cloud by offset / reach.
+pub(crate) fn quantization_floor(target_resolution: f64, source_resolution: f64, reach: f64) -> [f64; 6] {
+    let translation = (target_resolution.powi(2) + source_resolution.powi(2)) / 12.0;
+    let rotation = if reach > 0.0 { translation / reach.powi(2) } else { 0.0 };
+    [rotation, rotation, rotation, translation, translation, translation]
+}
+
+/// A closure's noise (`Edge` order) from its fit's information: the fit's covariance plus the grids' floor
+/// (`quantization_floor`); independent error sources, so their covariances add.
+pub(crate) fn closure_noise(information: &Mat6, floor: &[f64; 6]) -> Option<Noise> {
+    let fit = Noise::from_information(information)?.covariance;
+    Noise::from_covariance(&std::array::from_fn(|i| {
+        std::array::from_fn(|j| fit[i][j] + if i == j { floor[i] } else { 0.0 })
+    }))
 }
 
 #[cfg(test)]
@@ -214,5 +235,40 @@ mod fit_information_tests {
                 }
             }
         }
+    }
+
+    /// The closure's covariance is never below the grids' floor (covariance - floor is positive semidefinite), and a
+    /// perfect fit, the source on the target, gives the floor itself.
+    #[test]
+    fn the_closure_covariance_never_drops_below_the_grid_floor() {
+        let target = corner(0.1);
+        let tree = KdTree::build(&target);
+        let params = IcpParams {
+            max_iterations: 1,
+            max_correspondence_distance: 1.0,
+            inlier_squared_distance: 0.3872983346207417f64.powi(2),
+            point_to_plane: true,
+        };
+        let floor = quantization_floor(0.15, 0.1, 12.0);
+        let noise = |source: &[[f32; 3]]| {
+            let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
+                (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
+            let information = fit_information(source, &target, &tree, &params, &normals).expect("enough residuals");
+            closure_noise(&information, &floor).expect("a positive direction").covariance
+        };
+        let perfect = noise(&target);
+        for i in 0..6 {
+            for j in 0..6 {
+                let want = if i == j { floor[i] } else { 0.0 };
+                assert!((perfect[i][j] - want).abs() <= 1e-9 * floor[i.max(j)], "({i}, {j}): {} vs {want}", perfect[i][j]);
+            }
+        }
+        let shifted: Vec<[f32; 3]> = corner(0.05).iter().map(|p| [p[0] + 0.01, p[1] - 0.004, p[2] + 0.003]).collect();
+        let covariance = noise(&shifted);
+        let excess: Mat6 = std::array::from_fn(|i| {
+            std::array::from_fn(|j| covariance[i][j] - if i == j { floor[i] } else { 0.0 })
+        });
+        let lowest = mat3::jacobi_eigen(excess).0.iter().copied().fold(f64::INFINITY, f64::min);
+        assert!(lowest >= -1e-12 * floor[3], "covariance - floor has eigenvalue {lowest}");
     }
 }
