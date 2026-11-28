@@ -302,11 +302,9 @@ impl ClosureSearch {
     ) -> (f64, usize, f64) {
         let moved = transform_cloud(source, &icp.rotation, &icp.translation);
         let (inliers, samples) = (self.config.closure_inlier_squared_distance(), self.config.closure_likelihood_width_samples);
-        // both clouds are stacked on the submap grid
-        let neighbourhood = connection_fit::grid_neighbourhood(self.config.submap_resolution);
         if !self.config.closure_likelihood_visibility {
             let tree_points = KdTree::build(target);
-            return connection_fit::likelihood_ratio(&moved, target, &tree_points, self.mean_reach, inliers, neighbourhood, samples, None);
+            return connection_fit::likelihood_ratio(&moved, target, &tree_points, self.mean_reach, inliers, samples, None);
         }
         let views: Vec<connection_fit::RangeImage> = target_ids
             .iter()
@@ -320,7 +318,7 @@ impl ClosureSearch {
                 ))
             })
             .collect();
-        connection_fit::likelihood_ratio(&moved, target, tree, self.mean_reach, inliers, neighbourhood, samples, Some(&views))
+        connection_fit::likelihood_ratio(&moved, target, tree, self.mean_reach, inliers, samples, Some(&views))
     }
 
     /// The ICP cache key suffix: what besides the pair changes a cloud computation's result.

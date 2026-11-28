@@ -21,16 +21,15 @@ use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{KdTree, NearestIndex};
 
 /// (median local thickness, median NN spacing) in meters over about `samples` evenly strided points: a point's thickness
-/// is the sd along the least-spread direction of the points within `squared_radius` of it (its grid neighbourhood,
-/// `grid_neighbourhood`), when they are at least the 3 a plane needs.
-pub fn noise_and_spacing(cloud: &[[f32; 3]], tree: &impl NearestIndex, squared_radius: f64, samples: usize) -> (f64, f64) {
+/// is the sd along the least-spread direction of its `SURFACE_PATCH` nearest points (at least the 3 a plane needs).
+pub fn noise_and_spacing(cloud: &[[f32; 3]], tree: &impl NearestIndex, samples: usize) -> (f64, f64) {
     let step = (cloud.len() / samples.max(1)).max(1);
     let (mut thickness, mut gaps) = (Vec::new(), Vec::new());
     for p in cloud.iter().step_by(step) {
-        if let Some(&(_, d)) = tree.knn(p, 2).get(1) {
+        let neighbours = tree.knn(p, super::SURFACE_PATCH);
+        if let Some(&(_, d)) = neighbours.get(1) {
             gaps.push((d as f64).sqrt());
         }
-        let neighbours = tree.within(p, squared_radius as f32);
         if neighbours.len() >= 3 {
             thickness.push(least_spread(cloud, &neighbours).max(0.0).sqrt());
         }
@@ -170,7 +169,6 @@ pub fn likelihood_ratio(
     target_tree: &impl NearestIndex,
     reach: f64,
     inlier_squared_distance: f64,
-    neighbourhood: f64,
     samples: usize,
     visible: Option<&[RangeImage]>,
 ) -> (f64, usize, f64) {
@@ -178,8 +176,8 @@ pub fn likelihood_ratio(
         return (f64::NEG_INFINITY, 0, f64::NAN);
     }
     let source_tree = KdTree::build(source);
-    let (source_noise, source_gap) = noise_and_spacing(source, &source_tree, neighbourhood, samples);
-    let (target_noise, target_gap) = noise_and_spacing(target, target_tree, neighbourhood, samples);
+    let (source_noise, source_gap) = noise_and_spacing(source, &source_tree, samples);
+    let (target_noise, target_gap) = noise_and_spacing(target, target_tree, samples);
     let magnitude = (source.iter().map(|p| p.iter().map(|&v| (v as f64).powi(2)).sum::<f64>()).sum::<f64>()
         / source.len() as f64)
         .sqrt();

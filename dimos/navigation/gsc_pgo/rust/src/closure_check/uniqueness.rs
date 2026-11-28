@@ -22,14 +22,14 @@ use crate::mat3;
 use crate::pointcloud::KdTree;
 
 /// Normal spread (smallest scatter eigenvalue / trace): ~0 = corridor/plane (ICP can slide), 1/3 = max; -1 without a
-/// normal. A point's normal is the least-spread direction of the points within `squared_radius` (its grid neighbourhood,
-/// `connection_fit::grid_neighbourhood`) when they are at least the 3 a plane needs.
-pub fn degeneracy(cloud: &[[f32; 3]], squared_radius: f64) -> f32 {
+/// normal. A point's normal is the least-spread direction of its `connection_fit::SURFACE_PATCH` nearest points (at least
+/// the 3 a plane needs).
+pub fn degeneracy(cloud: &[[f32; 3]]) -> f32 {
     let tree = KdTree::build(cloud);
     let normals: Vec<[f64; 3]> = cloud
         .par_iter()
         .filter_map(|p| {
-            let neighbours = tree.within(p, squared_radius as f32);
+            let neighbours = tree.knn(p, crate::closure_check::connection_fit::SURFACE_PATCH);
             if neighbours.len() < 3 {
                 return None;
             }

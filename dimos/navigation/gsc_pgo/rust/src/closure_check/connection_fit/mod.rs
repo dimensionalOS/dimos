@@ -40,8 +40,6 @@ pub struct IcpParams {
     pub inlier_squared_distance: f64,
     /// Minimise distance along the target normal instead of point-to-point, letting points slide along surfaces.
     pub point_to_plane: bool,
-    /// m²: a target point's normal is fit to the target points within this of it (`grid_neighbourhood`).
-    pub normal_squared_radius: f64,
     /// Meters: the finest the measurement resolves, the clouds' grid floor sd (`quantization_floor`); a step moving the
     /// points less than this has settled (what it still moves is below what the closure can tell).
     pub settled_motion: f64,
@@ -187,7 +185,7 @@ pub fn icp_with_early_stop(
                 break;
             }
             let (step_rotation, step_translation) = if params.point_to_plane {
-                match plane_fit(&pairs, target, tree, &normals, params.normal_squared_radius) {
+                match plane_fit(&pairs, target, tree, &normals) {
                     Some(step) => step,
                     None => break,
                 }
@@ -263,23 +261,20 @@ pub fn icp_with_early_stop(
     }
 }
 
-/// The squared radius (m²) of a point's grid neighbourhood on a voxel grid of `resolution`: the cell diagonal, sqrt(3) x
-/// the resolution, which reaches every cell touching the point's own (on a surface, its 3 x 3 patch of neighbours).
-pub fn grid_neighbourhood(resolution: f64) -> f64 {
-    3.0 * resolution * resolution
-}
+/// The points a surface normal or thickness is fit to: a point's 3 x 3 patch on a voxelized surface (itself and its 8
+/// grid neighbours), as its nearest points so a patch stays whole where returns are sparser than the grid (far range).
+pub const SURFACE_PATCH: usize = 9;
 
-/// Target point `i`'s surface normal, found once per ICP: the least-spread direction of the target points within
-/// `squared_radius` of it (`IcpParams::normal_squared_radius`), None under the 3 points a plane needs.
+/// Target point `i`'s surface normal, found once per ICP: the least-spread direction of its `SURFACE_PATCH` nearest
+/// target points, None under the 3 points a plane needs.
 fn normal_at(
     i: usize,
     target: &[[f32; 3]],
     tree: &impl NearestIndex,
     normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
-    squared_radius: f64,
 ) -> Option<[f64; 3]> {
     *normals[i].get_or_init(|| {
-        let neighbours = tree.within(&target[i], squared_radius as f32);
+        let neighbours = tree.knn(&target[i], SURFACE_PATCH);
         (neighbours.len() >= 3).then(|| least_spread_direction(target, &neighbours))
     })
 }
@@ -347,9 +342,8 @@ fn plane_fit(
     target: &[[f32; 3]],
     tree: &impl NearestIndex,
     normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
-    squared_radius: f64,
 ) -> Option<(Mat3, Vec3)> {
-    let normal_of = |i: usize| normal_at(i, target, tree, normals, squared_radius);
+    let normal_of = |i: usize| normal_at(i, target, tree, normals);
     // compute normals in parallel first; the sum below stays in order
     pairs.par_iter().for_each(|&(_, _, _, i)| {
         normal_of(i);
