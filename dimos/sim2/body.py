@@ -16,7 +16,7 @@
 """A simulated robot body: joint commands in as world_actions, joint states and its IMU out from world_observations, and mounts its sensors ride on."""
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Sequence
 from functools import cached_property
 from typing import Any, ClassVar
 
@@ -36,10 +36,9 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.frames import usd_frame_pose
 from dimos.robot.assets.usd_utils.lfs import pull_model_assets
-from dimos.robot.assets.usd_utils.pxr import Prim, layer_from, load_pxr
+from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.sim import (
     JointCommand,
@@ -52,39 +51,8 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# Isaac Sim's Robot Schema marks a frame other things attach to (a sensor, a tool) as a site.
-ISAAC_SITE_API = "IsaacSiteAPI"
-
 # Standard gravity in world axes (z up): an accelerometer at rest reads its negative.
 _GRAVITY = np.array([0.0, 0.0, -9.81])
-
-
-def with_sites(usd: UsdModel, sites: Mapping[str, tuple[str, str]]) -> UsdModel:
-    """``usd`` with each frame of ``sites`` (frame path -> (description, forward axis)) tagged as an Isaac Sim site."""
-    # Before its layer is opened, which opens every mesh layer it references.
-    pull_model_assets(usd)
-    pxr = load_pxr()
-    layer = layer_from(pxr, usd.usd, "a robot", usd.asset_root)
-    stage = pxr.Usd.Stage.Open(layer)
-    for frame, (description, forward_axis) in sites.items():
-        prim = stage.GetPrimAtPath(f"/{frame}")
-        if not prim.IsValid():
-            raise KeyError(f"no prim /{frame} to make a site of")
-        prim.AddAppliedSchema(ISAAC_SITE_API)
-        prim.CreateAttribute("isaac:description", pxr.Sdf.ValueTypeNames.String).Set(description)
-        forward = prim.CreateAttribute(
-            "isaac:forwardAxis",
-            pxr.Sdf.ValueTypeNames.Token,
-            variability=pxr.Sdf.VariabilityUniform,
-        )
-        forward.Set(forward_axis)
-    return UsdModel.from_layer(str(layer.ExportToString()), usd.source_path)
-
-
-def is_site(prim: Prim) -> bool:
-    """Whether ``prim`` applies IsaacSiteAPI, read off its apiSchemas: Isaac Sim's schemas are not registered here."""
-    listed = prim.GetMetadata("apiSchemas")
-    return listed is not None and ISAAC_SITE_API in listed.ApplyOperations([])
 
 
 def imu_reading(
@@ -191,7 +159,7 @@ class SimBody(HardwareModule):
     def _static_edges(self) -> list[Transform]:
         """The USD's static edges below its body, and the mount: odometry holds the body, so the prims above it go out on no edge."""
         below = f"{self.config.usd.root_link}/"
-        edges = [e for e in self.config.usd.static_transforms() if e.child.startswith(below)]
+        edges = [e for e in self.tf_usd.static_transforms() if e.child.startswith(below)]
         mount = (self.namespace, self.attach_frame)
         return [
             *self._usd_edges_as_namespaced_transforms(edges, None),
