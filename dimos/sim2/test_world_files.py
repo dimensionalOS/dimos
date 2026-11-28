@@ -78,3 +78,26 @@ def test_a_request_repeated_while_its_reply_is_on_the_way_gets_that_one_reply() 
 
     asyncio.run(ask_three_times())
     assert [reply.uri for reply in published] == ["*.usd"]
+
+
+def test_a_layer_reached_under_two_names_has_its_files_served_under_both(tmp_path: Path) -> None:
+    from dimos.sim2.world_files import published_world
+
+    shared = tmp_path.resolve() / "shared"
+    shared.mkdir()
+    (tmp_path / "alias").symlink_to(shared)
+    (shared / "tex.png").write_bytes(b"tex")
+    (shared / "part.usda").write_text(
+        '#usda 1.0\ndef Shader "tex"\n{\n    asset inputs:file = @tex.png@\n}\n'
+    )
+    (tmp_path / "one.usda").write_text(
+        '#usda 1.0\ndef Xform "one" (prepend references = [@shared/part.usda@, @alias/part.usda@]) {}\n'
+    )
+    _, published = published_world(
+        f'#usda 1.0\ndef Xform "room" (prepend references = @{tmp_path / "one.usda"}@) {{}}\n'
+    )
+    part_names = [name for name, real in published.items() if real == str(shared / "part.usda")]
+    assert len(part_names) == 2
+    for part in part_names:
+        texture = posixpath.join(posixpath.dirname(part), "tex.png")
+        assert published[texture] == str(shared / "tex.png")
