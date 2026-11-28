@@ -70,10 +70,10 @@ def test_a_robot_in_a_composed_room_is_left_out_of_it() -> None:
     assert not [geom for body in left for geom in body["geoms"] if f"/{BOT}/" in geom["name"]]
 
 
-def test_a_body_welded_to_the_world_stays_fixed_and_a_joint_between_bodies_is_refused() -> None:
-    welded = UsdModel.from_file(Path(__file__).parents[1] / "mujoco" / "assets" / "scene.usda")
-    shelf = _bodies(welded)["/scene/Geometry/shelf"]
+def test_a_body_fixed_to_the_world_stays_fixed_and_a_joint_between_bodies_is_refused() -> None:
+    fixed = UsdModel.from_file(Path(__file__).parents[1] / "mujoco" / "assets" / "scene.usda")
+    shelf = _bodies(fixed)["/scene/Geometry/shelf"]
     assert "mass" not in shelf, "the shelf would fall, its joint dropped"
-    hinged = welded.usd.replace("PhysicsFixedJoint", "PhysicsRevoluteJoint")
+    hinged = fixed.usd.replace("PhysicsFixedJoint", "PhysicsRevoluteJoint")
     with pytest.raises(ValueError, match="no joint between bodies"):
         _bodies(UsdModel.from_layer(hinged))
