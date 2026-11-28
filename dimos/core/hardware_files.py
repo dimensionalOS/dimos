@@ -101,6 +101,8 @@ class HardwareFiles:
         # None: named by a provided layer but not providable, which is said in a header with no sha256.
         self._files: dict[str, _File | _Layer | None] = {}
         self._unhashed: dict[str, Path] = {}
+        # Every uri given out, so a layer's files never take a name a file elsewhere in the tree has.
+        self._taken: set[str] = {HARDWARE_USD}
         self._provide_reached("", provided, published, frozenset())
         if self._unhashed:
             listed = "\n".join(f"  {uri}  ({path})" for uri, path in sorted(self._unhashed.items()))
@@ -146,6 +148,7 @@ class HardwareFiles:
         """Provide each file ``layer`` (provided under ``directory``) names, and what each layer among them names, rewritten the same way."""
         pxr = load_pxr()
         declared = declared_hashes(layer)
+        self._taken |= {posixpath.join(directory, name) for name in published}
         for name, real in published.items():
             uri = posixpath.join(directory, name)
             path = Path(real)
@@ -184,8 +187,10 @@ class HardwareFiles:
         text = resolve_usd_assets(str(layer.ExportToString()), str(path.parent))
         pull_usd_assets([text])
         directory = posixpath.dirname(uri)
+        prefix = f"{directory}/" if directory else ""
         provided, reached = publish_usd_assets(
-            text, reserved={HARDWARE_USD} if not directory else ()
+            text,
+            reserved={taken[len(prefix) :] for taken in self._taken if taken.startswith(prefix)},
         )
         self._provide_reached(directory, provided, reached, walking | {path.resolve()})
         return _layer(provided.encode())

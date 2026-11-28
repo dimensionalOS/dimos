@@ -159,6 +159,15 @@ def test_a_turn_reads_on_its_yaw_servo_in_whole_turns_and_its_slides_stay_on_the
     assert servos["x"][0] == pytest.approx(0.0, abs=0.01)
 
 
+def test_its_box_keeps_the_height_its_servos_hold_it_at(backend: _Stepped) -> None:
+    start = backend.backend._call({"op": "step", "steps": 0})["entities"][BOT]["pos"][2]
+    backend.drive(1.0, 0.0, 0.0)
+    backend.backend._apply_pending()
+    moved = backend.backend._call({"op": "step", "steps": 50})["entities"][BOT]
+    assert moved["pos"][0] > 0.5
+    assert moved["pos"][2] == pytest.approx(start, abs=1e-6), "it settled where no servo moves it"
+
+
 def test_a_wall_stops_it(backend: _Stepped) -> None:
     """Driven at the room's north wall, whose face is 3 m off, it stops against the wall instead of passing through."""
     backend.drive(0.0, 1.0, 0.0)

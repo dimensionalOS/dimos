@@ -34,10 +34,14 @@ def _mujoco_cast(model, data, origin, directions, excluded=-1):
 
 
 def _seconds(cast) -> float:
+    """Its fastest of several timed casts, so a scheduler pause during one cannot decide the comparison."""
     cast()
-    start = time.perf_counter()
-    cast()
-    return time.perf_counter() - start
+    timings = []
+    for _ in range(5):
+        start = time.perf_counter()
+        cast()
+        timings.append(time.perf_counter() - start)
+    return min(timings)
 
 
 def test_the_cast_hits_what_mujoco_hits_as_bodies_move_and_beats_it_in_a_crowd():

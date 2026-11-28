@@ -34,10 +34,12 @@ from dimos.core.coordination.blueprints import (
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.core.stream import IO
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.joint_transforms import joint_position
 from dimos.robot.assets.model import UsdModel
+from dimos.utils.safe_thread_map import ExceptionGroup
 
 _BODY = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
 
@@ -116,6 +118,8 @@ def test_mounts_are_named_on_the_class() -> None:
         Arm.mounts.elbow  # noqa: B018
     with pytest.raises(ValueError, match="are both named 'wrist'"):
         Mounts("arm/wrist", "leg/wrist")
+    with pytest.raises(ValueError, match="'arm/wrist' is offered twice"):
+        Mounts(left="arm/wrist", right="arm/wrist")
 
 
 def test_mount_namespaces_under_the_mount_name() -> None:
@@ -310,6 +314,42 @@ def test_hardware_publishes_its_own_tf_and_its_mount() -> None:
     finally:
         arm.stop()
         camera.stop()
+
+
+def test_a_mount_holds_the_hardware_where_its_top_prim_sits() -> None:
+    raised = _CAMERA_USD.replace(
+        'def Xform "camera" {',
+        'def Xform "camera" {\n    double3 xformOp:translate = (0, 0, 0.03)\n'
+        '    uniform token[] xformOpOrder = ["xformOp:translate"]',
+    )
+    camera = WristCamera(
+        usd=UsdModel.from_layer(raised), attached_to="wrist", instance_name=f"{_WRIST}/wristcamera"
+    )
+    try:
+        (mount,) = [t for t in camera.static_transforms() if t.frame_id == _WRIST]
+        np.testing.assert_allclose(mount.to_matrix()[:3, 3], [0.0, 0.0, 0.03], atol=1e-9)
+    finally:
+        camera.stop()
+
+
+class _LoopConfig(TfModuleConfig):
+    tf_frames_global: dict[str, str] = {"arm": "left/arm", "forearm": "left/arm/base/forearm"}
+    tf_edges: list[tuple[str, str]] = [("arm", "forearm")]
+
+
+class _Loop(TfModule):
+    config: _LoopConfig
+
+
+def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> None:
+    atoms = [
+        replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+        for atom in autoconnect(Arm.blueprint().namespace("left"), _Loop.blueprint())
+        .solidify()
+        .active_blueprints
+    ]
+    with pytest.raises(ValueError, match="form a cycle"):
+        TfModule.blueprint_checks(atoms)
 
 
 class _Clock:
@@ -715,8 +755,10 @@ def test_a_second_role_on_a_named_frame_is_another_name_for_it() -> None:
 def test_a_role_on_a_mount_other_than_its_name_is_refused() -> None:
     with pytest.raises(ValueError, match="remove the role 'cuff'"):
         _build(autoconnect(Arm.blueprint(tf_frames_local={"cuff": "arm/base/forearm/wrist"})))
-    with pytest.raises(ValueError, match="rename the role 'wrist'"):
+    # Two frames named 'wrist' also break the tf tree, so this is one of the errors raised together.
+    with pytest.raises(ExceptionGroup) as raised:
         _build(autoconnect(Arm.blueprint(tf_frames_local={"wrist": "arm/base"})))
+    assert any("rename the role 'wrist'" in str(error) for error in raised.value.exceptions)
 
 
 class CuffArm(HardwareModule):
