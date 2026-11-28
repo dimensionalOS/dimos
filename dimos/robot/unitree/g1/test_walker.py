@@ -24,6 +24,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.unitree.g1 import walker
 from dimos.robot.unitree.g1.walker import G1Walker, GrootPolicy, wall_ticks
 from dimos.utils.data import LfsPath
 
@@ -82,7 +83,26 @@ def test_standing_still_it_commands_every_joint_near_its_default_pose_on_wall_ti
     assert sent[-1].position == pytest.approx(list(policy.default_pose), abs=0.3)
 
 
-def test_wall_ticks_keep_their_rate_skip_what_a_late_one_missed_and_let_other_tasks_run() -> None:
+class _Clock:
+    """Wall time that moves only as it is slept on or worked through; each sleep still yields to the loop."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        await asyncio.sleep(0)
+
+
+def test_wall_ticks_keep_their_rate_skip_what_a_late_one_missed_and_let_other_tasks_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _Clock()
+    monkeypatch.setattr(walker, "time", clock)
+    monkeypatch.setattr(walker, "asyncio", clock)
     rate, count = 100.0, 30
     ticked: list[float] = []
 
@@ -90,17 +110,17 @@ def test_wall_ticks_keep_their_rate_skip_what_a_late_one_missed_and_let_other_ta
         async for stamp in wall_ticks(rate):
             ticked.append(stamp)
             if len(ticked) == count // 2:
-                # Busy for five periods: those ticks are skipped, not caught up on.
-                time.sleep(5 / rate)
+                # Busy for four and a half periods: those ticks are skipped, and the next is on its schedule.
+                clock.now += 4.5 / rate
             if len(ticked) == count:
                 return
 
     asyncio.run(tick())
     gaps = np.diff(ticked)
-    assert gaps.min() > 0.5 / rate, gaps
-    # Every tick on time but the late one: no drift from each sleep's overrun.
+    # A tick may land a short sleep (0.5 ms) after its due time.
+    assert gaps[count // 2 - 1] == pytest.approx(5 / rate, abs=6e-4), gaps
     on_time = np.delete(gaps, count // 2 - 1)
-    assert np.median(on_time) == pytest.approx(1 / rate, rel=0.05)
+    assert on_time == pytest.approx(np.full(on_time.shape, 1 / rate), abs=6e-4), gaps
 
     async def behind() -> int:
         handled = 0
@@ -115,7 +135,7 @@ def test_wall_ticks_keep_their_rate_skip_what_a_late_one_missed_and_let_other_ta
         ticks = 0
         async for _ in wall_ticks(10_000):
             # Work that never yields, longer than a period.
-            time.sleep(0.01)
+            clock.now += 0.01
             ticks += 1
             if ticks == 10:
                 break
