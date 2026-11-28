@@ -19,12 +19,7 @@ from pydantic import Field
 
 from dimos.core.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.unitree.go2.go2_mid360_static_transforms import (
-    CAMERA_XYZ,
-    MID360_PITCH_DOWN,
-    MID360_XYZ,
-)
-from dimos.sim2.body import SimBody, SimBodyConfig, with_sites
+from dimos.sim2.body import SimBody, SimBodyConfig
 from dimos.utils.data import get_data
 
 # Its root link: the prim the real Go2's base_link is.
@@ -39,26 +34,11 @@ GO2_JOINT_NAMES = tuple(
 )
 
 
-def go2_body_usd() -> UsdModel:
-    """The articulated Go2, with its lidar and camera mounts (each x forward) and its IMU marked as Isaac Sim sites."""
-    framed = UsdModel.from_file(get_data("go2_sim_usd") / "go2.usda").with_frames(
-        {
-            "camera": (GO2_BODY, CAMERA_XYZ, (0.0, 0.0, 0.0)),
-            "lidar": (GO2_CAMERA, MID360_XYZ, (0.0, MID360_PITCH_DOWN, 0.0)),
-        }
-    )
-    return with_sites(
-        framed,
-        {
-            GO2_CAMERA: ("front camera mount", "X"),
-            f"{GO2_CAMERA}/lidar": ("lidar mount", "X"),
-            GO2_IMU: ("IMU", "X"),
-        },
-    )
-
-
 class Go2BodySimConfig(SimBodyConfig):
-    usd: UsdModel = Field(default_factory=go2_body_usd)
+    # The articulated Go2: its lidar and camera mounts (each x forward) and its IMU are Isaac Sim site prims of its USD.
+    usd: UsdModel = Field(
+        default_factory=lambda: UsdModel.from_file(get_data("go2_sim_usd") / "go2.usda")
+    )
     joint_names: tuple[str, ...] = GO2_JOINT_NAMES
     imu_site: str | None = GO2_IMU
     tf_frames_local: dict[str, str] = {"base_link": GO2_BODY}

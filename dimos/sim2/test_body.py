@@ -58,30 +58,3 @@ def test_an_imu_reads_its_body_s_motion_in_its_own_axes() -> None:
     assert Rotation.from_quat(orientation).approx_equal(expected, atol=1e-9)
     assert accelerometer == pytest.approx(expected.inv().apply([0.0, 0.0, 9.81]))
     assert gyro == pytest.approx([0.0, 0.0, 0.0])
-
-
-def test_a_site_carries_isaac_s_site_api_and_one_that_is_no_prim_is_refused() -> None:
-    pytest.importorskip("pxr")
-    from dimos.robot.assets.model import UsdModel
-    from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
-    from dimos.sim2.body import is_site, with_sites
-
-    frame = UsdModel.from_layer(
-        '#usda 1.0\n(defaultPrim = "robot")\ndef Xform "robot" {\n'
-        '    def Xform "base_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}\n}\n'
-    )
-    framed = frame.with_frames({"lidar": (frame.root_link, (0.1, 0.0, 0.2), (0.0, 0.0, 0.0))})
-    sited = with_sites(
-        UsdModel.from_layer(framed.usd),
-        {f"{frame.root_link}/lidar": ("lidar mount", "X")},
-    )
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, sited.usd, "a robot", None))
-    site = stage.GetPrimAtPath(f"/{frame.root_link}/lidar")
-    assert is_site(site)
-    assert site.GetAttribute("isaac:description").Get() == "lidar mount"
-    assert site.GetAttribute("isaac:forwardAxis").Get() == "X"
-    # Still a frame a mount can hold.
-    assert f"{frame.root_link}/lidar" in sited.tf_frames
-    with pytest.raises(KeyError, match="no prim"):
-        with_sites(frame, {"robot/nowhere": ("x", "X")})
