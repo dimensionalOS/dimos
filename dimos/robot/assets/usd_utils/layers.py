@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from dimos.protocol.tf.frame_paths import check_frame_path
+from dimos.protocol.tf.utils import check_frame_path
 from dimos.robot.assets.usd_utils.assets import repointed_arc
 from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr, unused_name
 
