@@ -262,8 +262,15 @@
         packages.dimos = py.env;
         packages.default = py.env;
         packages.dimos-core = py.coreEnv;
+        ## pytest against this checkout: `REPO_ROOT=$PWD nix run .#tests -- -n auto`
+        packages.dimos-tests = py.testEnv;
+        apps.tests = { type = "app"; program = "${py.testEnv}/bin/pytest"; };
         ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
-        packages.sim = import ./nix/sim.nix { inherit pkgs; env = py.env; python = py.python; src = ./.; };
+        packages.sim = import ./nix/sim.nix {
+          inherit pkgs; env = py.env; python = py.python; src = ./.;
+          # the data/.lfs archives the sim blueprints open
+          dataNames = [ "go2_sim" ];
+        };
         apps.sim = { type = "app"; program = "${self.packages.${system}.sim}/bin/dimos-sim"; };
         apps.dimos = { type = "app"; program = "${py.env}/bin/dimos"; };
 

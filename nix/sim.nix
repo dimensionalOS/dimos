@@ -2,7 +2,7 @@
 # with its LFS data in the store.
 # dataNames: the data/.lfs archives to put in the store, each its own path so a lazily
 # fetched store (trynix) only downloads the ones a blueprint opens
-{ pkgs, env, python, src, dataNames ? [ "go2_sim" ] }:
+{ pkgs, env, python, src, dataNames }:
 let
   # an LFS pointer names its object's sha256, so the fetch is pinned by the pointer itself;
   # the object store hands out presigned URLs, so ask the LFS batch API for one
@@ -60,7 +60,7 @@ pkgs.writeShellApplication {
   export LD_LIBRARY_PATH="${pkgs.libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 '' + ''
   if [ $# -eq 0 ] || [ "''${1#-}" != "$1" ]; then
-    echo "usage: dimos-sim <blueprint> [dimos run flags], e.g. dimos-sim go2-sim --viewer none" >&2
+    echo "usage: dimos-sim <blueprint> [dimos run flags]" >&2
     exit 2
   fi
   exec ${env}/bin/dimos run "$@"

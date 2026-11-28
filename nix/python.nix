@@ -10,14 +10,12 @@ let
   lockOverlay = workspace.mkPyprojectOverlay { sourcePreference = "wheel"; };
 
   # fixes for wheels/sdists that need something nix does not infer from the lock
-  # sdists whose build system the lock does not record
-  buildSystems = {
+  # sdists whose build system the lock does not record: setuptools for every package that has an
+  # sdist, used when this platform has no wheel for it
+  withSdist = map (p: p.name) (builtins.filter (p: p ? sdist) lockPackages);
+  buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
     dimos = { setuptools = [ ]; wheel = [ ]; pybind11 = [ ]; };
-    pyturbojpeg = { setuptools = [ ]; };
   };
-  withBuildSystem = final: prev: name: (prev.${name}).overrideAttrs (old: {
-    nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ final.resolveBuildSystem buildSystems.${name};
-  });
   # every python dependency of a package, transitively
   pythonDepsOf = final: name:
     let
@@ -25,38 +23,46 @@ let
     in
     lib.unique (direct ++ lib.concatMap (pythonDepsOf final) direct);
 
-  # cmeel wheels (pinocchio, coal, eigenpy, urdfdom, boost, ...) link each other's libraries,
-  # which sit in each wheel's cmeel.prefix/lib rather than lib/
-  cmeelLibs = final: prev: name: prev.${name}.overrideAttrs (old: {
-    preFixup = (old.preFixup or "") + lib.concatMapStrings (dep: ''
-      if [ -d ${final.${dep}}/${python.sitePackages}/cmeel.prefix/lib ]; then
-        addAutoPatchelfSearchPath ${final.${dep}}/${python.sitePackages}/cmeel.prefix/lib
-      fi
+  lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
+  lockNames = map (p: p.name) lockPackages;
+
+  # binary wheels link the libraries their python deps ship (torchvision -> torch/lib,
+  # roboplan -> pinocchio's cmeel.prefix/lib, ...), which are not in lib/ where nix looks
+  depLibs = final: name: old: lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+    # only packages with native code get autoPatchelfHook, so only they have the function
+    preFixup = (old.preFixup or "") + "if declare -F addAutoPatchelfSearchPath >/dev/null; then\n" + lib.concatMapStrings (dep: ''
+      for dir in ${final.${dep}}/${python.sitePackages}/*/lib ${final.${dep}}/${python.sitePackages}/*.libs; do
+        if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
+      done
     '') (pythonDepsOf final name) + ''
-      addAutoPatchelfSearchPath $out/${python.sitePackages}/cmeel.prefix/lib
+      for dir in $out/${python.sitePackages}/*/lib; do
+        if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
+      done
+    fi
     '';
-  });
+  };
   # native libraries wheels expect from the system
   systemLibs = {
     open3d-unofficial-arm = [ pkgs.gfortran.cc.lib pkgs.zstd ];
+    pyaudio = [ pkgs.portaudio ];
   };
 
+  # every lock package, with each fix that applies to it (overlay attribute names come from the
+  # lock, since they cannot depend on the package set the overlay builds)
   fixups = final: prev:
-    lib.mapAttrs (name: _: withBuildSystem final prev name) buildSystems
-    // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
-      lib.genAttrs
-        (builtins.filter (name: prev ? ${name}) [ "cmeel-urdfdom" "libcoal" "coal" "eigenpy" "libpinocchio" "pin" "cmeel-octomap" "cmeel-assimp" "cmeel-console-bridge" "cmeel-tinyxml2" "cmeel-qhull" "cmeel-boost" "cmeel-zlib" "proxsuite" "pin-pink" ])
-        (name: cmeelLibs final prev name)
-      // lib.mapAttrs (name: libs: prev.${name}.overrideAttrs (old: {
-        buildInputs = (old.buildInputs or [ ]) ++ libs;
-      })) (lib.filterAttrs (name: _: prev ? ${name}) systemLibs)
-    )
-    // {
-      dimos = (withBuildSystem final prev "dimos").overrideAttrs (old: {
-        # setup.py otherwise expects web assets that a deno build makes outside nix
-        env = (old.env or { }) // { DIMOS_ALLOW_MISSING_COCKPIT = "1"; };
-      });
-    };
+    lib.genAttrs (builtins.filter (name: prev ? ${name}) lockNames) (name:
+      prev.${name}.overrideAttrs (old:
+        depLibs final name old
+        // lib.optionalAttrs (buildSystems ? ${name} && !(lib.hasSuffix ".whl" (old.src.name or ""))) {
+          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ final.resolveBuildSystem buildSystems.${name};
+        }
+        // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && systemLibs ? ${name}) {
+          buildInputs = (old.buildInputs or [ ]) ++ systemLibs.${name};
+        }
+        // lib.optionalAttrs (name == "dimos") {
+          # setup.py otherwise expects web assets that a deno build makes outside nix
+          env = (old.env or { }) // { DIMOS_ALLOW_MISSING_COCKPIT = "1"; };
+        }));
 
   pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope (
     lib.composeManyExtensions [
@@ -83,4 +89,7 @@ in
 
   # same deps, but dimos itself is imported from the checkout so edits apply without a rebuild
   editableEnv = editableSet.mkVirtualEnv "dimos-dev-env" { dimos = extras; };
+
+  # the editable env plus the `tests` group (and the extras it pulls), for running pytest on a checkout
+  testEnv = editableSet.mkVirtualEnv "dimos-test-env" { dimos = extras ++ [ "tests" ]; };
 }
