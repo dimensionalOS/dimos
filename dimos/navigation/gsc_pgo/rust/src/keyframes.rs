@@ -239,7 +239,7 @@ impl GscPgo {
         };
         // how far this keyframe's scan reaches, for loop_overlap's sensor range
         if let Some(stored) = &stored {
-            let reach = similarity_discovery::auto_max_range(stored);
+            let reach = similarity_discovery::auto_max_range(stored, self.config.scan_reach_share);
             if reach > 0.0 {
                 self.keyframe_reach.0 += reach;
                 self.keyframe_reach.1 += 1;
@@ -248,7 +248,7 @@ impl GscPgo {
         // scan context descriptor and ring key (empty without a cloud); a non-positive max range is set once from the first cloud
         if let Some(cloud) = &cloud {
             if self.scan_context_config.max_range_m <= 0.0 {
-                let auto_range = similarity_discovery::auto_max_range(cloud);
+                let auto_range = similarity_discovery::auto_max_range(cloud, self.config.scan_reach_share);
                 if auto_range > 0.0 {
                     self.scan_context_config.max_range_m = auto_range;
                     eprintln!(

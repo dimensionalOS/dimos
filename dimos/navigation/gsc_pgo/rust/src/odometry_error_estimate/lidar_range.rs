@@ -27,11 +27,18 @@ pub type OdometryErrorEstimate = [[f64; 2]; 4];
     serde(default, deny_unknown_fields)
 )]
 pub struct LidarRangeConfig {
-    /// Scans the median range is taken over; a median is blended every ceil(window_scans / 5) scans.
+    /// Scans the median range is taken over. Rule: enough that the median ignores the scans that see little (a wall
+    /// up close, the sky), a few seconds of scans.
     pub window_scans: usize,
-    /// Blends after which a new median's blend weight has halved.
+    /// Scans between blends (a median is blended every this many scans). Rule: how often the estimate may move; each
+    /// blend reads a window that overlaps the last by window_scans - this.
+    pub blend_interval_scans: usize,
+    /// Blends after which a new median's blend weight has halved. Rule: the first blends set the estimate (a lidar's
+    /// range is known after its first seconds), later ones only refine it; the estimate settles after a few half-lives.
     pub decay_half_life_updates: f64,
-    /// Go2 L1 median scan range (m) and its calibrated odometry error estimate (leg odometry).
+    /// Go2 L1 median scan range (m) and its calibrated odometry error estimate (leg odometry). Rule for both tables:
+    /// calibrated data, each lidar's median scan range measured on its recordings and its estimate fit to GT on a
+    /// different recording than the ones it is tested on.
     pub l1_range_m: f64,
     pub l1_odometry_error_estimate: OdometryErrorEstimate,
     /// Mid-360 median scan range (m) and its calibrated odometry error estimate (FAST-LIO / Point-LIO).
@@ -43,6 +50,7 @@ impl Default for LidarRangeConfig {
     fn default() -> LidarRangeConfig {
         LidarRangeConfig {
             window_scans: 50,
+            blend_interval_scans: 10,
             decay_half_life_updates: 2.0,
             l1_range_m: 4.53,
             l1_odometry_error_estimate: [
@@ -68,6 +76,9 @@ impl LidarRangeConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.window_scans == 0 {
             return Err("lidar_range.window_scans must be > 0".into());
+        }
+        if self.blend_interval_scans == 0 {
+            return Err("lidar_range.blend_interval_scans must be > 0".into());
         }
         if !(self.decay_half_life_updates > 0.0) {
             return Err(format!(
@@ -122,7 +133,7 @@ impl LidarRange {
         }
         self.window.push_back(range_m);
         self.scans += 1;
-        if !self.scans.is_multiple_of(config.window_scans.div_ceil(5)) {
+        if !self.scans.is_multiple_of(config.blend_interval_scans) {
             return None;
         }
         let mut sorted: Vec<f64> = self.window.iter().copied().collect();
@@ -178,7 +189,7 @@ mod tests {
         let updates: Vec<f64> = (0..40).filter_map(|_| range.add(20.0, &c)).collect();
         assert_eq!(updates, vec![20.0; 4]);
         // blending every scan (a window of 5): once the median is the new range, each blend moves the estimate less
-        let c = LidarRangeConfig { window_scans: 5, ..c };
+        let c = LidarRangeConfig { window_scans: 5, blend_interval_scans: 1, ..c };
         let mut range = LidarRange::default();
         (0..10).for_each(|_| _ = range.add(20.0, &c));
         let moves: Vec<f64> = (0..10).filter_map(|_| range.add(40.0, &c)).skip(2).collect();

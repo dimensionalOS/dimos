@@ -35,6 +35,8 @@ pub struct Config {
     pub lidar_height_m: f64,
 }
 
+/// Standalone defaults (tests): Kim & Kim 2018's published grid, range, top k and threshold, and a 2 m lidar height;
+/// the pipeline builds its own from `gsc_pgo::Config::scan_context_*`, whose docs state the rule for each.
 impl Default for Config {
     fn default() -> Config {
         Config {
@@ -109,7 +111,8 @@ pub fn make_descriptor(points: &[[f32; 3]], config: &Config) -> Descriptor {
         let z = point[2];
 
         let range = (x * x + y * y).sqrt();
-        if range >= config.max_range_m || range <= 1e-6 {
+        // a point at the sensor has no azimuth (a no-return)
+        if range >= config.max_range_m || range <= 0.0 {
             continue;
         }
 
@@ -141,18 +144,18 @@ pub fn make_descriptor(points: &[[f32; 3]], config: &Config) -> Descriptor {
     descriptor
 }
 
-/// 95th-percentile planar range of a scan (0.0 if empty); resolve once, since descriptors only compare at equal binning.
-pub fn auto_max_range(points: &[[f32; 3]]) -> f64 {
-    const RANGE_PERCENTILE: f64 = 0.95;
+/// The planar range within which `share` of a scan's points lie (`Config::scan_reach_share`; 0.0 if empty); resolve the
+/// scan-context range once, since descriptors only compare at equal binning.
+pub fn auto_max_range(points: &[[f32; 3]], share: f64) -> f64 {
     let mut ranges: Vec<f64> = points
         .iter()
         .map(|point| ((point[0] as f64).powi(2) + (point[1] as f64).powi(2)).sqrt())
-        .filter(|range| *range > 1e-6)
+        .filter(|range| *range > 0.0)
         .collect();
     if ranges.is_empty() {
         return 0.0;
     }
-    let index = ((ranges.len() - 1) as f64 * RANGE_PERCENTILE).round() as usize;
+    let index = ((ranges.len() - 1) as f64 * share).round() as usize;
     *ranges.select_nth_unstable_by(index, f64::total_cmp).1
 }
 
@@ -199,7 +202,8 @@ pub fn column_cosine_distance(query: &Descriptor, candidate: &Descriptor, shift:
         }
         let query_norm = query_sq.sqrt();
         let candidate_norm = candidate_sq.sqrt();
-        if query_norm <= 1e-6 || candidate_norm <= 1e-6 {
+        // an empty column (on either side) has no direction
+        if !(query_norm * candidate_norm > 0.0) {
             continue;
         }
         let cos_sim = dot / (query_norm * candidate_norm);

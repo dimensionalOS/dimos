@@ -128,7 +128,9 @@ class PGOConfig(NativeModuleConfig):
     scan_context_top_k: int = 10
     scan_context_match_threshold: float = 0.4
     scan_context_lidar_height_m: float = 2.0
-    # recompute the loop-overlap pressure every this-many-th scan (0 = never)
+    # a scan's reach (pressure sensor range, extension spacing, auto scan-context range) holds this share of its points
+    scan_reach_share: float = 0.95
+    # recompute the loop-overlap pressure every this-many-th scan if the graph changed (0 = never)
     pressure_check_frequency: int = 5
     # display-only soft_pressure is 50% at this log10 loop hazard, log-compressed to 0% soft_pressure_decades below
     soft_pressure_half_log10_hazard: float = -0.5
@@ -152,7 +154,7 @@ class PGOConfig(NativeModuleConfig):
     # past this much folded odometry (m) the walk rides the current place's node instead
     graph_simplify_chain_fold_max_m: float = 30.0
 
-    # k in the yank gate: confidence must clear 1 - exp(-z^2/2k^2), z = yank in robust std devs of yanks so far
+    # k (> 0) in the yank gate: confidence must clear 1 - exp(-z^2/2k^2), z = yank in predicted std devs (1 = covariances as stated)
     closure_yank_gate_width: float = 1.0
     # max ratio of true drift to the stated odometry error estimate, averaged over by the yank gate (1 = trust it)
     closure_yank_drift_range: float = 100.0
@@ -165,7 +167,7 @@ class PGOConfig(NativeModuleConfig):
     decisive_pressure_rate: float = 1.0
     # odometry distance between an extension's source clouds, as a fraction of mean scan reach
     extension_cloud_spacing: float = 0.25
-    # extension score = median cloud ratio x exp(this (1 - min(d, 5)^2)) per step, d = step disagreement (0 = median)
+    # extension score = median cloud ratio x exp(this (1 - d^2)) per step, d = step disagreement (no fit: inf; 0 = median)
     compounding_agreement_sensitivity: float = 1.5
     # seed a solve from the accepted graph (when it fits) and optionally from the last adopted GNC verdicts
     solve_seed_from_accepted: bool = True
@@ -230,7 +232,7 @@ class PGOConfig(NativeModuleConfig):
     odometry_error_estimate_tilt_per_sqrt_rad: float | None = None
     # scale the odometry error estimate by lidar range (L1..Mid-360); None = on only if no estimate field is given
     odometry_error_estimate_from_lidar_range: bool | None = None
-    # LidarRangeConfig overrides (window_scans, decay_half_life_updates, ...); empty = calibrated defaults
+    # LidarRangeConfig overrides (window_scans, blend_interval_scans, decay_half_life_updates, ...); empty = calibrated defaults
     lidar_range: dict[str, Any] = Field(default_factory=dict)
     # loops' worth of evidence the stated estimate counts as in the learner (0 = closures alone, inf = never learn)
     learned_odometry_error_estimate_stiffness: float = 10.0

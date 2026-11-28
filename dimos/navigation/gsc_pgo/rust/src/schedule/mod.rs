@@ -118,7 +118,8 @@ impl GscPgo {
             self.job_ratios.push((kind, seconds * rate / estimate_raw_scans));
         }
     }
-    /// `deterministic_config` with each LET's coefficients scaled by its p99 measured/estimated ratio (diagnostics).
+    /// `deterministic_config` with each LET's coefficients scaled by its largest measured/estimated ratio (diagnostics):
+    /// the smallest scale under which every job this run measured fits its hold, deterministic mode's aim (no overshoot).
     pub fn suggested_deterministic_config(&self) -> crate::gsc_pgo::DeterministicConfig {
         let mut suggested = self.config.deterministic_config.clone();
         for (_, ratio, _, coefficients) in self.runtime_profile() {
@@ -148,13 +149,8 @@ impl GscPgo {
         suggested
     }
     pub fn runtime_profile(&self) -> Vec<RuntimeProfileRow> {
-        let percentile = |mut values: Vec<f64>| -> f64 {
-            values.retain(|v| v.is_finite());
-            if values.is_empty() {
-                return f64::NAN;
-            }
-            values.sort_by(f64::total_cmp);
-            values[((values.len() - 1) as f64 * 0.99).round() as usize]
+        let largest = |values: Vec<f64>| -> f64 {
+            values.into_iter().filter(|v| v.is_finite()).max_by(f64::total_cmp).unwrap_or(f64::NAN)
         };
         let c = &self.config;
         let groups: [ProfileGroup; 5] = [
@@ -190,7 +186,7 @@ impl GscPgo {
                     .map(|&(_, ratio)| ratio)
                     .collect();
                 let count = ratios.len();
-                let ratio = percentile(ratios);
+                let ratio = largest(ratios);
                 let suggested = coefficients.into_iter().map(|(field, value)| (field, value * ratio)).collect();
                 (name, ratio, count, suggested)
             })
@@ -207,7 +203,7 @@ pub(crate) fn hold_scans(estimate_raw_scans: f64) -> usize {
     }
 }
 
-/// `runtime_profile` row: job kind, p99 measured/estimated ratio, job count, suggested coefficients.
+/// `runtime_profile` row: job kind, largest measured/estimated ratio, job count, suggested coefficients.
 pub type RuntimeProfileRow = (&'static str, f64, usize, Vec<(&'static str, f64)>);
 /// Job kind and its coefficients.
 type ProfileGroup = (&'static str, Vec<(&'static str, f64)>);

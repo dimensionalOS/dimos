@@ -85,7 +85,7 @@ pub(crate) struct EvalOutput {
     pub(crate) scan_thread_ms: Vec<f32>,
     /// Per pressure computation: keyframes, committed closures, seconds.
     pub(crate) pressure_calls: Vec<(usize, usize, f64)>,
-    /// Per LET (`GscPgo::runtime_profile`): p99 measured/estimated scans, its jobs, its coefficients scaled by it (diagnostics).
+    /// Per LET (`GscPgo::runtime_profile`): largest measured/estimated scans, its jobs, its coefficients scaled by it (diagnostics).
     pub(crate) runtime_profile: Vec<RuntimeProfileRow>,
     /// Cumulative wall seconds per GSC stage (GscPgo::stage_seconds).
     pub(crate) stage_seconds: BTreeMap<String, f64>,
@@ -115,7 +115,7 @@ pub(crate) struct EvalOutput {
     pub(crate) simplify: dimos_gsc_pgo::solve::graph_simplify::SimplifyStats,
 }
 
-/// A `runtime_profile` row: job kind, p99 measured/estimated scans, job count, coefficients scaled by it.
+/// A `runtime_profile` row: job kind, largest measured/estimated scans, job count, coefficients scaled by it.
 pub(crate) type RuntimeProfileRow = (String, f64, usize, Vec<(String, f64)>);
 
 /// Seconds and how many times faster than real (data seconds / seconds) one part of the work runs.

@@ -591,11 +591,11 @@ fn run() -> Result<(), String> {
             ms.len()
         );
     }
-    // each LET's p99 measured/estimated scans and the suggested deterministic_config to paste (diagnostics only)
+    // each LET's largest measured/estimated scans and the suggested deterministic_config to paste (diagnostics only)
     {
         let ratios: Vec<String> =
             output.runtime_profile.iter().map(|(name, ratio, jobs, _)| format!("{name} {ratio:.2} ({jobs} jobs)")).collect();
-        eprintln!("pgo-eval: LET measured / estimated scans, 99th percentile: {}", ratios.join(", "));
+        eprintln!("pgo-eval: LET measured / estimated scans, largest: {}", ratios.join(", "));
         eprintln!(
             "pgo-eval: suggested deterministic_config: {}",
             serde_json::to_string(&pgo.suggested_deterministic_config()).unwrap_or_default()

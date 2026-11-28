@@ -129,7 +129,7 @@ pub struct GscPgo {
     pub(crate) pressure_overshoots: usize,
     pub(crate) pressure_late: bool,
     pub(crate) wait_for_due_jobs: bool,
-    /// Sum and count of the keyframes' scan reaches (95th-percentile planar range), the sensor range loop_overlap uses.
+    /// Sum and count of the keyframes' scan reaches (`scan_reach_share` planar range), the sensor range loop_overlap uses.
     pub(crate) keyframe_reach: (f64, usize),
     /// `drop_reseen_points`: the previous scan's points (odometry frame, 0.1 mm grid).
     pub(crate) reseen_previous: std::collections::HashSet<[i64; 3]>,

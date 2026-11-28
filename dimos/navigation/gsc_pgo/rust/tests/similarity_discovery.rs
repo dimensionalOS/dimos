@@ -170,13 +170,13 @@ fn auto_max_range_tracks_the_cloud_extent_and_ignores_outliers() {
         .collect();
     cloud.push([500.0, 0.0, 0.2]);
 
-    let auto = auto_max_range(&cloud);
+    let auto = auto_max_range(&cloud, 0.95);
     assert!(
         (1.5..=2.5).contains(&auto),
         "auto range follows the ~2 m bulk, not the 500 m outlier: {auto}"
     );
 
     // empty / origin-only clouds -> 0
-    assert_eq!(auto_max_range(&[]), 0.0);
-    assert_eq!(auto_max_range(&[[0.0, 0.0, 1.0]]), 0.0);
+    assert_eq!(auto_max_range(&[], 0.95), 0.0);
+    assert_eq!(auto_max_range(&[[0.0, 0.0, 1.0]], 0.95), 0.0);
 }
