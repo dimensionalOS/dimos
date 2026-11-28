@@ -92,7 +92,7 @@ def declared_hashes(usd: str) -> dict[str, str | None]:
 
 class HardwareFiles:
     def __init__(self, usd: str) -> None:
-        """``usd`` names files by absolute path; each non-layer file needs a declared sha256 (urdf_to_usd writes it)."""
+        """``usd`` names files by absolute path; each non-layer file needs a declared sha256 in the assetInfo of the prim naming it."""
         # Before any layer is opened: a clone without LFS smudging has pointers, not meshes.
         pull_usd_assets([usd])
         # Reserved, so a sublayer that is also called hardware.usda never takes the root's name.
@@ -120,16 +120,10 @@ class HardwareFiles:
         """The header of ``hardware.usda``, published when the module starts."""
         return FileInfo(HARDWARE_USD, self._usd.sha256)
 
-    def reply(self, request: FileInfo) -> FileInfo | None:
-        """The whole file, or only its header when the request already has its sha256; None for a uri this does not provide."""
+    def reply(self, request: FileInfo) -> FileInfo:
+        """The whole file, or only its header when the request already has its sha256; a header with no sha256 for a uri this does not provide."""
         uri = request.uri
-        if not is_relative_uri(uri):
-            logger.debug(f"hardware_file_request for {uri!r}, which is not relative to the module")
-            return None
-        if uri != HARDWARE_USD and uri not in self._files:
-            logger.debug(f"hardware_file_request for {uri!r}, which this hardware does not provide")
-            return None
-        found = self._usd if uri == HARDWARE_USD else self._files[uri]
+        found = self._usd if uri == HARDWARE_USD else self._files.get(uri)
         if found is None:
             return FileInfo(uri)
         if request.sha256 == found.sha256:
