@@ -25,7 +25,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.world import compile_world
-from dimos.sim2.scene import toy_robot, usd_layer
+from dimos.sim2.scene import TOY, usd_layer
 from dimos.sim2.sim import SimulatedRobot, compose_usds
 
 SCENE = Path(__file__).parent / "assets" / "scene.usda"
@@ -34,7 +34,7 @@ TOY_BASE = (9.0, 9.0, 9.0)
 
 
 def test_sensors_mount_on_the_frames_the_world_has_and_nowhere_else() -> None:
-    robot = toy_robot()
+    robot = UsdModel.from_file(TOY)
     dog_frame = (-TOY_BASE[0], -TOY_BASE[1], 1.0 - TOY_BASE[2])
     scene = UsdModel.from_file(SCENE).with_frames(
         {
