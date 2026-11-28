@@ -23,7 +23,7 @@ import math
 
 from pydantic import Field
 
-from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.core.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.body_sim import G1_ODOM_TF, G1BodySim
@@ -63,7 +63,7 @@ class Office555Watched(Office555):
     mounts = _WatchedMounts(SCENE)
 
 
-def _g1(spot: Mount, driven: bool) -> Blueprint:
+def _g1(spot: Mount, driven: bool) -> MetaBlueprint:
     return on_mount(
         autoconnect(
             G1BodySim.blueprint(attached_to=spot.name),
