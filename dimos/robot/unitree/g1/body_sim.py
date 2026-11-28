@@ -19,7 +19,7 @@ import math
 
 from pydantic import Field
 
-from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import G1_GROOT_KD, G1_GROOT_KP
+from dimos.control.tasks.g1_groot_wbc_task.gains import G1_GROOT_KD, G1_GROOT_KP
 from dimos.core.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
 from dimos.robot.assets.model import UsdModel
