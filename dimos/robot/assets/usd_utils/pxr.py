@@ -22,14 +22,8 @@ import itertools
 from pathlib import Path
 from threading import Lock
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import Any, TypeAlias
 import uuid
-
-import numpy as np
-
-if TYPE_CHECKING:
-    from numpy.typing import NDArray
-
 
 Vector = tuple[float, float, float]
 
@@ -49,7 +43,11 @@ def load_pxr() -> Pxr:
         return _PXR
     with _PXR_LOCK:
         if _PXR is None:
-            _let_mujoco_register_its_schemas_first()
+            # Let mujoco register its USD schemas first.
+            try:
+                import mujoco._usd  # noqa: F401
+            except ImportError:
+                pass
             try:
                 from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdPhysics, Vt
             except ImportError as exc:  # pragma: no cover - only where the extra is absent
@@ -60,15 +58,7 @@ def load_pxr() -> Pxr:
     return _PXR
 
 
-def _let_mujoco_register_its_schemas_first() -> None:
-    try:
-        import mujoco._usd  # noqa: F401
-    except ImportError:
-        return
-
-
 Layer: TypeAlias = Any
-Matrix: TypeAlias = Any
 Prim: TypeAlias = Any
 Quat: TypeAlias = Any
 Spec: TypeAlias = Any
@@ -118,11 +108,3 @@ def unused_name(name: str, taken: Callable[[str], bool]) -> str:
     """``name``, else the first of ``name_2``, ``name_3``... that is not ``taken``."""
     tries = itertools.chain([name], (f"{name}_{n}" for n in itertools.count(2)))
     return next(candidate for candidate in tries if not taken(candidate))
-
-
-def usd_matrix(pxr: Pxr, transform: NDArray[np.float64]) -> Matrix:
-    return pxr.Gf.Matrix4d(*np.asarray(transform, dtype=np.float64).T.reshape(-1).tolist())
-
-
-def prim_identifier(pxr: Pxr, name: str) -> str:
-    return str(pxr.Tf.MakeValidIdentifier(name))

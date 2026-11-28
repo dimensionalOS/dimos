@@ -33,8 +33,6 @@ from dimos.robot.assets.usd_utils.pxr import (
     layer_from,
     load_pxr,
     open_stage,
-    prim_identifier,
-    usd_matrix,
 )
 
 
@@ -92,7 +90,9 @@ def usd_with_frames(
         transform = np.eye(4)
         transform[:3, :3] = Rotation.from_euler("xyz", rpy).as_matrix()
         transform[:3, 3] = xyz
-        prim.AddTransformOp().Set(usd_matrix(pxr, transform))
+        prim.AddTransformOp().Set(
+            pxr.Gf.Matrix4d(*np.asarray(transform, dtype=np.float64).T.reshape(-1).tolist())
+        )
         _weld_frame(pxr, stage, f"/{parent}", str(path), name, transform)
     return str(layer.ExportToString())
 
@@ -103,7 +103,7 @@ def _weld_frame(
     """Weld the added frame with local frames matching its transform (usd_joints reads those, not the prim's)."""
     parent = stage.GetPrimAtPath(pxr.Sdf.Path(parent_path))
     joint = pxr.UsdPhysics.FixedJoint.Define(
-        stage, pxr.Sdf.Path(path).AppendChild(prim_identifier(pxr, f"{name}_joint"))
+        stage, pxr.Sdf.Path(path).AppendChild(str(pxr.Tf.MakeValidIdentifier(f"{name}_joint")))
     )
     # Held by the nearest rigid body at or above its parent, so it moves with that body through any grouping prim.
     body = parent
@@ -250,7 +250,3 @@ def world_frame_prims(stage: Stage) -> dict[str, str]:
             relative = str(prim.GetPath().MakeRelativePath(placed))
             add(f"{namespace}/{relative}" if namespace else relative, str(prim.GetPath())[1:])
     return found
-
-
-def usd_world_frame_prims(usd: str, root: Path | str | None = None) -> dict[str, str]:
-    return world_frame_prims(open_stage(usd, root=root))
