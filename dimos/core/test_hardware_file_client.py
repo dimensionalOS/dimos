@@ -182,7 +182,7 @@ def test_a_layer_that_names_itself_is_fetched_once(tmp_path: Path) -> None:
     def answer(request: FileInfo) -> None:
         asked.append(request.uri)
         content = layers[request.uri]
-        responses.publish(FileInfo(request.uri, asset_hash(content), None, content))
+        responses.publish(FileInfo(request.uri, asset_hash(content), content))
 
     unsubscribe = requests.subscribe(answer)
     try:

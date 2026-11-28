@@ -111,10 +111,7 @@ class TfModule(Module):
 
     @staticmethod
     def blueprint_checks(atoms: "list[BlueprintAtom]") -> None:
-        """Refuse declared edges that close a loop, so there is one path between any two frames; warn on an edge with two owners or several trees. Modules with skip_tf_checks are left out.
-
-        A frame may have several parents: lookups search the tree both ways, so only a loop makes a lookup ambiguous.
-        """
+        """Refuse declared edges that close a loop; warn on an edge with two owners or several trees."""
         owners: dict[tuple[str, str], list[str]] = defaultdict(list)
         for atom in atoms:
             if not _is_checked(atom):
