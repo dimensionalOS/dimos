@@ -117,7 +117,7 @@ pub struct ClosureCandidateDiag {
     /// Source keyframe's offset from where the graph put it, vs the target, world axes (m), and its graph covariance (m²); NaN before ICP.
     pub innovation: Vec3,
     pub innovation_covariance: Mat3,
-    /// Chance the source scan overlaps the target keyframe's (`OverlapModel::overlap`); the extension budget scales with it.
+    /// Chance the source scan overlaps the target keyframe's (`OverlapModel::overlap`).
     pub target_overlap: f64,
     pub keep_rate: f64,
     pub extension_budget: usize,
@@ -1281,7 +1281,6 @@ impl ClosureSearch {
                 .as_ref()
                 .map(|(tip, covariance)| (*tip, covariance.as_slice())),
         };
-        // extension doubles, so the budget is the doubling step covering max keyframes x the chance a real loop is here
         let model = inputs.overlap_model(source_id);
         let diag = &mut self.diag;
         diag.target_overlap = model
@@ -1291,12 +1290,6 @@ impl ClosureSearch {
         if let Some(model) = &model {
             diag.innovation_covariance = model.relative(target_idx);
         }
-        // either a likely unresolved loop (pressure) or likely overlap with this target makes extending worthwhile
-        let worth = 1.0 - (1.0 - diag.pressure) * (1.0 - diag.target_overlap);
-        diag.extension_budget = ((self.config.closure_extended_icp_max_keyframes as f64 * worth)
-            .ceil() as usize)
-            .next_power_of_two()
-            .min(self.config.closure_extended_icp_max_keyframes);
     }
     /// A cloud alignment through the ICP cache, stored relative to the target (`relative_icp`).
     pub(crate) fn memo_alignment(
