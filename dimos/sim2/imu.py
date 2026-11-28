@@ -20,13 +20,17 @@ from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.mujoco.sensor_mount import SensorMount
-from dimos.sim2.sensor_usd import frame_usd
 from dimos.sim2.sim import SimSensorConfig
 from dimos.sim2.view_sensor import ViewSensor, imu_message
 
 
 class SimImuConfig(SimSensorConfig):
-    usd: UsdModel = frame_usd("imu_link", name="sim_imu")
+    usd: UsdModel = UsdModel.from_layer("""#usda 1.0
+(defaultPrim = "sim_imu")
+def Xform "sim_imu" {
+    def Xform "imu_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+}
+""")
     rate_hz: float = 200.0
 
 
