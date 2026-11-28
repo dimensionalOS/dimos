@@ -187,7 +187,9 @@ def spawn_points(stage: Stage) -> list[SpawnPoint]:
         for volume in volumes:
             box.UnionWith(cache.ComputeRelativeBound(volume, prim).ComputeAlignedRange())
         points.append(
-            SpawnPoint(str(prim.GetPath())[1:], _float_triple(box.GetMin()), _float_triple(box.GetMax()))
+            SpawnPoint(
+                str(prim.GetPath())[1:], _float_triple(box.GetMin()), _float_triple(box.GetMax())
+            )
         )
     return points
 
