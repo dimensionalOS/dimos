@@ -77,7 +77,7 @@ class _Fetching:
         self._latest: dict[str, str] = {}
         self._unprovided: set[str] = set()
         self._asked: set[str] = set()
-        self._named: dict[Path, dict[str, str | None]] = {}
+        self._named: dict[tuple[str, Path], dict[str, str | None]] = {}
         self.tree = cache
 
     def on_reply(self, reply: FileInfo) -> None:
@@ -153,17 +153,20 @@ class _Fetching:
         return wanted
 
     def _kept(self, uri: str, declared: str | None) -> Path | None:
-        sha256 = declared or self._latest.get(uri)
+        # The module's own sha256 first: a layer it rewrote to provide no longer matches the one declared for it.
+        sha256 = self._latest.get(uri) or declared
         if sha256 is None:
             return None
         stored = self.cache / _hex(sha256) / posixpath.basename(uri)
         return stored if stored.is_file() else None
 
     def _names(self, uri: str, stored: Path) -> dict[str, str | None]:
-        """Each file the layer at ``uri`` names, relative to the module, with the sha256 it declares; parsed once per kept file."""
-        if stored not in self._named:
-            self._named[stored] = _named_by(uri, stored)
-        return self._named[stored]
+        """Each file the layer at ``uri`` names, relative to the module, with the sha256 it declares; parsed once per kept file and directory."""
+        # By directory too: one kept file provided in two directories names files relative to each.
+        key = (posixpath.dirname(uri), stored)
+        if key not in self._named:
+            self._named[key] = _named_by(uri, stored)
+        return self._named[key]
 
 
 def _hex(sha256: str | None) -> str:
