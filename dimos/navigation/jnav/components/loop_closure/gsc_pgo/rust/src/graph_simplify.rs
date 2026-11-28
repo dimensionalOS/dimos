@@ -614,6 +614,58 @@ mod tests {
         (0..3).all(|i| (a.1[i] - b.1[i]).abs() < 1e-9 && (0..3).all(|j| (a.0[i][j] - b.0[i][j]).abs() < 1e-9))
     }
 
+    /// A closure folded onto a node through an offset carries its covariance through the offset's lever: a small error
+    /// (φ, δt) on the closure moves the node edge's residual by J (φ, δt), and the node edge's covariance is J Σ Jᵀ.
+    #[test]
+    fn a_folded_closure_carries_its_covariance_through_the_offset() {
+        let mut simplify = GraphSimplify::default();
+        let offset: Pose = (mat3::mat_mul(&mat3::rot_z(0.4), &crate::big_picture_fit::exp([0.2, 0.0, 0.0])), [2.3, -1.2, 0.4]);
+        for k in 0..2 {
+            simplify.kept.push(k);
+            simplify.placements.push(Placement::Node(k));
+        }
+        simplify.placements.push(Placement::Anchored { node: 0, offset, spread: Spread::default(), place: 0 });
+        let measured: Pose = (mat3::mat_mul(&mat3::rot_z(-1.1), &crate::big_picture_fit::exp([0.0, 0.3, 0.0])), [4.0, 1.0, 0.2]);
+        let sd = [1e-3, 2e-3, 3e-3, 0.01, 0.02, 0.03];
+        let covariance = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { sd[i] * sd[i] } else { 0.0 }));
+        let mut closures = Closures::default();
+        closures.push(crate::store::ClosureFixed {
+            source_id: 2,
+            target_id: 1,
+            rotation_offset: measured.0,
+            translation_offset: measured.1,
+            score: 0.01,
+            noise: crate::big_picture_fit::Noise::from_covariance(&covariance).unwrap(),
+            fit_confidence: 1.0,
+            yank_stdevs: 0.0,
+        });
+        let config = Config { graph_simplify_closures_per_pair: 0, ..Config::default() };
+        let (_, edge) = simplify.closures(&closures, 1, &config)[0];
+        // each closure component nudged by its sd: the node edge's residual at the poses that nudged closure implies
+        let mut want = [[0.0; 6]; 6];
+        for k in 0..6 {
+            let h = 1e-4;
+            let mut delta = [0.0; 6];
+            delta[k] = h;
+            let nudge = crate::big_picture_fit::exp([delta[0], delta[1], delta[2]]);
+            let nudged: Pose = (mat3::mat_mul(&measured.0, &nudge), mat3::add(&measured.1, &[delta[3], delta[4], delta[5]]));
+            // node 1 at identity, keyframe 2 where the nudged closure puts it, node 0 = keyframe 2 without its offset
+            let node0 = compose(&nudged, &invert(&offset));
+            let r = crate::big_picture_fit::edge_residual(&edge, (&mat3::identity(), &[0.0; 3]), (&node0.0, &node0.1));
+            for i in 0..6 {
+                for j in 0..6 {
+                    want[i][j] += sd[k] * sd[k] * r[i] * r[j] / (h * h);
+                }
+            }
+        }
+        for i in 0..6 {
+            for j in 0..6 {
+                let got = edge.noise.unwrap().covariance[i][j];
+                assert!((got - want[i][j]).abs() < 1e-3 * (want[i][i] * want[j][j]).sqrt(), "{i} {j}: {got:e} vs {:e}", want[i][j]);
+            }
+        }
+    }
+
     /// Keyframes riding a node by their odometry fold into one edge equal to the chained steps, variances summed (both walks).
     #[test]
     fn a_folded_edge_equals_the_chained_steps() {
