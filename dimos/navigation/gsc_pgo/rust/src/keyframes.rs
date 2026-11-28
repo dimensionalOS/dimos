@@ -196,18 +196,20 @@ impl GscPgo {
     fn drop_reseen(&mut self, cloud_with_pose: &CloudWithPose) -> Option<Arc<PointCloud>> {
         let cloud = cloud_with_pose.cloud.as_ref()?;
         let pose = &cloud_with_pose.pose;
-        let key = |p: &[f32; 3]| p.map(|v| (v as f64 * 1e4).round() as i64);
-        let placed: Vec<[i64; 3]> = transform_cloud(cloud, &pose.rotation, &pose.translation)
-            .iter()
-            .map(key)
+        let placed: Vec<ReseenPoint> = transform_cloud(cloud, &pose.rotation, &pose.translation)
+            .into_iter()
+            .zip(cloud.iter())
+            .map(|(odom, body)| ReseenPoint::new(odom, body))
             .collect();
+        let previous = std::mem::take(&mut self.reseen_previous);
+        let seen = reseen(&previous, &placed);
         let fresh: PointCloud = cloud
             .iter()
-            .zip(&placed)
-            .filter(|(_, k)| !self.reseen_previous.contains(*k))
+            .zip(&seen)
+            .filter(|(_, &seen)| !seen)
             .map(|(p, _)| *p)
             .collect();
-        self.reseen_previous = placed.into_iter().collect();
+        self.reseen_previous = placed;
         Some(Arc::new(fresh))
     }
     /// Body speed (m/s): median over the newest `solve_speed_window_poses` steps between distinct odometry poses; NaN before two.
@@ -273,5 +275,126 @@ impl GscPgo {
                 .with_scan_box(scan_box),
         );
         self.simplify_step();
+    }
+}
+
+/// A scan point in the odometry frame and how far f32 rounding can have moved it there (per axis, m).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReseenPoint {
+    odom: [f32; 3],
+    rounding: f64,
+}
+
+impl ReseenPoint {
+    /// The point's rounding: each f32 coordinate it passed through (body frame, odometry frame) rounds by up to half
+    /// an ulp, at most f32::EPSILON / 2 of that frame's largest coordinate, and a rotation moves a body-frame error by
+    /// its length at most.
+    fn new(odom: [f32; 3], body: &[f32; 3]) -> ReseenPoint {
+        let largest = |p: &[f32; 3]| p.iter().fold(0.0f64, |m, v| m.max((*v as f64).abs()));
+        let length = |p: &[f32; 3]| p.iter().map(|v| (*v as f64).powi(2)).sum::<f64>().sqrt();
+        ReseenPoint {
+            odom,
+            rounding: f32::EPSILON as f64 / 2.0 * (largest(&odom) + length(body)),
+        }
+    }
+}
+
+/// Which of `scan`'s points are a re-sent copy of one of `previous`'s: the two lie within both points' rounding of each
+/// other on every axis. The grid's cell is at least twice the largest such tolerance, so a copy lies in the point's own
+/// cell or the neighbour on the side the point is nearer, per axis (2 x 2 x 2 cells; no pair is split by a boundary).
+pub(crate) fn reseen(previous: &[ReseenPoint], scan: &[ReseenPoint]) -> Vec<bool> {
+    let largest = |points: &[ReseenPoint]| points.iter().fold(0.0f64, |m, p| m.max(p.rounding));
+    let cell = 2.0 * (largest(previous) + largest(scan));
+    if previous.is_empty() || cell == 0.0 {
+        return scan
+            .iter()
+            .map(|p| previous.iter().any(|q| q.odom == p.odom))
+            .collect();
+    }
+    let index = |v: f32| (v as f64 / cell).floor() as i64;
+    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
+    for (i, q) in previous.iter().enumerate() {
+        grid.entry(q.odom.map(index)).or_default().push(i);
+    }
+    scan.iter()
+        .map(|p| {
+            let home = p.odom.map(index);
+            let side = |axis: usize| {
+                let within = p.odom[axis] as f64 / cell - home[axis] as f64;
+                if within < 0.5 {
+                    -1
+                } else {
+                    1
+                }
+            };
+            let sides = [side(0), side(1), side(2)];
+            (0..8).any(|corner: usize| {
+                let key: [i64; 3] =
+                    std::array::from_fn(|axis| home[axis] + ((corner >> axis) & 1) as i64 * sides[axis]);
+                grid.get(&key).is_some_and(|near| {
+                    near.iter().any(|&i| {
+                        let q = &previous[i];
+                        let tolerance = p.rounding + q.rounding;
+                        (0..3).all(|axis| ((p.odom[axis] - q.odom[axis]) as f64).abs() <= tolerance)
+                    })
+                })
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod reseen_tests {
+    use super::*;
+
+    /// A scan's body-frame cloud of odometry-frame `points` seen from (rotation, translation), stored as f32.
+    fn seen_from(points: &[[f32; 3]], rotation: &Mat3, translation: &Vec3) -> PointCloud {
+        let to_body = mat3::transpose(rotation);
+        let offset = mat3::mat_vec(&to_body, translation).map(|v| -v);
+        transform_cloud(points, &to_body, &offset)
+    }
+
+    fn placed(body: &[[f32; 3]], rotation: &Mat3, translation: &Vec3) -> Vec<ReseenPoint> {
+        transform_cloud(body, rotation, translation)
+            .into_iter()
+            .zip(body)
+            .map(|(odom, body)| ReseenPoint::new(odom, body))
+            .collect()
+    }
+
+    /// The next scan re-sends half of this one's points from a new pose, near the origin and 500 m from it: every copy is
+    /// found (round-off differs per pose, so an exact or fixed-grid match misses some), and a new point 1 mm from an old
+    /// one is not a copy.
+    #[test]
+    fn re_sent_points_are_found_at_any_distance_from_the_origin() {
+        for origin in [[0.0, 0.0, 0.0], [512.3, -487.9, 3.1]] {
+            let mut state = 7u64;
+            let mut uniform = move || {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (state >> 11) as f64 / (1u64 << 53) as f64
+            };
+            let points: Vec<[f32; 3]> = (0..4000)
+                .map(|_| std::array::from_fn(|k| (origin[k] + 30.0 * (uniform() - 0.5)) as f32))
+                .collect();
+            let (first, second) = (
+                (mat3::rot_z(0.3), [origin[0] + 0.5, origin[1] - 1.0, origin[2] + 0.2]),
+                (mat3::rot_z(1.9), [origin[0] - 2.0, origin[1] + 0.7, origin[2] + 0.3]),
+            );
+            let previous = placed(&seen_from(&points, &first.0, &first.1), &first.0, &first.1);
+            // re-sent: the even points; new: a point 1 mm off each odd one
+            let next: Vec<[f32; 3]> = points
+                .iter()
+                .enumerate()
+                .map(|(i, p)| if i % 2 == 0 { *p } else { [p[0] + 1e-3, p[1], p[2]] })
+                .collect();
+            let scan = placed(&seen_from(&next, &second.0, &second.1), &second.0, &second.1);
+            let seen = reseen(&previous, &scan);
+            let missed = (0..next.len()).filter(|i| i % 2 == 0 && !seen[*i]).count();
+            let false_copies = (0..next.len()).filter(|i| i % 2 == 1 && seen[*i]).count();
+            assert_eq!((missed, false_copies), (0, 0), "origin {origin:?}");
+            // the copies are not bit-identical, so the tolerance is doing the work
+            let differ = (0..next.len()).filter(|i| i % 2 == 0 && scan[*i].odom != previous[*i].odom).count();
+            assert!(differ > next.len() / 10, "origin {origin:?}: {differ} copies differ");
+        }
     }
 }

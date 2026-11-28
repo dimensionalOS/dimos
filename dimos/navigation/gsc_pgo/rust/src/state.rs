@@ -131,8 +131,8 @@ pub struct GscPgo {
     pub(crate) wait_for_due_jobs: bool,
     /// Sum and count of the keyframes' scan reaches (`scan_reach_share` planar range), the sensor range loop_overlap uses.
     pub(crate) keyframe_reach: (f64, usize),
-    /// `drop_reseen_points`: the previous scan's points (odometry frame, 0.1 mm grid).
-    pub(crate) reseen_previous: std::collections::HashSet<[i64; 3]>,
+    /// `drop_reseen_points`: the previous scan's points (odometry frame) and their f32 rounding.
+    pub(crate) reseen_previous: Vec<crate::keyframes::ReseenPoint>,
     /// `auto_aggregate_cloud_size`: the scans since the last keyframe, in the odometry frame, voxelized.
     pub(crate) gathered: PointCloud,
     /// The corners of each scan's box since the last keyframe, in the odometry frame (the next keyframe's `scan_box`).

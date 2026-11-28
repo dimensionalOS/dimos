@@ -153,7 +153,8 @@ pub struct Config {
     pub closure_icp_target_resolution_m: f64,
     /// Single-scan ICP stops early (an ICP reject) once its fitness can no longer pass `closure_icp_max_fitness_m`².
     pub closure_icp_early_stop: bool,
-    /// Drop points a scan re-sends from the previous scan (e.g. the Go2 L1 republishing) from every keyframe cloud.
+    /// Drop points a scan re-sends from the previous scan (e.g. the Go2 L1 republishing) from every keyframe cloud: a
+    /// point within both copies' f32 rounding of a previous point in the odometry frame (`keyframes::reseen`).
     pub drop_reseen_points: bool,
     /// Min points (voxelized at submap_resolution) a keyframe cloud gathers before a due keyframe is made; 0 = the keyframe's own scan.
     /// Rule: enough points for a single-scan fit to pin all six degrees of freedom and for scan context to fill its
