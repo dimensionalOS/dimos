@@ -662,14 +662,15 @@ def test_every_frame_on_tf_is_a_prim_of_the_composed_usd() -> None:
     pytest.importorskip("pxr")
     from pxr import Sdf, Usd
 
-    from dimos.robot.assets.usd_utils.frames import usd_world_frame_prims, world_frame_prims
+    from dimos.robot.assets.usd_utils.frames import world_frame_prims
     from dimos.robot.assets.usd_utils.layers import usd_moved_under
+    from dimos.robot.assets.usd_utils.pxr import open_stage
 
     arm = Arm(instance_name="left/arm")
     camera = WristCamera(attached_to="wrist", instance_name=f"{_WRIST}/wristcamera")
     try:
         arm_usd = arm.get_usd()
-        mount = usd_world_frame_prims(arm_usd)[_WRIST]
+        mount = world_frame_prims(open_stage(arm_usd))[_WRIST]
         layers = []
         for usd in (arm_usd, usd_moved_under(camera.get_usd(), _WRIST, mount)):
             layer = Sdf.Layer.CreateAnonymous(".usda")
