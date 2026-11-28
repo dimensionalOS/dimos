@@ -112,8 +112,6 @@ pub struct SolveConfig {
     pub gnc_inlier_probability: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
     pub gnc_bent_state: GncBentState,
-    /// Huber threshold on a kept closure's whitened residual; 0 = plain least squares.
-    pub huber_k: f64,
     /// Huber reweighting repeats until no closure's weight moves more than this (at most 100 rounds, GNC's cap).
     pub huber_weight_tolerance: f64,
     /// The noise evidence reads only the kept closures' PCM core (`odometry_error_estimate_evidence_core`).
@@ -589,7 +587,9 @@ fn solve_from(
         .map(|&w| if w >= 0.5 { 1.0 } else { 0.0 })
         .collect();
 
-    // the kept closures at their own variances, Huber-weighted
+    // the kept closures Huber-weighted past GNC's own cutoff on their whitened norm (the inlier probability's
+    // chi-square quantile on the closure's dof), so a closure within the cutoff keeps its full weight
+    let huber_k = threshold.sqrt();
     let polish = |mut state: State| {
         let mut huber = kept.clone();
         for _ in 0..100 {
@@ -608,8 +608,8 @@ fn solve_from(
             let mut moved: f64 = 0.0;
             for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
                 let r = whitened_squared(e, &state).sqrt();
-                let weight = if config.huber_k > 0.0 && r > config.huber_k {
-                    k * config.huber_k / r
+                let weight = if r > huber_k {
+                    k * huber_k / r
                 } else {
                     k
                 };

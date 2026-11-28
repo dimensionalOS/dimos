@@ -587,8 +587,6 @@ pub struct Config {
     pub closure_icp_dump_dir: String,
     /// Extension: an uncertain candidate's source grows to the last 2, 4, 8, ... keyframes (up to this many), each seeded by the last; 0 = off.
     pub closure_extended_icp_max_keyframes: usize,
-    /// Huber threshold on a kept closure's whitened residual in the final solve; 0 = plain least squares.
-    pub closure_robust_huber_k: f64,
     /// How the solve undoes the bend GNC's looser rounds put in before it rejected the closures behind it ("rc4": rounds
     /// warm-start, the final solve also runs from the start and the lower cost wins; "gtsam": every round from the start).
     pub gnc_bent_state_handling: crate::big_picture_fit::GncBentState,
@@ -786,7 +784,6 @@ impl Default for Config {
             solve_speed_window_poses: 500,
             closure_icp_dump_dir: String::new(),
             closure_extended_icp_max_keyframes: 16,
-            closure_robust_huber_k: 1.345,
             gnc_bent_state_handling: crate::big_picture_fit::GncBentState::Rc4,
             closure_robust_huber_weight_tolerance: 1e-4,
             closure_icp_max_iterations: 50,

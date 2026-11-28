@@ -140,7 +140,6 @@ fn main() {
             let solve_config = SolveConfig {
                 gnc_inlier_probability: config.closure_gnc_inlier_probability,
                 gnc_bent_state: config.gnc_bent_state_handling,
-                huber_k: config.closure_robust_huber_k,
                 huber_weight_tolerance: config.closure_robust_huber_weight_tolerance,
                 evidence_core: false,
                 learned_evidence: false,

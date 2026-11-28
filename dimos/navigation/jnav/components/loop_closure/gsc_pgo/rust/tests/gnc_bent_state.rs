@@ -61,7 +61,6 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
         &SolveConfig {
             gnc_inlier_probability: 0.95,
             gnc_bent_state: handling,
-            huber_k: 1.345,
             huber_weight_tolerance: 1e-4,
             evidence_core: false,
             learned_evidence: false,
