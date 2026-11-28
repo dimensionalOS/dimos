@@ -15,6 +15,7 @@
 
 """Shared visualization module factory for all robot blueprints."""
 
+import importlib.util
 from typing import Any, get_args
 
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
@@ -54,6 +55,10 @@ def vis_module(
 
     match viewer_backend:
         case "rerun":
+            if importlib.util.find_spec("rerun") is None:
+                raise ImportError(
+                    "viewer=rerun needs the visualization extra: pip install 'dimos[visualization]', or pass --viewer none"
+                )
             from dimos.protocol.pubsub.impl.lcmpubsub import LCM
             from dimos.visualization.rerun.bridge import RerunBridgeModule
 
