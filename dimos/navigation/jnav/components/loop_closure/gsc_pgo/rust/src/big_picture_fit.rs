@@ -16,11 +16,9 @@
 //! closures by agreement with the odometry and each other, then a Huber pass on the kept ones.
 
 use faer::dyn_stack::{MemBuffer, MemStack};
-use faer::linalg::solvers::SolveCore;
 use faer::sparse::linalg::cholesky::{
-    factorize_symbolic_cholesky, CholeskySymbolicParams, SymbolicCholeskyRaw, SymmetricOrdering,
+    factorize_symbolic_cholesky, CholeskySymbolicParams, LltRef, SymbolicCholesky, SymbolicCholeskyRaw, SymmetricOrdering,
 };
-use faer::sparse::linalg::solvers::{Llt, SymbolicLlt};
 use faer::sparse::linalg::SupernodalThreshold;
 use faer::sparse::{Argsort, Pair, SparseColMat, SymbolicSparseColMat};
 use faer::{Conj, Mat, Par, Side};
@@ -59,6 +57,8 @@ pub struct SolveConfig {
     pub learned_evidence: bool,
     /// Per closure, the verdict (1 kept, 0 out, NaN unjudged) GNC starts from; empty = all in (`solve_seed_gnc_verdicts`).
     pub seed_closure_weights: Vec<f64>,
+    /// Threads each sparse factorization and solve may use (`solve_factorization_threads`; 1 = sequential).
+    pub factorization_threads: usize,
     /// Per keyframe, the accepted graph as an alternate start used where it fits (`solve_seed_from_accepted`); empty = none.
     pub seed_start: Vec<(Mat3, Vec3)>,
     /// `planar_pose_graph`: every keyframe's roll, pitch and z are held, and edges and priors weigh only x, y and yaw; GNC's
@@ -337,6 +337,7 @@ fn solve_from(
         sightings,
         &landmark_dims,
         config.planar,
+        config.factorization_threads,
     );
     // GNC with truncated least squares (Yang et al. 2020): start convex, tighten until each closure is in or out
     let residual =
@@ -696,7 +697,7 @@ fn odometry_error_estimate_evidence(
         let hessian =
             SparseColMat::new_from_argsort(pattern.symbolic.clone(), &pattern.order, &values)
                 .ok()?;
-        Llt::try_new_with_symbolic(pattern.llt.clone(), hessian.as_ref(), Side::Lower).ok()
+        Factor::new(pattern, &hessian)
     };
     let full = factor(closure_weights, unary_weights, sighting_weights)?;
     // the odometry alone: everything else at weight 0 (keeping the pattern's fill order)
@@ -745,9 +746,9 @@ fn odometry_error_estimate_evidence(
                 }
             }
             let mut through_odometry = u.clone();
-            odometry_only.solve_in_place_with_conj(Conj::No, through_odometry.as_mut());
+            odometry_only.solve_in_place(through_odometry.as_mut());
             let mut through_full = u;
-            full.solve_in_place_with_conj(Conj::No, through_full.as_mut());
+            full.solve_in_place(through_full.as_mut());
             // w^T K_c y with y = D u
             let mut estimate = 0.0;
             for (index, &(e, k)) in rows.iter().enumerate() {
@@ -810,7 +811,7 @@ fn odometry_error_estimate_evidence(
                 }
             }
             let mut y = u;
-            full.solve_in_place_with_conj(Conj::No, y.as_mut());
+            full.solve_in_place(y.as_mut());
             let mut projected = 0.0;
             for (index, &(c, k)) in rows.iter().enumerate() {
                 let (i, _, jf, jt) = &closure_linear[c];
@@ -1285,7 +1286,47 @@ struct Pattern {
     held_entries: Vec<bool>,
     symbolic: SymbolicSparseColMat<usize>,
     order: Argsort<usize>,
-    llt: SymbolicLlt<usize>,
+    cholesky: SymbolicCholesky<usize>,
+    /// The parallelism every factorization and solve of this pattern runs with (`SolveConfig::factorization_threads`).
+    par: Par,
+}
+
+/// A numeric LL^T factorization of a pattern's matrix, solved with the pattern's parallelism.
+struct Factor<'a> {
+    pattern: &'a Pattern,
+    values: Vec<f64>,
+}
+
+impl Factor<'_> {
+    /// Factor `hessian` (the pattern's sparsity), or None when it is not positive definite.
+    fn new<'a>(pattern: &'a Pattern, hessian: &SparseColMat<usize, f64>) -> Option<Factor<'a>> {
+        let symbolic = &pattern.cholesky;
+        let mut values = vec![0.0; symbolic.len_val()];
+        symbolic
+            .factorize_numeric_llt(
+                &mut values,
+                hessian.as_ref(),
+                Side::Lower,
+                Default::default(),
+                pattern.par,
+                MemStack::new(&mut MemBuffer::new(
+                    symbolic.factorize_numeric_llt_scratch::<f64>(pattern.par, Default::default()),
+                )),
+                Default::default(),
+            )
+            .ok()?;
+        Some(Factor { pattern, values })
+    }
+    fn solve_in_place(&self, rhs: faer::MatMut<'_, f64>) {
+        let symbolic = &self.pattern.cholesky;
+        let columns = rhs.ncols();
+        LltRef::<'_, usize, f64>::new(symbolic, &self.values).solve_in_place_with_conj(
+            Conj::No,
+            rhs,
+            self.pattern.par,
+            MemStack::new(&mut MemBuffer::new(symbolic.solve_in_place_scratch::<f64>(columns, self.pattern.par))),
+        );
+    }
 }
 
 impl Pattern {
@@ -1296,6 +1337,7 @@ impl Pattern {
         sightings: &[Sighting],
         landmark_dims: &[usize],
         planar: bool,
+        factorization_threads: usize,
     ) -> Pattern {
         let mut count = 0;
         let slot: Vec<Option<usize>> = free
@@ -1339,8 +1381,13 @@ impl Pattern {
         indices.extend((0..size).map(|i| Pair::new(i, i)));
         let (symbolic, order) = SymbolicSparseColMat::try_new_from_indices(size, size, &indices)
             .expect("pose graph pattern");
-        let llt =
-            SymbolicLlt::try_new(symbolic.as_ref(), Side::Lower).expect("pose graph ordering");
+        // faer's default symbolic LL^T (what `SymbolicLlt::try_new` builds), kept so each factorization picks its parallelism
+        let cholesky = factorize_symbolic_cholesky(symbolic.as_ref(), Side::Lower, Default::default(), Default::default())
+            .expect("pose graph ordering");
+        let par = match std::num::NonZeroUsize::new(factorization_threads) {
+            Some(threads) if threads.get() > 1 => Par::Rayon(threads),
+            _ => Par::Seq,
+        };
         Pattern {
             slot,
             landmark_at,
@@ -1350,7 +1397,8 @@ impl Pattern {
             held_entries,
             symbolic,
             order,
-            llt,
+            cholesky,
+            par,
         }
     }
 }
@@ -1457,14 +1505,12 @@ fn levenberg_marquardt_steps(
             let hessian =
                 SparseColMat::new_from_argsort(pattern.symbolic.clone(), &pattern.order, &values)
                     .expect("pose graph hessian");
-            let Ok(llt) =
-                Llt::try_new_with_symbolic(pattern.llt.clone(), hessian.as_ref(), Side::Lower)
-            else {
+            let Some(llt) = Factor::new(pattern, &hessian) else {
                 damping *= 10.0;
                 continue;
             };
             let mut step = Mat::<f64>::from_fn(size, 1, |i, _| gradient[i]);
-            llt.solve_in_place_with_conj(Conj::No, step.as_mut());
+            llt.solve_in_place(step.as_mut());
             // the cost the quadratic model says the least damped step would remove, g^T step
             predicted
                 .get_or_insert_with(|| (0..size).map(|i| gradient[i] * step[(i, 0)]).sum::<f64>());

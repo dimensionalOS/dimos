@@ -566,6 +566,10 @@ pub struct Config {
     pub solve_seed_from_accepted: bool,
     /// GNC starts from the newest adopted solve's verdicts (rejected closures start out).
     pub solve_seed_gnc_verdicts: bool,
+    /// Threads each of the solve's sparse factorizations may use (1 = sequential). Rule: the fewest that is not slower;
+    /// faer's parallel factorization on the shared pool took a huge_l1 solve from 11.5 s to 69 s (same graph) and gained
+    /// nothing on huge_fastlio's largest.
+    pub solve_factorization_threads: usize,
     /// Search pipeline (`closure_search_schedule`): candidate buffer -> fast-match workers; uncertain matches -> verification buffer -> workers.
     pub fast_match_workers: usize,
     pub sc_buffer_size: usize,
@@ -708,6 +712,7 @@ impl Config {
             ("sc_buffer_size", self.sc_buffer_size),
             ("verification_workers", self.verification_workers),
             ("verification_buffer_slots", self.verification_buffer_slots),
+            ("solve_factorization_threads", self.solve_factorization_threads),
         ] {
             if count == 0 {
                 return Err(format!("{name} must be >= 1"));
@@ -766,6 +771,7 @@ impl Default for Config {
             compounding_agreement_sensitivity: 1.5,
             solve_seed_from_accepted: true,
             solve_seed_gnc_verdicts: false,
+            solve_factorization_threads: 1,
             fast_match_workers: 2,
             sc_buffer_size: 4,
             verification_workers: 2,

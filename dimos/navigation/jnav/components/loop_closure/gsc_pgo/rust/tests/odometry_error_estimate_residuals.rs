@@ -89,6 +89,7 @@ fn residuals_measure_translation_and_heading_noise_apart() {
         evidence_core: false,
         learned_evidence: true,
         seed_closure_weights: Vec::new(),
+        factorization_threads: 1,
         seed_start: Vec::new(),
         planar: false,
         landmark_warm_start_xy_variance_scale: 0.0,

@@ -111,6 +111,7 @@ fn helmert(with_closures: bool) -> (f64, f64, f64, f64) {
         evidence_core: false,
         learned_evidence: true,
         seed_closure_weights: Vec::new(),
+        factorization_threads: 1,
         seed_start: Vec::new(),
         planar: false,
         landmark_warm_start_xy_variance_scale: 0.0,

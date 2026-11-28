@@ -171,6 +171,9 @@ class PGOConfig(NativeModuleConfig):
     # seed a solve from the accepted graph (when it fits) and optionally from the last adopted GNC verdicts
     solve_seed_from_accepted: bool = True
     solve_seed_gnc_verdicts: bool = False
+    # threads each solve factorization may use (1 = sequential). Rule: the fewest that is not slower (parallel took a
+    # huge_l1 solve from 11.5 s to 69 s, same graph)
+    solve_factorization_threads: int = 1
     # closure search pipeline: SC buffer (most similar first) -> fast-match workers -> verification buffer -> workers
     fast_match_workers: int = 2
     sc_buffer_size: int = 4

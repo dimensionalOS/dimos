@@ -145,6 +145,7 @@ fn main() {
             evidence_core: false,
             learned_evidence: false,
             seed_closure_weights: Vec::new(),
+            factorization_threads: 1,
             seed_start: Vec::new(),
             planar: config.planar_pose_graph,
             landmark_warm_start_xy_variance_scale: config.landmark_warm_start_xy_variance_scale,
