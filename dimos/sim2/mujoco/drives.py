@@ -32,7 +32,9 @@ def _stage_drives(pxr: Pxr, stage: Stage) -> dict[str, tuple[float, float, float
     for prim in stage.Traverse():
         if not prim.IsA(pxr.UsdPhysics.Joint):
             continue
-        drive = pxr.UsdPhysics.DriveAPI(prim, _drive_kind(pxr, prim))
+        drive = pxr.UsdPhysics.DriveAPI(
+            prim, "linear" if prim.IsA(pxr.UsdPhysics.PrismaticJoint) else "angular"
+        )
         stiffness = drive.GetStiffnessAttr()
         if not stiffness or not stiffness.HasAuthoredValue():
             continue
@@ -42,10 +44,6 @@ def _stage_drives(pxr: Pxr, stage: Stage) -> dict[str, tuple[float, float, float
             float(drive.GetTargetPositionAttr().Get() or 0.0),
         )
     return drives
-
-
-def _drive_kind(pxr: Pxr, joint: Prim) -> str:
-    return "linear" if joint.IsA(pxr.UsdPhysics.PrismaticJoint) else "angular"
 
 
 def usd_with_mjc_servos(usd: str, root: Path | str | None = None) -> str:
