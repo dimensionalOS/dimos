@@ -77,6 +77,9 @@ class _Fetching:
         self._unprovided: set[str] = set()
         self._asked: set[str] = set()
         self._named: dict[tuple[str, Path], dict[str, str | None]] = {}
+        # What is kept and linked already: a walk runs on every reply, so it checks the disk once per file, not once per reply.
+        self._on_disk: set[Path] = set()
+        self._linked: set[tuple[Path, str, Path]] = set()
         self.tree = cache
 
     def on_reply(self, reply: FileInfo) -> None:
@@ -147,7 +150,9 @@ class _Fetching:
                 if kept is None:
                     wanted.append(FileInfo(reached, _held(self.tree, reached)))
                     continue
-                _link(self.tree, reached, kept)
+                if (self.tree, reached, kept) not in self._linked:
+                    _link(self.tree, reached, kept)
+                    self._linked.add((self.tree, reached, kept))
                 layers.append((reached, kept))
         return wanted
 
@@ -157,7 +162,9 @@ class _Fetching:
         if sha256 is None:
             return None
         stored = self.cache / _hex(sha256) / posixpath.basename(uri)
-        return stored if stored.is_file() else None
+        if stored not in self._on_disk and stored.is_file():
+            self._on_disk.add(stored)
+        return stored if stored in self._on_disk else None
 
     def _names(self, uri: str, stored: Path) -> dict[str, str | None]:
         """Each file the layer at ``uri`` names, relative to the module, with the sha256 it declares; parsed once per kept file and directory."""
