@@ -846,7 +846,6 @@ def test_a_usd_model_file_is_only_read_when_its_layer_is_asked_for(tmp_path: Pat
         UsdModel.from_file(tmp_path / "robot.urdf")
     scene = tmp_path / "arm.usda"
     model = UsdModel.from_file(scene)
-    grown = model.with_frames({"spot": ("arm", (1.0, 2.0, 0.0), (0.0, 0.0, 0.0))})
     with pytest.raises(FileNotFoundError, match="no USD file at"):
         model.usd  # noqa: B018 - reading the property is what reads the file
     scene.write_text(_ARM_USDA)
@@ -857,7 +856,6 @@ def test_a_usd_model_file_is_only_read_when_its_layer_is_asked_for(tmp_path: Pat
         UsdModel.from_file(crate).usd  # noqa: B018 - reading the property is what reads the file
 
     pytest.importorskip("pxr")
-    assert 'def Xform "spot"' in grown.usd
     assert model.root_link == "arm/base"
     (joint,) = model.joints
     assert (joint.name, joint.type, joint.parent_link, joint.child_link) == (
@@ -870,13 +868,13 @@ def test_a_usd_model_file_is_only_read_when_its_layer_is_asked_for(tmp_path: Pat
     assert UsdModel.from_layer(_ARM_USDA).source_path is None
 
 
-def test_a_usd_model_grows_welded_frames_and_says_which_tf_edges_move() -> None:
+def test_a_usd_model_names_prims_as_frames_and_says_which_tf_edges_move() -> None:
     pytest.importorskip("pxr")
     import numpy as np
 
     from dimos.robot.assets.usd_utils.frames import usd_frame_pose
 
-    # Fixed joints, added frames and prim edges never move; a floating child keeps its rest pose.
+    # Fixed joints, named frames and prim edges never move; a floating child keeps its rest pose.
     body = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
     bare = UsdModel.from_layer(f"""#usda 1.0
 (defaultPrim = "leg")
@@ -889,6 +887,11 @@ def Xform "leg" {{
                 def Xform "foot" {body} {{
                     double3 xformOp:translate = (0, 0, -0.3)
                     uniform token[] xformOpOrder = ["xformOp:translate"]
+                    def Xform "toe" {{
+                        double3 xformOp:translate = (0.1, 0, 0.2)
+                        float3 xformOp:rotateXYZ = (0, 0, 90)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+                    }}
                 }}
             }}
         }}
@@ -911,14 +914,13 @@ def Xform "leg" {{
 }}
 """)
     foot = "leg/world/hip/knee/foot"
-    model = bare.with_frames({"toe": (foot, (0.1, 0.0, 0.2), (0.0, 0.0, np.pi / 2))})
-
-    joint = next((joint for joint in model.joints if joint.name == "toe_joint"), None)
-    assert joint is not None, "the added frame is welded in the layer but absent from joints"
-    assert (joint.type, joint.parent_link, joint.child_link) == ("fixed", foot, f"{foot}/toe")
-    assert joint.origin_xyz == pytest.approx((0.1, 0.0, 0.2))
-    assert f"{foot}/toe" in model.frame_names()
-    pose = usd_frame_pose(model.usd, f"{foot}/toe")
+    toe = f"{foot}/toe"
+    assert toe not in bare.frame_names(), (
+        "a prim no body, spawn point or hardware names is no frame"
+    )
+    model = bare.with_named_frames([toe])
+    assert toe in model.frame_names()
+    pose = usd_frame_pose(model.usd, toe)
     # The pose is above the scene's root: the foot hangs 0.6 below it.
     np.testing.assert_allclose(pose[:3, 3], [0.1, 0.0, -0.4], atol=1e-6)
     np.testing.assert_allclose(pose[:3, 0], [0.0, 1.0, 0.0], atol=1e-6)
@@ -928,22 +930,12 @@ def Xform "leg" {{
         ("leg", "leg/world"),
         ("leg/world", "leg/world/hip"),
         ("leg/world/hip/knee", foot),
-        (foot, f"{foot}/toe"),
+        (foot, toe),
     }
     np.testing.assert_allclose(static["leg/world/hip/knee", foot].translation, [0, 0, -0.3])
+    np.testing.assert_allclose(static[foot, toe].translation, [0.1, 0.0, 0.2], atol=1e-9)
     (bend,) = model.moving_transforms({"bend": np.pi / 2})
     assert (bend.parent, bend.child) == ("leg/world/hip", "leg/world/hip/knee")
     np.testing.assert_allclose(bend.rotation, [0.0, np.sqrt(0.5), 0.0, np.sqrt(0.5)], atol=1e-9)
     assert set(model.tf_edges) == {*static, (bend.parent, bend.child)}
     assert "leg/world/hip" in model.tf_frames
-
-    moved = model.with_frames({"toe": (foot, (0.3, 0.0, 0.0), (0.0, 0.0, 0.0))})
-    welded = [joint for joint in moved.joints if joint.child_link == f"{foot}/toe"]
-    assert [joint.origin_xyz for joint in welded] == [pytest.approx((0.3, 0.0, 0.0))]
-    assert moved.usd.count('def Xform "toe"') == 1
-    twins = moved.with_frames({"toe": ("leg/world/hip/knee", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))})
-    assert {f"{foot}/toe", "leg/world/hip/knee/toe"} <= twins.frame_names()
-    with pytest.raises(ValueError, match="no frame 'foot'"):
-        bare.with_frames({"toe": ("foot", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))}).frame_names()
-    with pytest.raises(ValueError, match="has no '/'"):
-        bare.with_frames({"a/toe": (foot, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))})

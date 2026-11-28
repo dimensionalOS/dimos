@@ -16,30 +16,38 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.spatial.transform import Rotation
 
-from dimos.protocol.tf.frame_paths import check_frame_path
 from dimos.robot.assets.usd_utils.pxr import (
     Prim,
-    Pxr,
     Stage,
-    Vector,
     frame_path,
     layer_from,
     load_pxr,
     open_stage,
 )
 
+# A scene's spawn points (dimos/sim2/schema): each is a tf frame, which robots and objects mount on.
+SPAWN_API = "DimosSpawnAPI"
 
-def frame_prims(stage: Stage) -> list[Prim]:
-    """Every prim that carries a frame, parents before children."""
+
+def applies_api(prim: Prim, api: str) -> bool:
+    """Whether ``prim`` applies ``api``, read off its apiSchemas as well, so it holds for a schema never registered."""
+    if api in prim.GetAppliedSchemas():
+        return True
+    listed = prim.GetMetadata("apiSchemas")
+    return listed is not None and api in listed.ApplyOperations([])
+
+
+def frame_prims(stage: Stage, named: Iterable[str] = ()) -> list[Prim]:
+    """Every prim that carries a frame, parents before children: each rigid body and the prims above it, each spawn point, and each prim path ``named``."""
     pxr = load_pxr()
-    framed = set()
+    framed = {pxr.Sdf.Path(f"/{path}") for path in named}
     default = stage.GetDefaultPrim()
     if default:
         framed.add(default.GetPath())
@@ -53,6 +61,8 @@ def frame_prims(stage: Stage) -> list[Prim]:
                 bodies += [
                     stage.GetPrimAtPath(t) for t in prim.GetRelationship(relationship).GetTargets()
                 ]
+        elif applies_api(prim, SPAWN_API):
+            framed.add(prim.GetPath())
     for prim in bodies:
         while prim and prim.GetPath() != pxr.Sdf.Path.absoluteRootPath:
             framed.add(prim.GetPath())
@@ -60,74 +70,11 @@ def frame_prims(stage: Stage) -> list[Prim]:
     return [prim for prim in stage.Traverse() if prim.GetPath() in framed]
 
 
-def usd_with_frames(
-    usd: str, frames: Sequence[tuple[str, str, Vector, Vector]], root: Path | str | None = None
-) -> str:
-    """``usd`` with each (name, parent, xyz, rpy) frame welded under its parent."""
-    if not frames:
-        return usd
-    pxr = load_pxr()
-    layer = layer_from(pxr, usd, "a scene", root)
-    stage = pxr.Usd.Stage.Open(layer)
-    for name, parent, xyz, rpy in frames:
-        if "/" in name:
-            raise ValueError(
-                f"cannot add the frame {name!r}: a frame is named on its own and hung off its "
-                f"parent ({parent!r}), so its name has no '/'"
-            )
-        check_frame_path(name, "the added frame")
-        frames_here = {frame_path(prim) for prim in frame_prims(stage)}
-        if parent not in frames_here:
-            raise ValueError(
-                f"cannot add the frame {name!r}: the layer has no frame {parent!r} to hang it "
-                f"off (it has {sorted(frames_here)[:8]}...)"
-            )
-        path = pxr.Sdf.Path(f"/{parent}").AppendChild(name)
-        if stage.GetPrimAtPath(path):
-            raise ValueError(f"cannot add the frame {name!r}: {path} is taken")
-        prim = pxr.UsdGeom.Xform.Define(stage, path)
-        pxr.UsdPhysics.RigidBodyAPI.Apply(prim.GetPrim())
-        transform = np.eye(4)
-        transform[:3, :3] = Rotation.from_euler("xyz", rpy).as_matrix()
-        transform[:3, 3] = xyz
-        prim.AddTransformOp().Set(
-            pxr.Gf.Matrix4d(*np.asarray(transform, dtype=np.float64).T.reshape(-1).tolist())
-        )
-        _weld_frame(pxr, stage, f"/{parent}", str(path), name, transform)
-    return str(layer.ExportToString())
-
-
-def _weld_frame(
-    pxr: Pxr, stage: Stage, parent_path: str, path: str, name: str, transform: NDArray[np.float64]
-) -> None:
-    """Weld the added frame with local frames matching its transform (usd_joints reads those, not the prim's)."""
-    parent = stage.GetPrimAtPath(pxr.Sdf.Path(parent_path))
-    joint = pxr.UsdPhysics.FixedJoint.Define(
-        stage, pxr.Sdf.Path(path).AppendChild(str(pxr.Tf.MakeValidIdentifier(f"{name}_joint")))
-    )
-    # Held by the nearest rigid body at or above its parent, so it moves with that body through any grouping prim.
-    body = parent
-    while body.GetPath() != pxr.Sdf.Path.absoluteRootPath and not body.HasAPI(
-        pxr.UsdPhysics.RigidBodyAPI
-    ):
-        body = body.GetParent()
-    if body.GetPath() != pxr.Sdf.Path.absoluteRootPath:
-        joint.CreateBody0Rel().SetTargets([body.GetPath()])
-        body_from_parent, _ = pxr.UsdGeom.XformCache().ComputeRelativeTransform(parent, body)
-        # Gf matrices are row-vector, so transposed.
-        transform = np.array(body_from_parent, dtype=np.float64).T @ transform
-    joint.CreateBody1Rel().SetTargets([pxr.Sdf.Path(path)])
-    x, y, z, w = Rotation.from_matrix(transform[:3, :3]).as_quat()
-    joint.CreateLocalPos0Attr(pxr.Gf.Vec3f(*(float(value) for value in transform[:3, 3])))
-    joint.CreateLocalRot0Attr(pxr.Gf.Quatf(float(w), float(x), float(y), float(z)))
-    joint.CreateLocalPos1Attr(pxr.Gf.Vec3f(0.0, 0.0, 0.0))
-    joint.CreateLocalRot1Attr(pxr.Gf.Quatf(1.0, 0.0, 0.0, 0.0))
-    joint.GetPrim().SetDisplayName(f"{name}_joint")
-
-
-def usd_frame_names(usd: str, root: Path | str | None = None) -> set[str]:
+def usd_frame_names(
+    usd: str, root: Path | str | None = None, named: Iterable[str] = ()
+) -> set[str]:
     stage = open_stage(usd, root=root)
-    return {frame_path(prim) for prim in frame_prims(stage)}
+    return {frame_path(prim) for prim in frame_prims(stage, named)}
 
 
 def usd_top_frame(usd: str, root: Path | str | None = None) -> str:
@@ -141,37 +88,48 @@ def usd_top_frame(usd: str, root: Path | str | None = None) -> str:
 
 
 def usd_frame_edges(
-    usd: str, root: Path | str | None = None
+    usd: str, root: Path | str | None = None, named: Iterable[str] = ()
 ) -> list[tuple[str, str, NDArray[np.float64]]]:
-    """Every frame's (path-parent, frame, 4x4 local transform): where its own prim transform puts it."""
+    """Every frame's (parent, frame, 4x4 transform): the nearest frame above it, and where the prims between put it."""
     pxr = load_pxr()
     stage = open_stage(usd, root=root)
-    framed = frame_prims(stage)
+    framed = frame_prims(stage, named)
     paths = {prim.GetPath() for prim in framed}
+    cache = pxr.UsdGeom.XformCache()
     edges = []
     for prim in framed:
         parent = prim.GetParent()
-        if parent.GetPath() not in paths:
+        while parent and parent.GetPath() not in paths:
+            parent = parent.GetParent()
+        if not parent:
             continue
-        local = np.eye(4)
-        if prim.IsA(pxr.UsdGeom.Xformable):
-            matrix = pxr.UsdGeom.Xformable(prim).GetLocalTransformation(pxr.Usd.TimeCode.Default())
-            # Gf matrices are row-vector, so transposed.
-            local = np.array(matrix, dtype=np.float64).T
+        if parent == prim.GetParent():
+            local = np.eye(4)
+            if prim.IsA(pxr.UsdGeom.Xformable):
+                local = _matrix(
+                    pxr.UsdGeom.Xformable(prim).GetLocalTransformation(pxr.Usd.TimeCode.Default())
+                )
+        else:
+            local = _matrix(cache.ComputeRelativeTransform(prim, parent)[0])
         edges.append((frame_path(parent), frame_path(prim), local))
     return edges
 
 
+def _matrix(gf_matrix: Any) -> NDArray[np.float64]:
+    # Gf matrices are row-vector, so transposed.
+    return np.array(gf_matrix, dtype=np.float64).T
+
+
 def usd_frame_pose(usd: str, frame: str, root: Path | str | None = None) -> NDArray[np.float64]:
-    """Where ``frame`` sits in the frame this USD is mounted on (its default prim's parent), as a 4x4."""
+    """Where the prim ``frame`` sits in the frame this USD is mounted on (its default prim's parent), as a 4x4."""
     pxr = load_pxr()
     stage = open_stage(usd, root=root)
-    if frame not in {frame_path(prim) for prim in frame_prims(stage)}:
-        raise KeyError(frame)
     prim = stage.GetPrimAtPath(f"/{frame}")
-    pose = pxr.UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(pxr.Usd.TimeCode.Default())
-    # Gf matrices are row-vector, so transposed.
-    return np.array(pose, dtype=np.float64).T
+    if not prim or not prim.IsA(pxr.UsdGeom.Xformable):
+        raise KeyError(frame)
+    return _matrix(
+        pxr.UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(pxr.Usd.TimeCode.Default())
+    )
 
 
 FRAMES_API = "DimosFramesAPI"
@@ -180,9 +138,8 @@ _NAMESPACE_ATTR = "dimos:namespace"
 
 
 def has_frames_api(prim: Prim) -> bool:
-    """Whether ``prim`` applies DimosFramesAPI, read off its apiSchemas (the schema is never registered)."""
-    listed = prim.GetMetadata("apiSchemas")
-    return listed is not None and FRAMES_API in listed.ApplyOperations([])
+    """Whether ``prim`` applies DimosFramesAPI (a schema never registered)."""
+    return applies_api(prim, FRAMES_API)
 
 
 def usd_with_frame_names(
