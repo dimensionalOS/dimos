@@ -32,6 +32,21 @@ def Xform "toy" (
             double3 xformOp:translate = (9, 9, 9)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
 
+            # Sensor sites: plain prims a sensor mounts on.
+            def Xform "imu"
+            {
+            }
+
+            def Xform "l1"
+            {
+                double3 xformOp:rotateXYZ = (180, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            }
+
+            def Xform "l1_up"
+            {
+            }
+
             def Cube "Box" (
                 apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
             )
@@ -64,6 +79,14 @@ def Xform "toy" (
                 float3 xformOp:scale = (1, 1, 1)
                 double3 xformOp:translate = (0.3, 0, 0.2)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+
+                def Xform "eye"
+                {
+                }
+
+                def Xform "lidar"
+                {
+                }
 
                 def Sphere "Sphere" (
                     apiSchemas = ["PhysicsCollisionAPI", "NewtonCollisionAPI", "MjcCollisionAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
