@@ -106,12 +106,8 @@ impl Stack {
 impl ClosureSearch {
     /// Fill in the yank / confidence gate's fields for a candidate ICP has scored.
     pub(crate) fn score_candidate(&self, diag: &mut ClosureCandidateDiag) {
-        // yank = Mahalanobis innovation against graph covariance plus the closure's ICP variance
-        let p = &diag.innovation_covariance;
-        let c = (diag.icp_fitness * diag.icp_overlap).max(1e-6);
-        let covariance: Mat3 = std::array::from_fn(|i| {
-            std::array::from_fn(|j| p[i][j] + if i == j { c } else { 0.0 })
-        });
+        // yank = Mahalanobis innovation against graph covariance plus the closure's translation covariance
+        let covariance = mat3::add_mat(&diag.innovation_covariance, &diag.closure_translation_covariance);
         let v = diag.innovation;
         diag.yank_stdevs = match mat3::inverse(&covariance) {
             Some(inverse) if v.iter().all(|x| x.is_finite()) => {

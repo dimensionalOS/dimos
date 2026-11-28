@@ -74,6 +74,8 @@ struct CommittedClosureEdge {
     rotation: [[f64; 3]; 3],
     translation: [f64; 3],
     score: f64,
+    /// The measurement's covariance as the solve weighs it (`Edge` order: rotation, then translation).
+    covariance: [[f64; 6]; 6],
     /// 1 kept, 0 rejected by the newest applied solve; NaN until a solve has judged it.
     gnc_weight: f64,
 }
@@ -86,6 +88,7 @@ impl From<&CommittedClosure> for CommittedClosureEdge {
             rotation: edge.rotation_offset,
             translation: edge.translation_offset,
             score: edge.score,
+            covariance: edge.noise.covariance,
             gnc_weight: edge.gnc_weight,
         }
     }

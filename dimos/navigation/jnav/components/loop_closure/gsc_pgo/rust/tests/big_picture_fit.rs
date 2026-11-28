@@ -56,6 +56,7 @@ fn between(poses: &[(Mat3, Vec3)], from: usize, to: usize, variances: [f64; 6]) 
         rotation: mat3::mat_mul(&back, &poses[to].0),
         translation: mat3::mat_vec(&back, &mat3::sub(&poses[to].1, &poses[from].1)),
         variances,
+        noise: None,
     }
 }
 
@@ -137,6 +138,7 @@ fn relative_covariance_of_a_chain_is_its_odometry_error_estimate() {
                     translation_variance,
                     translation_variance,
                 ],
+                noise: None,
             }
         })
         .collect();
@@ -326,6 +328,7 @@ fn closures_agree_around_a_drifting_cycle() {
                 xy_variance,
                 xy_variance,
             ],
+            noise: None,
         })
         .collect();
     let closure = |from: usize, to: usize, offset: Vec3| {
@@ -337,6 +340,7 @@ fn closures_agree_around_a_drifting_cycle() {
             rotation: mat3::mat_mul(&back, &b.0),
             translation: mat3::add(&mat3::mat_vec(&back, &mat3::sub(&b.1, &a.1)), &offset),
             variances: [1e-6, 1e-6, 1e-6, 1e-4, 1e-4, 1e-4],
+            noise: None,
         }
     };
     let closures = [

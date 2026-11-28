@@ -15,6 +15,7 @@
 //! `graph_simplify` on a small synthetic run: a drifting robot laps a square six times with closures from truth; the
 //! simplified graph (far fewer nodes) keeps every true closure and puts the keyframes close to where the full graph does.
 
+use dimos_gsc_pgo::big_picture_fit::Noise;
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3;
 
@@ -65,12 +66,18 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
             let t = truth[target];
             let (c, s) = (t[2].cos(), t[2].sin());
             let (dx, dy) = (here[0] - t[0], here[1] - t[1]);
-            pgo.commit_closure(
+            // a fit that knows its heading to 1 mrad and its position to 3 cm (a scalar variance on every component
+            // would state the heading as loose as the position, and simplify carries that through each offset's lever)
+            let covariance = std::array::from_fn(|i| {
+                std::array::from_fn(|j| if i != j { 0.0 } else if i < 3 { 1e-6 } else { 1e-3 })
+            });
+            pgo.commit_closure_with_noise(
                 n - 1,
                 target,
                 mat3::rot_z(here[2] - t[2]),
                 [c * dx + s * dy, -s * dx + c * dy, 0.0],
                 0.001,
+                Noise::from_covariance(&covariance).unwrap(),
             );
         }
         pgo.wait_for_due_solve();

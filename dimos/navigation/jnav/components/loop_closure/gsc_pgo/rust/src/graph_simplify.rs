@@ -132,6 +132,7 @@ impl FoldedEdge {
             rotation: self.relative.0,
             translation: self.relative.1,
             variances,
+            noise: None,
         }
     }
 }
@@ -335,22 +336,25 @@ impl GraphSimplify {
                     &compose(&target_offset, &(fixed.rotation_offset, fixed.translation_offset)),
                     &invert(&source_offset),
                 );
-                let mut variances = [fixed.score.max(1e-6); 6];
+                // the closure's noise carried through the offsets: rotation R_B φ, translation R_A δt + R_A R_m [R_Bᵀ t_B]x φ
+                // (relative = A Z B⁻¹ with Z = (R_m exp(φ), t_m + δt)), plus each frozen end's spread
+                let (a_rotation, b_rotation) = (target_offset.0, source_offset.0);
+                let lever = mat3::mat_mul(
+                    &mat3::mat_mul(&a_rotation, &fixed.rotation_offset),
+                    &mat3::skew(&mat3::mat_vec(&mat3::transpose(&b_rotation), &source_offset.1)),
+                );
+                let carried = crate::big_picture_fit::blocks6(&b_rotation, &[[0.0; 3]; 3], &lever, &a_rotation);
+                let mut covariance = crate::big_picture_fit::mat6_mul(
+                    &crate::big_picture_fit::mat6_mul(&carried, &fixed.noise.covariance),
+                    &crate::big_picture_fit::transpose6(&carried),
+                );
                 for spread in &spreads {
-                    for (variance, extra) in variances.iter_mut().zip(spread.variances(config)) {
-                        *variance += extra;
+                    for (axis, extra) in spread.variances(config).into_iter().enumerate() {
+                        covariance[axis][axis] += extra;
                     }
                 }
-                Some((
-                    i,
-                    Edge {
-                        from: target,
-                        to: source,
-                        rotation: relative.0,
-                        translation: relative.1,
-                        variances,
-                    },
-                ))
+                let noise = crate::big_picture_fit::Noise::from_covariance(&covariance)?;
+                Some((i, Edge::correlated(target, source, relative.0, relative.1, noise)))
             })
             .collect()
     }
@@ -684,6 +688,7 @@ mod tests {
             rotation_offset: measured.0,
             translation_offset: measured.1,
             score: 0.01,
+            noise: crate::big_picture_fit::Noise::isotropic(0.01).unwrap(),
             fit_confidence: 1.0,
             yank_stdevs: 0.0,
         });
@@ -726,6 +731,7 @@ mod tests {
                 rotation_offset: mat3::identity(),
                 translation_offset: [1.0, 0.0, 0.0],
                 score: 0.01,
+                noise: crate::big_picture_fit::Noise::isotropic(0.01).unwrap(),
                 fit_confidence: 1.0,
                 yank_stdevs: 0.0,
             });

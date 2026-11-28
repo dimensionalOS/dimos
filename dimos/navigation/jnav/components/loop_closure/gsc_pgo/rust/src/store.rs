@@ -292,6 +292,8 @@ pub struct ClosureFixed {
     pub rotation_offset: Mat3,
     pub translation_offset: Vec3,
     pub score: f64,
+    /// The closure's noise in `Edge` order (`GscPgo::commit_closure_with_noise`).
+    pub noise: crate::big_picture_fit::Noise,
     pub fit_confidence: f64,
     pub yank_stdevs: f64,
 }
@@ -325,6 +327,7 @@ impl Closures {
             rotation_offset: fixed.rotation_offset,
             translation_offset: fixed.translation_offset,
             score: fixed.score,
+            noise: fixed.noise,
             gnc_weight: self.weight(i),
         }
     }

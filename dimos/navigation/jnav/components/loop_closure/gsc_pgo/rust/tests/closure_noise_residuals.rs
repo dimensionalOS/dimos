@@ -60,6 +60,7 @@ fn graph(closure_reported_over_true: f64) -> (Vec<Edge>, Vec<Mat3>, Vec<Vec3>, V
                     0.0,
                 ],
                 variances: [1e-8, 1e-8, yaw, xy, xy, 1e-8],
+                noise: None,
             }
         })
         .collect();
@@ -93,6 +94,7 @@ fn graph(closure_reported_over_true: f64) -> (Vec<Edge>, Vec<Mat3>, Vec<Vec3>, V
                 // rotation stated 10x looser than translation
                 variances: [10e-2, 10e-2, 10e-2, 1.0, 1.0, 1.0]
                     .map(|f| f * closure * closure_reported_over_true),
+                    noise: None,
             }
         })
         .collect();

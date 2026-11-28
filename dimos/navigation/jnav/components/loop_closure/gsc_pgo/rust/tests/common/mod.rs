@@ -66,6 +66,7 @@ pub fn odometry(truth: &[(f64, Vec3)]) -> (Vec<Edge>, Vec<Mat3>, Vec<Vec3>) {
                     step_sigma.powi(2),
                     1e-6,
                 ],
+                noise: None,
             }
         })
         .collect();

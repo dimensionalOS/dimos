@@ -68,6 +68,7 @@ impl Sighting {
                 rotation: s.rotation,
                 translation: s.position,
                 variances: [1.0; 6],
+                noise: None,
             },
             information: s.information,
             known: (0..6).filter(|&i| s.information[i][i] > 0.0).count(),

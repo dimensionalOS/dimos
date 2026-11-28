@@ -29,6 +29,7 @@ use crate::landmarks::{self, Sighting};
 use crate::mat3::{self, Mat3, Vec3};
 
 pub use crate::landmarks::LandmarkSighting;
+pub use crate::noise::{blocks6, mat6_mul, transpose6, Mat6, Noise};
 pub use crate::world_positions::{solve_with_priors, PositionPrior};
 
 /// Relative pose `from` -> `to` in `from`'s frame (R_to = R_from rotation, p_to = p_from + R_from translation).
@@ -38,7 +39,54 @@ pub struct Edge {
     pub to: usize,
     pub rotation: Mat3,
     pub translation: Vec3,
+    /// Per residual component (rotation, then translation), its variance: the covariance's diagonal when `noise` is set.
     pub variances: [f64; 6],
+    /// Correlated noise (a closure's fit covariance); None = independent components at `variances`.
+    pub noise: Option<Noise>,
+}
+
+impl Edge {
+    /// An edge with correlated `noise` (its variances the covariance's diagonal).
+    pub fn correlated(from: usize, to: usize, rotation: Mat3, translation: Vec3, noise: Noise) -> Edge {
+        Edge {
+            from,
+            to,
+            rotation,
+            translation,
+            variances: std::array::from_fn(|k| noise.covariance[k][k]),
+            noise: Some(noise),
+        }
+    }
+    /// Its covariance in `Edge` order (the variances on the diagonal when uncorrelated).
+    pub fn covariance(&self) -> Mat6 {
+        match &self.noise {
+            Some(noise) => noise.covariance,
+            None => std::array::from_fn(|i| std::array::from_fn(|j| if i == j { self.variances[i] } else { 0.0 })),
+        }
+    }
+    /// The 3x3 covariance block of components `row..row + 3` with `col..col + 3` (0 = rotation, 3 = translation).
+    pub fn covariance_block(&self, row: usize, col: usize) -> Mat3 {
+        let covariance = self.covariance();
+        std::array::from_fn(|i| std::array::from_fn(|j| covariance[row + i][col + j]))
+    }
+    /// The residual and Jacobians whitened when correlated, with each component's divisor (its variances when
+    /// uncorrelated, 1 once whitened): the whitened square is Σ r_k² / divisor_k.
+    fn whitened(&self, (r, jf, jt): Linearized) -> (Linearized, [f64; 6]) {
+        match &self.noise {
+            Some(noise) => (
+                (noise.whiten(&r), noise.whiten_jacobian(&jf), noise.whiten_jacobian(&jt)),
+                [1.0; 6],
+            ),
+            None => ((r, jf, jt), self.variances),
+        }
+    }
+    /// Its whitened squared residual r.
+    fn whitened_square(&self, r: &[f64; 6]) -> f64 {
+        match &self.noise {
+            Some(noise) => noise.whiten(r).iter().map(|v| v * v).sum(),
+            None => (0..6).map(|k| r[k] * r[k] / self.variances[k]).sum(),
+        }
+    }
 }
 
 /// `gnc_bent_state_handling`: LM from GNC's last state cannot undo a large bend its looser rounds put in (stiff edges on
@@ -101,6 +149,7 @@ fn in_plane(edges: &[Edge]) -> Vec<Edge> {
             for k in OUT_OF_PLANE {
                 e.variances[k] = f64::INFINITY;
             }
+            e.noise = e.noise.map(|noise| noise.in_plane());
             e
         })
         .collect()
@@ -286,6 +335,7 @@ fn solve_from(
         .iter()
         .map(|e| Edge {
             variances: e.variances.map(|v| v * config.gnc_variance_scale),
+            noise: e.noise.map(|noise| noise.scaled(config.gnc_variance_scale)),
             ..*e
         })
         .collect();
@@ -811,14 +861,14 @@ fn odometry_error_estimate_evidence(
         .enumerate()
         .filter(|&(i, _)| closure_weights[i] > 0.0)
         .map(|(i, e)| {
-            let (r, jf, jt) = linearize(e, state);
-            (i, r, jf, jt)
+            // correlated: the whitened rotation rows read the rotation given the translation (`Noise::whitening`)
+            let ((r, jf, jt), divisor) = e.whitened(linearize(e, state));
+            (i, r, jf, jt, divisor)
         })
         .collect();
-    for &(i, r, _, _) in &closure_linear {
-        let e = &closures[i];
+    for &(i, r, _, _, divisor) in &closure_linear {
         for k in 0..6 {
-            evidence[4 + k / 3].0 += closure_weights[i] * r[k] * r[k] / e.variances[k];
+            evidence[4 + k / 3].0 += closure_weights[i] * r[k] * r[k] / divisor[k];
         }
     }
     for group in 0..2 {
@@ -826,14 +876,14 @@ fn odometry_error_estimate_evidence(
             .flat_map(|c| (3 * group..3 * group + 3).map(move |k| (c, k)))
             .collect();
         let row_weight = |c: usize, k: usize| {
-            let (i, ..) = closure_linear[c];
-            (closure_weights[i] / closures[i].variances[k]).sqrt()
+            let (i, .., divisor) = closure_linear[c];
+            (closure_weights[i] / divisor[k]).sqrt()
         };
         for probe in 0..PROBES {
             let mut u = Mat::<f64>::zeros(size, 1);
             let mut norm = 0.0;
             for (index, &(c, k)) in rows.iter().enumerate() {
-                let (i, _, jf, jt) = &closure_linear[c];
+                let (i, _, jf, jt, _) = &closure_linear[c];
                 let edge = &closures[*i];
                 let s = sign(probe * 4 + 4 + group, index);
                 norm += s * s;
@@ -850,7 +900,7 @@ fn odometry_error_estimate_evidence(
             full.solve_in_place(y.as_mut());
             let mut projected = 0.0;
             for (index, &(c, k)) in rows.iter().enumerate() {
-                let (i, _, jf, jt) = &closure_linear[c];
+                let (i, _, jf, jt, _) = &closure_linear[c];
                 let edge = &closures[*i];
                 let weight = sign(probe * 4 + 4 + group, index) * row_weight(c, k);
                 let mut jy = 0.0;
@@ -948,10 +998,21 @@ pub fn consistent_closures(
             a.to,
             &mat3::mat_vec(&invert(&laid).0, &mat3::sub(&q, &laid.1)),
         );
+        let rotate = |rotation: &Mat3, block: &Mat3| {
+            mat3::mat_mul(&mat3::mat_mul(rotation, block), &mat3::transpose(rotation))
+        };
+        // B moves q by R_from δt + (R_to δφ) x (q - B.to): its translation, swung rotation and their cross-covariance
+        let swing = mat3::mat_mul(&mat3::skew(&mat3::sub(&q, &b_to.1)), &b_to.0).map(|row| row.map(|v| -v));
+        let cross = mat3::mat_mul(
+            &mat3::mat_mul(&chain[b.from].0, &b.covariance_block(3, 0)),
+            &mat3::transpose(&swing),
+        );
         let covariance = [
-            world(&chain[a.from].0, &a.variances[3..]),
-            world(&chain[b.from].0, &b.variances[3..]),
-            around(&mat3::sub(&q, &b_to.1), &world(&b_to.0, &b.variances[..3])),
+            rotate(&chain[a.from].0, &a.covariance_block(3, 3)),
+            rotate(&chain[b.from].0, &b.covariance_block(3, 3)),
+            around(&mat3::sub(&q, &b_to.1), &rotate(&b_to.0, &b.covariance_block(0, 0))),
+            cross,
+            mat3::transpose(&cross),
             stretch(a.from, b.from, &q),
             mat3::mat_mul(&mat3::mat_mul(&laid.0, &after_b), &mat3::transpose(&laid.0)),
         ]
@@ -1194,13 +1255,13 @@ fn whitened_squared(e: &Edge, state: &State) -> f64 {
         (&state.rotation[e.from], &state.position[e.from]),
         (&state.rotation[e.to], &state.position[e.to]),
     );
-    (0..6).map(|k| r[k] * r[k] / e.variances[k]).sum()
+    e.whitened_square(&r)
 }
 
 /// An edge's residual and Jacobians at its two ends (rotation about each keyframe's own axes, then world position).
 type Linearized = ([f64; 6], [[f64; 6]; 6], [[f64; 6]; 6]);
-/// A kept closure's index with its residual and Jacobians.
-type ClosureLinearized = (usize, [f64; 6], [[f64; 6]; 6], [[f64; 6]; 6]);
+/// A kept closure's index with its residual and Jacobians (whitened when correlated) and their divisors (`Edge::whitened`).
+type ClosureLinearized = (usize, [f64; 6], [[f64; 6]; 6], [[f64; 6]; 6], [f64; 6]);
 
 fn linearize(e: &Edge, state: &State) -> Linearized {
     linearize_between(
@@ -1625,14 +1686,14 @@ fn normal_equations(
         .map(|e| (e, 1.0))
         .chain(closures.iter().zip(closure_weights.iter().copied()));
     for (e, w) in weighted {
-        let (r, jf, jt) = linearize(e, state);
+        let ((r, jf, jt), divisor) = e.whitened(linearize(e, state));
         let jacobian = |k: usize| if k == e.from { &jf } else { &jt };
         for (a, b, slot_a, slot_b) in blocks(&pattern.slot, e) {
             // the (a, b) block of J^T W J is ja^T W jb
             let (ja, jb) = (jacobian(a), jacobian(b));
             for (i, j, row, col) in block_entries(slot_a, slot_b) {
                 let v: f64 = (0..6)
-                    .map(|k| ja[k][i] * w / e.variances[k] * jb[k][j])
+                    .map(|k| ja[k][i] * w / divisor[k] * jb[k][j])
                     .sum();
                 if row == col {
                     diagonal[row] += v;
@@ -1644,7 +1705,7 @@ fn normal_equations(
             if let Some(slot) = pattern.slot[k] {
                 for i in 0..6 {
                     gradient[6 * slot + i] -= (0..6)
-                        .map(|m| jk[m][i] * w / e.variances[m] * r[m])
+                        .map(|m| jk[m][i] * w / divisor[m] * r[m])
                         .sum::<f64>();
                 }
             }
@@ -1855,20 +1916,15 @@ pub(crate) fn odometry_edges(
                     &mat3::sub(&pair[1].translation_local, &pair[0].translation_local),
                 ),
                 variances: [tilt, tilt, yaw, xy, xy, z],
+                noise: None,
             }
         })
         .collect()
 }
 
-/// Committed closures as pose-graph edges; a closure's variance is its ICP fitness on every axis.
+/// Committed closures as pose-graph edges, each at its fit's covariance (`CommittedClosure::noise`).
 pub(crate) fn closure_edges(closures: impl Iterator<Item = CommittedClosure>) -> Vec<Edge> {
     closures
-        .map(|l| Edge {
-            from: l.target_id,
-            to: l.source_id,
-            rotation: l.rotation_offset,
-            translation: l.translation_offset,
-            variances: [l.score.max(1e-6); 6],
-        })
+        .map(|l| Edge::correlated(l.target_id, l.source_id, l.rotation_offset, l.translation_offset, l.noise))
         .collect()
 }

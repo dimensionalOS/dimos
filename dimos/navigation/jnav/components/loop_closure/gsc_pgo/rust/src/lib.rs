@@ -27,6 +27,7 @@ pub mod lidar_range;
 pub mod location_constraint;
 pub mod loop_overlap;
 pub mod mat3;
+pub mod noise;
 pub mod odometry_error_estimate;
 pub mod pointcloud;
 pub mod pose_graph_solving;

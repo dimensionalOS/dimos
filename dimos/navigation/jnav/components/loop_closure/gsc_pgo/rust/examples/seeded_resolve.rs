@@ -70,6 +70,7 @@ fn main() {
                 rotation: mat3::mat_mul(&back, &p[1].0),
                 translation: mat3::mat_vec(&back, &mat3::sub(&p[1].1, &p[0].1)),
                 variances: [tilt, tilt, yaw, xy, xy, z],
+                noise: None,
             }
         })
         .collect();
@@ -83,6 +84,7 @@ fn main() {
             rotation: serde_json::from_value(e["rotation"].clone()).unwrap(),
             translation: serde_json::from_value(e["translation"].clone()).unwrap(),
             variances: [e["score"].as_f64().unwrap().max(1e-6); 6],
+            noise: None,
         })
         .collect();
     let mut chains: Vec<Chain> = (0..3)

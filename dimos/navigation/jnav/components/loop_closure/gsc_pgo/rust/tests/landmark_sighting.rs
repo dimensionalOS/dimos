@@ -319,6 +319,7 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
                     step_sigma.powi(2),
                     1e-8,
                 ],
+                noise: None,
             }
         })
         .collect();

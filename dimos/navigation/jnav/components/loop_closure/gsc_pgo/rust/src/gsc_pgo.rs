@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use crate::store::KeyFrames;
-use crate::big_picture_fit::{closure_edges, Edge};
+use crate::big_picture_fit::{closure_edges, Edge, Noise};
 use crate::connection_fit::{dump_icp, IcpParams};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{transform_cloud, voxel_downsample, KdTree, PointCloud};
@@ -83,7 +83,10 @@ pub struct CommittedClosure {
     pub target_id: usize,
     pub rotation_offset: Mat3,
     pub translation_offset: Vec3,
+    /// The fit's inliers' mean squared distance (m², `IcpResult::inlier_mean_square`), for records.
     pub score: f64,
+    /// The measurement's noise in `Edge` order, as the solve weighs it.
+    pub noise: Noise,
     /// 1 kept, 0 rejected by the newest applied solve; NaN until a solve has judged it.
     pub gnc_weight: f64,
 }
@@ -126,6 +129,8 @@ pub struct ClosureCandidateDiag {
     /// Source keyframe's offset from where the graph put it, vs the target, world axes (m), and its graph covariance (m²); NaN before ICP.
     pub innovation: Vec3,
     pub innovation_covariance: Mat3,
+    /// The closure's translation covariance in world axes (m², `measured_noise`); NaN before ICP.
+    pub closure_translation_covariance: Mat3,
     /// Chance the source scan overlaps the target keyframe's (`OverlapModel::overlap`).
     pub target_overlap: f64,
     pub keep_rate: f64,
@@ -232,6 +237,7 @@ impl ClosureCandidateDiag {
             odometry_error_estimate_gate: [1.0; 4],
             innovation: [f64::NAN; 3],
             innovation_covariance: [[f64::NAN; 3]; 3],
+            closure_translation_covariance: [[f64::NAN; 3]; 3],
             target_overlap: 0.0,
             keep_rate: f64::NAN,
             extension_budget: 0,
@@ -1063,10 +1069,10 @@ pub struct ClosureSearch {
     pub(crate) landmark_seed_covariance: Option<Mat3>,
 }
 
-/// What a `ClosureSearch` found: diagnostics, the accepted closure (relative rotation, translation, fitness), stage timings.
+/// What a `ClosureSearch` found: diagnostics, the accepted closure (relative rotation, translation, fitness, noise), stage timings.
 pub struct ClosureSearchResult {
     pub(crate) diag: ClosureCandidateDiag,
-    accepted: Option<(Mat3, Vec3, f64)>,
+    accepted: Option<(Mat3, Vec3, f64, Noise)>,
     timing: TimingStats,
     /// The search's place-recognition inputs, for a retry on the next alternative (`closure_alternative_places`).
     retry: Option<RetryInputs>,
@@ -1174,10 +1180,13 @@ impl PendingExtension {
         let (rotation_offset, translation_offset) =
             search.measured(&extended.rotation, &extended.translation);
         let score = extended.inlier_mean_square();
+        let Some(noise) = search.measured_noise(&extended) else {
+            return rejected(diag, "icp_reject", timing);
+        };
         diag.outcome = "accepted";
         ClosureSearchResult {
             diag,
-            accepted: Some((rotation_offset, translation_offset, score)),
+            accepted: Some((rotation_offset, translation_offset, score, noise)),
             timing,
             retry: None,
         }
@@ -1296,6 +1305,14 @@ impl ClosureSearch {
             crate::icp_cache::relative_icp(&mut value[at..], source_pose, target_pose, false);
             value
         })
+    }
+    /// The closure measurement's noise (`Edge` order) from an alignment's fit information (`IcpResult::information`,
+    /// `icp_cache::closure_information`).
+    pub(crate) fn measured_noise(&self, icp: &crate::connection_fit::IcpResult) -> Option<Noise> {
+        let target = (self.key_poses.rotation(self.target_idx), self.key_poses.position(self.target_idx));
+        let measurement = self.measured(&icp.rotation, &icp.translation);
+        let information = crate::icp_cache::closure_information(&icp.information?, (&target.0, &target.1), (&measurement.0, &measurement.1));
+        Noise::from_information(&information)
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
@@ -1464,21 +1481,20 @@ impl ClosureSearch {
             .iter()
             .flatten()
             .all(|v| v.is_finite());
-        let known = if by_graph {
-            // the graph's covariance of the two ends' offset (heading swing and solved closures included): its largest eigenvalue
-            mat3::jacobi_eigen(diag.innovation_covariance)
-                .0
-                .into_iter()
-                .fold(0.0, f64::max)
+        let known: Mat3 = if by_graph {
+            // the graph's covariance of the two ends' offset (heading swing and solved closures included)
+            diag.innovation_covariance
         } else {
-            self.kept_closures
+            // isotropic along the odometry and the kept closures, each closure at its weakest direction's variance
+            let isotropic = self
+                .kept_closures
                 .iter()
                 .fold(step(cur_idx, target_idx), |known, l| {
-                    let via = |a: usize, b: usize| {
-                        step(target_idx, a) + l.variances[3] + step(cur_idx, b)
-                    };
+                    let weakest = mat3::jacobi_eigen(l.covariance_block(3, 3)).0[2];
+                    let via = |a: usize, b: usize| step(target_idx, a) + weakest + step(cur_idx, b);
                     known.min(via(l.from, l.to)).min(via(l.to, l.from))
-                })
+                });
+            std::array::from_fn(|i| std::array::from_fn(|j| if i == j { isotropic } else { 0.0 }))
         };
         let (t0, built_before) = (std::time::Instant::now(), built_s.get());
         let icp = crate::icp_cache::decode_icp(&memo_alignment("icpr", 0, &mut || {
@@ -1547,9 +1563,22 @@ impl ClosureSearch {
         if !icp.converged || icp.fitness > self.config.closure_icp_max_fitness_m.powi(2) {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
         }
-        // the closure's translation variance as the graph takes it (`IcpResult::inlier_mean_square`)
-        let closure_variance = icp.inlier_mean_square();
-        if self.config.closure_uninformative_gate && closure_variance >= known {
+        // a fit without a covariance (under 7 residuals) is no measurement
+        let Some(noise) = self.measured_noise(&icp) else {
+            return SearchStage::Done(rejected(diag, "icp_reject", timing));
+        };
+        // the closure's translation covariance in world axes, as the graph takes it (`measured_noise`)
+        let target_rotation = self.key_poses.rotation(target_idx);
+        let translation_block: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+        let closure_covariance = mat3::mat_mul(
+            &mat3::mat_mul(&target_rotation, &translation_block),
+            &mat3::transpose(&target_rotation),
+        );
+        diag.closure_translation_covariance = closure_covariance;
+        // uninformative: the closure is no surer than the graph in any direction (its covariance minus the graph's is
+        // positive semidefinite; for an isotropic closure this is its variance >= the graph's largest eigenvalue)
+        let excess = mat3::sub_mat(&closure_covariance, &known);
+        if self.config.closure_uninformative_gate && mat3::jacobi_eigen(excess).0[0] >= 0.0 {
             return SearchStage::Done(rejected(diag, "uninformative", timing));
         }
         let window: Vec<usize> = (target_idx.saturating_sub(half_range)
@@ -1565,7 +1594,7 @@ impl ClosureSearch {
         diag.likelihood_ratio = ratio;
         diag.likelihood_width = width;
 
-        // the closure's variance per axis: its inliers' mean squared distance, as LIO-SAM takes ICP's fitness score
+        // recorded with the closure: its inliers' mean squared distance
         let score = icp.inlier_mean_square();
         // the closure measurement an alignment gives: the source keyframe moved by it, in the target's frame
         let measured = |rotation: &Mat3, translation: &Vec3| self.measured(rotation, translation);
@@ -1662,7 +1691,7 @@ impl ClosureSearch {
         diag.outcome = "accepted";
         SearchStage::Done(ClosureSearchResult {
             diag,
-            accepted: Some((rotation_offset, translation_offset, score)),
+            accepted: Some((rotation_offset, translation_offset, score, noise)),
             timing,
             retry: None,
         })
@@ -2405,7 +2434,7 @@ impl GscPgo {
         self.timing.degeneracy_s += timing.degeneracy_s;
         self.timing.extended_icp_s += timing.extended_icp_s;
         self.timing.search_s += timing.search_s;
-        let Some((rotation_offset, translation_offset, score)) = accepted else {
+        let Some((rotation_offset, translation_offset, score, noise)) = accepted else {
             if let Some((ranked, alternatives, tries)) = retry {
                 self.retry_alternative(&diag, ranked, alternatives, tries);
             }
@@ -2414,7 +2443,7 @@ impl GscPgo {
         };
         let (source, target) = (diag.source_id, diag.target_id as usize);
         self.record_search(diag);
-        self.commit_closure(source, target, rotation_offset, translation_offset, score);
+        self.commit_closure_with_noise(source, target, rotation_offset, translation_offset, score, noise);
     }
     /// Offer the rejected keyframe again at its next scan-context match while tries remain (`closure_alternative_places`).
     fn retry_alternative(
@@ -2516,7 +2545,8 @@ impl GscPgo {
         self.simplify_step();
     }
 
-    /// Commit a closure that passed every gate; the next `update` starts a solve with it.
+    /// Commit a closure known only by a scalar variance `score` (m², > 0) on every component, e.g. from a record without
+    /// the fit's covariance; the next `update` starts a solve with it.
     pub fn commit_closure(
         &mut self,
         source_id: usize,
@@ -2524,6 +2554,20 @@ impl GscPgo {
         rotation_offset: Mat3,
         translation_offset: Vec3,
         score: f64,
+    ) {
+        let noise = Noise::isotropic(score).expect("a committed closure's variance is positive");
+        self.commit_closure_with_noise(source_id, target_id, rotation_offset, translation_offset, score, noise);
+    }
+
+    /// Commit a closure that passed every gate, at its fit's `noise`; the next `update` starts a solve with it.
+    pub fn commit_closure_with_noise(
+        &mut self,
+        source_id: usize,
+        target_id: usize,
+        rotation_offset: Mat3,
+        translation_offset: Vec3,
+        score: f64,
+        noise: Noise,
     ) {
         // a closure committed directly (no search) has no search confidence or yank recorded
         let (fit_confidence, yank_stdevs) = self.committed_stats.take().unwrap_or((f64::NAN, f64::NAN));
@@ -2538,6 +2582,7 @@ impl GscPgo {
             rotation_offset,
             translation_offset,
             score,
+            noise,
             fit_confidence,
             yank_stdevs,
         });

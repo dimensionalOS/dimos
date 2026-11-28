@@ -53,6 +53,7 @@ fn residuals_measure_translation_and_heading_noise_apart() {
                     0.0,
                 ],
                 variances: [1e-8, 1e-8, reported_yaw, reported_xy, reported_xy, 1e-8],
+                noise: None,
             }
         })
         .collect();
@@ -77,6 +78,7 @@ fn residuals_measure_translation_and_heading_noise_apart() {
                     &mat3::sub(&ps, &pt),
                 ),
                 variances: [1e-8; 6],
+                noise: None,
             }
         })
         .collect();

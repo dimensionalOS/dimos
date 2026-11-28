@@ -84,6 +84,8 @@ pub struct IcpResult {
     pub fitness: f64,
     /// Fraction of source points overlapping the target (0..1).
     pub overlap: f64,
+    /// What the fit knows of its correction (`fit_information`), in the target cloud's frame; None under 7 residuals.
+    pub information: Option<[[f64; 6]; 6]>,
 }
 
 /// Align `source` onto `target` (indexed by `tree`) from the guess; not converged if < 3 correspondences remain.
@@ -223,11 +225,9 @@ pub fn icp_with_early_stop(
             previous_mse = mse;
         }
     }
-    let (fitness, overlap) = fit_quality(
-        &transform_cloud(source, &rotation, &translation),
-        tree,
-        params.inlier_squared_distance,
-    );
+    let moved = transform_cloud(source, &rotation, &translation);
+    let (fitness, overlap) = fit_quality(&moved, tree, params.inlier_squared_distance);
+    let information = fit_information(&moved, target, tree, params, &normals);
     IcpResult {
         converged,
         iterations,
@@ -237,7 +237,97 @@ pub fn icp_with_early_stop(
         translation,
         fitness,
         overlap,
+        information,
     }
+}
+
+/// The fit's information about its correction (Censi 2007): JᵀJ / σ² over the inlier pairs of the placed `moved` points,
+/// J the residuals' Jacobian in the step the fit takes (p -> p + ω x p + τ, `plane_fit` / `rigid_fit`, the target cloud's
+/// frame), σ² their variance with the fit's 6 dof taken out (Σ r² / (n - 6)); None under 7 residuals.
+fn fit_information(
+    moved: &[[f32; 3]],
+    target: &[[f32; 3]],
+    tree: &impl NearestIndex,
+    params: &IcpParams,
+    normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
+) -> Option<[[f64; 6]; 6]> {
+    let pairs: Vec<Correspondence> = moved
+        .par_iter()
+        .filter_map(|p| {
+            tree.nearest(p)
+                .filter(|&(_, d)| d as f64 <= params.inlier_squared_distance)
+                .map(|(i, d)| (*p, target[i], d, i))
+        })
+        .collect();
+    if params.point_to_plane {
+        pairs.par_iter().for_each(|&(_, _, _, i)| {
+            normal_at(i, target, tree, normals);
+        });
+    }
+    let mut information = [[0.0; 6]; 6];
+    let (mut squares, mut residuals, mut magnitude, mut used) = (0.0, 0usize, 0.0, 0usize);
+    for (p, q, _, i) in &pairs {
+        let (p, q) = (p.map(|v| v as f64), q.map(|v| v as f64));
+        // (Jacobian row, residual) per residual of this pair
+        let rows: Vec<([f64; 6], f64)> = if params.point_to_plane {
+            let Some(n) = normal_at(*i, target, tree, normals) else {
+                continue;
+            };
+            let row = [
+                p[1] * n[2] - p[2] * n[1],
+                p[2] * n[0] - p[0] * n[2],
+                p[0] * n[1] - p[1] * n[0],
+                n[0],
+                n[1],
+                n[2],
+            ];
+            vec![(row, (0..3).map(|k| (p[k] - q[k]) * n[k]).sum())]
+        } else {
+            // d(ω x p + τ)/d(ω, τ) = [-[p]x, I]
+            let skew = mat3::skew(&p);
+            (0..3)
+                .map(|a| {
+                    let mut row = [0.0; 6];
+                    for c in 0..3 {
+                        row[c] = -skew[a][c];
+                    }
+                    row[3 + a] = 1.0;
+                    (row, p[a] - q[a])
+                })
+                .collect()
+        };
+        for (row, residual) in rows {
+            for a in 0..6 {
+                for b in 0..6 {
+                    information[a][b] += row[a] * row[b];
+                }
+            }
+            squares += residual * residual;
+            residuals += 1;
+        }
+        magnitude += p.iter().map(|v| v * v).sum::<f64>();
+        used += 1;
+    }
+    if residuals <= 6 {
+        return None;
+    }
+    // σ² is no finer than the f32 points it is measured from: their rounding, uniform over an ulp (ulp² / 12)
+    let ulp = f32::EPSILON as f64 * (magnitude / used as f64).sqrt();
+    let variance = (squares / (residuals - 6) as f64).max(ulp * ulp / 12.0);
+    Some(information.map(|row| row.map(|v| v / variance)))
+}
+
+/// Target point `i`'s surface normal (`least_spread_direction` of its 10 nearest), found once per ICP.
+fn normal_at(
+    i: usize,
+    target: &[[f32; 3]],
+    tree: &impl NearestIndex,
+    normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
+) -> Option<[f64; 3]> {
+    *normals[i].get_or_init(|| {
+        let neighbours = tree.knn(&target[i], 10);
+        (neighbours.len() >= 3).then(|| least_spread_direction(target, &neighbours))
+    })
 }
 
 /// `icp_with_early_stop` against `target` voxelized at `resolution` (0 = full), fitness re-measured on the full `tree`.
@@ -268,7 +358,7 @@ pub fn icp_thinned(
 }
 
 impl IcpResult {
-    /// Overlapping points' mean squared distance (m²), used as a closure's per-axis variance (as LIO-SAM does).
+    /// Overlapping points' mean squared distance (m²).
     pub fn inlier_mean_square(&self) -> f64 {
         self.fitness * self.overlap
     }
@@ -483,12 +573,7 @@ fn plane_fit(
     tree: &impl NearestIndex,
     normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
 ) -> Option<(Mat3, Vec3)> {
-    let normal_of = |i: usize| {
-        *normals[i].get_or_init(|| {
-            let neighbours = tree.knn(&target[i], 10);
-            (neighbours.len() >= 3).then(|| least_spread_direction(target, &neighbours))
-        })
-    };
+    let normal_of = |i: usize| normal_at(i, target, tree, normals);
     // compute normals in parallel first; the sum below stays in order
     pairs.par_iter().for_each(|&(_, _, _, i)| {
         normal_of(i);
@@ -642,5 +727,62 @@ pub fn dump_icp(
             "closure_icp_dump_dir: could not write {}: {e}",
             path.display()
         );
+    }
+}
+
+#[cfg(test)]
+mod fit_information_tests {
+    use super::*;
+    use crate::big_picture_fit::Noise;
+
+    /// Points on z = height over a 4 m square, every 0.1 m.
+    fn plane(height: f32) -> Vec<[f32; 3]> {
+        (0..40)
+            .flat_map(|i| (0..40).map(move |j| [i as f32 * 0.1, j as f32 * 0.1, height]))
+            .collect()
+    }
+
+    /// One plane fixes only z, roll and pitch: the fit's covariance in the other directions is large and finite.
+    #[test]
+    fn a_plane_leaves_its_slide_and_spin_loose_but_finite() {
+        let target = plane(0.0);
+        let tree = KdTree::build(&target);
+        // the source sits 1 cm above, offset in-plane by half a spacing, so every residual is the same gap
+        let source: Vec<[f32; 3]> = plane(0.01).iter().map(|p| [p[0] + 0.05, p[1] + 0.05, p[2]]).collect();
+        let params = IcpParams {
+            max_iterations: 1,
+            max_correspondence_distance: 1.0,
+            inlier_squared_distance: 0.04,
+            point_to_plane: true,
+        };
+        let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
+            (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
+        let information = fit_information(&source, &target, &tree, &params, &normals).expect("enough residuals");
+        let noise = Noise::from_information(&information).expect("a positive direction");
+        let variance = |k: usize| noise.covariance[k][k];
+        assert!((0..6).all(|k| variance(k).is_finite() && variance(k) > 0.0), "{:?}", noise.covariance);
+        // z is held by every point; x, y and yaw by none
+        assert!(variance(3) > 1e6 * variance(5) && variance(4) > 1e6 * variance(5) && variance(2) > 1e6 * variance(5));
+    }
+
+    /// The whitening's square is the information: |U r|² = rᵀ I r, and the covariance is its inverse.
+    #[test]
+    fn noise_whitens_with_its_information() {
+        let a: [[f64; 6]; 6] = std::array::from_fn(|i| std::array::from_fn(|j| ((2 * i + 3 * j) % 5) as f64 - 1.5));
+        let information: [[f64; 6]; 6] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| (0..6).map(|k| a[k][i] * a[k][j]).sum::<f64>() + if i == j { 0.5 } else { 0.0 })
+        });
+        let noise = Noise::from_information(&information).unwrap();
+        for i in 0..6 {
+            for j in 0..6 {
+                let square: f64 = (0..6).map(|k| noise.whitening[k][i] * noise.whitening[k][j]).sum();
+                assert!((square - information[i][j]).abs() < 1e-9 * information[i][i].abs().max(1.0));
+                let identity: f64 = (0..6).map(|k| noise.covariance[i][k] * information[k][j]).sum();
+                assert!((identity - if i == j { 1.0 } else { 0.0 }).abs() < 1e-9);
+                if j < i {
+                    assert_eq!(noise.whitening[i][j], 0.0, "upper triangular");
+                }
+            }
+        }
     }
 }

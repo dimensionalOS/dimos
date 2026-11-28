@@ -32,6 +32,7 @@ fn between(poses: &[(Mat3, Vec3)], from: usize, to: usize, variances: [f64; 6]) 
         rotation: mat3::mat_mul(&back, &poses[to].0),
         translation: mat3::mat_vec(&back, &mat3::sub(&poses[to].1, &poses[from].1)),
         variances,
+        noise: None,
     }
 }
 
