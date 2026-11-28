@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! GNC's bent state (huge_l1, 0.0.6): wrong closures bend a long chain in GNC's loose rounds, then GNC rejects them all;
-//! the published map must be the all-rejected optimum (the odometry chain, cost 0), not a half-undone bend.
+//! GNC's bent state (huge_l1, 0.0.6): closures hundreds of metres off the odometry bend a long chain in GNC's loose
+//! rounds, then GNC rejects them all; the published map must be the all-rejected optimum (the odometry chain, cost 0),
+//! not a half-undone bend.
 
 use dimos_gsc_pgo::big_picture_fit::{solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
@@ -42,7 +43,7 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
     let odometry: Vec<Edge> = (1..KEYFRAMES)
         .map(|k| between(&poses, k - 1, k, [1e-8, 1e-8, 1e-5, STEP_VARIANCE, STEP_VARIANCE, STEP_VARIANCE]))
         .collect();
-    // three wrong closures: each claims a far end of the walk is back at an early keyframe, turned a little
+    // three closures far off the odometry: each puts a far end of the walk back at an early keyframe, turned a little
     let closures: Vec<Edge> = (0..3)
         .map(|i| Edge {
             translation: [0.0; 3],
@@ -72,7 +73,7 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
             landmark_warm_start_xy_variance_ladder: 0.0,
         },
     );
-    assert_eq!(solution.closure_weights, vec![0.0; 3], "GNC should reject every wrong closure");
+    assert_eq!(solution.closure_weights, vec![0.0; 3], "GNC should reject every closure that far off the odometry");
     assert!(solution.converged);
     let from_odometry = (0..KEYFRAMES)
         .map(|k| mat3::norm(&mat3::sub(&solution.positions[k], &poses[k].1)))
