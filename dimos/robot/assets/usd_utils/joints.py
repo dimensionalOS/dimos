@@ -68,8 +68,9 @@ def usd_joints(usd: str, root: Path | str | None = None) -> tuple[JointDescripti
     return (*joints, *_nested_fixed_joints(pxr, links, joints, taken))
 
 
-def usd_root_link(usd: str, root: Path | str | None = None) -> str:
-    """The body no joint or enclosing body holds; with none, the one body every joint hangs off."""
+def rigid_body_root(usd: str, root: Path | str | None = None) -> str:
+    """The robot's base body (e.g. Go2 base_link, G1 pelvis): the rigid body that no joint or enclosing body holds."""
+    # With none, the one body every joint hangs off.
     pxr = load_pxr()
     stage = open_stage(usd, root=root)
     links = _links_of(pxr, stage)
@@ -130,13 +131,6 @@ def _link_ancestor(pxr: Pxr, prim: Prim) -> Prim | None:
     return None
 
 
-def _claim(base: str, taken: set[str]) -> str:
-    """An ``unused_name`` for ``base``, added to ``taken``."""
-    name = unused_name(base, taken.__contains__)
-    taken.add(name)
-    return name
-
-
 def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list[JointDescription]:
     """One USD joint as joints whose frame is the child's: itself, plus a fixed joint off its anchor when a moving joint sits off the child's origin."""
     # UsdPhysics puts the joint at localPose0 in body0 and localPose1 in body1, so at rest child = parent_from_joint * inv(child_from_joint).
@@ -183,7 +177,7 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
         name=name,
         type=kind,
         parent_link=parent,
-        child_link=_claim(f"{name}_anchor", taken) if anchored else child,
+        child_link=unused_name(f"{name}_anchor", taken) if anchored else child,
         origin_xyz=_triple(child_xyz + child_rotation.apply(pos1) if anchored else child_xyz),
         origin_rpy=_rpy_of(child_rotation),
         lower=lower,
@@ -193,7 +187,7 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
     if not anchored:
         return [moving]
     anchor = JointDescription(
-        name=_claim(f"{name}_anchor_fixed", taken),
+        name=unused_name(f"{name}_anchor_fixed", taken),
         type="fixed",
         parent_link=moving.child_link,
         child_link=child,
@@ -215,7 +209,7 @@ def _nested_fixed_joints(
         xyz, rotation = _decompose(pxr, _pose_in(pxr, prim, ancestor))
         fixed.append(
             JointDescription(
-                name=_claim(f"{prim.GetName()}_fixed", taken),
+                name=unused_name(f"{prim.GetName()}_fixed", taken),
                 type="fixed",
                 parent_link=frame_path(ancestor),
                 child_link=name,
