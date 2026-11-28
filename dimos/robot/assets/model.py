@@ -187,9 +187,9 @@ class UsdModel:
     @property
     def root_link(self) -> str:
         """The root link's frame: its prim path without the leading "/", e.g. ``go2/base``."""
-        from dimos.robot.assets.usd_utils.joints import usd_root_link
+        from dimos.robot.assets.usd_utils.joints import rigid_body_root
 
-        return usd_root_link(self.usd, self.asset_root)
+        return rigid_body_root(self.usd, self.asset_root)
 
     @property
     def top_frame(self) -> str:

@@ -47,7 +47,11 @@ from dimos.sim2.sim import (
 
 # The logistics room's frame a dog mounts on, and so the dog's namespace.
 _SPOT = "logistics/dog"
-_ROOM = UsdModel.from_file(LOGISTICS).with_frames({"dog": ("logistics", (0, 0, 0), (0, 0, 0))}).usd
+_ROOM = UsdModel.from_file(LOGISTICS).usd.replace(
+    'def Scope "spawns"',
+    'def Xform "dog" {\n}\ndef Scope "spawns"',
+    1,
+)
 
 
 def _dog(namespace: str = _SPOT) -> str:
