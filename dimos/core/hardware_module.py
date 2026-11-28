@@ -27,7 +27,7 @@ from pydantic import model_validator
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
-from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles
+from dimos.core.hardware_files import HardwareFiles
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig, _frame_ids
 from dimos.msgs.files.FileInfo import FileInfo
@@ -361,12 +361,10 @@ class HardwareModule(TfModule):
         try:
             files = self._hardware_files
         except ImportError:
-            if request.uri == HARDWARE_USD:
-                self.hardware_file_response.publish(FileInfo(HARDWARE_USD))
+            # A header with no sha256: what this module cannot provide here.
+            self.hardware_file_response.publish(FileInfo(request.uri))
             return
-        reply = files.reply(request)
-        if reply is not None:
-            self.hardware_file_response.publish(reply)
+        self.hardware_file_response.publish(files.reply(request))
 
     @property
     def attach_frame(self) -> str:
