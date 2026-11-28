@@ -104,11 +104,11 @@ def compile_world(
     shorten(world, ids=owners)
     for robot in robots:
         standing = resolved(
-            [body.name for body in world.bodies], f"{robot.robot_id}/{robot.root_body}"
+            [body.name for body in world.bodies], f"{robot.robot_id}/{robot.model.root_link}"
         )
         if standing is None:
             raise ValueError(
-                f"{robot.robot_id}: no body {robot.root_body!r} in the world; a robot is in the "
+                f"{robot.robot_id}: no body {robot.model.root_link!r} in the world; a robot is in the "
                 f"world by being mounted, so mount it onto a frame of the scene"
             )
     for key in list(world.keys) if robots else ():
