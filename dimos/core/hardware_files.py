@@ -63,11 +63,6 @@ def hardware_file_topics(namespace: str) -> tuple[str, str]:
     return f"{prefix}hardware_file_request", f"{prefix}hardware_file_response"
 
 
-def is_relative_uri(uri: str) -> bool:
-    """Whether a uri stays inside the module: not absolute, and never stepping up with ``..``."""
-    return bool(uri) and not uri.startswith("/") and ".." not in uri.split("/")
-
-
 def declared_hashes(usd: str) -> dict[str, str | None]:
     """Each file a layer names, with the sha256 the assetInfo of the prim naming it declares, if it declares one."""
     pxr = load_pxr()
