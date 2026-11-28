@@ -17,44 +17,26 @@
 
 use rayon::prelude::*;
 
+use crate::closure_check::connection_fit::least_spread_direction;
 use crate::mat3;
 use crate::pointcloud::KdTree;
 
-/// Normal spread (smallest scatter eigenvalue / trace): ~0 = corridor/plane (ICP can slide), 1/3 = max; -1 if <20 points.
-pub fn degeneracy(cloud: &[[f32; 3]]) -> f32 {
-    if cloud.len() < 20 {
-        return -1.0;
-    }
+/// Normal spread (smallest scatter eigenvalue / trace): ~0 = corridor/plane (ICP can slide), 1/3 = max; -1 without a
+/// normal. A point's normal is the least-spread direction of the points within `squared_radius` (its grid neighbourhood,
+/// `connection_fit::grid_neighbourhood`) when they are at least the 3 a plane needs.
+pub fn degeneracy(cloud: &[[f32; 3]], squared_radius: f64) -> f32 {
     let tree = KdTree::build(cloud);
-    // each point's normal: the least-spread direction of its 10 nearest neighbours
     let normals: Vec<[f64; 3]> = cloud
         .par_iter()
         .filter_map(|p| {
-            let neighbours = tree.knn(p, 10);
+            let neighbours = tree.within(p, squared_radius as f32);
             if neighbours.len() < 3 {
                 return None;
             }
-            let n = neighbours.len() as f64;
-            let mut mean = [0.0; 3];
-            for &(i, _) in &neighbours {
-                for k in 0..3 {
-                    mean[k] += cloud[i][k] as f64 / n;
-                }
-            }
-            let mut covariance = [[0.0; 3]; 3];
-            for &(i, _) in &neighbours {
-                let d = [0, 1, 2].map(|k| cloud[i][k] as f64 - mean[k]);
-                for a in 0..3 {
-                    for b in 0..3 {
-                        covariance[a][b] += d[a] * d[b];
-                    }
-                }
-            }
-            let (_, vectors) = mat3::jacobi_eigen(covariance);
-            Some([vectors[0][0], vectors[1][0], vectors[2][0]])
+            Some(least_spread_direction(cloud, &neighbours))
         })
         .collect();
-    if normals.len() < 20 {
+    if normals.is_empty() {
         return -1.0;
     }
     let mut scatter = [[0.0; 3]; 3];

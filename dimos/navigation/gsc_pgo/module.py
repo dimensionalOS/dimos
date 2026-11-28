@@ -93,13 +93,15 @@ class PGOConfig(NativeModuleConfig):
 
     # Loop closure knobs
     closure_search_radius: float = 3.0
-    # ICP pairs points only within this distance (m)
+    # a source point this close (m) to the target overlaps it (refinement pairing, inliers, normal/thickness patch);
+    # rule: the largest gap between the same surface seen twice after a correct fit (0.0.6's value, not derived)
     closure_icp_inlier_distance_m: float = 0.3872983346207417
-    # reject a closure whose ICP rms inlier distance (m) is larger
+    # reject a closure whose fitness (inlier mean square / overlap) exceeds this squared (m); rule: the inlier distance
     closure_icp_max_fitness_m: float = 0.3872983346207417
     # closure ICP minimises gaps along surface normals (point-to-plane); False = point-to-point
     closure_icp_point_to_plane: bool = True
-    # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full)
+    # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full); rule: the coarsest grid that
+    # keeps the structure a fit aligns on (also sets the closure covariance's grid floor)
     closure_icp_target_resolution_m: float = 0.15
     # stop single-scan ICP once its fitness can no longer pass the gate
     closure_icp_early_stop: bool = True
@@ -115,7 +117,8 @@ class PGOConfig(NativeModuleConfig):
     submap_resolution: float = 0.1
     # min occupied Scan-Context cells (0 = off)
     closure_min_occupancy: int = 80
-    # ICP degeneracy (observability) gate; higher = fewer false matches (0 = off)
+    # ICP degeneracy (observability) gate: least share of the normals' scatter along the weakest direction (0 = off,
+    # 1/3 = isotropic); 0.0.6's value, not derived
     closure_min_degeneracy: float = 0.05
 
     # keyframe dump file for offline checks (f64 ts, raw xyz+q, corrected xyz+q); "" = none
@@ -190,6 +193,9 @@ class PGOConfig(NativeModuleConfig):
     closure_alternative_places: bool = True
     # closure likelihood ratio ignores source points no target scan saw
     closure_likelihood_visibility: bool = True
+    # the likelihood's width (median thickness and spacing) is measured on about this many points per cloud; the
+    # median's standard error is ~1.25/sqrt(this) of the spread, the compute linear in it
+    closure_likelihood_width_samples: int = 500
     # learn the odometry noise scale from kept closures (max likelihood)
     learned_odometry_error_estimate_from_closures: bool = True
     # noise learner reads only pairwise-consistent (PCM core) kept closures
@@ -207,9 +213,9 @@ class PGOConfig(NativeModuleConfig):
     landmark_warm_start_xy_variance_scale: float = 1000.0
     # ...then xy stiffens stage by stage (scale divided by this each time) so every stage's LM converges
     landmark_warm_start_xy_variance_ladder: float = 10.0
-    # closure-verification ICP: iteration cap and correspondence gate (m)
+    # closure ICP iteration cap: a compute budget per fit (the single fit's pairing distance is derived from
+    # closure_search_radius, the scan reach and a scan-context sector)
     closure_icp_max_iterations: int = 50
-    closure_icp_max_correspondence_m: float = 10.0
 
     # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
     closure_gnc_inlier_probability: float = 0.95

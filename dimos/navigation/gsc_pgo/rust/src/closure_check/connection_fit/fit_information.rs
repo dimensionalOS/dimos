@@ -43,7 +43,7 @@ pub(crate) fn fit_information(
         .collect();
     if params.point_to_plane {
         pairs.par_iter().for_each(|&(_, _, _, i)| {
-            normal_at(i, target, tree, normals);
+            normal_at(i, target, tree, normals, params.normal_squared_radius);
         });
     }
     let mut information = [[0.0; 6]; 6];
@@ -56,7 +56,7 @@ pub(crate) fn fit_information(
         let (p, q) = (p.map(|v| v as f64), q.map(|v| v as f64));
         // (Jacobian row, residual) per residual of this pair
         let rows: Vec<([f64; 6], f64)> = if params.point_to_plane {
-            let Some(n) = normal_at(*i, target, tree, normals) else {
+            let Some(n) = normal_at(*i, target, tree, normals, params.normal_squared_radius) else {
                 continue;
             };
             let row = [
@@ -153,6 +153,8 @@ mod fit_information_tests {
             max_correspondence_distance: 1.0,
             inlier_squared_distance: 0.04,
             point_to_plane: true,
+            normal_squared_radius: 0.03,
+            settled_motion: 0.0,
         };
         let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
             (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
@@ -202,6 +204,8 @@ mod fit_information_tests {
             max_correspondence_distance: 1.0,
             inlier_squared_distance: 0.3872983346207417f64.powi(2),
             point_to_plane: true,
+            normal_squared_radius: crate::closure_check::connection_fit::grid_neighbourhood(0.05),
+            settled_motion: 0.0,
         };
         let covariance = |source: &[[f32; 3]]| {
             let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
@@ -248,6 +252,8 @@ mod fit_information_tests {
             max_correspondence_distance: 1.0,
             inlier_squared_distance: 0.3872983346207417f64.powi(2),
             point_to_plane: true,
+            normal_squared_radius: 0.03,
+            settled_motion: 0.0,
         };
         let floor = quantization_floor(0.15, 0.1, 12.0);
         let noise = |source: &[[f32; 3]]| {

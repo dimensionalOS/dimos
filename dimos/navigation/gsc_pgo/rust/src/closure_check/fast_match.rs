@@ -81,7 +81,10 @@ impl ClosureSearch {
         };
         let (t0, built_before) = (std::time::Instant::now(), built_s.get());
         diag.degeneracy_min = memo("deg", &mut || {
-            vec![uniqueness::degeneracy(source_cloud()) as f64]
+            vec![uniqueness::degeneracy(
+                source_cloud(),
+                crate::closure_check::connection_fit::grid_neighbourhood(self.config.submap_resolution),
+            ) as f64]
         })[0] as f32;
         timing.degeneracy_s += t0.elapsed().as_secs_f64() - (built_s.get() - built_before);
         if degenerate(diag.degeneracy_min) {
@@ -123,9 +126,11 @@ impl ClosureSearch {
                 &init_translation,
                 &IcpParams {
                     max_iterations: self.config.closure_icp_max_iterations as usize,
-                    max_correspondence_distance: self.config.closure_icp_max_correspondence_m,
+                    max_correspondence_distance: self.seed_correspondence_distance(),
                     inlier_squared_distance: self.config.closure_inlier_squared_distance(),
                     point_to_plane: self.config.closure_icp_point_to_plane,
+                    normal_squared_radius: crate::closure_check::connection_fit::grid_neighbourhood(self.single_fit_target_grid()),
+                    settled_motion: self.grid_resolution(self.single_fit_target_grid()),
                 },
                 self.config
                     .closure_icp_early_stop
@@ -239,7 +244,8 @@ impl ClosureSearch {
         );
 
         self.score_candidate(&mut diag);
-        // the solve's record on closures that pulled about as hard as this one, so a gentle closure isn't charged for rejected hard pullers
+        // the solve's record on closures that pulled about as hard as this one, so a gentle closure isn't charged for rejected hard pullers:
+        // a Gaussian kernel of one yank sd (the yank's own noise unit), and Laplace's rule of succession (uniform prior) on the share kept
         let (kept, judged) =
             self.judged_yanks
                 .iter()

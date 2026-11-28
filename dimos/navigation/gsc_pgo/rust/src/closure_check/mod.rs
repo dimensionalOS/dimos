@@ -238,11 +238,28 @@ impl ClosureSearch {
         let target = (self.key_poses.rotation(self.target_idx), self.key_poses.position(self.target_idx));
         let measurement = self.measured(&icp.rotation, &icp.translation);
         let information = crate::closure_check::alignment_memo::closure_information(&icp.information?, (&target.0, &target.1), (&measurement.0, &measurement.1));
-        // the source is stored on the submap grid; the target stack is too, then thinned to the ICP target grid
-        let source_grid = self.config.submap_resolution;
-        let target_grid = self.config.closure_icp_target_resolution_m.max(source_grid);
-        let floor = crate::closure_check::connection_fit::quantization_floor(target_grid, source_grid, self.mean_reach);
+        let floor = crate::closure_check::connection_fit::quantization_floor(
+            self.single_fit_target_grid(),
+            self.config.submap_resolution,
+            self.mean_reach,
+        );
         crate::closure_check::connection_fit::closure_noise(&information, &floor)
+    }
+    /// The single fit's target grid (m): the target stack is on the submap grid, then thinned to the ICP target grid.
+    pub(crate) fn single_fit_target_grid(&self) -> f64 {
+        self.config.closure_icp_target_resolution_m.max(self.config.submap_resolution)
+    }
+    /// The finest a fit against a target on `target_grid` resolves (m): the grid floor's translation sd per axis
+    /// (`quantization_floor`; the source is on the submap grid).
+    pub(crate) fn grid_resolution(&self, target_grid: f64) -> f64 {
+        crate::closure_check::connection_fit::quantization_floor(target_grid, self.config.submap_resolution, 0.0)[3].sqrt()
+    }
+    /// How far the single fit pairs a source point (m): as far as its seed can be off. The seed sits at the target's
+    /// position (a same place is within `closure_search_radius` of it) turned by the scan-context yaw (off by up to a
+    /// sector, which moves a point at the mean scan reach R by its chord 2 R sin(min(π / sectors, π / 2))).
+    pub(crate) fn seed_correspondence_distance(&self) -> f64 {
+        let half_sector = (std::f64::consts::PI / self.scan_context_config.n_sectors as f64).min(std::f64::consts::FRAC_PI_2);
+        self.config.closure_search_radius + 2.0 * self.mean_reach * half_sector.sin()
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
@@ -273,7 +290,8 @@ impl ClosureSearch {
         }
     }
 
-    /// `connection_fit::likelihood_ratio` of `source` moved by `icp` against `target`, out to the ICP match distance.
+    /// `connection_fit::likelihood_ratio` of `source` moved by `icp` against `target`. A wrong placement puts a point
+    /// anywhere within the scan's extent of the nearest structure, so the alternative is uniform out to the mean scan reach.
     pub(crate) fn likelihood_ratio(
         &self,
         source: &[[f32; 3]],
@@ -283,15 +301,12 @@ impl ClosureSearch {
         target_ids: &[usize],
     ) -> (f64, usize, f64) {
         let moved = transform_cloud(source, &icp.rotation, &icp.translation);
+        let (inliers, samples) = (self.config.closure_inlier_squared_distance(), self.config.closure_likelihood_width_samples);
+        // both clouds are stacked on the submap grid
+        let neighbourhood = connection_fit::grid_neighbourhood(self.config.submap_resolution);
         if !self.config.closure_likelihood_visibility {
             let tree_points = KdTree::build(target);
-            return connection_fit::likelihood_ratio(
-                &moved,
-                target,
-                &tree_points,
-                self.config.closure_icp_max_correspondence_m,
-                None,
-            );
+            return connection_fit::likelihood_ratio(&moved, target, &tree_points, self.mean_reach, inliers, neighbourhood, samples, None);
         }
         let views: Vec<connection_fit::RangeImage> = target_ids
             .iter()
@@ -305,20 +320,15 @@ impl ClosureSearch {
                 ))
             })
             .collect();
-        connection_fit::likelihood_ratio(
-            &moved,
-            target,
-            tree,
-            self.config.closure_icp_max_correspondence_m,
-            Some((self.config.closure_inlier_squared_distance(), &views)),
-        )
+        connection_fit::likelihood_ratio(&moved, target, tree, self.mean_reach, inliers, neighbourhood, samples, Some(&views))
     }
 
     /// The ICP cache key suffix: what besides the pair changes a cloud computation's result.
     pub(crate) fn icp_key_suffix(&self) -> String {
-        // ":ne": the stored information counts independent residuals (`fit_information`), so older entries miss
+        // ":ne": the stored information counts independent residuals (`fit_information`); ":fp": fixed-point stop,
+        // settled cap, radius normals, derived pairing distance and reach-wide likelihood; older entries miss
         format!(
-            ":ne{}{}{}",
+            ":ne:fp{}{}{}",
             if self.config.closure_icp_point_to_plane {
                 ":pl"
             } else {

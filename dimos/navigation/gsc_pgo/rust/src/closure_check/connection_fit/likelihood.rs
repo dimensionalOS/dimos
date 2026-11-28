@@ -20,15 +20,17 @@ use rayon::prelude::*;
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{KdTree, NearestIndex};
 
-/// (median local thickness over 10-NN, median NN spacing) in meters, sampled on ~500 points.
-pub fn noise_and_spacing(cloud: &[[f32; 3]], tree: &impl NearestIndex) -> (f64, f64) {
-    let step = (cloud.len() / 500).max(1);
+/// (median local thickness, median NN spacing) in meters over about `samples` evenly strided points: a point's thickness
+/// is the sd along the least-spread direction of the points within `squared_radius` of it (its grid neighbourhood,
+/// `grid_neighbourhood`), when they are at least the 3 a plane needs.
+pub fn noise_and_spacing(cloud: &[[f32; 3]], tree: &impl NearestIndex, squared_radius: f64, samples: usize) -> (f64, f64) {
+    let step = (cloud.len() / samples.max(1)).max(1);
     let (mut thickness, mut gaps) = (Vec::new(), Vec::new());
     for p in cloud.iter().step_by(step) {
-        let neighbours = tree.knn(p, 10);
-        if let Some(&(_, d)) = neighbours.get(1) {
+        if let Some(&(_, d)) = tree.knn(p, 2).get(1) {
             gaps.push((d as f64).sqrt());
         }
+        let neighbours = tree.within(p, squared_radius as f32);
         if neighbours.len() >= 3 {
             thickness.push(least_spread(cloud, &neighbours).max(0.0).sqrt());
         }
@@ -115,7 +117,7 @@ impl RangeBins {
     }
     fn bin(&self, q: &[f64; 3]) -> Option<(usize, f64)> {
         let range = mat3::norm(q);
-        if range <= f64::EPSILON {
+        if range == 0.0 {
             return None;
         }
         let azimuth = q[1].atan2(q[0]) + std::f64::consts::PI;
@@ -159,23 +161,32 @@ impl RangeImage {
 }
 
 /// (mean log ratio/point, half-normal vs uniform-to-`reach`; points; width); `visible`: only inliers + seen-through points.
+/// The width is the clouds' thicknesses and half their coarser spacing (how far a point can sit from the nearest sample of
+/// its surface), independent so added in quadrature, and never under the f32 points' rounding (ulp / sqrt(12)).
+#[allow(clippy::too_many_arguments)]
 pub fn likelihood_ratio(
     source: &[[f32; 3]],
     target: &[[f32; 3]],
     target_tree: &impl NearestIndex,
     reach: f64,
-    visible: Option<(f64, &[RangeImage])>,
+    inlier_squared_distance: f64,
+    neighbourhood: f64,
+    samples: usize,
+    visible: Option<&[RangeImage]>,
 ) -> (f64, usize, f64) {
     if source.len() < 3 || target.len() < 3 {
         return (f64::NEG_INFINITY, 0, f64::NAN);
     }
     let source_tree = KdTree::build(source);
-    let (source_noise, source_gap) = noise_and_spacing(source, &source_tree);
-    let (target_noise, target_gap) = noise_and_spacing(target, target_tree);
+    let (source_noise, source_gap) = noise_and_spacing(source, &source_tree, neighbourhood, samples);
+    let (target_noise, target_gap) = noise_and_spacing(target, target_tree, neighbourhood, samples);
+    let magnitude = (source.iter().map(|p| p.iter().map(|&v| (v as f64).powi(2)).sum::<f64>()).sum::<f64>()
+        / source.len() as f64)
+        .sqrt();
     let width = source_noise
         .hypot(target_noise)
         .hypot(source_gap.max(target_gap) / 2.0)
-        .max(f64::EPSILON);
+        .max(f32::EPSILON as f64 * magnitude / 12f64.sqrt());
     let log_good_peak = (2.0 / (width * (2.0 * std::f64::consts::PI).sqrt())).ln();
     let log_bad = (1.0 / reach).ln();
     let ratios: Vec<f64> = source
@@ -183,7 +194,7 @@ pub fn likelihood_ratio(
         .filter_map(|p| {
             let squared = target_tree.nearest(p)?.1 as f64;
             let d = match visible {
-                Some((inlier_squared_distance, views)) => {
+                Some(views) => {
                     if squared > inlier_squared_distance && !views.iter().any(|v| v.sees_through(p, width)) {
                         return None;
                     }

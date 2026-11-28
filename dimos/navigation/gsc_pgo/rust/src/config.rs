@@ -135,13 +135,21 @@ pub struct Config {
     /// Rule: the offset between two visits' paths at which their scans still share most of their structure (under the
     /// scan reach; a corridor's width indoors).
     pub closure_search_radius: f64,
-    /// ICP pairs a source point with its nearest target point only within this distance (m).
+    /// A source point within this distance (m) of its nearest target point overlaps it: the refinement's pairing gate,
+    /// the fitness's inliers, the patch a surface normal and a point's thickness are fit over. Rule: the largest gap
+    /// between the same surface seen on two visits after a correct fit (both clouds' grids, the lidar's noise, the
+    /// submap's own odometry distortion); larger lets a wrong fit's points count as overlapping. 0.387 m (sqrt 0.15 m²,
+    /// the old squared cutoff) is 0.0.6's, not derived.
     pub closure_icp_inlier_distance_m: f64,
-    /// A closure whose ICP fit has a larger rms inlier distance (m, sqrt of the fitness) is rejected.
+    /// A closure whose fitness (inlier mean squared distance / overlap) exceeds this squared (m) is rejected. Rule: the
+    /// inlier distance (the default): a fully overlapping fit never fails it (every inlier is within it), and a fit
+    /// fails as its overlap falls under its inliers' mean square / this²; smaller also rejects close but loose fits.
     pub closure_icp_max_fitness_m: f64,
     /// Point-to-plane closure ICP (false = point-to-point).
     pub closure_icp_point_to_plane: bool,
-    /// Single-scan ICP aligns against the target voxelized at this (m; fitness/overlap still use the full target); 0 = full target.
+    /// Single-scan ICP aligns against the target voxelized at this (m; fitness/overlap still use the full target); 0 =
+    /// the full target. Rule: the coarsest grid that still keeps the structure the fit aligns on (well under the inlier
+    /// distance); coarser is faster and raises the closure covariance's grid floor ((this² + submap_resolution²) / 12).
     pub closure_icp_target_resolution_m: f64,
     /// Single-scan ICP stops early (an ICP reject) once its fitness can no longer pass `closure_icp_max_fitness_m`².
     pub closure_icp_early_stop: bool,
@@ -158,7 +166,11 @@ pub struct Config {
     /// Structure-spread gate: minimum occupied Scan-Context cells. 0 disables. Rule: the fewest cells (of rings x
     /// sectors) a scan must fill to be told apart from other places; open ground or a scan of one wall fills few.
     pub closure_min_occupancy: i32,
-    /// Observability gate (Zhang 2016 / X-ICP degeneracy factor). 0 disables.
+    /// Observability gate (Zhang 2016 / X-ICP degeneracy factor): the share of a scan's surface-normal scatter along its
+    /// least-constrained direction (0 = a plane or corridor a fit can slide along, 1/3 = every direction equally) under
+    /// which it is not fit. 0 disables. Rule: the least share of the scan's surfaces that must face its weakest direction
+    /// for a single fit to pin it; the fit's covariance already widens along weak directions, so this only spares the
+    /// fit's compute. 0.05 is 0.0.6's, not derived.
     pub closure_min_degeneracy: f64,
     /// k (> 0) in the yank gate's required confidence 1 - exp(-yank_stdevs^2 / 2k^2): the yank is measured in k
     /// predicted standard deviations. Rule: 1 when the graph's and the closure's covariances are as stated; k > 1 widens
@@ -216,9 +228,11 @@ pub struct Config {
     /// How the solve undoes the bend GNC's looser rounds put in before it rejected the closures behind it ("rc4": rounds
     /// warm-start, the final solve also runs from the start and the lower cost wins; "gtsam": every round from the start).
     pub gnc_bent_state_handling: crate::solve::GncBentState,
-    /// Closure-verification ICP: iteration cap and correspondence gate (m).
+    /// Closure ICP iteration cap (single fit and each extension round; the single fit's pairing distance is derived,
+    /// `ClosureSearch::seed_correspondence_distance`). Rule: a compute budget, the most nearest-neighbour passes one fit
+    /// may cost (the deterministic job estimates cover it); see `connection_fit::icp_with_early_stop` for a fit still
+    /// moving at the cap.
     pub closure_icp_max_iterations: u64,
-    pub closure_icp_max_correspondence_m: f64,
     /// The chance, in (0, 1), that GNC keeps a closure whose error is as its fit's covariance states: 1 minus it is the
     /// share of such closures you accept losing for a tighter cutoff on the rest (chi-square on the closure's dof; it
     /// also sets the polish's Huber threshold, PCM's and the same-place test's cutoffs). 0.95 is 0.0.6's; GTSAM's default
@@ -273,6 +287,10 @@ pub struct Config {
     pub closure_alternative_places_min_pressure: f64,
     /// Score only source points a target scan could see (`connection_fit::likelihood_ratio`).
     pub closure_likelihood_visibility: bool,
+    /// The likelihood's width (the clouds' median thickness and spacing) is measured on about this many points per cloud
+    /// (> 0). Rule: a sample median's standard error is about 1.25 / sqrt(this) of the spread over points (~6% at 500);
+    /// the compute is linear in it.
+    pub closure_likelihood_width_samples: usize,
     /// Estimate the odometry noise variances from kept closures (`learned_odometry_error_estimate`); logged only, nothing uses them.
     pub learned_odometry_error_estimate_from_closures: bool,
     /// Noise learner reads only kept closures that agree pairwise around raw-odometry cycles (the PCM core).
@@ -341,6 +359,9 @@ impl Config {
         }
         if !(self.closure_yank_gate_width > 0.0) {
             return Err(format!("closure_yank_gate_width must be > 0 (got {})", self.closure_yank_gate_width));
+        }
+        if self.closure_likelihood_width_samples == 0 {
+            return Err("closure_likelihood_width_samples must be > 0".to_string());
         }
         if !(self.scan_reach_share > 0.0 && self.scan_reach_share <= 1.0) {
             return Err(format!("scan_reach_share must be in (0, 1] (got {})", self.scan_reach_share));
@@ -445,7 +466,6 @@ impl Default for Config {
             closure_extended_icp_max_keyframes: 16,
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
-            closure_icp_max_correspondence_m: 10.0,
             closure_gnc_inlier_probability: 0.95,
             closure_gnc_mu_growth: 1.4,
             closure_uninformative_gate: true,
@@ -470,6 +490,7 @@ impl Default for Config {
             closure_alternative_places: true,
             closure_alternative_places_min_pressure: 0.8,
             closure_likelihood_visibility: true,
+            closure_likelihood_width_samples: 500,
             learned_odometry_error_estimate_from_closures: true,
             odometry_error_estimate_evidence_core: true,
             pressure_check_frequency: 5,

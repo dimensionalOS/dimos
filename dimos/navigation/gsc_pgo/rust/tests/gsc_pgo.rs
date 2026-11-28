@@ -114,6 +114,8 @@ fn icp_recovers_known_transform() {
             max_correspondence_distance: 10.0,
             inlier_squared_distance: 0.15,
             point_to_plane: true,
+            normal_squared_radius: 0.03,
+            settled_motion: 0.0,
         },
     );
     assert!(result.converged, "ICP must converge on a clean pair");
@@ -139,19 +141,19 @@ fn cloud_degeneracy_separates_planes_from_corners() {
             plane.push([i as f32 * 0.2, j as f32 * 0.2, 0.0]);
         }
     }
-    let e_min = degeneracy(&plane);
+    let e_min = degeneracy(&plane, 0.15);
     assert!(
         (0.0..0.01).contains(&e_min),
         "flat plane is degenerate: e_min {e_min}"
     );
 
     let corner = synthetic_corner_cloud();
-    let e_min = degeneracy(&corner);
+    let e_min = degeneracy(&corner, 0.15);
     assert!(
         e_min > 0.15,
         "corner scene constrains all axes: e_min {e_min}"
     );
 
-    // too few points -> the -1 sentinel
-    assert_eq!(degeneracy(&plane[..10]), -1.0);
+    // no point with the 3 neighbours a plane needs -> the -1 sentinel
+    assert_eq!(degeneracy(&plane[..2], 0.15), -1.0);
 }

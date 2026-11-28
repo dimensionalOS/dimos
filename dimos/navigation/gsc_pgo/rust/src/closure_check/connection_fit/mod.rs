@@ -17,7 +17,7 @@
 
 use fit_information::fit_information;
 pub(crate) use fit_information::{closure_noise, quantization_floor};
-use likelihood::least_spread_direction;
+pub(crate) use likelihood::least_spread_direction;
 
 mod fit_information;
 mod likelihood;
@@ -40,6 +40,11 @@ pub struct IcpParams {
     pub inlier_squared_distance: f64,
     /// Minimise distance along the target normal instead of point-to-point, letting points slide along surfaces.
     pub point_to_plane: bool,
+    /// m²: a target point's normal is fit to the target points within this of it (`grid_neighbourhood`).
+    pub normal_squared_radius: f64,
+    /// Meters: the finest the measurement resolves, the clouds' grid floor sd (`quantization_floor`); a step moving the
+    /// points less than this has settled (what it still moves is below what the closure can tell).
+    pub settled_motion: f64,
 }
 
 /// Why an ICP stopped iterating.
@@ -48,10 +53,12 @@ pub enum IcpStop {
     Converged,
     /// The fit could no longer get under the gate's fitness (`icp_with_early_stop`).
     EarlyStop,
-    /// It ran `max_iterations` (reported as converged).
+    /// It ran `max_iterations` still moving more than `IcpParams::settled_motion` (not converged).
     MaxIterations,
     /// Fewer than three correspondences, or no step could be solved for.
     Diverged,
+    /// It ran `max_iterations` and its last step moved the points less than `IcpParams::settled_motion` (converged).
+    Settled,
 }
 
 impl IcpStop {
@@ -61,6 +68,7 @@ impl IcpStop {
             IcpStop::EarlyStop => "early_stop",
             IcpStop::MaxIterations => "max_iterations",
             IcpStop::Diverged => "diverged",
+            IcpStop::Settled => "settled",
         }
     }
     pub fn code(self) -> u8 {
@@ -72,6 +80,7 @@ impl IcpStop {
             IcpStop::EarlyStop,
             IcpStop::MaxIterations,
             IcpStop::Diverged,
+            IcpStop::Settled,
         ]
         .get(code as usize)
         .copied()
@@ -110,7 +119,14 @@ pub fn icp(
     icp_with_early_stop(source, target, tree, rotation, translation, params, None)
 }
 
-/// `icp` that gives up when, extrapolating its improvement since settling, fitness cannot reach `fail_fitness` (m²).
+/// `icp` that gives up once its fitness cannot reach `fail_fitness` (m²) even if every remaining iteration improved it as
+/// much as the largest improvement since it settled (a step under `IcpParams::settled_motion`; in refinement improvements
+/// shrink, so this never stops a fit that would get there).
+///
+/// Converged: at a fixed point to the data's precision, a step that moves the points less than the f32 rounding of their
+/// coordinates (ε32 x their RMS distance from the origin) or changes the pairs' mean squared distance by less than the f32
+/// rounding of the squared distances (relative ε32). At `max_iterations` (a compute budget) a fit whose last step had
+/// settled is converged (`IcpStop::Settled`), else not (`IcpStop::MaxIterations`).
 pub fn icp_with_early_stop(
     source: &[[f32; 3]],
     target: &[[f32; 3]],
@@ -121,8 +137,9 @@ pub fn icp_with_early_stop(
     fail_fitness: Option<f64>,
 ) -> IcpResult {
     let (mut rotation, mut translation) = (*rotation, *translation);
-    let mut fitness_history: Vec<f64> = Vec::new();
-    let mut settled_from: Option<usize> = None;
+    let mut previous_fitness: Option<f64> = None;
+    // the largest fitness improvement since the fit settled; None while it moves more than it resolves
+    let mut settled_best: Option<f64> = None;
     let mut converged = false;
     let (mut iterations, mut stop) = (0u32, IcpStop::Diverged);
     let limit = (params.max_correspondence_distance * params.max_correspondence_distance) as f32;
@@ -151,6 +168,9 @@ pub fn icp_with_early_stop(
         .sum::<f64>()
         / source.len().max(1) as f64)
         .sqrt();
+    // the f32 resolution of the placed points: ε32 x their RMS distance from the origin
+    let placed_centroid = mat3::add(&mat3::mat_vec(&rotation, &centroid), &translation);
+    let rounding = f32::EPSILON as f64 * (mat3::norm(&placed_centroid).powi(2) + spread * spread).sqrt();
     if !source.is_empty() && !target.is_empty() {
         for iteration in 1..=params.max_iterations {
             iterations = iteration as u32;
@@ -167,7 +187,7 @@ pub fn icp_with_early_stop(
                 break;
             }
             let (step_rotation, step_translation) = if params.point_to_plane {
-                match plane_fit(&pairs, target, tree, &normals) {
+                match plane_fit(&pairs, target, tree, &normals, params.normal_squared_radius) {
                     Some(step) => step,
                     None => break,
                 }
@@ -187,6 +207,7 @@ pub fn icp_with_early_stop(
                 &placed,
             )) + turn * spread;
             let mse = pairs.iter().map(|p| p.2 as f64).sum::<f64>() / pairs.len() as f64;
+            let settled = step_motion < params.settled_motion;
             if let Some(fail) = fail_fitness {
                 let inliers: Vec<f64> = pairs
                     .iter()
@@ -194,42 +215,33 @@ pub fn icp_with_early_stop(
                     .filter(|&d| d <= params.inlier_squared_distance)
                     .collect();
                 let overlap = inliers.len() as f64 / source.len() as f64;
-                fitness_history.push(if inliers.is_empty() {
+                let latest = if inliers.is_empty() {
                     f64::MAX
                 } else {
                     inliers.iter().sum::<f64>() / inliers.len() as f64 / overlap
-                });
-                // the fit settles once a step moves the points under the inlier distance, and travels again past it
-                if step_motion >= params.inlier_squared_distance.sqrt() {
-                    settled_from = None;
-                } else if settled_from.is_none() {
-                    settled_from = Some(fitness_history.len() - 1);
-                }
-                let latest = fitness_history[fitness_history.len() - 1];
-                if let Some(start) = settled_from.filter(|&s| s + 1 < fitness_history.len()) {
-                    // improving every remaining iteration at its mean rate since it settled
-                    let rate = (fitness_history[start] - latest)
-                        / (fitness_history.len() - 1 - start) as f64;
-                    let remaining = (params.max_iterations - iteration) as f64;
-                    if fitness_history[start] < f64::MAX
-                        && latest < f64::MAX
-                        && latest - rate.max(0.0) * remaining > fail
-                    {
-                        stop = IcpStop::EarlyStop;
-                        break;
-                    }
+                };
+                let improvement = previous_fitness.map_or(0.0, |previous| (previous - latest).max(0.0));
+                // NaN: settled this step, no improvement since yet (f64::max takes the other side of a NaN)
+                settled_best = match (settled, settled_best) {
+                    (false, _) => None,
+                    (true, None) => Some(f64::NAN),
+                    (true, Some(best)) => Some(best.max(improvement)),
+                };
+                previous_fitness = Some(latest);
+                let remaining = (params.max_iterations - iteration) as f64;
+                if settled_best.is_some_and(|best| !best.is_nan() && latest < f64::MAX && latest - best * remaining > fail) {
+                    stop = IcpStop::EarlyStop;
+                    break;
                 }
             }
-            if (turn.cos() >= 0.99999 && mat3::norm(&step_translation) <= 1e-3)
-                || (previous_mse - mse).abs() <= 1e-6 * previous_mse
-            {
+            if step_motion <= rounding || (previous_mse - mse).abs() <= f32::EPSILON as f64 * previous_mse {
                 converged = true;
                 stop = IcpStop::Converged;
                 break;
             }
             if iteration == params.max_iterations {
-                converged = true;
-                stop = IcpStop::MaxIterations;
+                converged = settled;
+                stop = if settled { IcpStop::Settled } else { IcpStop::MaxIterations };
                 break;
             }
             previous_mse = mse;
@@ -251,15 +263,23 @@ pub fn icp_with_early_stop(
     }
 }
 
-/// Target point `i`'s surface normal (`least_spread_direction` of its 10 nearest), found once per ICP.
+/// The squared radius (m²) of a point's grid neighbourhood on a voxel grid of `resolution`: the cell diagonal, sqrt(3) x
+/// the resolution, which reaches every cell touching the point's own (on a surface, its 3 x 3 patch of neighbours).
+pub fn grid_neighbourhood(resolution: f64) -> f64 {
+    3.0 * resolution * resolution
+}
+
+/// Target point `i`'s surface normal, found once per ICP: the least-spread direction of the target points within
+/// `squared_radius` of it (`IcpParams::normal_squared_radius`), None under the 3 points a plane needs.
 fn normal_at(
     i: usize,
     target: &[[f32; 3]],
     tree: &impl NearestIndex,
     normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
+    squared_radius: f64,
 ) -> Option<[f64; 3]> {
     *normals[i].get_or_init(|| {
-        let neighbours = tree.knn(&target[i], 10);
+        let neighbours = tree.within(&target[i], squared_radius as f32);
         (neighbours.len() >= 3).then(|| least_spread_direction(target, &neighbours))
     })
 }
@@ -320,14 +340,16 @@ pub fn fit_quality(
     )
 }
 
-/// Linearised point-to-plane step; unconstrained directions stay unmoved; None with < 6 pairs on a surface.
+/// Linearised point-to-plane step; unconstrained directions stay unmoved; None under 6 pairs on a surface (one row each,
+/// 6 unknowns).
 fn plane_fit(
     pairs: &[Correspondence],
     target: &[[f32; 3]],
     tree: &impl NearestIndex,
     normals: &[std::sync::OnceLock<Option<[f64; 3]>>],
+    squared_radius: f64,
 ) -> Option<(Mat3, Vec3)> {
-    let normal_of = |i: usize| normal_at(i, target, tree, normals);
+    let normal_of = |i: usize| normal_at(i, target, tree, normals, squared_radius);
     // compute normals in parallel first; the sum below stays in order
     pairs.par_iter().for_each(|&(_, _, _, i)| {
         normal_of(i);

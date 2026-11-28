@@ -193,6 +193,8 @@ impl ClosureSearch {
             max_correspondence_distance: self.config.closure_icp_inlier_distance_m,
             inlier_squared_distance: self.config.closure_inlier_squared_distance(),
             point_to_plane: self.config.closure_icp_point_to_plane,
+            normal_squared_radius: crate::closure_check::connection_fit::grid_neighbourhood(self.config.submap_resolution),
+            settled_motion: self.grid_resolution(self.config.submap_resolution),
         };
         let record_all = self
             .icp_cache
@@ -489,6 +491,8 @@ mod extension_tests {
             max_correspondence_distance: 1.0,
             inlier_squared_distance: 0.04,
             point_to_plane: false,
+            normal_squared_radius: 0.03,
+            settled_motion: 0.0,
         };
         let a = icp(
             &source,
