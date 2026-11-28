@@ -36,7 +36,7 @@ from paths import OUT, PGO_EVAL
 from recordings import CACHE
 
 BENCHMARK = Path(__file__).with_name("benchmark.json")
-CRATE = Path(__file__).resolve().parents[1] / "gsc_pgo/rust"
+CRATE = Path(__file__).resolve().parents[1] / "rust"
 BATTERY = [
     "small_l1",
     "small_fastlio",

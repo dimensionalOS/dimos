@@ -24,8 +24,8 @@ import sys
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
-sys.path.insert(0, "dimos/navigation/global_planner/mls_planner/utils")
-import reform_metrics as rm
+sys.path.insert(0, str(Path(__file__).parent))
+import dumps as rm
 
 from dimos.memory.store.sqlite import SqliteStore
 
