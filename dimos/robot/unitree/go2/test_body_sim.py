@@ -157,3 +157,14 @@ def test_its_odometry_starts_on_its_mount_and_its_twist_is_in_its_body_s_frame(
     assert odom.child_frame_id == go2.body_frame
     assert [odom.twist.linear.x, odom.twist.linear.y] == pytest.approx([0.5, 0.0], abs=1e-9)
     assert odom.twist.angular.z == pytest.approx(0.3)
+
+
+def test_its_static_tf_goes_out_through_its_checked_tf_port(
+    go2: Go2BodySim, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dimos.core.stream import IO
+
+    monkeypatch.setattr(IO, "publish", lambda _port, msg: None)
+    # Every edge it republishes, the mount holding its odometry frame included, is one it declares.
+    go2._create_tfbuffer(None).publish(*go2.static_transforms(ts=0.0))
+    assert (go2.namespace, go2.attach_frame) in go2.tf_edge_ids
