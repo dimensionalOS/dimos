@@ -47,6 +47,7 @@ exclude = [
     "**/*.js",
     "**/*.svg",
     "**/*.tcss",
+    "**/*.usda",
     # orchestration workflow files (not every Cargo.toml / pyproject.toml)
     "orchestration/**/*.toml",
     "robot/**/blueprints/**/*.toml",
