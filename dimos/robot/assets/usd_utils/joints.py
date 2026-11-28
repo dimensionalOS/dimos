@@ -26,7 +26,16 @@ from scipy.spatial.transform import Rotation
 
 from dimos.robot.assets.model import JointDescription
 from dimos.robot.assets.usd_utils.from_urdf import OUT_OF_PLANE, PASSTHROUGH_KEY
-from dimos.robot.assets.usd_utils.pxr import Prim, Pxr, Stage, frame_path, layer_from, load_pxr
+from dimos.robot.assets.usd_utils.pxr import (
+    Prim,
+    Pxr,
+    Stage,
+    frame_name,
+    frame_path,
+    load_pxr,
+    open_stage,
+    unused_name,
+)
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -47,13 +56,13 @@ _AXIS_TOKENS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)
 def usd_joints(usd: str, root: Path | str | None = None) -> tuple[JointDescription, ...]:
     """Every joint of the layer, then a fixed joint for each nested body no joint holds."""
     pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a layer", root))
+    stage = open_stage(usd, root=root)
     links = _links_of(pxr, stage)
     default_prim = stage.GetDefaultPrim()
     world = frame_path(default_prim) if default_prim else None
     joint_prims = _joint_prims(pxr, stage)
     # Every name the layer already uses: a frame or joint this reader adds must not take one.
-    taken = set(links) | {str(prim.GetDisplayName() or prim.GetName()) for prim in joint_prims}
+    taken = set(links) | {frame_name(prim) for prim in joint_prims}
     joints = [joint for prim in joint_prims for joint in _joints_of(pxr, prim, taken, world)]
     return (*joints, *_welds_of(pxr, links, joints, taken))
 
@@ -61,7 +70,7 @@ def usd_joints(usd: str, root: Path | str | None = None) -> tuple[JointDescripti
 def usd_root_link(usd: str, root: Path | str | None = None) -> str:
     """The body no joint or enclosing body holds; with none, the one body every joint hangs off."""
     pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a layer", root))
+    stage = open_stage(usd, root=root)
     links = _links_of(pxr, stage)
     joints = _joint_prims(pxr, stage)
     held = {_body_name(prim, "physics:body1") for prim in joints}
@@ -96,12 +105,9 @@ def _link_ancestor(pxr: Pxr, prim: Prim) -> Prim | None:
     return None
 
 
-def _unused_name(base: str, taken: set[str]) -> str:
-    """``base``, or ``base_2``, ``base_3``... if the layer already uses it; claimed in ``taken``."""
-    name, index = base, 1
-    while name in taken:
-        index += 1
-        name = f"{base}_{index}"
+def _claim(base: str, taken: set[str]) -> str:
+    """An ``unused_name`` for ``base``, added to ``taken``."""
+    name = unused_name(base, taken.__contains__)
     taken.add(name)
     return name
 
@@ -139,13 +145,13 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
             pxr, _pose_in(pxr, _body_prim(prim, "physics:body1"), prim.GetStage().GetDefaultPrim())
         )
 
-    name = str(prim.GetDisplayName() or prim.GetName())
+    name = frame_name(prim)
     anchored = kind != "fixed" and bool(np.any(pos1))
     moving = JointDescription(
         name=name,
         type=kind,
         parent_link=parent,
-        child_link=_unused_name(f"{name}_anchor", taken) if anchored else child,
+        child_link=_claim(f"{name}_anchor", taken) if anchored else child,
         origin_xyz=_triple(child_xyz + child_rotation.apply(pos1) if anchored else child_xyz),
         origin_rpy=_rpy_of(child_rotation),
         lower=lower,
@@ -156,7 +162,7 @@ def _joints_of(pxr: Pxr, prim: Prim, taken: set[str], world: str | None) -> list
     if not anchored:
         return [moving]
     weld = JointDescription(
-        name=_unused_name(f"{name}_anchor_weld", taken),
+        name=_claim(f"{name}_anchor_weld", taken),
         type="fixed",
         parent_link=moving.child_link,
         child_link=child,
@@ -178,7 +184,7 @@ def _welds_of(
         xyz, rotation = _decompose(pxr, _pose_in(pxr, prim, ancestor))
         welds.append(
             JointDescription(
-                name=_unused_name(f"{prim.GetName()}_weld", taken),
+                name=_claim(f"{prim.GetName()}_weld", taken),
                 type="fixed",
                 parent_link=frame_path(ancestor),
                 child_link=name,

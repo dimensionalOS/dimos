@@ -138,8 +138,7 @@ class UsdModel:
         return cls(source_path)
 
     def with_frames(self, frames: Mapping[str, tuple[str, Vector, Vector]]) -> UsdModel:
-        # A frame added again replaces the earlier one where it stood, so joints and the layer
-        # agree on it and frames hung off it still come after it.
+        # A frame added again replaces the earlier one in place, so frames hung off it still follow it.
         from dimos.protocol.tf.frame_paths import check_frame_path
 
         for name in frames:
