@@ -85,8 +85,9 @@ let
     nvidia-cufile-cu12 = [ pkgs.rdma-core ];
   };
   # optional parts of a wheel that link libraries it does not depend on: open3d's torch ops
-  # (loaded only with torch) and its CUDA build's runtime (from the driver)
+  # (loaded only with torch), and the CUDA driver's own libraries, which come from the machine
   ignoreMissingLibs = {
+    torch = [ "libcuda.so.1" ];
     open3d = [ "libtorch.so" "libtorch_cpu.so" "libtorch_cuda.so" "libc10.so" "libc10_cuda.so" "libcudart.so.12" ];
   };
 
