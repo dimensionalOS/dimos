@@ -17,31 +17,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import itertools
 from pathlib import Path
 from typing import Any
 
 from dimos.protocol.tf.frame_paths import check_frame_path
 from dimos.robot.assets.usd_utils.assets import repointed_arc
-from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
-
-
-def _free_root_name(layer: Layer, name: str) -> str:
-    """A root-level prim name this layer does not already use."""
-    taken = itertools.chain([name], (f"{name}_{n}" for n in itertools.count(1)))
-    return next(candidate for candidate in taken if not layer.GetPrimAtPath(f"/{candidate}"))
-
+from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr, unused_name
 
 _LIST_OP_FIELDS = ("addedItems", "prependedItems", "appendedItems", "deletedItems", "orderedItems")
 
 
 def usd_under_namespace(usd: str, namespace: str, root: Path | str | None = None) -> str:
-    """The layer with every root prim moved under ``/<namespace>``, so each frame's prim path is its tf frame.
-
-    The namespace's own prims are typeless ``def``s (an ``over`` would hide what is under it from a
-    traversal), the first of them is the defaultPrim, and every path the layer states into a moved
-    prim (targets, connections, internal references, inherits) follows it.
-    """
+    """The layer with every root prim moved under ``/<namespace>`` (typeless defs), every path into them following."""
     if not namespace:
         return usd
     check_frame_path(namespace, "the namespace")
@@ -49,7 +36,9 @@ def usd_under_namespace(usd: str, namespace: str, root: Path | str | None = None
     layer = layer_from(pxr, usd, "a layer", root)
     parent = pxr.Sdf.Path(f"/{namespace}")
     # Parked first, so a root prim named like the namespace's first segment can move under it.
-    parked = pxr.Sdf.Path(f"/{_free_root_name(layer, '_dimos_namespace')}")
+    parked = pxr.Sdf.Path(
+        "/" + unused_name("_dimos_namespace", lambda name: bool(layer.GetPrimAtPath(f"/{name}")))
+    )
     moves = {spec.path: parent.AppendChild(spec.name) for spec in layer.rootPrims}
     pxr.Sdf.CreatePrimInLayer(layer, parked)
     _apply_moves(pxr, layer, {old: parked.AppendChild(old.name) for old in moves})
@@ -65,7 +54,7 @@ def usd_under_namespace(usd: str, namespace: str, root: Path | str | None = None
 
 
 def usd_moved_under(usd: str, namespace: str, under: str) -> str:
-    """A layer namespaced under ``/<namespace>`` (``usd_under_namespace``), with what it holds there moved to under ``/<under>`` instead, every path it states following."""
+    """A layer namespaced under ``/<namespace>`` with what it holds there moved under ``/<under>``, paths following."""
     pxr = load_pxr()
     layer = layer_from(pxr, usd, "a layer", None)
     holder = layer.GetPrimAtPath(f"/{namespace}") if namespace else layer.pseudoRoot
@@ -73,7 +62,9 @@ def usd_moved_under(usd: str, namespace: str, under: str) -> str:
         raise ValueError(f"the layer holds nothing under /{namespace}")
     parent = pxr.Sdf.Path(f"/{under}")
     # Parked first, so what moves can land under a prim named like a namespace prim it leaves.
-    parked = pxr.Sdf.Path(f"/{_free_root_name(layer, '_dimos_moving')}")
+    parked = pxr.Sdf.Path(
+        "/" + unused_name("_dimos_moving", lambda name: bool(layer.GetPrimAtPath(f"/{name}")))
+    )
     moves = {spec.path: parent.AppendChild(spec.name) for spec in holder.nameChildren}
     pxr.Sdf.CreatePrimInLayer(layer, parked)
     _apply_moves(pxr, layer, {old: parked.AppendChild(old.name) for old in moves})
