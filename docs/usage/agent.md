@@ -56,6 +56,10 @@ In the terminal, `/help` lists the commands, such as `/model` to change the conv
 
 The chat shows the conversation's inputs, answers and tool calls. A message sent while the agent is busy shows as `queued` under the chat, in order, until the agent takes it. With an empty editor, Up brings every queued message of yours back into the editor; Enter queues the edited text again. When the agent reaches the next boundary it takes all queued messages in one turn.
 
+Type `@` to search files in the conversation's working directory and live readable streams. Files appear first; stream rows show `Module.port` followed by the message type, or a dotted topic key and `[stream]` when module metadata is unavailable. Type `@stream://` to browse streams, or add a partial channel name to narrow the list. Tab inserts a file path or a reference such as `stream://color_image`. Paths with spaces are quoted. Stream references preserve the exact channel ID and use JSON quotes for spaces or special characters.
+
+References remain ordinary message text. Selecting or sending one does not attach file contents or sensor frames. The agent uses its tools to read files and streams when needed. An uncompleted `@` reference stays as typed.
+
 The stream sidebar is the column beside the chat. Ctrl+T shows or hides it, and Shift+Tab moves focus between chat and the sidebar. Up and Down select a stream, Left hides its body, Right shows it, and Esc returns to chat. The selected stream scrolls into view.
 
 The sidebar shows the conversation's agent modules and their streams, jobs, and queued notices. It also shows the system's image, point-cloud, and occupancy-grid streams. Expanded previews show the SDK's received rate and age. Pictures use terminal graphics, colored cells, or ASCII, depending on terminal support. The sidebar needs at least 100 terminal columns.
@@ -74,7 +78,9 @@ A long-running tool call that allows it, such as `bash`, shows `Ctrl+B or /backg
 
 While calls run in the background, one line under the editor shows the newest with its command, how long it has run and its newest output line, and how many more there are. With an empty editor, Down opens the list there and selects a call. Enter shows its output full screen as it grows, `x` stops it, and Esc returns to the editor. A stopped call's output so far comes back as a notice. The agent can also start a call in the background itself, with the call's `run_in_background` argument, and list, read and stop these calls with its `background` tool.
 
-`/menu` opens the main menu full screen. Its Jobs tab shows every job as a lane over the last and next 12 hours, with a mark per run by outcome and a circle per upcoming due time; `r` runs the selected job now and `d` deletes it.
+`/menu` opens three sections: Conversations, Agent modules, and Jobs. Left and Right switch sections from a list. Up and Down select entries, and typing filters the list. Enter on a conversation resumes it immediately. Enter on a module or job opens its actions. Use Up and Down to choose an action and Enter to run it. Job actions include a scrolling history view. Escape returns one level and restores the list selection and search; from a list it returns to chat.
+
+Jobs shows every job as a lane over the last and next 12 hours, with a mark per run by outcome and a circle per upcoming due time. Use its focused actions to inspect runs, run a job now, or delete it.
 
 | Key | What it does |
 |---|---|
@@ -90,6 +96,20 @@ While calls run in the background, one line under the editor shows the newest wi
 | Up | With an empty editor, bring your queued messages back for editing |
 | Ctrl-C | Clear the editor. With an empty editor, detach; the conversation keeps running |
 
+## Use a skill
+
+Type `/skill:NAME [REQUEST]` to load a skill before the agent starts your request. For example:
+
+```text
+/skill:dimensional build a perception blueprint
+```
+
+Slash completion lists available skills alongside terminal commands. The harness reads the full `SKILL.md` and supplies its instructions and base directory with your request before calling the model. Your message keeps the slash text in the conversation history, followed by one loaded-skill entry. Click that entry or use `/expand` to see its contents. Unknown or unreadable skills report an error without starting a model turn.
+
+Bundled skills live in `dimos/agents/harness/skills/`. Add your own at `~/.local/share/dimos/agent/skills/NAME/SKILL.md`, with `name` and `description` in YAML frontmatter. A skill directory can also contain `scripts/`, `references/`, and `assets/`; the agent resolves their relative paths from that directory. When `XDG_DATA_HOME` is set, the user skills directory is `$XDG_DATA_HOME/dimos/agent/skills/`. Your skill replaces a bundled skill with the same name.
+
+The gateway loads the skill catalog at startup. Restart it after adding skills or changing their catalog metadata. Skill contents are read for each new explicit invocation. To restart, run `dimos agent stop`, then `dimos agent`, or restart `dimos-agent.service` if you use the service.
+
 ## Run the gateway as a service
 
 On a robot, run the gateway as the systemd user service `dimos-agent.service`, so it starts without a terminal and restarts when it fails:
@@ -98,7 +118,7 @@ On a robot, run the gateway as the systemd user service `dimos-agent.service`, s
 dimos agent service install
 ```
 
-`install` writes `~/.config/systemd/user/dimos-agent.service`, stops a gateway that `dimos agent` started, and enables and starts the service. The unit runs `dimos agent gateway` from this checkout's `.venv`, with the checkout as its working directory. It keeps the `PATH` of the shell that ran `install`, so the service finds the same Node. It also keeps that shell's `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` when they are set, so the service and your terminals use the same directories.
+`install` writes `~/.config/systemd/user/dimos-agent.service`, stops a gateway that `dimos agent` started, and enables and starts the service. The unit runs `dimos agent gateway` from this checkout's `.venv`, with the checkout as its working directory. It keeps the `PATH` of the shell that ran `install`, so the service finds the same Node. It also keeps that shell's `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` when they are set, so the service and your terminals use the same directories.
 
 systemd runs a user service only while you are logged in, unless lingering is on for your user. `install` prints a note when lingering is off. To start the gateway at boot, turn lingering on:
 
@@ -136,7 +156,7 @@ A running gateway keeps the build it started with. After a rebuild, `dimos agent
 |---|---|---|
 | `~/.config/dimos/agent/` | gateway | `auth.json` and `config.json`, copied once from `~/.dimcode` when it exists |
 | `~/.config/dimos/agent/models.json` | you | Optional provider overrides in pi's `models.json` format, such as a base URL |
-| `~/.config/dimos/agent/skills/` | you | Your own skills, one `NAME/SKILL.md` each. The agent lists them after the bundled ones in `dimos/agents/harness/skills/`. |
+| `~/.local/share/dimos/agent/skills/` | you | Your own skills, one `NAME/SKILL.md` each. The agent lists them after the bundled ones in `dimos/agents/harness/skills/`. |
 | `~/.config/systemd/user/dimos-agent.service` | `dimos agent service install` | The service unit |
 | `~/.local/state/dimos/agent/agent.sqlite` | gateway | Conversations, entries, tasks, submissions and documents, including jobs and the event and trajectory positions |
 | `~/.local/state/dimos/agent/tool-results/` | gateway | Full text of cut tool results and inputs |

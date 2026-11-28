@@ -110,6 +110,7 @@ impl VoxelRayMapper {
         voxel_size,
         max_range,
         fine_divisor = 3,
+        pre_trace_subsample = 1,
         ray_subsample = 1,
         shadow_depth = 0.1,
         grace_depth = 0.2,
@@ -128,6 +129,7 @@ impl VoxelRayMapper {
         voxel_size: f32,
         max_range: f32,
         fine_divisor: u32,
+        pre_trace_subsample: u32,
         ray_subsample: u32,
         shadow_depth: f32,
         grace_depth: f32,
@@ -150,6 +152,7 @@ impl VoxelRayMapper {
             fine_divisor,
             emit_fine: false,
             max_range,
+            pre_trace_subsample,
             ray_subsample,
             shadow_depth,
             grace_depth,
@@ -351,7 +354,7 @@ impl VoxelRayMapper {
         let mapper = &mut self.mapper;
         let points = py.allow_threads(|| {
             for tile in &region.tiles {
-                mapper.seed_tile(tile);
+                mapper.seed_tile(tile, &part.non_premap);
             }
             mapper.local_points(&region.cylinder.bounds())
         });

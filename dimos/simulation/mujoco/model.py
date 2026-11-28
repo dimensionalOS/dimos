@@ -26,7 +26,7 @@ from dimos.mapping.occupancy.extrude_occupancy import generate_mujoco_scene
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.simulation.mujoco.config import MujocoConfig
 from dimos.simulation.mujoco.input_controller import InputController
-from dimos.simulation.mujoco.menagerie import menagerie_path
+from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
 from dimos.simulation.mujoco.policy import G1OnnxController, Go1OnnxController, OnnxController
 from dimos.utils.data import get_data
 
@@ -50,22 +50,24 @@ def get_assets() -> dict[str, bytes]:
     _update_assets(assets, data_dir, "*.xml")
     _update_assets(assets, data_dir / "scene_office1/textures", "*.png")
     _update_assets(assets, data_dir / "scene_office1/office_split", "*.obj")
-    menagerie = menagerie_path()
+    menagerie = get_data("mujoco_menagerie")
     _update_assets(assets, menagerie / "unitree_go1" / "assets")
     _update_assets(assets, menagerie / "unitree_g1" / "assets")
 
-    # From: https://sketchfab.com/3d-models/jeong-seun-34-42956ca979404a038b8e0d3e496160fd
-    person_dir = get_data("person")
-    _update_assets(assets, person_dir, "*.obj")
-    _update_assets(assets, person_dir, "*.png")
-
     return assets
+
+
+def _robot_asset_name(robot: str) -> str:
+    # Go2 currently uses the Go1 model and locomotion policy as simulation stand-ins.
+    return "unitree_go1" if robot == "unitree_go2" else robot
 
 
 def load_model(
     input_device: InputController, robot: str, scene_xml: str
 ) -> tuple[mujoco.MjModel, mujoco.MjData]:
+    configure_mujoco_logging()
     mujoco.set_mjcb_control(None)
+    asset_robot = _robot_asset_name(robot)
 
     xml_string = get_model_xml(robot, scene_xml)
     model = mujoco.MjModel.from_xml_string(xml_string, assets=get_assets())
@@ -88,7 +90,8 @@ def load_model(
     model.opt.timestep = sim_dt
 
     params: dict[str, Any] = {
-        "policy_path": (_get_data_dir() / f"{robot}_policy.onnx").as_posix(),
+        "policy_path": (_get_data_dir() / f"{asset_robot}_policy.onnx").as_posix(),
+        "robot_label": robot if asset_robot == robot else f"{robot} ({asset_robot} stand-in)",
         "default_angles": np.array(model.keyframe("home").qpos[7:]),
         "n_substeps": n_substeps,
         "action_scale": 0.5,
@@ -96,7 +99,7 @@ def load_model(
         "ctrl_dt": ctrl_dt,
     }
 
-    match robot:
+    match asset_robot:
         case "unitree_go1":
             policy: OnnxController = Go1OnnxController(**params)
         case "unitree_g1":
@@ -111,39 +114,14 @@ def load_model(
 
 def get_model_xml(robot: str, scene_xml: str) -> str:
     root = ET.fromstring(scene_xml)
-    root.set("model", f"{robot}_scene")
-    root.insert(0, ET.Element("include", file=f"{robot}.xml"))
-
-    _add_person_object(root)
+    asset_robot = _robot_asset_name(robot)
+    scene_name = f"{robot}_scene"
+    if asset_robot != robot:
+        scene_name += f" ({asset_robot} stand-in)"
+    root.set("model", scene_name)
+    root.insert(0, ET.Element("include", file=f"{asset_robot}.xml"))
 
     return ET.tostring(root, encoding="unicode")
-
-
-def _add_person_object(root: ET.Element) -> None:
-    asset = root.find("asset")
-
-    if asset is None:
-        asset = ET.SubElement(root, "asset")
-
-    ET.SubElement(asset, "mesh", name="person_mesh", file="jeong_seun_34.obj")
-    ET.SubElement(asset, "texture", name="person_texture", file="material_0.png", type="2d")
-    ET.SubElement(asset, "material", name="person_material", texture="person_texture")
-
-    worldbody = root.find("worldbody")
-
-    if worldbody is None:
-        worldbody = ET.SubElement(root, "worldbody")
-
-    person_body = ET.SubElement(worldbody, "body", name="person", pos="0 0 0", mocap="true")
-
-    ET.SubElement(
-        person_body,
-        "geom",
-        type="mesh",
-        mesh="person_mesh",
-        material="person_material",
-        euler="1.5708 0 0",
-    )
 
 
 def load_scene_xml(config: MujocoConfig) -> str:

@@ -27,17 +27,19 @@ import time
 from typing import cast
 import uuid
 
+from mcap.reader import make_reader
 import numpy as np
 import pytest
-from reactivex.testing import TestScheduler
+from typer.testing import CliRunner
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.constants import DIMOS_PROJECT_ROOT, HUNG_TEST_TIMEOUT
 from dimos.core.global_config import global_config
 from dimos.core.stream import In
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import RustRecordingSession
 from dimos.experimental.memory.rust_recorder import (
+    RustMcapAttachment,
     RustMcapStoreConfig,
     RustRecorder,
     RustRecordingStoreConfig,
@@ -48,8 +50,8 @@ from dimos.imitation.collection.profile import CollectionProfile
 from dimos.imitation.collection.recorder import collect
 from dimos.imitation.dataprep.core import extract_episodes
 from dimos.imitation.dataprep.schema import EpisodeExtractor, FeatureSpec, RecordingSchema
-from dimos.memory.codecs.lcm import LcmCodec
-from dimos.memory.codecs.lz4 import Lz4Codec
+from dimos.memory.cli.app import mem_app
+from dimos.memory.cli.dataset import open_dataset
 from dimos.memory.replay_module import ReplayModule
 from dimos.memory.store.mcap import McapStore
 from dimos.memory.store.sqlite import SqliteStore
@@ -142,22 +144,25 @@ def _free_port() -> int:
 
 
 @pytest.mark.parametrize(
-    "store_kind",
+    ("store_kind", "attachment_mode"),
     [
-        "sqlite",
-        pytest.param(
-            "mcap",
-            marks=pytest.mark.skipif(not _MCAP_AVAILABLE, reason="mcap not installed"),
-        ),
+        ("sqlite", None),
+        ("mcap", None),
+        ("mcap", "empty"),
+        ("mcap", "two-files"),
+        ("mcap", "missing-file"),
     ],
 )
 def test_rust_artifact_is_readable_by_python_memory2(
     tmp_path: Path,
     rust_recorder_executable: Path,
     store_kind: str,
+    attachment_mode: str | None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _capture_native_artifact(tmp_path, rust_recorder_executable, store_kind, monkeypatch)
+    _capture_native_artifact(
+        tmp_path, rust_recorder_executable, store_kind, monkeypatch, attachment_mode=attachment_mode
+    )
 
 
 @pytest.mark.parametrize("store_kind", ["sqlite", "mcap"])
@@ -184,7 +189,7 @@ def test_native_collection_directory_preserves_schema_and_messages(
         names=["x", "y", "z"],
     )
     profile = CollectionProfile(
-        metadata={"name": "native-test", "robot_type": "test"},
+        metadata={"name": "native-test", "robot_type": "test-例"},
         observations={"image": camera, "state": state},
         actions={"action": state},
     )
@@ -195,6 +200,9 @@ def test_native_collection_directory_preserves_schema_and_messages(
     assert schema.payload == artifact.name
     assert schema.observation["state"].stream == "imu"
     assert schema.name == "native-test"
+    assert (artifact.parent / "schema.json").read_bytes() == (
+        schema.model_dump_json(indent=2) + "\n"
+    ).encode()
 
 
 def _capture_native_artifact(
@@ -203,15 +211,32 @@ def _capture_native_artifact(
     store_kind: str,
     monkeypatch: pytest.MonkeyPatch,
     profile: CollectionProfile | None = None,
+    *,
+    attachment_mode: str | None = None,
 ) -> Path:
     suffix = ".db" if store_kind == "sqlite" else ".mcap"
     artifact = tmp_path / f"recording{suffix}"
     store: RustRecordingStoreConfig
-    memory: SqliteStore | McapStore
+    expected_attachments: list[tuple[str, str, bytes]] = []
     if store_kind == "sqlite":
         store = RustSqliteStoreConfig(path=str(artifact))
-    else:
+    elif attachment_mode is None:
         store = RustMcapStoreConfig(path=str(artifact))
+    else:
+        attachments = []
+        if attachment_mode in {"two-files", "missing-file"}:
+            expected_attachments = [
+                ("capture-notes.json", "application/json", '{ "robot": "例" }\r\n'.encode()),
+                ("calibration.bin", "application/octet-stream", b"\x00\xff\x80\n"),
+            ]
+            for index, (name, media_type, data) in enumerate(expected_attachments):
+                source = tmp_path / f"input-{index}"
+                attachments.append(
+                    RustMcapAttachment(name=name, media_type=media_type, path=str(source))
+                )
+                if attachment_mode != "missing-file" or index == 0:
+                    source.write_bytes(data)
+        store = RustMcapStoreConfig(path=str(artifact), attachments=attachments)
     endpoint = f"tcp/127.0.0.1:{_free_port()}"
     monkeypatch.setattr(global_config, "transport", "zenoh")
     recorder = InteropRustRecorder(
@@ -250,7 +275,9 @@ def _capture_native_artifact(
         ).active_blueprints[0]
         recorder = atom.module(**atom.kwargs, **kwargs)
         artifact = Path(recorder.config.store.path)
-        recorder.status.transport = FakeTransport("dimos/collection_status")
+    elif store_kind == "mcap":
+        # Generic recording must not pick up unrelated neighboring sidecars.
+        (tmp_path / "schema.json").write_bytes(b"{}\n")
     session_pool = ZenohSessionPool()
     channel_suffix = uuid.uuid4().hex[:8]
     publisher: ZenohTransport[Imu] = ZenohTransport(
@@ -304,6 +331,13 @@ def _capture_native_artifact(
         stderr=subprocess.PIPE,
     )
     try:
+        if attachment_mode == "missing-file":
+            _, stderr = process.communicate(input=launch, timeout=10)
+            assert process.returncode != 0
+            assert b"failed to read MCAP attachment" in stderr, stderr
+            assert str(tmp_path / "input-1").encode() in stderr
+            assert not artifact.exists()
+            return artifact
         assert process.stdin is not None
         process.stdin.write(launch)
         process.stdin.close()
@@ -351,21 +385,63 @@ def _capture_native_artifact(
             process.wait(timeout=10.0)
         recorder.stop()
 
-    if store_kind == "sqlite":
-        memory = SqliteStore(path=str(artifact))
-    else:
-        memory = McapStore(
-            path=str(artifact),
-            codecs={"imu": Lz4Codec(LcmCodec(Imu))},
-        )
-    with memory:
+    if store_kind == "mcap":
+        with artifact.open("rb") as recording:
+            reader = make_reader(recording, validate_crcs=True)
+            assert reader.get_header().profile == "dimos"
+            summary = reader.get_summary()
+            assert summary is not None
+            assert summary.statistics is not None
+            assert summary.statistics.message_count == 4
+            attachments = list(reader.iter_attachments())
+            assert summary.statistics.attachment_count == len(attachments)
+            if profile is not None:
+                expected_attachments = [
+                    (
+                        "schema.json",
+                        "application/json",
+                        (artifact.parent / "schema.json").read_bytes(),
+                    )
+                ]
+            assert [(a.name, a.media_type, a.data) for a in attachments] == expected_attachments
+            channels = {channel.topic: channel for channel in summary.channels.values()}
+            assert set(channels) == {"imu", "color_image", "status"}
+            assert channels["imu"].message_encoding == "lz4+lcm"
+            assert channels["color_image"].message_encoding == "jpeg"
+            assert channels["status"].message_encoding == "json"
+            assert summary.schemas[channels["status"].schema_id].name == "status"
+            assert channels["imu"].schema_id == channels["color_image"].schema_id == 0
+            assert channels["imu"].metadata["dimos.payload_type"] == (
+                "dimos.msgs.sensor_msgs.Imu.Imu"
+            )
+            assert channels["color_image"].metadata["dimos.payload_type"] == (
+                "dimos.msgs.sensor_msgs.Image.Image"
+            )
+            messages = {channel.topic: message for _, channel, message in reader.iter_messages()}
+            assert messages["imu"].publish_time == 12_500_000_000
+            assert messages["color_image"].publish_time == 12_750_000_000
+            assert all(message.log_time > message.publish_time for message in messages.values())
+
+    result = CliRunner().invoke(mem_app, ["summary", str(artifact)])
+    assert result.exit_code == 0, result.output
+    assert "imu" in result.output
+    assert "color_image" in result.output
+    assert "raw bytes" not in result.output
+
+    with open_dataset(artifact) as memory:
+        assert memory.list_streams() == ["color_image", "imu", "status"]
+        assert memory.stream("imu").count() == 1
+        assert memory.stream("color_image").count() == 1
+        assert memory.stream("status").count() == 2
         episodes = extract_episodes(memory, EpisodeExtractor())
         assert len(episodes) == 1
         assert episodes[0].start_ts == 12.0
         assert episodes[0].end_ts == 13.0
         assert episodes[0].task_label == "拿起积木"
+
         observation = cast("Observation[Imu]", memory.stream("imu").first())
         assert observation.ts == 12.5
+        assert isinstance(observation.data, Imu)
         assert observation.data.lcm_encode() == expected.lcm_encode()
         image_observation = cast("Observation[Image]", memory.stream("color_image").first())
         decoded_image = image_observation.data
@@ -428,10 +504,11 @@ def test_cli_recording_uses_existing_binary_for_both_formats(
     if store_kind == "sqlite":
         memory = SqliteStore(path=str(artifact))
     else:
-        memory = McapStore(path=str(artifact), codecs={"imu": LcmCodec(Imu)})
+        memory = McapStore(path=str(artifact))
     with memory:
         observation = cast("Observation[Imu]", memory.stream("imu").first())
         assert observation.ts == 22.5
+        assert isinstance(observation.data, Imu)
         assert observation.data.lcm_encode() == expected.lcm_encode()
 
 
@@ -540,12 +617,6 @@ def test_native_json_events_replay_to_the_live_quest_hud(
 ):
     artifact = _capture_native_artifact(tmp_path, rust_recorder_executable, store_kind, monkeypatch)
     received = []
-    scheduler = TestScheduler()
-    # Replay intentionally skips late subscribers. Keep its clock and scheduler
-    # together so host setup latency cannot skip the first status at 100x speed.
-    clock = mocker.patch("dimos.memory.replay.time")
-    clock.time.side_effect = lambda: scheduler.clock
-    mocker.patch("dimos.memory.replay.TimeoutScheduler", return_value=scheduler)
     with ExitStack() as cleanup:
         hud = WebXRTeleopModule()
         cleanup.callback(hud.stop)
@@ -559,7 +630,8 @@ def test_native_json_events_replay_to_the_live_quest_hud(
         subscription = replay.outputs["status"].subscribe(hud._on_episode_status)
         cleanup.callback(subscription)
         replay.start()
-        scheduler.advance_to(1.0)
+        replay.on_system_modules_ready([])
+        assert replay.replay_done.wait(HUNG_TEST_TIMEOUT)
         assert [(p["ts"], p["last_event"]) for p in received] == [(12.0, "start"), (13.0, "save")]
         assert received[-1]["type"] == "episode_status"
         assert received[-1]["episodes_saved"] == 1

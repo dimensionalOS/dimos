@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -80,8 +81,12 @@ def get_project_root() -> Path:
     repo_dir = data_dir / "repo"
 
     with FileLock(data_dir / "repo.lock"):
-        # Clone if not already cloned
-        if not (repo_dir / ".git").exists():
+        # Clone if not already cloned. git writes .git/index last, so a clone that was
+        # stopped part-way has none. Remove it, because git only clones into an empty directory.
+        if not (repo_dir / ".git" / "index").exists():
+            shutil.rmtree(repo_dir, ignore_errors=True)
+            logger.info("Cloning the DimOS repository for its data files", path=str(repo_dir))
+            started = time.monotonic()
             try:
                 env = os.environ.copy()
                 env["GIT_LFS_SKIP_SMUDGE"] = "1"
@@ -106,6 +111,9 @@ def get_project_root() -> Path:
                     f"Failed to clone dimos repository: {e.stderr}\n"
                     f"Make sure you can access https://github.com/dimensionalOS/dimos.git"
                 )
+            logger.info(
+                "Cloned the DimOS repository", duration=f"{time.monotonic() - started:.1f}s"
+            )
 
     return repo_dir
 
@@ -241,26 +249,44 @@ def _lfs_pull(file_path: Path, repo_root: Path, *, retries: int = 2) -> None:
 
 
 def _decompress_archive(filename: str | Path) -> Path:
+    """Extract ``<name>.tar.gz``, whose single top-level entry is ``<name>``.
+
+    Extracts into a staging directory and renames the entry into place, so a
+    concurrent reader sees either nothing or the complete tree.
+    """
     target_dir = get_data_dir()
     filename_path = Path(filename)
-    with tarfile.open(filename_path, "r:gz") as tar:
-        tar.extractall(target_dir)
-    return target_dir / filename_path.name.replace(".tar.gz", "")
+    name = filename_path.name.replace(".tar.gz", "")
+    staging = Path(tempfile.mkdtemp(dir=target_dir, prefix=f".{name}."))
+    try:
+        with tarfile.open(filename_path, "r:gz") as tar:
+            tar.extractall(staging, filter="data")
+        (staging / name).rename(target_dir / name)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return target_dir / name
 
 
 def _pull_lfs_archive(filename: str | Path) -> Path:
-    # Find repository root
     repo_root = get_project_root()
-
-    # Construct path to test data file
     file_path = _get_lfs_dir() / (str(filename) + ".tar.gz")
 
-    # Check if file exists
-    if not file_path.exists():
-        raise FileNotFoundError(
-            f"Test file '{filename}' not found at {file_path}. "
-            f"Make sure the file is committed to Git LFS in the tests/data directory."
+    # A wheel upgrade can request an archive added after its data checkout was cloned.
+    if not file_path.exists() and repo_root != DIMOS_PROJECT_ROOT:
+        refresh = subprocess.run(
+            ["git", "pull", "--ff-only", "origin", "main"],
+            cwd=repo_root,
+            env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"},
+            capture_output=True,
+            text=True,
         )
+        if refresh.returncode:
+            raise FileNotFoundError(
+                f"Missing archive {file_path}. Git refresh failed: {refresh.stderr.strip()}"
+            )
+
+    if not file_path.exists():
+        raise FileNotFoundError(f"Missing data archive: {file_path}")
 
     # If it's an LFS pointer file, ensure LFS is set up and pull the file
     if _is_lfs_pointer_file(file_path):
@@ -320,8 +346,18 @@ def get_data(name: str | Path) -> Path:
     archive_name = path_parts[0]
     nested_path = Path(*path_parts[1:]) if len(path_parts) > 1 else None
 
-    # download and decompress the archive root
-    archive_path = _decompress_archive(_pull_lfs_archive(archive_name))
+    # A refresh can replace other archives while they are being read. Serialize
+    # cache fills in the managed checkout. Source checkouts only need per-archive locks.
+    repo_root = get_project_root()
+    lock_path = (
+        data_dir / f".{archive_name}.lock"
+        if repo_root == DIMOS_PROJECT_ROOT
+        else repo_root.parent / "repo.lock"
+    )
+    with FileLock(lock_path):
+        if not (data_dir / archive_name).exists():
+            _decompress_archive(_pull_lfs_archive(archive_name))
+    archive_path = data_dir / archive_name
 
     # return full path including nested components
     if nested_path:

@@ -13,10 +13,6 @@ path = "src/lib.rs"
 name = "mls_planner"
 path = "src/main.rs"
 
-[[bin]]
-name = "mls_reform_planner"
-path = "src/reform_main.rs"
-
 # Bake registry entry, cross-checked at compile time by the module macro.
 # threads = 2 so the handle loop keeps dispatching while the planning worker
 # runs block_in_place.
@@ -31,7 +27,7 @@ local_map = "sensor_msgs.PointCloud2"
 region_bounds = "geometry_msgs.PoseStamped"
 seed_map = "sensor_msgs.PointCloud2"
 seed_bounds = "geometry_msgs.PoseStamped"
-goal = "geometry_msgs.PointStamped"
+goal = "geometry_msgs.PoseStamped"
 tf = "tf2_msgs.TFMessage"
 
 [package.metadata.dimos.module.mls_planner.outputs]
@@ -39,34 +35,10 @@ surface_map = "sensor_msgs.PointCloud2"
 nodes = "sensor_msgs.PointCloud2"
 node_edges = "nav_msgs.LineSegments3D"
 path = "nav_msgs.Path"
-
-# The MLS planner that warps itself through each loop closure in place.
-[package.metadata.dimos.module.mls_reform_planner]
-path = "dimos_mls_planner::reform_module::MlsReformPlanner"
-python = "dimos.navigation.global_planner.mls_planner.mls_reform_planner_native:MLSReformPlannerNative"
-threads = 2
-
-[package.metadata.dimos.module.mls_reform_planner.inputs]
-global_map = "sensor_msgs.PointCloud2"
-local_map = "sensor_msgs.PointCloud2"
-region_bounds = "geometry_msgs.PoseStamped"
-seed_map = "sensor_msgs.PointCloud2"
-seed_bounds = "geometry_msgs.PoseStamped"
-goal = "geometry_msgs.PointStamped"
-pose_graph = "sensor_msgs.PointCloud2"
-loop_closure_event = "sensor_msgs.PointCloud2"
-tf = "tf2_msgs.TFMessage"
-
-[package.metadata.dimos.module.mls_reform_planner.outputs]
-surface_map = "sensor_msgs.PointCloud2"
-nodes = "sensor_msgs.PointCloud2"
-node_edges = "nav_msgs.LineSegments3D"
-path = "nav_msgs.Path"
+nav_status = "actionlib_msgs.GoalStatus"
 
 [dependencies]
-# Resident memory for the periodic memory log.
-libc = "0.2"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "6663bcb6e5e18f43a6cb9cf77ccbec613e310443" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5eb9e7ae757a82f3481d537a86f3a96884c77fb1" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 serde = { version = "1", features = ["derive"] }
@@ -76,8 +48,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 validator = { version = "0.21", features = ["derive"] }
 rayon = "1"
 smallvec = "1"
-# Warps the map through a pose-graph correction (mls_reform_planner).
-fast-reform = "0.2.1"
 
 [workspace]
 members = ["py"]
