@@ -1387,8 +1387,9 @@ impl ClosureSearch {
     }
     /// The ICP cache key suffix: what besides the pair changes a cloud computation's result.
     pub(crate) fn icp_key_suffix(&self) -> String {
+        // ":ne": the stored information counts independent residuals (`fit_information`), so older entries miss
         format!(
-            "{}{}{}",
+            ":ne{}{}{}",
             if self.config.closure_icp_point_to_plane {
                 ":pl"
             } else {

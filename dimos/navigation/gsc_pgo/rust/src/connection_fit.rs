@@ -84,7 +84,8 @@ pub struct IcpResult {
     pub fitness: f64,
     /// Fraction of source points overlapping the target (0..1).
     pub overlap: f64,
-    /// What the fit knows of its correction (`fit_information`), in the target cloud's frame; None under 7 residuals.
+    /// What the fit knows of its correction (`fit_information`), in the target cloud's frame; None under 7 independent
+    /// residuals.
     pub information: Option<[[f64; 6]; 6]>,
 }
 
@@ -243,7 +244,8 @@ pub fn icp_with_early_stop(
 
 /// The fit's information about its correction (Censi 2007): JᵀJ / σ² over the inlier pairs of the placed `moved` points,
 /// J the residuals' Jacobian in the step the fit takes (p -> p + ω x p + τ, `plane_fit` / `rigid_fit`, the target cloud's
-/// frame), σ² their variance with the fit's 6 dof taken out (Σ r² / (n - 6)); None under 7 residuals.
+/// frame), counted as n_eff independent residuals of the n: scaled by n_eff / n, σ² = Σ r² / (n (1 - 6 / n_eff)) with the
+/// fit's 6 dof taken out of n_eff; None under 7 independent residuals.
 fn fit_information(
     moved: &[[f32; 3]],
     target: &[[f32; 3]],
@@ -266,6 +268,10 @@ fn fit_information(
     }
     let mut information = [[0.0; 6]; 6];
     let (mut squares, mut residuals, mut magnitude, mut used) = (0.0, 0usize, 0.0, 0usize);
+    // points closer than the inlier distance can pair with each other's targets, so they share their errors: each
+    // occupied cell of that side is one independent measurement
+    let cell = params.inlier_squared_distance.sqrt();
+    let mut cells = std::collections::HashSet::new();
     for (p, q, _, i) in &pairs {
         let (p, q) = (p.map(|v| v as f64), q.map(|v| v as f64));
         // (Jacobian row, residual) per residual of this pair
@@ -307,14 +313,20 @@ fn fit_information(
         }
         magnitude += p.iter().map(|v| v * v).sum::<f64>();
         used += 1;
+        cells.insert(if cell > 0.0 { p.map(|v| (v / cell).floor() as i64) } else { [used as i64, 0, 0] });
     }
-    if residuals <= 6 {
+    if used == 0 {
+        return None;
+    }
+    let n = residuals as f64;
+    let independent = (cells.len() * residuals / used) as f64;
+    if independent <= 6.0 {
         return None;
     }
     // σ² is no finer than the f32 points it is measured from: their rounding, uniform over an ulp (ulp² / 12)
     let ulp = f32::EPSILON as f64 * (magnitude / used as f64).sqrt();
-    let variance = (squares / (residuals - 6) as f64).max(ulp * ulp / 12.0);
-    Some(information.map(|row| row.map(|v| v / variance)))
+    let variance = (squares / (n * (1.0 - 6.0 / independent))).max(ulp * ulp / 12.0);
+    Some(information.map(|row| row.map(|v| v / variance * independent / n)))
 }
 
 /// Target point `i`'s surface normal (`least_spread_direction` of its 10 nearest), found once per ICP.
@@ -763,6 +775,58 @@ mod fit_information_tests {
         assert!((0..6).all(|k| variance(k).is_finite() && variance(k) > 0.0), "{:?}", noise.covariance);
         // z is held by every point; x, y and yaw by none
         assert!(variance(3) > 1e6 * variance(5) && variance(4) > 1e6 * variance(5) && variance(2) > 1e6 * variance(5));
+    }
+
+    /// A room corner (floor and two walls) sampled every `step` along one axis and 0.1 m along the other, each point
+    /// pushed off its surface by up to 1 cm (a fixed pseudo-random sequence).
+    fn corner(step: f32) -> Vec<[f32; 3]> {
+        let mut state = 12345u64;
+        let mut jitter = move || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.02
+        };
+        let (along, across) = ((4.0 / step) as usize, 40);
+        let mut points = Vec::new();
+        for i in 0..along {
+            for j in 0..across {
+                let (u, v) = (0.025 + i as f32 * step, 0.025 + j as f32 * 0.1);
+                points.push([u, v, jitter()]);
+                points.push([jitter(), u, v * 0.5]);
+                points.push([u, jitter(), v * 0.5]);
+            }
+        }
+        points
+    }
+
+    /// Twice the points on the same surfaces are not twice the evidence: the covariance stays put (σ²(JᵀJ)⁻¹ halves).
+    #[test]
+    fn denser_points_on_the_same_surfaces_leave_the_covariance_unchanged() {
+        let target: Vec<[f32; 3]> = (0..80)
+            .flat_map(|i| {
+                (0..80).flat_map(move |j| {
+                    let (u, v) = (i as f32 * 0.05, j as f32 * 0.05);
+                    [[u, v, 0.0], [0.0, u, v * 0.5], [u, 0.0, v * 0.5]]
+                })
+            })
+            .collect();
+        let tree = KdTree::build(&target);
+        let params = IcpParams {
+            max_iterations: 1,
+            max_correspondence_distance: 1.0,
+            inlier_squared_distance: 0.3872983346207417f64.powi(2),
+            point_to_plane: true,
+        };
+        let covariance = |source: &[[f32; 3]]| {
+            let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
+                (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
+            let information = fit_information(source, &target, &tree, &params, &normals).expect("enough residuals");
+            Noise::from_information(&information).expect("a positive direction").covariance
+        };
+        let (sparse, dense) = (covariance(&corner(0.1)), covariance(&corner(0.05)));
+        for k in 0..6 {
+            let ratio = dense[k][k] / sparse[k][k];
+            assert!((ratio - 1.0).abs() < 0.1, "axis {k}: dense / sparse variance {ratio}");
+        }
     }
 
     /// The whitening's square is the information: |U r|² = rᵀ I r, and the covariance is its inverse.
