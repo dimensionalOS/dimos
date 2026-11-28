@@ -42,7 +42,7 @@ from dimos.sim2.mujoco import sim as mujoco_sim
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.sim import MujocoSim, _LatestPublisher
 from dimos.sim2.mujoco.world import compile_world
-from dimos.sim2.scene import LOGISTICS, layer_file, scene_usd, toy_robot, usd_layer
+from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
 from dimos.sim2.sim import (
     ODOM_FRAME,
     ROBOT,
@@ -87,7 +87,7 @@ def _composed(scene: UsdModel, robots: dict[str, UsdModel]) -> UsdModel:
 
 @pytest.fixture
 def robot_model() -> UsdModel:
-    return toy_robot()
+    return UsdModel.from_file(TOY)
 
 
 @pytest.fixture
@@ -158,7 +158,7 @@ class _Room(HardwareModule):
 
 
 class _DogConfig(HardwareModuleConfig):
-    usd: UsdModel = toy_robot()
+    usd: UsdModel = UsdModel.from_file(TOY)
 
 
 class _Dog(HardwareModule):
