@@ -34,6 +34,12 @@ def usd_under_namespace(usd: str, namespace: str, root: Path | str | None = None
     check_frame_path(namespace, "the namespace")
     pxr = load_pxr()
     layer = layer_from(pxr, usd, "a layer", root)
+    if layer.subLayerPaths:
+        # A sublayer's prims would stay at the root while this layer's moved away from them.
+        raise ValueError(
+            f"cannot move a layer with sublayers {list(layer.subLayerPaths)} under /{namespace}; "
+            f"reference them from a prim instead"
+        )
     parent = pxr.Sdf.Path(f"/{namespace}")
     # Parked first, so a root prim named like the namespace's first segment can move under it.
     parked = pxr.Sdf.Path(

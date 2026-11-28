@@ -25,10 +25,7 @@ pytest.importorskip("mujoco")
 # Its USD names its Git LFS meshes, over the hosted runner's pull cap.
 pytestmark = pytest.mark.self_hosted
 
-from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
-    G1_GROOT_KD,
-    G1_GROOT_KP,
-)
+from dimos.control.tasks.g1_groot_wbc_task.gains import G1_GROOT_KD, G1_GROOT_KP
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
@@ -159,3 +156,11 @@ def test_a_position_command_drives_its_joints_with_groot_s_gains_once_the_world_
             )
         ]
     ]
+
+
+def test_the_body_loads_without_the_walking_policy_s_runtime() -> None:
+    import subprocess
+    import sys
+
+    code = "import sys, dimos.robot.unitree.g1.body_sim; assert 'onnxruntime' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)

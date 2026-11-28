@@ -34,19 +34,32 @@ def published_world(usd: str) -> tuple[str, dict[str, str]]:
     """publish_usd_assets, plus every file the layers it publishes reach, each named relative to the name of the layer naming it."""
     usd, published = publish_usd_assets(usd)
     for name, real in list(published.items()):
-        _publish_reached(name, Path(real), Path(real).resolve().parent, published, set())
+        _publish_reached(
+            name, Path(real), Path(real).resolve().parent, published, set(), frozenset()
+        )
     return usd, published
 
 
 def _publish_reached(
-    name: str, real: Path, scene_dir: Path, published: dict[str, str], walked: set[Path]
+    name: str,
+    real: Path,
+    scene_dir: Path,
+    published: dict[str, str],
+    walked: set[tuple[Path, str]],
+    naming: frozenset[Path],
 ) -> None:
     """Add what the layer at `real` (asked for as `name`) names, at any depth, staying inside `scene_dir` or the repo."""
     from pxr import Ar, Sdf, Tf, UsdUtils
 
-    if real.resolve() in walked or Sdf.FileFormat.FindByExtension(real.suffix[1:]) is None:
+    # Walked once per name it is asked by (its relative files follow that name); `naming` stops a layer reaching itself.
+    walk = (real.resolve(), name)
+    if (
+        walk in walked
+        or walk[0] in naming
+        or Sdf.FileFormat.FindByExtension(real.suffix[1:]) is None
+    ):
         return
-    walked.add(real.resolve())
+    walked.add(walk)
     try:
         layer = Sdf.Layer.FindOrOpen(str(real))
         sublayers, references, payloads = UsdUtils.ExtractExternalReferences(str(real))
@@ -74,7 +87,7 @@ def _publish_reached(
                 f"{real} names {authored!r} as {asked_as!r}, already another file's name: not served"
             )
             continue
-        _publish_reached(asked_as, found, scene_dir, published, walked)
+        _publish_reached(asked_as, found, scene_dir, published, walked, naming | {walk[0]})
 
 
 class WorldFiles:

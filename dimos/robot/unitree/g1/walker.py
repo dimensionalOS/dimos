@@ -197,5 +197,7 @@ async def wall_ticks(rate_hz: float) -> AsyncIterator[float]:
         ticked = time.time()
         yield ticked
         due += period
-        if due <= time.time():
-            due = time.time() + period
+        late = time.time() - due
+        if late >= 0:
+            # On to the next tick of its schedule, skipping the ones it missed.
+            due += math.ceil(late / period) * period

@@ -17,6 +17,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Iterator, Sequence
 import math
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -152,17 +153,19 @@ def test_a_livox_cloud_cast_slower_than_its_stamp_tolerance_is_dropped_and_warne
 
 
 class _Paced(_World):
-    """A world a second further on each tick, whose ticks leave a frame drawn in a thread the time to finish."""
+    """A world a second further on each tick, whose next tick waits for the frame drawn in a thread to be sent."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent = asyncio.Event()
 
     async def ticks(self, rate_hz: float) -> AsyncIterator[float]:
         for _ in range(TICKS):
             self.time += 1.0
             self.ticked.append(self.time)
             yield self.time
-            await asyncio.sleep(FRAME_TIME)
-
-
-FRAME_TIME = 0.05
+            await self.sent.wait()
+            self.sent.clear()
 
 
 def test_a_camera_sends_each_frame_with_its_camera_info_in_its_optical_frame(
@@ -180,8 +183,13 @@ def test_a_camera_sends_each_frame_with_its_camera_info_in_its_optical_frame(
         return view
 
     monkeypatch.setattr(camera, "open_view", open_view)
-    for stream, messages in sent.items():
-        monkeypatch.setattr(getattr(camera, stream), "publish", messages.append)
+    monkeypatch.setattr(camera.camera_info, "publish", sent["camera_info"].append)
+
+    def send(frame: Any) -> None:
+        sent["color_image"].append(frame)
+        world.sent.set()
+
+    monkeypatch.setattr(camera.color_image, "publish", send)
     try:
         asyncio.run(camera._capture())
     finally:
@@ -195,6 +203,53 @@ def test_a_camera_sends_each_frame_with_its_camera_info_in_its_optical_frame(
     assert len(frames) == TICKS
     assert frames[0].shape[:2] == (6, 8)
     assert {m.frame_id for m in frames + sent["camera_info"]} == {optical}
+
+
+class _Endless(_World):
+    async def ticks(self, rate_hz: float) -> AsyncIterator[float]:
+        while True:
+            yield self.time
+            await asyncio.sleep(0)
+
+
+def test_a_stopped_camera_closes_its_views_only_once_their_frames_are_drawn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dimos.sim2.camera import SimCamera
+
+    camera = SimCamera(instance_name="left/camera", stamp_tolerance=math.inf, width=8, height=6)
+    world, events = _Endless(), []
+    drawing, release = threading.Event(), threading.Event()
+
+    class _Slow(_View):
+        def render(self, camera: str, width: int, height: int) -> Any:
+            drawing.set()
+            release.wait()
+            events.append("drawn")
+            return np.zeros((height, width, 3), np.uint8)
+
+        def close(self) -> None:
+            events.append("closed")
+
+    camera._world = world
+    monkeypatch.setattr(camera, "open_view", lambda *_: _Slow(world))
+    monkeypatch.setattr(camera.color_image, "publish", lambda _frame: events.append("sent"))
+
+    async def stop_while_drawing() -> None:
+        capturing = asyncio.ensure_future(camera._capture())
+        await asyncio.to_thread(drawing.wait)
+        capturing.cancel()
+        # Let the drawing end only after the stop has reached the camera.
+        asyncio.get_running_loop().call_soon(release.set)
+        with pytest.raises(asyncio.CancelledError):
+            await capturing
+
+    try:
+        asyncio.run(stop_while_drawing())
+    finally:
+        camera.stop()
+    assert "drawn" in events and "sent" not in events
+    assert events.index("closed") > events.index("drawn"), events
 
 
 @pytest.fixture
