@@ -50,7 +50,7 @@ class ViewSensor(SimSensor):
 
     async def film(
         self,
-        idle: list[WorldView],
+        views: list[WorldView],
         camera: str,
         width: int,
         height: int,
@@ -58,9 +58,11 @@ class ViewSensor(SimSensor):
         stamp_tolerance: float | None,
         publish: Callable[[NDArray[np.uint8], float], None],
     ) -> None:
-        """A frame of ``camera`` each tick on whichever of ``idle`` is free, then ``publish``ed with its stamp; with none free, the frame is skipped, as a real camera drops one."""
+        """A frame of ``camera`` each tick on whichever of ``views`` is free, then ``publish``ed with its stamp; with none free, the frame is skipped, as a real camera drops one; returns once no view is drawing."""
+        idle = list(views)
         drawing: set[asyncio.Task[None]] = set()
         published = [-math.inf]
+        filming = [True]
 
         async def photograph(view: WorldView) -> None:
             try:
@@ -68,8 +70,8 @@ class ViewSensor(SimSensor):
                 rgb = await asyncio.to_thread(view.render, camera, width, height)
             finally:
                 idle.append(view)
-            # Unless a newer frame went first.
-            if stamp > published[0]:
+            # Unless a newer frame went first, or filming was stopped while it was drawn.
+            if filming[0] and stamp > published[0]:
                 published[0] = stamp
                 publish(rgb, stamp)
 
@@ -86,9 +88,13 @@ class ViewSensor(SimSensor):
                 task = asyncio.create_task(photograph(view))
                 drawing.add(task)
                 task.add_done_callback(drawing.discard)
+        except asyncio.CancelledError:
+            # Stopped: a frame still being drawn is not sent.
+            filming[0] = False
+            raise
         finally:
-            for task in drawing:
-                task.cancel()
+            # A render's thread runs to its end whatever is cancelled, so each is waited for before its view can be closed.
+            await asyncio.gather(*drawing, return_exceptions=True)
 
 
 def imu_message(view: WorldView, site: str) -> Imu:

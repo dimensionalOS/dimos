@@ -308,17 +308,20 @@ class Go2WebRtcSim(ViewSensor):
         return voxels.scan(raycaster, origin, orientation, from_world, body), view.time
 
     def _camera_info(self) -> CameraInfo:
-        """The real front camera's lens, scaled to the images this one renders: a pinhole, so no distortion."""
+        """The lens it renders with: the real front camera's vertical field of view at its scaled size, centered with square pixels, no distortion."""
         real, scale = _camera_info_static(), self.config.camera_scale
-        k = [value * scale for value in real.K[:6]] + list(real.K[6:])
+        height, width = round(real.height * scale), round(real.width * scale)
+        # MuJoCo renders a centered pinhole from fovy alone, so this is the lens its images have.
+        focal = real.K[4] * height / real.height
+        cx, cy = width / 2, height / 2
         return CameraInfo(
-            height=round(real.height * scale),
-            width=round(real.width * scale),
+            height=height,
+            width=width,
             distortion_model="plumb_bob",
             D=[0.0] * 5,
-            K=k,
+            K=[focal, 0.0, cx, 0.0, focal, cy, 0.0, 0.0, 1.0],
             R=list(real.R),
-            P=[k[0], 0.0, k[2], 0.0, 0.0, k[4], k[5], 0.0, 0.0, 0.0, 1.0, 0.0],
+            P=[focal, 0.0, cx, 0.0, 0.0, focal, cy, 0.0, 0.0, 0.0, 1.0, 0.0],
             frame_id=self.tf_frames[f"{BODY}/camera_link/camera_optical"],
         )
 
