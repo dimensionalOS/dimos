@@ -12,12 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""TagSightings: AprilTag detections in, clustered landmark sightings out (GSC's `landmark_factor`).
+"""AprilTags: camera frames in; raw tag detections and live-grouped landmark sightings (GSC's `landmark_factor`) out.
 
-Clustering lives here, not in GSC: `SightingClusterer` (apriltags.py, also behind the offline sightings CSV) groups a
-tag's detections within the cooldown into one sighting, compares them in the odom frame, and publishes the sighting's
-medoid once enough detections agree with it (Huber outlier test). Each publish carries a constraint_instance_id per
-sighting; when the medoid moves the sighting is republished under the same id and GSC replaces its factor.
+Detection is perception.fiducial's MarkerDetectionStreamModule pipeline. Grouping is `SightingClusterer`: a tag's
+detections within the cooldown become one sighting, compared in world_frame, published at its medoid once enough
+detections agree with it (Huber outlier test). Each sighting carries a constraint_instance_id; when its medoid moves it
+is republished under the same id and GSC replaces its factor.
 """
 
 from __future__ import annotations
@@ -31,20 +31,26 @@ from reactivex.disposable import Disposable
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import In, Out
+from dimos.core.module import Module
+from dimos.core.stream import Out
+from dimos.memory.store.null import NullStore
+from dimos.memory.stream import Stream
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.msgs.gsc_msgs.LocationConstraint import LocationConstraint
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
-from dimos.navigation.jnav.msgs.LocationConstraint import LocationConstraint
-from dimos.navigation.jnav.utils.tag_sighting_clusterer import (
+from dimos.navigation.apriltag.sighting_clusterer import (
     STABLE_POSE_KEY,
     Detection,
     SightingClusterer,
     SightingClustering,
     SightingUpdate,
+)
+from dimos.perception.fiducial.marker_detection_stream_module import (
+    MarkerDetectionStreamModule,
+    MarkerDetectionStreamModuleConfig,
 )
 from dimos.perception.fiducial.marker_tf_module import MarkerTfModule
 from dimos.utils.logging_config import setup_logger
@@ -65,15 +71,13 @@ def matrix_pose(matrix: np.ndarray) -> list[float]:
     return [*matrix[:3, 3].tolist(), *Rotation.from_matrix(matrix[:3, :3]).as_quat().tolist()]
 
 
-class TagSightingsConfig(ModuleConfig):
-    # the frame the detections' tag poses are in (the marker detector's world_frame), which only drifts slowly
-    odom_frame: str = "odom"
+class AprilTagsConfig(MarkerDetectionStreamModuleConfig):
+    # the frame detections are posed in, which only drifts slowly (odometry); same-tag detections are compared here
+    world_frame: str = "odom"
     # each sighting is published relative to this frame (GSC's body frame, so GSC needs no mount lookup)
     body_frame: str = "base_link"
     # camera optical frame for the distance / view-angle gates ("" turns them off)
     camera_frame: str = "camera_optical"
-    # how far from a detection's time a tf lookup may land (the camera and tf streams are not in lockstep)
-    tf_tolerance_s: float = 0.5
     # landmark name = prefix + marker id; markers not fixed in the world are left out
     landmark_prefix: str = "apriltag/"
     exclude_markers: list[int] = Field(default_factory=list)
@@ -83,13 +87,15 @@ class TagSightingsConfig(ModuleConfig):
     clustering: SightingClustering = Field(default_factory=SightingClustering)
 
 
-class TagSightings(Module):
-    """Cluster AprilTag detections into landmark sightings and publish (and supersede) them for GSC."""
+class AprilTags(MarkerDetectionStreamModule):
+    """AprilTag detections from a camera: every frame's raw detections, and the detections grouped live into landmark
+    sightings (published, and superseded under the same id, for GSC's `landmark_factor`)."""
 
-    config: TagSightingsConfig
+    config: AprilTagsConfig
 
-    detections: In[Detection3DArray]
-    tf: In[TFMessage]
+    # raw: one Detection3DArray per processed frame, tag poses in world_frame
+    detections: Out[Detection3DArray]
+    # grouped: a tag's detections clustered into one sighting, relative to body_frame
     landmark_factor: Out[LocationConstraint]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -102,7 +108,7 @@ class TagSightings(Module):
 
         def lookup(frame: str) -> Any:
             return self.tfbuffer.get(
-                frame, config.odom_frame, time_point=ts, time_tolerance=config.tf_tolerance_s
+                frame, config.world_frame, time_point=ts, time_tolerance=config.tf_lookup_tolerance
             )
 
         body_from_odom = lookup(config.body_frame)
@@ -159,20 +165,38 @@ class TagSightings(Module):
             detection = self.detection(int(marker_id), float(detections.ts), odom_marker)
             if detection is None:
                 logger.debug(
-                    "TagSightings: no tf %s <- %s", self.config.body_frame, self.config.odom_frame
+                    "AprilTags: no tf %s <- %s", self.config.body_frame, self.config.world_frame
                 )
                 continue
             update = self._clusterer.add(detection)
             if update is not None:
                 self.landmark_factor.publish(self.constraint(update))
 
-    @rpc
-    def start(self) -> None:
-        super().start()
-        logger.info("TagSightings: %s", asdict(self.config.clustering))
-        unsubscribe = self.detections.subscribe(self._on_detections)
-        self.register_disposable(Disposable(unsubscribe) if callable(unsubscribe) else unsubscribe)
+    def _on_frame(self, detections: Detection3DArray) -> None:
+        self.detections.publish(detections)
+        self._on_detections(detections)
 
     @rpc
-    def stop(self) -> None:
-        super().stop()
+    def start(self) -> None:
+        # MarkerDetectionStreamModule.start, with each frame also clustered (its start allows only one output)
+        Module.start(self)
+        logger.info("AprilTags: %s", asdict(self.config.clustering))
+        store = self.register_disposable(NullStore())
+        store.start()
+        stream: Stream[Image] = store.stream("color_image", Image)
+        if self.config.camera_info is not None:
+            self._maybe_warn_distortion(self.config.camera_info)
+        unsubscribe = self.color_image.subscribe(
+            lambda image: self._append_image_with_pose(stream, image)
+        )
+        self.register_disposable(Disposable(unsubscribe) if callable(unsubscribe) else unsubscribe)
+        self.register_disposable(
+            self._apply_pipeline(stream.live())
+            .observable()
+            .subscribe(
+                on_next=lambda observation: self._on_frame(observation.data),
+                on_error=lambda error: logger.error(
+                    "AprilTags pipeline error: %s", error, exc_info=True
+                ),
+            )
+        )
