@@ -12,11 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
+
 import pytest
 
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.protocol.tf.frame_paths import check_frame_path, frame_path_error
+from dimos.protocol.tf.frame_paths import check_frame_path
 from dimos.protocol.tf.tf import MultiTBuffer
 
 
@@ -32,13 +34,10 @@ from dimos.protocol.tf.tf import MultiTBuffer
     ],
 )
 def test_a_frame_path_is_prim_names_joined_by_slashes(path: str, complaint: str | None) -> None:
-    error = frame_path_error(path)
     if complaint is None:
-        assert error is None
         check_frame_path(path, "the frame")
     else:
-        assert error is not None and complaint in error
-        with pytest.raises(ValueError, match="the frame"):
+        with pytest.raises(ValueError, match=re.escape(complaint)):
             check_frame_path(path, "the frame")
 
 
