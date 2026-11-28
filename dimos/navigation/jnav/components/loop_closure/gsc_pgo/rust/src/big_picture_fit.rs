@@ -114,8 +114,6 @@ pub struct SolveConfig {
     pub gnc_mu_growth: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
     pub gnc_bent_state: GncBentState,
-    /// Huber reweighting repeats until no closure's weight moves more than this (at most 100 rounds, GNC's cap).
-    pub huber_weight_tolerance: f64,
     /// The noise evidence reads only the kept closures' PCM core (`odometry_error_estimate_evidence_core`).
     pub evidence_core: bool,
     /// Compute that evidence (a polishing solve plus Hutchinson traces); it only feeds the logged learned estimate.
@@ -592,9 +590,10 @@ fn solve_from(
     let huber_k = threshold.sqrt();
     let polish = |mut state: State| {
         let mut huber = kept.clone();
-        let mut converged = false;
-        for _ in 0..100 {
-            converged = levenberg_marquardt(
+        let mut objective = f64::INFINITY;
+        let terms = 6 * (odometry.len() + closures.len() + sightings.len()) + 3 * unary.len();
+        let converged = loop {
+            let converged = levenberg_marquardt(
                 &mut state,
                 &pattern,
                 odometry,
@@ -605,21 +604,27 @@ fn solve_from(
                 sightings,
                 &sighting_kept,
             );
-            let mut moved: f64 = 0.0;
+            // IRLS: w = min(1, k / |r|) makes w r² touch Huber's ρ(r) at r, so each round lowers Σρ
+            let (mut moved, mut huber_cost) = (false, 0.0);
             for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
                 let r = whitened_squared(e, &state).sqrt();
-                let weight = if r > huber_k {
-                    k * huber_k / r
+                let (weight, rho) = if r > huber_k {
+                    (k * huber_k / r, k * (2.0 * huber_k * r - huber_k * huber_k))
                 } else {
-                    k
+                    (k, k * r * r)
                 };
-                moved = moved.max((weight - *h).abs());
+                moved |= weight != *h;
+                huber_cost += rho;
                 *h = weight;
             }
-            if moved <= config.huber_weight_tolerance {
-                break;
+            let total = huber_cost
+                + cost(&state, odometry, &[], &[], unary, &unary_kept, sightings, &sighting_kept);
+            // the weights are a fixed point, or a round no longer lowers Σρ by more than the cost resolves
+            if !moved || objective - total <= cost_resolution(total, terms) {
+                break converged;
             }
-        }
+            objective = total;
+        };
         let error = 0.5
             * cost(
                 &state,

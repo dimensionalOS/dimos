@@ -590,9 +590,6 @@ pub struct Config {
     /// How the solve undoes the bend GNC's looser rounds put in before it rejected the closures behind it ("rc4": rounds
     /// warm-start, the final solve also runs from the start and the lower cost wins; "gtsam": every round from the start).
     pub gnc_bent_state_handling: crate::big_picture_fit::GncBentState,
-    /// The final solve's Huber reweighting stops once no kept closure's weight moves more than this (GNC's settled
-    /// tolerance, 1e-4), at most 100 rounds.
-    pub closure_robust_huber_weight_tolerance: f64,
     /// Closure-verification ICP: iteration cap and correspondence gate (m).
     pub closure_icp_max_iterations: u64,
     pub closure_icp_max_correspondence_m: f64,
@@ -793,7 +790,6 @@ impl Default for Config {
             closure_icp_dump_dir: String::new(),
             closure_extended_icp_max_keyframes: 16,
             gnc_bent_state_handling: crate::big_picture_fit::GncBentState::Rc4,
-            closure_robust_huber_weight_tolerance: 1e-4,
             closure_icp_max_iterations: 50,
             closure_icp_max_correspondence_m: 10.0,
             closure_gnc_inlier_probability: 0.95,
