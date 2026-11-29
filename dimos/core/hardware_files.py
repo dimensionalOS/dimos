@@ -19,12 +19,7 @@ import os
 from pathlib import Path
 
 from dimos.msgs.files.File import File
-from dimos.robot.assets.usd_utils.assets import (
-    asset_hash,
-    is_url,
-    rename_assets,
-    version_hashes,
-)
+from dimos.robot.assets.usd_utils.assets import is_url, rename_assets, version_hashes
 from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
@@ -104,9 +99,6 @@ class HardwareFiles:
             root, lambda name: os.path.relpath(name, folder) if os.path.isabs(name) else name
         )
         self._usd = str(root.ExportToString()).encode()
-        # Hashed here, every file; what each prim declares is checked by enforce_usd_is_skeleton.
-        self._hashes = {uri: asset_hash(path.read_bytes()) for uri, path in self._files.items()}
-        self._hashes[HARDWARE_USD] = asset_hash(self._usd)
 
     @property
     def usd(self) -> str:
@@ -114,25 +106,22 @@ class HardwareFiles:
         return self._usd.decode()
 
     def announcement(self) -> File:
-        """The header of ``hardware.usda``, published when the module starts."""
-        return File(HARDWARE_USD, sha256=self._hashes[HARDWARE_USD])
+        """``hardware.usda`` with no data, published once the module can answer requests."""
+        return File(HARDWARE_USD)
 
     def reply(self, request: File) -> File:
-        """The whole file, or only its header when the request already has its sha256; a header with no sha256 for a uri this does not provide."""
+        """The whole file, or one with no data for a uri this does not provide."""
         uri = request.uri
-        sha256 = self._hashes.get(uri)
-        if sha256 is None:
+        if uri == HARDWARE_USD:
+            return File(uri, self._usd)
+        path = self._files.get(uri)
+        if path is None:
             return File(uri)
-        if request.sha256 == sha256:
-            return File(uri, sha256=sha256)
         try:
-            data = self._usd if uri == HARDWARE_USD else self._files[uri].read_bytes()
+            return File(uri, path.read_bytes())
         except OSError as error:
-            logger.warning(
-                f"hardware_file_request for {uri!r}: {self._files[uri]} cannot be read: {error}"
-            )
+            logger.warning(f"hardware_file_request for {uri!r}: {path} cannot be read: {error}")
             return File(uri)
-        return File(uri, data, sha256)
 
 
 def _named(pxr: Pxr, layer: Layer) -> list[str]:

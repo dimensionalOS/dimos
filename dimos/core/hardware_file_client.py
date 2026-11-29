@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Fetches a HardwareModule's files into a cache at ``<sha256 hex>/<name>``, linked in as the module lays them out."""
+"""Fetches a HardwareModule's files: each one its USD declares a sha256 for is kept at ``<sha256 hex>/<name>`` and asked for only when not kept, linked in as the module lays them out."""
 
 from collections.abc import Callable
 import os
@@ -29,7 +29,7 @@ from dimos.core.hardware_files import (
 )
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.files.File import File
-from dimos.robot.assets.usd_utils.assets import asset_hash, is_asset_hash
+from dimos.robot.assets.usd_utils.assets import asset_hash
 from dimos.robot.assets.usd_utils.pxr import load_pxr
 from dimos.utils.logging_config import setup_logger
 
@@ -70,41 +70,64 @@ class _Fetching:
         self.cache = cache
         self.done = threading.Event()
         self.failure: Exception | None = None
+        # hardware.usda as this fetch received it, and the folder its files are laid out in.
+        self.usd: Path | None = None
+        self.tree = cache
         self._publish = publish
         self._lock = threading.Lock()
-        # The latest sha256 each uri came with, and the uris the module said it cannot provide.
-        self._latest: dict[str, str] = {}
-        self._unprovided: set[str] = set()
+        # Set when hardware.usda was asked for again on a reply with no data, so a second one in a row means it is not provided.
+        self._asked_again = False
         self._asked: set[str] = set()
+        self._unprovided: set[str] = set()
+        self._declared: dict[str, str | None] = {}
+        # Files with no declared sha256, written into the tree by this fetch.
+        self._received: set[Path] = set()
         self._named: dict[tuple[str, Path], dict[str, str | None]] = {}
         # What is kept and linked already: a walk runs on every reply, so it checks the disk once per file, not once per reply.
         self._on_disk: set[Path] = set()
         self._linked: set[tuple[Path, str, Path]] = set()
-        self.tree = cache
 
     def on_reply(self, reply: File) -> None:
         with self._lock:
             if self.done.is_set():
                 return
             try:
-                if reply.data is not None:
-                    _store(self.cache, reply)
-                if reply.sha256 is None:
-                    if reply.uri != HARDWARE_USD and reply.uri not in self._unprovided:
-                        logger.warning(
-                            f"the HardwareModule in {self.namespace!r} cannot provide {reply.uri!r}, so it is skipped"
-                        )
-                    self._unprovided.add(reply.uri)
-                else:
-                    self._latest[reply.uri] = reply.sha256
-                    self._unprovided.discard(reply.uri)
-                if reply.uri == HARDWARE_USD and reply.data is None:
-                    # The module announces hardware.usda when it starts, so what was asked before then is asked again.
-                    self._asked.clear()
+                self._take(reply)
             except Exception as error:
                 self._fail(error)
                 return
         self.advance()
+
+    def _take(self, reply: File) -> None:
+        uri, data = reply.uri, reply.data
+        if uri == HARDWARE_USD and data is not None:
+            self.usd = _write(self.cache / _hex(asset_hash(data)) / HARDWARE_USD, data)
+            self.tree, self._asked_again = self.usd.parent, False
+        elif uri == HARDWARE_USD:
+            if self.usd is None and self._asked_again:
+                raise RuntimeError(
+                    f"the HardwareModule in {self.namespace!r} cannot provide its USD here"
+                )
+            # Announced when the module can answer, so everything is asked for again, hardware.usda first.
+            self.usd, self._asked_again = None, self.usd is None
+            self._asked.clear()
+            self._unprovided.clear()
+        elif uri not in self._declared:
+            # Not asked for by this fetch: another asker's.
+            return
+        elif data is None:
+            logger.warning(
+                f"the HardwareModule in {self.namespace!r} cannot provide {uri!r}, so it is skipped"
+            )
+            self._unprovided.add(uri)
+        elif (declared := self._declared[uri]) is None:
+            self._received.add(_write(self.tree / uri, data))
+        elif asset_hash(data) != declared:
+            raise ValueError(
+                f"{uri!r} from the HardwareModule in {self.namespace!r} does not hash to the {declared} its USD declares"
+            )
+        else:
+            _write(self.cache / _hex(declared) / posixpath.basename(uri), data)
 
     def advance(self) -> None:
         """Link in what is kept, ask for what is not, and finish once nothing is outstanding."""
@@ -118,50 +141,44 @@ class _Fetching:
                 return
             if not wanted:
                 self.done.set()
-            fresh = [request for request in wanted if request.uri not in self._asked]
-            self._asked |= {request.uri for request in fresh}
-        for request in fresh:
-            self._publish(request)
+            fresh = [uri for uri in wanted if uri not in self._asked]
+            self._asked |= set(fresh)
+        for uri in fresh:
+            self._publish(File(uri))
 
     def _fail(self, error: Exception) -> None:
         self.failure = error
         self.done.set()
 
-    def _walk(self) -> list[File]:
-        """The requests the tree still needs, from ``hardware.usda`` down through every layer it reaches."""
-        if HARDWARE_USD in self._unprovided:
-            raise RuntimeError(
-                f"the HardwareModule in {self.namespace!r} cannot provide its USD here"
-            )
-        root = self._kept(HARDWARE_USD, None)
-        if root is None:
-            return [File(HARDWARE_USD)]
-        self.tree = root.parent
-        wanted: list[File] = []
+    def _walk(self) -> list[str]:
+        """The uris the tree still needs, from ``hardware.usda`` down through every layer it reaches."""
+        if self.usd is None:
+            return [HARDWARE_USD]
+        wanted: list[str] = []
         visited = {HARDWARE_USD}
-        layers = [(HARDWARE_USD, root)]
+        layers = [(HARDWARE_USD, self.usd)]
         while layers:
             uri, stored = layers.pop()
             for reached, declared in self._names(uri, stored).items():
                 if reached in visited or reached in self._unprovided:
                     continue
                 visited.add(reached)
+                self._declared[reached] = declared
                 kept = self._kept(reached, declared)
                 if kept is None:
-                    wanted.append(File(reached, sha256=_held(self.tree, reached)))
+                    wanted.append(reached)
                     continue
-                if (self.tree, reached, kept) not in self._linked:
+                if declared is not None and (self.tree, reached, kept) not in self._linked:
                     _link(self.tree, reached, kept)
                     self._linked.add((self.tree, reached, kept))
                 layers.append((reached, kept))
         return wanted
 
     def _kept(self, uri: str, declared: str | None) -> Path | None:
-        # The module's own sha256 first: a layer it rewrote to provide no longer matches the one declared for it.
-        sha256 = self._latest.get(uri) or declared
-        if sha256 is None:
-            return None
-        stored = self.cache / _hex(sha256) / posixpath.basename(uri)
+        if declared is None:
+            received = self.tree / uri
+            return received if received in self._received else None
+        stored = self.cache / _hex(declared) / posixpath.basename(uri)
         if stored not in self._on_disk and stored.is_file():
             self._on_disk.add(stored)
         return stored if stored in self._on_disk else None
@@ -175,26 +192,17 @@ class _Fetching:
         return self._named[key]
 
 
-def _hex(sha256: str | None) -> str:
-    if not is_asset_hash(sha256):
-        raise ValueError(f"a hardware file came with {sha256!r}, not a sha256")
-    return str(sha256).partition(":")[2]
+def _hex(sha256: str) -> str:
+    return sha256.partition(":")[2]
 
 
-def _store(cache: Path, reply: File) -> Path:
-    """Where the reply's file is kept, written there if it was not yet."""
-    stored = cache / _hex(reply.sha256) / posixpath.basename(reply.uri)
-    if stored.is_file():
-        return stored
-    if reply.data is None:
-        raise ValueError(f"{reply.uri!r} came as a header, but {stored} is not kept here")
-    if asset_hash(reply.data) != reply.sha256:
-        raise ValueError(f"{reply.uri!r} does not hash to the {reply.sha256} it came with")
-    stored.parent.mkdir(parents=True, exist_ok=True)
-    partial = stored.with_name(f".{stored.name}.{uuid.uuid4().hex}")
-    partial.write_bytes(reply.data)
-    os.replace(partial, stored)
-    return stored
+def _write(path: Path, data: bytes) -> Path:
+    """``data`` at ``path``, replacing whatever was there in one step."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
+    partial.write_bytes(data)
+    os.replace(partial, path)
+    return path
 
 
 def _link(tree: Path, uri: str, stored: Path) -> Path:
@@ -207,15 +215,6 @@ def _link(tree: Path, uri: str, stored: Path) -> Path:
     partial.symlink_to(stored)
     os.replace(partial, linked)
     return linked
-
-
-def _held(tree: Path, uri: str) -> str | None:
-    """The sha256 of the file this tree last had at ``uri``, so an unchanged one comes back as a header."""
-    linked = tree / uri
-    if not linked.is_symlink():
-        return None
-    held = f"sha256:{linked.resolve().parent.name}"
-    return held if is_asset_hash(held) and linked.resolve().is_file() else None
 
 
 def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
