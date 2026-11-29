@@ -876,6 +876,25 @@ def test_a_failed_check_stops_the_blueprint_and_nothing_is_provided(
         arm.stop()
 
 
+def test_files_that_cannot_be_provided_after_the_check_stop_the_blueprint(
+    checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    usd = _ARM_USD.replace(
+        'def Xform "arm" {', 'def Xform "arm" (prepend references = @gone.usda@) {'
+    )
+    arm, replies, stops = _providing(
+        monkeypatch, usd=UsdModel.from_layer(usd, tmp_path / "arm.usda")
+    )
+    try:
+        ((checked, _),) = checks
+        checked.set_result([])
+        (stop,) = stops
+        assert "arm cannot provide its files" in stop and "gone.usda" in stop
+        assert replies == []
+    finally:
+        arm.stop()
+
+
 def test_with_the_check_off_its_files_are_provided_at_once(
     checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
