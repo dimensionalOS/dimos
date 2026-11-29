@@ -107,6 +107,33 @@ def test_main_teardown_runs_only_once():
     assert m.resource.stop_count == 1
 
 
+def test_self_stop_settles_queued_spawn():
+    module = Module()
+    module._loop_thread_timeout = 0.1
+    owner = module._loop_thread
+    assert owner is not None
+    released = threading.Event()
+
+    async def cleanup():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            released.set()
+
+    async def submit_and_stop():
+        future = module.spawn(cleanup())
+        module.stop()
+        return future
+
+    try:
+        future = module.spawn(submit_and_stop()).result(timeout=5)
+        owner.join(timeout=5)
+        assert not owner.is_alive()
+        assert future.cancelled() and released.is_set()
+    finally:
+        module.stop()
+
+
 def test_concurrent_stops_let_main_tear_down():
     # The coordinator stops a module twice: the fire-and-forget stop RPC and
     # the worker's undeploy/shutdown handler.

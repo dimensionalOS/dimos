@@ -286,22 +286,17 @@ class ModuleBase(Configurable, CompositeResource):
             loop = getattr(self, "_loop", None)
 
             if loop_thread:
-                if loop_thread is threading.current_thread() and loop is not None:
-                    # The caller and its awaiters must finish before their loop stops.
-                    pending = asyncio.all_tasks(loop)
-                    if pending:
-                        shutdown = loop.create_task(
-                            _finish_owned_tasks(pending, self._loop_thread_timeout)
-                        )
-                        shutdown.add_done_callback(lambda _: loop.stop())
-                    else:
-                        loop.stop()
-                elif loop_thread.is_alive():
+                if loop_thread is not threading.current_thread() and loop_thread.is_alive():
                     if loop:
                         loop.call_soon_threadsafe(loop.stop)
                     loop_thread.join(timeout=self._loop_thread_timeout)
-                self._loop = None
-                self._loop_thread = None
+                # Once detached, spawn() cannot enqueue behind the shutdown task.
+                with self._module_closed_lock:
+                    self._loop = None
+                    self._loop_thread = None
+                if loop_thread is threading.current_thread() and loop is not None:
+                    shutdown = loop.create_task(_finish_owned_tasks(self._loop_thread_timeout))
+                    shutdown.add_done_callback(lambda _: loop.stop())
 
     def _close_all_tools(self) -> None:
         with self._tools_lock:
@@ -601,10 +596,11 @@ class ModuleBase(Configurable, CompositeResource):
         nothing ever reads `.result()`.
         """
 
-        loop = self._loop
-        if loop is None or not loop.is_running():
-            raise RuntimeError(f"{type(self).__name__}._loop is not running")
-        future = asyncio.run_coroutine_threadsafe(coro, loop)
+        with self._module_closed_lock:
+            loop = self._loop
+            if loop is None or not loop.is_running():
+                raise RuntimeError(f"{type(self).__name__}._loop is not running")
+            future = asyncio.run_coroutine_threadsafe(coro, loop)
         future.add_done_callback(self._log_async_handler_error)
         return future
 
@@ -972,12 +968,23 @@ def is_module_type(value: object) -> TypeGuard[type[Module]]:
         return False
 
 
-async def _finish_owned_tasks(tasks: set[asyncio.Task[Any]], timeout: float) -> None:
-    _, pending = await asyncio.wait(tasks, timeout=timeout)
-    for task in pending:
-        task.cancel()
-    if pending:
-        await asyncio.wait(pending, timeout=timeout)
+async def _finish_owned_tasks(timeout: float) -> None:
+    # Queued run_coroutine_threadsafe callbacks have now created their tasks.
+    loop = asyncio.get_running_loop()
+    shutdown = asyncio.current_task()
+    for cancel in (False, True):
+        deadline = loop.time() + timeout
+        # Tasks (including cancellation handlers) may start children before returning.
+        while True:
+            tasks = {task for task in asyncio.all_tasks() if task is not shutdown}
+            if not tasks:
+                return
+            if cancel:
+                for task in tasks:
+                    task.cancel()
+            _, pending = await asyncio.wait(tasks, timeout=max(0.0, deadline - loop.time()))
+            if pending or loop.time() >= deadline:
+                break
 
 
 def _logging_task_factory(
