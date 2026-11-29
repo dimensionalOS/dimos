@@ -630,6 +630,8 @@ pub struct AgreementSupport {
     pub radius: f64,
     pub yaw_width: f64,
     pub planar: bool,
+    /// The fits' variance components (`connection_fit::calibrated`); [1, 1] = the fit covariance as it is.
+    pub components: [f64; 2],
 }
 
 impl AgreementSupport {
@@ -644,7 +646,7 @@ impl AgreementSupport {
         } else {
             std::f64::consts::PI
         };
-        AgreementSupport { radius: inlier_distance, yaw_width: 2.0 * half_turn, planar }
+        AgreementSupport { radius: inlier_distance, yaw_width: 2.0 * half_turn, planar, components: [1.0, 1.0] }
     }
     /// The difference's components the alternative spreads (`Edge` order): yaw and the translation, z dropped when planar.
     /// Roll and pitch are gravity-bound under either hypothesis (the search does not search them), so their densities
@@ -699,7 +701,7 @@ impl Placement {
         if !finite {
             return Some((f64::NEG_INFINITY, f64::INFINITY));
         }
-        let fit = |p: &Placement| covariance_at(&p.information?, &p.floor, &placed);
+        let fit = |p: &Placement| covariance_at(&p.information?, &p.floor, &placed, support.components);
         let between = |a: usize, b: usize, at: &Vec3| crate::loop_overlap::odometry_relative_covariance(sums, a.min(b), a.max(b), at);
         let turn_by = blocks6(&self.rotation, &[[0.0; 3]; 3], &[[0.0; 3]; 3], &self.rotation);
         let source_drift = mat6_mul(&mat6_mul(&turn_by, &between(self.keyframe, current.keyframe, source)), &transpose6(&turn_by));
@@ -716,10 +718,10 @@ impl Placement {
 /// A world correction's covariance (`Edge` order, translation at the point `at`) from its information about
 /// p -> p + ω x p + τ, plus the grid floor (`closure_noise`): at `at` the correction is (ω, τ - [at]x ω) = K (ω, τ), so the
 /// information there is K⁻ᵀ I K⁻¹ with K⁻¹ = [[I, 0], [[at]x, I]].
-fn covariance_at(information: &Mat6, floor: &[f64; 6], at: &Vec3) -> Option<Mat6> {
+fn covariance_at(information: &Mat6, floor: &[f64; 6], at: &Vec3, components: [f64; 2]) -> Option<Mat6> {
     let back = blocks6(&mat3::identity(), &[[0.0; 3]; 3], &mat3::skew(at), &mat3::identity());
     let moved = mat6_mul(&mat6_mul(&transpose6(&back), information), &back);
-    Some(closure_noise(&moved, floor)?.covariance)
+    Some(crate::closure_check::connection_fit::calibrated(closure_noise(&moved, floor)?, components)?.covariance)
 }
 
 /// The rotation vector (axis x angle) of a rotation matrix.
@@ -1109,7 +1111,7 @@ mod extension_tests {
     }
 
     fn support() -> AgreementSupport {
-        AgreementSupport { radius: 3.0, yaw_width: 2.0 * std::f64::consts::PI / 60.0, planar: false }
+        AgreementSupport { radius: 3.0, yaw_width: 2.0 * std::f64::consts::PI / 60.0, planar: false, components: [1.0, 1.0] }
     }
 
     /// The landing region's turn moves a point at the mean reach by exactly the inlier distance (its chord), and it is a

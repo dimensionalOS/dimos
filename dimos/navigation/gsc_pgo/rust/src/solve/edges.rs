@@ -235,9 +235,8 @@ pub fn shared_scans(a: (usize, usize), b: (usize, usize), half: usize) -> f64 {
     both as f64 / (size(wa, a_alone) * size(wb, b_alone)).sqrt()
 }
 
-/// Each closure at its fit covariance with each block times its variance component
-/// (`closure_fit_rotation_variance_component`, `closure_fit_translation_variance_component`) and times its effective
-/// count 1 + Σ_j rho_ij (`shared_scans` over the other committed closures): n measurements at correlation rho carry the
+/// Each closure at its calibrated covariance (`connection_fit::calibrated`, the variance components applied where the fit
+/// is measured) times its effective count 1 + Σ_j rho_ij (`shared_scans` over the other committed closures): n measurements at correlation rho carry the
 /// information of n independent ones at variance x (1 + (n - 1) rho), so closures that share scans count once together.
 pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config) -> Vec<Edge> {
     let half = config.target_half_range(1);
@@ -246,11 +245,8 @@ pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config)
         .enumerate()
         .map(|(i, e)| {
             let shared: f64 = (0..ends.len()).filter(|&j| j != i).map(|j| shared_scans(ends[i], ends[j], half)).sum();
-            e.with_covariance_blocks_scaled(
-                config.closure_fit_rotation_variance_component,
-                config.closure_fit_translation_variance_component,
-            )
-            .with_covariance_scaled(1.0 + shared)
+            // the variance components are already in the closure's noise (`connection_fit::calibrated`)
+            e.with_covariance_scaled(1.0 + shared)
         })
         .collect()
 }
@@ -259,8 +255,8 @@ pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config)
 mod tests {
     use super::*;
 
-    /// Shared scans: identical closures correlate fully, disjoint ones not at all, and a closure's covariance grows by the
-    /// variance component times 1 + the correlations with the others (a far closure only by the component).
+    /// Shared scans: identical closures correlate fully, disjoint ones not at all, and a closure's covariance grows by
+    /// 1 + the correlations with the others (a far closure keeps its own).
     #[test]
     fn closures_count_their_shared_scans_once() {
         let config = Config::default();
@@ -277,7 +273,7 @@ mod tests {
         let closures = [edge(100, 500), edge(105, 504), edge(300, 900)];
         let ends: Vec<(usize, usize)> = closures.iter().map(|e| (e.from, e.to)).collect();
         let grouped = pass_grouped(&closures, &ends, &config);
-        let k = |i: usize| if i < 3 { config.closure_fit_rotation_variance_component } else { config.closure_fit_translation_variance_component };
+        let k = |_: usize| 1.0;
         for (c, n) in [(0, 1.5), (1, 1.5), (2, 1.0)] {
             for i in 0..6 {
                 let want = closures[c].variances[i] * k(i) * n;

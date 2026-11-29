@@ -118,6 +118,10 @@ impl Default for DeterministicConfig {
 }
 
 impl Config {
+    /// (rotation, translation) variance components on a fit's covariance (`connection_fit::calibrated`).
+    pub fn closure_fit_components(&self) -> [f64; 2] {
+        [self.closure_fit_rotation_variance_component, self.closure_fit_translation_variance_component]
+    }
     /// Whether every LET job is held to its estimate (`Mode::Deterministic`).
     pub fn deterministic(&self) -> bool {
         self.mode == Mode::Deterministic

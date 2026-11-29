@@ -134,7 +134,12 @@ fn main() {
                 let source_j = (mat3::mat_mul(&source_i.0, &step_r), mat3::add(&source_i.1, &mat3::mat_vec(&source_i.0, &step_t)));
                 let d = dimos_gsc_pgo::solve::residuals::edge_residual(b, (&tj.0, &tj.1), (&source_j.0, &source_j.1));
                 let (ca, cb) = (a.covariance(), b.covariance());
-                let fit: Vec<Vec<f64>> = (0..6).map(|r| (0..6).map(|q| ca[r][q] + cb[r][q]).collect()).collect();
+                // the fit covariance itself: a run since the calibration logs it x the run's components, taken back out
+                let [kr, kt] = config.closure_fit_components();
+                let s = |i: usize| if i < 3 { kr.sqrt() } else { kt.sqrt() };
+                let fit: Vec<Vec<f64>> = (0..6)
+                    .map(|r| (0..6).map(|q| (ca[r][q] + cb[r][q]) / (s(r) * s(q))).collect())
+                    .collect();
                 let (vs, vt) = (between(a.to, b.to), between(a.from, b.from));
                 let odo: Vec<f64> = (0..6).map(|k| vs[k] + vt[k]).collect();
                 println!("{{\"i\":{i},\"j\":{j},\"d\":{:?},\"fit\":{:?},\"odo\":{:?},\"rho\":{}}}", d, fit, odo, rho(a, b));

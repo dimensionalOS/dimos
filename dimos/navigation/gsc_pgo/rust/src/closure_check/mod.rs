@@ -285,7 +285,8 @@ impl ClosureSearch {
             self.config.submap_resolution,
             self.mean_reach,
         );
-        crate::closure_check::connection_fit::closure_noise(&information, &floor)
+        let noise = crate::closure_check::connection_fit::closure_noise(&information, &floor)?;
+        crate::closure_check::connection_fit::calibrated(noise, self.config.closure_fit_components())
     }
     /// Whether a closure of this noise is degenerate: along its least-constrained translation direction its sd exceeds
     /// `closure_search_radius`, so the fit places the scan no better than the area searched (a plane or corridor it
@@ -339,7 +340,10 @@ impl ClosureSearch {
     /// (`extension::AgreementSupport::landing`): it pairs only within the inlier distance `inliers.sqrt()`, so it moves no
     /// point further than that from the seed's placement.
     pub(crate) fn agreement_support(&self, inliers: f64) -> crate::extension::AgreementSupport {
-        crate::extension::AgreementSupport::landing(inliers.sqrt(), self.mean_reach, self.config.planar_pose_graph)
+        crate::extension::AgreementSupport {
+            components: self.config.closure_fit_components(),
+            ..crate::extension::AgreementSupport::landing(inliers.sqrt(), self.mean_reach, self.config.planar_pose_graph)
+        }
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
