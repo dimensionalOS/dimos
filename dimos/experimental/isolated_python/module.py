@@ -103,7 +103,7 @@ class IsolatedPythonModule(NativeModule):
     def __init__(self, _isolated_python_runtime: bool = False, **kwargs: Any) -> None:
         self._isolated_python_runtime = _isolated_python_runtime
         self._runtime_client = None
-        self._control: Connection | None = None
+        self._control_pipe: Connection | None = None
         self._control_lock = threading.Lock()
         self._runtime_name = None
         self._module_refs = {}
@@ -188,7 +188,7 @@ class IsolatedPythonModule(NativeModule):
 
     def _spawn_runtime(self) -> None:
         parent_read, child_write = os.pipe()
-        self._control, child = Pipe()
+        self._control_pipe, child = Pipe()
         try:
             command = self._launch_command(child_write, child.fileno())
             logger.info(
@@ -255,13 +255,13 @@ class IsolatedPythonModule(NativeModule):
         if not self._control_lock.acquire(blocking=wait):
             raise RuntimeError(f"Isolated runtime is busy and cannot run {name}")
         try:
-            control = self._control
+            control = self._control_pipe
             if control is None:
                 raise RuntimeError("Isolated runtime control channel is closed")
             control.send_bytes(encode((name, args)))
             if not control.poll(DEFAULT_RPC_TIMEOUTS.get(name, DEFAULT_RPC_TIMEOUT)):
                 control.close()
-                self._control = None
+                self._control_pipe = None
                 raise TimeoutError(f"Isolated runtime {name} timed out")
             error = decode(control.recv_bytes())
             if error is not None:
@@ -338,7 +338,7 @@ class IsolatedPythonModule(NativeModule):
                 logger.exception("Failed to stop isolated Python runtime module")
             finally:
                 client.stop_rpc_client()
-        if self._control is not None:
-            self._control.close()
-            self._control = None
+        if self._control_pipe is not None:
+            self._control_pipe.close()
+            self._control_pipe = None
         NativeModule.stop(self)

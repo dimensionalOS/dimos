@@ -579,7 +579,7 @@ class SessionImpl implements Session {
       this.#calls.size >= MAX_PENDING_PER_VIEWER ||
       [...this.#calls.values()].reduce((n, c) => n + c.bytes, bytes) > MAX_PENDING_BYTES_PER_VIEWER
     ) throw fail("rpc_busy", "too many pending calls");
-    return new Promise<JsonValue>((resolve, reject) => {
+    return await new Promise<JsonValue>((resolve, reject) => {
       const timer = setTimeout(
         () => this.#takeCall(id)?.reject(new RpcError("unknown", "rpc_timeout", "call timed out")),
         RPC_TIMEOUT_MS + 2 * RPC_GRACE_MS,

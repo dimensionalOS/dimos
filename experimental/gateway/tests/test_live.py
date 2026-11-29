@@ -55,7 +55,6 @@ class FakeDimos:
 
     def list_modules(self) -> list[ModuleInfo]:
         speaker = [
-            RpcInfo("start"),
             RpcInfo("speak"),
             RpcInfo("volume", documentation="Loudness."),
             RpcInfo("get_config"),
@@ -162,7 +161,7 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
         }
     ]
     assert speaker["namespace"] == "robot0"
-    # every Module's own RPCs (start) are left out; volume isn't in the scan, so it has no params or skill flag
+    # every Module's own RPCs (get_config) are left out; volume isn't in the scan, so it has no params or skill flag
     assert [(rpc["name"], rpc["skill"], rpc["doc"]) for rpc in speaker["rpcs"]] == [
         ("speak", True, "Say something."),
         ("volume", None, "Loudness."),
@@ -204,10 +203,10 @@ def test_an_rpc_is_called_on_one_instance(client: TestClient, dimos: dict[str, A
     assert client.post("/active/modules/nope/rpcs/speak").status_code == 404
     assert len(app.calls) == 2
     # a base-class RPC isn't listed on the module, but is still callable
-    assert "start" not in [
+    assert "get_config" not in [
         rpc["name"] for rpc in client.get("/active/modules/robot0:speaker").json()["rpcs"]
     ]
-    assert client.post("/active/modules/robot0:speaker/rpcs/start").json()["ok"]
+    assert client.post("/active/modules/robot0:speaker/rpcs/get_config").json()["ok"]
 
 
 def test_restart_and_stop_go_by_instance_not_class(

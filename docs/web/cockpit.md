@@ -144,7 +144,7 @@ Change the layout and rerun the robot: the browser rearranges. A panel you dropp
 
 Add a callable to the cockpit blueprint for each method a remote viewer may call. This example exposes two methods on an application-defined `Navigator` module.
 
-```python
+```python skip
 from dimos.web.cockpit import Channel, Rpc, cockpit
 
 go2_web = autoconnect(
