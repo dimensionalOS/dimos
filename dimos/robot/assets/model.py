@@ -127,6 +127,8 @@ class UsdModel:
     _source_path: Path | str | os.PathLike[str] | None = None
     _text: str | None = None
     _named_frames: tuple[str, ...] = ()
+    # Set by with_hashes: the given sha256 of files (absolute path -> sha256), applied when the layer is first read.
+    _hashes: tuple[tuple[str, str], ...] | None = None
 
     @classmethod
     def from_file(cls, source_path: Path | str | os.PathLike[str]) -> UsdModel:
@@ -140,6 +142,12 @@ class UsdModel:
     def with_named_frames(self, paths: Iterable[str]) -> UsdModel:
         """This USD with each prim at ``paths`` a tf frame as well, on the nearest frame above it: a prim its hardware names, such as a mount."""
         return replace(self, _named_frames=tuple(sorted({*self._named_frames, *paths})))
+
+    def with_hashes(self, hashes: Mapping[str, str] | None = None) -> UsdModel:
+        """This USD with each prim naming files declaring their sha256 (see files_version): ``hashes`` (file path, absolute or relative to the USD -> sha256) where given, else each file's own, hashed when the layer is first read."""
+        root = self.asset_root or Path.cwd()
+        given = {os.path.normpath(root / path): sha256 for path, sha256 in (hashes or {}).items()}
+        return replace(self, _hashes=tuple(sorted({**dict(self._hashes or ()), **given}.items())))
 
     @classmethod
     def from_layer(
@@ -163,6 +171,10 @@ class UsdModel:
         return source.parent if source is not None else None
 
     def _layer(self) -> str:
+        if self._hashes is not None:
+            from dimos.robot.assets.usd_utils.skeleton import usd_with_hashes
+
+            return usd_with_hashes(replace(self, _hashes=None), dict(self._hashes))
         if self._text is not None:
             return self._text
         path = self.source_path
