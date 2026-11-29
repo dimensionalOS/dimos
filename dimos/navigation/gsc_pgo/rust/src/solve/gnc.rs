@@ -114,6 +114,9 @@ pub struct SolveTrace {
     /// Whitened cost [odometry, closures, priors+sightings] at the start (all closures in) and solution (kept, Huber).
     pub initial_cost: [f64; 3],
     pub final_cost: [f64; 3],
+    /// Per closure, its whitened squared residual at the solution, and GNC's cutoff c̄² (the TLS objective's cap).
+    pub closure_residuals: Vec<f64>,
+    pub cutoff: f64,
 }
 
 /// Solve every `free` keyframe's pose from `rotations`/`positions`; the rest are held (at least one, to pin the map).
@@ -634,6 +637,8 @@ fn solve_from(
         None
     };
     let trace = tracing.then(|| SolveTrace {
+        closure_residuals: residual(&state),
+        cutoff: threshold,
         gnc_iterations,
         gnc_mu,
         gnc_stop,

@@ -218,8 +218,12 @@ fn main() {
         let from_raw = (0..n)
             .map(|k| mat3::norm(&mat3::sub(&solution.positions[k], &positions[k])))
             .fold(0.0, f64::max);
+        // TLS objective at the solution: odometry + priors/sightings cost + Σ min(closure residual², c̄²) (whitened squared)
+        let tls = trace.final_cost[0]
+            + trace.final_cost[2]
+            + trace.closure_residuals.iter().map(|r| r.min(trace.cutoff)).sum::<f64>();
         println!(
-            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{n},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\"}}",
+            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{n},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\",\"tls_objective\":{tls:?}}}",
             trace.gnc_iterations,
             trace.gnc_stop,
             solution.converged,
