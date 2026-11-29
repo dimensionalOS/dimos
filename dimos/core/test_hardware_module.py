@@ -853,9 +853,9 @@ def test_its_files_are_held_back_until_its_usd_passes_the_check(
         ((checked, _),) = checks
         checked.set_result([])
         (announced,) = replies
-        assert (announced.uri, announced.data) == (HARDWARE_USD, None)
+        assert announced.uri == HARDWARE_USD and announced.data is not None
         arm._on_hardware_file_request(File(HARDWARE_USD))
-        assert replies[-1].data is not None and stops == []
+        assert replies[-1].data == announced.data and stops == []
     finally:
         arm.stop()
 

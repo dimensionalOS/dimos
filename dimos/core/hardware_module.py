@@ -259,7 +259,7 @@ class HardwareModule(TfModule):
     mounts: ClassVar[Mounts] = Mounts()
     # A File with no data naming a file this hardware provides.
     hardware_file_request: In[File]
-    # The whole file (no data for one it does not provide), and hardware.usda with no data announced once it can answer.
+    # The whole file (no data for one it does not provide), and hardware.usda whole, announced once it can answer.
     hardware_file_response: Out[File]
     # The edges that never move, once at start (not latched: only what listens then gets them).
     tf_static: Out[TFMessage]
@@ -418,7 +418,7 @@ class HardwareModule(TfModule):
         return HardwareFiles(usd)
 
     def _on_hardware_file_request(self, request: File) -> None:
-        # Unanswered until its USD passed the check: an asker asks again when hardware.usda is announced.
+        # Unanswered until its USD passed the check: an asker then gets hardware.usda from the announcement.
         if not self._hardware_files_ready.is_set():
             return
         # Answered on the request stream's own thread, so a burst (one per mesh) is never coalesced.
