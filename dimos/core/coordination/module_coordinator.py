@@ -783,7 +783,11 @@ class ModuleCoordinator(Resource):
         ]
 
         self._unload_module(name)
-        self._send_on_system_modules()
+        try:
+            self._send_on_system_modules()
+        except Exception:
+            # A failing hook must not leave the module unloaded.
+            logger.exception("Module hooks failed during a restart", module=name)
 
         if reload_source:
             source_mod = sys.modules.get(module_class.__module__)

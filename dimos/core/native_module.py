@@ -41,6 +41,7 @@ Example usage::
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 import enum
 import functools
 import json
@@ -378,28 +379,31 @@ class NativeModule(Module):
             cwd=cwd,
         )
 
-        self._process = subprocess.Popen(
-            cmd,
-            env=env,
-            cwd=cwd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-            preexec_fn=_set_process_to_die_when_parent_dies,
-        )
-        assert self._process.stdin is not None
-        if stdin_blob is not None:
-            self._process.stdin.write(stdin_blob)
-        self._process.stdin.close()
-        logger.info(
-            "Native process started",
-            module=self._module_label,
-            pid=self._process.pid,
-        )
+        spawned: Future[subprocess.Popen[bytes]] = Future()
 
+        def spawn_and_watch() -> None:
+            try:
+                process = subprocess.Popen(
+                    cmd,
+                    env=env,
+                    cwd=cwd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,
+                    preexec_fn=_set_process_to_die_when_parent_dies,
+                )
+            except BaseException as error:
+                spawned.set_exception(error)
+                return
+            self._process = process
+            spawned.set_result(process)
+            self._watch_process()
+
+        # The kernel sends the parent-death signal when the thread that forked the
+        # process exits, so the watchdog forks it: start() can run on any thread.
         watchdog = threading.Thread(
-            target=self._watch_process,
+            target=spawn_and_watch,
             daemon=True,
             name=f"native-watchdog-{self._module_label}",
         )
@@ -407,6 +411,17 @@ class NativeModule(Module):
             self._stopping = False
             self._watchdog = watchdog
         watchdog.start()
+
+        process = spawned.result()
+        assert process.stdin is not None
+        if stdin_blob is not None:
+            process.stdin.write(stdin_blob)
+        process.stdin.close()
+        logger.info(
+            "Native process started",
+            module=self._module_label,
+            pid=process.pid,
+        )
 
     @rpc
     def stop(self) -> None:

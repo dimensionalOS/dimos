@@ -206,19 +206,22 @@ def test_trailing_and_truncated_message_bytes_are_invalid():
 
 
 @pytest.mark.parametrize(
-    ("http", "wt", "key", "advertised", "expected"),
+    ("http", "wt", "key", "advertised", "opted_in", "expected"),
     [
-        ("localhost", "127.0.0.1", None, "local", "local"),
-        ("127.0.0.1", "localhost", "robot-key", "local", "declared"),
-        ("127.0.0.1", "relay.example", None, "local", "declared"),
-        ("relay.example", "localhost", None, "local", "declared"),
-        ("localhost", "localhost", None, "declared", "declared"),
-        ("localhost", "localhost", None, None, None),
+        ("localhost", "127.0.0.1", None, "local", True, "local"),
+        ("localhost", "127.0.0.1", None, "local", False, "declared"),
+        ("127.0.0.1", "localhost", "robot-key", "local", True, "declared"),
+        ("127.0.0.1", "relay.example", None, "local", True, "declared"),
+        ("relay.example", "localhost", None, "local", True, "declared"),
+        ("localhost", "localhost", None, "declared", True, "declared"),
+        ("localhost", "localhost", None, None, True, None),
     ],
 )
-def test_rpc_mode_requires_both_loopback_endpoints_and_no_key(http, wt, key, advertised, expected):
+def test_local_rpc_mode_needs_opt_in_loopback_endpoints_and_no_key(
+    http, wt, key, advertised, opted_in, expected
+):
     info = RelayInfo(f"https://{wt}", None, PROTOCOL_VERSION, rpc_mode=advertised)
-    assert effective_rpc_mode(info, f"http://{http}", key) == expected
+    assert effective_rpc_mode(info, f"http://{http}", key, opted_in) == expected
 
 
 async def dispatch(
@@ -255,9 +258,12 @@ async def test_dispatch_requires_current_public_endpoint_and_identity(mocker):
         "run/ns/get_rpc_signatures",
     ]
     assert cleanup.call_count == 3
+    d.close()
 
 
-async def test_refresh_waits_for_executing_call_before_releasing_proxy(mocker):
+@pytest.fixture
+def held_call(mocker):
+    """A backend whose module call blocks until released."""
     entered, release = threading.Event(), threading.Event()
     backend = mocker.Mock(spec=RPCSpec)
 
@@ -269,6 +275,11 @@ async def test_refresh_waits_for_executing_call_before_releasing_proxy(mocker):
         return 0, lambda: None
 
     backend.call_sync.side_effect = call
+    return backend, entered, release
+
+
+async def test_refresh_waits_for_executing_call_before_releasing_proxy(mocker, held_call):
+    backend, entered, release = held_call
     client = RPCClient(None, Reader, rpc=backend)
     close = mocker.spy(client, "stop_rpc_client")
     d = RpcDispatcher({})
@@ -285,3 +296,23 @@ async def test_refresh_waits_for_executing_call_before_releasing_proxy(mocker):
     assert (await first).value == 0
     await refresh
     close.assert_called_once_with()
+    d.close()
+
+
+async def test_refresh_keeps_the_client_of_a_module_that_stays(mocker, held_call):
+    backend, entered, release = held_call
+    client, again = (RPCClient(None, Reader, rpc=backend) for _ in range(2))
+    kept, spare = (mocker.spy(c, "stop_rpc_client") for c in (client, again))
+    d = RpcDispatcher({})
+    d.replace([client])
+    first = asyncio.create_task(dispatch(d, "Reader.mixed", "local"))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        # The same module at the same address: nothing to wait for.
+        await asyncio.wait_for(asyncio.to_thread(d.replace, [again]), 2)
+        kept.assert_not_called()
+        spare.assert_called_once_with()
+    finally:
+        release.set()
+    assert (await first).value == 0
+    d.close()

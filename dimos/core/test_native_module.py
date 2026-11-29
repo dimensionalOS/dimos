@@ -23,6 +23,7 @@ import importlib
 from io import BytesIO
 import json
 from pathlib import Path
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -160,6 +161,24 @@ def test_process_crash_triggers_stop() -> None:
             pass
 
 
+def test_process_outlives_the_thread_that_started_it() -> None:
+    """A worker runs start() on a thread that exits once it has replied."""
+    module = StubNativeModule()
+    transport = LCMTransport("/pc", PointCloud2)
+    module.pointcloud.transport = transport
+    try:
+        starter = threading.Thread(target=module.start)
+        starter.start()
+        starter.join()
+        time.sleep(_WATCHDOG_POLL_INTERVAL)
+        assert module._process is not None
+        assert module._process.poll() is None
+    finally:
+        module.stop()
+        with contextlib.suppress(Exception):
+            transport.stop()
+
+
 def test_manual(dimos_cluster: ModuleCoordinator, args_file: str) -> None:
     native_module = dimos_cluster.deploy(
         StubNativeModule,
@@ -167,11 +186,12 @@ def test_manual(dimos_cluster: ModuleCoordinator, args_file: str) -> None:
         output_file=args_file,
     )
 
-    native_module.set_transport("pointcloud", LCMTransport("/my/custom/lidar", PointCloud2))
-    native_module.set_transport("cmd_vel", LCMTransport("/cmd_vel", Twist))
-    native_module.start()
+    lifecycle = native_module.actor_instance.call_lifecycle
+    lifecycle("set_transport", "pointcloud", LCMTransport("/my/custom/lidar", PointCloud2))
+    lifecycle("set_transport", "cmd_vel", LCMTransport("/cmd_vel", Twist))
+    lifecycle("start")
     time.sleep(1)
-    native_module.stop()
+    dimos_cluster.unload_module(StubNativeModule)
 
     assert read_json_file(args_file) == {
         "cmd_vel": "/cmd_vel#geometry_msgs.Twist",

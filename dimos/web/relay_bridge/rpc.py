@@ -20,6 +20,7 @@ import asyncio
 import base64
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import inspect
 from io import BytesIO
@@ -47,6 +48,9 @@ from dimos.web.relay_bridge.protocol import (
 
 logger = setup_logger()
 _MAX_EXECUTING = 16
+# How long a refresh waits for the calls on a target that left the stack. Its module
+# has stopped by then, so a reply that is still missing is not coming.
+_RETIRE_GRACE = 5.0
 
 
 def _json_bytes(value: Any, *, result: bool = False) -> int:
@@ -211,26 +215,41 @@ class RpcDispatcher:
         self._refresh_lock = threading.Lock()
         self._targets: dict[str, _Target] | None = None
         self._active = 0
+        # Not the loop's default executor: the bridge encodes its streams there.
+        self._executor = ThreadPoolExecutor(_MAX_EXECUTING, thread_name_prefix="web-rpc")
+
+    def close(self) -> None:
+        self.replace([])
+        self._executor.shutdown(wait=False)
 
     def replace(self, clients: list[RPCClient]) -> None:
         with self._refresh_lock:
             self._replace(clients)
 
     def _replace(self, clients: list[RPCClient]) -> None:
-        with self._condition:
-            old, self._targets = self._targets, None
-            if old:
-                # The coordinator waits for this hook before it reuses addresses.
-                self._condition.wait_for(lambda: not any(t.active for t in old.values()))
-        for retired in (old or {}).values():
-            retired.client.stop_rpc_client()
         names = Counter(c.instance_name for c in clients)
         addresses = Counter(c.remote_name for c in clients)
-        targets = {}
-        for client in clients:
-            if names[client.instance_name] == 1 and addresses[client.remote_name] == 1:
-                targets[client.instance_name] = _Target(client)
-            else:
+        unique = {
+            c.instance_name: c
+            for c in clients
+            if names[c.instance_name] == 1 and addresses[c.remote_name] == 1
+        }
+        with self._condition:
+            old, self._targets = self._targets or {}, None
+            # A target that keeps its address keeps its client, so its calls carry on.
+            targets = {
+                name: target
+                for name, target in old.items()
+                if name in unique and unique[name].remote_name == target.client.remote_name
+            }
+            gone = [target for name, target in old.items() if name not in targets]
+            # The coordinator waits for this hook before it reuses an address.
+            self._condition.wait_for(lambda: not any(t.active for t in gone), _RETIRE_GRACE)
+        for name, client in unique.items():
+            targets.setdefault(name, _Target(client))
+        used = {id(target.client) for target in targets.values()}
+        for client in [*clients, *(target.client for target in gone)]:
+            if id(client) not in used:
                 client.stop_rpc_client()
 
         for public_id in self._bindings:
@@ -283,7 +302,7 @@ class RpcDispatcher:
                     target.active -= 1
                     self._condition.notify_all()
 
-        future = asyncio.get_running_loop().run_in_executor(None, execute)
+        future = asyncio.get_running_loop().run_in_executor(self._executor, execute)
         future.add_done_callback(
             lambda task: reply(task.result()) if not task.cancelled() else None
         )

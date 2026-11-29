@@ -169,6 +169,14 @@ def _portable(annotation: object) -> type[Any] | None:
     return object
 
 
+def _type_name(annotation: Any) -> str:
+    """The annotation as its module writes it: a class is named without its module path,
+    whether or not the annotations there are postponed."""
+    if isinstance(annotation, str):
+        return annotation
+    return inspect.formatannotation(annotation, getattr(annotation, "__module__", None))
+
+
 def extract_rpc_info(
     fn: Callable[..., Any], *, name: str | None = None, skip_receiver: bool | None = None
 ) -> RpcInfo:
@@ -184,11 +192,7 @@ def extract_rpc_info(
             continue
         type_name = None
         if p.annotation != inspect.Parameter.empty:
-            type_name = (
-                p.annotation
-                if isinstance(p.annotation, str)
-                else inspect.formatannotation(p.annotation)
-            )
+            type_name = _type_name(p.annotation)
         default = None
         if p.default != inspect.Parameter.empty:
             default = str(p.default)
@@ -204,11 +208,7 @@ def extract_rpc_info(
 
     return_type = None
     if sig.return_annotation != inspect.Signature.empty:
-        return_type = (
-            sig.return_annotation
-            if isinstance(sig.return_annotation, str)
-            else inspect.formatannotation(sig.return_annotation)
-        )
+        return_type = _type_name(sig.return_annotation)
 
     return RpcInfo(
         name=name or fn.__name__,

@@ -487,8 +487,13 @@ class RelayBridgeModule(Module):
         self._rpc_calls.replace(modules)
 
     def _rpc_reply(self, session: _Session, reply: RpcResult | RpcError) -> None:
-        if self._session is session and not session.client.is_closed:
+        if self._session is not session or session.client.is_closed:
+            return
+        try:
             session.client.send_control_frame(reply)
+        except Exception as e:
+            # As for a publish result: the relay's RPC timeout covers the viewer side.
+            logger.warning(f"relay bridge: sending an RPC reply failed: {e}")
 
     def _close_module(self) -> None:
         # Runs on every stop path, including a stop() racing a still-starting
@@ -497,7 +502,7 @@ class RelayBridgeModule(Module):
         if cancel is not None:
             cancel.set()
         super()._close_module()
-        self._rpc_calls.replace([])
+        self._rpc_calls.close()
 
     def _adopt_authored_specs(
         self, wire_channels: list[ChannelSpec]
@@ -721,7 +726,7 @@ class RelayBridgeModule(Module):
             info.wt_url, "robot", insecure=info.cert_hash is not None, cafile=self._ca
         )
         try:
-            mode = effective_rpc_mode(info, self._url, self._key)
+            mode = effective_rpc_mode(info, self._url, self._key, self.config.rpc_local)
             await client.hello(
                 rpc_mode=mode, robot=self._robot_info, manifest=manifest, token=self._key
             )

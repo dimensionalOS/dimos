@@ -156,11 +156,11 @@ A `--host` other than loopback is accepted only with `--cert`, `--key` and `--au
 
 | Relay bind | Authentication | RPC policy |
 | --- | --- | --- |
-| Loopback | Off | Local when the bridge also connects over loopback without a robot key |
+| Loopback | Off | Local when the bridge runs with `--rpc-local` and connects over loopback without a robot key. Declared otherwise. |
 | Loopback | On | Declared |
 | Non-loopback, including an unsafe development bind | Either | Declared |
 
-The relay advertises its policy in `/api/info`. A bridge may restrict it further. Viewers use their existing viewer token and must confirm a live watch. In declared mode every viewer of that robot can call the exact IDs in its manifest. Orchestration methods are reserved in both modes. Replacing a robot requires a fresh watch and retires outstanding calls. A disconnect after forwarding leaves the outcome unknown.
+The relay advertises its policy in `/api/info`. A bridge may restrict it further, and by default it does. Local access lets a viewer call every public method of every module, and an unauthenticated loopback relay accepts any page open in a browser on the same machine. Pass `--rpc-local` after the blueprint name only where that is acceptable. Viewers use their existing viewer token and must confirm a live watch. In declared mode every viewer of that robot can call the exact IDs in its manifest. Orchestration methods are reserved in both modes. Replacing a robot requires a fresh watch and retires outstanding calls. A disconnect after forwarding leaves the outcome unknown.
 
 Each viewer can have 16 outstanding RPCs totaling 256 KiB. Each robot can have 64 totaling 1 MiB. The relay returns `rpc_busy` before forwarding excess requests.
 

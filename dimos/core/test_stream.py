@@ -191,7 +191,7 @@ def test_subscription(dimos, subscriber_class) -> None:
 
     subscriber.odom.connect(robot.odometry)
 
-    robot.start()
+    robot.actor_instance.call_lifecycle("start")
     subscriber.sub1()
     assert subscriber.wait_for_sub1_msg(), "no odometry reached sub1 within its wait"
 
@@ -215,7 +215,6 @@ def test_subscription(dimos, subscriber_class) -> None:
     # ensuring no new messages have passed through
     assert total_msg_n == subscriber.sub1_msgs_len() + subscriber.sub2_msgs_len()
 
-    robot.stop()
     subscriber.stop_rpc_client()
     robot.stop_rpc_client()
 
@@ -225,7 +224,7 @@ def odometry_publisher(dimos):
     publisher = dimos.deploy(OdometryPublisher)
     with SpyLCMTransport("/test_get_next/odom", Odometry) as transport:
         publisher.odometry.transport = transport
-        publisher.start()
+        publisher.actor_instance.call_lifecycle("start")
         yield publisher
 
 
@@ -263,7 +262,7 @@ def test_hot_getter(dimos) -> None:
     subscriber = dimos.deploy(RXPYSubscriber)
     subscriber.odom.connect(robot.odometry)
 
-    robot.start()
+    robot.actor_instance.call_lifecycle("start")
 
     # we are robust to multiple calls
     subscriber.start_hot_getter()
@@ -286,7 +285,6 @@ def test_hot_getter(dimos) -> None:
     assert next_odom != odom
     subscriber.stop_hot_getter()
 
-    robot.stop()
     subscriber.stop_rpc_client()
     robot.stop_rpc_client()
 

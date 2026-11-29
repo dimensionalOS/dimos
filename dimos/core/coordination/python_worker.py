@@ -174,7 +174,10 @@ class Actor:
             writer.close()
             if not reader.poll(DEFAULT_RPC_TIMEOUTS.get(name, DEFAULT_RPC_TIMEOUT)):
                 raise TimeoutError(f"Worker lifecycle method {name!r} timed out")
-            reply: WorkerResponse = _recv(reader)
+            try:
+                reply: WorkerResponse = _recv(reader)
+            except EOFError:
+                raise RuntimeError(f"Worker exited during lifecycle method {name!r}") from None
             if reply.error:
                 raise RuntimeError(reply.error)
             return reply.result

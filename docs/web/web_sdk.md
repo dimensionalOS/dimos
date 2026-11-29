@@ -524,8 +524,8 @@ const x = await session.call("Inspector.inspect_odom", { sample });
 
 | Relay and bridge | Callable methods |
 | --- | --- |
-| Unauthenticated loopback relay, bridge connects over loopback without a key | Public module RPCs in the running stack |
-| Authenticated relay, non-loopback bind, or bridge using a key or remote endpoint | Exact IDs declared by the robot |
+| Unauthenticated loopback relay, bridge started with `--rpc-local` and connected over loopback without a key | Public module RPCs in the running stack |
+| Any other relay or bridge, including a local relay without `--rpc-local` | Exact IDs declared by the robot |
 | Peer without the RPC capability | Calls reject with `rpc_unsupported` |
 
 A successful call resolves to JSON, including `false`, `0`, and `null`. Catch `RpcError` and inspect its `code` and `outcome`.

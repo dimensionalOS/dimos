@@ -91,6 +91,10 @@ class RelayBridgeConfig(ModuleConfig):
     mode; None derives from bound inputs. Ignored when `manifest` is set."""
     rpc_bindings: dict[str, str] = Field(default_factory=dict)
     """Public RPC id to defining method, compiled from cockpit declarations."""
+    rpc_local: bool = False
+    """Let viewers of an unauthenticated loopback relay call every public RPC
+    in the stack instead of only the declared ones. Any page open in a browser
+    on this machine can reach such a relay."""
     manifest: dict[str, Any] | None = None
     """Full manifest-v1 dict (see dimos.web.cockpit): defines the advertised
     channels/panels/layout verbatim, with per-channel rates (maxHz) and jpeg

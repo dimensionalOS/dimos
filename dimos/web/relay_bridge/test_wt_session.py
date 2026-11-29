@@ -82,15 +82,24 @@ async def test_topic_provider_accepts_full_route_reconnect_burst_and_stays_bound
 
 
 @pytest.mark.parametrize("rpc_first", [True, False])
-async def test_full_control_queue_retires_session_when_an_rpc_would_be_lost(mocker, rpc_first):
+async def test_full_control_queue_keeps_a_queued_rpc(mocker, rpc_first):
     session = _session()
     fail = mocker.patch.object(session, "fail_session")
     call = RpcCall(id="a", method="Inspector.read", args={})
     session._queue_control_msg(call if rpc_first else Stop(seq=0, ts=0))
     for _ in range(_CONTROL_QUEUE_MAX - 1):
         session._queue_control_msg(Stop(seq=0, ts=0))
-    fail.assert_not_called()
     session._queue_control_msg(Stop(seq=0, ts=0) if rpc_first else call)
+    fail.assert_not_called()
+    assert session.control_dropped == 1
+    assert any(queued is call for queued in session._drain_control_msgs())
+
+
+async def test_control_queue_full_of_rpcs_retires_the_session(mocker):
+    session = _session()
+    fail = mocker.patch.object(session, "fail_session")
+    for n in range(_CONTROL_QUEUE_MAX + 1):
+        session._queue_control_msg(RpcCall(id=str(n), method="Inspector.read", args={}))
     fail.assert_called_once_with("RPC control queue overflow")
 
 

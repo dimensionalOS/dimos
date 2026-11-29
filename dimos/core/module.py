@@ -549,7 +549,7 @@ class ModuleBase(Configurable, CompositeResource):
 
     def _build_skills(self) -> list[SkillInfo]:
         cls = type(self)
-        # Static lookup on the class: getattr on the instance would evaluate
+        # rpcs reads the class: getattr on the instance would evaluate
         # properties, and those may raise when unconfigured (tfbuffer without
         # a tf port) or block on a lazy load.
         names = [name for name, method in cls.rpcs.items() if hasattr(method, "__skill__")]

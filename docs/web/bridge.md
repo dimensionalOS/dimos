@@ -35,6 +35,7 @@ The relay flags are `dimos run` options. Most of the rest are fields of the brid
 | `--serve-dir DIR` | none | Serve this directory at `/` instead of the cockpit. Local relay only. |
 | `--local-port N` | 7780 | HTTP port of the local relay. |
 | `--open-browser false` | opens | Do not open the page once the local relay is up. |
+| `--rpc-local` | off | Let viewers of the local relay call every public module RPC, not only the ones declared with `cockpit(rpcs=[...])`. See [Module RPC access](/docs/web/relay.md#module-rpc-access). |
 | `--no-web-build` | builds | Do not rebuild the cockpit and SDK bundles when they are stale (checkouts only, wheels ship them prebuilt). |
 | `--jpeg-quality`, `--image-max-hz`, `--odom-max-hz`, `--costmap-max-hz` | 75, 30, 20, 5 | Quality and rates of the built-in channels in the default cockpit. A `cockpit(...)` layout sets them per panel instead. |
 

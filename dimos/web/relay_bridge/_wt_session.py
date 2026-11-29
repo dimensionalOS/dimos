@@ -533,12 +533,15 @@ class SessionProtocol(QuicConnectionProtocol):
                 self.fail_session("topic provider control queue overflow")
                 return
             msgs = self._drain_control_msgs()
-            # A victim always exists: at most one queued Subs (coalesced
-            # above) among _CONTROL_QUEUE_MAX messages.
-            if isinstance(msg, RpcCall) or any(isinstance(m, RpcCall) for m in msgs):
+            # An RPC call is never the victim: its viewer would wait out the
+            # relay's timeout. A queue with nothing else to evict ends the session.
+            victim = next(
+                (i for i, m in enumerate(msgs) if not isinstance(m, Subs | RpcCall)), None
+            )
+            if victim is None:
                 self.fail_session("RPC control queue overflow")
                 return
-            del msgs[next(i for i, m in enumerate(msgs) if not isinstance(m, Subs))]
+            del msgs[victim]
             self.control_dropped += 1
             for queued in msgs:
                 self.control_msgs.put_nowait(queued)

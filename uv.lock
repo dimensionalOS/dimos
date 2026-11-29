@@ -2514,7 +2514,7 @@ requires-dist = [
     { name = "psutil", specifier = ">=7.0.0" },
     { name = "pyarrow", marker = "extra == 'learning'" },
     { name = "pycollada", marker = "extra == 'planning'" },
-    { name = "pydantic" },
+    { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-core" },
     { name = "pydantic-settings", specifier = ">=2.11.0,<3" },
     { name = "pygame", marker = "extra == 'control'", specifier = ">=2.6.1" },

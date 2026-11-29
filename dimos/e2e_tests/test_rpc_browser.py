@@ -115,7 +115,7 @@ def rpc_stack(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[str]:
         stack = autoconnect(
             Inspector.blueprint(),
             atom.module.blueprint(
-                **atom.kwargs, **options, robot_id="rpc-test", open_browser=False
+                **atom.kwargs, **options, robot_id="rpc-test", open_browser=False, rpc_local=True
             ),
         ).global_config(n_workers=1, viewer="none", serve_coordinator_rpc=False)
         coordinator = ModuleCoordinator.build(stack)

@@ -1250,6 +1250,21 @@ def test_restart_reports_removal_before_reusing_the_address(dynamic_coordinator)
     ]
 
 
+class FailsWhileModuleAIsAway(Module):
+    def on_system_modules(self, modules: list[RPCClient]) -> None:
+        if all(module.instance_name != "ModuleA" for module in modules):
+            raise RuntimeError("ModuleA is away")
+
+
+def test_restart_survives_a_hook_that_fails_while_the_module_is_away(dynamic_coordinator) -> None:
+    dynamic_coordinator.load_module(ModuleA)
+    dynamic_coordinator.load_module(FailsWhileModuleAIsAway)
+
+    dynamic_coordinator.restart_module(ModuleA, reload_source=False)
+
+    assert dynamic_coordinator.get_instance(ModuleA).get_name() == "A, Module A"
+
+
 def test_restart_preserves_remapped_streams(dynamic_coordinator) -> None:
     """Restart reconnects streams that were remapped during initial load."""
     bp = autoconnect(

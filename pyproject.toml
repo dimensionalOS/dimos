@@ -122,7 +122,7 @@ dependencies = [
     "cmeel-tinyxml2>=11,<12", # Pinocchio 4.1 requires the v11 ABI.
     "reactivex",
     "sortedcontainers==2.4.0",
-    "pydantic",
+    "pydantic>=2.12", # Field(exclude_if=...) in web/relay_bridge/manifest.py
     "pydantic-core", # blueprint_config, sensor_msgs/CameraInfo
     "cel-expr-python==0.1.4", # Orchestrator expressions (orchestration/expressions.py)
     "cbor2>=6.1.5,<7", # RPC and worker-pipe serialization (protocol/encode/cbor.py)

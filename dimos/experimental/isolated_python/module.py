@@ -251,8 +251,10 @@ class IsolatedPythonModule(NativeModule):
             if child_write >= 0:
                 os.close(child_write)
 
-    def _runtime_call(self, name: str, *args: Any) -> None:
-        with self._control_lock:
+    def _runtime_call(self, name: str, *args: Any, wait: bool = True) -> None:
+        if not self._control_lock.acquire(blocking=wait):
+            raise RuntimeError(f"Isolated runtime is busy and cannot run {name}")
+        try:
             control = self._control
             if control is None:
                 raise RuntimeError("Isolated runtime control channel is closed")
@@ -264,6 +266,8 @@ class IsolatedPythonModule(NativeModule):
             error = decode(control.recv_bytes())
             if error is not None:
                 raise RuntimeError(error)
+        finally:
+            self._control_lock.release()
 
     def _connect_runtime(self) -> None:
         if self._runtime_name is None:
@@ -327,7 +331,9 @@ class IsolatedPythonModule(NativeModule):
         self._runtime_client = None
         if client is not None:
             try:
-                self._runtime_call("stop")
+                # A runtime inside build() or start() answers nothing else until that
+                # returns. NativeModule.stop() below ends it either way.
+                self._runtime_call("stop", wait=False)
             except Exception:
                 logger.exception("Failed to stop isolated Python runtime module")
             finally:

@@ -157,11 +157,15 @@ async def fetch_relay_info(
     return RelayInfo(wt_url=wt_url, cert_hash=cert_hash, v=v, rtc=rtc, rpc_mode=mode)
 
 
-def effective_rpc_mode(info: RelayInfo, http_url: str, key: str | None) -> RpcMode | None:
+def effective_rpc_mode(
+    info: RelayInfo, http_url: str, key: str | None, local: bool
+) -> RpcMode | None:
     if info.rpc_mode != "local":
         return info.rpc_mode
-    if key is None and all(
-        urlparse(url).hostname in _LOOPBACK_HOSTS for url in (http_url, info.wt_url)
+    if (
+        local
+        and key is None
+        and all(urlparse(url).hostname in _LOOPBACK_HOSTS for url in (http_url, info.wt_url))
     ):
         return "local"
     return "declared"
