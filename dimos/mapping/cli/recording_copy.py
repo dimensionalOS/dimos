@@ -36,8 +36,9 @@ def new_recording(path: str | Path) -> Iterator[SqliteStore]:
     recording and block the retry, which refuses an existing destination.
     """
     from dimos.memory.store.sqlite import SqliteStore
+    from dimos.utils.data import writable_data_path
 
-    destination = Path(path)
+    destination = writable_data_path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Claim the filename before opening SQLite so only its creator can roll back.
     destination.touch(mode=0o644, exist_ok=False)

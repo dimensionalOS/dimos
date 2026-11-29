@@ -146,6 +146,17 @@ def test_failed_rename_leaves_no_partial_copy(tmp_path: Path) -> None:
     assert list(tmp_path.glob("copy.db*")) == []
 
 
+def test_copy_refuses_packaged_destination_before_creating_its_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(tmp_path))
+    destination = tmp_path / "nested" / "copy.db"
+    with pytest.raises(PermissionError):
+        with new_recording(destination):
+            pass
+    assert not destination.parent.exists()
+
+
 def test_second_copy_cannot_open_an_owned_destination(tmp_path: Path) -> None:
     path = tmp_path / "nested" / "copy.db"
     with new_recording(path) as first:
