@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import asyncio
 from pathlib import Path
 import threading
 
@@ -87,9 +88,24 @@ def test_retry_after_recording_becomes_available(tmp_path: Path) -> None:
     module = G1Replay(dataset=str(path))
     received: list[Odometry] = []
     module.pointlio_odometry.subscribe(received.append)
+
+    rollback_finished = threading.Event()
+
+    def retry_from_finalizer() -> None:
+        with pytest.raises(RuntimeError, match="rolling back"):
+            module.start()
+        with pytest.raises(RuntimeError, match="rolling back"):
+            module.on_system_modules_ready([])
+        rollback_finished.set()
+
+    observation = module.pointlio_odometry.pure_observable().pipe(
+        ops.finally_action(retry_from_finalizer)
+    )
+    module.register_disposable(observation.subscribe())
     try:
         with pytest.raises(FileNotFoundError):
             module.start()
+        assert rollback_finished.is_set()
         with SqliteStore(path=str(path)) as store:
             store.stream("pointlio_odometry", Odometry).append(Odometry(ts=2.0), ts=2.0)
         module.start()
@@ -99,6 +115,33 @@ def test_retry_after_recording_becomes_available(tmp_path: Path) -> None:
         assert [msg.ts for msg in received] == [2.0]
     finally:
         module.stop()
+
+
+@pytest.mark.parametrize("stop_in_finalizer", [False, True])
+def test_failed_start_from_owned_loop(tmp_path: Path, stop_in_finalizer: bool) -> None:
+    replay = G1Replay(dataset=str(tmp_path / "missing.db"))
+    owner = replay._loop_thread
+    assert owner is not None
+    if stop_in_finalizer:
+        observation = replay.pointlio_odometry.pure_observable().pipe(
+            ops.finally_action(replay.stop)
+        )
+        replay.register_disposable(observation.subscribe())
+
+    async def attempt() -> None:
+        with pytest.raises(FileNotFoundError, match=r"missing\.db"):
+            replay.start()
+
+    async def caller() -> None:
+        await asyncio.create_task(attempt())
+        await asyncio.sleep(0)  # The caller can finish its async error handling.
+
+    try:
+        replay.spawn(caller()).result(timeout=5.0)
+    finally:
+        replay.stop()
+    owner.join(timeout=5.0)
+    assert not owner.is_alive()
 
 
 def test_replay_logs_source_duration_and_completion(tmp_path, mocker):

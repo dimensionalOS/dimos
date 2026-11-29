@@ -138,6 +138,7 @@ class ReplayModule(Module):
         # Serialize startup and readiness across threads. A subscription finalizer
         # can call stop() on the startup thread while a failed start rolls back.
         self._start_lock = RLock()
+        self._rolling_back = False
         self._reset_reader()
         self._publisher: Thread | None = None
         self.replay_done = Event()  # set once the last frame is published, or the replay failed
@@ -161,18 +162,29 @@ class ReplayModule(Module):
         for name in _port_names(self.config.topics, types):
             setattr(self, name, Out(types[name], name, self))
 
+    def _accepts_playback(self) -> bool:
+        if self._stopped.is_set():
+            return False
+        if self._rolling_back:
+            raise RuntimeError("Replay startup is rolling back")
+        return True
+
     @rpc
     def start(self) -> None:
         with self._start_lock:
-            if self._store is not None or self._stopped.is_set():
+            if not self._accepts_playback() or self._store is not None:
                 return
             try:
                 if self._loop is None:  # rollback closed the previous attempt's owned loop
                     self._loop, self._loop_thread = get_loop()
                 self._start()
             except Exception:
-                self._stop_playback(start_failed=True)
-                self._reset_reader()
+                self._rolling_back = True
+                try:
+                    self._stop_playback(start_failed=True)
+                finally:
+                    self._reset_reader()
+                    self._rolling_back = False
                 raise
 
     def _start(self) -> None:
@@ -256,7 +268,7 @@ class ReplayModule(Module):
     def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
         # Every module has started, so every subscriber is listening for the first frame.
         with self._start_lock:
-            if self._reader is None or self._publisher is not None or self._stopped.is_set():
+            if not self._accepts_playback() or self._reader is None or self._publisher is not None:
                 return  # not started, already playing, or stopped
             self._play()
 
@@ -291,7 +303,6 @@ class ReplayModule(Module):
         try:
             if start_failed:
                 self._rollback_start()
-                self._disposables = None  # new subscriptions must survive a retry
             else:
                 super().stop()
         finally:
