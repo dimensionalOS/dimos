@@ -119,7 +119,7 @@ impl GscPgo {
         }
     }
     /// `deterministic_config` with each LET's coefficients scaled by its largest measured/estimated ratio (diagnostics):
-    /// the smallest scale under which every job this run measured fits its hold, deterministic mode's aim (no overshoot).
+    /// the smallest scale under which every job of this run fits its hold; benchmark/fit_timing.py fits the timing files.
     pub fn suggested_deterministic_config(&self) -> crate::gsc_pgo::DeterministicConfig {
         let mut suggested = self.config.deterministic_config.clone();
         for (_, ratio, _, coefficients) in self.runtime_profile() {
@@ -132,6 +132,8 @@ impl GscPgo {
                     "fast_match_scans_per_keyframe" => &mut suggested.fast_match_scans_per_keyframe,
                     "fast_match_scans_per_point" => &mut suggested.fast_match_scans_per_point,
                     "fast_match_scans_per_source_point" => &mut suggested.fast_match_scans_per_source_point,
+                    "look_alike_count_scans_per_candidate" => &mut suggested.look_alike_count_scans_per_candidate,
+                    "look_alike_count_scans_per_place_check" => &mut suggested.look_alike_count_scans_per_place_check,
                     "verification_scans_fixed_overhead" => &mut suggested.verification_scans_fixed_overhead,
                     "verification_scans_per_round" => &mut suggested.verification_scans_per_round,
                     "verification_scans_per_round_point" => &mut suggested.verification_scans_per_round_point,
@@ -157,12 +159,16 @@ impl GscPgo {
             values.into_iter().filter(|v| v.is_finite()).max_by(f64::total_cmp).unwrap_or(f64::NAN)
         };
         let c = &self.config;
-        let groups: [ProfileGroup; 5] = [
+        let groups: [ProfileGroup; 6] = [
             ("fast_match", vec![
                 ("fast_match_scans_fixed_overhead", c.deterministic_config.fast_match_scans_fixed_overhead),
                 ("fast_match_scans_per_keyframe", c.deterministic_config.fast_match_scans_per_keyframe),
                 ("fast_match_scans_per_point", c.deterministic_config.fast_match_scans_per_point),
                 ("fast_match_scans_per_source_point", c.deterministic_config.fast_match_scans_per_source_point),
+            ]),
+            ("look_alike_count", vec![
+                ("look_alike_count_scans_per_candidate", c.deterministic_config.look_alike_count_scans_per_candidate),
+                ("look_alike_count_scans_per_place_check", c.deterministic_config.look_alike_count_scans_per_place_check),
             ]),
             ("verification", vec![
                 ("verification_scans_fixed_overhead", c.deterministic_config.verification_scans_fixed_overhead),

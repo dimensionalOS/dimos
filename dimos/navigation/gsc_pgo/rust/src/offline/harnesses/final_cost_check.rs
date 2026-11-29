@@ -18,7 +18,7 @@
 //! of it. Prints a JSON line per solve: GNC's verdicts, final cost, the farthest keyframe from the raw odometry chain
 //! (an all-rejected solve's optimum is that chain), time, and whether it matches the run's logged solve (verdicts,
 //! costs, GNC iterations and μ, bit for bit); then a summary line.
-//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--first K] [--last K]
+//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K]
 
 use dimos_gsc_pgo::gsc_pgo::Config;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
@@ -34,6 +34,14 @@ fn main() {
     let option = |name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].clone());
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(run.join("a.json")).unwrap()).unwrap();
     let mut config: Config = serde_json::from_value(json["config"].clone()).unwrap();
+    // `--config '{...}'`: fields laid over the run's config (a bisect of solve settings on the logged closures)
+    if let Some(overlay) = option("--config") {
+        let mut merged = json["config"].clone();
+        for (key, value) in serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&overlay).unwrap() {
+            merged[key] = value;
+        }
+        config = serde_json::from_value(merged).unwrap();
+    }
     let run_bent_state = config.gnc_bent_state_handling;
     if let Some(value) = option("--gnc-bent-state-handling") {
         config.gnc_bent_state_handling = serde_json::from_value(serde_json::Value::String(value)).unwrap();
@@ -89,6 +97,51 @@ fn main() {
             )
         })
         .collect();
+    let half = config.target_half_range(1);
+    let rho = |a: &Edge, b: &Edge| dimos_gsc_pgo::solve::shared_scans((a.from, a.to), (b.from, b.to), half);
+    // `--pair-estimate`: each pair of committed closures that overlap directly (both ends within the span) and have
+    // different sources, as one JSON line: d = closure j's residual predicted from closure i through the odometry, the
+    // two fit covariances summed, the odometry steps' variances between the ends, and their shared-scan correlation
+    if args.iter().any(|a| a == "--pair-estimate") {
+        let last: serde_json::Value = std::fs::read_to_string(run.join("solve.jsonl")).unwrap().lines().last().map(|l| serde_json::from_str(l).unwrap()).unwrap();
+        let stated: [[f64; 2]; 4] = serde_json::from_value(last["odometry_error_estimate"].clone()).unwrap();
+        let mut c = config.clone();
+        [c.odometry_error_estimate_xy_per_sqrt_m, c.odometry_error_estimate_xy_per_sqrt_rad] = stated[0];
+        [c.odometry_error_estimate_z_per_sqrt_m, c.odometry_error_estimate_z_per_sqrt_rad] = stated[1];
+        [c.odometry_error_estimate_yaw_per_sqrt_m, c.odometry_error_estimate_yaw_per_sqrt_rad] = stated[2];
+        [c.odometry_error_estimate_tilt_per_sqrt_m, c.odometry_error_estimate_tilt_per_sqrt_rad] = stated[3];
+        let odometry = odometry_edges(&c);
+        let span = 2 * half;
+        let between = |a: usize, b: usize| -> [f64; 6] {
+            let mut v = [0.0; 6];
+            for e in &odometry[a.min(b)..a.max(b)] {
+                for k in 0..6 { v[k] += e.variances[k]; }
+            }
+            v
+        };
+        for i in 0..closures.len() {
+            for j in i + 1..closures.len() {
+                let (a, b) = (&closures[i], &closures[j]);
+                if a.from.abs_diff(b.from) > span || a.to.abs_diff(b.to) > span || a.to == b.to {
+                    continue;
+                }
+                // closure i places its source at P(t_i) T_i; the odometry carries that to s_j; predict closure j there
+                let pose = |k: usize| local[k];
+                let (ti, si, tj, sj) = (pose(a.from), pose(a.to), pose(b.from), pose(b.to));
+                let source_i = (mat3::mat_mul(&ti.0, &a.rotation), mat3::add(&ti.1, &mat3::mat_vec(&ti.0, &a.translation)));
+                let step_r = mat3::mat_mul(&mat3::transpose(&si.0), &sj.0);
+                let step_t = mat3::mat_vec(&mat3::transpose(&si.0), &mat3::sub(&sj.1, &si.1));
+                let source_j = (mat3::mat_mul(&source_i.0, &step_r), mat3::add(&source_i.1, &mat3::mat_vec(&source_i.0, &step_t)));
+                let d = dimos_gsc_pgo::solve::residuals::edge_residual(b, (&tj.0, &tj.1), (&source_j.0, &source_j.1));
+                let (ca, cb) = (a.covariance(), b.covariance());
+                let fit: Vec<Vec<f64>> = (0..6).map(|r| (0..6).map(|q| ca[r][q] + cb[r][q]).collect()).collect();
+                let (vs, vt) = (between(a.to, b.to), between(a.from, b.from));
+                let odo: Vec<f64> = (0..6).map(|k| vs[k] + vt[k]).collect();
+                println!("{{\"i\":{i},\"j\":{j},\"d\":{:?},\"fit\":{:?},\"odo\":{:?},\"rho\":{}}}", d, fit, odo, rho(a, b));
+            }
+        }
+        return;
+    }
     // per adopted solve (1-based, as logged), the map it left: its poses, and the ride of the keyframes past them
     let mut adopted: Vec<(Vec<Mat3>, Vec<Vec3>, Mat3, Vec3, Vec<f64>)> = Vec::new();
     // the run's own verdicts as its adopted solves left them (each line lists the closures it changed)
@@ -160,7 +213,11 @@ fn main() {
         let started = std::time::Instant::now();
         // `dispatch_solve`'s pass groups over the closures committed by then
         let ends: Vec<(usize, usize)> = closures[..count].iter().map(|e| (e.from, e.to)).collect();
-        let grouped = pass_grouped(&closures[..count], &ends, &config);
+        let grouped = if args.iter().any(|a| a == "--no-pass-groups") {
+            closures[..count].to_vec()
+        } else {
+            pass_grouped(&closures[..count], &ends, &config)
+        };
         let solution: Solution = solve(&rotations, &positions, &free, &odometry[..n - 1], &grouped, &solve_config);
         let seconds = started.elapsed().as_secs_f64();
         let trace = solution.trace.as_ref().unwrap();

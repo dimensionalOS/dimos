@@ -129,15 +129,13 @@ pub struct SearchJob {
 }
 
 impl SearchJob {
-    /// Raw estimate (scans) including verification rounds started; `rounds` is the count the caller read.
+    /// Raw estimate (scans) including the charges reported so far (verification rounds; a fast match's look-alike
+    /// count); `rounds` is the count the caller read.
     fn estimate_raw_scans(&self, rounds: usize) -> f64 {
         let (counted, round_scans) = self.progress.rounds();
         // newer rounds only raise the hold, so reading the newer sum is safe
         let round_scans = if counted >= rounds { round_scans } else { 0.0 };
-        match self.kind {
-            JobKind::FastMatch => self.estimate_raw_scans,
-            JobKind::Verification => self.estimate_raw_scans + round_scans,
-        }
+        self.estimate_raw_scans + round_scans
     }
     fn estimate_scans(&self, rounds: usize) -> usize {
         hold_scans(self.estimate_raw_scans(rounds))
@@ -381,14 +379,16 @@ impl GscPgo {
             .search_scan_times
             .get(due)
             .map(|time| time - job.dispatch_time);
-        self.record_job_ratio(
-            match job.kind {
-                JobKind::Verification => "verification",
-                JobKind::FastMatch => "fast_match",
-            },
-            seconds,
-            estimate_raw_scans,
-        );
+        // a fast match's look-alike count is its own estimate: each part's ratio against its own charge
+        if job.kind == JobKind::FastMatch {
+            let (count_s, count_scans) = (diag.look_alike_count_s, diag.look_alike_count_estimate_scans);
+            self.record_job_ratio("fast_match", seconds - count_s, job.estimate_raw_scans);
+            if count_s > 0.0 {
+                self.record_job_ratio("look_alike_count", count_s, count_scans);
+            }
+        } else {
+            self.record_job_ratio("verification", seconds, estimate_raw_scans);
+        }
         // ran past the data time its hold spanned, or was still running when due
         let overshoot = self.config.deterministic()
             && (spanned.is_some_and(|spanned| seconds > spanned) || job.late.get());

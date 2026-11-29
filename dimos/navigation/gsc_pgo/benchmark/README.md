@@ -25,8 +25,14 @@ deterministic mode off.
 
 - `mac.json`, `jetson.json`: only `deterministic_config`, the job-length estimates in scans. `jetson.json` equals the
   module defaults. Recordings with `"timings": ["mac", "jetson"]` run twice; a non-mac timing runs in `<map>_jetson/`.
-- Refit them by running the recordings in fast mode on that machine (`--timing <file> --config '{"mode": "fast"}'`)
-  and taking the max over maps of each field of `pgo-eval: suggested deterministic_config:` in each `run.log`.
+- Refit them by running the recordings deterministic on that machine with the file being refit (`--timing <file>`;
+  a fast-mode run's job mix differs), then `python fit_timing.py <out> <file> <new file>`. Rule, per LET: the
+  smallest scale on the coefficients under which the fit runs' jobs overshoot at most once per run (each job's
+  measured / estimated scans, `a.json` `job_ratios`), so a run expects at most one overshoot per LET. A replay waits
+  for an overshot job (same graph); live, that one job lands late. A longer hold idles its worker on every job, and
+  fewer matches are verified. The largest ratio has no fixed target (its rate is 1 / (jobs + 1), set by one job).
+  The fast match's look-alike count is its own LET: its shape (scans per candidate scored, per same-place check) is a
+  least-squares fit on the runs' counts, then the same rule. It prints a leave-one-recording-out overshoot check.
 - An older rev may not know every field (`deterministic_config` rejects unknown ones): give the base its own file
   with `--base-timing` (`mac=FILE,jetson=FILE` keeps each recording's timings).
 

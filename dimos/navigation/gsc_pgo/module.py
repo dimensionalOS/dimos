@@ -62,6 +62,8 @@ class PGOConfig(NativeModuleConfig):
             "fast_match_scans_per_keyframe": 1.448251991030438e-07,
             "fast_match_scans_per_point": 7.970467536600849e-05,
             "fast_match_scans_per_source_point": 0.00019838511484150277,
+            "look_alike_count_scans_per_candidate": 0.0,
+            "look_alike_count_scans_per_place_check": 0.0,
             "verification_scans_fixed_overhead": 5.036066465159226,
             "verification_scans_per_round": 0.7489339387672495,
             "verification_scans_per_round_point": 6.563647896724165e-05,
@@ -206,6 +208,10 @@ class PGOConfig(NativeModuleConfig):
 
     # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
     closure_gnc_inlier_probability: float = 0.95
+    # factors on each closure's fit covariance (rotation, translation blocks): its error beyond it, fit offline from
+    # pass-mates (rule in config.rs)
+    closure_fit_rotation_variance_component: float = 21.4
+    closure_fit_translation_variance_component: float = 0.714
     # GNC's bent state: "rc4" = rounds warm-start, the final solve also runs from the solve's start and the lower cost wins;
     # "gtsam" = every GNC round starts from the solve's start (GTSAM's GncOptimizer), one final solve from it
     gnc_bent_state_handling: str = "rc4"

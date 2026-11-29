@@ -284,6 +284,8 @@ pub struct LookAlikes {
     scored: usize,
     places: Vec<usize>,
     cap: usize,
+    /// Same-place checks run so far (each scored match against each place already counted).
+    place_checks: usize,
 }
 
 impl LookAlikes {
@@ -294,7 +296,12 @@ impl LookAlikes {
             scored: 0,
             places: Vec::new(),
             cap,
+            place_checks: 0,
         }
+    }
+    /// The counting's work so far: candidates scored and same-place checks.
+    pub fn work(&self) -> (usize, usize) {
+        (self.scored, self.place_checks)
     }
     /// Places counted so far (at least one: the scan's own match).
     pub fn places(&self) -> usize {
@@ -323,10 +330,14 @@ impl LookAlikes {
             }
             let idx = self.ranking[self.scored].1;
             self.scored += 1;
-            if (best_distance(query, &descriptor(idx)).0 as f64) < match_threshold
-                && self.places.iter().all(|&place| !same_place(place, idx))
-            {
-                self.places.push(idx);
+            if (best_distance(query, &descriptor(idx)).0 as f64) < match_threshold {
+                let checks = &mut self.place_checks;
+                if self.places.iter().all(|&place| {
+                    *checks += 1;
+                    !same_place(place, idx)
+                }) {
+                    self.places.push(idx);
+                }
             }
         }
         self.places()

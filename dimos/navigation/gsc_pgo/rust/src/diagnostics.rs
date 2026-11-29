@@ -117,6 +117,12 @@ pub struct ClosureCandidateDiag {
     /// rounds were skipped as negligible.
     pub look_alike_costs: Vec<f64>,
     pub look_alike_skipped: usize,
+    /// The fast match's look-alike count: candidates scored, same-place checks, seconds, and its deterministic estimate
+    /// (scans, `look_alike_count_scans_*`).
+    pub look_alike_scored: usize,
+    pub look_alike_place_checks: usize,
+    pub look_alike_count_s: f64,
+    pub look_alike_count_estimate_scans: f64,
     /// Each extension step's agreement evidence (nats, `extension::agreement_evidence`, <= 0): how far its alignment of the
     /// source disagrees with the previous fit's beyond both fits' covariance and the drift between them; -inf for a cloud
     /// that did not fit.
@@ -225,6 +231,10 @@ impl ClosureCandidateDiag {
             look_alike_fits: 0,
             look_alike_costs: Vec::new(),
             look_alike_skipped: 0,
+            look_alike_scored: 0,
+            look_alike_place_checks: 0,
+            look_alike_count_s: 0.0,
+            look_alike_count_estimate_scans: 0.0,
             cloud_agreement: Vec::new(),
             cloud_agreement_distance2: Vec::new(),
             cost_lookup_s: f64::NAN,

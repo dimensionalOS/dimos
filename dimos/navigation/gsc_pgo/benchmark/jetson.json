@@ -4,6 +4,8 @@
     "fast_match_scans_per_keyframe": 1.448251991030438e-07,
     "fast_match_scans_per_point": 7.970467536600849e-05,
     "fast_match_scans_per_source_point": 0.00019838511484150277,
+    "look_alike_count_scans_per_candidate": 0.0,
+    "look_alike_count_scans_per_place_check": 0.0,
     "verification_scans_fixed_overhead": 5.036066465159226,
     "verification_scans_per_round": 0.7489339387672495,
     "verification_scans_per_round_point": 6.563647896724165e-05,

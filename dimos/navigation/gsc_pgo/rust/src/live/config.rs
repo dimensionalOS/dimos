@@ -82,6 +82,8 @@ config! {
     gnc_bent_state_handling: dimos_gsc_pgo::solve::GncBentState,
     closure_icp_max_iterations: u64,
     closure_gnc_inlier_probability: f64,
+    closure_fit_rotation_variance_component: f64,
+    closure_fit_translation_variance_component: f64,
     closure_uninformative_gate: bool,
     odometry_error_estimate_xy_per_sqrt_m: f64,
     odometry_error_estimate_xy_per_sqrt_rad: f64,

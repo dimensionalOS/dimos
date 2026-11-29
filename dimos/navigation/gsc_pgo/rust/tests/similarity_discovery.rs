@@ -180,3 +180,21 @@ fn auto_max_range_tracks_the_cloud_extent_and_ignores_outliers() {
     assert_eq!(auto_max_range(&[], 0.95), 0.0);
     assert_eq!(auto_max_range(&[[0.0, 0.0, 1.0]], 0.95), 0.0);
 }
+
+/// The look-alike count reports its work (the fast match's LET charge): every candidate scored, and one same-place check
+/// per place already counted for each match; three distinct matching places take 0 + 1 + 2 checks.
+#[test]
+fn look_alike_count_reports_candidates_scored_and_place_checks() {
+    let config = Config::default();
+    let query = make_descriptor(&synthetic_cloud(&config), &config);
+    let ranking: Vec<(f32, usize)> = (0..3).map(|k| (0.0, k)).collect();
+    let mut look_alikes = similarity_discovery::LookAlikes::new(ranking, 3);
+    let places = look_alikes.count_past(f64::INFINITY, &query, |_| std::sync::Arc::new(query.clone()), 0.5, |_, _| false);
+    assert_eq!(places, 3);
+    assert_eq!(look_alikes.work(), (3, 3));
+    // one place: each later match is checked against it once and joins it
+    let ranking: Vec<(f32, usize)> = (0..3).map(|k| (0.0, k)).collect();
+    let mut one_place = similarity_discovery::LookAlikes::new(ranking, 3);
+    assert_eq!(one_place.count_past(f64::INFINITY, &query, |_| std::sync::Arc::new(query.clone()), 0.5, |_, _| true), 1);
+    assert_eq!(one_place.work(), (3, 2));
+}

@@ -55,6 +55,10 @@ pub struct DeterministicConfig {
     pub fast_match_scans_per_keyframe: f64,
     pub fast_match_scans_per_point: f64,
     pub fast_match_scans_per_source_point: f64,
+    /// The fast match's look-alike count (`LookAlikes::count_past`), charged once it is known: per scan-context candidate
+    /// scored and per same-place check against a place already counted (its work grows with the places found).
+    pub look_alike_count_scans_per_candidate: f64,
+    pub look_alike_count_scans_per_place_check: f64,
     /// Verification (extension): fixed at start, and per round plus per point of that round's source cloud and target.
     pub verification_scans_fixed_overhead: f64,
     pub verification_scans_per_round: f64,
@@ -83,6 +87,9 @@ impl Default for DeterministicConfig {
             fast_match_scans_per_keyframe: 1.448251991030438e-07,
             fast_match_scans_per_point: 7.970467536600849e-05,
             fast_match_scans_per_source_point: 0.00019838511484150277,
+            // not measured on the Jetson (Mac-only refit): no charge, the hold the fast match had before
+            look_alike_count_scans_per_candidate: 0.0,
+            look_alike_count_scans_per_place_check: 0.0,
             verification_scans_fixed_overhead: 5.036066465159226,
             verification_scans_per_round: 0.7489339387672495,
             verification_scans_per_round_point: 6.563647896724165e-05,
@@ -222,6 +229,16 @@ pub struct Config {
     /// also sets the polish's Huber threshold, PCM's and the same-place test's cutoffs). 0.95 is 0.0.6's; GTSAM's default
     /// is 0.99.
     pub closure_gnc_inlier_probability: f64,
+    /// How much a closure's error exceeds its fit covariance, per block (variance components: the factors on its rotation
+    /// and translation blocks). Rule: fit offline on every recording's committed closures (benchmark/fit_closure_variance.py):
+    /// for each pair overlapping in both ends, closure j's residual predicted from closure i through the odometry, d; each
+    /// block's k is where the median over pairs of d_b^T (k (1 - rho)(F_i + F_j)_b + O_b)^-1 d_b equals chi-square(3)'s
+    /// median (F: fit covariances, O: the odometry between their ends, rho: `shared_scans`). It reads every committed
+    /// closure before any GNC verdict and no solve residual, so GNC's cutoff does not truncate it; the median holds with up
+    /// to half the pairs from wrong places. Pooled over the 2026-11-30 battery's 17 recordings (2807 pairs): rotation 21.4
+    /// (leave-one-recording-out 17.8-25.0), translation 0.714 (0.68-0.78).
+    pub closure_fit_rotation_variance_component: f64,
+    pub closure_fit_translation_variance_component: f64,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
     pub closure_uninformative_gate: bool,
     /// Odometry drift random walk per source (xy, z, yaw, tilt): sd per sqrt m travelled and per sqrt rad turned; defaults fit Mid-360 FAST-LIO.
@@ -354,6 +371,8 @@ impl Config {
             ("fast_match_scans_per_keyframe", self.deterministic_config.fast_match_scans_per_keyframe),
             ("fast_match_scans_per_point", self.deterministic_config.fast_match_scans_per_point),
             ("fast_match_scans_per_source_point", self.deterministic_config.fast_match_scans_per_source_point),
+            ("look_alike_count_scans_per_candidate", self.deterministic_config.look_alike_count_scans_per_candidate),
+            ("look_alike_count_scans_per_place_check", self.deterministic_config.look_alike_count_scans_per_place_check),
             ("verification_scans_fixed_overhead", self.deterministic_config.verification_scans_fixed_overhead),
             ("verification_scans_per_round", self.deterministic_config.verification_scans_per_round),
             ("verification_scans_per_round_point", self.deterministic_config.verification_scans_per_round_point),
@@ -430,6 +449,8 @@ impl Default for Config {
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
+            closure_fit_rotation_variance_component: 21.4,
+            closure_fit_translation_variance_component: 0.714,
             closure_uninformative_gate: true,
             odometry_error_estimate_xy_per_sqrt_m: 3.91e-4,
             odometry_error_estimate_xy_per_sqrt_rad: 6.35e-3,

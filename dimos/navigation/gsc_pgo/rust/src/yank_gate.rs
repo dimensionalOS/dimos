@@ -102,7 +102,29 @@ impl ClosureSearch {
         if !diag.from_scan_context {
             return Vec::new();
         }
+        let started = std::time::Instant::now();
         diag.look_alike_places = self.count_places(f64::INFINITY, diag, look_alikes, error_estimate_sums);
+        let seeds = self.seeds_of(diag, look_alikes, error_estimate_sums);
+        // the count's own LET charge, once its work is known (the fast match's hold grows by it before the job lands)
+        let (scored, checks) = look_alikes.work();
+        (diag.look_alike_scored, diag.look_alike_place_checks) = (scored, checks);
+        let config = &self.config.deterministic_config;
+        diag.look_alike_count_estimate_scans = config.look_alike_count_scans_per_candidate * scored as f64
+            + config.look_alike_count_scans_per_place_check * checks as f64;
+        diag.look_alike_count_s = started.elapsed().as_secs_f64();
+        if let Some(progress) = &self.progress {
+            progress.round_started(diag.look_alike_count_estimate_scans);
+        }
+        seeds
+    }
+
+    /// The counted places other than the target's, each seeded as the candidate was.
+    fn seeds_of(
+        &self,
+        diag: &ClosureCandidateDiag,
+        look_alikes: &similarity_discovery::LookAlikes,
+        error_estimate_sums: &Option<Vec<crate::loop_overlap::Sums>>,
+    ) -> Vec<crate::extension::LookAlikeSeed> {
         let cur_idx = diag.source_id;
         let query = self.key_poses.descriptor(cur_idx);
         let source_position = self.key_poses.position(cur_idx);
