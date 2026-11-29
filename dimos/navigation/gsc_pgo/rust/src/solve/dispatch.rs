@@ -21,7 +21,7 @@ use std::thread::JoinHandle;
 
 use crate::gsc_pgo::GscPgo;
 use crate::mat3;
-use crate::solve::edges::{closure_edges, odometry_edges};
+use crate::solve::edges::{closure_edges, odometry_edges, pass_grouped};
 use crate::solve::gnc::{solve, Solution, SolveConfig};
 use crate::solve::landmarks::LandmarkSighting;
 use crate::solve::solve_log::{solve_log_path, wall_time};
@@ -200,6 +200,12 @@ impl GscPgo {
         } else {
             ((0..closure_count).collect(), closure_edges(self.committed_closures.iter()))
         };
+        // pass groups by keyframe (a simplified solve's node ids are not keyframes)
+        let ends: Vec<(usize, usize)> = closure_index
+            .iter()
+            .map(|&i| (self.committed_closures.fixed(i).target_id, self.committed_closures.fixed(i).source_id))
+            .collect();
+        let closures = pass_grouped(&closures, &ends, config);
         // keyframe 0 pins the map; the rest start from the odometry, riding its correction
         let free: Vec<bool> = (0..m).map(|k| k > 0).collect();
         let pinned = &self.key_poses.get(0);

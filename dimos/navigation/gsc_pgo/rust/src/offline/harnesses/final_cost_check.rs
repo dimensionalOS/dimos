@@ -22,7 +22,7 @@
 
 use dimos_gsc_pgo::gsc_pgo::Config;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
-use dimos_gsc_pgo::solve::{motion_variances, solve, Edge, Noise, Solution, SolveConfig};
+use dimos_gsc_pgo::solve::{motion_variances, pass_grouped, solve, Edge, Noise, Solution, SolveConfig};
 
 fn main() {
     // the solve's trace (GNC stop, costs) is only kept when GSC_SOLVE_LOG is set
@@ -158,8 +158,10 @@ fn main() {
             landmark_warm_start_xy_variance_ladder: config.landmark_warm_start_xy_variance_ladder,
         };
         let started = std::time::Instant::now();
-        let solution: Solution =
-            solve(&rotations, &positions, &free, &odometry[..n - 1], &closures[..count], &solve_config);
+        // `dispatch_solve`'s pass groups over the closures committed by then
+        let ends: Vec<(usize, usize)> = closures[..count].iter().map(|e| (e.from, e.to)).collect();
+        let grouped = pass_grouped(&closures[..count], &ends, &config);
+        let solution: Solution = solve(&rotations, &positions, &free, &odometry[..n - 1], &grouped, &solve_config);
         let seconds = started.elapsed().as_secs_f64();
         let trace = solution.trace.as_ref().unwrap();
         let verdicts: String = solution.closure_weights.iter().map(|&w| if w > 0.5 { '1' } else { '0' }).collect();

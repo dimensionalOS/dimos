@@ -68,6 +68,16 @@ impl Edge {
             None => ((r, jf, jt), self.variances),
         }
     }
+    /// The same edge with its covariance times `factor` (> 0): its information divided by `factor`.
+    pub fn with_covariance_scaled(&self, factor: f64) -> Edge {
+        let mut e = *self;
+        e.variances = self.variances.map(|v| v * factor);
+        e.noise = self.noise.map(|noise| Noise {
+            covariance: noise.covariance.map(|row| row.map(|v| v * factor)),
+            whitening: noise.whitening.map(|row| row.map(|v| v / factor.sqrt())),
+        });
+        e
+    }
     /// Its whitened squared residual r.
     pub(crate) fn whitened_square(&self, r: &[f64; 6]) -> f64 {
         match &self.noise {
@@ -187,4 +197,84 @@ pub(crate) fn closure_edges(closures: impl Iterator<Item = CommittedClosure>) ->
     closures
         .map(|l| Edge::correlated(l.target_id, l.source_id, l.rotation_offset, l.translation_offset, l.noise))
         .collect()
+}
+
+/// Per closure (`ends`: its target and source keyframes), the size of its pass group: closures whose targets and
+/// sources both lie within `span` keyframes of another's, chained transitively.
+pub fn pass_group_sizes(ends: &[(usize, usize)], span: usize) -> Vec<usize> {
+    let mut parent: Vec<usize> = (0..ends.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    // by source, so each closure is compared only with the ones whose source is within span after it
+    let mut order: Vec<usize> = (0..ends.len()).collect();
+    order.sort_by_key(|&i| (ends[i].1, i));
+    for (at, &i) in order.iter().enumerate() {
+        for &j in order[at + 1..].iter().take_while(|&&j| ends[j].1 - ends[i].1 <= span) {
+            if ends[i].0.abs_diff(ends[j].0) <= span {
+                let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+                parent[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let roots: Vec<usize> = (0..ends.len()).map(|i| root(&mut parent, i)).collect();
+    let mut size = vec![0usize; ends.len()];
+    for &r in &roots {
+        size[r] += 1;
+    }
+    roots.iter().map(|&r| size[r]).collect()
+}
+
+/// Rule: closures in one pass group (span 2·`target_half_range(1)`) share one error, so each covariance is × its size.
+pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config) -> Vec<Edge> {
+    let sizes = pass_group_sizes(ends, 2 * config.target_half_range(1));
+    closures.iter().zip(sizes).map(|(e, n)| if n > 1 { e.with_covariance_scaled(n as f64) } else { *e }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pass_groups_chain_only_overlapping_closures() {
+        // span 10: two pass pairs far apart are two groups; a chain whose neighbours overlap is one
+        let separate = [(100, 500), (104, 506), (300, 900), (309, 895)];
+        assert_eq!(pass_group_sizes(&separate, 10), vec![2, 2, 2, 2]);
+        let chained = [(100, 500), (108, 509), (116, 518), (124, 527), (100, 530)];
+        assert_eq!(pass_group_sizes(&chained, 10), vec![4, 4, 4, 4, 1]);
+        // the same sources at targets past the span are separate closures
+        assert_eq!(pass_group_sizes(&[(100, 500), (111, 500)], 10), vec![1, 1]);
+        assert_eq!(pass_group_sizes(&[], 10), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn pass_grouped_scales_each_covariance_by_its_group_size() {
+        let config = Config::default();
+        assert_eq!(2 * config.target_half_range(1), 10);
+        let noise = Noise::from_covariance(&std::array::from_fn(|i| {
+            std::array::from_fn(|j| if i == j { 1e-4 * (i + 1) as f64 } else if i + j == 5 { 1e-5 } else { 0.0 })
+        }))
+        .unwrap();
+        let edge = |from, to| Edge::correlated(from, to, mat3::identity(), [1.0, 0.0, 0.0], noise);
+        let closures = [edge(100, 500), edge(105, 504), edge(110, 511), edge(300, 900)];
+        let ends: Vec<(usize, usize)> = closures.iter().map(|e| (e.from, e.to)).collect();
+        let grouped = pass_grouped(&closures, &ends, &config);
+        let r = [1e-3, -2e-3, 3e-3, 0.01, -0.02, 0.005];
+        for (k, n) in [(0, 3.0), (1, 3.0), (2, 3.0), (3, 1.0)] {
+            let (before, after) = (closures[k].covariance(), grouped[k].covariance());
+            for i in 0..6 {
+                assert_eq!(grouped[k].variances[i], closures[k].variances[i] * n);
+                for j in 0..6 {
+                    assert!((after[i][j] - before[i][j] * n).abs() <= 1e-15 * before[i][j].abs());
+                }
+            }
+            // its information is one n-th: the whitened square shrinks by n
+            let (w, w0) = (grouped[k].whitened_square(&r), closures[k].whitened_square(&r));
+            assert!((w * n - w0).abs() <= 1e-12 * w0);
+        }
+    }
 }
