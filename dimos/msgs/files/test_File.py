@@ -19,36 +19,30 @@ import pytest
 from dimos.msgs.files.File import File
 from dimos.msgs.helpers import resolve_msg_type
 
-_SHA256 = "sha256:" + "ab" * 32
-
 
 @pytest.mark.parametrize("data", [None, b"", b"\x00mesh bytes\xff"])
-@pytest.mark.parametrize("sha256", [None, _SHA256])
-def test_every_field_survives_a_round_trip(data: bytes | None, sha256: str | None) -> None:
-    sent = File("meshes/base.obj", data, sha256, ts=12.5)
+def test_every_field_survives_a_round_trip(data: bytes | None) -> None:
+    received = File.lcm_decode(File("meshes/base.obj", data, ts=12.5).lcm_encode())
 
-    received = File.lcm_decode(sent.lcm_encode())
-
-    assert (received.uri, received.data, received.sha256, received.ts) == (
-        "meshes/base.obj",
-        data,
-        sha256,
-        12.5,
-    )
+    assert (received.uri, received.data, received.ts) == ("meshes/base.obj", data, 12.5)
 
 
-def test_a_header_and_an_empty_file_differ_on_the_wire() -> None:
-    header = File("empty.txt", sha256=_SHA256).lcm_encode()
-    empty = File("empty.txt", b"", _SHA256).lcm_encode()
+def test_no_data_and_an_empty_file_differ_on_the_wire() -> None:
+    request = File("empty.txt").lcm_encode()
+    empty = File("empty.txt", b"").lcm_encode()
 
-    assert header != empty
-    assert File.lcm_decode(header).data is None
+    assert request != empty
+    assert File.lcm_decode(request).data is None
     assert File.lcm_decode(empty).data == b""
 
 
-def test_a_file_with_only_data_is_the_plain_layout() -> None:
+def test_a_file_with_data_is_the_plain_layout() -> None:
     # f64 ts, u32 uri length, uri, data: what a reader of the old File reads.
     assert File("a", b"xy", ts=1.0).lcm_encode() == struct.pack("<dI", 1.0, 1) + b"axy"
+
+
+def test_no_data_sets_bit_30_of_the_uri_length() -> None:
+    assert File("a", ts=1.0).lcm_encode() == struct.pack("<dI", 1.0, 1 | 1 << 30) + b"a"
 
 
 def test_its_name_resolves_to_it() -> None:
