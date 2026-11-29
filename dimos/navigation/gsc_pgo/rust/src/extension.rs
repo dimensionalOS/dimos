@@ -16,6 +16,8 @@
 //! and each cloud onto every look-alike place as well, until the target's log posterior odds against the look-alikes
 //! (each weighted by its fits and its own prior from the graph) and none of them, plus agreement, leave the range.
 
+use rayon::prelude::*;
+
 use crate::closure_check::connection_fit::{closure_noise, dump_icp, icp, quantization_floor, IcpParams, IcpResult};
 use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult};
 use crate::diagnostics::ClosureCandidateDiag;
@@ -206,7 +208,7 @@ impl Place {
 }
 
 /// The memo an extension's fits go through: (onto keyframe, tag, where the alignment starts, compute).
-type PlaceMemo<'a> = dyn Fn(usize, &str, usize, &mut dyn FnMut() -> Vec<f64>) -> Vec<f64> + 'a;
+type PlaceMemo<'a> = dyn Fn(usize, &str, usize, &mut dyn FnMut() -> Vec<f64>) -> Vec<f64> + Sync + 'a;
 
 impl ClosureSearch {
     /// A look-alike's single fit, as the fast match fits the target (`search_stage`): from its seed, against its submap,
@@ -287,7 +289,7 @@ impl ClosureSearch {
                     &icp,
                     dump_suffix,
                 );
-                self.debug_io_s.set(self.debug_io_s.get() + t0.elapsed().as_secs_f64());
+                self.debug_io_s.add(t0.elapsed().as_secs_f64());
                 *self.dump_s.lock().expect("dump seconds") += t0.elapsed().as_secs_f64();
             }
             let mut v = vec![source.len() as f64];
@@ -382,9 +384,10 @@ impl ClosureSearch {
         }
         // H_l: each look-alike place, fit and scored by the same code as the target, its prior cost from its own yank
         let graph = self.graph_relative_covariances(&look_alikes.iter().map(|seed| seed.keyframe).collect::<Vec<usize>>());
+        // each look-alike's single fit is independent of the others: in parallel, collected in seed order
         let mut places: Vec<Place> = look_alikes
-            .iter()
-            .zip(&graph)
+            .par_iter()
+            .zip(graph.par_iter())
             .map(|(seed, graph_covariance)| {
                 let (fit, evidence) = self.look_alike_fit(seed, source_cloud.as_ref().expect("look-alikes"), memo);
                 // a fit without a covariance is no measurement: no such place there
@@ -493,14 +496,24 @@ impl ClosureSearch {
             let (icp, likelihood, evidence) = scored(&round, j, &placed);
             target.evidence += evidence;
             // the same cloud onto each look-alike, from its own single fit
-            for (place, placed) in places.iter_mut().zip(&look_alike_placed) {
-                let Some(placed) = placed else {
-                    continue;
-                };
-                let tag = format!("la{target_idx}xi{j}");
-                let round = self.round_fit(place, j, &params, inliers, &tag, &format!("_l{target_idx}_c{j}"), memo);
-                place.evidence += scored(&round, j, placed).2;
-                diag.look_alike_fits += 1;
+            // the places' fits are independent: run in parallel, each place's evidence added in place order (same sums)
+            let tag = format!("la{target_idx}xi{j}");
+            let suffix = format!("_l{target_idx}_c{j}");
+            let evidences: Vec<Option<f64>> = places
+                .par_iter()
+                .zip(look_alike_placed.par_iter())
+                .map(|(place, placed)| {
+                    placed.as_ref().map(|placed| {
+                        let round = self.round_fit(place, j, &params, inliers, &tag, &suffix, memo);
+                        scored(&round, j, placed).2
+                    })
+                })
+                .collect();
+            for (place, evidence) in places.iter_mut().zip(evidences) {
+                if let Some(evidence) = evidence {
+                    place.evidence += evidence;
+                    diag.look_alike_fits += 1;
+                }
             }
             ratios.push(if base > 0.0 { evidence / base } else { f64::INFINITY });
             // the target-pass keyframe nearest where this cloud landed: the target side this round fit

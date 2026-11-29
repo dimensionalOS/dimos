@@ -63,10 +63,10 @@ pub struct ClosureSearch {
     /// Each keyframe's voxelized scan and range image, built once and shared by every closure search.
     pub(crate) keyframe_clouds: Arc<crate::closure_check::clouds::KeyframeClouds>,
     /// Seconds spent writing debug dumps (`closure_icp_dump_dir`), taken out of the stage timings.
-    pub(crate) debug_io_s: std::cell::Cell<f64>,
+    pub(crate) debug_io_s: SharedF64,
     /// The source scan's and target submap's squared surface thicknesses, summed (m²; `inlier_squared_distance`), measured
     /// once at the fast match; NaN before.
-    pub(crate) surface_variance: std::cell::Cell<f64>,
+    pub(crate) surface_variance: SharedF64,
     /// Every debug dump's seconds in this search (`closure_icp_dump_dir`), left out of `TimingStats::search_s`.
     pub(crate) dump_s: Arc<std::sync::Mutex<f64>>,
     /// The keyframes' mean scan reach (m), which spaces an extension's separate source clouds.
@@ -76,6 +76,29 @@ pub struct ClosureSearch {
     /// A landmark-seeded search (`inputs_only`): the covariance (m², map frame) of the seed the two sightings imply, which the yank
     /// is then measured from instead of the current graph.
     pub(crate) landmark_seed_covariance: Option<Mat3>,
+}
+
+/// An f64 a search's threads share (its bits in an atomic), so the look-alike fits of a round can run in parallel.
+pub(crate) struct SharedF64(std::sync::atomic::AtomicU64);
+
+impl SharedF64 {
+    pub(crate) fn new(value: f64) -> SharedF64 {
+        SharedF64(std::sync::atomic::AtomicU64::new(value.to_bits()))
+    }
+    pub(crate) fn get(&self) -> f64 {
+        f64::from_bits(self.0.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub(crate) fn set(&self, value: f64) {
+        self.0.store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+    pub(crate) fn take(&self) -> f64 {
+        f64::from_bits(self.0.swap(0.0f64.to_bits(), std::sync::atomic::Ordering::Relaxed))
+    }
+    pub(crate) fn add(&self, value: f64) {
+        let _ = self.0.fetch_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |bits| {
+            Some((f64::from_bits(bits) + value).to_bits())
+        });
+    }
 }
 
 /// What a `ClosureSearch` found: diagnostics, the accepted closure (relative rotation, translation, fitness, noise), stage timings.
@@ -507,8 +530,8 @@ impl GscPgo {
             judged_yanks: Vec::new(),
             icp_cache: self.icp_cache.clone(),
             keyframe_clouds: self.keyframe_clouds.clone(),
-            debug_io_s: std::cell::Cell::new(0.0),
-            surface_variance: std::cell::Cell::new(f64::NAN),
+            debug_io_s: SharedF64::new(0.0),
+            surface_variance: SharedF64::new(f64::NAN),
             dump_s: Arc::new(std::sync::Mutex::new(0.0)),
             progress: None,
             mean_reach: if self.keyframe_reach.1 > 0 {
