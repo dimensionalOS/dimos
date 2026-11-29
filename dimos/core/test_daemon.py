@@ -15,11 +15,13 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
+from contextlib import closing, redirect_stdout, suppress
+from io import StringIO
 import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -28,10 +30,11 @@ from typing import Any
 from unittest import mock
 import uuid
 
+from mcap.reader import make_reader
 import psutil
 import pytest
 
-from dimos.cli.commands.lifecycle import _run_registered
+from dimos.cli.commands.lifecycle import _run_registered, status as cli_status
 from dimos.core import run_registry
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
@@ -55,10 +58,13 @@ from dimos.core.run_registry import (
 )
 from dimos.core.transport import ZenohTransport
 from dimos.experimental.memory import rust_cli_recorder
+from dimos.hosted.daemon import _run_fragment
+from dimos.hosted.fragment import HostFragment, PythonFragmentPayload
 from dimos.memory import tap
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic
 from dimos.utils.testing.waiting import wait_until
+from experimental.gateway.launches import run_of
 
 
 @pytest.fixture()
@@ -886,11 +892,22 @@ def recording_launch(mocker, monkeypatch, tmp_path):
     mocker.patch("dimos.core.daemon.install_signal_handlers")
     entry = RunEntry("recording-test", os.getpid(), "bp", "now", str(tmp_path))
 
-    def launch(engine, *, blueprint_override: Blueprint | None = None, on_ready=None):
+    def launch(
+        engine,
+        *,
+        record_format: str = "sqlite",
+        blueprint_override: Blueprint | None = None,
+        on_ready=None,
+    ):
         active_blueprint = blueprint_override or blueprint
         monkeypatch.setattr(global_config, "record_engine", engine)
+        monkeypatch.setattr(global_config, "record", record_format)
         config = BlueprintConfigParser(active_blueprint).parse(
-            global_overrides={"record": "sqlite", "record_engine": engine, "build_native": True}
+            global_overrides={
+                "record": record_format,
+                "record_engine": engine,
+                "build_native": True,
+            }
         )
         _run_registered(active_blueprint, config, entry, on_ready=on_ready)
 
@@ -970,57 +987,189 @@ class _MetadataModule(Module):
         return "http://127.0.0.1:9990/mcp"
 
 
-@pytest.mark.parametrize("phase", ["health", "mcp_url"])
+def _reopen_sample(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    if path.suffix == ".mcap":
+        with path.open("rb") as stream:
+            return [msg.data.decode() for _, _, msg in make_reader(stream).iter_messages()]
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        if db.execute("SELECT name FROM sqlite_master WHERE name='probe_output'").fetchone():
+            return [value for (value,) in db.execute("SELECT value FROM probe_output")]
+    return []
+
+
+@pytest.mark.parametrize(
+    ("record_format", "phase"),
+    [
+        ("sqlite", "control"),
+        ("mcap", "control"),
+        ("sqlite", "health"),
+        ("mcap", "hosted_rpc"),
+        ("sqlite", "mcp_url"),
+        ("mcap", "mcp_url"),
+    ],
+)
 def test_dead_recorder_during_worker_check_never_registers(
     recording_launch: Any,
     monkeypatch: pytest.MonkeyPatch,
     mocker: Any,
     tmp_path: Path,
+    record_format: str,
     phase: str,
 ) -> None:
     launch, coordinator, entry = recording_launch
-    monkeypatch.setattr(tap, "RECORDINGS_DIR", tmp_path / "recordings")
-    pid_file, exit_gate = tmp_path / "pid", tmp_path / "exit"
+    recordings_dir = tmp_path / "recordings"
+    monkeypatch.setattr(tap, "RECORDINGS_DIR", recordings_dir)
+    monkeypatch.setattr(global_config, "record_engine", "rust")
+    monkeypatch.setattr(global_config, "record", record_format)
+    pid_file, exit_fifo = tmp_path / "pid", tmp_path / "exit.fifo"
+    os.mkfifo(exit_fifo)
     recorder = tmp_path / "dimos-memory-recorder"
     recorder.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, sys, time\n"
+        "from contextlib import closing\n"
+        "import json, os, signal, sqlite3, sys\n"
         "from pathlib import Path\n"
-        "sys.stdin.readline()\n"
+        "signal.signal(signal.SIGTERM, lambda *_: os._exit(0))\n"
+        "data = json.loads(sys.stdin.readline())\n"
+        "store = data['config']['store']\n"
+        "target = Path(store['path'])\n"
+        "if store['kind'] == 'mcap':\n"
+        "    from mcap.writer import Writer\n"
+        "    with target.open('wb') as out:\n"
+        "        writer = Writer(out)\n"
+        "        writer.start()\n"
+        "        ch = writer.register_channel('fixture', 'text/plain', 0)\n"
+        "        writer.add_message(channel_id=ch, log_time=1, publish_time=1, data=b'local-consumer')\n"
+        "        writer.finish()\n"
+        "else:\n"
+        "    with closing(sqlite3.connect(target)) as db, db:\n"
+        "        db.execute('CREATE TABLE probe_output(value TEXT)')\n"
+        "        db.execute(\"INSERT INTO probe_output VALUES ('local-consumer')\")\n"
         f"Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
         'print(json.dumps({"level": "INFO", "target": "dimos_memory_recorder", '
         '"fields": {"message": "memory recorder ready", "streams": 1}}), file=sys.stderr, flush=True)\n'
-        f"while not Path({str(exit_gate)!r}).exists():\n"
-        "    time.sleep(0.005)\n"
-        "raise SystemExit(101)\n"
+        f"fd = os.open({str(exit_fifo)!r}, os.O_RDONLY)\n"
+        "os.read(fd, 1)\n"
+        "os._exit(101)\n"
     )
     recorder.chmod(0o755)
     mocker.patch.object(rust_cli_recorder, "prepare_rust_recorder", return_value=recorder)
 
-    def kill_recorder() -> None:
-        exit_gate.touch()
-        wait_until(lambda: not is_pid_alive(int(pid_file.read_text())), timeout=5)
+    def public_consumers(run_id: str, blueprint_name: str) -> dict[str, bool]:
+        out = StringIO()
+        with redirect_stdout(out):
+            cli_status()
+        return {
+            "cli": run_id in out.getvalue(),
+            "gateway": (run_of(blueprint_name) or {}).get("run_id") == run_id,
+        }
 
-    blueprint_override: Blueprint | None = None
-    if phase == "health":
-        coordinator.health_check.side_effect = lambda: (kill_recorder(), True)[1]
-    else:
+    original_save = RunEntry.save
+    saves: list[dict[str, object]] = []
+
+    def observe_save(record: RunEntry) -> None:
+        original_save(record)
+        saves.append(
+            {
+                **public_consumers(record.run_id, record.blueprint),
+                "child_alive": is_pid_alive(int(pid_file.read_text())),
+                "url": RunEntry.load(record.registry_path).mcp_url,
+            }
+        )
+
+    mocker.patch.object(RunEntry, "save", observe_save)
+
+    def kill_recorder() -> None:
+        pid = int(pid_file.read_text())
+        with exit_fifo.open("wb", buffering=0) as gate:
+            gate.write(b"x")
+            for _ in range(20_000):
+                if not is_pid_alive(pid):
+                    return
+            wait_until(lambda: not is_pid_alive(pid), timeout=5)
+
+    suffix = "mcap" if record_format == "mcap" else "db"
+    if phase == "hosted_rpc":
+        coordinator.health_check.return_value = True
+        coordinator.start_rpc_service.side_effect = lambda **_: kill_recorder()
+        mocker.patch("dimos.hosted.daemon.set_run_log_dir")
+        mocker.patch("dimos.hosted.daemon.time.sleep")
+        fragment = HostFragment.create(
+            run_id="recording-hosted",
+            host_id="host-1",
+            revision="rev-1",
+            payload=PythonFragmentPayload(
+                blueprint=_MetadataModule.blueprint(),
+                global_overrides={
+                    "record": record_format,
+                    "record_engine": "rust",
+                    "viewer": "none",
+                },
+            ),
+        )
+        ready_pipe = mock.MagicMock()
+        with pytest.raises(RuntimeError, match="process exited with status 101"):
+            _run_fragment(fragment, tmp_path, ready_pipe, router="tcp/127.0.0.1:7447")
+        sent = [call.args[0] for call in ready_pipe.send.call_args_list]
+        assert len(sent) == 1 and sent[0][0] is False
+        artifact = recordings_dir / fragment.run_id / f"memory.{suffix}"
+    elif phase == "control":
         coordinator.health_check.return_value = True
         blueprint_override = autoconnect(_MetadataModule.blueprint()).solidify()
-        coordinator.get_instance.return_value.mcp_url.side_effect = lambda: (
-            kill_recorder(),
-            "http://127.0.0.1:9990/mcp",
-        )[1]
+        coordinator.get_instance.return_value.mcp_url.return_value = "http://127.0.0.1:9990/mcp"
+        ready = mock.Mock()
+        launch(
+            "rust",
+            record_format=record_format,
+            blueprint_override=blueprint_override,
+            on_ready=ready,
+        )
+        assert saves == [
+            {
+                "cli": True,
+                "gateway": True,
+                "child_alive": True,
+                "url": "http://127.0.0.1:9990/mcp",
+            }
+        ]
+        ready.assert_called_once_with(coordinator)
+        coordinator.loop.assert_called_once_with()
+        assert public_consumers(entry.run_id, entry.blueprint) == {"cli": False, "gateway": False}
+        assert not is_pid_alive(int(pid_file.read_text()))
+        assert not entry.registry_path.exists()
+        assert _reopen_sample(recordings_dir / entry.run_id / f"memory.{suffix}") == [
+            "local-consumer"
+        ]
+        return
+    else:
+        blueprint_override = None
+        if phase == "health":
+            coordinator.health_check.side_effect = lambda: (kill_recorder(), True)[1]
+        else:
+            coordinator.health_check.return_value = True
+            blueprint_override = autoconnect(_MetadataModule.blueprint()).solidify()
+            coordinator.get_instance.return_value.mcp_url.side_effect = lambda: (
+                kill_recorder(),
+                "http://127.0.0.1:9990/mcp",
+            )[1]
+        ready = mock.Mock()
+        with pytest.raises(RuntimeError, match="process exited with status 101"):
+            launch(
+                "rust",
+                record_format=record_format,
+                blueprint_override=blueprint_override,
+                on_ready=ready,
+            )
+        ready.assert_not_called()
+        artifact = recordings_dir / entry.run_id / f"memory.{suffix}"
 
-    published: list[list[RunEntry]] = []
-    ready = mock.Mock(side_effect=lambda _: published.append(list_runs(alive_only=True)))
-
-    with pytest.raises(RuntimeError, match="process exited with status 101"):
-        launch("rust", blueprint_override=blueprint_override, on_ready=ready)
-
-    assert published == []
+    assert saves == []
+    assert public_consumers(entry.run_id, entry.blueprint) == {"cli": False, "gateway": False}
     assert list_runs(alive_only=True) == []
-    ready.assert_not_called()
     coordinator.loop.assert_not_called()
     coordinator.stop.assert_called_once_with()
+    assert not is_pid_alive(int(pid_file.read_text()))
     assert not entry.registry_path.exists()
+    assert _reopen_sample(artifact) == ["local-consumer"]

@@ -27,6 +27,7 @@ import threading
 from typing import IO, Any, NoReturn
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.core.coordination.process_lifecycle import is_pid_alive
 from dimos.core.global_config import global_config
 from dimos.core.native_module import native_log_filter
 from dimos.core.transport import LCMTransport, ZenohTransport
@@ -44,6 +45,7 @@ _READY_TIMEOUT = 10.0
 _DEFAULT_ENCODING_THREADS = 4
 _READY_MESSAGE = "memory recorder ready"
 _READY_TARGET = "dimos_memory_recorder"
+_POPEN_TYPE = subprocess.Popen
 
 
 @dataclass(frozen=True)
@@ -216,7 +218,7 @@ class RustRecordingSession:
             self._start_thread(self._watch_process),
         ]
         ready = self._ready.wait(_READY_TIMEOUT)
-        returncode = self._process.poll()
+        returncode = self._collect_exited_returncode(self._process, self._process.poll())
         if not ready or self._failure is not None or returncode is not None:
             self._fail_startup(returncode)
         logger.info(
@@ -226,9 +228,29 @@ class RustRecordingSession:
             pid=self._process.pid,
         )
 
+    def _collect_exited_returncode(
+        self, process: subprocess.Popen[bytes], returncode: int | None
+    ) -> int | None:
+        if (
+            returncode is not None
+            or not isinstance(process, _POPEN_TYPE)
+            or is_pid_alive(process.pid)
+        ):
+            return returncode
+        try:
+            return process.wait(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            if self._failure is None:
+                self._failure = "process exited before status was collected"
+            return process.returncode
+
     def _check_running(self) -> None:
         process = self._process
-        returncode = process.poll() if process is not None else None
+        returncode = (
+            self._collect_exited_returncode(process, process.poll())
+            if process is not None
+            else None
+        )
         if process is None or self._failure is not None or returncode is not None:
             self._fail_startup(returncode)
 
@@ -320,7 +342,7 @@ class RustRecordingSession:
         if process is None:
             return
         self._stopping.set()
-        if process.poll() is None:
+        if self._collect_exited_returncode(process, process.poll()) is None:
             process.send_signal(signal.SIGTERM)
             try:
                 process.wait(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
