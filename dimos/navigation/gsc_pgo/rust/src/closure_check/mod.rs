@@ -237,15 +237,27 @@ impl ClosureSearch {
         diag.weakest_translation_sd_m = crate::closure_check::connection_fit::weakest_translation_sd(noise);
         !(diag.weakest_translation_sd_m <= self.config.closure_search_radius)
     }
-    /// The squared gap (m²) a correct fit against a target on `target_grid` leaves between a source point and its nearest
-    /// target point with probability `closure_gnc_inlier_probability`: the inlier gate (refinement pairing, fitness, the
-    /// fit's independent cells, the likelihood's seen-through test) and the fitness gate. Each axis of the gap varies by at
-    /// most σ² = the grids' floor ((target_grid² + submap_resolution²) / 12, `quantization_floor`) + both clouds' surface
-    /// thickness² (`surface_variance`), so the 3-D gap² stays under σ² χ²₃⁻¹(p) with at least that probability.
-    pub(crate) fn inlier_squared_distance(&self, target_grid: f64) -> f64 {
+    /// The variance (m²) of each axis of the gap a correct fit against a target on `target_grid` leaves between a source
+    /// point and its nearest target point: at most σ² = the grids' floor ((target_grid² + submap_resolution²) / 12,
+    /// `quantization_floor`) + both clouds' surface thickness² (`surface_variance`).
+    pub(crate) fn point_variance(&self, target_grid: f64) -> f64 {
         let floor = crate::closure_check::connection_fit::quantization_floor(target_grid, self.config.submap_resolution, 0.0)[3];
-        crate::solve::landmarks::chi2_inverse(self.config.closure_gnc_inlier_probability, 3)
-            * (floor + self.surface_variance.get())
+        floor + self.surface_variance.get()
+    }
+    /// The squared gap (m²) a correct fit against a target on `target_grid` leaves between a source point and its nearest
+    /// target point with probability `closure_gnc_inlier_probability`: the inlier gate (refinement pairing, overlap, the
+    /// fit's independent cells, the likelihood's seen-through test). The 3-D gap² is σ² χ²₃ (`point_variance`), so it stays
+    /// under σ² χ²₃⁻¹(p) with at least that probability.
+    pub(crate) fn inlier_squared_distance(&self, target_grid: f64) -> f64 {
+        crate::solve::landmarks::chi2_inverse(self.config.closure_gnc_inlier_probability, 3) * self.point_variance(target_grid)
+    }
+    /// The fitness gate for a fit against a target on `target_grid` (`connection_fit::FitnessGate`), at
+    /// `closure_gnc_inlier_probability`.
+    pub(crate) fn fitness_gate(&self, target_grid: f64) -> crate::closure_check::connection_fit::FitnessGate {
+        crate::closure_check::connection_fit::FitnessGate {
+            variance: self.point_variance(target_grid),
+            probability: self.config.closure_gnc_inlier_probability,
+        }
     }
     /// The single fit's target grid (m): the target stack is on the submap grid, then thinned to the ICP target grid.
     pub(crate) fn single_fit_target_grid(&self) -> f64 {
@@ -337,9 +349,10 @@ impl ClosureSearch {
     pub(crate) fn icp_key_suffix(&self) -> String {
         // ":ne": the stored information counts independent residuals (`fit_information`); ":fp": fixed-point stop,
         // settled cap, radius normals, derived pairing distance and reach-wide likelihood; ":pn": the inlier gate from the
-        // point noise at this inlier probability; older entries miss
+        // point noise at this inlier probability; ":fg": the early stop on the fitness gate (`FitnessGate`) and the stored
+        // independent overlapping points; older entries miss
         format!(
-            ":ne:fp:pn{}{}{}{}",
+            ":ne:fp:fg:pn{}{}{}{}",
             self.config.closure_gnc_inlier_probability,
             if self.config.closure_icp_point_to_plane {
                 ":pl"

@@ -116,7 +116,14 @@ pub fn encode_icp(icp: &IcpResult) -> Vec<f64> {
 /// Where `encode_icp_logged` puts the fit's information (36 values, row-major; NaN when there is none).
 const INFORMATION_AT: usize = 18;
 
-/// `encode_icp` with the iterations, stop reason, target points and information after it (`decode_icp` reads either).
+/// Where `encode_icp_logged` puts the independent overlapping points (`IcpResult::independent`), after the information.
+const INDEPENDENT_AT: usize = INFORMATION_AT + 36;
+
+/// The length of `encode_icp_logged`'s encoding.
+pub const ICP_LOGGED_LEN: usize = INDEPENDENT_AT + 1;
+
+/// `encode_icp` with the iterations, stop reason, target points, information and independent overlapping points after
+/// it (`decode_icp` reads either).
 pub fn encode_icp_logged(icp: &IcpResult) -> Vec<f64> {
     let mut v = encode_icp(icp);
     v.push(icp.iterations as f64);
@@ -126,6 +133,7 @@ pub fn encode_icp_logged(icp: &IcpResult) -> Vec<f64> {
         Some(information) => v.extend(information.iter().flatten()),
         None => v.extend([f64::NAN; 36]),
     }
+    v.push(icp.independent as f64);
     v
 }
 
@@ -137,6 +145,7 @@ pub fn decode_icp(v: &[f64]) -> IcpResult {
         fitness: v[13],
         overlap: v[14],
         target_points: v.get(17).map_or(0, |&n| n as usize),
+        independent: v.get(INDEPENDENT_AT).map_or(0, |&n| n as usize),
         // entries cached before the information was logged have none
         information: v
             .get(INFORMATION_AT..INFORMATION_AT + 36)

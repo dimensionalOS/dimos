@@ -143,8 +143,8 @@ pub struct Config {
     /// ICP, a wider closure covariance and a wider inlier gate (`ClosureSearch::inlier_squared_distance`). 0.15 m gives a
     /// 5.2 cm floor sd with the 0.1 m submap grid.
     pub closure_icp_target_resolution_m: f64,
-    /// Single-scan ICP stops early (an ICP reject) once its fitness can no longer pass the inlier gate
-    /// (`ClosureSearch::inlier_squared_distance`).
+    /// Single-scan ICP stops early (an ICP reject) once its overlapping points' mean squared distance can no longer get
+    /// under the fitness gate (`connection_fit::FitnessGate`).
     pub closure_icp_early_stop: bool,
     /// Drop points a scan re-sends from the previous scan (e.g. the Go2 L1 republishing) from every keyframe cloud: a
     /// point within both copies' f32 rounding of a previous point in the odometry frame (`keyframes::reseen`).

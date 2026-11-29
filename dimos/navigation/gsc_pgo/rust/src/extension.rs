@@ -380,7 +380,7 @@ impl ClosureSearch {
 }
 
 /// Where an extension round's likelihood ratio sits in its memo entry: after the source size and `encode_icp_logged`.
-const ROUND_LIKELIHOOD_AT: usize = 1 + 18 + 36;
+const ROUND_LIKELIHOOD_AT: usize = 1 + crate::closure_check::alignment_memo::ICP_LOGGED_LEN;
 
 /// The extension's score: the median cloud ratio plus the agreement evidence over this round's bar. Both are evidence in
 /// yank units (nats) over the bar, so agreement adds to the evidence numerator; a cloud that did not fit (agreement -inf)

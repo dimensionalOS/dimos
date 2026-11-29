@@ -232,12 +232,10 @@ fn invert(mut a: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
 
 /// The chi-square value a `dof`-DoF residual stays under with probability `p`.
 pub(crate) fn chi2_inverse(p: f64, dof: usize) -> f64 {
-    crate::loop_overlap::chi2_inverse(p, |x| chi2_cdf(x, dof))
-}
-
-/// The chi-square CDF: the regularized lower incomplete gamma P(dof / 2, x / 2).
-fn chi2_cdf(x: f64, dof: usize) -> f64 {
-    ln_regularized_gamma(dof as f64 / 2.0, x / 2.0).0.exp()
+    // the CDF, the regularized lower incomplete gamma P(dof / 2, x / 2), with ln Γ(dof / 2) found once for the search
+    let a = dof as f64 / 2.0;
+    let ln_gamma = ln_gamma_half_integer(a);
+    crate::loop_overlap::chi2_inverse(p, |x| ln_regularized_gamma_with(a, x / 2.0, ln_gamma).0.exp())
 }
 
 /// ln Γ(a) for a positive multiple of ½, from Γ(1) = 1 or Γ(½) = √π by Γ(g + 1) = g Γ(g) (exact steps: g and a are
@@ -260,6 +258,14 @@ fn ln_gamma_half_integer(a: f64) -> f64 {
 /// x < a + 1, else Lentz's continued fraction for Q, Numerical Recipes 6.2), each until one more term or factor no
 /// longer changes it in f64; the other is ln(1 - e^that). In logs, so a far tail stays finite where its value underflows.
 pub(crate) fn ln_regularized_gamma(a: f64, x: f64) -> (f64, f64) {
+    if a.is_nan() {
+        return (f64::NAN, f64::NAN);
+    }
+    ln_regularized_gamma_with(a, x, ln_gamma_half_integer(a))
+}
+
+/// `ln_regularized_gamma` given `ln_gamma` = ln Γ(a).
+fn ln_regularized_gamma_with(a: f64, x: f64, ln_gamma: f64) -> (f64, f64) {
     if x.is_nan() || a.is_nan() {
         return (f64::NAN, f64::NAN);
     }
@@ -269,7 +275,6 @@ pub(crate) fn ln_regularized_gamma(a: f64, x: f64) -> (f64, f64) {
     if x == f64::INFINITY {
         return (0.0, f64::NEG_INFINITY);
     }
-    let ln_gamma = ln_gamma_half_integer(a);
     let complement = |ln: f64| (-ln.exp_m1()).ln();
     if x < a + 1.0 {
         // P = x^a e^-x / Γ(a + 1) · Σ x^n / ((a + 1) ... (a + n))

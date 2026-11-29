@@ -49,7 +49,7 @@ pub struct IcpParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IcpStop {
     Converged,
-    /// The fit could no longer get under the gate's fitness (`icp_with_early_stop`).
+    /// The fit could no longer get under the fitness gate (`icp_with_early_stop`).
     EarlyStop,
     /// It ran `max_iterations` still moving more than `IcpParams::settled_motion` (not converged).
     MaxIterations,
@@ -100,9 +100,50 @@ pub struct IcpResult {
     pub fitness: f64,
     /// Fraction of source points overlapping the target (0..1).
     pub overlap: f64,
+    /// Overlapping points counted as independent measurements (`independent_inliers`; 0 from an old cache entry).
+    pub independent: usize,
     /// What the fit knows of its correction (`fit_information`), in the target cloud's frame; None under 7 independent
     /// residuals.
     pub information: Option<[[f64; 6]; 6]>,
+}
+
+/// The fitness gate: the overlapping points' mean squared distance a correct fit stays under with probability
+/// `probability`. Each axis of a correct fit's gap has variance at most `variance` (σ², `ClosureSearch::point_variance`),
+/// so one point's 3-D squared gap is σ² χ²₃ and the sum over n independent points σ² χ²₃ₙ: the mean stays under
+/// σ² χ²₃ₙ⁻¹(p) / n (tending to its expectation 3σ² as n grows). Overlapping points are the gap-truncated ones (under the
+/// inlier gate), whose mean is lower, so the untruncated bound never fails a correct fit more often than 1 - p. How much
+/// overlaps is not judged here: the likelihood ratio scores the points that miss.
+#[derive(Clone, Copy, Debug)]
+pub struct FitnessGate {
+    pub variance: f64,
+    pub probability: f64,
+}
+
+impl FitnessGate {
+    /// The largest mean squared distance (m²) of `independent` overlapping points that passes; -inf for none.
+    pub fn bound(&self, independent: usize) -> f64 {
+        if independent == 0 {
+            return f64::NEG_INFINITY;
+        }
+        self.variance * crate::solve::landmarks::chi2_inverse(self.probability, 3 * independent) / independent as f64
+    }
+    /// Whether a fit passes: its overlapping points' mean squared distance is within `bound`.
+    pub fn passes(&self, icp: &IcpResult) -> bool {
+        icp.inlier_mean_square() <= self.bound(icp.independent)
+    }
+}
+
+/// Overlapping points closer than the inlier distance can pair with each other's targets, so they share their errors:
+/// each occupied cell of that size is one independent measurement (as `fit_information` counts them).
+fn independent_inliers<'a>(points: impl Iterator<Item = &'a [f32; 3]>, inlier_squared_distance: f64) -> usize {
+    let cell = inlier_squared_distance.sqrt();
+    if !(cell > 0.0) {
+        return points.count();
+    }
+    points
+        .map(|p| p.map(|v| (v as f64 / cell).floor() as i64))
+        .collect::<std::collections::HashSet<_>>()
+        .len()
 }
 
 /// Align `source` onto `target` (indexed by `tree`) from the guess; not converged if < 3 correspondences remain.
@@ -117,8 +158,8 @@ pub fn icp(
     icp_with_early_stop(source, target, tree, rotation, translation, params, None)
 }
 
-/// `icp` that gives up once its fitness cannot reach `fail_fitness` (m²) even if every remaining iteration improved it as
-/// much as the largest improvement since it settled (a step under `IcpParams::settled_motion`; in refinement improvements
+/// `icp` that gives up once its overlapping points' mean squared distance cannot get under `fitness_gate`'s bound even
+/// if every remaining iteration improved it as much as the largest improvement since it settled (a step under `IcpParams::settled_motion`; in refinement improvements
 /// shrink, so this never stops a fit that would get there).
 ///
 /// Converged: at a fixed point to the data's precision, a step that moves the points less than the f32 rounding of their
@@ -132,7 +173,7 @@ pub fn icp_with_early_stop(
     rotation: &Mat3,
     translation: &Vec3,
     params: &IcpParams,
-    fail_fitness: Option<f64>,
+    fitness_gate: Option<&FitnessGate>,
 ) -> IcpResult {
     let (mut rotation, mut translation) = (*rotation, *translation);
     let mut previous_fitness: Option<f64> = None;
@@ -206,17 +247,15 @@ pub fn icp_with_early_stop(
             )) + turn * spread;
             let mse = pairs.iter().map(|p| p.2 as f64).sum::<f64>() / pairs.len() as f64;
             let settled = step_motion < params.settled_motion;
-            if let Some(fail) = fail_fitness {
-                let inliers: Vec<f64> = pairs
+            if let Some(gate) = fitness_gate {
+                let inliers: Vec<&Correspondence> = pairs
                     .iter()
-                    .map(|p| p.2 as f64)
-                    .filter(|&d| d <= params.inlier_squared_distance)
+                    .filter(|p| p.2 as f64 <= params.inlier_squared_distance)
                     .collect();
-                let overlap = inliers.len() as f64 / source.len() as f64;
                 let latest = if inliers.is_empty() {
                     f64::MAX
                 } else {
-                    inliers.iter().sum::<f64>() / inliers.len() as f64 / overlap
+                    inliers.iter().map(|p| p.2 as f64).sum::<f64>() / inliers.len() as f64
                 };
                 let improvement = previous_fitness.map_or(0.0, |previous| (previous - latest).max(0.0));
                 // NaN: settled this step, no improvement since yet (f64::max takes the other side of a NaN)
@@ -227,7 +266,12 @@ pub fn icp_with_early_stop(
                 };
                 previous_fitness = Some(latest);
                 let remaining = (params.max_iterations - iteration) as f64;
-                if settled_best.is_some_and(|best| !best.is_nan() && latest < f64::MAX && latest - best * remaining > fail) {
+                let stuck = |best: f64| {
+                    let reachable = latest - best * remaining;
+                    // the bound is only found for a fit that could stop
+                    reachable > gate.bound(independent_inliers(inliers.iter().map(|p| &p.0), params.inlier_squared_distance))
+                };
+                if settled_best.is_some_and(|best| !best.is_nan() && latest < f64::MAX && stuck(best)) {
                     stop = IcpStop::EarlyStop;
                     break;
                 }
@@ -246,7 +290,7 @@ pub fn icp_with_early_stop(
         }
     }
     let moved = transform_cloud(source, &rotation, &translation);
-    let (fitness, overlap) = fit_quality(&moved, tree, params.inlier_squared_distance);
+    let (fitness, overlap, independent) = fit_quality(&moved, tree, params.inlier_squared_distance);
     let information = fit_information(&moved, target, tree, params, &normals);
     IcpResult {
         converged,
@@ -257,6 +301,7 @@ pub fn icp_with_early_stop(
         translation,
         fitness,
         overlap,
+        independent,
         information,
     }
 }
@@ -288,17 +333,17 @@ pub fn icp_thinned(
     rotation: &Mat3,
     translation: &Vec3,
     params: &IcpParams,
-    fail_fitness: Option<f64>,
+    fitness_gate: Option<&FitnessGate>,
     resolution: f64,
 ) -> IcpResult {
     if resolution <= 0.0 {
-        return icp_with_early_stop(source, target, tree, rotation, translation, params, fail_fitness);
+        return icp_with_early_stop(source, target, tree, rotation, translation, params, fitness_gate);
     }
     let thin = crate::pointcloud::voxel_downsample(target, resolution);
     let thin_tree = crate::pointcloud::KdTree::build(&thin);
     let mut result =
-        icp_with_early_stop(source, &thin, &thin_tree, rotation, translation, params, fail_fitness);
-    (result.fitness, result.overlap) = fit_quality(
+        icp_with_early_stop(source, &thin, &thin_tree, rotation, translation, params, fitness_gate);
+    (result.fitness, result.overlap, result.independent) = fit_quality(
         &transform_cloud(source, &result.rotation, &result.translation),
         tree,
         params.inlier_squared_distance,
@@ -313,25 +358,26 @@ impl IcpResult {
     }
 }
 
-/// (fitness, overlap) of `points` against the tree's cloud (see `IcpResult`); non-overlapping points are not scored.
+/// (fitness, overlap, independent overlapping points) of `points` against the tree's cloud (see `IcpResult`);
+/// non-overlapping points are not scored.
 pub fn fit_quality(
     points: &[[f32; 3]],
     tree: &impl NearestIndex,
     inlier_squared_distance: f64,
-) -> (f64, f64) {
-    let inliers: Vec<f64> = points
+) -> (f64, f64, usize) {
+    let inliers: Vec<(&[f32; 3], f64)> = points
         .par_iter()
-        .filter_map(|p| tree.nearest(p))
-        .map(|(_, d)| d as f64)
-        .filter(|&d| d <= inlier_squared_distance)
+        .filter_map(|p| tree.nearest(p).map(|(_, d)| (p, d as f64)))
+        .filter(|&(_, d)| d <= inlier_squared_distance)
         .collect();
     if inliers.is_empty() {
-        return (f64::MAX, 0.0);
+        return (f64::MAX, 0.0, 0);
     }
     let overlap = inliers.len() as f64 / points.len() as f64;
     (
-        inliers.iter().sum::<f64>() / inliers.len() as f64 / overlap,
+        inliers.iter().map(|p| p.1).sum::<f64>() / inliers.len() as f64 / overlap,
         overlap,
+        independent_inliers(inliers.iter().map(|p| p.0), inlier_squared_distance),
     )
 }
 
@@ -497,5 +543,71 @@ pub fn dump_icp(
             "closure_icp_dump_dir: could not write {}: {e}",
             path.display()
         );
+    }
+}
+
+#[cfg(test)]
+mod fitness_gate_tests {
+    use super::{fit_quality, independent_inliers, FitnessGate};
+    use crate::pointcloud::KdTree;
+
+    /// One point's bound is the inlier gate's χ²₃ quantile; more points tighten it toward the mean 3σ² and never under.
+    #[test]
+    fn the_bound_tends_to_the_expected_mean_square() {
+        let gate = FitnessGate { variance: 0.004, probability: 0.95 };
+        let single = 0.004 * crate::solve::landmarks::chi2_inverse(0.95, 3);
+        assert!((gate.bound(1) - single).abs() < 1e-12);
+        let mut previous = gate.bound(1);
+        for n in [2, 10, 100, 1000, 5000] {
+            let bound = gate.bound(n);
+            assert!(bound < previous && bound > 3.0 * 0.004, "{n}: {bound}");
+            previous = bound;
+        }
+        // large n: the mean of 3n unit-variance squares is within ~1.645 sd (sqrt(2 / 3n)) of 1
+        let n = 5000;
+        let expected = 3.0 * 0.004 * (1.0 + 1.6449 * (2.0 / (3.0 * n as f64)).sqrt());
+        assert!((gate.bound(n) - expected).abs() < 2e-3 * expected, "{} vs {expected}", gate.bound(n));
+        assert_eq!(gate.bound(0), f64::NEG_INFINITY);
+    }
+
+    /// Correct fits (Gaussian gaps of the stated variance) pass at least `probability` of the time, whatever their overlap.
+    #[test]
+    fn correct_fits_pass_at_the_stated_probability() {
+        let (sigma, n) = (0.02f64, 40);
+        let gate = FitnessGate { variance: sigma * sigma, probability: 0.95 };
+        let mut state = 99u64;
+        let mut uniform = move || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        };
+        let trials = 4000;
+        let mut passed = 0;
+        for _ in 0..trials {
+            // n independent 3-D gaps, Box-Muller per axis
+            let mean_square = (0..3 * n)
+                .map(|_| {
+                    let g = (-2.0 * uniform().ln()).sqrt() * (2.0 * std::f64::consts::PI * uniform()).cos() * sigma;
+                    g * g
+                })
+                .sum::<f64>()
+                / n as f64;
+            passed += (mean_square <= gate.bound(n)) as usize;
+        }
+        let rate = passed as f64 / trials as f64;
+        assert!((rate - 0.95).abs() < 0.015, "pass rate {rate}");
+    }
+
+    /// Overlapping points within one inlier-distance cell count once; points in separate cells count each.
+    #[test]
+    fn points_sharing_a_cell_are_one_measurement() {
+        let points = [[0.01f32, 0.01, 0.01], [0.05, 0.02, 0.03], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]];
+        assert_eq!(independent_inliers(points.iter(), 0.1f64.powi(2)), 3);
+        // fit_quality counts only the overlapping ones: half the source is far from the target
+        let target: Vec<[f32; 3]> = points.to_vec();
+        let tree = KdTree::build(&target);
+        let source: Vec<[f32; 3]> = points.iter().copied().chain([[5.0, 5.0, 5.0], [9.0, 9.0, 9.0]]).collect();
+        let (_, overlap, independent) = fit_quality(&source, &tree, 0.1f64.powi(2));
+        assert!((overlap - 4.0 / 6.0).abs() < 1e-12);
+        assert_eq!(independent, 3);
     }
 }

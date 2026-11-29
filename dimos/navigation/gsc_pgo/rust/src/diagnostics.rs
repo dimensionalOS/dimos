@@ -77,10 +77,15 @@ pub struct ClosureCandidateDiag {
     /// How far ICP moved the source keyframe from the scan-context seed: distance (m) and rotation (deg); NaN if ICP did not run.
     pub icp_init_offset_m: f64,
     pub icp_init_offset_deg: f64,
-    /// ICP fitness (the score-threshold gate input); NaN if ICP did not run.
+    /// ICP fitness (`IcpResult::fitness`, inlier mean square / overlap; a record, not a gate); NaN if ICP did not run.
     pub icp_fitness: f64,
     /// Fraction of the source scan that overlaps the target after ICP (see `IcpResult`); NaN if ICP did not run.
     pub icp_overlap: f64,
+    /// The fitness gate (`FitnessGate`): the overlapping points' mean squared distance (m²), the bound it must be within
+    /// (m²) and the independent overlapping points the bound counts; NaN / 0 if ICP did not run.
+    pub icp_inlier_mean_square: f64,
+    pub icp_fitness_bound: f64,
+    pub icp_independent: usize,
     /// Magnitude of the ICP translation correction, NaN if ICP did not run.
     pub icp_translation_norm: f64,
     /// Translation (m) / rotation (deg) between the ICP relative pose and the current graph's; a large yank flags a bad closure. NaN before ICP.
@@ -183,6 +188,9 @@ impl ClosureCandidateDiag {
             icp_init_offset_deg: f64::NAN,
             icp_fitness: f64::NAN,
             icp_overlap: f64::NAN,
+            icp_inlier_mean_square: f64::NAN,
+            icp_fitness_bound: f64::NAN,
+            icp_independent: 0,
             icp_translation_norm: f64::NAN,
             yank_translation: f64::NAN,
             yank_rotation_deg: f64::NAN,

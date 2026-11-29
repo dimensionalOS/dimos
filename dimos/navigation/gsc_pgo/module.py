@@ -98,7 +98,7 @@ class PGOConfig(NativeModuleConfig):
     # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full), a compute budget; rule: the
     # coarsest grid whose quantization floor (r / sqrt(12)) stays below the accuracy you need from a closure; coarser = faster
     closure_icp_target_resolution_m: float = 0.15
-    # stop single-scan ICP once its fitness can no longer pass the gate
+    # stop single-scan ICP once its inliers' mean squared distance can no longer pass the fitness gate
     closure_icp_early_stop: bool = True
     # drop points a scan re-sends from the previous scan (Go2 L1 republishes its last seconds)
     drop_reseen_points: bool = True

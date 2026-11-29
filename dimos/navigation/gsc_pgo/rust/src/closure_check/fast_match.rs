@@ -110,6 +110,7 @@ impl ClosureSearch {
         });
         self.surface_variance.set(thickness[0].powi(2) + thickness[1].powi(2));
         let inliers = self.inlier_squared_distance(self.single_fit_target_grid());
+        let fitness_gate = self.fitness_gate(self.single_fit_target_grid());
         diag.inlier_distance_m = inliers.sqrt();
         let icp = crate::closure_check::alignment_memo::decode_icp(&memo_alignment("icpr", 0, &mut || {
             let (source_cloud, target_cloud, target_tree) = clouds();
@@ -126,7 +127,7 @@ impl ClosureSearch {
                     point_to_plane: self.config.closure_icp_point_to_plane,
                     settled_motion: self.grid_resolution(self.single_fit_target_grid()),
                 },
-                self.config.closure_icp_early_stop.then_some(inliers),
+                self.config.closure_icp_early_stop.then_some(&fitness_gate),
                 self.config.closure_icp_target_resolution_m,
             ))
         }));
@@ -171,11 +172,13 @@ impl ClosureSearch {
             mat3::angular_distance(&icp.rotation, &init_rotation).to_degrees();
         diag.icp_fitness = icp.fitness;
         diag.icp_overlap = icp.overlap;
+        diag.icp_inlier_mean_square = icp.inlier_mean_square();
+        diag.icp_fitness_bound = fitness_gate.bound(icp.independent);
+        diag.icp_independent = icp.independent;
         diag.icp_translation_norm = mat3::norm(&icp.translation);
 
-        // a fully overlapping correct fit passes (every inlier is within the gate); a fit fails as its overlap falls
-        // under its inliers' mean square / the gate
-        if !icp.converged || icp.fitness > inliers {
+        // the overlapping points' mean square is within a correct fit's bound; how much overlaps is the likelihood's to judge
+        if !icp.converged || !fitness_gate.passes(&icp) {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
         }
         // a fit without a covariance (under 7 residuals) is no measurement
