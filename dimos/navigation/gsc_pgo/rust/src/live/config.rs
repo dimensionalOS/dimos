@@ -69,7 +69,6 @@ config! {
     barely_pass_uncertainty_range: f64,
     decisive_pressure_rate: f64,
     extension_cloud_spacing: f64,
-    compounding_agreement_sensitivity: f64,
     solve_seed_from_accepted: bool,
     solve_seed_gnc_verdicts: bool,
     solve_factorization_threads: usize,

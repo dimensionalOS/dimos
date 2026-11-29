@@ -100,8 +100,11 @@ pub struct ClosureCandidateDiag {
     pub extended_confidence: f64,
     /// Extension confidence ratio per cloud (evidence / bar, yank units), single scan first; the candidate's score is their median.
     pub cloud_ratios: Vec<f64>,
-    /// Each extension step's alignment distance from the previous at the source keyframe (inlier distances; `compounding_agreement_sensitivity`).
+    /// Each extension step's agreement evidence (nats, `extension::agreement_evidence`): its alignment of the source vs the
+    /// previous fit's, same place vs anywhere the search could have put it; -inf for a cloud that did not fit.
     pub cloud_agreement: Vec<f64>,
+    /// Each step's squared Mahalanobis distance between the two alignments (NaN without a fit covariance).
+    pub cloud_agreement_distance2: Vec<f64>,
     /// Search cost in seconds per step (NaN where it did not run), for fitting pre-search cost estimates.
     pub cost_lookup_s: f64,
     pub cost_begin_s: f64,
@@ -138,7 +141,8 @@ pub struct ClosureCandidateDiag {
     pub verification_overshoot: bool,
     pub extension_rounds_source_points: Vec<usize>,
     pub extension_rounds_target_points: Vec<usize>,
-    pub agreement_multiplier: f64,
+    /// The steps' agreement evidence summed (nats), added to the score over the bar (`extension::extension_score`).
+    pub agreement_evidence: f64,
     /// `connection_fit::likelihood_ratio` (mean log ratio, yank units) of the single and last extended alignment, and its width; NaN unscored.
     pub likelihood_ratio: f64,
     pub extended_likelihood_ratio: f64,
@@ -194,6 +198,7 @@ impl ClosureCandidateDiag {
             extended_confidence: f64::NAN,
             cloud_ratios: Vec::new(),
             cloud_agreement: Vec::new(),
+            cloud_agreement_distance2: Vec::new(),
             cost_lookup_s: f64::NAN,
             cost_begin_s: f64::NAN,
             cost_submap_s: f64::NAN,
@@ -225,7 +230,7 @@ impl ClosureCandidateDiag {
             verification_overshoot: false,
             extension_rounds_source_points: Vec::new(),
             extension_rounds_target_points: Vec::new(),
-            agreement_multiplier: 1.0,
+            agreement_evidence: 0.0,
             likelihood_ratio: f64::NAN,
             extended_likelihood_ratio: f64::NAN,
             likelihood_width: f64::NAN,

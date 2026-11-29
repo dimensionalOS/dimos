@@ -161,8 +161,6 @@ class PGOConfig(NativeModuleConfig):
     decisive_pressure_rate: float = 1.0
     # odometry distance between an extension's source clouds, as a fraction of mean scan reach
     extension_cloud_spacing: float = 0.25
-    # extension score = median cloud ratio x exp(this (1 - d^2)) per step, d = step disagreement (no fit: inf; 0 = median)
-    compounding_agreement_sensitivity: float = 1.5
     # seed a solve from the accepted graph (when it fits) and optionally from the last adopted GNC verdicts
     solve_seed_from_accepted: bool = True
     solve_seed_gnc_verdicts: bool = False

@@ -109,6 +109,16 @@ pub(crate) fn odometry_covariance(sums: &[Sums], j: usize, to: usize, newest: &V
     add_mat(&between[0], &swing)
 }
 
+/// The odometry chain's covariance (`Edge` order) of keyframe `to`'s pose relative to keyframe `j`, its translation taken
+/// at the point `at` carried by `to`'s frame: rotation A (prefix sums [1]), translation `odometry_covariance`, and their
+/// cross term Σ (S_k - [at]x) A_k = [2]ᵀ - [at]x [1] (each step's turn δθ_k moves `at` by (S_k - [at]x) δθ_k).
+pub(crate) fn odometry_relative_covariance(sums: &[Sums], j: usize, to: usize, at: &Vec3) -> crate::solve::Mat6 {
+    let rotation = sub_mat(&sums[to][1], &sums[j][1]);
+    let rotation_lever = sub_mat(&sums[to][2], &sums[j][2]);
+    let cross = sub_mat(&mat3::transpose(&rotation_lever), &mat3::mat_mul(&skew(at), &rotation));
+    crate::solve::noise::blocks6(&rotation, &mat3::transpose(&cross), &cross, &odometry_covariance(sums, j, to, at))
+}
+
 /// Squared Mahalanobis distance a 3-D Gaussian stays under with probability `p` (inverse chi-square, 3 dof).
 pub(crate) fn chi2_inverse_3dof(p: f64) -> f64 {
     crate::solve::landmarks::chi2_inverse(p, 3)
@@ -371,5 +381,56 @@ impl OverlapModel<'_> {
             unresolved,
             ln_probability.min(0.0) + ln_unresolved,
         )
+    }
+}
+
+#[cfg(test)]
+mod odometry_relative_covariance_tests {
+    use super::*;
+
+    /// The prefix-sum form equals the direct sum over steps of J_k Cov_k J_kᵀ, J_k mapping a step's (turn, shift) at its
+    /// keyframe q_k to the pose change it causes at `at`: (δθ, t + δθ x (at - q_k)).
+    #[test]
+    fn the_prefix_sums_give_the_stepwise_covariance() {
+        let steps: [(Vec3, [f64; 3], [f64; 3]); 3] = [
+            ([1.0, 0.0, 0.0], [1e-4, 2e-4, 3e-4], [1e-3, 2e-3, 1e-3]),
+            ([2.0, 1.0, 0.5], [2e-4, 1e-4, 5e-4], [3e-3, 1e-3, 2e-3]),
+            ([4.0, 3.0, 0.0], [3e-4, 3e-4, 1e-4], [2e-3, 2e-3, 4e-3]),
+        ];
+        let diagonal =
+            |v: [f64; 3]| -> Mat3 { std::array::from_fn(|i| std::array::from_fn(|j| if i == j { v[i] } else { 0.0 })) };
+        let mut sums = vec![[[[0.0; 3]; 3]; 4]];
+        for (q, turn, shift) in steps {
+            let (a, s) = (diagonal(turn), skew(&q));
+            let last = *sums.last().unwrap();
+            let a_st = mat3::mat_mul(&a, &mat3::transpose(&s));
+            sums.push([
+                add_mat(&last[0], &diagonal(shift)),
+                add_mat(&last[1], &a),
+                add_mat(&last[2], &a_st),
+                add_mat(&last[3], &mat3::mat_mul(&s, &a_st)),
+            ]);
+        }
+        let at = [6.0, -2.0, 1.0];
+        let got = odometry_relative_covariance(&sums, 0, 3, &at);
+        let mut want = [[0.0; 6]; 6];
+        for (q, turn, shift) in steps {
+            // (θ, τ_at) = J (δθ, t), J = [[I, 0], [S_k - [at]x, I]]
+            let lever = sub_mat(&skew(&q), &skew(&at));
+            let jacobian = crate::solve::blocks6(&mat3::identity(), &[[0.0; 3]; 3], &lever, &mat3::identity());
+            let step = crate::solve::blocks6(&diagonal(turn), &[[0.0; 3]; 3], &[[0.0; 3]; 3], &diagonal(shift));
+            let moved =
+                crate::solve::mat6_mul(&crate::solve::mat6_mul(&jacobian, &step), &crate::solve::transpose6(&jacobian));
+            for i in 0..6 {
+                for k in 0..6 {
+                    want[i][k] += moved[i][k];
+                }
+            }
+        }
+        for i in 0..6 {
+            for k in 0..6 {
+                assert!((got[i][k] - want[i][k]).abs() < 1e-12, "({i}, {k}): {} vs {}", got[i][k], want[i][k]);
+            }
+        }
     }
 }

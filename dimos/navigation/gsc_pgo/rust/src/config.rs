@@ -185,11 +185,6 @@ pub struct Config {
     /// Odometry distance between an extension's source clouds, as a fraction of the mean scan reach. Rule: consecutive
     /// clouds should share most of their view (1 - this of it), so their fits can agree, while each adds new structure.
     pub extension_cloud_spacing: f64,
-    /// Yank gate scores an extension by median cloud ratio x exp(s (1 - d^2)) per step (d: how far consecutive fits place
-    /// the source apart, in inlier distances; a cloud that did not fit has d = inf, factor 0); 0 = median only.
-    /// Rule: s is the evidence (nats) a step's disagreement costs per unit of d² past one inlier distance (agreement
-    /// within it earns up to s).
-    pub compounding_agreement_sensitivity: f64,
     /// Seed a solve from the accepted graph when it already fits every closure GNC would weigh; otherwise from the odometry.
     pub solve_seed_from_accepted: bool,
     /// GNC starts from the newest adopted solve's verdicts (rejected closures start out).
@@ -422,7 +417,6 @@ impl Default for Config {
             barely_pass_uncertainty_range: 3.0,
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
-            compounding_agreement_sensitivity: 1.5,
             solve_seed_from_accepted: true,
             solve_seed_gnc_verdicts: false,
             solve_factorization_threads: 1,

@@ -260,8 +260,20 @@ impl ClosureSearch {
     /// position (a same place is within `closure_search_radius` of it) turned by the scan-context yaw (off by up to a
     /// sector, which moves a point at the mean scan reach R by its chord 2 R sin(min(π / sectors, π / 2))).
     pub(crate) fn seed_correspondence_distance(&self) -> f64 {
-        let half_sector = (std::f64::consts::PI / self.scan_context_config.n_sectors as f64).min(std::f64::consts::FRAC_PI_2);
-        self.config.closure_search_radius + 2.0 * self.mean_reach * half_sector.sin()
+        self.config.closure_search_radius + 2.0 * self.mean_reach * self.seed_half_sector().sin()
+    }
+    /// Half the yaw a scan-context seed can be off by: half a sector, at most a quarter turn.
+    fn seed_half_sector(&self) -> f64 {
+        (std::f64::consts::PI / self.scan_context_config.n_sectors as f64).min(std::f64::consts::FRAC_PI_2)
+    }
+    /// Where the search could have put a cloud, the extension's different-place alternative (`extension::AgreementSupport`):
+    /// the seed's support, within `closure_search_radius` of it and off in yaw by up to half a sector either way.
+    pub(crate) fn agreement_support(&self) -> crate::extension::AgreementSupport {
+        crate::extension::AgreementSupport {
+            radius: self.config.closure_search_radius,
+            yaw_width: 2.0 * self.seed_half_sector(),
+            planar: self.config.planar_pose_graph,
+        }
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
