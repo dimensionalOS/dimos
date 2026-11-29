@@ -217,6 +217,7 @@ impl ClosureSearch {
             information: first.information,
             floor: single_floor,
             keyframe: cur_idx,
+            target_keyframe: target_idx,
         };
         let mut agreement = 0.0f64;
         let mut score = first_ratio;
@@ -322,12 +323,22 @@ impl ClosureSearch {
             let bar = required(evidence, diag);
             ratios.push(if bar > 0.0 { evidence / bar } else { f64::INFINITY });
             let median = median_ratio(&ratios);
+            // the target-pass keyframe nearest where this cloud landed: the target side this round fit
+            let landing = mat3::add(&mat3::mat_vec(&icp.rotation, &positions[j]), &icp.translation);
+            let target_keyframe = (target_idx.saturating_sub(range_half)..=target_idx + range_half)
+                .filter(|&k| k < target_end && k < positions.len())
+                .min_by(|&a, &b| {
+                    let from = |k: usize| mat3::norm(&mat3::sub(&positions[k], &landing));
+                    from(a).total_cmp(&from(b)).then(a.cmp(&b))
+                })
+                .unwrap_or(target_idx);
             let current = Placement {
                 rotation: icp.rotation,
                 translation: icp.translation,
                 information: icp.information,
                 floor: round_floor,
                 keyframe: j,
+                target_keyframe,
             };
             let (round_agreement, distance2) = match previous.agreement(&current, &source_position, &sums, &support) {
                 Some(measured) => measured,
@@ -382,9 +393,10 @@ impl ClosureSearch {
 /// Where an extension round's likelihood ratio sits in its memo entry: after the source size and `encode_icp_logged`.
 const ROUND_LIKELIHOOD_AT: usize = 1 + crate::closure_check::alignment_memo::ICP_LOGGED_LEN;
 
-/// The extension's score: the median cloud ratio plus the agreement evidence over this round's bar. Both are evidence in
-/// yank units (nats) over the bar, so agreement adds to the evidence numerator; a cloud that did not fit (agreement -inf)
-/// scores 0, which no later round undoes. A bar <= 0 needs no evidence (the median is then infinite), so agreement is moot.
+/// The extension's score: the median cloud ratio plus the agreement evidence (<= 0) over this round's bar. Both are
+/// evidence in yank units (nats) over the bar, so disagreement takes from the evidence numerator; a cloud that did not
+/// fit (agreement -inf) scores 0, which no later round undoes. A bar <= 0 needs no evidence (the median is then
+/// infinite), so agreement is moot.
 pub(crate) fn extension_score(median: f64, agreement: f64, bar: f64) -> f64 {
     if agreement == f64::NEG_INFINITY {
         0.0
@@ -439,21 +451,23 @@ impl AgreementSupport {
 }
 
 /// An extension cloud's alignment (a world correction), its fit information (`IcpResult::information`, world frame),
-/// the grid floor of the clouds it fit, and the source-side keyframe it placed.
+/// the grid floor of the clouds it fit, the source-side keyframe it placed and the target-pass keyframe it landed on.
 struct Placement {
     rotation: Mat3,
     translation: Vec3,
     information: Option<Mat6>,
     floor: [f64; 6],
     keyframe: usize,
+    target_keyframe: usize,
 }
 
 impl Placement {
-    /// (ln p(d | same place) / p(d | different place), squared Mahalanobis distance of d) for d = `current`'s alignment of
-    /// the source keyframe (at `source`) minus this one's: yaw and shift (`agreement_evidence`). Under the same place d is
-    /// N(0, Σ), Σ = both fits' closure covariances at the placed source (independent errors, so they add) + the odometry
-    /// chain's covariance between the two clouds' keyframes (each fit corrects its own keyframe's drift, so the two
-    /// differ by the drift between them). -inf for an alignment that is not finite; None without either fit's covariance.
+    /// (agreement evidence, squared Mahalanobis distance of d) for d = `current`'s alignment of the source keyframe (at
+    /// `source`) minus this one's: yaw and shift (`agreement_evidence`). Under the same place d is N(0, Σ), Σ = both fits'
+    /// closure covariances at the placed source (independent errors, so they add) + the odometry drift between the two
+    /// clouds on each side: the source keyframes' (it moves a cloud before its correction, so it is taken at the unplaced
+    /// source and turned by the correction) and the target-pass keyframes' each cloud landed on (it moves the target under
+    /// the cloud, at the placed source). -inf for an alignment that is not finite; None without either fit's covariance.
     fn agreement(
         &self,
         current: &Placement,
@@ -469,10 +483,14 @@ impl Placement {
             return Some((f64::NEG_INFINITY, f64::INFINITY));
         }
         let fit = |p: &Placement| covariance_at(&p.information?, &p.floor, &placed);
-        let (older, newer) = (current.keyframe.min(self.keyframe), current.keyframe.max(self.keyframe));
-        let drift = crate::loop_overlap::odometry_relative_covariance(sums, older, newer, &placed);
+        let between = |a: usize, b: usize, at: &Vec3| crate::loop_overlap::odometry_relative_covariance(sums, a.min(b), a.max(b), at);
+        let turn_by = blocks6(&self.rotation, &[[0.0; 3]; 3], &[[0.0; 3]; 3], &self.rotation);
+        let source_drift = mat6_mul(&mat6_mul(&turn_by, &between(self.keyframe, current.keyframe, source)), &transpose6(&turn_by));
+        let target_drift = between(self.target_keyframe, current.target_keyframe, &placed);
         let (a, b) = (fit(self)?, fit(current)?);
-        let covariance: Mat6 = std::array::from_fn(|i| std::array::from_fn(|k| a[i][k] + b[i][k] + drift[i][k]));
+        let covariance: Mat6 = std::array::from_fn(|i| {
+            std::array::from_fn(|k| a[i][k] + b[i][k] + source_drift[i][k] + target_drift[i][k])
+        });
         let turn = rotation_vector(&mat3::mat_mul(&current.rotation, &mat3::transpose(&self.rotation)));
         agreement_evidence(&turn, &mat3::sub(&placed, &before), &covariance, support)
     }
@@ -498,8 +516,11 @@ fn rotation_vector(rotation: &Mat3) -> Vec3 {
     mat3::scale(&v, 2.0 * half_sine.atan2(w) / half_sine)
 }
 
-/// (ln N(d; 0, Σ) - ln U(d), squared Mahalanobis distance) of an alignment difference d = (`turn`, `shift`) over the
-/// `support`'s components, U uniform over the support (flat at 1 / volume). None if Σ's block is not positive definite.
+/// (agreement evidence, squared Mahalanobis distance) of an alignment difference d = (`turn`, `shift`) over the
+/// `support`'s components: min(0, ln N(d; 0, Σ) - ln U(d)), U uniform over the support (flat at 1 / volume). Under a
+/// different place the rounds still refine from one seed on one geometry, so they settle in the same minimum about as
+/// often as at the same place: the different place's density of d is at least the same place's, max(N, U), so agreeing
+/// rounds are no evidence for the place while disagreeing ones are evidence against it. None if Σ's block is not positive definite.
 pub(crate) fn agreement_evidence(
     turn: &Vec3,
     shift: &Vec3,
@@ -513,7 +534,7 @@ pub(crate) fn agreement_evidence(
         components.iter().map(|&i| components.iter().map(|&k| covariance[i][k]).collect()).collect();
     let (distance2, ln_determinant) = mahalanobis(&block, &d)?;
     let ln_same = -0.5 * (d.len() as f64 * (2.0 * std::f64::consts::PI).ln() + ln_determinant + distance2);
-    Some((ln_same + support.ln_volume(), distance2))
+    Some(((ln_same + support.ln_volume()).min(0.0), distance2))
 }
 
 /// (dᵀ Σ⁻¹ d, ln det Σ) by Cholesky; None unless Σ is positive definite.
@@ -730,6 +751,7 @@ mod extension_tests {
             information: fit.information,
             floor: quantization_floor(0.1, 0.1, 4.0),
             keyframe,
+            target_keyframe: 0,
         }
     }
 
@@ -755,18 +777,17 @@ mod extension_tests {
     /// The same alignment from two clouds is evidence for the same place (it raises the score); one placing the source
     /// a few fit sds away is evidence against (it lowers it, by d²/2 per unit of Mahalanobis distance).
     #[test]
-    fn agreeing_clouds_raise_the_score_and_disagreeing_ones_lower_it() {
+    fn agreeing_clouds_cost_nothing_and_disagreeing_ones_lower_the_score() {
         let sums = vec![[[[0.0; 3]; 3]; 4]; 4];
         let source = [2.0, 1.0, 0.5];
         let (previous, current) = (placement(0.1, 3), placement(0.1, 2));
         let (agree, near) = previous.agreement(&current, &source, &sums, &support()).expect("covariances");
-        assert!(agree > 0.0 && near < 1.0, "agreement {agree} at d² {near}");
+        assert!(agree == 0.0 && near < 1.0, "agreement {agree} at d² {near}");
         let (median, bar) = (0.8, 4.0);
-        assert!(extension_score(median, agree, bar) > median);
+        assert_eq!(extension_score(median, agree, bar), median);
         let shifted = Placement { translation: mat3::add(&current.translation, &[0.3, 0.0, 0.0]), ..placement(0.1, 2) };
         let (disagree, far) = previous.agreement(&shifted, &source, &sums, &support()).expect("covariances");
-        assert!(disagree < 0.0, "disagreement {disagree} at d² {far}");
-        assert!(((agree - disagree) - (far - near) / 2.0).abs() < 1e-6 * far, "{agree} {disagree} {near} {far}");
+        assert!(disagree < 0.0 && far > near, "disagreement {disagree} at d² {far}");
         assert!(extension_score(median, disagree, bar) < median);
         // a cloud that did not fit scores 0, whatever the median
         assert_eq!(extension_score(median, f64::NEG_INFINITY, bar), 0.0);
@@ -816,7 +837,7 @@ mod extension_tests {
         let variances = [1e-4, 2e-4, 3e-5, 4e-3, 5e-3, 6e-3];
         let covariance: [[f64; 6]; 6] =
             std::array::from_fn(|i| std::array::from_fn(|k| if i == k { variances[i] } else { 0.0 }));
-        let (turn, shift) = ([0.05, -0.02, 0.004], [0.03, -0.01, 0.02]);
+        let (turn, shift) = ([0.05, -0.02, 0.04], [0.03, -0.01, 0.02]);
         let support = support();
         let (evidence, distance2) = agreement_evidence(&turn, &shift, &covariance, &support).unwrap();
         let d = [turn[2], shift[0], shift[1], shift[2]];
@@ -825,6 +846,36 @@ mod extension_tests {
         let ln_gaussian = -0.5 * (0..4).map(|i| (2.0 * std::f64::consts::PI * v[i]).ln()).sum::<f64>() - 0.5 * expected2;
         let ln_uniform = -(4.0 / 3.0 * std::f64::consts::PI * 27.0 * support.yaw_width).ln();
         assert!((distance2 - expected2).abs() < 1e-9 * expected2);
+        assert!(ln_gaussian - ln_uniform < 0.0, "a disagreement: the evidence is not clipped");
         assert!((evidence - (ln_gaussian - ln_uniform)).abs() < 1e-9);
+        // an agreement is clipped to 0
+        let (agreeing, _) = agreement_evidence(&[0.0; 3], &[0.0; 3], &covariance, &support).unwrap();
+        assert_eq!(agreeing, 0.0);
+    }
+
+    /// The source-side drift moves the source before its correction, so the agreement of two rounds does not depend on
+    /// where the correction carries the source (its translation), only on how the rounds differ.
+    #[test]
+    fn the_source_drift_is_taken_before_the_correction() {
+        let variance = 1e-2;
+        // drift only in rotation, so a lever (the distance from the steps to the point it is taken at) matters
+        let sums: Vec<crate::loop_overlap::Sums> = (0..4)
+            .map(|k| {
+                let t = variance * k as f64;
+                [[[0.0; 3]; 3], [[t, 0.0, 0.0], [0.0, t, 0.0], [0.0, 0.0, t]], [[0.0; 3]; 3], [[0.0; 3]; 3]]
+            })
+            .collect();
+        let source = [2.0, 1.0, 0.5];
+        let still = vec![[[[0.0; 3]; 3]; 4]; 4];
+        let evidence = |carried: f64, sums: &[crate::loop_overlap::Sums]| {
+            let carry = |p: Placement| Placement { translation: mat3::add(&p.translation, &[carried, 0.0, 0.0]), ..p };
+            let previous = carry(placement(0.1, 3));
+            let shifted = carry(Placement { translation: mat3::add(&placement(0.1, 2).translation, &[0.2, 0.0, 0.0]), ..placement(0.1, 2) });
+            previous.agreement(&shifted, &source, sums, &support()).unwrap().1
+        };
+        // the drift matters here, and carrying the source 50 m changes it by no more than the fits' own lever does
+        let (near, far, none) = (evidence(0.0, &sums), evidence(50.0, &sums), evidence(0.0, &still));
+        assert!(none > near, "drift {near} vs none {none}");
+        assert!((near - far).abs() < 1e-2 * near, "{near} vs {far}");
     }
 }

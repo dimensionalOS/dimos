@@ -105,8 +105,9 @@ pub struct ClosureCandidateDiag {
     pub extended_confidence: f64,
     /// Extension confidence ratio per cloud (evidence / bar, yank units), single scan first; the candidate's score is their median.
     pub cloud_ratios: Vec<f64>,
-    /// Each extension step's agreement evidence (nats, `extension::agreement_evidence`): its alignment of the source vs the
-    /// previous fit's, same place vs anywhere the search could have put it; -inf for a cloud that did not fit.
+    /// Each extension step's agreement evidence (nats, `extension::agreement_evidence`, <= 0): how far its alignment of the
+    /// source disagrees with the previous fit's beyond both fits' covariance and the drift between them; -inf for a cloud
+    /// that did not fit.
     pub cloud_agreement: Vec<f64>,
     /// Each step's squared Mahalanobis distance between the two alignments (NaN without a fit covariance).
     pub cloud_agreement_distance2: Vec<f64>,
