@@ -31,6 +31,7 @@ import {
   PROTOCOL_VERSION,
   type RobotInfo,
   type RobotManifest,
+  type RpcMode,
   TOPIC_GUARD_CHANNEL,
   TOPIC_GUARD_STREAM_MAGIC,
   TOPIC_PUBLISH_CHANNEL,
@@ -101,6 +102,8 @@ export class RobotSession implements RobotPeer {
   /** The manifest exactly as the robot sent it: forwarded verbatim to
    * viewers, never normalized (the relay stays layout-blind). */
   manifest: RobotManifest | null = null;
+  rpcMode?: RpcMode;
+  rpcIds = new Set<string>();
   /** Close reason; set before transport close so rejected hello resends
    * cannot register this session. */
   closed: string | null = null;
@@ -279,6 +282,10 @@ export class RobotSession implements RobotPeer {
         this.#registry.topics.onProviderMsg(this, msg as TopicMsg);
         return;
       }
+      if (this.info !== null && (msg.t === "rpc_result" || msg.t === "rpc_error")) {
+        this.#registry.onRpcReply(this, msg);
+        return;
+      }
       if (this.info !== null && (msg.t === "pub_ack" || msg.t === "pub_nack")) {
         this.#registry.onRobotPubResult(this, msg);
         return;
@@ -388,9 +395,12 @@ export class RobotSession implements RobotPeer {
     // must pass the domain rules (incl. the version gate) or duplicate/
     // bogus channels would be interpreted inconsistently downstream.
     let channels: ChannelSpec[] = [];
+    let rpcIds = new Set<string>();
     if (msg.manifest !== undefined) {
       try {
-        channels = parseManifest(msg.manifest).channels;
+        const manifest = parseManifest(msg.manifest);
+        channels = manifest.channels;
+        rpcIds = new Set(manifest.rpcs.map((r) => r.id));
       } catch (e) {
         this.#reject("invalid_manifest", (e as Error).message, "invalid manifest");
         return;
@@ -409,8 +419,11 @@ export class RobotSession implements RobotPeer {
     if (this.info === null) {
       this.info = msg.robot;
       this.channels = channels;
+      this.rpcIds = rpcIds;
+      this.rpcMode = msg.rpcMode;
       this.manifest = msg.manifest ?? null;
     } else if (
+      this.rpcMode !== msg.rpcMode ||
       this.info.id !== msg.robot.id ||
       this.info.name !== msg.robot.name ||
       this.info.model !== msg.robot.model ||
@@ -770,7 +783,7 @@ export class ViewerSession implements ViewerPeer {
       };
       for await (const dg of this.#wt.datagrams.readable) {
         const msg = decodeDatagram(dg);
-        if (msg === null) continue;
+        if (msg === null || msg.t.startsWith("rpc_")) continue;
         if (!this.#dispatch(msg, reply)) return;
       }
     })().catch(() => {});

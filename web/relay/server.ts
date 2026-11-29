@@ -253,7 +253,13 @@ export async function startRelay(options: RelayOptions = {}): Promise<RelayHandl
   const hub = options.rtc === undefined
     ? null
     : new RtcHub(new CloudflareClient(options.rtc, options.rtcFetch));
-  const registry = new Registry(Date.now, hub, options.openTopics ?? options.auth === undefined);
+  const rpcMode = loopback && options.auth === undefined ? "local" : "declared";
+  const registry = new Registry(
+    Date.now,
+    hub,
+    options.openTopics ?? options.auth === undefined,
+    rpcMode,
+  );
   // Awaited, and before either listener binds: a peer gets its ICE servers
   // right after welcome (and again at every refresh, through the registry),
   // and nothing answers while the relay is half started (handleHttp closes
@@ -379,6 +385,7 @@ export async function startRelay(options: RelayOptions = {}): Promise<RelayHandl
       // With a real certificate it is the origin the client dialed (right by
       // construction: QUIC shares the port) and there is no hash to pin.
       const info = {
+        rpcMode,
         ...(tls ? { wtUrl: url.origin } : { wtUrl, certHash: cert.certHashB64 }),
         v: PROTOCOL_VERSION,
         ...(hub !== null ? { rtc: true } : {}),

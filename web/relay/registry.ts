@@ -14,14 +14,30 @@ import {
   type ChannelSpec,
   type Delivery,
   type FrameHeader,
+  MAX_PENDING_BYTES_PER_ROBOT,
+  MAX_PENDING_BYTES_PER_VIEWER,
+  MAX_PENDING_PER_ROBOT,
+  MAX_PENDING_PER_VIEWER,
   MAX_PUB_DATA_BYTES,
+  MAX_RPC_DATA_BYTES,
   type Msg,
+  negotiatedRpcMode,
   PROTOCOL_VERSION,
   type PubAckMsg,
+  publicRpc,
   type PubNackMsg,
   RESERVED_CHANNEL_PREFIX,
   type RobotInfo,
   type RobotManifest,
+  RPC_GRACE_MS,
+  RPC_TIMEOUT_MS,
+  rpcArgsBytes,
+  rpcArgsValid,
+  type RpcCallMsg,
+  type RpcErrorMsg,
+  rpcJsonValid,
+  type RpcMode,
+  type RpcResultMsg,
   type RtcOfferMsg,
   type RtcStalledMsg,
 } from "@dimos/shared";
@@ -45,15 +61,13 @@ import {
 // published); the caps bound relay memory per viewer and per robot, and keep
 // worst-case queued publish bytes far under the carrier's fail-fast caps.
 export const PUBLISH_TIMEOUT_MS = 10_000;
-const MAX_PENDING_PER_VIEWER = 16;
-const MAX_PENDING_BYTES_PER_VIEWER = 256 * 1024;
-const MAX_PENDING_PER_ROBOT = 64;
-const MAX_PENDING_BYTES_PER_ROBOT = 1024 * 1024;
 
 const enc = new TextEncoder();
 
 /** What the registry needs from a robot session. */
 export interface RobotPeer {
+  readonly rpcMode?: RpcMode;
+  readonly rpcIds?: ReadonlySet<string>;
   /** Set by the session once a valid robot hello arrived. */
   readonly info: RobotInfo | null;
   /** Normalized channel specs (feeds the delivery map / sub validation). */
@@ -147,7 +161,16 @@ interface ViewerPubState {
   buckets: Map<string, TokenBucket>;
 }
 
+interface PendingCall {
+  viewer: ViewerPeer;
+  id: string;
+  bytes: number;
+  deadline: number;
+  reply: (msg: Msg) => void;
+}
+
 interface RobotEntry {
+  calls: Map<string, PendingCall>;
   peer: RobotPeer;
   /** Normalized manifest spec per channel (delivery, publish policy, rate). */
   specs: Map<string, ChannelSpec>;
@@ -180,6 +203,8 @@ interface RobotEntry {
 
 export class Registry {
   readonly topics: TopicRegistry;
+  #confirmed = new WeakMap<ViewerPeer, RobotEntry>();
+  #callId = 0;
   #robots = new Map<string, RobotEntry>();
   #viewers = new Set<ViewerPeer>();
   #pubViewers = new Map<ViewerPeer, ViewerPubState>();
@@ -204,6 +229,7 @@ export class Registry {
     now: () => number = Date.now,
     hub: RtcBroker | null = null,
     openTopics = true,
+    readonly rpcPolicy: RpcMode = "declared",
   ) {
     this.topics = new TopicRegistry(now, openTopics);
     this.#now = now;
@@ -255,6 +281,7 @@ export class Registry {
 
   viewerClosed(viewer: ViewerPeer): void {
     if (!this.#viewers.delete(viewer)) return;
+    this.#retireWatch(viewer, false);
     this.topics.viewerClosed(viewer);
     this.#hub?.viewerClosed(viewer);
     disposePolicies(viewer);
@@ -291,6 +318,7 @@ export class Registry {
       return false;
     }
     this.#robots.set(info.id, {
+      calls: new Map(),
       peer,
       specs: new Map(peer.channels.map((c) => [c.ch, c])),
       teleop: null,
@@ -320,6 +348,9 @@ export class Registry {
     const entry = this.#robots.get(id);
     if (entry === undefined || entry.peer !== peer) return;
     this.#robots.delete(id);
+    for (const viewer of this.#viewers) {
+      if (this.#confirmed.get(viewer) === entry) this.#retireWatch(viewer, true);
+    }
     this.#hub?.robotClosed(peer);
     // Pending publishes cannot be acked any more; their viewers get an
     // outcome-"unknown" error (the bridge may have published before dying).
@@ -399,6 +430,8 @@ export class Registry {
           // (the viewer is live, acks from the old robot still route).
           this.#pubViewers.get(viewer)?.buckets.clear();
         }
+        if (this.#confirmed.get(viewer) !== entry) this.#retireWatch(viewer, true);
+        this.#confirmed.set(viewer, entry);
         viewer.watched = msg.robotId;
         if (previous !== null && previous !== msg.robotId) this.#syncSubs(previous);
         this.#syncSubs(msg.robotId);
@@ -408,6 +441,7 @@ export class Registry {
           robotId: msg.robotId,
           // undefined for a manifest-less robot; JSON.stringify omits it.
           manifest: entry.peer.manifest ?? undefined,
+          rpcMode: negotiatedRpcMode(this.rpcPolicy, entry.peer.rpcMode),
         });
         break;
       }
@@ -533,6 +567,9 @@ export class Registry {
         this.#teleopForwarded++;
         break;
       }
+      case "rpc_call":
+        this.#rpcCall(viewer, msg, reply);
+        break;
       case "pub": {
         // Every failure settles the request with a correlated error, never a
         // silent drop. Identity and shape first, then policy, then pending
@@ -647,6 +684,99 @@ export class Registry {
       }
     }
     return true;
+  }
+
+  #retireWatch(viewer: ViewerPeer, notify: boolean): void {
+    const entry = this.#confirmed.get(viewer);
+    this.#confirmed.delete(viewer);
+    if (!entry) return;
+    for (const [token, pending] of entry.calls) {
+      if (pending.viewer !== viewer) continue;
+      entry.calls.delete(token);
+      if (notify) {
+        pending.reply({
+          t: "rpc_error",
+          id: pending.id,
+          code: "rpc_watch_lost",
+          message: "robot watch ended",
+          outcome: "unknown",
+        });
+      }
+    }
+  }
+
+  #rpcCall(viewer: ViewerPeer, msg: RpcCallMsg, reply: (msg: Msg) => void): void {
+    const reject = (code: string, message: string) =>
+      reply({ t: "rpc_error", id: msg.id, code, message, outcome: "rejected" });
+    const entry = this.#confirmed.get(viewer);
+    if (!entry || !viewer.watched || this.#robots.get(viewer.watched) !== entry) {
+      return reject("rpc_no_watch", "watch a live robot first");
+    }
+    const mode = negotiatedRpcMode(this.rpcPolicy, entry.peer.rpcMode);
+    if (!mode) return reject("rpc_unsupported", "RPC unavailable on this connection");
+    if (!publicRpc(msg.method) || (mode === "declared" && !entry.peer.rpcIds?.has(msg.method))) {
+      return reject("rpc_forbidden", "method is not permitted");
+    }
+    const bytes = rpcArgsBytes(msg);
+    if (bytes > MAX_RPC_DATA_BYTES || !rpcArgsValid(msg)) {
+      return reject("rpc_invalid_args", "invalid or oversized RPC arguments");
+    }
+    let count = 0, viewerBytes = bytes, robotBytes = bytes;
+    for (const pending of entry.calls.values()) {
+      robotBytes += pending.bytes;
+      if (pending.viewer !== viewer) continue;
+      if (pending.id === msg.id) return reject("rpc_duplicate", "request id already pending");
+      viewerBytes += pending.bytes;
+      count++;
+    }
+    if (
+      count >= MAX_PENDING_PER_VIEWER || viewerBytes > MAX_PENDING_BYTES_PER_VIEWER ||
+      entry.calls.size >= MAX_PENDING_PER_ROBOT || robotBytes > MAX_PENDING_BYTES_PER_ROBOT
+    ) return reject("rpc_busy", "too many pending calls");
+    const token = String(++this.#callId);
+    entry.calls.set(token, {
+      viewer,
+      id: msg.id,
+      bytes,
+      reply,
+      deadline: this.#now() + RPC_TIMEOUT_MS + RPC_GRACE_MS,
+    });
+    entry.peer.sendControl({
+      t: "rpc_call",
+      id: token,
+      method: msg.method,
+      args: msg.args,
+      lcmArgs: msg.lcmArgs,
+    });
+  }
+
+  onRpcReply(peer: RobotPeer, msg: RpcResultMsg | RpcErrorMsg): void {
+    const entry = this.#robots.get(peer.info?.id ?? "");
+    if (!entry || entry.peer !== peer) return;
+    const pending = entry.calls.get(msg.id);
+    if (!pending) return;
+    entry.calls.delete(msg.id);
+    if (
+      msg.t === "rpc_result" &&
+      (!rpcJsonValid(msg.value, true) ||
+        enc.encode(JSON.stringify(msg.value)).length > MAX_RPC_DATA_BYTES)
+    ) {
+      pending.reply({
+        t: "rpc_error",
+        id: pending.id,
+        outcome: "failed",
+        code: "rpc_invalid_result",
+        message: "oversized result",
+      });
+    } else if (msg.t === "rpc_error") {
+      pending.reply({
+        t: msg.t,
+        id: pending.id,
+        code: msg.code.slice(0, 64),
+        message: msg.message.slice(0, 512),
+        outcome: msg.outcome,
+      });
+    } else pending.reply({ t: msg.t, id: pending.id, value: msg.value });
   }
 
   /** Route one bridge publish result to the originating viewer: settle the
@@ -794,6 +924,19 @@ export class Registry {
    * this on an interval. Clock passed in so tests fabricate time. */
   reapAll(nowMs: number): void {
     this.topics.reap(nowMs);
+    for (const entry of this.#robots.values()) {
+      for (const [token, pending] of entry.calls) {
+        if (nowMs < pending.deadline) continue;
+        entry.calls.delete(token);
+        pending.reply({
+          t: "rpc_error",
+          id: pending.id,
+          outcome: "unknown",
+          code: "rpc_timeout",
+          message: "robot did not reply",
+        });
+      }
+    }
     for (const viewer of this.#viewers) {
       for (const policy of viewer.policies.values()) policy.reap(nowMs);
     }

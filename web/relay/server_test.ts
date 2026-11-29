@@ -6,8 +6,6 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import { fileURLToPath } from "node:url";
 import {
   CONTROL_CHANNEL,
-  ControlFrameReader,
-  DataFrameStreamReader,
   decodeDatagram,
   encodeControlFrame,
   encodeDataFrame,
@@ -24,6 +22,14 @@ import {
 import { parseAuthFile } from "./auth.ts";
 import { makeEphemeralCert } from "./cert.ts";
 import { type RelayHandle, startRelay } from "./server.ts";
+
+import {
+  certOpts,
+  controlQueue,
+  datagramQueue,
+  frameQueue,
+  within,
+} from "./server_test_support.ts";
 
 const ROBOT: RobotInfo = { id: "deno-bot", name: "Deno Bot", model: "test" };
 // Raw (un-normalized) on purpose: the relay must forward it verbatim.
@@ -45,107 +51,6 @@ const MANIFEST: RobotManifest = {
   panels: [{ id: "color_image", kind: "video", channels: ["color_image"] }],
   layout: "color_image",
 };
-
-function certOpts(hashB64: string | undefined): WebTransportOptions {
-  if (hashB64 === undefined) throw new Error("the relay advertises no certificate hash");
-  return {
-    serverCertificateHashes: [{
-      algorithm: "sha-256",
-      value: Uint8Array.from(atob(hashB64), (c) => c.charCodeAt(0)),
-    }],
-  };
-}
-
-function within<T>(promise: Promise<T>, what: string, ms = 8000): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  const timeout = new Promise<T>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
-/** Pull-based message queue over a stream of control frames (BYOB reads). */
-function controlQueue(readable: ReadableStream<Uint8Array>): () => Promise<Msg> {
-  const queue: Msg[] = [];
-  const waiters: ((msg: Msg) => void)[] = [];
-  (async () => {
-    const frames = new ControlFrameReader();
-    const reader = readable.getReader({ mode: "byob" });
-    while (true) {
-      const { value, done } = await reader.read(new Uint8Array(8 * 1024));
-      if (value && value.byteLength) {
-        for (const msg of frames.push(value)) {
-          const waiter = waiters.shift();
-          if (waiter) waiter(msg);
-          else queue.push(msg);
-        }
-      }
-      if (done) break;
-    }
-  })().catch(() => {});
-  return () => {
-    const msg = queue.shift();
-    if (msg) return Promise.resolve(msg);
-    return new Promise<Msg>((resolve) => waiters.push(resolve));
-  };
-}
-
-/** Pull-based message queue over incoming datagrams (junk skipped). */
-function datagramQueue(readable: ReadableStream<Uint8Array>): () => Promise<Msg> {
-  const queue: Msg[] = [];
-  const waiters: ((msg: Msg) => void)[] = [];
-  (async () => {
-    for await (const dg of readable) {
-      const msg = decodeDatagram(dg);
-      if (msg === null) continue;
-      const waiter = waiters.shift();
-      if (waiter) waiter(msg);
-      else queue.push(msg);
-    }
-  })().catch(() => {});
-  return () => {
-    const msg = queue.shift();
-    if (msg) return Promise.resolve(msg);
-    return new Promise<Msg>((resolve) => waiters.push(resolve));
-  };
-}
-
-/**
- * Collect forwarded data frames arriving on relay-initiated uni streams
- * (one frame per latest stream; back-to-back frames on a reliable channel's
- * persistent stream). `onAcceptLoopDeath` fires if the accept loop errors
- * for good (client-side bug 10).
- */
-function frameQueue(
-  wt: WebTransport,
-  onAcceptLoopDeath?: (e: unknown) => void,
-): () => Promise<{ header: FrameHeader; payload: Uint8Array }> {
-  const queue: { header: FrameHeader; payload: Uint8Array }[] = [];
-  const waiters: ((f: { header: FrameHeader; payload: Uint8Array }) => void)[] = [];
-  const deliver = (frame: { header: FrameHeader; payload: Uint8Array }) => {
-    const waiter = waiters.shift();
-    if (waiter) waiter(frame);
-    else queue.push(frame);
-  };
-  (async () => {
-    for await (const stream of wt.incomingUnidirectionalStreams) {
-      (async () => {
-        const frames = new DataFrameStreamReader();
-        const reader = (stream as ReadableStream<Uint8Array>).getReader();
-        while (true) {
-          const { value, done } = await reader.read();
-          if (value && value.byteLength) frames.push(value).forEach(deliver);
-          if (done) break;
-        }
-      })().catch(() => {});
-    }
-  })().catch((e) => onAcceptLoopDeath?.(e));
-  return () => {
-    const frame = queue.shift();
-    if (frame) return Promise.resolve(frame);
-    return new Promise((resolve) => waiters.push(resolve));
-  };
-}
 
 /** Robot control carrier messages: @control frames arriving back-to-back on
  * the one relay-opened uni stream (payloads reuse the datagram encoding). */
@@ -424,6 +329,7 @@ Deno.test({
   await t.step("/api/info matches the handle; no cockpit dist -> 404 with a hint", async () => {
     const info = await (await fetch(`${httpBase}/api/info`)).json();
     assertEquals(info, {
+      rpcMode: "local",
       wtUrl: relay.wtUrl,
       certHash: relay.certHash,
       v: PROTOCOL_VERSION,
@@ -1203,8 +1109,7 @@ Deno.test({
   const relay = await startRelay({ host: "0.0.0.0", port: 0, unsafeNonLoopback: true });
   try {
     const res = await fetch(`http://127.0.0.1:${relay.httpPort}/api/info`);
-    assertEquals(res.status, 200);
-    await res.body?.cancel();
+    assertEquals((await res.json()).rpcMode, "declared");
   } finally {
     await relay.shutdown();
   }
@@ -1273,6 +1178,7 @@ Deno.test({
     const res = await fetch(`https://127.0.0.1:${relay.httpPort}/api/info`, { client });
     const info = await res.json();
     assertEquals(info, {
+      rpcMode: "local",
       wtUrl: `https://127.0.0.1:${relay.httpPort}`,
       v: PROTOCOL_VERSION,
     });
@@ -1363,7 +1269,9 @@ Deno.test({
   const relay = await startRelay({ port: 0, auth: AUTH });
   const httpBase = `http://127.0.0.1:${relay.httpPort}`;
   try {
+    assertEquals((await (await fetch(`${httpBase}/api/info`)).json()).rpcMode, "declared");
     const robotHello = (token?: string): Msg => ({
+      rpcMode: "local",
       t: "hello",
       v: PROTOCOL_VERSION,
       role: "robot",
@@ -1408,7 +1316,9 @@ Deno.test({
     const viewerHello = async (
       name: string,
       token?: string,
-    ): Promise<{ wt: WebTransport; reply: Msg }> => {
+    ): Promise<
+      { wt: WebTransport; reply: Msg; send: (msg: Msg) => Promise<void>; next: () => Promise<Msg> }
+    > => {
       const wt = new WebTransport(`${relay.wtUrl}/viewer`, certOpts(relay.certHash));
       await within(wt.ready, `${name} connect`);
       const stream = await wt.createBidirectionalStream();
@@ -1420,7 +1330,12 @@ Deno.test({
         role: "viewer",
         ...(token !== undefined ? { token } : {}),
       }));
-      return { wt, reply: await within(next(), `${name} reply`) };
+      return {
+        wt,
+        reply: await within(next(), `${name} reply`),
+        send: (msg) => writer.write(encodeControlFrame(msg)),
+        next,
+      };
     };
 
     await t.step("viewer hello: missing and wrong token -> auth_failed + close", async () => {
@@ -1446,6 +1361,18 @@ Deno.test({
         const ok = await viewerHello("paul", VIEWER_TOKEN);
         assertEquals(ok.reply, { t: "welcome", v: PROTOCOL_VERSION });
 
+        await ok.send({ t: "watch", robotId: ROBOT.id });
+        assertEquals(await nextOfType(ok.next, "manifest", "RPC watch"), {
+          t: "manifest",
+          robotId: ROBOT.id,
+          rpcMode: "declared",
+        });
+        await ok.send({ t: "rpc_call", id: "1", method: "Inspector.count", args: {} });
+        const deniedCall = await nextOfType(ok.next, "rpc_error", "undeclared call");
+        assert(
+          deniedCall.t === "rpc_error" && deniedCall.code === "rpc_forbidden" &&
+            deniedCall.outcome === "rejected",
+        );
         const denied = await fetch(`${httpBase}/api/stats`);
         assertEquals(denied.status, 401);
         assertEquals(denied.headers.get("www-authenticate"), "Bearer");
@@ -1531,6 +1458,72 @@ async function viewerSources(relay: RelayHandle, token?: string): Promise<{
     ...(token !== undefined ? { token } : {}),
   });
   return { wt, sources: await nextOfType(next, "topic_sources", "topic_sources"), send, next };
+}
+
+for (const policy of ["loopback", "auth", "external"] as const) {
+  Deno.test({
+    name: `direct RPC control frames obey the ${policy} relay policy`,
+    sanitizeOps: false,
+    sanitizeResources: false,
+  }, async () => {
+    const relay = await startRelay({
+      port: 0,
+      auth: policy === "auth" ? AUTH : undefined,
+      ...(policy === "external" ? { host: "0.0.0.0", unsafeNonLoopback: true } : {}),
+    });
+    try {
+      const manifest = {
+        version: 1,
+        channels: [],
+        panels: [],
+        layout: null,
+        pages: [],
+        rpcs: [{ id: "Inspector.count", params: [], returnType: "int" }],
+      };
+      const robot = await providerReply(relay, {
+        t: "hello",
+        v: PROTOCOL_VERSION,
+        role: "robot",
+        robot: ROBOT,
+        manifest,
+        rpcMode: "local",
+        token: policy === "auth" ? ROBOT_KEY : undefined,
+      });
+      assertEquals(robot.reply.t, "welcome");
+      const viewer = await viewerSources(relay, policy === "auth" ? VIEWER_TOKEN : undefined);
+      const control = robotControl(robot.wt);
+      await viewer.send({ t: "watch", robotId: ROBOT.id });
+      const watch = await nextOfType(viewer.next, "manifest", "watch");
+      assert(watch.t === "manifest");
+      assertEquals(watch.rpcMode, policy === "loopback" ? "local" : "declared");
+      for (const method of ["Inspector.count", "Inspector.hidden", "Inspector.start"]) {
+        await viewer.send({ t: "rpc_call", id: "x", method, args: {} });
+        if (
+          method === "Inspector.count" || (method === "Inspector.hidden" && policy === "loopback")
+        ) {
+          const call = await nextOfType(control, "rpc_call", "robot call");
+          assert(call.t === "rpc_call");
+          assertEquals(call.method, method);
+          await sendRobotHello(robot.wt, { t: "rpc_result", id: call.id, value: 0 });
+          assertEquals(await nextOfType(viewer.next, "rpc_result", "caller reply"), {
+            t: "rpc_result",
+            id: "x",
+            value: 0,
+          });
+        } else {
+          const denied = await nextOfType(viewer.next, "rpc_error", "denied call");
+          assert(
+            denied.t === "rpc_error" && denied.code === "rpc_forbidden" &&
+              denied.outcome === "rejected",
+          );
+        }
+      }
+      viewer.wt.close();
+      robot.wt.close();
+    } finally {
+      await relay.shutdown();
+    }
+  });
 }
 
 Deno.test({

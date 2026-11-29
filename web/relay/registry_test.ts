@@ -1374,3 +1374,73 @@ Deno.test("frames on a track channel are dropped and counted, never forwarded", 
   const stats = reg.stats() as { rtc: { pulls: number; framesOnTrack: number } };
   assertEquals(stats.rtc, { pulls: 0, framesOnTrack: 1 });
 });
+
+Deno.test("RPC IDs and permissions are scoped to robot registration and viewer", () => {
+  let time = 0;
+  const reg = new Registry(() => time, null, true, "local");
+  const r = Object.assign(new FakeRobot("one"), {
+    rpcMode: "declared" as const,
+    rpcIds: new Set(["App.go"]),
+  });
+  reg.registerRobot(r);
+  const a = attach(reg, "one", []), b = attach(reg, "one", []);
+  const call = { t: "rpc_call", id: "same", method: "App.go", args: {} } as const;
+  send(reg, a, { ...call, method: "App.hidden" });
+  send(reg, a, { ...call, method: "App.stop" });
+  assertEquals(a.replies.slice(-2).map((m) => m.t === "rpc_error" && m.code), [
+    "rpc_forbidden",
+    "rpc_forbidden",
+  ]);
+  send(reg, a, call);
+  send(reg, a, call);
+  assertEquals(a.replies.at(-1)?.t, "rpc_error");
+  send(reg, b, call);
+  const calls = r.control.filter((m): m is Extract<Msg, { t: "rpc_call" }> => m.t === "rpc_call");
+  assertEquals(calls.length, 2);
+  assert(calls[0].id !== calls[1].id);
+  reg.onRpcReply(new FakeRobot("one"), { t: "rpc_result", id: calls[0].id, value: 1 });
+  reg.onRpcReply(r, { t: "rpc_result", id: calls[1].id, value: null });
+  assertEquals(b.replies.at(-1), { t: "rpc_result", id: "same", value: null });
+  reg.robotClosed(r);
+  assertEquals(a.replies.at(-1)?.t, "rpc_error");
+  const replacement = Object.assign(new FakeRobot("one"), { rpcMode: "local" as const });
+  reg.registerRobot(replacement);
+  send(reg, a, call);
+  assertEquals(replacement.control.filter((m) => m.t === "rpc_call").length, 0);
+  send(reg, a, { t: "watch", robotId: "one" });
+  send(reg, a, call);
+  reg.onRpcReply(r, { t: "rpc_result", id: calls[0].id, value: 1 });
+  assertEquals(a.replies.at(-1)?.t, "manifest");
+  time = 200000;
+  reg.reapAll(time);
+  assertEquals(a.replies.at(-1), {
+    t: "rpc_error",
+    id: "same",
+    outcome: "unknown",
+    code: "rpc_timeout",
+    message: "robot did not reply",
+  });
+});
+
+Deno.test("relay rejects malformed and excess calls before forwarding", () => {
+  const reg = new Registry(Date.now, null, true, "local");
+  const r = Object.assign(new FakeRobot("test"), { rpcMode: "local" as const });
+  reg.registerRobot(r);
+  const viewer = attach(reg, "test", []);
+  const base = { t: "rpc_call", id: "x", method: "App.run", args: {} } as const;
+  send(reg, viewer, { ...base, args: { x: null }, lcmArgs: { x: "AQ==" } });
+  send(reg, viewer, { ...base, lcmArgs: { x: "AQ" } });
+  send(reg, viewer, { ...base, args: { x: "a".repeat(32768) } });
+  assertEquals(viewer.replies.slice(-3).map((m) => m.t === "rpc_error" && m.code), [
+    "rpc_invalid_args",
+    "rpc_invalid_args",
+    "rpc_invalid_args",
+  ]);
+  for (let i = 0; i < 17; i++) send(reg, viewer, { ...base, id: String(i) });
+  assertEquals(r.control.filter((m) => m.t === "rpc_call").length, 16);
+  assertEquals(viewer.replies.at(-1)?.t, "rpc_error");
+  reg.viewerClosed(viewer);
+  const next = attach(reg, "test", []);
+  send(reg, next, base);
+  assertEquals(r.control.filter((m) => m.t === "rpc_call").length, 17);
+});
