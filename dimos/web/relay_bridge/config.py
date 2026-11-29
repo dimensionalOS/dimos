@@ -89,6 +89,8 @@ class RelayBridgeConfig(ModuleConfig):
     available_channels: tuple[str, ...] | None = None
     """Composition-provided channel allowlist for the no-manifest (auto)
     mode; None derives from bound inputs. Ignored when `manifest` is set."""
+    rpc_bindings: dict[str, str] = Field(default_factory=dict)
+    """Public RPC id to defining method, compiled from cockpit declarations."""
     manifest: dict[str, Any] | None = None
     """Full manifest-v1 dict (see dimos.web.cockpit): defines the advertised
     channels/panels/layout verbatim, with per-channel rates (maxHz) and jpeg

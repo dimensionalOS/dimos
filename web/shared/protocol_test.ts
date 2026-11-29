@@ -12,11 +12,17 @@ import {
   encodeDatagram,
   type FrameHeader,
   frameHeaderFromUnknown,
+  MAX_CONTROL_PAYLOAD_BYTES,
   MAX_DATA_FRAME_BYTES,
   MAX_HEADER_LEN,
   MAX_MID_LEN,
+  MAX_PENDING_BYTES_PER_ROBOT,
+  MAX_PENDING_BYTES_PER_VIEWER,
+  MAX_PENDING_PER_ROBOT,
+  MAX_PENDING_PER_VIEWER,
   MAX_PUB_DATA_BYTES,
   MAX_REQUEST_ID_LEN,
+  MAX_RPC_DATA_BYTES,
   MAX_RTC_TRACKS,
   MAX_SDP_LEN,
   type Msg,
@@ -26,12 +32,31 @@ import {
   peekDataFrameLengths,
   PROTOCOL_VERSION,
   RESERVED_CHANNEL_PREFIX,
+  RPC_GRACE_MS,
+  RPC_TIMEOUT_MS,
 } from "./protocol.ts";
-import { MAX_MANIFEST_ID_LEN } from "./manifest.ts";
+import { MAX_MANIFEST_ID_LEN, publicRpc } from "./manifest.ts";
 import controlFixture from "./fixtures/control_frames.json" with { type: "json" };
 import datagramFixture from "./fixtures/datagrams.json" with { type: "json" };
 import dataFixture from "./fixtures/data_frames.json" with { type: "json" };
 import invalidTopics from "./fixtures/topics_invalid.json" with { type: "json" };
+
+import rpcFixture from "./fixtures/rpc.json" with { type: "json" };
+
+Deno.test("RPC limits and invalid messages match the wire fixtures", () => {
+  assertEquals(rpcFixture.limits, {
+    controlBytes: MAX_CONTROL_PAYLOAD_BYTES,
+    dataBytes: MAX_RPC_DATA_BYTES,
+    timeoutMs: RPC_TIMEOUT_MS,
+    hopGraceMs: RPC_GRACE_MS,
+    perViewer: MAX_PENDING_PER_VIEWER,
+    viewerBytes: MAX_PENDING_BYTES_PER_VIEWER,
+    perRobot: MAX_PENDING_PER_ROBOT,
+    robotBytes: MAX_PENDING_BYTES_PER_ROBOT,
+  });
+  for (const method of rpcFixture.reserved) assert(!publicRpc(`App.${method}`));
+  for (const frame of rpcFixture.invalid) assertEquals(msgFromUnknown(frame), null);
+});
 
 Deno.test("topic messages reject the shared invalid wire vectors", () => {
   for (const vector of invalidTopics.vectors) {

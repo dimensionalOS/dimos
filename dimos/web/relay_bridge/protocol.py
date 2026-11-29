@@ -53,6 +53,7 @@ from pydantic import (
     model_serializer,
 )
 
+from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT
 from dimos.utils.logging_config import setup_logger
 
 # Channel/manifest domain types live in manifest.py; re-exported here (the
@@ -207,6 +208,40 @@ _WireOptToken = Annotated[
 ]
 
 
+RpcMode = Literal["local", "declared"]
+RpcOutcome = Literal["rejected", "failed", "unknown"]
+_WireMode = Annotated[RpcMode | None, BeforeValidator(_optional_reject_wire_null)]
+MAX_RPC_DATA_BYTES = MAX_PUB_DATA_BYTES
+RPC_TIMEOUT = DEFAULT_RPC_TIMEOUT
+_RPC_ID = Annotated[str, Field(min_length=1, max_length=MAX_REQUEST_ID_LEN)]
+
+
+class RpcCall(_WireModel):
+    t: Literal["rpc_call"] = "rpc_call"
+    id: _RPC_ID
+    method: str
+    args: dict[str, Any]
+    lcmArgs: Annotated[dict[str, str] | None, BeforeValidator(_optional_reject_wire_null)] = None
+
+
+class RpcResult(_WireModel):
+    t: Literal["rpc_result"] = "rpc_result"
+    id: _RPC_ID
+    value: Any
+
+    @model_serializer(mode="plain")
+    def _serialize(self) -> dict[str, Any]:
+        return {"t": self.t, "id": self.id, "value": self.value}
+
+
+class RpcError(_WireModel):
+    t: Literal["rpc_error"] = "rpc_error"
+    id: _RPC_ID
+    code: str
+    message: str
+    outcome: RpcOutcome
+
+
 class Hello(_WireModel):
     t: Literal["hello"] = "hello"
     v: int | float
@@ -214,6 +249,7 @@ class Hello(_WireModel):
     # role=robot only: identity + channel manifest, registered by the relay.
     robot: RobotInfo | None = None
     manifest: RobotManifest | None = None
+    rpcMode: _WireMode = None
     # Robot key or viewer token for a relay started with --auth-file.
     token: _WireOptToken = None
     topicSource: Annotated[TopicSource | None, BeforeValidator(_optional_reject_wire_null)] = None
@@ -276,6 +312,7 @@ class Manifest(_WireModel):
     robotId: str
     # Absent = the robot registered without a manifest.
     manifest: RobotManifest | None = None
+    rpcMode: _WireMode = None
 
     @field_validator("manifest", mode="before")
     @classmethod
@@ -464,6 +501,9 @@ Msg = (
     | TeleopStarted
     | TeleopStop
     | Pub
+    | RpcCall
+    | RpcResult
+    | RpcError
     | PubAck
     | PubNack
     | RtcIce
@@ -523,7 +563,7 @@ def _msg_from_json(data: bytes) -> Msg:
 
 def encode_control_frame(msg: Msg) -> bytes:
     # exclude_none: absent optional fields are omitted, matching
-    # JSON.stringify dropping undefined (no field is ever null on the wire).
+    # JSON.stringify dropping undefined. RpcResult preserves an explicit null value.
     body = msg.model_dump_json(exclude_none=True).encode()
     return struct.pack("<I", len(body)) + body
 

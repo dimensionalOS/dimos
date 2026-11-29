@@ -66,6 +66,33 @@ def lcm_type_name(message_type: type[Any]) -> str | None:
     return msg_name if isinstance(msg_name, str) and msg_name.count(".") == 1 else None
 
 
+def rpc_message_input(annotation: type[Any] | None) -> dict[str, Any] | None:
+    """Only data-only LCM codecs may receive bytes from a viewer."""
+    if annotation is None or not callable(getattr(annotation, "lcm_decode", None)):
+        return None
+    wire_type = lcm_type_name(annotation)
+    if wire_type is None:
+        return None
+    # A generated codec, or the in-tree wrapper for that exact wire type.
+    # A msg_name on an arbitrary Python serializer is not a wire contract.
+    if not _is_generated(annotation) and annotation.__module__ != f"dimos.msgs.{wire_type}":
+        return None
+    try:
+        schema_class_for(annotation)
+    except ValueError:
+        if wire_type not in {
+            "trajectory_msgs.JointTrajectory",
+            "trajectory_msgs.TrajectoryPoint",
+            "trajectory_msgs.TrajectoryStatus",
+            "sensor_msgs.JointCommand",
+            "sensor_msgs.MotorCommandArray",
+            "sensor_msgs.RobotState",
+        }:
+            return None
+        return {"wireType": wire_type, "inputs": ["lcm"]}
+    return {"wireType": wire_type, "inputs": ["lcm", "fields"]}
+
+
 def default_encoding(message_type: type[Any], dir: str) -> str:
     """The encoding a Channel declared without one compiles to: <type>.lcm.v1
     for rx DimOS messages, json.v1 otherwise."""

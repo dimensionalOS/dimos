@@ -134,11 +134,17 @@ class FakeClient:
         robot: Any = None,
         manifest: Any = None,
         token: str | None = None,
+        rpc_mode: str | None = None,
     ) -> None:
         self.hello_args = (robot, manifest)
         self.hello_token = token
+        self.rpc_mode = rpc_mode
         if self.hello_error is not None:
             raise self.hello_error
+
+    @property
+    def is_closed(self) -> bool:
+        return self.closed.is_set()
 
     def start_keepalive(self) -> None:
         self.keepalive_started = True

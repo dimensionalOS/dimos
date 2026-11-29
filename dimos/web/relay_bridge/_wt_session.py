@@ -72,6 +72,7 @@ from dimos.web.relay_bridge.protocol import (
     Msg,
     Pong,
     ProtocolError,
+    RpcCall,
     Subs,
     Welcome,
     decode_datagram,
@@ -451,7 +452,7 @@ class SessionProtocol(QuicConnectionProtocol):
                 logger.warning(f"WebTransport CONNECT rejected: {event.headers}")
         elif isinstance(event, DatagramReceived):
             msg = decode_datagram(event.data)
-            if msg is not None:
+            if msg is not None and not isinstance(msg, RpcCall):
                 self._control_msg_received(msg)
         elif isinstance(event, WebTransportStreamDataReceived):
             self._stream_data_received(event.stream_id, event.data, event.stream_ended)
@@ -534,6 +535,9 @@ class SessionProtocol(QuicConnectionProtocol):
             msgs = self._drain_control_msgs()
             # A victim always exists: at most one queued Subs (coalesced
             # above) among _CONTROL_QUEUE_MAX messages.
+            if isinstance(msg, RpcCall) or any(isinstance(m, RpcCall) for m in msgs):
+                self.fail_session("RPC control queue overflow")
+                return
             del msgs[next(i for i, m in enumerate(msgs) if not isinstance(m, Subs))]
             self.control_dropped += 1
             for queued in msgs:
@@ -604,7 +608,7 @@ class SessionProtocol(QuicConnectionProtocol):
                     # Robot control carrier frames feed the control consumer,
                     # never the data-frame queue (nothing drains it on the
                     # robot leg).
-                    self._control_frame_received(frame)
+                    self._control_frame_received(frame, carrier=self._carrier_stream(stream_id))
                     continue
                 if self._carrier_stream(stream_id):
                     # A non-control carrier frame is a forwarded publish (tx
@@ -638,7 +642,7 @@ class SessionProtocol(QuicConnectionProtocol):
                 # unreplaceable (complete frames above dispatched first).
                 self.fail_session(f"carrier stream {stream_id} ended")
 
-    def _control_frame_received(self, frame: DataFrame) -> None:
+    def _control_frame_received(self, frame: DataFrame, *, carrier: bool = True) -> None:
         """One @control frame from the relay-opened control carrier: the
         payload reuses the datagram encoding and joins the normal control
         dispatch."""
@@ -652,6 +656,9 @@ class SessionProtocol(QuicConnectionProtocol):
             # drop and count, keep the session.
             self.control_invalid += 1
             logger.warning("dropping undecodable @control payload")
+            return
+        if isinstance(msg, RpcCall) and (not carrier or self.control_must_not_drop):
+            self.control_invalid += 1
             return
         self._control_msg_received(msg)
 

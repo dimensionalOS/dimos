@@ -51,6 +51,7 @@ from dimos.web.relay_bridge.protocol import (
     RobotInfo,
     RobotManifest,
     Role,
+    RpcMode,
     encode_datagram,
 )
 from dimos.web.relay_bridge.topic_protocol import TopicCapabilities
@@ -103,6 +104,7 @@ class RelayInfo:
     rtc: bool = False
     """True when the relay brokers video.webrtc.v1 track channels through
     its Cloudflare Realtime SFU (protocol v7)."""
+    rpc_mode: RpcMode | None = None
 
 
 def resolve_info_url(base_url: str) -> str:
@@ -149,7 +151,20 @@ async def fetch_relay_info(
         raise ProtocolError(f"{url} returned an unexpected shape")
     if v != PROTOCOL_VERSION:
         raise ProtocolError(f"relay speaks protocol v{v}, this bridge speaks v{PROTOCOL_VERSION}")
-    return RelayInfo(wt_url=wt_url, cert_hash=cert_hash, v=v, rtc=rtc)
+    mode = data.get("rpcMode")
+    if mode not in (None, "local", "declared"):
+        raise ProtocolError("invalid relay rpcMode")
+    return RelayInfo(wt_url=wt_url, cert_hash=cert_hash, v=v, rtc=rtc, rpc_mode=mode)
+
+
+def effective_rpc_mode(info: RelayInfo, http_url: str, key: str | None) -> RpcMode | None:
+    if info.rpc_mode != "local":
+        return info.rpc_mode
+    if key is None and all(
+        urlparse(url).hostname in _LOOPBACK_HOSTS for url in (http_url, info.wt_url)
+    ):
+        return "local"
+    return "declared"
 
 
 @contextlib.asynccontextmanager
@@ -329,6 +344,7 @@ class RelayClient:
         robot: RobotInfo | None = None,
         manifest: RobotManifest | None = None,
         token: str | None = None,
+        rpc_mode: RpcMode | None = None,
         topic_source: str | None = None,
         topic_capabilities: TopicCapabilities | None = None,
         topics: bool = False,
@@ -357,6 +373,7 @@ class RelayClient:
             robot=robot,
             manifest=manifest,
             token=token,
+            rpcMode=rpc_mode,
             topicSource=topic_source,
             topicCapabilities=topic_capabilities,
             topicsVersion=1 if topics or topic_source is not None else None,

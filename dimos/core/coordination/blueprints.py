@@ -124,6 +124,8 @@ class BlueprintAtom:
     # Set when the same module class appears more than once in a blueprint
     # (e.g. one per robot). `None` means just one.
     instance_name: str | None = None
+    # Set in the transient input to blueprint_checks when extending a running stack.
+    already_deployed: bool = False
 
     @property
     def name(self) -> str:

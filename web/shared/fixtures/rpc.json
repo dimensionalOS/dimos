@@ -1,0 +1,23 @@
+{
+  "limits": {
+    "controlBytes": 65536,
+    "dataBytes": 32768,
+    "timeoutMs": 120000,
+    "hopGraceMs": 2000,
+    "perViewer": 16,
+    "viewerBytes": 262144,
+    "perRobot": 64,
+    "robotBytes": 1048576
+  },
+  "reserved": ["build", "start", "stop", "on_system_modules", "on_system_modules_ready", "set_module_ref", "set_transport"],
+  "invalid": [
+    { "t": "rpc_result", "id": "a" },
+    { "t": "rpc_result", "id": "", "value": null },
+    { "t": "rpc_error", "id": "a", "code": "error", "outcome": "ok", "message": "" },
+    { "t": "rpc_call", "id": "a", "method": "Inspector.read", "args": [] },
+    { "t": "rpc_call", "id": "a", "method": "Inspector.read", "args": {}, "lcmArgs": null },
+    { "t": "rpc_call", "id": "a", "method": "Inspector.read", "args": {}, "lcmArgs": { "a": 1 } },
+    { "t": "manifest", "robotId": "demo", "rpcMode": null },
+    { "t": "hello", "v": 8, "role": "robot", "rpcMode": "any" }
+  ]
+}

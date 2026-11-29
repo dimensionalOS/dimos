@@ -920,6 +920,50 @@
       "b64": "eyJ0IjoibWFuaWZlc3QiLCJyb2JvdElkIjoiZ28yLWxhYiIsIm1hbmlmZXN0Ijp7InZlcnNpb24iOjEsImNoYW5uZWxzIjpbeyJjaCI6Im9kb20iLCJlbmNvZGluZyI6InBvc2UuanNvbi52MSIsImRlbGl2ZXJ5IjoicmVsaWFibGUiLCJtYXhIeiI6MjAuNX1dLCJwYW5lbHMiOlt7ImlkIjoicG9zZSIsImtpbmQiOiJyZWFkb3V0IiwidGl0bGUiOiJQb3ppyJtpZSIsImNoYW5uZWxzIjpbIm9kb20iXX1dLCJsYXlvdXQiOiJwb3NlIn19"
     },
     {
+      "name": "rpc_call",
+      "message": {
+        "t": "rpc_call",
+        "id": "viewer-1",
+        "method": "Inspector.inspect",
+        "args": {
+          "scale": 2
+        },
+        "lcmArgs": {
+          "sample": "AQI="
+        }
+      },
+      "b64": "eyJ0IjoicnBjX2NhbGwiLCJpZCI6InZpZXdlci0xIiwibWV0aG9kIjoiSW5zcGVjdG9yLmluc3BlY3QiLCJhcmdzIjp7InNjYWxlIjoyfSwibGNtQXJncyI6eyJzYW1wbGUiOiJBUUk9In19"
+    },
+    {
+      "name": "rpc_result",
+      "message": {
+        "t": "rpc_result",
+        "id": "viewer-1",
+        "value": null
+      },
+      "b64": "eyJ0IjoicnBjX3Jlc3VsdCIsImlkIjoidmlld2VyLTEiLCJ2YWx1ZSI6bnVsbH0="
+    },
+    {
+      "name": "rpc_error",
+      "message": {
+        "t": "rpc_error",
+        "id": "viewer-1",
+        "code": "rpc_invalid_args",
+        "message": "bad message",
+        "outcome": "rejected"
+      },
+      "b64": "eyJ0IjoicnBjX2Vycm9yIiwiaWQiOiJ2aWV3ZXItMSIsImNvZGUiOiJycGNfaW52YWxpZF9hcmdzIiwibWVzc2FnZSI6ImJhZCBtZXNzYWdlIiwib3V0Y29tZSI6InJlamVjdGVkIn0="
+    },
+    {
+      "name": "rpc_watch",
+      "message": {
+        "t": "manifest",
+        "robotId": "robot",
+        "rpcMode": "declared"
+      },
+      "b64": "eyJ0IjoibWFuaWZlc3QiLCJyb2JvdElkIjoicm9ib3QiLCJycGNNb2RlIjoiZGVjbGFyZWQifQ=="
+    },
+    {
       "name": "manifest_reply_bare",
       "message": {
         "t": "manifest",

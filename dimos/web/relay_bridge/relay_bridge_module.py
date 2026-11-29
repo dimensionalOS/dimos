@@ -55,9 +55,10 @@ import webbrowser
 
 from reactivex.disposable import Disposable
 
-from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.core import rpc
-from dimos.core.module import Module
+from dimos.core.module import Module, ModuleBase
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -88,6 +89,10 @@ from dimos.web.relay_bridge.protocol import (
     Msg,
     RobotInfo,
     RobotManifest,
+    RpcCall,
+    RpcError,
+    RpcMode,
+    RpcResult,
     RtcAnswer,
     RtcIce,
     RtcOffer,
@@ -100,11 +105,13 @@ from dimos.web.relay_bridge.protocol import (
 )
 from dimos.web.relay_bridge.publish import PublishHandler
 from dimos.web.relay_bridge.relay_process import RelayProcess, ensure_web_dist, probe_local_port
+from dimos.web.relay_bridge.rpc import RpcDispatcher
 from dimos.web.relay_bridge.teleop import Teleop, resolve_teleop_params
 from dimos.web.relay_bridge.wt_client import (
     RelayClient,
     RelayInfo,
     RelayRejectedError,
+    effective_rpc_mode,
     fetch_relay_info,
 )
 
@@ -186,6 +193,7 @@ async def _cancel_task(task: asyncio.Task[None] | None, name: str) -> None:
 class _Session:
     client: RelayClient
     senders: dict[str, Sender]
+    rpc_mode: RpcMode | None = None
     last_n: int | float = 0
     unsubs: dict[str, Callable[[], None]] = field(default_factory=dict)
     retired: threading.Event = field(default_factory=threading.Event)
@@ -212,6 +220,17 @@ def _make_rtc_publisher(channels: Sequence[str]) -> RtcPublisher:
     return RtcPublisher(channels)
 
 
+def _declares_rpc(target: type[ModuleBase], name: str, identity: str) -> bool:
+    method = target.rpcs.get(name)
+    if method is None:
+        return False
+    for owner in target.__mro__:
+        if f"{owner.__module__}.{owner.__qualname__}.{name}" == identity:
+            declared = vars(owner).get(name)
+            return getattr(method, "__func__", method) is getattr(declared, "__func__", declared)
+    return False
+
+
 class RelayBridgeModule(Module):
     """Bridges robot streams to the relay; encodes only while viewers watch."""
 
@@ -227,8 +246,26 @@ class RelayBridgeModule(Module):
     # NEVER add handle_color_image/handle_odom methods here: _auto_bind_handlers
     # subscribes any handle_<input> eagerly at start(), defeating lazy encode.
 
+    @staticmethod
+    def blueprint_checks(atoms: list[BlueprintAtom]) -> None:
+        instances: dict[str, list[type[ModuleBase]]] = {}
+        for atom in atoms:
+            instances.setdefault(atom.instance_name or atom.module.__name__, []).append(atom.module)
+        for bridge in atoms:
+            if bridge.already_deployed or not issubclass(bridge.module, RelayBridgeModule):
+                continue
+            for public_id, defining_method in bridge.kwargs.get("rpc_bindings", {}).items():
+                instance, _, name = public_id.rpartition(".")
+                targets = instances.get(instance, [])
+                if len(targets) == 1 and _declares_rpc(targets[0], name, defining_method):
+                    continue
+                raise ValueError(
+                    f"RPC {public_id!r} requires {defining_method}. available instances: {sorted(instances)}"
+                )
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self._rpc_calls = RpcDispatcher(self.config.rpc_bindings)
         self._relay: RelayProcess | None = None
         self._build_cancel: threading.Event | None = None
         self._session: _Session | None = None
@@ -303,6 +340,14 @@ class RelayBridgeModule(Module):
             # The domain parser is the authority: an invalid manifest fails
             # module start instead of poisoning the relay.
             manifest = parse_manifest(manifest_data)
+            if {rpc.id for rpc in manifest.rpcs} != self.config.rpc_bindings.keys():
+                raise ValueError("manifest RPC ids must match the compiled rpc_bindings")
+            for public_id, identity in self.config.rpc_bindings.items():
+                owner, _, method = identity.rpartition(".")
+                if not owner or method != public_id.rsplit(".", 1)[1]:
+                    raise ValueError(
+                        f"RPC {public_id!r} has an invalid defining method {identity!r}"
+                    )
             rx_wire = [spec for spec in manifest.channels if spec.dir == "rx"]
             pub_specs: dict[str, RuntimeChannelSpec] = {}
             if self.config.channels is not None:
@@ -438,6 +483,13 @@ class RelayBridgeModule(Module):
         finally:
             self._build_cancel = None
 
+    def on_system_modules(self, modules: list[RPCClient]) -> None:
+        self._rpc_calls.replace(modules)
+
+    def _rpc_reply(self, session: _Session, reply: RpcResult | RpcError) -> None:
+        if self._session is session and not session.client.is_closed:
+            session.client.send_control_frame(reply)
+
     def _close_module(self) -> None:
         # Runs on every stop path, including a stop() racing a still-starting
         # main(): an in-flight web build must die now, not at its timeout.
@@ -445,6 +497,7 @@ class RelayBridgeModule(Module):
         if cancel is not None:
             cancel.set()
         super()._close_module()
+        self._rpc_calls.replace([])
 
     def _adopt_authored_specs(
         self, wire_channels: list[ChannelSpec]
@@ -668,7 +721,10 @@ class RelayBridgeModule(Module):
             info.wt_url, "robot", insecure=info.cert_hash is not None, cafile=self._ca
         )
         try:
-            await client.hello(robot=self._robot_info, manifest=manifest, token=self._key)
+            mode = effective_rpc_mode(info, self._url, self._key)
+            await client.hello(
+                rpc_mode=mode, robot=self._robot_info, manifest=manifest, token=self._key
+            )
             client.start_keepalive()
             senders = self._build_senders(client, rtc_channels)
         except BaseException:
@@ -677,7 +733,7 @@ class RelayBridgeModule(Module):
             except Exception:
                 logger.exception("relay bridge: closing a failed relay session failed")
             raise
-        return _Session(client, senders, rtc_channels=rtc_channels)
+        return _Session(client, senders, rpc_mode=mode, rtc_channels=rtc_channels)
 
     def _wire_manifest(self, info: RelayInfo) -> tuple[RobotManifest, frozenset[str]]:
         """The manifest to register and the channels advertised as tracks.
@@ -761,6 +817,10 @@ class RelayBridgeModule(Module):
                         if isinstance(msg, Subs) and msg.n > session.last_n:
                             session.last_n = msg.n
                             self._reconcile(session, set(msg.chs))
+                        elif isinstance(msg, RpcCall):
+                            self._rpc_calls.submit(
+                                session.rpc_mode, msg, functools.partial(self._rpc_reply, session)
+                            )
                         elif isinstance(msg, DataFrame):
                             # A forwarded viewer publish (tx channel data on
                             # the carrier); never raises out of the loop.

@@ -531,7 +531,13 @@ async def test_robot_hello_oversized_control_payload_refused() -> None:
     # client must refuse locally, before any frame or datagram is queued.
     session = StubSession()
     client = _client(session)
-    manifest = RobotManifest(pad="a" * MAX_CONTROL_PAYLOAD_BYTES)
+    manifest = RobotManifest(
+        version=1,
+        channels=[],
+        rpcs=[
+            {"id": "Inspector.read", "params": [], "returnType": "a" * MAX_CONTROL_PAYLOAD_BYTES}
+        ],
+    )
     with pytest.raises(ProtocolError, match="trim the manifest"):
         await client.hello(robot=RobotInfo(id="r1", name="r1", model="test"), manifest=manifest)
     assert session.sent_frames == []

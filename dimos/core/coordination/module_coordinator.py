@@ -1131,7 +1131,11 @@ def _deploy_all_modules(
 
     # Checks see every config field, defaults included, not just the ones someone set.
     atoms = [
-        dataclasses.replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+        dataclasses.replace(
+            atom,
+            kwargs={**config_defaults(atom.module), **atom.kwargs},
+            already_deployed=atom.name in module_coordinator._deployed_atoms,
+        )
         for atom in [*module_coordinator._deployed_atoms.values(), *deployed_atoms.values()]
     ]
     # Every base's own check (so mixins each keep theirs), and each distinct function once.

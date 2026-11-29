@@ -90,6 +90,7 @@ GO2_LAYOUT = Row(
 )
 
 GO2_MANIFEST = {
+    "rpcs": [],
     "version": 1,
     "channels": [
         {

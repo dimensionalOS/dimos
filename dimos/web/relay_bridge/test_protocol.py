@@ -20,6 +20,7 @@ import struct
 
 import pytest
 
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
 from dimos.web.relay_bridge.locate import find_web_dir
 from dimos.web.relay_bridge.protocol import (
     CONTROL_CHANNEL,
@@ -30,11 +31,13 @@ from dimos.web.relay_bridge.protocol import (
     MAX_MID_LEN,
     MAX_PUB_DATA_BYTES,
     MAX_REQUEST_ID_LEN,
+    MAX_RPC_DATA_BYTES,
     MAX_RTC_TRACKS,
     MAX_SDP_LEN,
     MAX_TOKEN_LEN,
     PROTOCOL_VERSION,
     RESERVED_CHANNEL_PREFIX,
+    RPC_TIMEOUT,
     ControlFrameReader,
     DataFrameStreamError,
     DataFrameStreamReader,
@@ -81,6 +84,16 @@ DATA = _vectors("data_frames.json")
 )
 def test_topic_messages_reject_shared_invalid_wire_vectors(vector):
     assert decode_datagram(json.dumps(vector["message"]).encode()) is None
+
+
+def test_rpc_limits_and_invalid_messages_match_the_wire_fixtures():
+    fixture = json.loads((FIXTURES / "rpc.json").read_text())
+    assert set(fixture["reserved"]) == ORCHESTRATION_METHODS
+    assert fixture["limits"]["controlBytes"] == MAX_CONTROL_PAYLOAD_BYTES
+    assert fixture["limits"]["dataBytes"] == MAX_RPC_DATA_BYTES
+    assert fixture["limits"]["timeoutMs"] == RPC_TIMEOUT * 1000
+    for frame in fixture["invalid"]:
+        assert decode_datagram(json.dumps(frame).encode()) is None, frame
 
 
 def test_advertised_profile_options_match_the_fixture_table():

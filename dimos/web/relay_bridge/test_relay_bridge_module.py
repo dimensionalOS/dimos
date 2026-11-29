@@ -86,6 +86,7 @@ def test_manifest_and_robot_info_content() -> None:
     # A video panel for the camera and a map2d panel binding costmap + pose;
     # rates and quality flow from the config fields.
     assert default_manifest(config, ("color_image", "odom", "global_costmap")) == {
+        "rpcs": [],
         "version": 1,
         "channels": [
             {
@@ -821,6 +822,21 @@ def test_start_with_authored_manifest_rates_and_quality(monkeypatch) -> None:
         assert wait_until(lambda: qualities == [33])
     finally:
         stop_module(module)
+
+
+@pytest.mark.parametrize("bindings", [{}, {"Reader.read": "app.Reader.another"}])
+def test_start_rejects_hand_written_rpc_manifest_without_matching_binding(bindings):
+    manifest = {
+        "version": 1,
+        "channels": [],
+        "rpcs": [{"id": "Reader.read", "params": [], "returnType": None}],
+    }
+    bridge = RelayBridgeModule(robot_id="unit-bot", manifest=manifest, rpc_bindings=bindings)
+    try:
+        with pytest.raises(ValueError, match="RPC"):
+            bridge.start()
+    finally:
+        stop_module(bridge)
 
 
 def test_start_with_invalid_manifest_fails(monkeypatch) -> None:

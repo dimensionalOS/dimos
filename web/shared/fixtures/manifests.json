@@ -1,6 +1,132 @@
 {
   "vectors": [
     {
+      "name": "rpc",
+      "data": {
+        "version": 1,
+        "channels": [],
+        "rpcs": [
+          {
+            "id": "Inspector.read",
+            "params": [
+              {
+                "name": "x",
+                "type": null,
+                "kind": "POSITIONAL_OR_KEYWORD",
+                "required": true
+              }
+            ],
+            "returnType": "None"
+          }
+        ]
+      },
+      "manifest": {
+        "version": 1,
+        "rpcs": [
+          {
+            "id": "Inspector.read",
+            "params": [
+              {
+                "name": "x",
+                "type": null,
+                "kind": "POSITIONAL_OR_KEYWORD",
+                "required": true
+              }
+            ],
+            "returnType": "None"
+          }
+        ],
+        "channels": [],
+        "panels": [],
+        "layout": null,
+        "pages": []
+      }
+    },
+    {
+      "name": "duplicate_rpc",
+      "data": {
+        "version": 1,
+        "channels": [],
+        "rpcs": [
+          {
+            "id": "Inspector.read",
+            "params": [
+              {
+                "name": "x",
+                "type": null,
+                "kind": "POSITIONAL_OR_KEYWORD",
+                "required": true
+              }
+            ],
+            "returnType": "None"
+          },
+          {
+            "id": "Inspector.read",
+            "params": [
+              {
+                "name": "x",
+                "type": null,
+                "kind": "POSITIONAL_OR_KEYWORD",
+                "required": true
+              }
+            ],
+            "returnType": "None"
+          }
+        ]
+      },
+      "error": "invalid_rpc"
+    },
+    {
+      "name": "duplicate_rpc_parameter",
+      "data": {
+        "version": 1,
+        "channels": [],
+        "rpcs": [
+          {
+            "id": "Inspector.read",
+            "params": [
+              {
+                "name": "x",
+                "type": null,
+                "kind": "POSITIONAL_OR_KEYWORD",
+                "required": true
+              },
+              {
+                "name": "x",
+                "type": null,
+                "kind": "POSITIONAL_OR_KEYWORD",
+                "required": true
+              }
+            ],
+            "returnType": "None"
+          }
+        ]
+      },
+      "error": "invalid_rpc"
+    },
+    {
+      "name": "invalid_rpc_kind",
+      "data": {
+        "version": 1,
+        "channels": [],
+        "rpcs": [
+          {
+            "id": "Inspector.read",
+            "params": [
+              {
+                "name": "x",
+                "type": null,
+                "kind": "other",
+                "required": true
+              }
+            ],
+            "returnType": "None"
+          }
+        ]
+      },
+      "error": "invalid_shape"
+    },
+    {
       "name": "channels_only",
       "data": {
         "version": 1,
@@ -21,6 +147,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "color_image",
@@ -56,6 +183,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [],
         "panels": [],
         "layout": null,
@@ -130,6 +258,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "color_image",
@@ -243,6 +372,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "odom",
@@ -537,6 +667,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "odom",
@@ -604,6 +735,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "human_input",
@@ -639,6 +771,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "human_input",
@@ -672,6 +805,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "odom",
@@ -707,6 +841,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "human_input",
@@ -914,6 +1049,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "color_image",
@@ -977,6 +1113,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "lcm_pose",
@@ -1139,6 +1276,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "odom",
@@ -1461,6 +1599,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "color_image",
@@ -1543,6 +1682,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "global_costmap",
@@ -1605,6 +1745,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "global_costmap",
@@ -1862,6 +2003,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "global_map",
@@ -1929,6 +2071,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "global_map",
@@ -2168,6 +2311,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "tele_cmd_vel",
@@ -2379,6 +2523,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "odom",
@@ -2453,6 +2598,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "color_image",
@@ -2565,6 +2711,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "color_image",
@@ -2657,6 +2804,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "odom",
@@ -3304,6 +3452,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "odom",
@@ -3374,6 +3523,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "color_image",
@@ -3604,6 +3754,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "human_input",
@@ -3963,6 +4114,7 @@
       },
       "manifest": {
         "version": 1,
+        "rpcs": [],
         "channels": [
           {
             "ch": "resource_stats",

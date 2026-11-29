@@ -34,6 +34,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
+
 Delivery = Literal["latest", "reliable"]
 # Flow direction seen from the viewer: rx = robot->viewer; tx (teleop, chat)
 # arrives with later tickets.
@@ -108,7 +110,29 @@ class PanelSpec(_ManifestModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class RpcMessageType(_ManifestModel):
+    wireType: str
+    inputs: list[Literal["lcm", "fields"]]
+
+
+class RpcParam(_ManifestModel):
+    name: str = Field(min_length=1, max_length=MAX_MANIFEST_ID_LEN)
+    type: str | None
+    kind: Literal[
+        "POSITIONAL_ONLY", "POSITIONAL_OR_KEYWORD", "VAR_POSITIONAL", "KEYWORD_ONLY", "VAR_KEYWORD"
+    ]
+    required: bool
+    message: RpcMessageType | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class RpcDescriptor(_ManifestModel):
+    id: str = Field(min_length=1, max_length=MAX_MANIFEST_ID_LEN)
+    params: list[RpcParam]
+    returnType: str | None
+
+
 class Manifest(_ManifestModel):
+    rpcs: list[RpcDescriptor] = Field(default_factory=list)
     version: int | float
     channels: list[ChannelSpec]
     panels: list[PanelSpec] = Field(default_factory=list)
@@ -238,6 +262,21 @@ def parse_manifest(data: Any) -> Manifest:
         )
     except ValidationError as e:
         raise ManifestError("invalid_shape", str(e)) from e
+
+    ids: set[str] = set()
+    for rpc in manifest.rpcs:
+        instance, _, method = rpc.id.rpartition(".")
+        if (
+            not instance
+            or not method.isidentifier()
+            or method.startswith("_")
+            or method in ORCHESTRATION_METHODS
+            or rpc.id in ids
+        ):
+            raise ManifestError("invalid_rpc", f"invalid or duplicate RPC id {rpc.id!r}")
+        ids.add(rpc.id)
+        if len({param.name for param in rpc.params}) != len(rpc.params):
+            raise ManifestError("invalid_rpc", f"duplicate parameter in {rpc.id}")
 
     ch_ids: dict[str, ChannelSpec] = {}
     for spec in manifest.channels:

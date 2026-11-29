@@ -406,6 +406,22 @@ const controlMsgs: Record<string, Msg> = {
     },
   },
   // Watch reply for a robot that registered without a manifest.
+  rpc_call: {
+    t: "rpc_call",
+    id: "viewer-1",
+    method: "Inspector.inspect",
+    args: { scale: 2 },
+    lcmArgs: { sample: "AQI=" },
+  },
+  rpc_result: { t: "rpc_result", id: "viewer-1", value: null },
+  rpc_error: {
+    t: "rpc_error",
+    id: "viewer-1",
+    code: "rpc_invalid_args",
+    message: "bad message",
+    outcome: "rejected",
+  },
+  rpc_watch: { t: "manifest", robotId: "robot", rpcMode: "declared" },
   manifest_reply_bare: { t: "manifest", robotId: "arm-01" },
   sub: { t: "sub", ch: "color_image" },
   unsub: { t: "unsub", ch: "color_image" },
@@ -687,7 +703,24 @@ const pChat = {
 };
 const pPose = { id: "pose", kind: "readout", channels: ["odom"] };
 const longId = "x".repeat(65);
+const rpcDescriptor = {
+  id: "Inspector.read",
+  params: [{ name: "x", type: null, kind: "POSITIONAL_OR_KEYWORD", required: true }],
+  returnType: "None",
+};
 const manifestCases: Record<string, unknown> = {
+  rpc: { version: 1, channels: [], rpcs: [rpcDescriptor] },
+  duplicate_rpc: { version: 1, channels: [], rpcs: [rpcDescriptor, rpcDescriptor] },
+  duplicate_rpc_parameter: {
+    version: 1,
+    channels: [],
+    rpcs: [{ ...rpcDescriptor, params: [...rpcDescriptor.params, ...rpcDescriptor.params] }],
+  },
+  invalid_rpc_kind: {
+    version: 1,
+    channels: [],
+    rpcs: [{ ...rpcDescriptor, params: [{ ...rpcDescriptor.params[0], kind: "other" }] }],
+  },
   channels_only: { version: 1, channels: [chImage, chOdom] },
   empty: { version: 1, channels: [] },
   full: {

@@ -67,7 +67,26 @@ export interface ColNode {
 }
 export type LayoutNode = string | RowNode | ColNode;
 
+export type RpcParamKind =
+  | "POSITIONAL_ONLY"
+  | "POSITIONAL_OR_KEYWORD"
+  | "VAR_POSITIONAL"
+  | "KEYWORD_ONLY"
+  | "VAR_KEYWORD";
+export interface RpcParam {
+  name: string;
+  type: string | null;
+  kind: RpcParamKind;
+  required: boolean;
+  message?: { wireType: string; inputs: ("lcm" | "fields")[] };
+}
+export interface RpcDescriptor {
+  id: string;
+  params: RpcParam[];
+  returnType: string | null;
+}
 export interface Manifest {
+  rpcs: RpcDescriptor[];
   version: 1;
   channels: ChannelSpec[];
   panels: PanelSpec[];
@@ -151,6 +170,71 @@ function isPanelSpec(value: unknown): value is RawPanelSpec {
     value.channels.every((ch) => typeof ch === "string") &&
     (value.params === undefined || isRecord(value.params))
   );
+}
+
+const orchestration = new Set([
+  "build",
+  "start",
+  "stop",
+  "set_module_ref",
+  "set_transport",
+  "on_system_modules",
+  "on_system_modules_ready",
+]);
+export function publicRpc(method: string): boolean {
+  const i = method.lastIndexOf(".");
+  const name = method.slice(i + 1);
+  return method.length <= MAX_MANIFEST_ID_LEN && i > 0 &&
+    /^[\p{ID_Start}][\p{ID_Continue}]*$/u.test(name) && !orchestration.has(name);
+}
+
+function parseRpcs(raw: unknown): RpcDescriptor[] {
+  if (raw === undefined) return [];
+  const shape = () => new ManifestError("invalid_shape", "invalid RPC descriptor");
+  if (!Array.isArray(raw)) throw shape();
+  const ids = new Set<string>();
+  return raw.map((r) => {
+    if (
+      !isRecord(r) || typeof r.id !== "string" || !boundedId(r.id) ||
+      !Array.isArray(r.params) || !(r.returnType === null || typeof r.returnType === "string")
+    ) throw shape();
+    if (ids.has(r.id) || !publicRpc(r.id)) {
+      throw new ManifestError("invalid_rpc", "invalid or duplicate RPC id");
+    }
+    ids.add(r.id);
+    const names = new Set<string>();
+    const params = r.params.map((p): RpcParam => {
+      if (
+        !isRecord(p) || typeof p.name !== "string" || !boundedId(p.name) ||
+        !(typeof p.type === "string" || p.type === null) || typeof p.required !== "boolean" ||
+        ![
+          "POSITIONAL_ONLY",
+          "POSITIONAL_OR_KEYWORD",
+          "VAR_POSITIONAL",
+          "KEYWORD_ONLY",
+          "VAR_KEYWORD",
+        ].includes(String(p.kind))
+      ) throw shape();
+      if (names.has(p.name)) throw new ManifestError("invalid_rpc", "duplicate parameter");
+      names.add(p.name);
+      const result: RpcParam = {
+        name: p.name,
+        type: p.type,
+        kind: p.kind as RpcParamKind,
+        required: p.required,
+      };
+      if (p.message !== undefined && p.message !== null) {
+        const m = p.message;
+        if (
+          !isRecord(m) || typeof m.wireType !== "string" || !Array.isArray(m.inputs) ||
+          !m.inputs.every((k) => k === "lcm" || k === "fields")
+        ) throw shape();
+        result.message = { wireType: m.wireType, inputs: [...m.inputs] };
+      }
+      return result;
+    });
+    return { id: r.id, params, returnType: r.returnType };
+  });
 }
 
 function boundedId(s: string): boolean {
@@ -279,6 +363,7 @@ export function parseManifest(value: unknown): Manifest {
       `manifest version ${value.version} is not supported`,
     );
   }
+  const rpcs = parseRpcs(value.rpcs);
   const rawChannels = value.channels;
   const rawPanels = value.panels === undefined ? [] : value.panels;
   if (
@@ -494,6 +579,7 @@ export function parseManifest(value: unknown): Manifest {
 
   return {
     version: MANIFEST_VERSION,
+    rpcs,
     channels: channels.map((spec) => ({
       ch: spec.ch,
       dir: dirOf(spec),

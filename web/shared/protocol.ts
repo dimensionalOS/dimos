@@ -34,6 +34,7 @@ export * from "./topics.ts";
 
 // Channel/manifest domain types live in manifest.ts; re-exported so protocol
 // consumers keep a single import surface.
+export { publicRpc } from "./manifest.ts";
 export type { ChannelSpec, Delivery, Dir, PanelSpec, Publish } from "./manifest.ts";
 export { RESERVED_CHANNEL_PREFIX, TRACK_ENCODING } from "./manifest.ts";
 
@@ -119,7 +120,72 @@ export interface RobotInfo {
 // being silently dropped here.
 export type RobotManifest = Record<string, unknown>;
 
+export type RpcMode = "local" | "declared";
+export type RpcOutcome = "rejected" | "failed" | "unknown";
+export const RPC_TIMEOUT_MS = 120_000;
+export const RPC_GRACE_MS = 2_000;
+export const MAX_RPC_DATA_BYTES = MAX_PUB_DATA_BYTES;
+export const MAX_PENDING_PER_VIEWER = 16;
+export const MAX_PENDING_BYTES_PER_VIEWER = 256 * 1024;
+export const MAX_PENDING_PER_ROBOT = 64;
+export const MAX_PENDING_BYTES_PER_ROBOT = 1024 * 1024;
+
+export interface RpcCallMsg {
+  t: "rpc_call";
+  id: string;
+  method: string;
+  args: Record<string, JsonValue>;
+  lcmArgs?: Record<string, string>;
+}
+export interface RpcResultMsg {
+  t: "rpc_result";
+  id: string;
+  value: JsonValue;
+}
+export interface RpcErrorMsg {
+  t: "rpc_error";
+  id: string;
+  code: string;
+  message: string;
+  outcome: RpcOutcome;
+}
+
+export function rpcArgsBytes(msg: Pick<RpcCallMsg, "args" | "lcmArgs">): number {
+  return new TextEncoder().encode(JSON.stringify({ args: msg.args, lcmArgs: msg.lcmArgs })).length;
+}
+
+export function negotiatedRpcMode(
+  relay: RpcMode | undefined,
+  bridge: RpcMode | undefined,
+): RpcMode | undefined {
+  if (!relay || !bridge) return undefined;
+  return relay === "local" && bridge === "local" ? "local" : "declared";
+}
+
+export function rpcJsonValid(value: JsonValue, result: boolean, depth = 0): boolean {
+  if (depth > 100) return false;
+  if (typeof value === "number") {
+    return Number.isFinite(value) &&
+      (!result || !Number.isInteger(value) || Number.isSafeInteger(value));
+  }
+  if (value === null || typeof value !== "object") return true;
+  return Object.values(value).every((v) => rpcJsonValid(v, result, depth + 1));
+}
+
+export function rpcArgsValid(msg: RpcCallMsg): boolean {
+  return rpcJsonValid(msg.args, false) &&
+    Object.entries(msg.lcmArgs ?? {}).every(([name, value]) => {
+      if (Object.hasOwn(msg.args, name)) return false;
+      try {
+        return btoa(atob(value)) === value;
+      } catch {
+        return false;
+      }
+    });
+}
+
 export interface HelloMsg {
+  rpcMode?: RpcMode;
   t: "hello";
   v: number;
   role: Role;
@@ -173,6 +239,7 @@ export interface WatchMsg {
 }
 
 export interface ManifestMsg {
+  rpcMode?: RpcMode;
   t: "manifest";
   robotId: string;
   // Absent = the robot registered without a manifest.
@@ -330,7 +397,16 @@ export type SessionMsg = RobotsMsg | WatchMsg | ManifestMsg | SubMsg | UnsubMsg 
 export type TeleopMsg = TwistMsg | StopMsg | TeleopStartMsg | TeleopStartedMsg | TeleopStopMsg;
 export type PublishMsg = PubMsg | PubAckMsg | PubNackMsg;
 export type RtcMsg = RtcIceMsg | RtcOfferMsg | RtcAnswerMsg | RtcStalledMsg;
-export type Msg = ControlMsg | SessionMsg | TeleopMsg | PublishMsg | RtcMsg | TopicMsg;
+export type Msg =
+  | ControlMsg
+  | SessionMsg
+  | TeleopMsg
+  | PublishMsg
+  | RpcCallMsg
+  | RpcResultMsg
+  | RpcErrorMsg
+  | RtcMsg
+  | TopicMsg;
 
 // Data-plane frame header. `delivery` tells the relay how to forward frames
 // on an authorized topic route; declared channels use manifest delivery.
@@ -377,6 +453,9 @@ const MSG_FIELDS: Record<string, Record<string, "string" | "number">> = {
   teleop_start: {},
   teleop_started: {},
   teleop_stop: {},
+  rpc_call: { id: "string", method: "string" },
+  rpc_result: { id: "string" },
+  rpc_error: { id: "string", code: "string", message: "string", outcome: "string" },
   pub: { id: "string", ch: "string" },
   pub_ack: { id: "string", ch: "string", relayTs: "number", bridgeTs: "number" },
   pub_nack: { id: "string", code: "string", message: "string" },
@@ -409,6 +488,7 @@ function isRobotInfo(value: unknown): value is RobotInfo {
 const absentOrNumber = (v: unknown) => v === undefined || typeof v === "number";
 const requestIdOk = (v: unknown) =>
   typeof v === "string" && v.length >= 1 && v.length <= MAX_REQUEST_ID_LEN;
+const rpcModeOk = (v: unknown) => v === undefined || v === "local" || v === "declared";
 const tokenOk = (v: unknown) => typeof v === "string" && v.length <= MAX_TOKEN_LEN;
 const sdpOk = (v: unknown) => typeof v === "string" && v.length >= 1 && v.length <= MAX_SDP_LEN;
 const absentOrString = (v: unknown) => v === undefined || typeof v === "string";
@@ -422,6 +502,7 @@ const isRtcTrack = (v: unknown) =>
   typeof v.mid === "string" && v.mid.length >= 1 && v.mid.length <= MAX_MID_LEN;
 const MSG_VALIDATORS: Record<string, (value: Record<string, unknown>) => boolean> = {
   hello: (v) =>
+    rpcModeOk(v.rpcMode) &&
     (v.robot === undefined || isRobotInfo(v.robot)) &&
     (v.manifest === undefined || isRecord(v.manifest)) &&
     (v.token === undefined || tokenOk(v.token)) &&
@@ -431,12 +512,19 @@ const MSG_VALIDATORS: Record<string, (value: Record<string, unknown>) => boolean
   pong: (v) => v.aborted === undefined || topicGenerationOk(v.aborted),
   error: (v) => v.requestId === undefined || requestIdOk(v.requestId),
   robots: (v) => Array.isArray(v.robots) && v.robots.every(isRobotInfo),
-  manifest: (v) => v.manifest === undefined || isRecord(v.manifest),
+  manifest: (v) => rpcModeOk(v.rpcMode) && (v.manifest === undefined || isRecord(v.manifest)),
   subs: (v) => Array.isArray(v.chs) && v.chs.every((c) => typeof c === "string"),
   twist: (v) => absentOrNumber(v.gen),
   stop: (v) => absentOrNumber(v.gen),
   teleop_start: (v) => absentOrNumber(v.gen),
   teleop_stop: (v) => absentOrNumber(v.gen),
+  rpc_call: (v) =>
+    requestIdOk(v.id) && isRecord(v.args) &&
+    (v.lcmArgs === undefined ||
+      (isRecord(v.lcmArgs) && Object.values(v.lcmArgs).every((x) => typeof x === "string"))),
+  rpc_result: (v) => requestIdOk(v.id) && Object.hasOwn(v, "value"),
+  rpc_error: (v) =>
+    requestIdOk(v.id) && ["rejected", "failed", "unknown"].includes(String(v.outcome)),
   pub: (v) => requestIdOk(v.id) && v.data !== undefined && absentOrNumber(v.clientTs),
   pub_ack: (v) => requestIdOk(v.id),
   pub_nack: (v) => requestIdOk(v.id),

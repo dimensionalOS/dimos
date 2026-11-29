@@ -34,8 +34,9 @@ extra; only cockpit() touches the relay bridge module.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field, replace
+import inspect
 import json
 import math
 import sys
@@ -48,11 +49,13 @@ else:
 
 from dimos_lcm.std_msgs import Bool
 
+from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
 from dimos.web.codecs import is_generic_lcm_encoding
-from dimos.web.lcm_codec import default_encoding, export_schema, schema_class_for
+from dimos.web.lcm_codec import default_encoding, export_schema, rpc_message_input, schema_class_for
 from dimos.web.relay_bridge.manifest import (
     MANIFEST_VERSION,
     MAX_MANIFEST_ID_LEN,
@@ -884,16 +887,79 @@ def build_manifest_data(
             }
             for request in ordered
         ],
+        "rpcs": [],
         "panels": panels_out,
         "layout": layout_node,
         "pages": page_ids,
     }
 
 
+@dataclass(frozen=True)
+class Rpc:
+    """Expose a public module method under its deployed instance name."""
+
+    method: Callable[..., Any]
+    instance: str | None = None
+    id: str = field(init=False)
+    defining_method: str = field(init=False)
+    descriptor: dict[str, Any] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        name = getattr(self.method, "__name__", "")
+        owner, _, _ = getattr(self.method, "__qualname__", "").rpartition(".")
+        if (
+            not owner
+            or owner.endswith("<locals>")
+            or not getattr(self.method, "__rpc__", False)
+            or name.startswith("_")
+            or name in ORCHESTRATION_METHODS
+        ):
+            raise ValueError(f"{self.method!r} must be a public module RPC")
+        if self.instance is not None and (not isinstance(self.instance, str) or not self.instance):
+            raise ValueError(f"{owner}.{name}: expected a nonempty instance name")
+        cls: Any = sys.modules.get(self.method.__module__)
+        for part in owner.split("."):
+            cls = getattr(cls, part, None)
+        skip_receiver = None
+        if cls is not None:
+            member = getattr(cls, name, None)
+            if getattr(member, "__func__", member) is not getattr(
+                self.method, "__func__", self.method
+            ):
+                raise ValueError(f"{owner}.{name} is not the declared implementation")
+            skip_receiver = inspect.isfunction(
+                inspect.getattr_static(cls, name)
+            ) and not inspect.ismethod(self.method)
+        instance = self.instance or owner.rsplit(".", 1)[-1]
+        public_id = f"{instance}.{name}"
+        info = extract_rpc_info(self.method, skip_receiver=skip_receiver)
+        params: list[dict[str, Any]] = []
+        for param in info.params:
+            required = param.default is None and param.kind not in ("VAR_POSITIONAL", "VAR_KEYWORD")
+            if required and param.kind == "POSITIONAL_ONLY":
+                raise ValueError(f"{public_id}: {param.name} must accept named arguments")
+            wire: dict[str, Any] = {
+                "name": param.name,
+                "type": param.type_name,
+                "kind": param.kind,
+                "required": required,
+            }
+            message = rpc_message_input(param.annotation)
+            if message is not None:
+                wire["message"] = message
+            params.append(wire)
+        object.__setattr__(self, "id", public_id)
+        object.__setattr__(self, "defining_method", info.defining_method)
+        object.__setattr__(
+            self, "descriptor", {"id": public_id, "params": params, "returnType": info.return_type}
+        )
+
+
 def cockpit(
     layout: Panel | Row | Col | None = None,
     pages: Sequence[Panel] = (),
     channels: Sequence[Channel] = (),
+    rpcs: Sequence[Rpc] = (),
 ) -> Blueprint:
     """Cockpit blueprint for the given layout (default: `_default_preset`)
     plus explicitly exposed channels.
@@ -934,7 +1000,7 @@ def cockpit(
         ) from e
     from dimos.web.codecs import resolve_decoder, resolve_encoder
 
-    layout = _default_preset() if layout is None and not declared else layout
+    layout = _default_preset() if layout is None and not declared and not rpcs else layout
     # Explicit declarations must agree with the panel; build_manifest_data
     # checks the wire requirements. Bridge flags are combined below.
     panel_channels = [
@@ -972,6 +1038,9 @@ def cockpit(
     )
     # The domain parser is the authority; authoring bugs must fail at
     # blueprint definition time, not at robot start.
+    if not all(isinstance(rpc, Rpc) for rpc in rpcs):
+        raise ValueError("rpcs must contain Rpc(method) declarations")
+    data["rpcs"] = [rpc.descriptor for rpc in rpcs]
     parse_manifest(data)
 
     specs: list[RuntimeChannelSpec] = []
@@ -1042,7 +1111,11 @@ def cockpit(
     # Generated classes carry only the custom ports; the built-ins are
     # inherited. No custom streams means the plain static class.
     module_class = make_relay_bridge_class(ports) if ports else RelayBridgeModule
-    blueprint = module_class.blueprint(manifest=data, channels=tuple(specs))
+    blueprint = module_class.blueprint(
+        manifest=data,
+        channels=tuple(specs),
+        rpc_bindings={rpc.id: rpc.defining_method for rpc in rpcs},
+    )
     if any(isinstance(p, Stats) for p in (*_panels(layout), *_panels(tuple(pages)))):
         # Blueprint-level config is the lowest-precedence source, applied by
         # ModuleCoordinator.build before the worker pool (and its
