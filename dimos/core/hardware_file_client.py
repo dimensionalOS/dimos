@@ -29,6 +29,7 @@ from dimos.core.hardware_files import (
 )
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.files.File import File
+from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.usd_utils.assets import asset_hash
 from dimos.robot.assets.usd_utils.pxr import load_pxr
 from dimos.utils.logging_config import setup_logger
@@ -41,7 +42,7 @@ HARDWARE_FILES_CACHE = CACHE_DIR / "hardware_files"
 def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> Path:
     """The local ``hardware.usda`` of the HardwareModule in ``namespace``, with every file it reaches beside it."""
     request_topic, response_topic = hardware_file_topics(namespace)
-    requests = make_transport(request_topic, File)
+    requests = make_transport(request_topic, String)
     responses = make_transport(response_topic, File)
     requests.start()
     responses.start()
@@ -65,7 +66,7 @@ def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> 
 class _Fetching:
     """Fire-and-forget requests for whatever the tree still lacks, re-walked on every reply until nothing is outstanding."""
 
-    def __init__(self, namespace: str, cache: Path, publish: Callable[[File], None]) -> None:
+    def __init__(self, namespace: str, cache: Path, publish: Callable[[String], None]) -> None:
         self.namespace = namespace
         self.cache = cache
         self.done = threading.Event()
@@ -76,7 +77,6 @@ class _Fetching:
         self._publish = publish
         self._lock = threading.Lock()
         self._asked: set[str] = set()
-        self._unprovided: set[str] = set()
         self._declared: dict[str, str | None] = {}
         # Files with no declared sha256, written into the tree by this fetch.
         self._received: set[Path] = set()
@@ -98,25 +98,19 @@ class _Fetching:
 
     def _take(self, reply: File) -> None:
         uri, data = reply.uri, reply.data
+        if uri != HARDWARE_USD and uri not in self._declared:
+            # Not asked for by this fetch: another asker's.
+            return
+        declared = self._declared.get(uri)
+        # Empty is what the module cannot provide; a file with a declared sha256 fails its hash instead.
+        if not data and declared is None:
+            raise RuntimeError(f"the HardwareModule in {self.namespace!r} cannot provide {uri!r}")
         if uri == HARDWARE_USD:
-            if data is None:
-                raise RuntimeError(
-                    f"the HardwareModule in {self.namespace!r} cannot provide its USD here"
-                )
             # Announced whole when the module can answer, so what was asked before then is asked again.
             self.usd = _write(self.cache / _hex(asset_hash(data)) / HARDWARE_USD, data)
             self.tree = self.usd.parent
             self._asked.clear()
-            self._unprovided.clear()
-        elif uri not in self._declared:
-            # Not asked for by this fetch: another asker's.
-            return
-        elif data is None:
-            logger.warning(
-                f"the HardwareModule in {self.namespace!r} cannot provide {uri!r}, so it is skipped"
-            )
-            self._unprovided.add(uri)
-        elif (declared := self._declared[uri]) is None:
+        elif declared is None:
             self._received.add(_write(self.tree / uri, data))
         elif asset_hash(data) != declared:
             raise ValueError(
@@ -140,7 +134,7 @@ class _Fetching:
             fresh = [uri for uri in wanted if uri not in self._asked]
             self._asked |= set(fresh)
         for uri in fresh:
-            self._publish(File(uri))
+            self._publish(String(uri))
 
     def _fail(self, error: Exception) -> None:
         self.failure = error
@@ -156,7 +150,7 @@ class _Fetching:
         while layers:
             uri, stored = layers.pop()
             for reached, declared in self._names(uri, stored).items():
-                if reached in visited or reached in self._unprovided:
+                if reached in visited:
                     continue
                 visited.add(reached)
                 self._declared[reached] = declared
