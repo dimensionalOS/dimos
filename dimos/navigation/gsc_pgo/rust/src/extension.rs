@@ -34,6 +34,9 @@ pub struct PendingExtension {
     pub(crate) ratio: f64,
     pub(crate) look_alike_seeds: Vec<LookAlikeSeed>,
     pub(crate) base: f64,
+    /// Its log posterior odds after the single scan (nats): the single scan's evidence minus its prior cost, the target
+    /// against none of these (the look-alikes, not fitted yet, can only lower it); the verification buffer ranks by it.
+    pub(crate) odds: f64,
     pub(crate) fast_s: f64,
 }
 

@@ -229,6 +229,12 @@ pub fn pass_group_sizes(ends: &[(usize, usize)], span: usize) -> Vec<usize> {
     roots.iter().map(|&r| size[r]).collect()
 }
 
+/// Whether a closure with `ends` (target, source) falls in the pass group of any of `others`: both ends within `span`
+/// of one's (the link `pass_group_sizes` chains on), so the solve would count it in that group's one measurement.
+pub fn in_pass_group_of(ends: (usize, usize), others: &[(usize, usize)], span: usize) -> bool {
+    others.iter().any(|other| ends.0.abs_diff(other.0) <= span && ends.1.abs_diff(other.1) <= span)
+}
+
 /// Rule: closures in one pass group (span 2·`target_half_range(1)`) share one error, so each covariance is × its size.
 pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config) -> Vec<Edge> {
     let sizes = pass_group_sizes(ends, 2 * config.target_half_range(1));

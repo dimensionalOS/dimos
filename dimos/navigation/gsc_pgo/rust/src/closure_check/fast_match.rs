@@ -298,6 +298,7 @@ impl ClosureSearch {
                 ratio,
                 look_alike_seeds,
                 base,
+                odds: evidence - single_required,
                 fast_s: 0.0,
             }));
         }

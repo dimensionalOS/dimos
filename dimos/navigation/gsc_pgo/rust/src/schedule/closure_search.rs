@@ -223,24 +223,35 @@ impl GscPgo {
             self.dispatch_verification(pending, order);
         }
         while self.verification_buffer.len() > self.config.verification_buffer_slots {
-            let worst = self.verification_rank(false);
+            let worst = self.verification_drop();
             let (pending, _) = self.verification_buffer.remove(worst);
             self.verification_dropped += 1;
             self.finish_closure_search(ClosureSearchResult::dropped(*pending));
         }
     }
-    /// Index of the best (or worst) verification entry by confidence ratio, earlier dispatch winning ties.
+    /// Index of the best verification entry: the highest log posterior odds after its single scan (the statistic the
+    /// verification decides on), earlier dispatch winning ties.
     fn verification_rank(&self, best: bool) -> usize {
-        let key = |i: usize| (self.verification_buffer[i].0.ratio, std::cmp::Reverse(self.verification_buffer[i].1));
-        let cmp = |a: &usize, b: &usize| {
-            let (ka, kb) = (key(*a), key(*b));
-            ka.0.total_cmp(&kb.0).then(ka.1.cmp(&kb.1))
-        };
+        let entries = self.verification_entries();
         if best {
-            (0..self.verification_buffer.len()).max_by(cmp).expect("not empty")
+            best_verification(&entries)
         } else {
-            (0..self.verification_buffer.len()).min_by(cmp).expect("not empty")
+            drop_verification(&entries, &[], 0)
         }
+    }
+    /// Index of the verification entry to drop (`drop_verification`), against the committed closures' ends.
+    fn verification_drop(&self) -> usize {
+        let committed: Vec<(usize, usize)> = (0..self.committed_closures.len())
+            .map(|i| (self.committed_closures.fixed(i).target_id, self.committed_closures.fixed(i).source_id))
+            .collect();
+        drop_verification(&self.verification_entries(), &committed, 2 * self.config.target_half_range(1))
+    }
+    /// Each buffered verification's (odds, dispatch order, (target, source)).
+    fn verification_entries(&self) -> Vec<(f64, u64, (usize, usize))> {
+        self.verification_buffer
+            .iter()
+            .map(|(pending, order)| (pending.odds, *order, (pending.search.target_idx, pending.diag.source_id)))
+            .collect()
     }
     fn dispatch_closure_search(&mut self, kind: JobKind) {
         let Some(mut search) = self.begin_closure_search() else {
@@ -464,4 +475,59 @@ impl GscPgo {
         (scans, source_points, target_points)
     }
 
+}
+
+/// Index of the entry (odds, dispatch order, ends) with the highest odds, earlier dispatch winning ties.
+fn best_verification(entries: &[(f64, u64, (usize, usize))]) -> usize {
+    (0..entries.len())
+        .max_by(|&a, &b| entries[a].0.total_cmp(&entries[b].0).then(entries[b].1.cmp(&entries[a].1)))
+        .expect("not empty")
+}
+
+/// Index of the entry to drop from a full verification buffer: first one whose pass group is already represented (by a
+/// committed closure or another buffered entry, `edges::in_pass_group_of` at `span`), since the solve counts the whole
+/// group as one measurement and it adds none; among those, or among all if none, the lowest odds, later dispatch first.
+fn drop_verification(entries: &[(f64, u64, (usize, usize))], committed: &[(usize, usize)], span: usize) -> usize {
+    let represented = |i: usize| {
+        let others: Vec<(usize, usize)> =
+            committed.iter().copied().chain(entries.iter().enumerate().filter(|&(k, _)| k != i).map(|(_, e)| e.2)).collect();
+        span > 0 && crate::solve::edges::in_pass_group_of(entries[i].2, &others, span)
+    };
+    let lowest = |pool: &mut dyn Iterator<Item = usize>| {
+        pool.min_by(|&a, &b| entries[a].0.total_cmp(&entries[b].0).then(entries[b].1.cmp(&entries[a].1)))
+    };
+    lowest(&mut (0..entries.len()).filter(|&i| represented(i)))
+        .or_else(|| lowest(&mut (0..entries.len())))
+        .expect("not empty")
+}
+
+#[cfg(test)]
+mod verification_buffer_tests {
+    use super::{best_verification, drop_verification};
+
+    /// The queue takes the highest log posterior odds first (whatever the old single-scan ratio said), earlier on ties.
+    #[test]
+    fn verification_runs_the_likeliest_place_first() {
+        let entries = [(2.5, 1, (100, 900)), (7.0, 2, (300, 950)), (7.0, 3, (500, 990)), (-1.0, 4, (700, 999))];
+        assert_eq!(best_verification(&entries), 1);
+    }
+
+    /// A full buffer drops a match whose pass group is already represented before any new one, even a likelier one;
+    /// with none represented it drops the lowest odds.
+    #[test]
+    fn a_full_buffer_drops_a_represented_pass_group_first() {
+        let span = 10;
+        // entry 0 is new (no closure near both its ends); entry 1 sits in a committed closure's pass group
+        let committed = [(304, 948)];
+        let entries = [(-1.0, 1, (100, 900)), (6.0, 2, (300, 950)), (3.0, 3, (700, 999))];
+        assert_eq!(drop_verification(&entries, &committed, span), 1);
+        // two buffered matches of one pass pair represent each other: the less likely one goes
+        let paired = [(4.0, 1, (100, 900)), (2.0, 2, (105, 906)), (-3.0, 3, (700, 999))];
+        assert_eq!(drop_verification(&paired, &[], span), 1);
+        // no group represented: the lowest odds, the later one on a tie
+        let separate = [(4.0, 1, (100, 900)), (-2.0, 2, (300, 950)), (-2.0, 3, (700, 999))];
+        assert_eq!(drop_verification(&separate, &[], span), 2);
+        // a closure that shares only one end is another pass group
+        assert_eq!(drop_verification(&entries, &[(304, 200)], span), 0);
+    }
 }
