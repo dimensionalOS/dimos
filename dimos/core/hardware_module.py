@@ -35,6 +35,7 @@ from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.tf.utils import check_frame_path
 from dimos.robot.assets.model import TfEdge, UsdModel
@@ -257,9 +258,9 @@ class HardwareModule(TfModule):
     config: HardwareModuleConfig
     # Frames of this hardware's USD that other hardware can mount onto.
     mounts: ClassVar[Mounts] = Mounts()
-    # A File with no data naming a file this hardware provides.
-    hardware_file_request: In[File]
-    # The whole file (no data for one it does not provide), and hardware.usda whole, announced once it can answer.
+    # The uri of a file this hardware provides.
+    hardware_file_request: In[String]
+    # The whole file (empty for one it does not provide), and hardware.usda whole, announced once it can answer.
     hardware_file_response: Out[File]
     # The edges that never move, once at start (not latched: only what listens then gets them).
     tf_static: Out[TFMessage]
@@ -354,7 +355,7 @@ class HardwareModule(TfModule):
         checked.add_done_callback(self._on_usd_checked)
 
     def _on_usd_checked(self, checked: Future[list[str]]) -> None:
-        # Without pxr nothing is checked or provided, which a reply with no data for hardware.usda says.
+        # Without pxr nothing is checked or provided, which an empty reply for hardware.usda says.
         if not isinstance(checked.exception(), ImportError) and checked.result():
             return
         try:
@@ -417,7 +418,7 @@ class HardwareModule(TfModule):
         usd = usd_under_namespace(named, self.namespace, root or None)
         return HardwareFiles(usd)
 
-    def _on_hardware_file_request(self, request: File) -> None:
+    def _on_hardware_file_request(self, request: String) -> None:
         # Unanswered until its USD passed the check: an asker then gets hardware.usda from the announcement.
         if not self._hardware_files_ready.is_set():
             return
@@ -425,10 +426,10 @@ class HardwareModule(TfModule):
         try:
             files = self._hardware_files
         except ImportError:
-            # No data: what this module cannot provide here.
-            self.hardware_file_response.publish(File(request.uri))
+            # Empty: what this module cannot provide here.
+            self.hardware_file_response.publish(File(request.data, b""))
             return
-        self.hardware_file_response.publish(files.reply(request))
+        self.hardware_file_response.publish(files.reply(request.data))
 
     @cached_property
     def tf_usd(self) -> UsdModel:

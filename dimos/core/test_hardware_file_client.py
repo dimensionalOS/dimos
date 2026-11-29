@@ -25,6 +25,7 @@ from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles, hardware_file
 from dimos.core.test_hardware_files import _FOREARM, _HULL, _robot
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.files.File import File
+from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.usd_utils.assets import asset_hash, resolve_usd_assets
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 
@@ -40,13 +41,13 @@ def _providing(robot: Path, namespace: str) -> Iterator[tuple[HardwareFiles, Cal
     )
     request_topic, response_topic = hardware_file_topics(namespace)
     requests, responses = (
-        make_transport(request_topic, File),
+        make_transport(request_topic, String),
         make_transport(response_topic, File),
     )
     requests.start()
     responses.start()
 
-    unsubscribe = requests.subscribe(lambda request: responses.publish(files.reply(request)))
+    unsubscribe = requests.subscribe(lambda request: responses.publish(files.reply(request.data)))
     try:
         yield files, lambda: responses.publish(files.announcement())
     finally:
@@ -85,7 +86,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
         listening = make_transport(f"/{namespace}/hardware_file_response", File)
         listening.start()
         unsubscribe = listening.subscribe(
-            lambda reply: fetched.append(reply.uri) if reply.data is not None else None
+            lambda reply: fetched.append(reply.uri) if reply.data else None
         )
         try:
             assert fetch_hardware_files(namespace, cache) == usd
@@ -165,16 +166,16 @@ def _answering(namespace: str, files: dict[str, bytes], cache: Path) -> list[str
     """Fetch from a module in ``namespace`` that answers with ``files`` as they are; the uris asked for."""
     request_topic, response_topic = hardware_file_topics(namespace)
     requests, responses = (
-        make_transport(request_topic, File),
+        make_transport(request_topic, String),
         make_transport(response_topic, File),
     )
     requests.start()
     responses.start()
     asked: list[str] = []
 
-    def answer(request: File) -> None:
-        asked.append(request.uri)
-        responses.publish(File(request.uri, files.get(request.uri)))
+    def answer(request: String) -> None:
+        asked.append(request.data)
+        responses.publish(File(request.data, files.get(request.data, b"")))
 
     unsubscribe = requests.subscribe(answer)
     try:
@@ -186,15 +187,21 @@ def _answering(namespace: str, files: dict[str, bytes], cache: Path) -> list[str
     return asked
 
 
-def test_a_layer_that_names_itself_is_fetched_once_and_one_not_provided_is_skipped(
-    tmp_path: Path,
-) -> None:
+def test_a_layer_that_names_itself_is_fetched_once(tmp_path: Path) -> None:
     layers = {
-        HARDWARE_USD: b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = [@a.usda@, @gone.usda@]\n)\n{\n}\n',
+        HARDWARE_USD: b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @a.usda@\n)\n{\n}\n',
         "a.usda": b'#usda 1.0\n\ndef Xform "a" (\n    prepend references = @a.usda@\n)\n{\n}\n',
     }
     asked = _answering(f"files_{uuid.uuid4().hex[:8]}", layers, tmp_path / "cache")
-    assert sorted(asked) == sorted([HARDWARE_USD, "a.usda", "gone.usda"])
+    assert sorted(asked) == sorted([HARDWARE_USD, "a.usda"])
+
+
+def test_a_file_the_module_cannot_provide_fails_the_fetch(tmp_path: Path) -> None:
+    layers = {
+        HARDWARE_USD: b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @gone.usda@\n)\n{\n}\n'
+    }
+    with pytest.raises(RuntimeError, match="cannot provide 'gone.usda'"):
+        _answering(f"files_{uuid.uuid4().hex[:8]}", layers, tmp_path / "cache")
 
 
 def test_a_file_that_does_not_hash_to_its_declared_sha256_fails_the_fetch(tmp_path: Path) -> None:
@@ -205,7 +212,7 @@ def test_a_file_that_does_not_hash_to_its_declared_sha256_fails_the_fetch(tmp_pa
 
 
 def test_a_module_that_cannot_provide_its_usd_fails_the_fetch(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="cannot provide its USD"):
+    with pytest.raises(RuntimeError, match="cannot provide 'hardware.usda'"):
         _answering(f"files_{uuid.uuid4().hex[:8]}", {}, tmp_path / "cache")
 
 
