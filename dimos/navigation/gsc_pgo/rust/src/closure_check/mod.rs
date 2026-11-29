@@ -266,14 +266,11 @@ impl ClosureSearch {
     fn seed_half_sector(&self) -> f64 {
         (std::f64::consts::PI / self.scan_context_config.n_sectors as f64).min(std::f64::consts::FRAC_PI_2)
     }
-    /// Where the search could have put a cloud, the extension's different-place alternative (`extension::AgreementSupport`):
-    /// the seed's support, within `closure_search_radius` of it and off in yaw by up to half a sector either way.
-    pub(crate) fn agreement_support(&self) -> crate::extension::AgreementSupport {
-        crate::extension::AgreementSupport {
-            radius: self.config.closure_search_radius,
-            yaw_width: 2.0 * self.seed_half_sector(),
-            planar: self.config.planar_pose_graph,
-        }
+    /// Where an extension round's refinement can land from the shared seed, the extension's different-place alternative
+    /// (`extension::AgreementSupport::landing`): it pairs only within the inlier distance `inliers.sqrt()`, so it moves no
+    /// point further than that from the seed's placement.
+    pub(crate) fn agreement_support(&self, inliers: f64) -> crate::extension::AgreementSupport {
+        crate::extension::AgreementSupport::landing(inliers.sqrt(), self.mean_reach, self.config.planar_pose_graph)
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {

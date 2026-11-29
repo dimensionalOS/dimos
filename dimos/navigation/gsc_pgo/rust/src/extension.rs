@@ -207,7 +207,7 @@ impl ClosureSearch {
         let mut ratios = vec![first_ratio];
         // consecutive alignments' agreement at the source adds up into `agreement` (nats; -inf once a cloud did not fit)
         let source_position = positions[cur_idx];
-        let support = self.agreement_support();
+        let support = self.agreement_support(inliers);
         let sums = crate::loop_overlap::odometry_error_estimate_sums(&self.key_poses, &self.config, self.error_estimate);
         let single_floor = quantization_floor(self.single_fit_target_grid(), self.config.submap_resolution, self.mean_reach);
         let round_floor = quantization_floor(self.config.submap_resolution, self.config.submap_resolution, self.mean_reach);
@@ -395,8 +395,8 @@ pub(crate) fn extension_score(median: f64, agreement: f64, bar: f64) -> f64 {
     }
 }
 
-/// The different-place alternative for consecutive alignments: uniform over where the search could have put the cloud,
-/// translation within `radius` of the seed (a disc when `planar`) and yaw within `yaw_width` (one scan-context sector).
+/// The different-place alternative for consecutive alignments: uniform over where a round's refinement can land,
+/// translation within `radius` of the seed (a disc when `planar`) and yaw within `yaw_width`.
 pub struct AgreementSupport {
     pub radius: f64,
     pub yaw_width: f64,
@@ -404,6 +404,19 @@ pub struct AgreementSupport {
 }
 
 impl AgreementSupport {
+    /// Where a refinement that pairs only within `inlier_distance` lands from its seed: a shift within that distance, and
+    /// a turn under the one whose chord at the mean scan reach R is that distance (2 asin(d / 2R) either way, a full turn
+    /// once d >= 2R). Every round starts from the same seed, so under a different place each lands uniformly in this
+    /// region and their difference's density at 0 is 1 / its volume (and lower elsewhere): taking 1 / volume never
+    /// over-credits agreement.
+    pub fn landing(inlier_distance: f64, mean_reach: f64, planar: bool) -> Self {
+        let half_turn = if inlier_distance < 2.0 * mean_reach {
+            2.0 * (inlier_distance / (2.0 * mean_reach)).asin()
+        } else {
+            std::f64::consts::PI
+        };
+        AgreementSupport { radius: inlier_distance, yaw_width: 2.0 * half_turn, planar }
+    }
     /// The difference's components the alternative spreads (`Edge` order): yaw and the translation, z dropped when planar.
     /// Roll and pitch are gravity-bound under either hypothesis (the search does not search them), so their densities
     /// cancel in the ratio; leaving them out is that cancellation.
@@ -722,6 +735,21 @@ mod extension_tests {
 
     fn support() -> AgreementSupport {
         AgreementSupport { radius: 3.0, yaw_width: 2.0 * std::f64::consts::PI / 60.0, planar: false }
+    }
+
+    /// The landing region's turn moves a point at the mean reach by exactly the inlier distance (its chord), and it is a
+    /// full turn once that distance spans the reach's diameter.
+    #[test]
+    fn the_landing_region_turns_as_far_as_the_inlier_distance_reaches() {
+        let (distance, reach) = (0.18, 12.0);
+        let support = AgreementSupport::landing(distance, reach, false);
+        assert_eq!(support.radius, distance);
+        let half = support.yaw_width / 2.0;
+        assert!((2.0 * reach * (half / 2.0).sin() - distance).abs() < 1e-12);
+        // small turns: the lever rule, turn = distance / reach
+        assert!((half - distance / reach).abs() < 1e-4 * half);
+        assert_eq!(AgreementSupport::landing(3.0, 1.0, true).yaw_width, 2.0 * std::f64::consts::PI);
+        assert_eq!(AgreementSupport::landing(0.2, 0.0, true).yaw_width, 2.0 * std::f64::consts::PI);
     }
 
     /// The same alignment from two clouds is evidence for the same place (it raises the score); one placing the source
