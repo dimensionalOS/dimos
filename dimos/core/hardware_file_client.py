@@ -226,8 +226,12 @@ def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
     named: dict[str, str | None] = {}
     # Through pxr, since a layer may be a binary crate (.usd, .usdc) rather than text.
     layer = str(pxr.Sdf.Layer.OpenAsAnonymous(str(stored)).ExportToString())
-    for name, sha256 in declared_hashes(layer).items():
-        reached = posixpath.normpath(posixpath.join(directory, name))
+
+    def reached_by(name: str) -> str:
+        return posixpath.normpath(posixpath.join(directory, name))
+
+    for name, sha256 in declared_hashes(layer, reached_by).items():
+        reached = reached_by(name)
         # Only a uri inside the module: not absolute, and never stepping up with ``..``.
         if not reached or reached.startswith("/") or ".." in reached.split("/"):
             logger.warning(f"{uri!r} names {name!r}, which is not relative to the module")
