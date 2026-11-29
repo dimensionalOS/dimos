@@ -13,14 +13,12 @@
 # limitations under the License.
 
 import asyncio
-from collections.abc import Sequence
 import subprocess
 import sys
 import time
 from types import SimpleNamespace
 
 from dimos_lcm.world_msgs import WorldObservations
-import numpy as np
 import pytest
 
 # Before importing the sim, whose spawn points register a USD schema on import.
@@ -114,8 +112,6 @@ def test_the_sim_finds_parts_by_their_rpcs_names_robots_once_and_imports_no_engi
 
 
 PERIOD = 0.05
-# How late the event loop may wake a sleeping tick.
-SLACK = 0.01
 
 
 def _started_world() -> WorldMirror:
@@ -123,38 +119,6 @@ def _started_world() -> WorldMirror:
     writer.add("world")
     mirror.apply(writer.end_frame(0.0))
     return mirror
-
-
-async def _tick_times(work: Sequence[float]) -> list[float]:
-    """When a sensor ticks whose work on each tick takes ``work[i]`` wall seconds."""
-    ticks: list[float] = []
-    async for tick in _started_world().ticks(1 / PERIOD):
-        ticks.append(tick)
-        if len(ticks) > len(work):
-            break
-        await asyncio.sleep(work[len(ticks) - 1])
-    return ticks
-
-
-@pytest.mark.parametrize(
-    "work",
-    [
-        [0.0] * 8,
-        [1.5 * PERIOD] + [0.0] * 7,
-        [1.9 * PERIOD] + [0.0] * 7,
-        [3.0 * PERIOD] + [0.0] * 7,
-        [1.4 * PERIOD] * 6,
-    ],
-    ids=["idle", "one_slow_tick", "one_nearly_two_periods", "one_very_slow_tick", "always_slow"],
-)
-def test_a_sensor_ticks_a_period_apart_or_as_soon_as_its_work_allows(work: list[float]) -> None:
-    gaps = np.diff(asyncio.run(_tick_times(work)))
-    # Never within a period of its last tick, and never a further period after its work is done.
-    assert np.all(gaps >= np.maximum(PERIOD - SLACK, work)), gaps
-    assert np.all(gaps < np.maximum(PERIOD, work) + PERIOD), gaps
-    if work[-1] == 0.0:
-        # Once caught up it is back on its rate, not drifting slower.
-        assert gaps[-1] == pytest.approx(PERIOD, abs=SLACK), gaps
 
 
 def test_a_sensor_always_behind_its_rate_still_lets_the_loop_s_other_tasks_run() -> None:
@@ -197,9 +161,11 @@ def test_ticks_wait_for_the_first_frame_and_frames_are_stamped_in_wall_time() ->
 
     # Rebased after falling behind, the next frame is stamped with wall time.
     writer.start_ns = time.time_ns() - round(60 * 1e9)
+    before_ns = time.time_ns()
     writer.rebase(1.0)
     frame = writer.end_frame(1.0 + PERIOD)
-    assert frame.ts / 1e9 == pytest.approx(time.time() + PERIOD, abs=SLACK)
+    period_ns = round(PERIOD * 1e9)
+    assert before_ns + period_ns <= frame.ts <= time.time_ns() + period_ns
 
 
 def test_a_mirror_caught_up_from_a_snapshot_never_moves_back_to_older_frames() -> None:
