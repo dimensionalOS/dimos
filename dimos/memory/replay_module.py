@@ -292,7 +292,7 @@ class ReplayModule(Module):
                         prep = getattr(self._rows[name], "prepare_repeat", None)
                         loader = prep(obs) if prep is not None else getattr(obs, "_loader", None)
                         if loader is not None:
-                            reload = partial(_reload_port, name, loader)
+                            reload = partial(self._reload_port, name, loader)
                     value = obs.data
                 except Exception as error:
                     self._error = error
@@ -302,6 +302,13 @@ class ReplayModule(Module):
         finally:
             for stream_rows in rows:
                 stream_rows.close()
+
+    def _reload_port(self, name: str, loader: Callable[[], Any]) -> tuple[str, Any]:
+        try:
+            return name, loader()
+        except Exception as error:
+            self._error = error
+            return name, _FAILED
 
     def _rows_of(self, name: str) -> Generator[tuple[float, str, Any], None, None]:
         """*name*'s rows in ts order; a read error ends it at once."""
@@ -419,10 +426,6 @@ def recording_path(dataset: str) -> Path:
     if not recordings:
         raise FileNotFoundError(f"No .db or .mcap recordings in {path}")
     return max(recordings, key=lambda p: p.stat().st_mtime)
-
-
-def _reload_port(name: str, loader: Callable[[], Any]) -> tuple[str, Any]:
-    return name, loader()
 
 
 def _republish(port: Out[Any], msg: Any, _tick: int) -> None:
