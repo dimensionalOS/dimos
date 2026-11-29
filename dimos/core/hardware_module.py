@@ -29,7 +29,7 @@ from dimos.core.core import rpc
 from dimos.core.hardware_files import HardwareFiles
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig, _frame_ids
-from dimos.msgs.files.FileInfo import FileInfo
+from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -250,10 +250,10 @@ class HardwareModule(TfModule):
     config: HardwareModuleConfig
     # Frames of this hardware's USD that other hardware can mount onto.
     mounts: ClassVar[Mounts] = Mounts()
-    # A FileInfo naming a file this hardware provides, with the sha256 the asker already has.
-    hardware_file_request: In[FileInfo]
+    # A File naming a file this hardware provides, with the sha256 the asker already has.
+    hardware_file_request: In[File]
     # The reply (header only when the asker's sha256 is current), and the hardware.usda header announced at start.
-    hardware_file_response: Out[FileInfo]
+    hardware_file_response: Out[File]
     # The edges that never move, once at start (not latched: only what listens then gets them).
     tf_static: Out[TFMessage]
 
@@ -375,13 +375,13 @@ class HardwareModule(TfModule):
         usd = usd_under_namespace(named, self.namespace, root or None)
         return HardwareFiles(usd)
 
-    def _on_hardware_file_request(self, request: FileInfo) -> None:
+    def _on_hardware_file_request(self, request: File) -> None:
         # Answered on the request stream's own thread, so a burst (one per mesh) is never coalesced.
         try:
             files = self._hardware_files
         except ImportError:
             # A header with no sha256: what this module cannot provide here.
-            self.hardware_file_response.publish(FileInfo(request.uri))
+            self.hardware_file_response.publish(File(request.uri))
             return
         self.hardware_file_response.publish(files.reply(request))
 
