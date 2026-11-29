@@ -427,13 +427,13 @@ fn encode_response(id: f64, reply: &RpcReply) -> Vec<u8> {
     ]))
 }
 
-/// Queue a call and wait for its answer: None for call_nowait or when the module stopped first.
-pub(crate) async fn submit(
+/// Queue a call without waiting (a full inbox refuses it as busy); Some(answer) when the caller waits.
+pub(crate) fn admit(
     inbox: &mpsc::Sender<RpcCall>,
     method: String,
     body: Vec<u8>,
     wants_reply: bool,
-) -> Option<RpcReply> {
+) -> Result<Option<oneshot::Receiver<RpcReply>>, RpcError> {
     let (tx, rx) = if wants_reply {
         let (tx, rx) = oneshot::channel();
         (Some(tx), Some(rx))
@@ -445,8 +445,17 @@ pub(crate) async fn submit(
         body,
         reply: tx,
     };
-    inbox.send(call).await.ok()?;
-    rx?.await.ok()
+    match inbox.try_send(call) {
+        Ok(()) => Ok(rx),
+        Err(mpsc::error::TrySendError::Full(call)) => Err(RpcError::new(format!(
+            "{} refused: the module is still busy with earlier calls",
+            call.method
+        ))),
+        Err(mpsc::error::TrySendError::Closed(call)) => Err(RpcError::new(format!(
+            "{} refused: the module has stopped",
+            call.method
+        ))),
+    }
 }
 
 /// `PubSubRPCMixin.serve_rpc` over a plain pubsub transport.
@@ -464,17 +473,23 @@ pub(crate) async fn serve_over_pubsub<T: Transport>(
         let Some((id, body)) = parse_request(data, &name) else {
             return;
         };
-        let (publisher, topic, inbox, method) = (
-            Arc::clone(&publisher),
-            response_topic.clone(),
-            inbox.clone(),
-            method.clone(),
-        );
+        let admitted = admit(&inbox, method.clone(), body, id.is_some());
+        let Some(id) = id else {
+            if let Err(e) = admitted {
+                error!(error = %e, "dropped a call_nowait");
+            }
+            return;
+        };
+        let (publisher, topic) = (Arc::clone(&publisher), response_topic.clone());
         runtime.spawn(async move {
-            let Some(reply) = submit(&inbox, method, body, id.is_some()).await else {
-                return;
+            let reply = match admitted {
+                Ok(answer) => match answer.expect("a call with an id waits").await {
+                    Ok(reply) => reply,
+                    // The module stopped before answering.
+                    Err(_) => return,
+                },
+                Err(busy) => Err(busy),
             };
-            let id = id.expect("only a call with an id waits for a reply");
             if let Err(e) = publisher.publish(&topic, encode_response(id, &reply)).await {
                 error!(topic = %topic, error = %e, "failed to publish an rpc reply");
             }
@@ -684,6 +699,24 @@ mod tests {
         );
         let nameless = serde_json::json!({"rpc": {"methods": [], "lifecycle": true}});
         assert!(rpc_wiring_from_launch(&nameless, &[]).is_err());
+    }
+
+    #[test]
+    fn a_full_inbox_refuses_calls_instead_of_queueing_them() {
+        let (inbox, _receiver) = RpcInbox::new();
+        for _ in 0..crate::module::INPUT_BUFFER_LEN {
+            assert!(admit(&inbox, "add".into(), vec![], true).is_ok());
+        }
+        let refused = admit(&inbox, "add".into(), vec![], true).unwrap_err();
+        assert!(refused.message.contains("busy"), "{refused}");
+    }
+
+    #[test]
+    fn a_stopped_module_refuses_calls() {
+        let (inbox, receiver) = RpcInbox::new();
+        drop(receiver);
+        let refused = admit(&inbox, "add".into(), vec![], false).unwrap_err();
+        assert!(refused.message.contains("stopped"), "{refused}");
     }
 
     #[test]

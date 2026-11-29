@@ -344,7 +344,20 @@ impl Transport for ZenohTransport {
             .declare_queryable(format!("dimos/rpc/{name}"))
             .complete(true)
             .callback(move |query| {
-                runtime.spawn(answer_query(query, inbox.clone(), method.clone()));
+                // python's call_nowait marks its query with an attachment.
+                let nowait = query.attachment().is_some();
+                let body = query
+                    .payload()
+                    .map(|p| p.to_bytes().into_owned())
+                    .unwrap_or_default();
+                let admitted = crate::rpc::admit(&inbox, method.clone(), body, !nowait);
+                if nowait {
+                    if let Err(e) = admitted {
+                        tracing::error!(error = %e, "dropped a call_nowait");
+                    }
+                    return;
+                }
+                runtime.spawn(answer_query(query, admitted));
             })
             .background()
             .await
@@ -352,15 +365,20 @@ impl Transport for ZenohTransport {
     }
 }
 
-async fn answer_query(query: Query, inbox: tokio::sync::mpsc::Sender<RpcCall>, method: String) {
-    // python's call_nowait marks its query with an attachment.
-    let nowait = query.attachment().is_some();
-    let body = query
-        .payload()
-        .map(|p| p.to_bytes().into_owned())
-        .unwrap_or_default();
-    let Some(reply) = crate::rpc::submit(&inbox, method, body, !nowait).await else {
-        return;
+async fn answer_query(
+    query: Query,
+    admitted: Result<
+        Option<tokio::sync::oneshot::Receiver<crate::rpc::RpcReply>>,
+        crate::rpc::RpcError,
+    >,
+) {
+    let reply = match admitted {
+        Ok(answer) => match answer.expect("a waiting query has an answer").await {
+            Ok(reply) => reply,
+            // The module stopped before answering.
+            Err(_) => return,
+        },
+        Err(busy) => Err(busy),
     };
     let sent = match reply {
         Ok(result) => query.reply(query.key_expr().clone(), result).await,
