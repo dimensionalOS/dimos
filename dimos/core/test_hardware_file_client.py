@@ -92,8 +92,8 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
         finally:
             unsubscribe()
             listening.stop()
-    # Only hardware.usda comes whole again; each mesh is kept by the sha256 in its assetInfo.
-    assert set(fetched) <= {HARDWARE_USD}
+    # Each mesh is kept by the sha256 in its assetInfo; the part layer declares none, so it comes again.
+    assert sorted(fetched) == [HARDWARE_USD, "parts/arm.usda"]
 
 
 def test_a_client_fetches_a_binary_layer_the_robot_references(tmp_path: Path) -> None:
@@ -161,14 +161,8 @@ def test_a_relative_cache_still_links_to_its_files(
         assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/arm/forearm")
 
 
-def test_a_layer_that_names_itself_is_fetched_once_and_one_not_provided_is_skipped(
-    tmp_path: Path,
-) -> None:
-    layers = {
-        HARDWARE_USD: b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = [@a.usda@, @gone.usda@]\n)\n{\n}\n',
-        "a.usda": b'#usda 1.0\n\ndef Xform "a" (\n    prepend references = @a.usda@\n)\n{\n}\n',
-    }
-    namespace = f"files_{uuid.uuid4().hex[:8]}"
+def _answering(namespace: str, files: dict[str, bytes], cache: Path) -> list[str]:
+    """Fetch from a module in ``namespace`` that answers with ``files`` as they are; the uris asked for."""
     request_topic, response_topic = hardware_file_topics(namespace)
     requests, responses = (
         make_transport(request_topic, File),
@@ -180,20 +174,39 @@ def test_a_layer_that_names_itself_is_fetched_once_and_one_not_provided_is_skipp
 
     def answer(request: File) -> None:
         asked.append(request.uri)
-        content = layers.get(request.uri)
-        if content is None:
-            responses.publish(File(request.uri))
-            return
-        responses.publish(File(request.uri, content, asset_hash(content)))
+        responses.publish(File(request.uri, files.get(request.uri)))
 
     unsubscribe = requests.subscribe(answer)
     try:
-        fetch_hardware_files(namespace, tmp_path / "cache")
+        fetch_hardware_files(namespace, cache)
     finally:
         unsubscribe()
         requests.stop()
         responses.stop()
+    return asked
+
+
+def test_a_layer_that_names_itself_is_fetched_once_and_one_not_provided_is_skipped(
+    tmp_path: Path,
+) -> None:
+    layers = {
+        HARDWARE_USD: b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = [@a.usda@, @gone.usda@]\n)\n{\n}\n',
+        "a.usda": b'#usda 1.0\n\ndef Xform "a" (\n    prepend references = @a.usda@\n)\n{\n}\n',
+    }
+    asked = _answering(f"files_{uuid.uuid4().hex[:8]}", layers, tmp_path / "cache")
     assert sorted(asked) == sorted([HARDWARE_USD, "a.usda", "gone.usda"])
+
+
+def test_a_file_that_does_not_hash_to_its_declared_sha256_fails_the_fetch(tmp_path: Path) -> None:
+    files = {HARDWARE_USD: _part(_HULL).encode(), "mesh.obj": _FOREARM}
+    with pytest.raises(ValueError, match="does not hash to"):
+        _answering(f"files_{uuid.uuid4().hex[:8]}", files, tmp_path / "cache")
+    assert not list((tmp_path / "cache").rglob("mesh.obj"))
+
+
+def test_a_module_that_cannot_provide_its_usd_fails_the_fetch(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="cannot provide its USD"):
+        _answering(f"files_{uuid.uuid4().hex[:8]}", {}, tmp_path / "cache")
 
 
 def _part(mesh: bytes, prim: str = "part") -> str:

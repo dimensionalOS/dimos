@@ -114,30 +114,23 @@ def _provided(files: HardwareFiles) -> dict[str, bytes]:
     return provided
 
 
-def test_a_request_holding_the_current_sha256_gets_only_the_header(tmp_path: Path) -> None:
+def test_every_file_comes_whole_however_often_it_is_asked_for(tmp_path: Path) -> None:
     files = _files(tmp_path)
     for uri in _uris(files):
-        full = files.reply(File(uri))
-        assert full.data is not None
-        assert full.sha256 == asset_hash(full.data)
-
-        header = files.reply(File(uri, sha256=full.sha256))
-        assert (header.uri, header.sha256, header.data) == (uri, full.sha256, None)
-
-        stale = files.reply(File(uri, sha256="sha256:" + "0" * 64))
-        assert stale.data == full.data
+        assert files.reply(File(uri)).data == files.reply(File(uri)).data is not None
+    assert files.announcement().data == files.reply(File(HARDWARE_USD)).data
 
 
 @pytest.mark.parametrize(
     "uri", ["/etc/passwd", "../robot.usda", "robot/../../robot.usda", "", "not/provided.obj"]
 )
-def test_a_uri_it_did_not_publish_gets_a_header_with_no_sha256(tmp_path: Path, uri: str) -> None:
+def test_a_uri_it_did_not_publish_gets_no_data(tmp_path: Path, uri: str) -> None:
     files = _files(tmp_path)
     absolute = str(tmp_path / "robot" / "meshes" / "hull.obj")
 
     for asked in (uri, absolute):
         reply = files.reply(File(asked))
-        assert (reply.uri, reply.sha256, reply.data) == (asked, None, None)
+        assert (reply.uri, reply.data) == (asked, None)
 
 
 def test_no_provided_file_or_uri_holds_a_host_path_nested_layers_included(tmp_path: Path) -> None:
@@ -159,24 +152,6 @@ def test_no_provided_file_or_uri_holds_a_host_path_nested_layers_included(tmp_pa
     )
 
 
-def test_every_file_is_hashed_when_built_never_on_a_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    hashed: list[bytes] = []
-
-    def counted(data: bytes) -> str:
-        hashed.append(data)
-        return asset_hash(data)
-
-    monkeypatch.setattr(hardware_files, "asset_hash", counted)
-    files = _files(tmp_path)
-    built = list(hashed)
-    provided = _provided(files)
-
-    assert sorted(built) == sorted(provided.values())
-    assert hashed == built
-
-
 def test_a_url_is_neither_served_nor_a_failure(tmp_path: Path) -> None:
     (tmp_path / "hull.obj").write_bytes(_HULL)
     usd = f"""#usda 1.0
@@ -193,9 +168,7 @@ def Xform "robot" (
     assert sorted(HardwareFiles(usd)._files) == ["hull.obj"]
 
 
-def test_a_file_whose_prim_declares_no_sha256_is_still_provided_with_its_own(
-    tmp_path: Path,
-) -> None:
+def test_a_file_whose_prim_declares_no_sha256_is_still_provided(tmp_path: Path) -> None:
     (tmp_path / "hull.obj").write_bytes(_HULL)
     usd = f"""#usda 1.0
 def Xform "robot"
@@ -206,8 +179,7 @@ def Xform "robot"
     }}
 }}
 """
-    reply = HardwareFiles(usd).reply(File("hull.obj"))
-    assert (reply.data, reply.sha256) == (_HULL, asset_hash(_HULL))
+    assert HardwareFiles(usd).reply(File("hull.obj")).data == _HULL
 
 
 def test_a_prim_naming_several_files_declares_each_one_ordered_by_path() -> None:
