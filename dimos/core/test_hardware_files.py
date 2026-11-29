@@ -118,6 +118,7 @@ def test_every_file_comes_whole_however_often_it_is_asked_for(tmp_path: Path) ->
     files = _files(tmp_path)
     for uri in _uris(files):
         assert files.reply(File(uri)).data == files.reply(File(uri)).data is not None
+    assert files.announcement().data == files.reply(File(HARDWARE_USD)).data
 
 
 @pytest.mark.parametrize(
