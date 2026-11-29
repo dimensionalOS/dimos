@@ -162,10 +162,16 @@ pub fn icp(
 /// if every remaining iteration improved it as much as the largest improvement since it settled (a step under `IcpParams::settled_motion`; in refinement improvements
 /// shrink, so this never stops a fit that would get there).
 ///
-/// Converged: at a fixed point to the data's precision, a step that moves the points less than the f32 rounding of their
-/// coordinates (ε32 x their RMS distance from the origin) or changes the pairs' mean squared distance by less than the f32
-/// rounding of the squared distances (relative ε32). At `max_iterations` (a compute budget) a fit whose last step had
-/// settled is converged (`IcpStop::Settled`), else not (`IcpStop::MaxIterations`).
+/// Coarse to fine: pairs are taken out to `max_correspondence_distance`, and each time the fit settles there (a step
+/// under `settled_motion`, or a fixed point) the distance halves, down to the inlier gate (sqrt `inlier_squared_distance`,
+/// the distance the refinement pairs at); far pairs pull the fit while it is far off, and once it has settled they only
+/// bias it. Halving is the dyadic step of a multiresolution schedule (a convention, not derived from the data).
+///
+/// At the final distance, converged: at a fixed point to the data's precision, a step that moves the points less than the
+/// f32 rounding of their coordinates (ε32 x their RMS distance from the origin) or changes the pairs' mean squared
+/// distance by less than the f32 rounding of the squared distances (relative ε32). At `max_iterations` (a compute budget,
+/// over all distances) a fit whose last step had settled at the final distance is converged (`IcpStop::Settled`), else
+/// not (`IcpStop::MaxIterations`). The early stop is judged at the final distance only.
 pub fn icp_with_early_stop(
     source: &[[f32; 3]],
     target: &[[f32; 3]],
@@ -181,7 +187,9 @@ pub fn icp_with_early_stop(
     let mut settled_best: Option<f64> = None;
     let mut converged = false;
     let (mut iterations, mut stop) = (0u32, IcpStop::Diverged);
-    let limit = (params.max_correspondence_distance * params.max_correspondence_distance) as f32;
+    let final_distance = params.inlier_squared_distance.sqrt().min(params.max_correspondence_distance);
+    let mut distance = params.max_correspondence_distance;
+    let mut limit = (distance * distance) as f32;
     let mut previous_mse = f64::MAX;
     // target surface normals, found the first time a pair uses the point
     let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = if params.point_to_plane {
@@ -247,6 +255,23 @@ pub fn icp_with_early_stop(
             )) + turn * spread;
             let mse = pairs.iter().map(|p| p.2 as f64).sum::<f64>() / pairs.len() as f64;
             let settled = step_motion < params.settled_motion;
+            let fixed_point = step_motion <= rounding || (previous_mse - mse).abs() <= f32::EPSILON as f64 * previous_mse;
+            if distance > final_distance {
+                if iteration == params.max_iterations {
+                    stop = IcpStop::MaxIterations;
+                    break;
+                }
+                // settled at this distance: halve it (a new distance pairs anew, so its improvements start over)
+                if settled || fixed_point {
+                    distance = (distance / 2.0).max(final_distance);
+                    limit = (distance * distance) as f32;
+                    previous_mse = f64::MAX;
+                    (previous_fitness, settled_best) = (None, None);
+                } else {
+                    previous_mse = mse;
+                }
+                continue;
+            }
             if let Some(gate) = fitness_gate {
                 let inliers: Vec<&Correspondence> = pairs
                     .iter()
@@ -276,7 +301,7 @@ pub fn icp_with_early_stop(
                     break;
                 }
             }
-            if step_motion <= rounding || (previous_mse - mse).abs() <= f32::EPSILON as f64 * previous_mse {
+            if fixed_point {
                 converged = true;
                 stop = IcpStop::Converged;
                 break;
@@ -609,5 +634,79 @@ mod fitness_gate_tests {
         let (_, overlap, independent) = fit_quality(&source, &tree, 0.1f64.powi(2));
         assert!((overlap - 4.0 / 6.0).abs() < 1e-12);
         assert_eq!(independent, 3);
+    }
+}
+
+#[cfg(test)]
+mod coarse_to_fine_tests {
+    use super::{icp, IcpParams};
+    use crate::mat3;
+
+    /// A room corner (floor and two walls, `size` m) sampled every `step`, each point pushed off its surface by up to 1 cm.
+    fn corner(step: f32, size: f32, seed: u64) -> Vec<[f32; 3]> {
+        let mut state = seed;
+        let mut jitter = move || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.02
+        };
+        let n = (size / step) as usize;
+        let mut points = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                let (u, v) = (0.01 + i as f32 * step, 0.01 + j as f32 * step);
+                points.push([u, v, jitter()]);
+                points.push([jitter(), u, v * 0.5]);
+                points.push([u, jitter(), v * 0.5]);
+            }
+        }
+        points
+    }
+
+    /// Clutter only the target sees (a box standing in the room): wrong pairs for a fit that reaches it.
+    fn clutter(at: [f32; 2], side: f32, step: f32) -> Vec<[f32; 3]> {
+        let n = (side / step) as usize;
+        let mut points = Vec::new();
+        for i in 0..=n {
+            for k in 0..=n {
+                let (a, h) = (i as f32 * step, k as f32 * step);
+                points.push([at[0] + a, at[1], h]);
+                points.push([at[0] + a, at[1] + side, h]);
+                points.push([at[0], at[1] + a, h]);
+                points.push([at[0] + side, at[1] + a, h]);
+            }
+        }
+        points
+    }
+
+    /// A scan with clutter its target lacks (two boxes standing in the room), seeded 0.6 m and 4 deg off: paired out to the
+    /// seed's reach to the end, the clutter's wrong pairs hold the fit 0.29 m and 2.8 deg off; halving the pairing
+    /// distance each time it settles, down to the inlier gate, lets it reach the room's true pose (left: the boxes' foot
+    /// within the gate of the floor), for point-to-plane and point-to-point alike.
+    #[test]
+    fn coarse_to_fine_pairing_is_not_held_off_by_unmatched_clutter() {
+        let target = corner(0.05, 6.0, 99);
+        let tree = crate::pointcloud::KdTree::build(&target);
+        let mut source = corner(0.08, 6.0, 7);
+        source.extend(clutter([0.9, 0.7], 0.8, 0.04));
+        source.extend(clutter([2.6, 0.5], 0.6, 0.04));
+        let (seed_rotation, seed_translation) = (mat3::rot_z(4f64.to_radians()), [0.5, -0.35, 0.0]);
+        for point_to_plane in [true, false] {
+            // the inlier gate at the seed's reach: one stage, the single fit as it was
+            let fit = |inlier: f64| {
+                let params = IcpParams {
+                    max_iterations: 60,
+                    max_correspondence_distance: 2.0,
+                    inlier_squared_distance: inlier,
+                    point_to_plane,
+                    settled_motion: 0.01,
+                };
+                let fit = icp(&source, &target, &tree, &seed_rotation, &seed_translation, &params);
+                assert!(fit.converged, "{point_to_plane} {inlier}: {:?}", fit.stop);
+                (mat3::norm(&fit.translation), mat3::rotation_angle(&fit.rotation).to_degrees())
+            };
+            let (one_stage, staged) = (fit(4.0), fit(0.04));
+            assert!(one_stage.0 > 0.2 && one_stage.1 > 2.0, "{point_to_plane}: one stage {one_stage:?}");
+            assert!(staged.0 < 0.05 && staged.1 < 0.5, "{point_to_plane}: coarse to fine {staged:?}");
+        }
     }
 }

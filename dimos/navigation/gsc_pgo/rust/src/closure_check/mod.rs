@@ -388,9 +388,9 @@ impl ClosureSearch {
         // ":ne": the stored information counts independent residuals (`fit_information`); ":fp": fixed-point stop,
         // settled cap, radius normals, derived pairing distance and reach-wide likelihood; ":pn": the inlier gate from the
         // point noise at this inlier probability; ":fg": the early stop on the fitness gate (`FitnessGate`) and the stored
-        // independent overlapping points; older entries miss
+        // independent overlapping points; ":cf": coarse-to-fine pairing (`icp_with_early_stop`); older entries miss
         format!(
-            ":ne:fp:fg:pn{}{}{}{}",
+            ":ne:fp:fg:cf:pn{}{}{}{}",
             self.config.closure_gnc_inlier_probability,
             if self.config.closure_icp_point_to_plane {
                 ":pl"
