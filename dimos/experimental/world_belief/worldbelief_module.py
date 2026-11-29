@@ -333,6 +333,7 @@ class WorldBeliefModule(Module):
         Detector-confirmed hits include ``where_object``.
         """
         from contextlib import nullcontext
+        import sqlite3
 
         from dimos.experimental.world_belief.recall import recall as _recall
         from dimos.memory.store.sqlite import SqliteStore
@@ -355,7 +356,12 @@ class WorldBeliefModule(Module):
                 def open_session(recording: str) -> SqliteStore | None:
                     try:
                         return SqliteStore(path=recording, read_only=True)
-                    except (FileNotFoundError, OSError, RecordingRegistryError) as exc:
+                    except (
+                        FileNotFoundError,
+                        OSError,
+                        RecordingRegistryError,
+                        sqlite3.Error,
+                    ) as exc:
                         logger.warning("recall skipped recording %s: %s", recording, exc)
                         return None
 

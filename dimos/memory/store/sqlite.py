@@ -50,19 +50,12 @@ def stage_sqlite_output(path: str | Path) -> Iterator[SqliteStore]:
     """Write a new SQLite recording in a sibling temp dir and publish it on clean exit."""
     dest = writable_data_path(path)
     anchor = next(p for p in dest.resolve().parents if p.exists())
-    with tempfile.TemporaryDirectory(dir=anchor, prefix=f".{dest.name}.") as tmp:
-        staged = Path(tmp) / dest.name
+    with tempfile.TemporaryDirectory(dir=anchor, prefix=".dimos-sqlite-") as tmp:
+        staged = Path(tmp) / "staged.db"
         with SqliteStore(path=staged) as store:
             yield store
         dest.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.link(staged, dest)
-        except FileExistsError:
-            raise
-        except OSError:
-            if dest.exists() or dest.is_symlink():
-                raise FileExistsError(f"Output already exists: {dest}") from None
-            staged.replace(dest)
+        os.link(staged, dest)
 
 
 class SqliteStoreConfig(StoreConfig):

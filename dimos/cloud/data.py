@@ -226,13 +226,13 @@ class MultipartBackend:
 
     def _preview(self, upload_id: str, path: Path, tmp: Path) -> str:
         """The console's spatial preview, built here while the recording is at hand.
-        A .db is built from a copy: the store opens it read-only, but SQLite may still
-        leave coordination files beside a recording, and nothing may appear next to
-        what was uploaded; an .mcap is read in place. Best effort: the upload stands
-        without it."""
+        An unpacked .db is built from a copy: the store opens it read-only, but SQLite
+        may still leave coordination files beside a recording, and nothing may appear
+        next to what was uploaded; packaged recordings and .mcap files are read in
+        place. Best effort: the upload stands without it."""
         try:
             source, clip = path, tmp / "timelapse.mp4"
-            if path.suffix != ".mcap":
+            if path.suffix != ".mcap" and not is_packaged_data(path):
                 source = tmp / "preview.db"
                 shutil.copyfile(path, source)
             note = ""

@@ -717,3 +717,58 @@ def test_a_file_that_is_no_recording_has_no_manifest(tmp_path: Path) -> None:
     junk = tmp_path / "notes.txt"
     junk.write_text("not a recording")
     assert cd._manifest(junk) is None
+
+
+def test_packaged_recording_preview_reads_committed_state_and_refuses_hot_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import closing
+
+    from dimos.memory.store.sqlite import SqliteStore
+    from dimos.msgs.nav_msgs.Odometry import Odometry
+
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    healthy = pkg / "healthy.db"
+    with SqliteStore(path=healthy) as writer:
+        odom = writer.stream("odom", Odometry)
+        for i in range(5):
+            msg = Odometry(ts=100.0 + i, frame_id="world")
+            msg.pose.pose.position.x = 6.5
+            odom.append(msg, ts=100.0 + i)
+
+    seed = tmp_path / "seed.db"
+    dirty = pkg / "dirty.db"
+    with SqliteStore(path=seed) as writer:
+        for name, x_val, count in (("odom", 8.0, 400), ("calibration", 21.0, 1)):
+            stream = writer.stream(name, Odometry)
+            for i in range(count):
+                sample = Odometry(ts=float(i + 1), frame_id="world")
+                sample.pose.pose.position.x = x_val
+                stream.append(sample, ts=float(i + 1))
+    with closing(sqlite3.connect(seed)) as db:
+        assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+        db.execute("PRAGMA cache_size=4")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE odom_blob SET data=(SELECT data FROM calibration_blob LIMIT 1)")
+        for suffix in ("", "-journal"):
+            shutil.copyfile(f"{seed}{suffix}", f"{dirty}{suffix}")
+        db.rollback()
+
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(pkg))
+    monkeypatch.setattr(cd.time, "sleep", lambda s: None)
+    before = {p.name: p.read_bytes() for p in pkg.iterdir()}
+
+    transport = FakeTransport()
+    cloud = CloudData(MultipartBackend(DataApi(transport), "lz4", None, retries=0))
+    uploaded = cloud.upload(healthy, robot_id="go2")
+    assert uploaded["preview"] == "sent"
+    assert [row[1] for row in transport.previews[uploaded["upload_id"]]["trajectory"]] == [6.5] * 5
+
+    assert cd._manifest(dirty) is None
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    status = cloud.backend._preview("u-dirty", dirty, scratch)
+    assert status.startswith("failed:") and "journal" in status
+    assert "u-dirty" not in transport.previews
+    assert {p.name: p.read_bytes() for p in pkg.iterdir()} == before

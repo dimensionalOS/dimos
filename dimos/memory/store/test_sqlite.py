@@ -110,22 +110,50 @@ def test_packaged_recording_with_hot_rollback_journal_is_rejected(tmp_path, monk
     assert (target.read_bytes(), Path(f"{target}-journal").read_bytes()) == before
 
 
-def test_stage_sqlite_output_discards_partial_write_and_preserves_existing(
-    tmp_path: Path,
+def test_staged_copy_supports_long_basenames_and_fails_closed_without_hardlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import errno
+    import os
+
+    import numpy as np
+
     from dimos.memory.store.sqlite import stage_sqlite_output
+    from dimos.msgs.nav_msgs.Odometry import Odometry
+    from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
-    dest = tmp_path / "nested" / "result.db"
-    with pytest.raises(RuntimeError, match="late failure"), stage_sqlite_output(dest) as staged:
-        staged.stream("values", int).append(11, ts=1.0)
-        raise RuntimeError("late failure")
-    assert not dest.parent.exists()
+    source = tmp_path / "in.db"
+    with SqliteStore(path=source) as writer:
+        odom = Odometry(ts=1.0, frame_id="world")
+        odom.pose.pose.position.x = 5.0
+        cloud = PointCloud2.from_numpy(np.array([[1.0, 2.0, 3.0]]), frame_id="world", timestamp=1.0)
+        writer.stream("odom", Odometry).append(odom, ts=1.0)
+        writer.stream("lidar", PointCloud2).append(cloud, ts=1.0)
 
-    with stage_sqlite_output(dest) as staged:
-        staged.stream("values", int).append(29, ts=2.0)
-    before = dest.read_bytes()
-    with pytest.raises(FileExistsError), stage_sqlite_output(dest) as staged:
-        staged.stream("values", int).append(99, ts=3.0)
-    assert dest.read_bytes() == before
-    with SqliteStore(path=dest, read_only=True) as reader:
-        assert [obs.data for obs in reader.stream("values")] == [29]
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    for cmd in ("rename", "pose-fill"):
+        name = f"{cmd[0] * 243}.db"
+        res = runner.invoke(cli_app, ["map", cmd, "in.db", "--out", name])
+        assert res.exit_code == 0, res.output
+        with SqliteStore(path=tmp_path / name, read_only=True) as copied:
+            assert copied.stream("odom").last().data.pose.pose.position.x == 5.0
+            if cmd == "pose-fill":
+                assert copied.stream("lidar").last().pose.position.x == 5.0
+
+    def unsupported_link(_src: object, _dst: object) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", unsupported_link)
+    fresh = tmp_path / "fresh.db"
+    existing = tmp_path / "existing.db"
+    existing.write_bytes(b"keep")
+    for target in (fresh, existing):
+        with (
+            pytest.raises(OSError, match="Operation not supported"),
+            stage_sqlite_output(target) as staged,
+        ):
+            staged.stream("values", int).append(11, ts=1.0)
+    assert not fresh.exists()
+    assert existing.read_bytes() == b"keep"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".")]
