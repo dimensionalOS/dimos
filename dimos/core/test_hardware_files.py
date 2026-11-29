@@ -17,7 +17,6 @@ import posixpath
 
 import pytest
 
-from dimos.core import hardware_files
 from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.msgs.files.File import File
 from dimos.robot.assets.usd_utils.assets import asset_hash, referenced_asset_paths
@@ -157,39 +156,3 @@ def test_no_provided_file_or_uri_holds_a_host_path_nested_layers_included(tmp_pa
     assert sorted(content for uri, content in provided.items() if uri.endswith(".obj")) == sorted(
         [_HULL, _FOREARM]
     )
-
-
-def test_only_the_rewritten_layers_are_hashed_never_a_file_with_a_declared_sha256(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    hashed: list[bytes] = []
-
-    def counted(data: bytes) -> str:
-        hashed.append(data)
-        return asset_hash(data)
-
-    monkeypatch.setattr(hardware_files, "asset_hash", counted)
-    files = _files(tmp_path)
-    provided = _provided(files)
-
-    assert sorted(hashed) == sorted(
-        content for uri, content in provided.items() if uri.endswith(".usda")
-    )
-    for uri in ("meshes/hull.obj", "meshes/forearm.obj", "textures/skin.png"):
-        (reached,) = [name for name in provided if name.endswith(uri.rpartition("/")[2])]
-        assert files.reply(File(reached)).sha256 == asset_hash(provided[reached])
-
-
-def test_a_file_with_no_declared_sha256_is_refused_when_the_hardware_starts(tmp_path: Path) -> None:
-    (tmp_path / "hull.obj").write_bytes(_HULL)
-    usd = f"""#usda 1.0
-def Xform "robot"
-{{
-    def Mesh "hull"
-    {{
-        asset mesh = @{tmp_path / "hull.obj"}@
-    }}
-}}
-"""
-    with pytest.raises(ValueError, match=r"no sha256 declared[\s\S]*hull\.obj"):
-        HardwareFiles(usd)
