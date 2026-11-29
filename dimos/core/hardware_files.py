@@ -81,6 +81,13 @@ class HardwareFiles:
                     f"{layer.realPath} names a file by absolute path, so it cannot be provided as is"
                 )
         pull_lfs_files(Path(path) for path in paths)
+        # A layer is read whole when it is opened anyway, so it is hashed here; every other file declares its sha256.
+        declared = {
+            os.path.normpath(layer.ComputeAbsolutePath(name)): sha256
+            for layer in layers
+            for name, sha256 in declared_hashes(str(layer.ExportToString())).items()
+            if sha256 is not None
+        }
         # Named by path under the folder they share, so the layers that name each other relatively need no rewriting.
         folder = os.path.commonpath([os.path.dirname(path) for path in paths]) if paths else ""
         # One folder up while a file there is itself called hardware.usda, the root's own name.
@@ -93,7 +100,22 @@ class HardwareFiles:
             root, lambda name: os.path.relpath(name, folder) if os.path.isabs(name) else name
         )
         self._usd = str(root.ExportToString()).encode()
-        self._hashes = {uri: asset_hash(path.read_bytes()) for uri, path in self._files.items()}
+        layer_paths = {os.path.normpath(layer.realPath) for layer in layers[1:]}
+        self._hashes = {
+            uri: asset_hash(path.read_bytes())
+            if str(path) in layer_paths
+            else declared.get(str(path))
+            for uri, path in self._files.items()
+        }
+        unhashed = sorted(uri for uri, sha256 in self._hashes.items() if sha256 is None)
+        if unhashed:
+            listed = "\n".join(f"  {uri}  ({self._files[uri]})" for uri in unhashed)
+            raise ValueError(
+                f"{len(unhashed)} file(s) this hardware provides have no sha256 declared, "
+                f'so a renderer cannot tell whether its copy is current. Set assetInfo["version"] '
+                f'to "sha256:<64 hex digits>" (and assetInfo["identifier"] to the file) on the '
+                f"prim naming each one, one file per prim:\n{listed}"
+            )
         self._hashes[HARDWARE_USD] = asset_hash(self._usd)
 
     @property
