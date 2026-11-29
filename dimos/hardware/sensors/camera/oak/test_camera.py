@@ -45,6 +45,9 @@ from dimos.hardware.sensors.camera.oak.camera import (
     wait_for_unbooted_oak,
 )
 from dimos.hardware.sensors.camera.spec import OPTICAL_ROTATION
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -473,6 +476,33 @@ def test_publishes_color_depth_intrinsics_and_tf(
     )
     assert optical_edge.rotation == OPTICAL_ROTATION
     assert mount.ts == color.ts
+
+
+@pytest.mark.parametrize(
+    ("config", "link"),
+    [
+        ({}, "camera_link"),
+        ({"frame_id_prefix": "arm"}, "arm/camera_link"),
+        ({"instance_name": "wrist/oakcamera"}, "wrist/camera_link"),
+        ({"frame_id": "oak_link"}, "oak_link"),
+    ],
+)
+def test_the_mount_holds_the_camera_link_by_the_name_the_camera_gives_it(
+    fake_oak: FakeOak,
+    start_camera: Callable[..., tuple[OakCamera, Received]],
+    config: dict[str, str],
+    link: str,
+) -> None:
+    feed(fake_oak)
+    at = Transform(translation=Vector3(0.1, 0.2, 0.3), rotation=Quaternion(0.0, 0.0, 0.0, 1.0))
+
+    camera, received = start_camera(base_frame_id="world", base_transform=at, **config)
+    received.wait("tf")
+
+    mount = received.messages["tf"][0].transforms[0]
+    assert (mount.frame_id, mount.child_frame_id) == ("world", link)
+    assert (mount.translation, mount.rotation) == (at.translation, at.rotation)
+    assert camera.frame_id == link
 
 
 def test_pipeline_fits_usb2(

@@ -98,6 +98,10 @@ class OakCameraConfig(ModuleConfig, DepthCameraConfig):
     Attributes:
         frame_id: The camera's tf link, at its colour imager. The colour frames hang off it
             with ``_link`` dropped: ``camera_link`` -> ``camera_color_optical_frame``.
+        base_frame_id: The frame the camera is mounted on.
+        base_transform: Where the camera's link sits in ``base_frame_id``, published with
+            the camera's frames; None publishes no mount, for a robot that places the camera
+            itself.
         depth_fps: Rate of the stereo pair, and so of depth.
         align_depth_to_color: Depth is always aligned to colour on the camera.
         device_id: The DepthAI device id (MxId), USB port name or IP address; None opens the
@@ -116,6 +120,8 @@ class OakCameraConfig(ModuleConfig, DepthCameraConfig):
     fps: float = Field(default=15.0, gt=0.0)
     depth_fps: float = Field(default=5.0, gt=0.0)
     frame_id: str | None = "camera_link"
+    base_frame_id: str = "base_link"
+    base_transform: Transform | None = None
     align_depth_to_color: Literal[True] = True
     enable_depth: bool = True
     enable_pointcloud: bool = False
@@ -681,24 +687,35 @@ class OakCamera(Module, perception.DepthCamera):
         self.depth_image.publish(image)
 
     def _publish_tf(self, ts: float) -> None:
-        self.tf.publish(
-            TFMessage(
+        transforms = [
+            Transform(
+                translation=Vector3(0.0, 0.0, 0.0),
+                rotation=Quaternion(0.0, 0.0, 0.0, 1.0),
+                frame_id=self.frame_id,
+                child_frame_id=self._color_frame,
+                ts=ts,
+            ),
+            Transform(
+                translation=Vector3(0.0, 0.0, 0.0),
+                rotation=OPTICAL_ROTATION,
+                frame_id=self._color_frame,
+                child_frame_id=self._color_optical_frame,
+                ts=ts,
+            ),
+        ]
+        mount = self.config.base_transform
+        if mount is not None:
+            transforms.insert(
+                0,
                 Transform(
-                    translation=Vector3(0.0, 0.0, 0.0),
-                    rotation=Quaternion(0.0, 0.0, 0.0, 1.0),
-                    frame_id=self.frame_id,
-                    child_frame_id=self._color_frame,
-                    ts=ts,
-                ),
-                Transform(
-                    translation=Vector3(0.0, 0.0, 0.0),
-                    rotation=OPTICAL_ROTATION,
-                    frame_id=self._color_frame,
-                    child_frame_id=self._color_optical_frame,
+                    translation=mount.translation,
+                    rotation=mount.rotation,
+                    frame_id=self.config.base_frame_id,
+                    child_frame_id=self.frame_id,
                     ts=ts,
                 ),
             )
-        )
+        self.tf.publish(TFMessage(*transforms))
 
     def _publish_camera_info(self) -> None:
         with self._lock:

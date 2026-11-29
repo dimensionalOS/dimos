@@ -345,7 +345,6 @@ all_modules = {
     "mujoco-sim-module": "dimos.simulation.engines.mujoco_sim_module.MujocoSimModule",
     "navigation-skill-container": "dimos.agents.skills.navigation.NavigationSkillContainer",
     "oak-camera": "dimos.hardware.sensors.camera.oak.camera.OakCamera",
-    "oak-mount-tf": "dimos.hardware.sensors.camera.oak.blueprints.OakMountTf",
     "object-db-module": "dimos.perception.experimental.moduleDB.ObjectDBModule",
     "object-tracker2-d": "dimos.perception.experimental.object_tracker_2d.ObjectTracker2D",
     "object-tracker3-d": "dimos.perception.experimental.object_tracker_3d.ObjectTracker3D",
