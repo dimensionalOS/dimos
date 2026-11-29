@@ -49,6 +49,9 @@ if TYPE_CHECKING:
 
 logger = setup_logger()
 
+# Worker requests are CBOR. This prefix introduces a private reply descriptor.
+_LIFECYCLE_PREFIX = b"\xff"
+
 
 def _send(conn: Connection, message: Any) -> None:
     conn.send_bytes(encode(message))
@@ -160,13 +163,13 @@ class Actor:
             raise ValueError(
                 "Lifecycle calls require a parent-owned actor and orchestration method"
             )
-        request = CallMethodRequest(self._module_id, name, args, {}, private_reply=True)
+        payload = encode(CallMethodRequest(self._module_id, name, args, {}))
         # Each caller waits on its own reply pipe. Other modules on this worker
         # can enter start() while this one waits for them.
         reader, writer = multiprocessing.Pipe(duplex=False)
         with reader, writer:
             with self._lock:
-                _send(self._conn, request)
+                self._conn.send_bytes(_LIFECYCLE_PREFIX + payload)
                 send_handle(self._conn, writer.fileno(), 0)
             writer.close()
             if not reader.poll(DEFAULT_RPC_TIMEOUTS.get(name, DEFAULT_RPC_TIMEOUT)):
@@ -535,10 +538,10 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
             return WorkerResponse(error=f"Unknown request type: {type(request)}")
 
 
-def _reply_to_lifecycle(request: CallMethodRequest, state: _WorkerState, reply: Connection) -> None:
+def _reply_to_lifecycle(payload: bytes, state: _WorkerState, reply: Connection) -> None:
     with reply:
         try:
-            response = _handle_request(request, state)
+            response = _handle_request(decode(payload), state)
         except BaseException as exc:
             response = WorkerResponse(
                 error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
@@ -560,13 +563,13 @@ def _worker_loop(conn: Connection, state: _WorkerState) -> None:
 
         request: Any = None
         try:
-            request = decode(payload)
-            if isinstance(request, CallMethodRequest) and request.private_reply:
+            if payload.startswith(_LIFECYCLE_PREFIX):
                 reply = Connection(recv_handle(conn), readable=False)
                 threading.Thread(
-                    target=_reply_to_lifecycle, args=(request, state, reply), daemon=True
+                    target=_reply_to_lifecycle, args=(payload[1:], state, reply), daemon=True
                 ).start()
                 continue
+            request = decode(payload)
             response = _handle_request(request, state)
         except Exception as e:
             response = WorkerResponse(

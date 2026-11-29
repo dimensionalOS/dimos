@@ -47,7 +47,6 @@ from cryptography.x509.oid import NameOID
 import numpy as np
 import pytest
 import requests
-import zenoh
 
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.global_config import GlobalConfig, global_config
@@ -57,8 +56,6 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.protocol.encode.cbor import decode, encode
-from dimos.protocol.rpc.rpc_utils import deserialize_exception
 from dimos.web.relay_bridge.config import RelayBridgeConfig, default_manifest
 from dimos.web.relay_bridge.e2e_support import (
     arm_teleop,
@@ -243,7 +240,7 @@ def test_second_run_keeps_first_relay_alive(unused_tcp_port_factory, same_port) 
             {"local_port": port, "open_browser": False, "web_build": False},
         )
         cleanup.callback(first.stop_rpc_client)
-        first.start()
+        first.actor_instance.call_lifecycle("start")
         assert requests.get(url, timeout=5).status_code == 200
 
         second_manager = WorkerManagerPython(g=config)
@@ -255,40 +252,17 @@ def test_second_run_keeps_first_relay_alive(unused_tcp_port_factory, same_port) 
         )
         cleanup.callback(second.stop_rpc_client)
 
-        # Drain every reply so the health check cannot race a stray start()
-        # still tearing down the first relay after the second has replied.
-        def start_second() -> list[zenoh.Reply]:
-            return list(
-                second.rpc.session.get(
-                    f"dimos/rpc/{second.remote_name}/start",
-                    payload=encode(([], {})),
-                    target=zenoh.QueryTarget.ALL,
-                    consolidation=zenoh.ConsolidationMode.NONE,
-                    timeout=10,
-                )
-            )
-
-        # Like ZenohRPC, reissue the query until this session has discovered the
-        # new queryable. No reply means that no module received the call.
-        deadline = time.monotonic() + 10
-        replies = start_second()
-        while not replies and time.monotonic() < deadline:
-            time.sleep(0.05)
-            replies = start_second()
-        assert first_manager.health_check()
-        assert requests.get(url, timeout=5).status_code == 200
-        assert len(replies) == 1
         if same_port:
-            assert replies[0].err is not None
-            error = deserialize_exception(decode(replies[0].err.payload.to_bytes()))
-            assert str(error) == f"cannot start local relay: port {port} is unavailable"
+            with pytest.raises(RuntimeError, match=f"port {port} is unavailable"):
+                second.actor_instance.call_lifecycle("start")
         else:
-            assert replies[0].ok is not None
+            second.actor_instance.call_lifecycle("start")
             assert (
                 requests.get(f"http://127.0.0.1:{second_port}/api/info", timeout=5).status_code
                 == 200
             )
 
+        assert first_manager.health_check()
         second_manager.stop()
         assert requests.get(url, timeout=5).status_code == 200
 

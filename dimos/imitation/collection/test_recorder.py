@@ -197,7 +197,7 @@ def deployed_recorders(worker_manager):
     proxies = []
     yield proxies
     for proxy in reversed(proxies):
-        proxy.stop()
+        proxy.stop_rpc_client()
 
 
 def test_generated_inputs_survive_forkserver_and_fresh_deployment(

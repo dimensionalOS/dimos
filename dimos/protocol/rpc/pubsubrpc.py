@@ -32,7 +32,7 @@ from dimos.constants import LCM_MAX_CHANNEL_NAME_LENGTH
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.lcmpubsub import CborLCM, Topic
 from dimos.protocol.pubsub.spec import PubSub
-from dimos.protocol.rpc.rpc_utils import deserialize_exception, serialize_exception
+from dimos.protocol.rpc.rpc_utils import deserialize_exception, encode_result, serialize_exception
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, Args, RPCSpec
 from dimos.protocol.service.call_pool import CallPool
 from dimos.protocol.service.lcmservice import LCMService
@@ -263,7 +263,11 @@ class PubSubRPCMixin(RPCSpec, PubSub[TopicT, MsgT], Generic[TopicT, MsgT]):
                     args = decode(body)
                     response = f(*args[0], **args[1])
                     if req_id is not None:
-                        res: RPCRes = {"v": RPC_WIRE_VERSION, "id": req_id, "res": encode(response)}
+                        res: RPCRes = {
+                            "v": RPC_WIRE_VERSION,
+                            "id": req_id,
+                            "res": encode_result(response),
+                        }
                         self.publish(topic_res, cast("MsgT", res))
                 except Exception as e:
                     logger.exception(f"Exception in RPC handler for {name}: {e}", exc_info=e)

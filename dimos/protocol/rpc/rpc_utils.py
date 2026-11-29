@@ -31,6 +31,17 @@ class SerializedException(TypedDict):
     traceback: str
 
 
+class RpcResultEncodingError(TypeError):
+    """The target returned, but its return value could not cross the RPC transport."""
+
+
+def encode_result(result: Any) -> bytes:
+    try:
+        return encode(result)
+    except Exception as exc:
+        raise RpcResultEncodingError(str(exc)) from exc
+
+
 class RemoteError(Exception):
     """Exception that was raised on a remote RPC server.
 
@@ -97,6 +108,8 @@ def deserialize_exception(exc_data: SerializedException) -> Exception:
     args: tuple[Any, ...] = exc_data.get("args", ())
     tb_str = exc_data.get("traceback", "")
 
+    if type_module == __name__ and type_name == RpcResultEncodingError.__name__:
+        return RpcResultEncodingError(*args)
     # Only reconstruct builtin exceptions
     if type_module == "builtins":
         try:

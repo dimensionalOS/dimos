@@ -24,6 +24,12 @@ to_svg(unitree_go2, "assets/go2_nav.svg")
 ```
 ![output](assets/go2_nav.svg)
 
+## Lifecycle calls from Python
+
+Use `ModuleCoordinator.build(blueprint)` to deploy, wire, build and start modules. For an existing coordinator, use `load_blueprint()`, `restart_module()`, `unload_module()`, and `stop()`. Code that deploys individual modules can call `build_all_modules()` and `start_all_modules()` on the owning coordinator.
+
+The coordinator invokes `build`, `start`, `stop`, `set_module_ref`, `set_transport`, `on_system_modules`, and `on_system_modules_ready` over its worker control path. Migrate calls such as `proxy.start()` to the owning coordinator. Supply wiring when composing the blueprint. Code that constructs and owns a Python module instance can still call its lifecycle methods directly.
+
 ## Camera Module
 
 Let's learn how to build stuff like the above, starting with a simple camera module.

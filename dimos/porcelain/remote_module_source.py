@@ -28,6 +28,7 @@ from dimos.core.stream import RemoteOut
 from dimos.core.transport import WebRTCAudioTransport, WebRTCTransport, WebRTCVideoTransport
 from dimos.porcelain.module_handle import ModuleHandle, RemoteModuleProxy
 from dimos.porcelain.module_source import ModuleSource
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -66,7 +67,13 @@ class RemoteModuleSource(ModuleSource):
         if self._closed:
             raise RuntimeError("This module source has been stopped")
         descriptors = self._coord.call("list_modules")
-        self._descriptors = {d.display_name: d for d in descriptors}
+        # A coordinator running an older version can still advertise lifecycle methods.
+        self._descriptors = {
+            d.display_name: d._replace(
+                rpc_names=[n for n in d.rpc_names if n not in ORCHESTRATION_METHODS]
+            )
+            for d in descriptors
+        }
         return self._descriptors
 
     def _get_descriptor(self, name: str) -> ModuleDescriptor:

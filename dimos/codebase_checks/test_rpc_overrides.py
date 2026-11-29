@@ -15,8 +15,8 @@
 """An override of an @rpc method must carry the decorator itself.
 
 ``Module.rpcs`` reads the ``__rpc__`` marker off each attribute, so a plain override
-hides the base method from the module's proxy and ``start()`` on such a module fails
-at deploy time. This check reads the source instead of importing it, so modules behind
+hides the public method from the module's proxy. The coordinator invokes lifecycle
+methods through its worker handle. This check reads the source instead of importing it, so modules behind
 optional dependencies, test-only modules, the examples and the documentation snippets
 are all covered.
 """
@@ -28,6 +28,7 @@ from pathlib import Path
 import re
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
 
 ROOTS = {"dimos.core.module.Module", "dimos.core.module.ModuleBase"}
 MARKERS = {"rpc", "skill"}
@@ -184,7 +185,7 @@ def _plain_overrides(table: dict[str, _ClassDef]) -> list[str]:
     for key in sorted(_module_like(table) & table.keys()):
         cls = table[key]
         for method, (line, marked) in cls.methods.items():
-            if marked or method.startswith("_"):
+            if marked or method.startswith("_") or method in ORCHESTRATION_METHODS:
                 continue
             ancestor = _marked_ancestor(table, key, method)
             if ancestor is not None:

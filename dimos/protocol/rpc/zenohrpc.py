@@ -23,7 +23,7 @@ import zenoh
 import zenoh.handlers
 
 from dimos.protocol.encode.cbor import decode, encode
-from dimos.protocol.rpc.rpc_utils import deserialize_exception, serialize_exception
+from dimos.protocol.rpc.rpc_utils import deserialize_exception, encode_result, serialize_exception
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, Args, RPCSpec
 from dimos.protocol.service.call_pool import CallPool
 from dimos.protocol.service.zenohservice import ZenohService
@@ -165,7 +165,7 @@ class ZenohRPC(RPCSpec, ZenohService):
             args = decode(query.payload.to_bytes())  # type: ignore[union-attr]
             response = f(*args[0], **args[1])
             if not nowait:
-                query.reply(query.key_expr, encode(response))
+                query.reply(query.key_expr, encode_result(response))
         except Exception as e:
             logger.exception(f"Exception in RPC handler for {name}: {e}", exc_info=e)
             if not nowait:

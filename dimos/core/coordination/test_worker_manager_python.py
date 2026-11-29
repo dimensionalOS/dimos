@@ -109,8 +109,7 @@ def test_runs_do_not_share_module_rpcs(each_transport, deployment, instance_name
         assert restored.increment() == 2
         assert first.get_counter() == 1
 
-        # A fire-and-forget stop from one run must leave the other reachable.
-        second.stop()
+        # Shutting down one run must leave the other reachable.
         managers[1].stop()
         assert first.increment() == 2
 

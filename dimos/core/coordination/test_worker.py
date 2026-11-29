@@ -143,7 +143,7 @@ def create_worker_manager():
 def test_worker_manager_basic(create_worker_manager):
     worker_manager = create_worker_manager(n_workers=2)
     module = worker_manager.deploy(SimpleModule, global_config, {})
-    module.start()
+    module.actor_instance.call_lifecycle("start")
 
     result = module.increment()
     assert result == 1
@@ -154,7 +154,7 @@ def test_worker_manager_basic(create_worker_manager):
     result = module.get_counter()
     assert result == 2
 
-    module.stop()
+    module.stop_rpc_client()
 
 
 def test_undeploy_keeps_instance_until_stop_succeeds(mocker: MockerFixture) -> None:
@@ -271,21 +271,21 @@ def test_unencodable_rpc_result_raises_without_killing_the_worker(create_worker_
     """An RPC result that cannot be encoded comes back as the error, not a dead worker."""
     worker_manager = create_worker_manager(n_workers=1)
     module = worker_manager.deploy(SimpleModule, global_config, {})
-    module.start()
+    module.actor_instance.call_lifecycle("start")
 
     with pytest.raises(TypeError, match="Cannot CBOR-encode"):
         module.unencodable()
 
     assert module.increment() == 1
 
-    module.stop()
+    module.stop_rpc_client()
 
 
 def test_unencodable_pipe_response_raises_without_killing_the_worker(create_worker_manager):
     """A response the worker pipe cannot encode errors out; the worker lives on."""
     worker_manager = create_worker_manager(n_workers=1)
     module = worker_manager.deploy(SimpleModule, global_config, {})
-    module.start()
+    module.actor_instance.call_lifecycle("start")
     module.make_lock()
 
     # Attribute access rides the pipe, unlike rpc calls, which ride the transport.
@@ -294,18 +294,18 @@ def test_unencodable_pipe_response_raises_without_killing_the_worker(create_work
 
     assert module.increment() == 1
 
-    module.stop()
+    module.stop_rpc_client()
 
 
 def test_worker_inherits_host_global_config(create_worker_manager):
     worker_manager = create_worker_manager(n_workers=1)
     host_config = GlobalConfig(robot_ip="10.11.12.13")
     module = worker_manager.deploy(SimpleModule, host_config, {})
-    module.start()
+    module.actor_instance.call_lifecycle("start")
 
     assert module.read_global_robot_ip() == "10.11.12.13"
 
-    module.stop()
+    module.stop_rpc_client()
 
 
 def test_worker_manager_multiple_different_modules(create_worker_manager):
@@ -313,8 +313,8 @@ def test_worker_manager_multiple_different_modules(create_worker_manager):
     module1 = worker_manager.deploy(SimpleModule, global_config, {})
     module2 = worker_manager.deploy(AnotherModule, global_config, {})
 
-    module1.start()
-    module2.start()
+    module1.actor_instance.call_lifecycle("start")
+    module2.actor_instance.call_lifecycle("start")
 
     # Each module has its own state
     module1.increment()
@@ -325,8 +325,8 @@ def test_worker_manager_multiple_different_modules(create_worker_manager):
     assert module2.get_value() == 110
 
     # Stop modules to clean up threads
-    module1.stop()
-    module2.stop()
+    module1.stop_rpc_client()
+    module2.stop_rpc_client()
 
 
 def test_worker_manager_parallel_deployment(create_worker_manager):
@@ -345,9 +345,9 @@ def test_worker_manager_parallel_deployment(create_worker_manager):
     module1, module2, module3 = modules
 
     # Start all modules
-    module1.start()
-    module2.start()
-    module3.start()
+    module1.actor_instance.call_lifecycle("start")
+    module2.actor_instance.call_lifecycle("start")
+    module3.actor_instance.call_lifecycle("start")
 
     # Each module has its own state
     module1.increment()
@@ -359,9 +359,9 @@ def test_worker_manager_parallel_deployment(create_worker_manager):
     assert module3.get_multiplier() == 5
 
     # Stop modules
-    module1.stop()
-    module2.stop()
-    module3.stop()
+    module1.stop_rpc_client()
+    module2.stop_rpc_client()
+    module3.stop_rpc_client()
 
 
 def test_collect_stats(create_worker_manager):
@@ -370,8 +370,8 @@ def test_collect_stats(create_worker_manager):
     manager = create_worker_manager(n_workers=2)
     module1 = manager.deploy(SimpleModule, global_config, {})
     module2 = manager.deploy(AnotherModule, global_config, {})
-    module1.start()
-    module2.start()
+    module1.actor_instance.call_lifecycle("start")
+    module2.actor_instance.call_lifecycle("start")
 
     # Use a capturing logger to collect stats via StatsMonitor
     captured: list[list[WorkerStats]] = []
@@ -408,8 +408,8 @@ def test_collect_stats(create_worker_manager):
     assert "SimpleModule" in all_modules
     assert "AnotherModule" in all_modules
 
-    module1.stop()
-    module2.stop()
+    module1.stop_rpc_client()
+    module2.stop_rpc_client()
 
 
 def test_worker_pool_modules_share_workers(create_worker_manager):
@@ -417,8 +417,8 @@ def test_worker_pool_modules_share_workers(create_worker_manager):
     module1 = manager.deploy(SimpleModule, global_config, {})
     module2 = manager.deploy(AnotherModule, global_config, {})
 
-    module1.start()
-    module2.start()
+    module1.actor_instance.call_lifecycle("start")
+    module2.actor_instance.call_lifecycle("start")
 
     # Verify isolated state
     module1.increment()
@@ -432,8 +432,8 @@ def test_worker_pool_modules_share_workers(create_worker_manager):
     assert len(manager._workers) == 1
     assert manager._workers[0].module_count == 2
 
-    module1.stop()
-    module2.stop()
+    module1.stop_rpc_client()
+    module2.stop_rpc_client()
 
 
 @pytest.fixture
@@ -452,7 +452,7 @@ def manager_and_modules():
     yield _create
 
     for m in reversed(modules):
-        m.stop()
+        m.stop_rpc_client()
     if manager is not None:
         manager.stop()
 
@@ -461,7 +461,7 @@ def test_health_check_alive_workers(manager_and_modules):
     manager, modules = manager_and_modules(n_workers=2)
     module = manager.deploy(SimpleModule, global_config, {})
     modules.append(module)
-    module.start()
+    module.actor_instance.call_lifecycle("start")
 
     assert manager.health_check() is True
 
@@ -475,7 +475,7 @@ def test_add_workers_grows_pool(manager_and_modules):
     # Deploy on the expanded pool and verify it works
     module = manager.deploy(SimpleModule, global_config, {})
     modules.append(module)
-    module.start()
+    module.actor_instance.call_lifecycle("start")
     assert module.increment() == 1
 
 
@@ -485,7 +485,7 @@ def test_load_balancing_distributes_modules(manager_and_modules):
     for _ in range(4):
         m = manager.deploy(SimpleModule, global_config, {})
         modules.append(m)
-        m.start()
+        m.actor_instance.call_lifecycle("start")
 
     # Each worker should have 2 modules (even distribution)
     counts = [w.module_count for w in manager._workers]
@@ -497,12 +497,12 @@ def test_dedicated_worker_gets_own_process(manager_and_modules):
 
     heavy = manager.deploy(HeavyModule, global_config, {})
     modules.append(heavy)
-    heavy.start()
+    heavy.actor_instance.call_lifecycle("start")
 
     for _ in range(3):
         m = manager.deploy(SimpleModule, global_config, {})
         modules.append(m)
-        m.start()
+        m.actor_instance.call_lifecycle("start")
 
     counts = sorted(w.module_count for w in manager._workers)
     # One worker hosts only the dedicated module; the other hosts the 3 light ones.
@@ -515,10 +515,10 @@ def test_dedicated_workers_trigger_autoscale(manager_and_modules):
 
     heavy1 = manager.deploy(HeavyModule, global_config, {})
     modules.append(heavy1)
-    heavy1.start()
+    heavy1.actor_instance.call_lifecycle("start")
     heavy2 = manager.deploy(AnotherHeavyModule, global_config, {})
     modules.append(heavy2)
-    heavy2.start()
+    heavy2.actor_instance.call_lifecycle("start")
 
     # 2 dedicated modules require >= 4 total workers so non-dedicated workers
     # at least match the dedicated count.
@@ -573,20 +573,20 @@ def _wait_for_warm_up(module) -> tuple[str | None, str | None]:
 def test_deploy_warms_up_inputs_and_skills_on_a_background_thread(create_worker_manager):
     worker_manager = create_worker_manager(n_workers=1)
     module = worker_manager.deploy(WarmedModule, global_config, {})
-    module.start()
+    module.actor_instance.call_lifecycle("start")
 
     assert _wait_for_warm_up(module) == ("warmup-WarmedModule", "warmup-WarmedModule")
     assert [s.func_name for s in module.get_skills()] == ["wave"]
-    module.stop()
+    module.stop_rpc_client()
 
 
 def test_module_can_opt_out_of_input_warm_up(create_worker_manager):
     worker_manager = create_worker_manager(n_workers=1)
     module = worker_manager.deploy(UnwarmedInputsModule, global_config, {})
-    module.start()
+    module.actor_instance.call_lifecycle("start")
 
     assert _wait_for_warm_up(module) == (None, "warmup-UnwarmedInputsModule")
-    module.stop()
+    module.stop_rpc_client()
 
 
 def test_actor_and_method_call_proxy_cross_processes_as_ids() -> None:

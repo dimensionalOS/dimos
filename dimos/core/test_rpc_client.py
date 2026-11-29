@@ -26,7 +26,7 @@ from dimos.core.demos.stress_test_module import StressTestModule
 from dimos.core.module import Module
 from dimos.core.rpc_client import AsyncSpecProxy, RPCClient
 from dimos.protocol.encode.cbor import decode, encode
-from dimos.protocol.rpc.spec import RPCSpec
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS, RPCSpec
 
 
 @pytest.fixture
@@ -60,8 +60,16 @@ def test_dir_exposes_only_rpcs_without_transport_calls(proxy):
     assert transport.mock_calls == []
 
 
+def test_old_names_only_rpc_descriptors_hide_lifecycle_methods(mocker):
+    backend = mocker.Mock(spec=RPCSpec)
+    names = {"ping", *ORCHESTRATION_METHODS}
+    client = RPCClient(None, None, "old", names, rpc=backend)
+    assert dir(client) == ["ping"]
+    assert all(not hasattr(client, name) for name in ORCHESTRATION_METHODS)
+    assert backend.mock_calls == []
+
+
 def test_plain_method_override_is_a_clear_error(mocker: MockerFixture) -> None:
-    # Built with type() so the codebase check for plain overrides does not see this one.
     plain_start = type("PlainStart", (Module,), {"start": lambda self: None})
     actor = Actor(None, plain_start, worker_id=0)
     client = RPCClient(actor, plain_start, rpc=mocker.Mock(spec=RPCSpec))

@@ -1190,6 +1190,24 @@ def test_unload_after_reload_restart(dynamic_coordinator, mocker) -> None:
     assert dynamic_coordinator.get_instance(ModuleA) is None
 
 
+class ConcurrentStartup(Module):
+    barrier = threading.Barrier(2)
+
+    def start(self) -> None:
+        super().start()
+        self.barrier.wait(timeout=5)
+
+
+def test_two_modules_can_start_concurrently_on_one_worker(build_coordinator) -> None:
+    coordinator = build_coordinator(
+        autoconnect(
+            ConcurrentStartup.blueprint(instance_name="first"),
+            ConcurrentStartup.blueprint(instance_name="second"),
+        ).global_config(n_workers=1)
+    )
+    assert set(coordinator.list_module_names()) == {"first", "second"}
+
+
 class SystemModulesRecorder(Module):
     """Records each module list that the coordinator sends to `on_system_modules`."""
 

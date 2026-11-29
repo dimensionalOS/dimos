@@ -92,7 +92,7 @@ def deployed_proxies(worker_manager):
     proxies = []
     yield proxies
     for proxy in reversed(proxies):
-        proxy.stop()
+        proxy.stop_rpc_client()
 
 
 @pytest.fixture
@@ -327,7 +327,7 @@ def test_forkserver_worker_predates_class_deploy_rpc_and_stream(
     assert isinstance(remote, RemoteIn)
     assert remote.type is Vector3
 
-    assert proxy.set_transport("fork_ping", ping_transport) is True
+    assert proxy.actor_instance.call_lifecycle("set_transport", "fork_ping", ping_transport) is True
 
     received = []
     errors = []
@@ -426,7 +426,7 @@ def test_stop_terminates_worker_processes_and_is_idempotent():
         generated = make_relay_bridge_class([DynamicPortSpec("teardown_feed", Vector3, "rx")])
         proxy = manager.deploy(generated, global_config, {})
         workers = manager.workers
-        proxy.stop()
+        proxy.stop_rpc_client()
     finally:
         manager.stop()
     assert all(worker.pid is None for worker in workers)

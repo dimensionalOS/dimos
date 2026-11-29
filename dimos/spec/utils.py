@@ -15,7 +15,10 @@
 import inspect
 import sys
 from types import UnionType
-from typing import Any, Protocol, Union, get_args, get_origin, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, Union, get_args, get_origin, runtime_checkable
+
+if TYPE_CHECKING:
+    from dimos.core.module import ModuleBase
 
 if sys.version_info >= (3, 13):
     from typing import get_protocol_members, is_protocol
@@ -115,13 +118,14 @@ def spec_annotation_compliance(
     return True
 
 
-def spec_methods_without_rpc(cls: type, spec: type) -> list[str]:
+def spec_methods_without_rpc(cls: "type[ModuleBase]", spec: type) -> list[str]:
     """Methods ``spec`` declares that ``cls`` has without @rpc.
 
     A module reference is served by an RPC proxy, which can only call methods carrying
     the ``__rpc__`` marker, so such a provider would fail at call time instead of at build.
     """
-    return sorted(name for name in get_protocol_method_signatures(spec) if name not in cls.rpcs)
+    public = cls.rpcs
+    return sorted(name for name in get_protocol_method_signatures(spec) if name not in public)
 
 
 def _annotation_compatible(spec_ann: Any, impl_ann: Any) -> bool:

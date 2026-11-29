@@ -343,16 +343,23 @@ class ModuleBase(Configurable, CompositeResource):
 
     @classproperty
     def rpcs(self) -> dict[str, Callable[..., Any]]:
-        return {
-            name: getattr(self, name)
-            for name in dir(self)
-            if not name.startswith("_")
-            and name not in ORCHESTRATION_METHODS
-            and name != "rpcs"  # Exclude the rpcs property itself to prevent recursion
-            and callable(getattr(self, name, None))
-            and hasattr(getattr(self, name), "__rpc__")
-            and getattr(self, name).__name__ not in ORCHESTRATION_METHODS
+        # Include aliased implementations and decorated overrides from every base.
+        orchestration = {
+            id(inspect.unwrap(getattr(fn, "__func__", fn)))
+            for base in self.__mro__  # type: ignore[attr-defined]
+            for name in ORCHESTRATION_METHODS
+            if (fn := vars(base).get(name)) is not None
         }
+        public = {}
+        for name in dir(self):
+            if name.startswith("_") or name == "rpcs" or name in ORCHESTRATION_METHODS:
+                continue
+            method = getattr(self, name, None)
+            if callable(method) and getattr(method, "__rpc__", False):
+                fn = inspect.unwrap(getattr(method, "__func__", method))
+                if id(fn) not in orchestration:
+                    public[name] = method
+        return public
 
     @rpc
     def _io_instance(self, color: bool = True) -> str:
@@ -405,7 +412,14 @@ class ModuleBase(Configurable, CompositeResource):
     @rpc
     def get_rpc_signatures(self) -> list[RpcInfo]:
         """Describe every RPC's parameters and return annotation."""
-        return [extract_rpc_info(fn, name=name) for name, fn in self.rpcs.items()]
+        return [
+            extract_rpc_info(
+                fn,
+                name=name,
+                skip_receiver=inspect.isfunction(inspect.getattr_static(type(self), name)),
+            )
+            for name, fn in self.rpcs.items()
+        ]
 
     @classmethod
     def _io_class(cls, color: bool = True) -> str:

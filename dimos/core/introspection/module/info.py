@@ -169,14 +169,18 @@ def _portable(annotation: object) -> type[Any] | None:
     return object
 
 
-def extract_rpc_info(fn: Callable, *, name: str | None = None) -> RpcInfo:  # type: ignore[type-arg]
+def extract_rpc_info(
+    fn: Callable[..., Any], *, name: str | None = None, skip_receiver: bool | None = None
+) -> RpcInfo:
     """Extract RPC information from a callable."""
     sig = inspect.signature(fn)
     hints = _resolved_hints(fn)
     params = []
 
-    for pname, p in sig.parameters.items():
-        if pname == "self":
+    for index, (pname, p) in enumerate(sig.parameters.items()):
+        if index == 0 and (
+            skip_receiver if skip_receiver is not None else pname in ("self", "cls")
+        ):
             continue
         type_name = None
         if p.annotation != inspect.Parameter.empty:
