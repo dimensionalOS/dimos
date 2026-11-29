@@ -143,13 +143,16 @@ def test_a_skeleton_layer_inlining_a_mesh_is_refused(tmp_path: Path) -> None:
     assert any("points, primvars:st on /robot/inline" in problem for problem in problems)
 
 
-def test_time_samples_in_a_skeleton_layer_are_refused(tmp_path: Path) -> None:
-    animated = _BODY.replace(
+def test_time_samples_and_face_subsets_in_a_skeleton_layer(tmp_path: Path) -> None:
+    body = _BODY.replace(
         '    def PhysicsFixedJoint "mount"\n    {\n',
-        '    def PhysicsFixedJoint "mount"\n    {\n        float x.timeSamples = {0: 1, 1: 2}\n',
+        '    def PhysicsFixedJoint "mount"\n    {\n        float x.timeSamples = {0: 1, 1: 2}\n'
+        '    }\n\n    def GeomSubset "faces"\n    {\n        int[] indices = [0, 1]\n    }\n\n'
+        '    def PhysicsFixedJoint "unused"\n    {\n',
     )
-    problems = usd_skeleton_problems(_robot(tmp_path, animated))
-    assert any("time samples of x on /robot/mount" in problem for problem in problems)
+    problems = usd_skeleton_problems(_robot(tmp_path, body))
+    assert not any("/robot/mount" in problem for problem in problems), "animation is allowed"
+    assert any("indices on /robot/faces" in problem for problem in problems)
 
 
 def test_a_layer_with_joints_is_skeleton_so_its_prims_declare_and_it_may_not_inline(
