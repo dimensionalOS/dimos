@@ -14,7 +14,7 @@ Copy the one key into the VM and turn the network on. `.env` in the working dire
 
 ```bash
 # host
-grep '^OPENAI_API_KEY=' .env | private/ubuntu-upgrade-plan/vm.sh ssh ait 'umask 077; cat > ~/work/.env; wc -l < ~/work/.env'
+grep '^OPENAI_API_KEY=' .env | release/app-image-testing/vm/vm.sh ssh ait 'umask 077; cat > ~/work/.env; wc -l < ~/work/.env'
 ```
 
 Wait up to 60 s.

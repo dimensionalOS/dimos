@@ -43,7 +43,7 @@ The image installs on a stock Ubuntu 26.04 desktop without network and without a
 
    ```bash
    # host
-   VM=private/ubuntu-upgrade-plan/vm.sh
+   VM=release/app-image-testing/vm/vm.sh
    $VM login ait
    for i in $(seq 1 30); do $VM gui ait xset q > /dev/null 2>&1 && break; sleep 3; done
    $VM gui ait xset q > /dev/null 2>&1; echo "display exit=$?"
@@ -59,7 +59,7 @@ Pass:
 - The `cat` line prints `core`. This means that Ubuntu's crash reporter is off. With it on, a crashed process puts an "internal error" dialog in the middle of the screen, where later checks click. [6.9](#69-nothing-crashed) looks for crashes instead.
 - `readlink /opt/dimos/current` prints the version. `readlink /usr/local/bin/dimos` prints `/opt/dimos/current/AppRun`. The `sed` line prints the same version.
 - The last line is the release of the VM, for the report: `Ubuntu 26.04.1 LTS` on the baseline.
-- Step 3 prints `u2604-<clone name> has a Wayland session`, then `display exit=0` and `wayland-0 :0`.
+- Step 3 prints `dimos-appimage-<clone name> has a Wayland session`, then `display exit=0` and `wayland-0 :0`.
 
 Known issues: none.
 
@@ -183,9 +183,9 @@ The unit of the packaging README, with a blueprint that needs no display and no 
 # vm
 sudo tee /etc/systemd/system/dimos-test.service > /dev/null <<'UNIT'
 [Service]
-User=p
+User=tester
 ExecStart=/opt/dimos/current/AppRun --viewer none run dual-xarm6-planner-coordinator
-WorkingDirectory=/home/p/work
+WorkingDirectory=/home/tester/work
 KillSignal=SIGINT
 LimitMEMLOCK=infinity
 UNIT

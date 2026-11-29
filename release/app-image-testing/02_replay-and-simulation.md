@@ -35,16 +35,12 @@ The image has no recordings. An operator makes one folder with the content of th
 
    ```bash
    # host
-   VM=private/ubuntu-upgrade-plan/vm.sh
-   PORT="$($VM list | awk '$1 == "ait" {print $NF}')"
-   scp_vm() { scp -P "$PORT" -i private/ubuntu-upgrade-plan/ssh/id_ed25519 -o IdentitiesOnly=yes \
-     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$@"; }
-
+   VM=release/app-image-testing/vm/vm.sh
    for name in go2_short.db go2_bigoffice.db go2_hongkong_office.db go2_dds_stairs.mcap mid360_shake_stairs/mid360_shake_stairs.pcap; do
      [ -e "data/$name" ] || uv run python -c "from dimos.utils.data import get_data; print(get_data('$name'))"
    done
-   scp_vm data/go2_short.db data/go2_bigoffice.db data/go2_hongkong_office.db data/go2_dds_stairs.mcap p@127.0.0.1:dimos-data/ &&
-     scp_vm data/mid360_shake_stairs/mid360_shake_stairs.pcap p@127.0.0.1:dimos-data/mid360_shake_stairs/
+   $VM copy ait data/go2_short.db data/go2_bigoffice.db data/go2_hongkong_office.db data/go2_dds_stairs.mcap dimos-data/ &&
+     $VM copy ait data/mid360_shake_stairs/mid360_shake_stairs.pcap dimos-data/mid360_shake_stairs/
    echo "exit=$?"
    ```
 
@@ -86,7 +82,7 @@ Pass:
 
 - Step 1 prints `exit=1`, `not_found=N` with N of 1 or more, and `No running DimOS instance`.
 - Steps 2 and 3 print `exit=0`.
-- Step 4 prints six lines and `exit=0`. Every path starts with `/home/p/dimos-data/`. The last five sizes are the sizes in the table.
+- Step 4 prints six lines and `exit=0`. Every path starts with `/home/tester/dimos-data/`. The last five sizes are the sizes in the table.
 
 From here on, a `# vm` block that reads a recording starts with `export DIMOS_DATA_DIR=~/dimos-data`. Without the variable the image reads its own `opt/data`, which is what the other chapters test.
 
@@ -209,7 +205,7 @@ The image holds the MuJoCo scene, the robot model and the walking policy. The Go
 
    ```bash
    # host
-   private/ubuntu-upgrade-plan/vm.sh shot ait
+   release/app-image-testing/vm/vm.sh shot ait
    ```
 
 4. Stop.
@@ -253,7 +249,7 @@ Known issues:
 - With the viewer the simulation runs far below real time (about one odometry message per second). This is why step 2 asks for one message only and the goal is sent without the viewer. A goal that is sent with the viewer open ends with `initial rotation timed out`. Do not test that.
 - In step 5 the log has `Robot is stuck. Replanning.` several times before the arrival. The simulation is slower than the planner expects. `go2_goto.py` sends the goal again when the planner gives up, so `attempts=2` or `attempts=3` in the `RESULT` line is still a pass.
 - A screenshot taken in the first seconds after step 1 can show the viewer still empty. Take another one after 30 s before you judge it.
-- Step 4: the log of the stopped run has `X Error of failed request:  GLXBadDrawable` and `MuJoCo process did not stop gracefully, killing`, and in about half of the runs the kernel log has a crash of `python3`. The MuJoCo process crashes when its window goes away. `dimos stop` still prints `Stopped with SIGTERM` and nothing is left. [6.9](06_installation.md#69-nothing-crashed) counts these crashes at the end.
+- Step 4: the log of the stopped run has `X Error of failed request:  GLXBadDrawable`, in some runs also `MuJoCo process did not stop gracefully, killing`, and in about half of the runs the kernel log has a crash of `python3`. The MuJoCo process crashes when its window goes away. `dimos stop` still prints `Stopped with SIGTERM` and nothing is left. [6.9](06_installation.md#69-nothing-crashed) counts these crashes at the end.
 
 Cleanup:
 

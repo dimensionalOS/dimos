@@ -194,7 +194,7 @@ From release check 8.5, the replay part. Time: about 4 minutes. Needs `mid360_sh
 
 It proves that the prebuilt Mid-360 driver replays a packet capture and that the prebuilt Point-LIO turns it into odometry. The capture is two minutes long and walks down about 7 m of stairs, so the odometry must end about 7 m below its start. The live part of the release check needs the lidar and is left out.
 
-1. Start the replay and list the native processes. This blueprint opens the DimOS Viewer also with `--viewer none`.
+1. Start the replay and list the native processes. This blueprint always opens the DimOS Viewer, so the command does not pass `--viewer none`.
 
    ```bash
    # vm

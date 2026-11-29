@@ -96,7 +96,7 @@ Wait up to 420 s. It took 49 s.
 Pass:
 
 - `start exit=0`.
-- `status exit=0`. `status1.txt` has the five fields `Run ID`, `PID`, `Blueprint: unitree-go2`, `Uptime` and `Log`, and the `Log` path starts with `/home/p/.local/state/dimos/logs/`.
+- `status exit=0`. `status1.txt` has the five fields `Run ID`, `PID`, `Blueprint: unitree-go2`, `Uptime` and `Log`, and the `Log` path starts with `/home/tester/.local/state/dimos/logs/`.
 - `log exit=0` with at least 10 lines.
 - `follow exit=124` with at least 10 lines. 124 means that `log -f` was still following when `timeout` ended it.
 - The `--json` line starts with `{"event":`.

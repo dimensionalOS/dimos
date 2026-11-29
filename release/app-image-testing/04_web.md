@@ -48,7 +48,7 @@ The simulation runs with `--viewer none`. With the DimOS Viewer open the robot i
 
    ```bash
    # host
-   private/ubuntu-upgrade-plan/vm.sh shot ait
+   release/app-image-testing/vm/vm.sh shot ait
    ```
 
 5. Drive forward with the keyboard. Remember the position, click the teleop panel (bottom right), hold W for 5 s, then measure. `keys ait 11` presses W and `keys ait 91` releases it.
@@ -60,7 +60,7 @@ The simulation runs with `--viewer none`. With the DimOS Viewer open the robot i
 
    ```bash
    # host
-   VM=private/ubuntu-upgrade-plan/vm.sh
+   VM=release/app-image-testing/vm/vm.sh
    $VM mouse ait click 1062 680; sleep 1; $VM keys ait 11; sleep 5; $VM keys ait 91; sleep 1
    ```
 
@@ -74,7 +74,7 @@ The simulation runs with `--viewer none`. With the DimOS Viewer open the robot i
 
    ```bash
    # host
-   private/ubuntu-upgrade-plan/vm.sh mouse ait click 1120 300; sleep 8
+   release/app-image-testing/vm/vm.sh mouse ait click 1120 300; sleep 8
    ```
 
    ```bash
@@ -87,7 +87,7 @@ The simulation runs with `--viewer none`. With the DimOS Viewer open the robot i
 
    ```bash
    # host
-   private/ubuntu-upgrade-plan/vm.sh mouse ait click 892 576; sleep 4
+   release/app-image-testing/vm/vm.sh mouse ait click 892 576; sleep 4
    ```
 
    ```bash
@@ -99,7 +99,7 @@ The simulation runs with `--viewer none`. With the DimOS Viewer open the robot i
 
    ```bash
    # host
-   VM=private/ubuntu-upgrade-plan/vm.sh
+   VM=release/app-image-testing/vm/vm.sh
    $VM mouse ait click 1062 680; sleep 1; $VM keys ait 11; sleep 3
    $VM ssh ait 'systemctl --user stop ait-firefox'
    $VM keys ait 91; sleep 3
@@ -180,7 +180,7 @@ From the "Try it" section of `docs/web/index.md`. No release check of its own. T
 
    ```bash
    # host
-   private/ubuntu-upgrade-plan/vm.sh shot ait
+   release/app-image-testing/vm/vm.sh shot ait
    ```
 
 Pass:

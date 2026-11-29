@@ -99,7 +99,7 @@ The xArm7 keyboard blueprint starts on a mock arm and opens the "Keyboard Teleop
 
    ```bash
    # host
-   VM=private/ubuntu-upgrade-plan/vm.sh
+   VM=release/app-image-testing/vm/vm.sh
    $VM mouse ait click 640 437; sleep 1; $VM keys ait 11; sleep 2; $VM keys ait 91; sleep 1
    ```
 
@@ -112,7 +112,7 @@ The xArm7 keyboard blueprint starts on a mock arm and opens the "Keyboard Teleop
 
    ```bash
    # host
-   private/ubuntu-upgrade-plan/vm.sh keys ait 1b 9b; sleep 2
+   release/app-image-testing/vm/vm.sh keys ait 1b 9b; sleep 2
    ```
 
    ```bash
@@ -124,7 +124,7 @@ The xArm7 keyboard blueprint starts on a mock arm and opens the "Keyboard Teleop
 
    ```bash
    # host
-   private/ubuntu-upgrade-plan/vm.sh keys ait 1a 9a; sleep 2
+   release/app-image-testing/vm/vm.sh keys ait 1a 9a; sleep 2
    ```
 
    ```bash
@@ -157,7 +157,7 @@ From release check 3.2. Time: about 7 minutes.
 
 Each arm blueprint of the release check starts offline from the robot descriptions in the image, publishes its joint state and serves Viser. The keyboard blueprints open their window. The planner blueprints plan and execute a move of each arm. The xArm and Lite6 run on the mock connection, the Piper runs in MuJoCo, and the OpenYAM and OpenArm blueprints use the mock connection that `--simulation` gives them.
 
-Do steps 1 to 3 for each row of this table. `START` is the start command, `MODE` is the argument of the helper.
+Do steps 1 to 3 for each row of this table. `START` is the start command, `MODE` is the argument of the helper. You may send the three blocks from a host script, one row after the other.
 
 | Row | START | MODE | Window | `joint_state joints=` | `arm group=` lines |
 |---|---|---|---|---|---|
