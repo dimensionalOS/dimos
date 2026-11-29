@@ -19,7 +19,6 @@ import pytest
 
 from dimos.core import hardware_files
 from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles
-from dimos.msgs.files.File import File
 from dimos.robot.assets.usd_utils.assets import asset_hash, referenced_asset_paths
 
 pytest.importorskip("pxr")
@@ -108,8 +107,8 @@ def _uris(files: HardwareFiles) -> list[str]:
 def _provided(files: HardwareFiles) -> dict[str, bytes]:
     provided = {}
     for uri in _uris(files):
-        reply = files.reply(File(uri))
-        assert reply.data is not None, uri
+        reply = files.reply(uri)
+        assert reply.data, uri
         provided[uri] = reply.data
     return provided
 
@@ -117,20 +116,20 @@ def _provided(files: HardwareFiles) -> dict[str, bytes]:
 def test_every_file_comes_whole_however_often_it_is_asked_for(tmp_path: Path) -> None:
     files = _files(tmp_path)
     for uri in _uris(files):
-        assert files.reply(File(uri)).data == files.reply(File(uri)).data is not None
-    assert files.announcement().data == files.reply(File(HARDWARE_USD)).data
+        assert files.reply(uri).data == files.reply(uri).data != b""
+    assert files.announcement().data == files.reply(HARDWARE_USD).data
 
 
 @pytest.mark.parametrize(
     "uri", ["/etc/passwd", "../robot.usda", "robot/../../robot.usda", "", "not/provided.obj"]
 )
-def test_a_uri_it_did_not_publish_gets_no_data(tmp_path: Path, uri: str) -> None:
+def test_a_uri_it_did_not_publish_gets_empty_data(tmp_path: Path, uri: str) -> None:
     files = _files(tmp_path)
     absolute = str(tmp_path / "robot" / "meshes" / "hull.obj")
 
     for asked in (uri, absolute):
-        reply = files.reply(File(asked))
-        assert (reply.uri, reply.data) == (asked, None)
+        reply = files.reply(asked)
+        assert (reply.uri, reply.data) == (asked, b"")
 
 
 def test_no_provided_file_or_uri_holds_a_host_path_nested_layers_included(tmp_path: Path) -> None:
@@ -179,7 +178,7 @@ def Xform "robot"
     }}
 }}
 """
-    assert HardwareFiles(usd).reply(File("hull.obj")).data == _HULL
+    assert HardwareFiles(usd).reply("hull.obj").data == _HULL
 
 
 def test_a_prim_naming_several_files_declares_each_one_ordered_by_path() -> None:
