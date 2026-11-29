@@ -87,6 +87,10 @@ class ModuleDescriptor(NamedTuple):
         return self.instance_name or self.rpc_name or self.class_name
 
 
+class BlueprintStoppedError(RuntimeError):
+    """A module stopped the blueprint (ModuleBase.stop_blueprint), saying what must change."""
+
+
 class ModuleCoordinator(Resource):
     _managers: dict[str, WorkerManager]
     _global_config: GlobalConfig
@@ -121,6 +125,8 @@ class ModuleCoordinator(Resource):
         self._rpc_lock = threading.RLock()
         self._coordinator_rpc: CoordinatorRPC | None = None
         self._shutdown_event = threading.Event()
+        # What a module that stopped the blueprint said must change, raised by loop().
+        self._stop_error: str | None = None
 
     def start(self) -> None:
         # A worker gets the coordinator's sys.path when it starts, so add this first.
@@ -199,8 +205,8 @@ class ModuleCoordinator(Resource):
         """Used by clients to check if the coordinator is alive and responsive."""
         return "pong"
 
-    def shutdown(self, *, requesting_module: str | None = None) -> None:
-        """Unblock loop(). A module requesting shutdown must belong to this stack."""
+    def shutdown(self, *, requesting_module: str | None = None, error: str | None = None) -> None:
+        """Unblock loop(), which raises ``error`` when one is given. A module requesting shutdown must belong to this stack."""
         if requesting_module is not None:
             with self._modules_lock:
                 if not any(
@@ -209,7 +215,17 @@ class ModuleCoordinator(Resource):
                     raise ValueError(
                         f"Module {requesting_module!r} belongs to a different coordinator"
                     )
+        if error is not None:
+            self._stop_error = f"A module stopped the blueprint: {error}"
+            logger.error(self._stop_error)
         self._shutdown_event.set()
+
+    @property
+    def rpc_name(self) -> str:
+        """Where its RPC service is, or will be once loop() serves it."""
+        return (
+            self._coordinator_rpc.name if self._coordinator_rpc is not None else CoordinatorRPC.NAME
+        )
 
     def list_modules(self) -> list[ModuleDescriptor]:
         with self._modules_lock:
@@ -851,6 +867,8 @@ class ModuleCoordinator(Resource):
             return
         finally:
             self.stop()
+        if self._stop_error is not None:
+            raise BlueprintStoppedError(self._stop_error)
 
 
 def stream_name_types(blueprint: Blueprint) -> set[tuple[str, type]]:
@@ -1120,6 +1138,7 @@ def _deploy_all_modules(
         kwargs.pop("instance_name", None)
         if bp.instance_name is not None:
             kwargs["instance_name"] = bp.instance_name
+        kwargs["coordinator_rpc_name"] = module_coordinator.rpc_name
         module_specs.append((bp.module, gc, kwargs))
         deployed_atoms[bp.name] = dataclasses.replace(bp, kwargs=dict(kwargs))
 
