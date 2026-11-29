@@ -28,6 +28,7 @@ from typing import Any, ClassVar
 import numpy as np
 from numpy.typing import NDArray
 import onnxruntime as ort  # type: ignore[import-untyped]
+from pydantic import Field
 from scipy.spatial.transform import Rotation
 
 from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
@@ -100,7 +101,8 @@ class GrootPolicy:
 
 
 class G1WalkerConfig(ModuleConfig):
-    model_path: Path = LfsPath("groot")
+    # A factory, so importing the walker never pulls GR00T from LFS.
+    model_path: Path = Field(default_factory=lambda: LfsPath("groot"))
     # GR00T was trained stepping at 50 Hz.
     rate_hz: float = 50.0
     # Seconds a cmd_vel is followed for, as on the real G1.
