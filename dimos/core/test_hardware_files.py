@@ -19,7 +19,7 @@ import pytest
 
 from dimos.core import hardware_files
 from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles
-from dimos.msgs.files.FileInfo import FileInfo
+from dimos.msgs.files.File import File
 from dimos.robot.assets.usd_utils.assets import asset_hash, referenced_asset_paths
 
 pytest.importorskip("pxr")
@@ -108,24 +108,24 @@ def _uris(files: HardwareFiles) -> list[str]:
 def _provided(files: HardwareFiles) -> dict[str, bytes]:
     provided = {}
     for uri in _uris(files):
-        reply = files.reply(FileInfo(uri))
-        assert reply.content is not None, uri
-        provided[uri] = reply.content
+        reply = files.reply(File(uri))
+        assert reply.data is not None, uri
+        provided[uri] = reply.data
     return provided
 
 
 def test_a_request_holding_the_current_sha256_gets_only_the_header(tmp_path: Path) -> None:
     files = _files(tmp_path)
     for uri in _uris(files):
-        full = files.reply(FileInfo(uri))
-        assert full.content is not None
-        assert full.sha256 == asset_hash(full.content)
+        full = files.reply(File(uri))
+        assert full.data is not None
+        assert full.sha256 == asset_hash(full.data)
 
-        header = files.reply(FileInfo(uri, full.sha256))
-        assert (header.uri, header.sha256, header.content) == (uri, full.sha256, None)
+        header = files.reply(File(uri, sha256=full.sha256))
+        assert (header.uri, header.sha256, header.data) == (uri, full.sha256, None)
 
-        stale = files.reply(FileInfo(uri, "sha256:" + "0" * 64))
-        assert stale.content == full.content
+        stale = files.reply(File(uri, sha256="sha256:" + "0" * 64))
+        assert stale.data == full.data
 
 
 @pytest.mark.parametrize(
@@ -136,8 +136,8 @@ def test_a_uri_it_did_not_publish_gets_a_header_with_no_sha256(tmp_path: Path, u
     absolute = str(tmp_path / "robot" / "meshes" / "hull.obj")
 
     for asked in (uri, absolute):
-        reply = files.reply(FileInfo(asked))
-        assert (reply.uri, reply.sha256, reply.content) == (asked, None, None)
+        reply = files.reply(File(asked))
+        assert (reply.uri, reply.sha256, reply.data) == (asked, None, None)
 
 
 def test_no_provided_file_or_uri_holds_a_host_path_nested_layers_included(tmp_path: Path) -> None:
@@ -177,7 +177,7 @@ def test_only_the_rewritten_layers_are_hashed_never_a_file_with_a_declared_sha25
     )
     for uri in ("meshes/hull.obj", "meshes/forearm.obj", "textures/skin.png"):
         (reached,) = [name for name in provided if name.endswith(uri.rpartition("/")[2])]
-        assert files.reply(FileInfo(reached)).sha256 == asset_hash(provided[reached])
+        assert files.reply(File(reached)).sha256 == asset_hash(provided[reached])
 
 
 def test_a_file_with_no_declared_sha256_is_refused_when_the_hardware_starts(tmp_path: Path) -> None:
