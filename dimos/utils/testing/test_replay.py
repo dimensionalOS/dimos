@@ -268,7 +268,15 @@ def test_find_closest() -> None:
 
 
 def test_pickle_closest_accepts_out_of_order_timestamps(tmp_path: Path) -> None:
+    import pickle
+    from unittest.mock import patch
+
     store = LegacyPickleStore[SimpleNamespace](tmp_path)
     for ts in (11.0, 14.0, 10.0):
         store.save(SimpleNamespace(ts=ts))
-    assert store.find_closest(10.5, tolerance=1.0) == SimpleNamespace(ts=10.0)
+    reopened = LegacyPickleStore[SimpleNamespace](tmp_path)
+    with patch("dimos.utils.testing.legacy_pickle.pickle.load", wraps=pickle.load) as loads:
+        assert reopened.find_closest(10.5, tolerance=1.0) == SimpleNamespace(ts=10.0)
+        assert loads.call_count == 3
+        assert reopened.find_closest(11.0, tolerance=0.0) == SimpleNamespace(ts=11.0)
+        assert loads.call_count == 4

@@ -160,42 +160,52 @@ def _compile_query(
             python_filters.append(f)
 
     where = " WHERE " + " AND ".join(where_parts) if where_parts else ""
-    if (
-        query.nearest_to is not None
-        and not python_filters
-        and query.limit_val is None
-        and not query.offset_val
-        and query.order_field in (None, "ts")
-        and query.search_vec is None
-    ):
-        # Rank only ids and timestamps. Fetch the potentially large eager blob once.
-        winner = (
-            f"SELECT {prefix}id FROM {source}{where} "
-            f"ORDER BY ABS({prefix}ts - ?), {prefix}ts, {prefix}id LIMIT 1"
-        )
-        return f"{select} WHERE {prefix}id = ({winner})", [*params, query.nearest_to], []
-    sql = select + where
-
-    # ORDER BY
     if query.order_field:
         if not _IDENT_RE.match(query.order_field):
             raise ValueError(f"Invalid order_field: {query.order_field!r}")
         direction = "DESC" if query.order_desc else "ASC"
-        sql += f" ORDER BY {prefix}{query.order_field} {direction}"
+        order_by = f"{prefix}{query.order_field} {direction}"
     else:
-        sql += f" ORDER BY {prefix}id ASC"
+        order_by = f"{prefix}id ASC"
 
     # Only push LIMIT/OFFSET to SQL when there are no Python post-filters
+    limit_clause = ""
     if not python_filters:
         if query.limit_val is not None:
-            if query.offset_val:
-                sql += f" LIMIT {query.limit_val} OFFSET {query.offset_val}"
-            else:
-                sql += f" LIMIT {query.limit_val}"
+            limit_clause = (
+                f" LIMIT {query.limit_val} OFFSET {query.offset_val}"
+                if query.offset_val
+                else f" LIMIT {query.limit_val}"
+            )
         elif query.offset_val:
-            sql += f" LIMIT -1 OFFSET {query.offset_val}"
+            limit_clause = f" LIMIT -1 OFFSET {query.offset_val}"
 
-    return (sql, params, python_filters)
+    if (
+        query.nearest is not None
+        and not python_filters
+        and not limit_clause
+        and query.search_vec is None
+    ):
+        # Direct unpaged equality/seek for exact hits and metadata-only ranking before joining the winning blob.
+        target_ts, tolerance = query.nearest
+        meta_source = f'"{table}" AS meta' if join_blob else f'"{table}"'
+        tie_order = order_by if query.order_field in (None, "id") else f"{order_by}, {prefix}id ASC"
+        exact_tie = f"{prefix}id ASC" if query.order_field == "ts" else tie_order
+        exact_where = f"{where} AND {prefix}ts = ?" if where else f" WHERE {prefix}ts = ?"
+        exact = f"SELECT {prefix}id FROM {meta_source}{exact_where} ORDER BY {exact_tie} LIMIT 1"
+        if tolerance == 0:
+            return f"{select} WHERE {prefix}id = ({exact})", [*params, target_ts], []
+        ranked = (
+            f"SELECT {prefix}id FROM {meta_source}{where} "
+            f"ORDER BY ABS({prefix}ts - ?), {prefix}ts, {tie_order} LIMIT 1"
+        )
+        return (
+            f"{select} WHERE {prefix}id = COALESCE(({exact}), ({ranked}))",
+            [*params, target_ts, *params, target_ts],
+            [],
+        )
+
+    return f"{select}{where} ORDER BY {order_by}{limit_clause}", params, python_filters
 
 
 def _locked_rows(
@@ -340,7 +350,13 @@ class SqliteObservationStore(ObservationStore[T]):
 
         return loader
 
-    def _row_to_obs(self, row: tuple[Any, ...], *, has_blob: bool = False) -> Observation[T]:
+    def _row_to_obs(
+        self,
+        row: tuple[Any, ...],
+        *,
+        has_blob: bool = False,
+        defer_decode: bool = False,
+    ) -> Observation[T]:
         if has_blob:
             row_id, ts, value, px, py, pz, qx, qy, qz, qw, tags_json, blob_data = row
         else:
@@ -355,8 +371,18 @@ class SqliteObservationStore(ObservationStore[T]):
             return Observation(id=row_id, ts=ts, pose_tuple=pose, tags=tags, _data=value)
 
         if has_blob and blob_data is not None:
-            assert self._codec is not None, "codec is required for data loading"
-            data = self._codec.decode(blob_data)
+            codec = self._codec
+            assert codec is not None, "codec is required for data loading"
+            if defer_decode:
+                return Observation(
+                    id=row_id,
+                    ts=ts,
+                    pose_tuple=pose,
+                    tags=tags,
+                    _data=_UNLOADED,
+                    _loader=lambda raw=blob_data: codec.decode(raw),
+                )
+            data = codec.decode(blob_data)
             return Observation(id=row_id, ts=ts, pose_tuple=pose, tags=tags, _data=data)
 
         return Observation(
@@ -456,12 +482,14 @@ class SqliteObservationStore(ObservationStore[T]):
             # Joined rows carry blob bytes, so fetch them one at a time.
             cur.arraysize = 1 if join else self._page_size
 
+        defer = q.nearest is not None
+
         def observations() -> Iterator[Observation[T]]:
             # Decode failures can retain this frame through their traceback.
             # Close the cursor now, before a replay error handler stops the store.
             with closing(_locked_rows(self._lock, cur)) as rows:
                 for row in rows:
-                    yield self._row_to_obs(row, has_blob=join)
+                    yield self._row_to_obs(row, has_blob=join, defer_decode=defer)
 
         # Don't apply python post-filters here — Backend._attach_loaders must
         # run first so that obs.data works for PredicateFilter etc.

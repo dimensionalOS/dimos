@@ -188,12 +188,21 @@ class Backend(CompositeResource, Generic[T]):
             if pending_query and pending_query.limit_val is not None:
                 it = _islice(it, pending_query.limit_val)
 
-        if self.eager_blobs and self.blob_store is not None:
+        if self.eager_blobs and self.blob_store is not None and query.nearest is None:
             for obs in it:
                 obs.data  # noqa: B018 -- eagerly trigger the lazy blob loader
                 yield obs
         else:
             yield from it
+
+    def materialize_nearest(self, obs: Observation[T], query: StreamQuery) -> None:
+        """Materialize a stored observation whose eager blob load was deferred for nearest."""
+        if (
+            self.eager_blobs
+            and self.blob_store is not None
+            and not (query.search_vec is not None and self.vector_store is not None)
+        ):
+            _ = obs.data
 
     def _vector_search(self, query: StreamQuery) -> Iterator[Observation[T]]:
         vs = self.vector_store

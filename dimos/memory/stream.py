@@ -493,15 +493,43 @@ class Stream(CompositeResource, Generic[T, O]):
             raise LookupError("No matching observation") from None
 
     def closest(self, timestamp: float, tolerance: float = 1.0) -> O:
-        """Nearest stored observation within tolerance, preferring the earlier timestamp on ties."""
+        """Nearest observation in this stream view within tolerance, preferring earlier timestamps on ties."""
         if self.is_live():
             raise TypeError(".closest() requires a finite stream")
-        candidates = self._replace_query(
-            filters=(*self._query.filters, AtFilter(timestamp, tolerance)), nearest_to=timestamp
+        q = self._query
+        paginated = (
+            q.limit_val is not None
+            or bool(q.offset_val)
+            or (q.search_vec is not None and q.search_k is not None)
         )
-        best = min(candidates, key=lambda obs: (abs(obs.ts - timestamp), obs.ts), default=None)
+        window = AtFilter(timestamp, tolerance)
+        candidates = (
+            self._replace_query(nearest=(timestamp, tolerance))
+            if paginated
+            else self._replace_query(filters=(*q.filters, window), nearest=(timestamp, tolerance))
+        )
+        best: O | None = None
+        best_key: tuple[float, float] | None = None
+        it = iter(candidates)
+        try:
+            for obs in it:
+                if paginated and not window.matches(obs):
+                    continue
+                if obs.ts == timestamp:
+                    best = obs
+                    break
+                key = (abs(obs.ts - timestamp), obs.ts)
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best = obs
+        finally:
+            close = getattr(it, "close", None)
+            if close is not None:
+                close()
         if best is None:
             raise LookupError("No matching observation")
+        if isinstance(self._source, Backend):
+            self._source.materialize_nearest(best, q)
         return best
 
     def last(self) -> O:

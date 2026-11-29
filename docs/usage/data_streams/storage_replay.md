@@ -138,10 +138,11 @@ for ts, frame in replay.iterate_ts(loop=True):
 
 ### Finding Specific Frames
 
-For a store replay, `store.replay(**options).stream(name).find_closest(ts, tolerance)`
-returns the nearest frame inside the selected clip and tolerance. A tie selects
-the earlier timestamp. The legacy `TimedSensorReplay` adapter below picks the
-nearest frame the same way, over the whole stream.
+Apply a recording window to a finite stream before looking up a frame. For example,
+`window.apply(stream).closest(ts, tolerance)` returns the nearest matching observation
+inside that window. A tie selects the earlier timestamp. An empty match raises
+`LookupError`. The legacy adapter below searches the whole stream and returns
+`None` when there is no match.
 
 ```python skip
 # Nearest frame within 1s of an absolute timestamp (None if there is none)
@@ -180,7 +181,7 @@ finally:
 
 ## Usage: Replay Instead of Hardware
 
-The Go2's [`ReplayConnection`](/dimos/robot/unitree/go2/connection.py) stands in for the robot by playing a recorded dataset from the memory store. `GO2Connection` uses it when replay is on, which runs the full perception pipeline against recorded data:
+[`Go2Replay`](/dimos/robot/unitree/go2/replay.py) stands in for the robot by playing a recorded dataset from the memory store. With replay on, `GO2Connection.blueprint()` gives a `Go2Replay` instead, which runs the full perception pipeline against recorded data:
 
 ```bash skip
 dimos --replay run unitree-go2
