@@ -38,6 +38,7 @@ from dimos.memory.utils.sqlite import (
 from dimos.memory.utils.validation import validate_identifier
 from dimos.memory.vectorstore.base import VectorStore
 from dimos.memory.vectorstore.sqlite import SqliteVectorStore
+from dimos.utils.data import is_packaged_data
 
 SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
@@ -60,6 +61,8 @@ class SqliteStore(Store):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        if self.config.path != ":memory:" and is_packaged_data(self.config.path):
+            self.config.read_only = True
         if not (self.config.must_exist or self.config.read_only):
             parent = os.path.dirname(self.config.path)
             if parent:
@@ -70,9 +73,12 @@ class SqliteStore(Store):
         self._stopped = False
 
     def _open_connection(self, path: str | None = None) -> sqlite3.Connection:
+        target = self.config.path if path is None else path
         disposable, connection = open_disposable_sqlite_connection(
-            self.config.path if path is None else path,
-            existing_recording=path is None and (self.config.must_exist or self.config.read_only),
+            target,
+            existing_recording=path is None
+            and target != ":memory:"
+            and (self.config.must_exist or self.config.read_only),
             read_only=self.config.read_only,
         )
         self.register_disposable(disposable)

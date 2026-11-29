@@ -17,9 +17,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import threading
 
 from reactivex.disposable import Disposable
+
+from dimos.utils.data import is_packaged_data
 
 # ``sqlite3.Connection`` does not allow arbitrary attribute assignment nor
 # weak references, so we keep the per-connection locks in a side-table keyed
@@ -63,33 +66,59 @@ class RecordingRegistryError(ValueError):
     """The input database does not provide a readable dimOS stream registry."""
 
 
+def read_only_sqlite_uri(path: str | Path) -> str:
+    resolved = Path(path).resolve()
+    uri = f"{resolved.as_uri()}?mode=ro"
+    if str(path) != ":memory:" and is_packaged_data(path):
+        # Even mode=ro can create -shm and -wal files. An immutable snapshot
+        # needs no sidecars, but SQLite ignores outstanding WAL transactions.
+        for wal in {Path(f"{resolved}-wal"), Path(f"{Path(path)}-wal")}:
+            if wal.exists() and wal.stat().st_size:
+                raise sqlite3.OperationalError(
+                    f"Checkpoint {path} before packaging it in DIMOS_DATA_DIR"
+                )
+        return f"{uri}&immutable=1"
+    try:
+        file_mode = resolved.stat().st_mode
+    except FileNotFoundError:
+        return uri
+    if not stat.S_ISDIR(file_mode):
+        # A directory writable by another user can still acquire a live WAL.
+        # Only bypass SQLite's locking on read-only media or explicitly sealed archives.
+        sealed = (file_mode | resolved.parent.stat().st_mode) & 0o222 == 0
+        if not sealed and hasattr(os, "statvfs") and not os.access(resolved.parent, os.W_OK):
+            sealed = bool(os.statvfs(resolved.parent).f_flag & os.ST_RDONLY)
+        if sealed and not any(
+            Path(f"{resolved}{suffix}").exists() for suffix in ("-wal", "-journal")
+        ):
+            uri += "&immutable=1"
+    return uri
+
+
+def _existing_sqlite_uri(path: str | Path, *, read_only: bool) -> str:
+    resolved = Path(path).resolve()
+    try:
+        resolved.stat()
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"SQLite database not found: {resolved}") from exc
+    if read_only or (str(path) != ":memory:" and is_packaged_data(path)):
+        return read_only_sqlite_uri(path)
+    return f"{resolved.as_uri()}?mode=rw"
+
+
 def connect_existing_sqlite(
     path: str | Path, *, read_only: bool, timeout: float = 5.0
 ) -> sqlite3.Connection:
     """Open an existing SQLite file without creating it or changing its journal mode."""
-    path = Path(path).resolve()
-    try:
-        file_mode = path.stat().st_mode
-    except FileNotFoundError as exc:
-        raise FileNotFoundError(f"SQLite database not found: {path}") from exc
-    options = "mode=ro" if read_only else "mode=rw"
-    if read_only:
-        # A directory writable by another user can still acquire a live WAL.
-        # Only bypass SQLite's locking on read-only media or explicitly sealed archives.
-        sealed = (file_mode | path.parent.stat().st_mode) & 0o222 == 0
-        if not sealed and hasattr(os, "statvfs") and not os.access(path.parent, os.W_OK):
-            sealed = bool(os.statvfs(path.parent).f_flag & os.ST_RDONLY)
-        if sealed and not any(Path(f"{path}{suffix}").exists() for suffix in ("-wal", "-journal")):
-            options += "&immutable=1"
-    return sqlite3.connect(
-        f"{path.as_uri()}?{options}", uri=True, timeout=timeout, check_same_thread=False
-    )
+    uri = _existing_sqlite_uri(path, read_only=read_only)
+    return sqlite3.connect(uri, uri=True, timeout=timeout, check_same_thread=False)
 
 
 def connect_to_recording(path: str | Path, *, read_only: bool) -> sqlite3.Connection:
     """Open an existing recording without creating a file or initializing an unrelated DB."""
+    uri = _existing_sqlite_uri(path, read_only=read_only)
     try:
-        conn = connect_existing_sqlite(path, read_only=read_only)
+        conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
         try:
             # Validate on the same handle before WAL mode or registry setup can change the file.
             conn.execute("SELECT name, config FROM _streams LIMIT 0")
@@ -109,14 +138,15 @@ def open_sqlite_connection(
     """Open a SQLite connection with sqlite-vec loaded, enabling WAL for writers."""
     import sqlite_vec
 
+    effective_read_only = read_only or (str(path) != ":memory:" and is_packaged_data(path))
     if existing_recording:
-        conn = connect_to_recording(path, read_only=read_only)
-    elif read_only:
+        conn = connect_to_recording(path, read_only=effective_read_only)
+    elif effective_read_only:
         conn = connect_existing_sqlite(path, read_only=True)
     else:
         conn = sqlite3.connect(path, check_same_thread=False)
     try:
-        if not read_only:
+        if not effective_read_only:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
         # WAL has one writer; concurrent writer threads outlast the 5s default

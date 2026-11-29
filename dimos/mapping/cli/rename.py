@@ -26,18 +26,20 @@ from collections.abc import Callable
 from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 import time
 from typing import Any
 
 import typer
 
+from dimos.memory.cli.dataset import check_recording_output
 from dimos.memory.codecs.base import resolve_payload_type
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.sqlite import RecordingRegistryError, connect_to_recording
 from dimos.memory.utils.time_window import RecordingWindow
-from dimos.utils.data import resolve_named_path
+from dimos.utils.data import resolve_named_path, writable_data_path
 
 
 def progress(total: int, label: str = "") -> Callable[[Observation[Any]], None]:
@@ -112,6 +114,7 @@ def main(
     ),
 ) -> None:
     """Copy a recording into a new .db, renaming and/or dropping streams."""
+    writable_data_path(out)
     if out.exists():
         raise typer.BadParameter(f"Output already exists: {out}")
 
@@ -119,8 +122,9 @@ def main(
     try:
         src_path = resolve_named_path(dataset, ".db")
         payload_types = _stream_payload_types(src_path)
-    except (FileNotFoundError, RecordingRegistryError) as exc:
+    except (FileNotFoundError, RecordingRegistryError, sqlite3.OperationalError) as exc:
         raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
+    check_recording_output(src_path, out)
     print(f"analizing dataset {src_path}")
 
     drop_set = set(drop)

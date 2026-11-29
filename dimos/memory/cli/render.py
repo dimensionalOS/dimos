@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dimos.memory.cli.dataset import check_recording_output
+from dimos.utils.data import generated_sibling, writable_data_path
 from dimos.utils.executable import find_executable, spawn_detached
 
 if TYPE_CHECKING:
@@ -136,7 +137,9 @@ def render_store(
 
     src = getattr(store.config, "path", None)
     if out is None:
-        out = str(Path(src or "store").with_suffix(".rrd"))
+        out = str(generated_sibling(Path(src or "store").with_suffix(".rrd")))
+    else:
+        writable_data_path(out)
     if src:
         check_recording_output(src, out, store=store)
 
