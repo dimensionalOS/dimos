@@ -109,7 +109,7 @@ def main() -> None:
 
     # Start the camera
     logger.info("Starting GStreamer camera...")
-    camera.start()
+    dimos.start_all_modules()
 
     logger.info("GStreamer TCP camera module is running. Press Ctrl+C to stop.")
     logger.info(f"Connecting to TCP server at {args.host}:{args.port}")
