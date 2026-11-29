@@ -64,9 +64,10 @@ def _providing_hardware_files(module: Any) -> str:
     from dimos.core.hardware_files import hardware_file_topics
     from dimos.core.transport_factory import make_transport
     from dimos.msgs.files.File import File
+    from dimos.msgs.std_msgs.String import String
 
     request_topic, response_topic = hardware_file_topics(module.namespace)
-    module.hardware_file_request.transport = make_transport(request_topic, File)
+    module.hardware_file_request.transport = make_transport(request_topic, String)
     module.hardware_file_response.transport = make_transport(response_topic, File)
     module.provide_hardware_files()
     return str(module.namespace)
