@@ -242,7 +242,7 @@ class ReplayModule(Module):
         # sample for adapters that also require readable timed calibration at startup.
         for name in self._startup_calibration:
             if name in bounds and name not in static:
-                _ = rows[name].first().data
+                rows[name].first().load()
         self._rows = {n: r for n, r in rows.items() if n not in static}
         timed = [bounds[n] for n in self._rows if n in bounds]
         logger.info(
