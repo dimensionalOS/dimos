@@ -81,6 +81,8 @@ def scale_for(ratios: list[float], allowed: int) -> float:
 
 def count_jobs(a: dict) -> list[tuple[float, int, int]]:
     """Each fast match's look-alike count: (measured scans, candidates scored, same-place checks)."""
+    if "scans_processed" not in a:
+        return []
     rate = a["scans_processed"] / a["data_duration_s"]
     return [
         (d["look_alike_count_s"] * rate, d["look_alike_scored"], d["look_alike_place_checks"])
@@ -108,13 +110,18 @@ def main() -> None:
 
     # the count's shape: scans per candidate and per check, non-negative least squares over every count measured
     rows = [job for jobs in counts.values() for job in jobs]
-    (per_candidate, per_check), _ = nnls(
-        np.array([[s, c] for _, s, c in rows], float), np.array([t for t, _, _ in rows])
-    )
-    old["look_alike_count_scans_per_candidate"], old["look_alike_count_scans_per_place_check"] = (
-        per_candidate,
-        per_check,
-    )
+    per_candidate = per_check = 0.0
+    if rows:
+        (per_candidate, per_check), _ = nnls(
+            np.array([[s, c] for _, s, c in rows], float), np.array([t for t, _, _ in rows])
+        )
+        (
+            old["look_alike_count_scans_per_candidate"],
+            old["look_alike_count_scans_per_place_check"],
+        ) = (
+            per_candidate,
+            per_check,
+        )
     for m, jobs in counts.items():
         ratios[m][COUNT] = [
             t / (per_candidate * s + per_check * c)
@@ -124,6 +131,9 @@ def main() -> None:
 
     def fit(maps: list[str], g: str) -> float:
         with_jobs = [m for m in maps if ratios[m][g]]
+        # a LET without measured jobs (none ran, or an older rev logs none) keeps its coefficients
+        if not with_jobs:
+            return 1.0
         return scale_for([r for m in with_jobs for r in ratios[m][g]], len(with_jobs))
 
     maps = list(ratios)
@@ -131,7 +141,8 @@ def main() -> None:
     fitted = dict(old)
     for g, fields in GROUPS.items():
         for f in fields:
-            fitted[f] = old[f] * scales[g]
+            if f in old:
+                fitted[f] = old[f] * scales[g]
     new.write_text(json.dumps({"deterministic_config": fitted}, indent=2) + "\n")
 
     print(
