@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from functools import partial
 from itertools import chain
 import json
 import re
@@ -380,7 +381,7 @@ class SqliteObservationStore(ObservationStore[T]):
                     pose_tuple=pose,
                     tags=tags,
                     _data=_UNLOADED,
-                    _loader=lambda raw=blob_data: codec.decode(raw),
+                    _loader=partial(codec.decode, blob_data),
                 )
             data = codec.decode(blob_data)
             return Observation(id=row_id, ts=ts, pose_tuple=pose, tags=tags, _data=data)

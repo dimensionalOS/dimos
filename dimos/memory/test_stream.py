@@ -1344,5 +1344,4 @@ def test_sqlite_closest_preserves_mapped_observation_loading(tmp_path, eager_blo
                     assert hit.data == 11.0
                     assert loaded == [3]
                 else:
-                    with pytest.raises(LookupError):
-                        _ = hit.data
+                    pytest.raises(LookupError, getattr, hit, "data")
