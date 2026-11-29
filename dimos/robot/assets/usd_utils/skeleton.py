@@ -35,8 +35,24 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 _PHYSICS_APIS = frozenset({"PhysicsRigidBodyAPI", "PhysicsArticulationRootAPI"})
-_SKINNING = frozenset({"primvars:skel:jointWeights", "primvars:skel:jointIndices"})
-_HEAVY_ROLES = frozenset({"TextureCoordinate", "Normal"})
+# Prim types whose array data (points, indices, ...) a skeleton layer may not hold itself.
+HEAVY_TYPES = frozenset(
+    {
+        "Mesh",
+        "GeomSubset",
+        "Points",
+        "BasisCurves",
+        "NurbsCurves",
+        "NurbsPatch",
+        "TetMesh",
+        "PointInstancer",
+        "BlendShape",
+    }
+)
+# Attributes a skeleton layer may not hold on any prim.
+HEAVY_ATTRIBUTES = frozenset({"primvars:skel:jointWeights", "primvars:skel:jointIndices"})
+# Array roles a skeleton layer may not hold on any prim (uvs and normals).
+HEAVY_ROLES = frozenset({"TextureCoordinate", "Normal"})
 
 
 @dataclass
@@ -229,14 +245,13 @@ def _is_a(pxr: Pxr, spec: Spec, schema: Any) -> bool:
 
 
 def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]]) -> list[str]:
-    """The heavy data a skeleton layer holds itself (point and index arrays, uv and normal primvars, skinning weights, time samples), each as what to move out."""
-    boundable = pxr.Tf.Type.FindByName("UsdGeomBoundable")
+    """The heavy data a skeleton layer holds itself (geometry arrays, uv and normal primvars, skinning weights), each as what to move out."""
     light = set(pxr.UsdGeom.Gprim.GetSchemaAttributeNames(True))
     problems = []
     # A layer composed into several prims holds each spec once.
     for where, spec in {str(spec.path): spec for _, spec in specs}.items():
         geometry: set[str] = set()
-        if _is_a(pxr, spec, boundable) or spec.typeName == "BlendShape":
+        if spec.typeName in HEAVY_TYPES:
             definition = pxr.Usd.SchemaRegistry().FindConcretePrimDefinition(spec.typeName)
             names = definition.GetPropertyNames() if definition else []
             geometry = {
@@ -249,23 +264,13 @@ def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec
             attribute.name
             for attribute in spec.attributes
             if attribute.name in geometry
-            or attribute.name in _SKINNING
-            or (attribute.typeName.isArray and attribute.typeName.role in _HEAVY_ROLES)
-        )
-        animated = sorted(
-            attribute.name
-            for attribute in spec.attributes
-            if layer.GetNumTimeSamplesForPath(attribute.path)
+            or attribute.name in HEAVY_ATTRIBUTES
+            or (attribute.typeName.isArray and attribute.typeName.role in HEAVY_ROLES)
         )
         if heavy:
             problems.append(
                 f"{shown} is a skeleton layer but holds {', '.join(heavy)} on {where} "
                 f"itself: move that data into its own file, referenced from {where}"
-            )
-        if animated:
-            problems.append(
-                f"{shown} is a skeleton layer but holds time samples of {', '.join(animated)} "
-                f"on {where}: move the animation into its own file, referenced from {where}"
             )
     return problems
 
