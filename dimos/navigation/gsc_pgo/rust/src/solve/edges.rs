@@ -134,20 +134,20 @@ pub fn motion_variances(config: &Config, distance: f64, turn: f64) -> [f64; 4] {
     let c = config;
     let variances = [
         (
-            c.odometry_error_estimate_xy_per_sqrt_m,
-            c.odometry_error_estimate_xy_per_sqrt_rad,
+            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
+            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
         ),
         (
-            c.odometry_error_estimate_z_per_sqrt_m,
-            c.odometry_error_estimate_z_per_sqrt_rad,
+            c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
+            c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
         ),
         (
-            c.odometry_error_estimate_yaw_per_sqrt_m,
-            c.odometry_error_estimate_yaw_per_sqrt_rad,
+            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
+            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
         ),
         (
-            c.odometry_error_estimate_tilt_per_sqrt_m,
-            c.odometry_error_estimate_tilt_per_sqrt_rad,
+            c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
+            c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad,
         ),
     ]
     .map(|(per_m, per_rad)| per_m * per_m * distance + per_rad * per_rad * turn);

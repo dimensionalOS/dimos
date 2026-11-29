@@ -19,8 +19,13 @@ use dimos_gsc_pgo::gsc_pgo::{Config, GscPgo};
 #[test]
 fn odometry_drift_is_a_random_walk_in_distance_and_turn_and_starts_the_next_run_from_the_config() {
     let config = Config {
-        odometry_error_estimate_xy_per_sqrt_m: 0.01,
-        odometry_error_estimate_xy_per_sqrt_rad: 0.02,
+        robot_calibration: dimos_gsc_pgo::gsc_pgo::RobotCalibration {
+            odometry_error_estimate: dimos_gsc_pgo::gsc_pgo::OdometryErrorEstimateTable {
+                xy_per_sqrt_m: 0.01, xy_per_sqrt_rad: 0.02,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         ..Config::default()
     };
     // 4 m travelled while turning 0.25 rad: (1 cm)^2 x 4 + (2 cm)^2 x 0.25

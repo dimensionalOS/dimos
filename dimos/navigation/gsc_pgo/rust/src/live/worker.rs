@@ -276,17 +276,21 @@ impl Worker {
         if kept > 0 {
             let (drift, measured) = pgo.odometry_error_estimate_for_next_run();
             let mut fields = serde_json::Map::new();
+            // next run's robot_calibration: the measured odometry error estimate, and icp_distrust as stated (live: TODO)
+            let mut table = serde_json::Map::new();
             for (k, source) in ["xy", "z", "yaw", "tilt"].iter().enumerate() {
-                fields.insert(
-                    format!("odometry_error_estimate_{source}_per_sqrt_m"),
-                    drift[k][0].into(),
-                );
-                fields.insert(
-                    format!("odometry_error_estimate_{source}_per_sqrt_rad"),
-                    drift[k][1].into(),
-                );
+                table.insert(format!("{source}_per_sqrt_m"), drift[k][0].into());
+                table.insert(format!("{source}_per_sqrt_rad"), drift[k][1].into());
                 fields.insert(format!("{source}_measured"), measured[k].into());
             }
+            let [rotation, translation] = self.config.pgo().closure_fit_components();
+            fields.insert(
+                "robot_calibration".into(),
+                serde_json::json!({
+                    "odometry_error_estimate": table,
+                    "icp_distrust": { "rotation": rotation, "translation": translation, "source": "stated" },
+                }),
+            );
             // plus the suggested deterministic_config and each LET's measured/estimated ratio (diagnostics)
             if let Ok(suggested) = serde_json::to_value(pgo.suggested_deterministic_config()) {
                 fields.insert("suggested_deterministic_config".into(), suggested);

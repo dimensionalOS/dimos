@@ -137,8 +137,13 @@ fn inputs_only() -> Config {
         closure_sources: ClosureSources::InputsOnly,
         drop_reseen_points: false,
         odometry_error_estimate_from_lidar_range: false,
-        odometry_error_estimate_xy_per_sqrt_m: 0.05,
-        odometry_error_estimate_yaw_per_sqrt_m: 0.01,
+        robot_calibration: dimos_gsc_pgo::gsc_pgo::RobotCalibration {
+            odometry_error_estimate: dimos_gsc_pgo::gsc_pgo::OdometryErrorEstimateTable {
+                xy_per_sqrt_m: 0.05, yaw_per_sqrt_m: 0.01,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         ..Config::default()
     }
 }

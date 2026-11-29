@@ -30,7 +30,13 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
         graph_simplify_localized_keyframes: 40,
         // the odometry below drifts 1e-4 rad of heading per 0.3 m step: stated as a random walk reaching one lap's
         // (48 m) drift at 1 sd, 1.6e-2 / sqrt(48)
-        odometry_error_estimate_yaw_per_sqrt_m: 2.3e-3,
+        robot_calibration: dimos_gsc_pgo::gsc_pgo::RobotCalibration {
+            odometry_error_estimate: dimos_gsc_pgo::gsc_pgo::OdometryErrorEstimateTable {
+                yaw_per_sqrt_m: 2.3e-3,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
         ..Config::default()
     };
     let mut pgo = GscPgo::new(config);

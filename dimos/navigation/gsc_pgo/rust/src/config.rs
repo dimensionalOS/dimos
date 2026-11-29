@@ -15,6 +15,81 @@
 //! `Config`: every tunable of the pipeline, its defaults (module.py sends the same) and their validation; `Mode`, `ClosureSources`
 //! and the deterministic-mode job estimates (`DeterministicConfig`).
 
+/// Everything robot- and sensor-specific: what the user states about the odometry, the lidar range tables the odometry
+/// error estimate can follow instead, and how far to distrust an ICP fit's covariance (`IcpDistrust`). The rest of `Config` is the method.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(
+    feature = "native",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
+pub struct RobotCalibration {
+    pub odometry_error_estimate: OdometryErrorEstimateTable,
+    pub lidar_range: crate::odometry_error_estimate::lidar_range::LidarRangeConfig,
+    pub icp_distrust: IcpDistrust,
+}
+
+/// The stated odometry error estimate: drift random walk per source (xy, z, yaw, tilt), sd per sqrt m travelled and per
+/// sqrt rad turned; defaults fit Mid-360 FAST-LIO. Rule: calibrated data, fit to GT on a different recording than the ones
+/// it is tested on (see `lidar_range`).
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "native",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
+pub struct OdometryErrorEstimateTable {
+    pub xy_per_sqrt_m: f64,
+    pub xy_per_sqrt_rad: f64,
+    pub z_per_sqrt_m: f64,
+    pub z_per_sqrt_rad: f64,
+    pub yaw_per_sqrt_m: f64,
+    pub yaw_per_sqrt_rad: f64,
+    pub tilt_per_sqrt_m: f64,
+    pub tilt_per_sqrt_rad: f64,
+}
+
+impl Default for OdometryErrorEstimateTable {
+    fn default() -> OdometryErrorEstimateTable {
+        OdometryErrorEstimateTable {
+            xy_per_sqrt_m: 3.91e-4,
+            xy_per_sqrt_rad: 6.35e-3,
+            z_per_sqrt_m: 6.42e-4,
+            z_per_sqrt_rad: 3.86e-3,
+            yaw_per_sqrt_m: 1e-6,
+            yaw_per_sqrt_rad: 8.66e-3,
+            tilt_per_sqrt_m: 6.91e-4,
+            tilt_per_sqrt_rad: 3.3e-3,
+        }
+    }
+}
+
+/// How much larger a closure's real error variance is than its ICP fit's covariance claims, per block: the rotation
+/// block's variance x `rotation`, the translation block's x `translation` (S C S, `connection_fit::calibrated`); the
+/// starting value, refined live. Starting value's rule: fit offline on every recording's committed closures
+/// (benchmark/fit_closure_variance.py): for each pair overlapping in both ends, closure j's residual predicted from closure i through the odometry, d; each
+/// block's k is where the median over pairs of d_b^T (k (1 - rho)(F_i + F_j)_b + O_b)^-1 d_b equals chi-square(3)'s
+/// median (F: fit covariances, O: the odometry between their ends, rho: `shared_scans`). It reads every committed
+/// closure before any GNC verdict and no solve residual, so GNC's cutoff does not truncate it; the median holds with up
+/// to half the pairs from wrong places. Pooled over the 2026-11-30 battery's 17 recordings (2807 pairs): rotation 21.4
+/// (leave-one-recording-out 17.8-25.0), translation 0.714 (0.68-0.78).
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    feature = "native",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
+pub struct IcpDistrust {
+    pub rotation: f64,
+    pub translation: f64,
+}
+
+impl Default for IcpDistrust {
+    fn default() -> IcpDistrust {
+        IcpDistrust { rotation: 21.4, translation: 0.714 }
+    }
+}
+
 /// `Config::mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
@@ -120,7 +195,8 @@ impl Default for DeterministicConfig {
 impl Config {
     /// (rotation, translation) variance components on a fit's covariance (`connection_fit::calibrated`).
     pub fn closure_fit_components(&self) -> [f64; 2] {
-        [self.closure_fit_rotation_variance_component, self.closure_fit_translation_variance_component]
+        let k = &self.robot_calibration.icp_distrust;
+        [k.rotation, k.translation]
     }
     /// Whether every LET job is held to its estimate (`Mode::Deterministic`).
     pub fn deterministic(&self) -> bool {
@@ -240,31 +316,13 @@ pub struct Config {
     /// also sets the polish's Huber threshold, PCM's and the same-place test's cutoffs). 0.95 is 0.0.6's; GTSAM's default
     /// is 0.99.
     pub closure_gnc_inlier_probability: f64,
-    /// How much a closure's error exceeds its fit covariance, per block (variance components: the factors on its rotation
-    /// and translation blocks). Rule: fit offline on every recording's committed closures (benchmark/fit_closure_variance.py):
-    /// for each pair overlapping in both ends, closure j's residual predicted from closure i through the odometry, d; each
-    /// block's k is where the median over pairs of d_b^T (k (1 - rho)(F_i + F_j)_b + O_b)^-1 d_b equals chi-square(3)'s
-    /// median (F: fit covariances, O: the odometry between their ends, rho: `shared_scans`). It reads every committed
-    /// closure before any GNC verdict and no solve residual, so GNC's cutoff does not truncate it; the median holds with up
-    /// to half the pairs from wrong places. Pooled over the 2026-11-30 battery's 17 recordings (2807 pairs): rotation 21.4
-    /// (leave-one-recording-out 17.8-25.0), translation 0.714 (0.68-0.78).
-    pub closure_fit_rotation_variance_component: f64,
-    pub closure_fit_translation_variance_component: f64,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
     pub closure_uninformative_gate: bool,
-    /// Odometry drift random walk per source (xy, z, yaw, tilt): sd per sqrt m travelled and per sqrt rad turned; defaults fit Mid-360 FAST-LIO.
-    /// Rule: calibrated data, fit to GT on a different recording than the ones it is tested on (see `lidar_range`).
-    pub odometry_error_estimate_xy_per_sqrt_m: f64,
-    pub odometry_error_estimate_xy_per_sqrt_rad: f64,
-    pub odometry_error_estimate_z_per_sqrt_m: f64,
-    pub odometry_error_estimate_z_per_sqrt_rad: f64,
-    pub odometry_error_estimate_yaw_per_sqrt_m: f64,
-    pub odometry_error_estimate_yaw_per_sqrt_rad: f64,
-    pub odometry_error_estimate_tilt_per_sqrt_m: f64,
-    pub odometry_error_estimate_tilt_per_sqrt_rad: f64,
-    /// Odometry error estimate follows the lidar range (`lidar_range`), replacing `odometry_error_estimate_*` on each update.
+    /// Everything robot- and sensor-specific (`RobotCalibration`).
+    pub robot_calibration: RobotCalibration,
+    /// Odometry error estimate follows the lidar range (`robot_calibration.lidar_range`), replacing
+    /// `robot_calibration.odometry_error_estimate` on each update.
     pub odometry_error_estimate_from_lidar_range: bool,
-    pub lidar_range: crate::odometry_error_estimate::lidar_range::LidarRangeConfig,
     /// Learner plasticity: how many closed loops' evidence the stated estimate counts as (0 = closures alone, infinite = never learn).
     /// Prior sd of the ln estimate = sqrt(2 / this), the standard error of a variance from that many checks.
     pub learned_odometry_error_estimate_stiffness: f64,
@@ -354,7 +412,7 @@ impl Config {
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), String> {
         if self.odometry_error_estimate_from_lidar_range {
-            self.lidar_range.validate()?;
+            self.robot_calibration.lidar_range.validate()?;
         }
         if !(self.closure_yank_gate_width > 0.0) {
             return Err(format!("closure_yank_gate_width must be > 0 (got {})", self.closure_yank_gate_width));
@@ -464,19 +522,9 @@ impl Default for Config {
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
-            closure_fit_rotation_variance_component: 21.4,
-            closure_fit_translation_variance_component: 0.714,
             closure_uninformative_gate: true,
-            odometry_error_estimate_xy_per_sqrt_m: 3.91e-4,
-            odometry_error_estimate_xy_per_sqrt_rad: 6.35e-3,
-            odometry_error_estimate_z_per_sqrt_m: 6.42e-4,
-            odometry_error_estimate_z_per_sqrt_rad: 3.86e-3,
-            odometry_error_estimate_yaw_per_sqrt_m: 1e-6,
-            odometry_error_estimate_yaw_per_sqrt_rad: 8.66e-3,
-            odometry_error_estimate_tilt_per_sqrt_m: 6.91e-4,
-            odometry_error_estimate_tilt_per_sqrt_rad: 3.3e-3,
+            robot_calibration: RobotCalibration::default(),
             odometry_error_estimate_from_lidar_range: true,
-            lidar_range: crate::odometry_error_estimate::lidar_range::LidarRangeConfig::default(),
             learned_odometry_error_estimate_stiffness: 10.0,
             scan_context_num_rings: 20,
             scan_context_num_sectors: 60,

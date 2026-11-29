@@ -130,7 +130,7 @@ pub(crate) fn closure_noise(information: &Mat6, floor: &[f64; 6]) -> Option<Nois
 
 /// The closure's real uncertainty: its noise with the rotation block's covariance x `components[0]` and the
 /// translation block's x `components[1]` (the cross block x their geometric mean: S C S, S = diag of their square roots),
-/// the variance components the fit covariance misses (`Config::closure_fit_rotation_variance_component`). Every
+/// how much more error a closure has than its fit's covariance claims (`RobotCalibration::icp_distrust`). Every
 /// consumer of a fit's covariance (yank gate, degeneracy, extension agreement, look-alike yanks, the solve) reads this.
 pub(crate) fn calibrated(noise: Noise, components: [f64; 2]) -> Option<Noise> {
     let s: [f64; 6] = std::array::from_fn(|k| if k < 3 { components[0].sqrt() } else { components[1].sqrt() });

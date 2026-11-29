@@ -39,7 +39,9 @@ use crate::mat3;
 pub use crate::candidates::proposal::ClosureProposal;
 pub use crate::closure_check::{ClosureSearch, ClosureSearchResult, SearchStage};
 pub use crate::closures::CommittedClosure;
-pub use crate::config::{ClosureSources, Config, DeterministicConfig, Mode};
+pub use crate::config::{
+    ClosureSources, Config, DeterministicConfig, IcpDistrust, Mode, OdometryErrorEstimateTable, RobotCalibration,
+};
 pub use crate::diagnostics::{
     ClosureCandidateDiag, ClosureEdgeEvent, ClosureEdgeState, ClosureLatency, CLOSURE_EDGE_RECORD_BYTES,
 };

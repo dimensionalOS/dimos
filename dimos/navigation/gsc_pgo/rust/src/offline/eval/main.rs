@@ -539,6 +539,25 @@ fn run() -> Result<(), String> {
 
     let json = serde_json::to_string_pretty(&output).map_err(|e| e.to_string())?;
     std::fs::write(&args.output, json).map_err(|e| format!("write {:?}: {e}", args.output))?;
+    // diagnostics (GSC_NEIGHBOUR_FITS set): every keyframe fit onto the one before it, after the run (no decision reads it)
+    if std::env::var_os("GSC_NEIGHBOUR_FITS").is_some() {
+        let path = args.output.with_file_name("neighbour_fits.jsonl");
+        let mut lines = String::new();
+        for k in 1..pgo.key_poses().len() {
+            if let Some(fit) = pgo.neighbour_fit(k) {
+                lines.push_str(
+                    &serde_json::json!({
+                        "source": fit.source, "rotation": fit.rotation, "translation": fit.translation,
+                        "covariance": fit.covariance, "converged": fit.converged,
+                        "source_points": fit.source_points, "target_points": fit.target_points,
+                    })
+                    .to_string(),
+                );
+                lines.push('\n');
+            }
+        }
+        std::fs::write(&path, lines).map_err(|e| format!("write {path:?}: {e}"))?;
+    }
     // every overshoot with where it happened (deterministic mode; empty file when none)
     let overshoots_path = args.output.with_file_name("overshoots.jsonl");
     let lines: Vec<String> = pgo
@@ -627,6 +646,12 @@ fn run() -> Result<(), String> {
         pgo.buffer_drops().0,
         pgo.buffer_drops().1,
         pgo.closure_search_wait_s(),
+    );
+    // robot_calibration as stated, beside the learned odometry error estimate (a.json odometry_drift)
+    let [rotation, translation] = config.pgo.closure_fit_components();
+    eprintln!(
+        "pgo-eval: robot_calibration.icp_distrust stated rotation {rotation} translation {translation}; odometry error estimate for the next run {:?} (measured {:?})",
+        output.odometry_drift, output.odometry_drift_measured
     );
     if let Some(range_m) = pgo.lidar_range_estimate_m() {
         eprintln!(

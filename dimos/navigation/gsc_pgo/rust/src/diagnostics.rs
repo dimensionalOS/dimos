@@ -129,6 +129,8 @@ pub struct ClosureCandidateDiag {
     pub cloud_agreement: Vec<f64>,
     /// Each step's squared Mahalanobis distance between the two alignments (NaN without a fit covariance).
     pub cloud_agreement_distance2: Vec<f64>,
+    /// Each extension round against the original single fit (diagnostics: `icp_distrust` from same-pass clouds).
+    pub extension_round_differences: Vec<RoundDifference>,
     /// Search cost in seconds per step (NaN where it did not run), for fitting pre-search cost estimates.
     pub cost_lookup_s: f64,
     pub cost_begin_s: f64,
@@ -172,6 +174,20 @@ pub struct ClosureCandidateDiag {
     pub extended_likelihood_ratio: f64,
     pub likelihood_width: f64,
 }
+/// An extension round's alignment of the source minus the original single fit's (turn, shift; `Edge` order), both fits'
+/// raw covariances there summed, and the odometry drift between their clouds; the round's keyframe and the target-pass
+/// keyframes each landed on (equal ones share the target cloud).
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "native", derive(serde::Serialize))]
+pub struct RoundDifference {
+    pub keyframe: usize,
+    pub target_keyframe: usize,
+    pub original_target_keyframe: usize,
+    pub difference: [f64; 6],
+    pub fits: [[f64; 6]; 6],
+    pub drift: [[f64; 6]; 6],
+}
+
 impl ClosureCandidateDiag {
     pub(crate) fn new(source_id: usize, source_time: f64, source_xyz: Vec3) -> ClosureCandidateDiag {
         ClosureCandidateDiag {
@@ -237,6 +253,7 @@ impl ClosureCandidateDiag {
             look_alike_count_estimate_scans: 0.0,
             cloud_agreement: Vec::new(),
             cloud_agreement_distance2: Vec::new(),
+            extension_round_differences: Vec::new(),
             cost_lookup_s: f64::NAN,
             cost_begin_s: f64::NAN,
             cost_submap_s: f64::NAN,

@@ -20,7 +20,7 @@ use rayon::prelude::*;
 
 use crate::closure_check::connection_fit::{closure_noise, dump_icp, icp, quantization_floor, IcpParams, IcpResult};
 use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult};
-use crate::diagnostics::ClosureCandidateDiag;
+use crate::diagnostics::{ClosureCandidateDiag, RoundDifference};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{transform_cloud, KdForest, KdTree, PointCloud};
 use crate::solve::{blocks6, mat6_mul, transpose6, Mat6};
@@ -439,6 +439,14 @@ impl ClosureSearch {
         let sums = crate::loop_overlap::odometry_error_estimate_sums(&self.key_poses, &self.config, self.error_estimate);
         let single_floor = quantization_floor(self.single_fit_target_grid(), self.config.submap_resolution, self.mean_reach);
         let round_floor = quantization_floor(self.config.submap_resolution, self.config.submap_resolution, self.mean_reach);
+        let original = Placement {
+            rotation: first.rotation,
+            translation: first.translation,
+            information: first.information,
+            floor: single_floor,
+            keyframe: cur_idx,
+            target_keyframe: target_idx,
+        };
         let mut previous = Placement {
             rotation: first.rotation,
             translation: first.translation,
@@ -532,6 +540,17 @@ impl ClosureSearch {
                 keyframe: j,
                 target_keyframe,
             };
+            // diagnostics: this round against the original single fit, raw fit covariances (`icp_distrust` not applied)
+            if let Some((d, fits, source_drift, target_drift)) = original.difference(&current, &source_position, &sums, [1.0, 1.0]) {
+                diag.extension_round_differences.push(RoundDifference {
+                    keyframe: j,
+                    target_keyframe,
+                    original_target_keyframe: target_idx,
+                    difference: d,
+                    fits,
+                    drift: std::array::from_fn(|i| std::array::from_fn(|k| source_drift[i][k] + target_drift[i][k])),
+                });
+            }
             let (round_agreement, distance2) = match previous.agreement(&current, &source_position, &sums, &support) {
                 Some(measured) => measured,
                 None => (0.0, f64::NAN),
@@ -694,24 +713,47 @@ impl Placement {
         sums: &[crate::loop_overlap::Sums],
         support: &AgreementSupport,
     ) -> Option<(f64, f64)> {
-        let at = |p: &Placement| mat3::add(&mat3::mat_vec(&p.rotation, source), &p.translation);
-        let (placed, before) = (at(current), at(self));
-        let finite = placed.iter().chain(&before).all(|v| v.is_finite())
-            && current.rotation.iter().flatten().all(|v| v.is_finite());
-        if !finite {
+        if !self.finite_with(current, source) {
             return Some((f64::NEG_INFINITY, f64::INFINITY));
         }
-        let fit = |p: &Placement| covariance_at(&p.information?, &p.floor, &placed, support.components);
+        let (difference, fits, source_drift, target_drift) = self.difference(current, source, sums, support.components)?;
+        // summed in the order the agreement always has: fits, then source drift, then target drift
+        let covariance: Mat6 =
+            std::array::from_fn(|i| std::array::from_fn(|k| fits[i][k] + source_drift[i][k] + target_drift[i][k]));
+        agreement_evidence(&[difference[0], difference[1], difference[2]], &[difference[3], difference[4], difference[5]], &covariance, support)
+    }
+    /// Whether both alignments are finite where they place the source keyframe.
+    fn finite_with(&self, current: &Placement, source: &Vec3) -> bool {
+        let at = |p: &Placement| mat3::add(&mat3::mat_vec(&p.rotation, source), &p.translation);
+        let (placed, before) = (at(current), at(self));
+        placed.iter().chain(&before).all(|v| v.is_finite()) && current.rotation.iter().flatten().all(|v| v.is_finite())
+    }
+    /// d = `current`'s alignment of the source (at `source`) minus this one's (turn, shift; `Edge` order), the two fits'
+    /// covariances at the placed source summed (each with `components`, `connection_fit::calibrated`), and the odometry
+    /// drift between the two clouds on the source side and on the target side; None when not finite or without either
+    /// fit's covariance.
+    fn difference(
+        &self,
+        current: &Placement,
+        source: &Vec3,
+        sums: &[crate::loop_overlap::Sums],
+        components: [f64; 2],
+    ) -> Option<([f64; 6], Mat6, Mat6, Mat6)> {
+        if !self.finite_with(current, source) {
+            return None;
+        }
+        let at = |p: &Placement| mat3::add(&mat3::mat_vec(&p.rotation, source), &p.translation);
+        let (placed, before) = (at(current), at(self));
+        let fit = |p: &Placement| covariance_at(&p.information?, &p.floor, &placed, components);
         let between = |a: usize, b: usize, at: &Vec3| crate::loop_overlap::odometry_relative_covariance(sums, a.min(b), a.max(b), at);
         let turn_by = blocks6(&self.rotation, &[[0.0; 3]; 3], &[[0.0; 3]; 3], &self.rotation);
         let source_drift = mat6_mul(&mat6_mul(&turn_by, &between(self.keyframe, current.keyframe, source)), &transpose6(&turn_by));
         let target_drift = between(self.target_keyframe, current.target_keyframe, &placed);
         let (a, b) = (fit(self)?, fit(current)?);
-        let covariance: Mat6 = std::array::from_fn(|i| {
-            std::array::from_fn(|k| a[i][k] + b[i][k] + source_drift[i][k] + target_drift[i][k])
-        });
+        let fits: Mat6 = std::array::from_fn(|i| std::array::from_fn(|k| a[i][k] + b[i][k]));
         let turn = rotation_vector(&mat3::mat_mul(&current.rotation, &mat3::transpose(&self.rotation)));
-        agreement_evidence(&turn, &mat3::sub(&placed, &before), &covariance, support)
+        let shift = mat3::sub(&placed, &before);
+        Some(([turn[0], turn[1], turn[2], shift[0], shift[1], shift[2]], fits, source_drift, target_drift))
     }
 }
 

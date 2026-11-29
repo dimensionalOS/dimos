@@ -37,16 +37,17 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-# Mid-360 + FAST-LIO/Point-LIO odometry error estimate (fitted to ground truth): the default for unset fields.
+# Mid-360 + FAST-LIO/Point-LIO odometry error estimate (fitted to ground truth): robot_calibration's default for
+# odometry_error_estimate fields not given (the Rust defaults, `OdometryErrorEstimateTable`)
 MID360_ODOMETRY_ERROR_ESTIMATE = {
-    "odometry_error_estimate_xy_per_sqrt_m": 3.91e-4,
-    "odometry_error_estimate_xy_per_sqrt_rad": 6.35e-3,
-    "odometry_error_estimate_z_per_sqrt_m": 6.42e-4,
-    "odometry_error_estimate_z_per_sqrt_rad": 3.86e-3,
-    "odometry_error_estimate_yaw_per_sqrt_m": 1e-6,
-    "odometry_error_estimate_yaw_per_sqrt_rad": 8.66e-3,
-    "odometry_error_estimate_tilt_per_sqrt_m": 6.91e-4,
-    "odometry_error_estimate_tilt_per_sqrt_rad": 3.3e-3,
+    "xy_per_sqrt_m": 3.91e-4,
+    "xy_per_sqrt_rad": 6.35e-3,
+    "z_per_sqrt_m": 6.42e-4,
+    "z_per_sqrt_rad": 3.86e-3,
+    "yaw_per_sqrt_m": 1e-6,
+    "yaw_per_sqrt_rad": 8.66e-3,
+    "tilt_per_sqrt_m": 6.91e-4,
+    "tilt_per_sqrt_rad": 3.3e-3,
 }
 
 
@@ -209,29 +210,22 @@ class PGOConfig(NativeModuleConfig):
 
     # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
     closure_gnc_inlier_probability: float = 0.95
-    # factors on each closure's fit covariance (rotation, translation blocks): its error beyond it, fit offline from
-    # pass-mates (rule in config.rs)
-    closure_fit_rotation_variance_component: float = 21.4
-    closure_fit_translation_variance_component: float = 0.714
     # GNC's bent state: "rc4" = rounds warm-start, the final solve also runs from the solve's start and the lower cost wins;
     # "gtsam" = every GNC round starts from the solve's start (GTSAM's GncOptimizer), one final solve from it
     gnc_bent_state_handling: str = "rc4"
 
     # reject closures the graph is already surer of than ICP
     closure_uninformative_gate: bool = True
-    # odometry drift std dev per sqrt(m travelled) / sqrt(rad turned); None = MID360_ODOMETRY_ERROR_ESTIMATE
-    odometry_error_estimate_xy_per_sqrt_m: float | None = None
-    odometry_error_estimate_xy_per_sqrt_rad: float | None = None
-    odometry_error_estimate_z_per_sqrt_m: float | None = None
-    odometry_error_estimate_z_per_sqrt_rad: float | None = None
-    odometry_error_estimate_yaw_per_sqrt_m: float | None = None
-    odometry_error_estimate_yaw_per_sqrt_rad: float | None = None
-    odometry_error_estimate_tilt_per_sqrt_m: float | None = None
-    odometry_error_estimate_tilt_per_sqrt_rad: float | None = None
-    # scale the odometry error estimate by lidar range (L1..Mid-360); None = on only if no estimate field is given
+    # everything robot- and sensor-specific (Rust `RobotCalibration`; rules in config.rs):
+    #   odometry_error_estimate: stated drift sd per sqrt(m travelled) / sqrt(rad turned) for xy, z, yaw, tilt
+    #     (xy_per_sqrt_m, ..., tilt_per_sqrt_rad); fields not given = MID360_ODOMETRY_ERROR_ESTIMATE
+    #   lidar_range: LidarRangeConfig overrides (window_scans, ..., the L1 / Mid-360 tables); empty = calibrated defaults
+    #   icp_distrust: rotation, translation: how much larger a closure's real error variance is than its ICP fit's
+    #     covariance claims, per block (starting value; refined live)
+    robot_calibration: dict[str, Any] = Field(default_factory=dict)
+    # the odometry error estimate follows the lidar range (L1..Mid-360); None = on only if no
+    # robot_calibration.odometry_error_estimate field is given
     odometry_error_estimate_from_lidar_range: bool | None = None
-    # LidarRangeConfig overrides (window_scans, blend_interval_scans, decay_half_life_updates, ...); empty = calibrated defaults
-    lidar_range: dict[str, Any] = Field(default_factory=dict)
     # loops' worth of evidence the stated estimate counts as in the learner (0 = closures alone, inf = never learn)
     learned_odometry_error_estimate_stiffness: float = 10.0
 
@@ -246,12 +240,13 @@ class PGOConfig(NativeModuleConfig):
 
     @model_validator(mode="after")
     def _odometry_error_estimate(self) -> PGOConfig:
-        given = {name: getattr(self, name) for name in MID360_ODOMETRY_ERROR_ESTIMATE}
+        stated = dict(self.robot_calibration.get("odometry_error_estimate") or {})
         if self.odometry_error_estimate_from_lidar_range is None:
-            self.odometry_error_estimate_from_lidar_range = all(v is None for v in given.values())
-        for name, value in given.items():
-            if value is None:
-                setattr(self, name, MID360_ODOMETRY_ERROR_ESTIMATE[name])
+            self.odometry_error_estimate_from_lidar_range = not stated
+        self.robot_calibration = {
+            **self.robot_calibration,
+            "odometry_error_estimate": {**MID360_ODOMETRY_ERROR_ESTIMATE, **stated},
+        }
         return self
 
 

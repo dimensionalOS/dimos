@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Fit closure_fit_rotation_variance_component and closure_fit_translation_variance_component (config.rs states the rule).
+"""Fit robot_calibration.icp_distrust (rotation / translation variance components; config.rs states the rule).
 
-Model: closure i's error is Gaussian at its fit covariance F_i with each block times its component (rotation k_rot,
-translation k_trans); two closures' errors correlate by the scans they share, rho_ij (solve::shared_scans: |A ∩ B| /
+Model: closure i's error is Gaussian at its fit covariance F_i with each block times its icp_distrust (rotation,
+translation); two closures' errors correlate by the scans they share, rho_ij (solve::shared_scans: |A ∩ B| /
 sqrt(|A||B|), exact for errors that are the mean of independent per-scan contributions). For each pair of committed
 closures overlapping in both ends with different targets, d = closure j's residual predicted from closure i through the
 odometry; its block b has covariance k_b (1 - rho)(F_i + F_j)_b + O_b (O: the odometry steps between the two sources
@@ -28,7 +28,7 @@ Approximations: F_i is summed with F_j without moving it into j's frame; the odo
 Production value: the pooled fit over every recording; leave-one-recording-out (each map from the others) shows its spread.
 
     final_cost_check <run> --pair-estimate > <pairs dir>/<map>.jsonl   (each recording)
-    python fit_closure_variance.py <pairs dir>   (*_jetson maps are the same recordings: left out) -> <pairs dir>/k2.json
+    python fit_closure_variance.py <pairs dir>   (*_jetson maps are the same recordings: left out) -> <pairs dir>/icp_distrust.json
 """
 
 import json
@@ -39,7 +39,7 @@ import numpy as np
 from scipy.stats import chi2
 
 MEDIAN = chi2.median(3)
-BLOCKS = {"rot": slice(0, 3), "trans": slice(3, 6)}
+BLOCKS = {"rotation": slice(0, 3), "translation": slice(3, 6)}
 
 
 def load(path):
@@ -77,12 +77,17 @@ maps = {
 maps = {m: v for m, v in maps.items() if v}
 pooled = [x for v in maps.values() for x in v]
 out = {"all": {b: fit_k(pooled, b) for b in BLOCKS}}
-print("pooled", {b: round(v, 3) for b, v in out["all"].items()}, len(pooled), "pairs")
+print(
+    "robot_calibration.icp_distrust (pooled):",
+    {b: round(v, 3) for b, v in out["all"].items()},
+    f"from {len(pooled)} pairs",
+)
 for m, v in maps.items():
     others = [x for o, w in maps.items() if o != m for x in w]
     own = {b: fit_k(v, b) for b in BLOCKS}
     out[m] = {b: fit_k(others, b) for b in BLOCKS}
     print(
-        f"{m:22s} n {len(v):4d} own k_rot {own['rot']:9.2f} k_trans {own['trans']:8.3f} | LOMO {out[m]['rot']:.2f} / {out[m]['trans']:.3f}"
+        f"{m:22s} n {len(v):4d} own icp_distrust rotation {own['rotation']:9.2f} translation {own['translation']:8.3f}"
+        f" | leave-one-out {out[m]['rotation']:.2f} / {out[m]['translation']:.3f}"
     )
-json.dump(out, open(Path(sys.argv[1]) / "k2.json", "w"), indent=1)
+json.dump(out, open(Path(sys.argv[1]) / "icp_distrust.json", "w"), indent=1)

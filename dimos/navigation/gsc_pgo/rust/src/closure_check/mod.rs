@@ -36,6 +36,7 @@ pub mod alignment_memo;
 pub mod clouds;
 pub mod connection_fit;
 pub mod fast_match;
+pub mod neighbour_fit;
 
 /// The ICP half of a closure search, on its own keyframe copy so it runs off the scan thread (`begin_closure_search` -> `finish_closure_search`).
 pub struct ClosureSearch {
@@ -169,6 +170,10 @@ impl ClosureSearch {
         }
     }
     /// Search setup from its snapshots on its own thread: kept closures, judged yanks, mean step variance, target overlap and covariance.
+    /// `prepare`, for a diagnostic fit outside the search's stages.
+    pub(crate) fn prepare_for_diagnostics(&mut self) {
+        self.prepare();
+    }
     fn prepare(&mut self) {
         self.mean_step_xy_variance =
             crate::solve::mean_step_variances(&self.key_poses, &self.config)[0];

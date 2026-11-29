@@ -106,10 +106,10 @@ fn main() {
         let last: serde_json::Value = std::fs::read_to_string(run.join("solve.jsonl")).unwrap().lines().last().map(|l| serde_json::from_str(l).unwrap()).unwrap();
         let stated: [[f64; 2]; 4] = serde_json::from_value(last["odometry_error_estimate"].clone()).unwrap();
         let mut c = config.clone();
-        [c.odometry_error_estimate_xy_per_sqrt_m, c.odometry_error_estimate_xy_per_sqrt_rad] = stated[0];
-        [c.odometry_error_estimate_z_per_sqrt_m, c.odometry_error_estimate_z_per_sqrt_rad] = stated[1];
-        [c.odometry_error_estimate_yaw_per_sqrt_m, c.odometry_error_estimate_yaw_per_sqrt_rad] = stated[2];
-        [c.odometry_error_estimate_tilt_per_sqrt_m, c.odometry_error_estimate_tilt_per_sqrt_rad] = stated[3];
+        [c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m, c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad] = stated[0];
+        [c.robot_calibration.odometry_error_estimate.z_per_sqrt_m, c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad] = stated[1];
+        [c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m, c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad] = stated[2];
+        [c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m, c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad] = stated[3];
         let odometry = odometry_edges(&c);
         let span = 2 * half;
         let between = |a: usize, b: usize| -> [f64; 6] {
@@ -193,10 +193,10 @@ fn main() {
         let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
         // the stated odometry error estimate at dispatch (it follows the lidar range)
         let stated: [[f64; 2]; 4] = serde_json::from_value(row["odometry_error_estimate"].clone()).unwrap();
-        [config.odometry_error_estimate_xy_per_sqrt_m, config.odometry_error_estimate_xy_per_sqrt_rad] = stated[0];
-        [config.odometry_error_estimate_z_per_sqrt_m, config.odometry_error_estimate_z_per_sqrt_rad] = stated[1];
-        [config.odometry_error_estimate_yaw_per_sqrt_m, config.odometry_error_estimate_yaw_per_sqrt_rad] = stated[2];
-        [config.odometry_error_estimate_tilt_per_sqrt_m, config.odometry_error_estimate_tilt_per_sqrt_rad] = stated[3];
+        [config.robot_calibration.odometry_error_estimate.xy_per_sqrt_m, config.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad] = stated[0];
+        [config.robot_calibration.odometry_error_estimate.z_per_sqrt_m, config.robot_calibration.odometry_error_estimate.z_per_sqrt_rad] = stated[1];
+        [config.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m, config.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad] = stated[2];
+        [config.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m, config.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad] = stated[3];
         let odometry = odometry_edges(&config);
         let solve_config = SolveConfig {
             gnc_inlier_probability: config.closure_gnc_inlier_probability,

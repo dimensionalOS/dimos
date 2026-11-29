@@ -27,7 +27,7 @@ pub(crate) struct EvalConfig {
     pub(crate) pgo: PgoConfig,
     /// `--live`: once more than this many scans wait, all but the newest are dropped (the module's max_scan_queue; <= 0 = unbounded).
     pub(crate) max_scan_queue: i32,
-    /// Multiplies every odometry_error_estimate_* term; < 1 states the odometry as better than it is.
+    /// Multiplies every robot_calibration.odometry_error_estimate term; < 1 states the odometry as better than it is.
     pub(crate) odometry_error_estimate_scale: f64,
     /// The frame the odometry poses are really of when child_frame_id misnames it (e.g. "livox_frame"); empty = child frame.
     pub(crate) odom_pose_frame: String,
@@ -157,20 +157,20 @@ pub(crate) fn stated_odometry_error_estimate(odom_child_frame: &str) -> Option<[
             let c = PgoConfig::default();
             Some([
                 [
-                    c.odometry_error_estimate_xy_per_sqrt_m,
-                    c.odometry_error_estimate_xy_per_sqrt_rad,
+                    c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
+                    c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
                 ],
                 [
-                    c.odometry_error_estimate_z_per_sqrt_m,
-                    c.odometry_error_estimate_z_per_sqrt_rad,
+                    c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
+                    c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
                 ],
                 [
-                    c.odometry_error_estimate_yaw_per_sqrt_m,
-                    c.odometry_error_estimate_yaw_per_sqrt_rad,
+                    c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
+                    c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
                 ],
                 [
-                    c.odometry_error_estimate_tilt_per_sqrt_m,
-                    c.odometry_error_estimate_tilt_per_sqrt_rad,
+                    c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
+                    c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad,
                 ],
             ])
         }
@@ -185,23 +185,12 @@ pub(crate) fn stated_odometry_error_estimate(odom_child_frame: &str) -> Option<[
     }
 }
 
+/// `robot_calibration.odometry_error_estimate`'s fields, [per sqrt m, per sqrt rad] for xy, z, yaw, tilt.
 pub(crate) const ODOMETRY_ERROR_ESTIMATE_KEYS: [[&str; 2]; 4] = [
-    [
-        "odometry_error_estimate_xy_per_sqrt_m",
-        "odometry_error_estimate_xy_per_sqrt_rad",
-    ],
-    [
-        "odometry_error_estimate_z_per_sqrt_m",
-        "odometry_error_estimate_z_per_sqrt_rad",
-    ],
-    [
-        "odometry_error_estimate_yaw_per_sqrt_m",
-        "odometry_error_estimate_yaw_per_sqrt_rad",
-    ],
-    [
-        "odometry_error_estimate_tilt_per_sqrt_m",
-        "odometry_error_estimate_tilt_per_sqrt_rad",
-    ],
+    ["xy_per_sqrt_m", "xy_per_sqrt_rad"],
+    ["z_per_sqrt_m", "z_per_sqrt_rad"],
+    ["yaw_per_sqrt_m", "yaw_per_sqrt_rad"],
+    ["tilt_per_sqrt_m", "tilt_per_sqrt_rad"],
 ];
 
 /// `--config` JSON over the frame's stated error estimate over the defaults, then drift terms times odometry_error_estimate_scale.
@@ -219,12 +208,23 @@ pub(crate) fn load_config(
     let fields = overlay
         .as_object_mut()
         .ok_or("--config must be a JSON object")?;
-    let given = ODOMETRY_ERROR_ESTIMATE_KEYS.iter().flatten().any(|key| fields.contains_key(*key));
+    // robot_calibration.odometry_error_estimate, made if absent, takes the frame's stated table for each field not given
+    let calibration = fields
+        .entry("robot_calibration")
+        .or_insert_with(|| serde_json::Value::Object(Default::default()))
+        .as_object_mut()
+        .ok_or("robot_calibration must be a JSON object")?;
+    let table = calibration
+        .entry("odometry_error_estimate")
+        .or_insert_with(|| serde_json::Value::Object(Default::default()))
+        .as_object_mut()
+        .ok_or("robot_calibration.odometry_error_estimate must be a JSON object")?;
+    let given = ODOMETRY_ERROR_ESTIMATE_KEYS.iter().flatten().any(|key| table.contains_key(*key));
     match stated_odometry_error_estimate(odom_child_frame) {
         Some(drift) => {
             for (keys, values) in ODOMETRY_ERROR_ESTIMATE_KEYS.iter().zip(drift) {
                 for (key, value) in keys.iter().zip(values) {
-                    fields.entry(key.to_string()).or_insert(value.into());
+                    table.entry(key.to_string()).or_insert(value.into());
                 }
             }
         }
@@ -245,14 +245,14 @@ pub(crate) fn load_config(
     let k = config.odometry_error_estimate_scale;
     let c = &mut config.pgo;
     for term in [
-        &mut c.odometry_error_estimate_xy_per_sqrt_m,
-        &mut c.odometry_error_estimate_xy_per_sqrt_rad,
-        &mut c.odometry_error_estimate_z_per_sqrt_m,
-        &mut c.odometry_error_estimate_z_per_sqrt_rad,
-        &mut c.odometry_error_estimate_yaw_per_sqrt_m,
-        &mut c.odometry_error_estimate_yaw_per_sqrt_rad,
-        &mut c.odometry_error_estimate_tilt_per_sqrt_m,
-        &mut c.odometry_error_estimate_tilt_per_sqrt_rad,
+        &mut c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
+        &mut c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
+        &mut c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
+        &mut c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
+        &mut c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
+        &mut c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
+        &mut c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
+        &mut c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad,
     ] {
         *term *= k;
     }

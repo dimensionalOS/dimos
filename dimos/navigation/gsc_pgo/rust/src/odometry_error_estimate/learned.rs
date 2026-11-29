@@ -21,15 +21,15 @@ impl GscPgo {
     /// Add a scan's range to the running range estimate and, when it updates, set the odometry error estimate it implies.
     pub(crate) fn follow_lidar_range(&mut self, cloud: &[[f32; 3]]) {
         let range = crate::odometry_error_estimate::lidar_range::scan_range(cloud);
-        let Some(range_m) = self.lidar_range.add(range, &self.config.lidar_range) else {
+        let Some(range_m) = self.lidar_range.add(range, &self.config.robot_calibration.lidar_range) else {
             return;
         };
-        let [xy, z, yaw, tilt] = self.config.lidar_range.odometry_error_estimate_at(range_m);
+        let [xy, z, yaw, tilt] = self.config.robot_calibration.lidar_range.odometry_error_estimate_at(range_m);
         let c = &mut self.config;
-        [c.odometry_error_estimate_xy_per_sqrt_m, c.odometry_error_estimate_xy_per_sqrt_rad] = xy;
-        [c.odometry_error_estimate_z_per_sqrt_m, c.odometry_error_estimate_z_per_sqrt_rad] = z;
-        [c.odometry_error_estimate_yaw_per_sqrt_m, c.odometry_error_estimate_yaw_per_sqrt_rad] = yaw;
-        [c.odometry_error_estimate_tilt_per_sqrt_m, c.odometry_error_estimate_tilt_per_sqrt_rad] = tilt;
+        [c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m, c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad] = xy;
+        [c.robot_calibration.odometry_error_estimate.z_per_sqrt_m, c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad] = z;
+        [c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m, c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad] = yaw;
+        [c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m, c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad] = tilt;
     }
 
     /// The lidar range estimate (m) the odometry error estimate follows, once known.
@@ -41,10 +41,10 @@ impl GscPgo {
     pub fn config_odometry_error_estimate(&self) -> crate::odometry_error_estimate::lidar_range::OdometryErrorEstimate {
         let c = &self.config;
         [
-            [c.odometry_error_estimate_xy_per_sqrt_m, c.odometry_error_estimate_xy_per_sqrt_rad],
-            [c.odometry_error_estimate_z_per_sqrt_m, c.odometry_error_estimate_z_per_sqrt_rad],
-            [c.odometry_error_estimate_yaw_per_sqrt_m, c.odometry_error_estimate_yaw_per_sqrt_rad],
-            [c.odometry_error_estimate_tilt_per_sqrt_m, c.odometry_error_estimate_tilt_per_sqrt_rad],
+            [c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m, c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad],
+            [c.robot_calibration.odometry_error_estimate.z_per_sqrt_m, c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad],
+            [c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m, c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad],
+            [c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m, c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad],
         ]
     }
 
