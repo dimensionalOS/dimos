@@ -95,6 +95,9 @@ def main() -> None:
     ratios: dict[str, dict[str, list[float]]] = {}
     counts: dict[str, list[tuple[float, int, int]]] = {}
     for a_path in sorted(runs.glob("cand/*/a.json")):
+        # a recording's other timings (<map>_jetson/) held its jobs to another file's estimates
+        if a_path.parent.name.endswith("_jetson"):
+            continue
         a = json.loads(a_path.read_text())
         m = a_path.parent.name
         per = ratios.setdefault(m, {g: [] for g in GROUPS})
