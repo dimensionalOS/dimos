@@ -309,10 +309,11 @@ def _providing_hardware_files(sensor: Any) -> str:
     from dimos.core.hardware_files import hardware_file_topics
     from dimos.core.transport_factory import make_transport
     from dimos.msgs.files.File import File
+    from dimos.msgs.std_msgs.String import String
 
     namespace: str = sensor.namespace
     request_topic, response_topic = hardware_file_topics(namespace)
-    sensor.hardware_file_request.transport = make_transport(request_topic, File)
+    sensor.hardware_file_request.transport = make_transport(request_topic, String)
     sensor.hardware_file_response.transport = make_transport(response_topic, File)
     sensor.provide_hardware_files()
     return namespace

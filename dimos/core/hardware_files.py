@@ -109,19 +109,18 @@ class HardwareFiles:
         """``hardware.usda`` whole, published once the module can answer requests."""
         return File(HARDWARE_USD, self._usd)
 
-    def reply(self, request: File) -> File:
-        """The whole file, or one with no data for a uri this does not provide."""
-        uri = request.uri
+    def reply(self, uri: str) -> File:
+        """The whole file, or one with empty data for a uri this does not provide."""
         if uri == HARDWARE_USD:
             return File(uri, self._usd)
         path = self._files.get(uri)
         if path is None:
-            return File(uri)
+            return File(uri, b"")
         try:
             return File(uri, path.read_bytes())
         except OSError as error:
             logger.warning(f"hardware_file_request for {uri!r}: {path} cannot be read: {error}")
-            return File(uri)
+            return File(uri, b"")
 
 
 def _named(pxr: Pxr, layer: Layer) -> list[str]:
