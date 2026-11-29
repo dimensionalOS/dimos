@@ -18,7 +18,6 @@
 use crate::candidates::similarity_discovery;
 use crate::closure_check::connection_fit::{dump_icp, noise_and_spacing, IcpParams};
 use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult, SearchStage};
-use crate::diagnostics::ClosureCandidateDiag;
 use crate::extension::PendingExtension;
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{KdTree, PointCloud};
@@ -244,31 +243,21 @@ impl ClosureSearch {
         );
 
         self.score_candidate(&mut diag);
-        // the solve's record on closures that pulled about as hard as this one, so a gentle closure isn't charged for rejected hard pullers:
-        // a Gaussian kernel of one yank sd (the yank's own noise unit), and Laplace's rule of succession (uniform prior) on the share kept
-        let (kept, judged) =
-            self.judged_yanks
-                .iter()
-                .fold((0.0, 0.0), |(kept, judged), &(z, was_kept)| {
-                    let weight = (-0.5 * (z - diag.yank_stdevs).powi(2)).exp();
-                    (kept + weight * was_kept as u8 as f64, judged + weight)
-                });
-        diag.keep_rate = (kept + 1.0) / (judged + 2.0);
-        // stage 4b, look-alike places: N equally fitting places cost ln N of evidence; the candidates checked grow with pressure
-        // (top_k / (1 - pressure): the candidates it takes to meet top_k that are not the unclosed place, each
-        // candidate being that place with chance pressure; all of them at pressure 1)
+        diag.keep_rate = self.keep_rate(diag.yank_stdevs);
+        // stage 4b, look-alike places: the candidates checked grow with pressure (top_k / (1 - pressure): the candidates it
+        // takes to meet top_k that are not the unclosed place, each candidate being that place with chance pressure; all
+        // of them at pressure 1)
         let cap = (self.scan_context_config.candidate_top_k as f64 / (1.0 - diag.pressure))
             .ceil()
             .min(usize::MAX as f64) as usize;
         let mut look_alikes = similarity_discovery::LookAlikes::new(self.ranked.clone(), cap);
         let base = self.required_evidence(&diag);
-        // two matching keyframes are one place if the odometry between them could have drifted that far apart
         let mut error_estimate_sums: Option<Vec<crate::loop_overlap::Sums>> = None;
-        let mut required = |evidence: f64, diag: &mut ClosureCandidateDiag| -> f64 {
-            self.bar_with_places(evidence, diag, &mut look_alikes, &mut error_estimate_sums, base)
-        };
         let evidence = -(1.0 - diag.confidence).ln();
-        let single_required = required(evidence, &mut diag);
+        // the look-alikes only lower the target's log odds (ln(Σ e^(S_l - c_l) + 1) >= 0), so its own cost is the least
+        // bar: a single scan short of it is decided now, one past it with look-alikes is not yet
+        let single_required = base;
+        diag.look_alike_places = 1;
         // evidence over its bar, both in yank units (an unmet bar of 0 counts as passed)
         let ratio = if single_required > 0.0 {
             evidence / single_required
@@ -279,8 +268,8 @@ impl ClosureSearch {
             self.config.barely_fail_uncertainty_range,
             self.config.barely_pass_uncertainty_range,
         );
-        // extend as far as reaching the range's top takes at this scan's evidence per cloud (the single scan and at
-        // least one more; no evidence: as far as allowed)
+        // extend as far as the clouds' summed evidence takes to reach the range's top at this scan's evidence per cloud
+        // (the single scan and at least one more; no evidence: as far as allowed)
         let clouds = if evidence > 0.0 {
             (single_required * high / evidence).ceil()
         } else {
@@ -288,15 +277,18 @@ impl ClosureSearch {
         };
         diag.extension_budget = (clouds.max(2.0) as usize).min(self.config.closure_extended_icp_max_keyframes);
         diag.required_confidence = 1.0 - (-single_required).exp();
-        // a stack earns at most about the single scan's evidence per keyframe: one that can't reach its bar at full stack is decided now
+        // each cloud adds about the single scan's evidence: one that can't reach its bar at full stack is decided now
         let reachable = !self.config.closure_extension_skip_unreachable
             || evidence * self.config.closure_extended_icp_max_keyframes as f64 >= single_required;
         // outside the uncertainty range the single scan decides; inside it the match is extended until it does
         if ratio <= low || (ratio < 1.0 && !reachable) {
             return SearchStage::Done(rejected(diag, "yank_confidence_reject", timing));
         }
+        // a pass stands only with no look-alike place; else the extension weighs each look-alike's own fit and prior from
+        // the single scans on (`extended_icp`, step 0), where their fits are charged to the verification estimate
+        let look_alike_seeds = self.look_alike_seeds(&mut diag, &mut look_alikes, &mut error_estimate_sums);
         // inside the uncertainty range the extension decides (`PendingExtension::extend`, the verification stage)
-        if ratio < high {
+        if ratio < high || !look_alike_seeds.is_empty() {
             diag.promise = ratio;
             return SearchStage::Extend(Box::new(PendingExtension {
                 search: self,
@@ -304,8 +296,7 @@ impl ClosureSearch {
                 timing,
                 icp,
                 ratio,
-                look_alikes,
-                error_estimate_sums,
+                look_alike_seeds,
                 base,
                 fast_s: 0.0,
             }));

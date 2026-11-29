@@ -13,14 +13,14 @@
 // limitations under the License.
 
 //! Stage 6, extension: a match inside the uncertainty range fits more source clouds on a growing target, round by round,
-//! until its median ratio plus agreement evidence over the bar leaves the range.
+//! and each cloud onto every look-alike place as well, until the target's log posterior odds against the look-alikes
+//! (each weighted by its fits and its own prior from the graph) and none of them, plus agreement, leave the range.
 
-use crate::candidates::similarity_discovery;
 use crate::closure_check::connection_fit::{closure_noise, dump_icp, icp, quantization_floor, IcpParams, IcpResult};
 use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult};
 use crate::diagnostics::ClosureCandidateDiag;
 use crate::mat3::{self, Mat3, Vec3};
-use crate::pointcloud::{transform_cloud, KdForest, PointCloud};
+use crate::pointcloud::{transform_cloud, KdForest, KdTree, PointCloud};
 use crate::solve::{blocks6, mat6_mul, transpose6, Mat6};
 use crate::state::TimingStats;
 use crate::uncertainty_range::UncertaintyRange;
@@ -32,8 +32,7 @@ pub struct PendingExtension {
     pub(crate) timing: TimingStats,
     pub(crate) icp: crate::closure_check::connection_fit::IcpResult,
     pub(crate) ratio: f64,
-    pub(crate) look_alikes: similarity_discovery::LookAlikes,
-    pub(crate) error_estimate_sums: Option<Vec<crate::loop_overlap::Sums>>,
+    pub(crate) look_alike_seeds: Vec<LookAlikeSeed>,
     pub(crate) base: f64,
     pub(crate) fast_s: f64,
 }
@@ -58,20 +57,16 @@ impl PendingExtension {
             mut timing,
             icp,
             ratio,
-            mut look_alikes,
-            mut error_estimate_sums,
+            look_alike_seeds: seeds,
             base,
             ..
         } = self;
         let (cur_idx, target_idx) = (diag.source_id, search.target_idx);
         let key_suffix = search.icp_key_suffix();
         let memo_alignment =
-            |tag: &str, at: usize, compute: &mut dyn FnMut() -> Vec<f64>| -> Vec<f64> {
-                search.memo_alignment(&key_suffix, tag, at, compute)
+            |onto: usize, tag: &str, at: usize, compute: &mut dyn FnMut() -> Vec<f64>| -> Vec<f64> {
+                search.memo_alignment_onto(onto, &key_suffix, tag, at, compute)
             };
-        let mut required = |evidence: f64, diag: &mut ClosureCandidateDiag| -> f64 {
-            search.bar_with_places(evidence, diag, &mut look_alikes, &mut error_estimate_sums, base)
-        };
         let t0 = std::time::Instant::now();
         let extended = search.extended_icp(
             cur_idx,
@@ -79,7 +74,8 @@ impl PendingExtension {
             &icp,
             ratio,
             &mut diag,
-            &mut required,
+            base,
+            &seeds,
             &memo_alignment,
         );
         timing.extended_icp_s += t0.elapsed().as_secs_f64() - search.debug_io_s.take();
@@ -139,9 +135,173 @@ impl Stack {
     }
 }
 
+/// A look-alike place the extension weighs against the target: its keyframe and the seed there (`look_alike_seeds`).
+pub(crate) struct LookAlikeSeed {
+    pub(crate) keyframe: usize,
+    pub(crate) rotation: Mat3,
+    pub(crate) translation: Vec3,
+}
+
+/// A place the source may be at in the extension's test (the target or a look-alike): its single fit seeds each round
+/// onto its own growing stack, and its clouds' fit evidence adds up (nats).
+struct Place {
+    keyframe: usize,
+    first: IcpResult,
+    ids: Vec<usize>,
+    stack: Stack,
+    submap_size: usize,
+    evidence: f64,
+    /// Its prior cost from the graph (nats, `place_cost` at its own yank and keep rate); the target's is the base.
+    cost: f64,
+    /// Its single fit found the place, and its stack has keyframes older than every source cloud, so rounds fit onto it.
+    extends: bool,
+}
+
+impl Place {
+    /// The place at `keyframe` with its single fit and that fit's evidence (NaN: it did not fit, and adds 0 from here on).
+    fn new(search: &ClosureSearch, keyframe: usize, first: IcpResult, evidence: f64, cost: f64, target_end: usize) -> Place {
+        let half_range = search.config.target_half_range(1);
+        let ids: Vec<usize> = (keyframe.saturating_sub(half_range)..=keyframe + half_range)
+            .filter(|&k| k < target_end && k < search.key_poses.len())
+            .collect();
+        let extends = evidence.is_finite() && !ids.is_empty();
+        let mut stack = Stack::default();
+        if extends {
+            stack.add(search, &ids);
+        }
+        Place {
+            keyframe,
+            first,
+            submap_size: ids.len(),
+            extends,
+            ids,
+            stack,
+            evidence: if evidence.is_finite() { evidence } else { 0.0 },
+            cost,
+        }
+    }
+    /// Widen the stack to this round's `range_half`, then add keyframes near where the single fit puts cloud `j`'s
+    /// keyframe (`positions[j]`); returns that spot.
+    fn grow(&mut self, search: &ClosureSearch, positions: &[Vec3], j: usize, range_half: usize, target_end: usize) -> Vec3 {
+        let widened: Vec<usize> = (self.keyframe.saturating_sub(range_half)..=self.keyframe + range_half)
+            .filter(|&k| k < target_end && !self.ids.contains(&k))
+            .collect();
+        self.stack.add(search, &widened);
+        self.ids.extend(widened);
+        let placed = mat3::add(&mat3::mat_vec(&self.first.rotation, &positions[j]), &self.first.translation);
+        let mut near: Vec<(f64, usize)> = (0..target_end)
+            .filter(|k| !self.ids.contains(k))
+            .map(|k| (mat3::norm(&mat3::sub(&positions[k], &placed)), k))
+            .filter(|&(d, _)| d < search.mean_reach)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let added: Vec<usize> = near.into_iter().map(|(_, k)| k).take(self.submap_size).collect();
+        self.stack.add(search, &added);
+        self.ids.extend(added);
+        placed
+    }
+}
+
+/// The memo an extension's fits go through: (onto keyframe, tag, where the alignment starts, compute).
+type PlaceMemo<'a> = dyn Fn(usize, &str, usize, &mut dyn FnMut() -> Vec<f64>) -> Vec<f64> + 'a;
+
 impl ClosureSearch {
-    /// Fit one more source cloud per round on a growing target; `extension_score` vs `UncertaintyRange` decides.
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    /// A look-alike's single fit, as the fast match fits the target (`search_stage`): from its seed, against its submap,
+    /// with the same pairing and fitness gate; (fit, evidence), evidence NaN when it did not converge or pass the gate.
+    fn look_alike_fit(&self, seed: &LookAlikeSeed, source: &PointCloud, memo: &PlaceMemo) -> (IcpResult, f64) {
+        let half_range = self.config.target_half_range(1);
+        let window: Vec<usize> = (seed.keyframe.saturating_sub(half_range)
+            ..=(seed.keyframe + half_range).min(self.key_poses.len() - 1))
+            .collect();
+        let inliers = self.inlier_squared_distance(self.single_fit_target_grid());
+        let fitness_gate = self.fitness_gate(self.single_fit_target_grid());
+        let encoded = memo(seed.keyframe, &format!("la{}icpr", self.target_idx), 0, &mut || {
+            let target = self.stacked_cloud(window.iter().copied());
+            let tree = KdTree::build(&target);
+            let icp = crate::closure_check::connection_fit::icp_thinned(
+                source,
+                &target,
+                &tree,
+                &seed.rotation,
+                &seed.translation,
+                &IcpParams {
+                    max_iterations: self.config.closure_icp_max_iterations as usize,
+                    max_correspondence_distance: self.seed_correspondence_distance(),
+                    inlier_squared_distance: inliers,
+                    point_to_plane: self.config.closure_icp_point_to_plane,
+                    settled_motion: self.grid_resolution(self.single_fit_target_grid()),
+                },
+                self.config.closure_icp_early_stop.then_some(&fitness_gate),
+                self.config.closure_icp_target_resolution_m,
+            );
+            let evidence = if icp.converged && fitness_gate.passes(&icp) {
+                self.likelihood_ratio(source, &target, &tree, &icp, &window, inliers).0.max(0.0)
+            } else {
+                f64::NAN
+            };
+            let mut v = crate::closure_check::alignment_memo::encode_icp_logged(&icp);
+            v.push(evidence);
+            v
+        });
+        let at = crate::closure_check::alignment_memo::ICP_LOGGED_LEN;
+        (crate::closure_check::alignment_memo::decode_icp(&encoded[..at]), encoded[at])
+    }
+
+    /// Fit cloud `j` onto `place`'s stack from its single fit (refinement only), through the memo under `tag`:
+    /// [source points, `encode_icp_logged`, likelihood ratio (NaN unconverged)].
+    #[allow(clippy::too_many_arguments)]
+    fn round_fit(
+        &self,
+        place: &Place,
+        j: usize,
+        params: &IcpParams,
+        inliers: f64,
+        tag: &str,
+        dump_suffix: &str,
+        memo: &PlaceMemo,
+    ) -> Vec<f64> {
+        memo(place.keyframe, tag, 1, &mut || {
+            let key_pose = &self.key_poses.get(j);
+            let Some(body) = &key_pose.body_cloud else {
+                return vec![f64::NAN; ROUND_LIKELIHOOD_AT + 1];
+            };
+            let source = transform_cloud(
+                self.keyframe_clouds.get(j, body).voxelized(self.config.submap_resolution),
+                &key_pose.rotation_global,
+                &key_pose.translation_global,
+            );
+            let target_points = place.stack.index.points();
+            let icp = icp(&source, target_points, &place.stack.index, &place.first.rotation, &place.first.translation, params);
+            if !self.config.closure_icp_dump_dir.is_empty() {
+                let t0 = std::time::Instant::now();
+                dump_icp(
+                    &self.config.closure_icp_dump_dir,
+                    self.diag.source_id,
+                    place.keyframe,
+                    &source,
+                    target_points,
+                    (&place.first.rotation, &place.first.translation),
+                    &icp,
+                    dump_suffix,
+                );
+                self.debug_io_s.set(self.debug_io_s.get() + t0.elapsed().as_secs_f64());
+                *self.dump_s.lock().expect("dump seconds") += t0.elapsed().as_secs_f64();
+            }
+            let mut v = vec![source.len() as f64];
+            v.extend(crate::closure_check::alignment_memo::encode_icp_logged(&icp));
+            v.push(if icp.converged {
+                self.likelihood_ratio(&source, target_points, &place.stack.index, &icp, &place.ids, inliers).0
+            } else {
+                f64::NAN
+            });
+            v
+        })
+    }
+
+    /// Fit one more source cloud per round on a growing target, and onto each look-alike place; the target's margin
+    /// (`place_margin`: log posterior odds against the look-alikes, each weighted by its fit evidence and its prior cost
+    /// from the graph, and none of them) vs `UncertaintyRange` on the prior cost `base` decides (`place_verdict`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn extended_icp(
         &self,
         cur_idx: usize,
@@ -149,9 +309,10 @@ impl ClosureSearch {
         first: &IcpResult,
         first_ratio: f64,
         diag: &mut ClosureCandidateDiag,
-        required: &mut dyn FnMut(f64, &mut ClosureCandidateDiag) -> f64,
-        // runs a cloud's computation through the ICP cache; the encoded alignment starts at the given index
-        memo: &dyn Fn(&str, usize, &mut dyn FnMut() -> Vec<f64>) -> Vec<f64>,
+        base: f64,
+        look_alikes: &[LookAlikeSeed],
+        // runs a fit onto a place through the ICP cache; the encoded alignment starts at the given index
+        memo: &PlaceMemo,
     ) -> Option<IcpResult> {
         let max_clouds = diag
             .extension_budget
@@ -159,7 +320,7 @@ impl ClosureSearch {
         if !first.converged {
             return None;
         }
-        let accept = |ratio: f64| (ratio >= 1.0).then(|| first.clone());
+        let accept = |margin: f64| (margin > 0.0).then(|| first.clone());
         let half_range = self.config.target_half_range(1);
         let radius = self.config.closure_search_radius;
         let positions: Vec<Vec3> = self.key_poses.iter().map(|k| k.translation_global).collect();
@@ -180,13 +341,8 @@ impl ClosureSearch {
             .min()
             .unwrap_or(cur_idx)
             .saturating_sub(half_range);
-        let mut target_ids: Vec<usize> = (target_idx.saturating_sub(half_range)
-            ..=target_idx + half_range)
-            .filter(|&k| k < target_end && k < self.key_poses.len())
-            .collect();
-        if max_clouds < 2 || target_ids.is_empty() || clouds.is_empty() {
-            return accept(first_ratio);
-        }
+        // each cloud is a separate scan fit to the target, so their log likelihood ratios add (a sequential test)
+        let mut target = Place::new(self, target_idx, first.clone(), -(1.0 - diag.confidence).ln(), base, target_end);
         // refine only (inlier distance, not the single fit's max correspondence), so a half-overlapping cloud can't drift
         let inliers = self.inlier_squared_distance(self.config.submap_resolution);
         let params = IcpParams {
@@ -200,10 +356,75 @@ impl ClosureSearch {
             .icp_cache
             .as_ref()
             .is_some_and(|c| c.records());
-        let submap_size = target_ids.len();
-        let mut target = Stack::default();
-        target.add(self, &target_ids);
+        let config = &self.config.deterministic_config;
+        let points = |k: usize| {
+            self.key_poses.body_cloud(k).as_ref().map_or(0, |body| {
+                self.keyframe_clouds.get(k, body).voxelized(self.config.submap_resolution).len()
+            })
+        };
+        // the look-alikes' single fits, each charged as a fast match's fit of the source onto that place's submap
+        let source_cloud = (!look_alikes.is_empty()).then(|| self.stacked_cloud(std::iter::once(cur_idx)));
+        if let (Some(progress), Some(source)) = (&self.progress, &source_cloud) {
+            let source_points = source.len() as f64;
+            let fit_scans: f64 = look_alikes
+                .iter()
+                .map(|seed| {
+                    let window = seed.keyframe.saturating_sub(half_range)..=(seed.keyframe + half_range).min(self.key_poses.len() - 1);
+                    config.fast_match_scans_fixed_overhead
+                        + config.fast_match_scans_per_point * (source_points + window.map(points).sum::<usize>() as f64)
+                        + config.fast_match_scans_per_source_point * source_points
+                })
+                .sum();
+            progress.round_started(fit_scans);
+        }
+        // H_l: each look-alike place, fit and scored by the same code as the target, its prior cost from its own yank
+        let graph = self.graph_relative_covariances(&look_alikes.iter().map(|seed| seed.keyframe).collect::<Vec<usize>>());
+        let mut places: Vec<Place> = look_alikes
+            .iter()
+            .zip(&graph)
+            .map(|(seed, graph_covariance)| {
+                let (fit, evidence) = self.look_alike_fit(seed, source_cloud.as_ref().expect("look-alikes"), memo);
+                // a fit without a covariance is no measurement: no such place there
+                let yank = self.place_yank_stdevs(seed.keyframe, &fit, graph_covariance);
+                let evidence = if yank.is_some() { evidence } else { f64::NAN };
+                let yank = yank.unwrap_or(f64::INFINITY);
+                Place::new(self, seed.keyframe, fit, evidence, self.place_cost(yank, self.keep_rate(yank)), target_end)
+            })
+            .collect();
+        diag.look_alike_keyframes = places.iter().map(|p| p.keyframe).collect();
+        diag.look_alike_costs = places.iter().map(|p| p.cost).collect();
+        diag.look_alike_fits = places.len();
+        // a look-alike whose term is under f64's resolution of the target's (e^(S_l - c_l) < ε e^(S_t - c_t)) cannot move
+        // the sum at like evidence per cloud from here on: its rounds are skipped and its term stays as it is
+        for place in &mut places {
+            if place.evidence - place.cost < target.evidence - base + f64::EPSILON.ln() {
+                place.extends = false;
+                diag.look_alike_skipped += 1;
+            }
+        }
         let range = UncertaintyRange::new(&self.config, clouds.len() + 1, diag.pressure);
+        let terms = |places: &[Place]| places.iter().map(|place| place.evidence - place.cost).collect::<Vec<f64>>();
+        // step 0, the single scans: with look-alikes the fast match left the decision here, to their fits and priors
+        let single_margin = place_margin(target.evidence, 0.0, base, &terms(&places));
+        if !places.is_empty() {
+            let odds = log_posterior_odds(target.evidence - base, &terms(&places));
+            diag.look_alike_evidence = target.evidence - base - odds;
+            diag.look_alike_summed_evidence = places.iter().map(|place| place.evidence).collect();
+            diag.extended_confidence = 1.0 - (-odds.max(0.0)).exp();
+        }
+        let mut found: Option<Option<IcpResult>> = None;
+        if !places.is_empty() {
+            if let Some(verdict) = place_verdict(single_margin, base, range.at(0)) {
+                let verdict = verdict.then(|| first.clone());
+                if !record_all {
+                    return verdict;
+                }
+                found = Some(verdict);
+            }
+        }
+        if max_clouds < 2 || target.ids.is_empty() || clouds.is_empty() {
+            return found.unwrap_or_else(|| accept(single_margin));
+        }
         let mut ratios = vec![first_ratio];
         // consecutive alignments' agreement at the source adds up into `agreement` (nats; -inf once a cloud did not fit)
         let source_position = positions[cur_idx];
@@ -220,109 +441,65 @@ impl ClosureSearch {
             target_keyframe: target_idx,
         };
         let mut agreement = 0.0f64;
-        let mut score = first_ratio;
-        let mut found: Option<Option<IcpResult>> = None;
+        // the target's log posterior odds against the look-alikes and none of them, plus agreement (nats)
+        let mut margin = single_margin;
         diag.extension_clouds_planned = clouds.len();
-        for (step, &j) in clouds.iter().enumerate() {
-            // round seconds, minus debug dumps
-            let round_started = std::time::Instant::now();
-            let dumped_before = *self.dump_s.lock().expect("dump seconds");
-            let step = step + 1;
-            // widen the target submap for this many clouds, then add keyframes near where this cloud lands
-            let range_half = self.config.target_half_range(step + 1);
-            let widened: Vec<usize> = (target_idx.saturating_sub(range_half)..=target_idx + range_half)
-                .filter(|&k| k < target_end && !target_ids.contains(&k))
-                .collect();
-            target.add(self, &widened);
-            target_ids.extend(widened);
-            let placed = mat3::add(&mat3::mat_vec(&first.rotation, &positions[j]), &first.translation);
-            let mut near: Vec<(f64, usize)> = (0..target_end)
-                .filter(|k| !target_ids.contains(k))
-                .map(|k| (mat3::norm(&mat3::sub(&positions[k], &placed)), k))
-                .filter(|&(d, _)| d < self.mean_reach)
-                .collect();
-            near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            let added: Vec<usize> = near.into_iter().map(|(_, k)| k).take(submap_size).collect();
-            target.add(self, &added);
-            target_ids.extend(added);
-            // report this round's estimated cost to the deterministic schedule before its ICP starts
-            if let Some(progress) = &self.progress {
-                let source_points = self.key_poses.body_cloud(j).as_ref().map_or(0, |body| {
-                    self.keyframe_clouds
-                        .get(j, body)
-                        .voxelized(self.config.submap_resolution)
-                        .len()
-                });
-                let config = &self.config.deterministic_config;
-                progress.round_started(
-                    config.verification_scans_per_round
-                        + config.verification_scans_per_round_point
-                            * (source_points + target.index.points().len()) as f64,
-                );
-            }
-            // "xi": the round's fit information is stored (`encode_icp_logged`); older "xc" entries lack it
-            let round = memo(&format!("xi{j}"), 1, &mut || {
-                let key_pose = &self.key_poses.get(j);
-                let Some(body) = &key_pose.body_cloud else {
-                    return vec![f64::NAN; ROUND_LIKELIHOOD_AT + 1];
-                };
-                let source = transform_cloud(
-                    self.keyframe_clouds
-                        .get(j, body)
-                        .voxelized(self.config.submap_resolution),
-                    &key_pose.rotation_global,
-                    &key_pose.translation_global,
-                );
-                let target_points = target.index.points();
-                let icp = icp(
-                    &source,
-                    target_points,
-                    &target.index,
-                    &first.rotation,
-                    &first.translation,
-                    &params,
-                );
-                if !self.config.closure_icp_dump_dir.is_empty() {
-                    let t0 = std::time::Instant::now();
-                    dump_icp(
-                        &self.config.closure_icp_dump_dir,
-                        cur_idx,
-                        target_idx,
-                        &source,
-                        target_points,
-                        (&first.rotation, &first.translation),
-                        &icp,
-                        &format!("_c{j}"),
-                    );
-                    self.debug_io_s
-                        .set(self.debug_io_s.get() + t0.elapsed().as_secs_f64());
-                    *self.dump_s.lock().expect("dump seconds") += t0.elapsed().as_secs_f64();
-                }
-                let mut v = vec![source.len() as f64];
-                v.extend(crate::closure_check::alignment_memo::encode_icp_logged(&icp));
-                v.push(if icp.converged {
-                    self.likelihood_ratio(&source, target_points, &target.index, &icp, &target_ids, inliers)
-                        .0
-                } else {
-                    f64::NAN
-                });
-                v
-            });
+        // a round's fit: (its alignment, likelihood ratio, evidence); a cloud that did not fit, or fit >
+        // closure_search_radius from the place's single fit's placement, adds no evidence
+        let scored = |round: &[f64], j: usize, placed: &Vec3| {
             let icp = crate::closure_check::alignment_memo::decode_icp(&round[1..ROUND_LIKELIHOOD_AT]);
             let likelihood = round[ROUND_LIKELIHOOD_AT];
-            // a cloud that did not fit, or fit > closure_search_radius from the single fit's placement, adds no evidence
             let moved = mat3::norm(&mat3::sub(
                 &mat3::add(&mat3::mat_vec(&icp.rotation, &positions[j]), &icp.translation),
-                &placed,
+                placed,
             )) > radius;
             let evidence = if icp.converged && !moved && likelihood.is_finite() {
                 likelihood.max(0.0)
             } else {
                 0.0
             };
-            let bar = required(evidence, diag);
-            ratios.push(if bar > 0.0 { evidence / bar } else { f64::INFINITY });
-            let median = median_ratio(&ratios);
+            (icp, likelihood, evidence)
+        };
+        for (step, &j) in clouds.iter().enumerate() {
+            // round seconds, minus debug dumps
+            let round_started = std::time::Instant::now();
+            let dumped_before = *self.dump_s.lock().expect("dump seconds");
+            let step = step + 1;
+            // widen each place's stack for this many clouds, then add keyframes near where this cloud lands there
+            let range_half = self.config.target_half_range(step + 1);
+            let placed = target.grow(self, &positions, j, range_half, target_end);
+            let look_alike_placed: Vec<Option<Vec3>> = places
+                .iter_mut()
+                .map(|place| place.extends.then(|| place.grow(self, &positions, j, range_half, target_end)))
+                .collect();
+            // report this round's estimated cost to the deterministic schedule before its fits start: one fit per place
+            if let Some(progress) = &self.progress {
+                let source_points = points(j) as f64;
+                let fit_scans: f64 = std::iter::once(&target)
+                    .chain(places.iter().filter(|place| place.extends))
+                    .map(|place| {
+                        config.verification_scans_per_round
+                            + config.verification_scans_per_round_point
+                                * (source_points + place.stack.index.points().len() as f64)
+                    })
+                    .sum();
+                progress.round_started(fit_scans);
+            }
+            // "xi": the round's fit information is stored (`encode_icp_logged`); older "xc" entries lack it
+            let round = self.round_fit(&target, j, &params, inliers, &format!("xi{j}"), &format!("_c{j}"), memo);
+            let (icp, likelihood, evidence) = scored(&round, j, &placed);
+            target.evidence += evidence;
+            // the same cloud onto each look-alike, from its own single fit
+            for (place, placed) in places.iter_mut().zip(&look_alike_placed) {
+                let Some(placed) = placed else {
+                    continue;
+                };
+                let tag = format!("la{target_idx}xi{j}");
+                let round = self.round_fit(place, j, &params, inliers, &tag, &format!("_l{target_idx}_c{j}"), memo);
+                place.evidence += scored(&round, j, placed).2;
+                diag.look_alike_fits += 1;
+            }
+            ratios.push(if base > 0.0 { evidence / base } else { f64::INFINITY });
             // the target-pass keyframe nearest where this cloud landed: the target side this round fit
             let landing = mat3::add(&mat3::mat_vec(&icp.rotation, &positions[j]), &icp.translation);
             let target_keyframe = (target_idx.saturating_sub(range_half)..=target_idx + range_half)
@@ -357,25 +534,24 @@ impl ClosureSearch {
                 round_started.elapsed().as_secs_f64()
                     - (*self.dump_s.lock().expect("dump seconds") - dumped_before),
             );
-            score = extension_score(median, agreement, bar);
+            margin = place_margin(target.evidence, agreement, base, &terms(&places));
+            let odds = log_posterior_odds(target.evidence - base, &terms(&places));
+            let look_alike = target.evidence - base - odds;
+            diag.extension_evidence = target.evidence;
+            diag.look_alike_evidence = look_alike;
+            diag.look_alike_summed_evidence = places.iter().map(|place| place.evidence).collect();
             diag.cloud_ratios = ratios.clone();
             diag.extended_keyframes = ratios.len();
             diag.extended_source_points = round[0] as usize;
-            diag.extended_target_points = target.index.points().len();
+            diag.extended_target_points = target.stack.index.points().len();
             diag.extension_rounds_source_points.push(round[0] as usize);
-            diag.extension_rounds_target_points.push(target.index.points().len());
+            diag.extension_rounds_target_points.push(target.stack.index.points().len());
             diag.extended_fitness = icp.fitness;
             diag.extended_likelihood_ratio = likelihood;
-            diag.extended_confidence = 1.0 - (-median * bar.max(0.0)).exp();
-            let (low, high) = range.at(step);
-            let verdict = if score >= high {
-                Some(Some(first.clone()))
-            } else if score <= low {
-                Some(None)
-            } else {
-                None
-            };
-            if let Some(verdict) = verdict {
+            // the log posterior odds of the target against the look-alikes and none of them, with agreement
+            diag.extended_confidence = 1.0 - (-(odds + agreement).max(0.0)).exp();
+            if let Some(verdict) = place_verdict(margin, base, range.at(step)) {
+                let verdict = verdict.then(|| first.clone());
                 if !record_all {
                     return verdict;
                 }
@@ -384,7 +560,7 @@ impl ClosureSearch {
         }
         match found {
             Some(verdict) => verdict,
-            None if agreement > f64::NEG_INFINITY => accept(score),
+            None if agreement > f64::NEG_INFINITY => accept(margin),
             None => None,
         }
     }
@@ -393,17 +569,35 @@ impl ClosureSearch {
 /// Where an extension round's likelihood ratio sits in its memo entry: after the source size and `encode_icp_logged`.
 const ROUND_LIKELIHOOD_AT: usize = 1 + crate::closure_check::alignment_memo::ICP_LOGGED_LEN;
 
-/// The extension's score: the median cloud ratio plus the agreement evidence (<= 0) over this round's bar. Both are
-/// evidence in yank units (nats) over the bar, so disagreement takes from the evidence numerator; a cloud that did not
-/// fit (agreement -inf) scores 0, which no later round undoes. A bar <= 0 needs no evidence (the median is then
-/// infinite), so agreement is moot.
-pub(crate) fn extension_score(median: f64, agreement: f64, bar: f64) -> f64 {
+/// The target's log posterior odds (nats) against the look-alikes and none of them: its term `target` (S_t - c_t) against
+/// each look-alike's term and 0 (none of these), equal priors over the hypotheses: -ln(e^-target + Σ_l e^(term_l - target)),
+/// taken so a tie stays below 0 (the largest summand is factored out and the rest added through ln_1p).
+pub(crate) fn log_posterior_odds(target: f64, look_alikes: &[f64]) -> f64 {
+    let gaps: Vec<f64> = look_alikes.iter().copied().chain([0.0]).map(|term| term - target).collect();
+    let (top_at, top) = gaps.iter().copied().enumerate().fold((0, f64::NEG_INFINITY), |best, (i, g)| if g > best.1 { (i, g) } else { best });
+    let rest: f64 = gaps.iter().enumerate().filter(|&(i, _)| i != top_at).map(|(_, g)| (g - top).exp()).sum();
+    -(top + rest.ln_1p())
+}
+
+/// The extension's margin (nats): the target's log posterior odds (`log_posterior_odds` of its fit evidence minus its
+/// prior cost `base`, against the look-alikes' terms) plus agreement; -inf once a cloud did not fit. With no look-alikes
+/// it is the summed evidence + agreement - base, the sequential test's.
+pub(crate) fn place_margin(fit_evidence: f64, agreement: f64, base: f64, look_alikes: &[f64]) -> f64 {
     if agreement == f64::NEG_INFINITY {
-        0.0
-    } else if bar > 0.0 {
-        median + agreement / bar
+        return f64::NEG_INFINITY;
+    }
+    log_posterior_odds(fit_evidence - base, look_alikes) + agreement
+}
+
+/// The verdict at an uncertainty range (low, high) on evidence over the prior cost: pass once the margin is at least
+/// (high - 1) x `base` and the place is likelier than not (margin > 0), fail once it is at most (low - 1) x `base`.
+pub(crate) fn place_verdict(margin: f64, base: f64, (low, high): (f64, f64)) -> Option<bool> {
+    if margin > 0.0 && margin >= (high - 1.0) * base {
+        Some(true)
+    } else if margin <= (low - 1.0) * base {
+        Some(false)
     } else {
-        median
+        None
     }
 }
 
@@ -563,23 +757,6 @@ fn mahalanobis(covariance: &[Vec<f64>], d: &[f64]) -> Option<(f64, f64)> {
     Some((y.iter().map(|v| v * v).sum(), ln_determinant))
 }
 
-/// Median of the per-cloud ratios, NaNs dropped (0 if none).
-pub(crate) fn median_ratio(ratios: &[f64]) -> f64 {
-    let mut sorted: Vec<f64> = ratios.iter().copied().filter(|r| !r.is_nan()).collect();
-    if sorted.is_empty() {
-        return 0.0;
-    }
-    sorted.sort_by(f64::total_cmp);
-    let n = sorted.len();
-    if n % 2 == 1 {
-        sorted[n / 2]
-    } else if sorted[n / 2 - 1].is_infinite() {
-        sorted[n / 2 - 1]
-    } else {
-        (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
-    }
-}
-
 /// Extension source clouds walking back from `cur_idx`, `spacing` odometry apart, > 2 half_range after target, <= max - 1.
 pub(crate) fn extension_clouds(
     odometry: &[Vec3],
@@ -606,7 +783,9 @@ pub(crate) fn extension_clouds(
 
 #[cfg(test)]
 mod extension_tests {
-    use super::{agreement_evidence, extension_clouds, extension_score, median_ratio, AgreementSupport, Placement};
+    use super::{
+        agreement_evidence, extension_clouds, log_posterior_odds, place_margin, place_verdict, AgreementSupport, Placement,
+    };
     use crate::closure_check::connection_fit::quantization_floor;
     use crate::closure_check::connection_fit::{icp, IcpParams};
     use crate::mat3;
@@ -636,16 +815,155 @@ mod extension_tests {
         }
     }
 
-    /// The median: one cloud alone cannot carry a candidate, and one bad cloud cannot sink it.
+    /// The clouds' evidence adds: several clouds each fitting below the bar pass together, which no one of them can.
     #[test]
-    fn the_median_of_the_cloud_ratios_scores_a_candidate() {
-        assert_eq!(median_ratio(&[1.2]), 1.2);
-        assert_eq!(median_ratio(&[0.2, 1.5]), 0.85);
-        assert_eq!(median_ratio(&[0.2, 1.5, 1.1]), 1.1);
-        assert_eq!(median_ratio(&[5.0, 0.1, 0.0, 0.2]), 0.15000000000000002);
-        assert_eq!(median_ratio(&[f64::INFINITY, f64::INFINITY]), f64::INFINITY);
-        assert_eq!(median_ratio(&[f64::NAN, 0.9]), 0.9);
-        assert_eq!(median_ratio(&[]), 0.0);
+    fn the_clouds_evidence_adds_up_against_the_bar() {
+        let base = 4.0;
+        // a single scan and three clouds at 1.3 nats each (a third of the cost apiece)
+        let clouds = [1.3; 4];
+        let mut fit_evidence = 0.0;
+        let margins: Vec<f64> = clouds
+            .iter()
+            .map(|e| {
+                fit_evidence += e;
+                place_margin(fit_evidence, 0.0, base, &[])
+            })
+            .collect();
+        assert!(margins.windows(2).all(|pair| pair[1] > pair[0]), "{margins:?} does not grow");
+        assert!((margins[3] - 1.2).abs() < 1e-12 && margins[2] < 0.0, "{margins:?}");
+        assert_eq!(place_verdict(margins[3], base, (1.0, 1.0)), Some(true));
+        // the median of the four (1.3, under the cost) could never pass
+        // disagreement takes from the sum
+        assert!((place_margin(fit_evidence, -2.0, base, &[]) + 0.8).abs() < 1e-12);
+        // a cloud that did not fit sinks it; no cost and no evidence is no pass
+        assert_eq!(place_margin(fit_evidence, f64::NEG_INFINITY, base, &[]), f64::NEG_INFINITY);
+        assert_eq!(place_verdict(place_margin(0.0, 0.0, 0.0, &[]), 0.0, (0.05, 3.0)), Some(false));
+    }
+
+    /// Evidence (nats, clipped at 0 as the extension's rounds are) of one scan fit onto a place from `seed`: the fit and
+    /// likelihood code the extension runs for the target and for each look-alike.
+    fn place_evidence(scan: &[[f32; 3]], place: &[[f32; 3]], seed: &[f64; 3]) -> f64 {
+        let tree = KdTree::build(place);
+        let params = IcpParams {
+            max_iterations: 30,
+            max_correspondence_distance: 0.3,
+            inlier_squared_distance: 0.04,
+            point_to_plane: true,
+            settled_motion: 0.0,
+        };
+        let fit = icp(scan, place, &tree, &mat3::identity(), seed, &params);
+        let moved = crate::pointcloud::transform_cloud(scan, &fit.rotation, &fit.translation);
+        let samples = crate::gsc_pgo::Config::default().closure_likelihood_width_samples;
+        let ratio = crate::closure_check::connection_fit::likelihood_ratio(&moved, place, &tree, 10.0, 0.04, samples, None).0;
+        if fit.converged && ratio.is_finite() {
+            ratio.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The scans an extension stacks up: the corner sampled at a different spacing each (separate scans of one place).
+    fn scans() -> Vec<Vec<[f32; 3]>> {
+        (0..16).map(|k| corner(0.06 + 0.01 * k as f32)).collect()
+    }
+
+    fn shifted(points: &[[f32; 3]], x: f32) -> Vec<[f32; 3]> {
+        points.iter().map(|p| [p[0] + x, p[1], p[2]]).collect()
+    }
+
+    /// A repeated corridor: a second, identical place. Every scan fits it exactly as well as the target, so the clouds
+    /// never move the odds between the two: at the same prior cost they stay even (never at the pass level while the range
+    /// is open), and where the graph favours the look-alike they stay against the target, however many clouds; summed
+    /// against "a random place" alone (the plain sequential test) it would pass.
+    #[test]
+    fn a_candidate_with_an_identical_look_alike_never_passes() {
+        let (target, look_alike) = (corner(0.05), shifted(&corner(0.05), 50.0));
+        let base = 0.5;
+        let (mut at_target, mut at_look_alike) = (0.0, 0.0);
+        for scan in scans() {
+            at_target += place_evidence(&scan, &target, &[0.04, -0.03, 0.0]);
+            at_look_alike += place_evidence(&scan, &look_alike, &[50.04, -0.03, 0.0]);
+            let high = crate::gsc_pgo::Config::default().barely_pass_uncertainty_range;
+            // the same prior cost at both places: even odds, less none-of-these' share, to f64 rounding of the two fits
+            let even = place_margin(at_target, 0.0, base, &[at_look_alike - base]);
+            let none_share = (-(at_target - base)).exp().ln_1p();
+            assert!((even + none_share).abs() < 1e-4, "{at_target} nats vs a look-alike's {at_look_alike}: {even}");
+            assert_ne!(place_verdict(even, base, (0.05, high)), Some(true));
+            // the graph favours the look-alike (the target's yank costs 2 nats more)
+            let against = place_margin(at_target, 0.0, base + 2.0, &[at_look_alike - base]);
+            assert!(against < -1.9, "passed at {at_target} nats vs a look-alike's {at_look_alike}: {against}");
+        }
+        assert!(at_target > 16.0 && (at_target - at_look_alike).abs() < 1e-3 * at_target, "{at_target} vs {at_look_alike}");
+        // against "a random place" alone (the plain sequential test) it would pass
+        let high = crate::gsc_pgo::Config::default().barely_pass_uncertainty_range;
+        assert_eq!(place_verdict(place_margin(at_target, 0.0, base, &[]), base, (0.05, high)), Some(true));
+    }
+
+    /// A distinct place: its look-alike shares the floor and one wall but not the other wall, so scans fit it worse and the
+    /// candidate earns evidence against it cloud by cloud; one scan cannot pass the bar, enough of them do.
+    #[test]
+    fn a_distinct_place_passes_with_enough_clouds() {
+        let target = corner(0.05);
+        let look_alike: Vec<[f32; 3]> =
+            shifted(&corner(0.05), 50.0).into_iter().filter(|p| p[1] > 0.05 || p[2] < 0.05).collect();
+        let scans = scans();
+        let first = place_evidence(&scans[0], &target, &[0.04, -0.03, 0.0]);
+        let base = 3.0 * first;
+        let (mut at_target, mut at_look_alike, mut margins) = (0.0, 0.0, Vec::new());
+        for scan in &scans {
+            at_target += place_evidence(scan, &target, &[0.04, -0.03, 0.0]);
+            at_look_alike += place_evidence(scan, &look_alike, &[50.04, -0.03, 0.0]);
+            margins.push(place_margin(at_target, 0.0, base, &[at_look_alike - base]));
+        }
+        let high = crate::gsc_pgo::Config::default().barely_pass_uncertainty_range;
+        assert!(at_look_alike < at_target / 2.0, "{at_look_alike} vs {at_target}");
+        assert!(margins[0] < 0.0, "{margins:?}");
+        assert_eq!(place_verdict(margins[15], base, (0.05, high)), Some(true), "{margins:?}");
+    }
+
+    /// No look-alikes: the bar is the base alone, so the test is the plain sequential one; look-alikes that fit nothing
+    /// cost ln(1 + L), the old ln(places) count; a look-alike fitting as well as the target costs more than its evidence.
+    #[test]
+    fn without_look_alikes_the_test_is_the_sequential_one() {
+        for (evidence, agreement, base) in [(3.2, 0.0, 4.0), (7.5, -1.25, 2.0), (0.4, 0.0, 6.0)] {
+            assert_eq!(place_margin(evidence, agreement, base, &[]), evidence - base + agreement);
+        }
+        // look-alikes that fit nothing at no cost: ln(1 + L) off the odds, the old ln(places)
+        assert!((log_posterior_odds(5.0, &[0.0, 0.0, 0.0]) - (5.0 - 4f64.ln())).abs() < 1e-12);
+        // a tie with a look-alike is even odds (none of these far behind); a tie with it and with none of these, 1 in 3
+        assert!(log_posterior_odds(40.0, &[40.0]) <= 0.0 && log_posterior_odds(40.0, &[40.0]) > -1e-12);
+        assert!((log_posterior_odds(0.0, &[0.0]) + 2f64.ln()).abs() < 1e-12);
+        // no overflow where e^S would
+        assert!(log_posterior_odds(800.0, &[800.0, 1.0]) <= 0.0);
+    }
+
+    /// The graph's prior decides between places the scans cannot tell apart: an identical look-alike that would need a
+    /// far larger yank (cost 40 nats over the target's) is no rival, so the candidate passes from the single scan on;
+    /// one about as likely by the graph (0.1 nats over) still competes: the target's odds stay at that 0.1 nats however
+    /// many clouds, so it passes only where the range has closed to under 0.1 nats over even odds.
+    #[test]
+    fn the_graph_prior_rules_out_a_far_identical_look_alike_but_not_a_near_one() {
+        let (target, look_alike) = (corner(0.05), shifted(&corner(0.05), 50.0));
+        let base = 0.5;
+        let range = crate::uncertainty_range::UncertaintyRange::new(&crate::gsc_pgo::Config::default(), 16, 0.0);
+        let (mut at_target, mut at_look_alike) = (0.0, 0.0);
+        let (mut far_scores, mut near_scores) = (Vec::new(), Vec::new());
+        for scan in scans() {
+            at_target += place_evidence(&scan, &target, &[0.04, -0.03, 0.0]);
+            at_look_alike += place_evidence(&scan, &look_alike, &[50.04, -0.03, 0.0]);
+            let margin = |cost: f64| place_margin(at_target, 0.0, base, &[at_look_alike - cost]);
+            far_scores.push(margin(base + 40.0));
+            near_scores.push(margin(base + 0.1));
+        }
+        // decided from the single scan on: the far one at once, the near one never
+        assert!(far_scores.iter().all(|&m| place_verdict(m, base, range.at(0)) == Some(true)), "{far_scores:?}");
+        assert!(near_scores.iter().all(|&m| (m - 0.1).abs() < 1e-2), "{near_scores:?}");
+        for (step, &margin) in near_scores.iter().enumerate() {
+            let (low, high) = range.at(step);
+            let passes = place_verdict(margin, base, (low, high)) == Some(true);
+            assert_eq!(passes, (high - 1.0) * base <= margin, "step {step}: {near_scores:?}");
+        }
+        assert!(place_verdict(near_scores[0], base, range.at(0)).is_none());
     }
 
     /// A grown `KdForest` answers, and ICPs, exactly like one tree over the same points.
@@ -783,14 +1101,14 @@ mod extension_tests {
         let (previous, current) = (placement(0.1, 3), placement(0.1, 2));
         let (agree, near) = previous.agreement(&current, &source, &sums, &support()).expect("covariances");
         assert!(agree == 0.0 && near < 1.0, "agreement {agree} at d² {near}");
-        let (median, bar) = (0.8, 4.0);
-        assert_eq!(extension_score(median, agree, bar), median);
+        let (fit_evidence, base) = (3.2, 4.0);
+        assert_eq!(place_margin(fit_evidence, agree, base, &[]), fit_evidence - base);
         let shifted = Placement { translation: mat3::add(&current.translation, &[0.3, 0.0, 0.0]), ..placement(0.1, 2) };
         let (disagree, far) = previous.agreement(&shifted, &source, &sums, &support()).expect("covariances");
         assert!(disagree < 0.0 && far > near, "disagreement {disagree} at d² {far}");
-        assert!(extension_score(median, disagree, bar) < median);
-        // a cloud that did not fit scores 0, whatever the median
-        assert_eq!(extension_score(median, f64::NEG_INFINITY, bar), 0.0);
+        assert!(place_margin(fit_evidence, disagree, base, &[]) < fit_evidence - base);
+        // a cloud that did not fit sinks it, whatever the evidence
+        assert_eq!(place_margin(fit_evidence, f64::NEG_INFINITY, base, &[]), f64::NEG_INFINITY);
         let lost = Placement { translation: [f64::NAN; 3], ..placement(0.1, 2) };
         assert_eq!(previous.agreement(&lost, &source, &sums, &support()).unwrap().0, f64::NEG_INFINITY);
     }

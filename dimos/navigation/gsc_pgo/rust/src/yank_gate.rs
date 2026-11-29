@@ -38,60 +38,114 @@ impl ClosureSearch {
         diag.required_confidence = 1.0 - (-self.required_evidence(diag)).exp();
     }
 
-    /// Evidence (-ln(1 - confidence)) needed before look-alikes: `yank_evidence` + max(0, ln((1 - keep_rate) / keep_rate)).
+    /// Evidence (nats) a match needs before look-alikes: its place's prior cost (`place_cost`) at its yank and keep rate.
     pub(crate) fn required_evidence(&self, diag: &ClosureCandidateDiag) -> f64 {
-        let width = self.config.closure_yank_gate_width;
-        let record = if diag.keep_rate.is_finite() {
-            ((1.0 - diag.keep_rate) / diag.keep_rate).ln().max(0.0)
+        self.place_cost(diag.yank_stdevs, diag.keep_rate)
+    }
+
+    /// A place's prior cost from the graph (nats): `yank_evidence` of its yank + max(0, ln((1 - keep_rate) / keep_rate)),
+    /// the prior odds against a keep at that yank (never a bonus).
+    pub(crate) fn place_cost(&self, yank_stdevs: f64, keep_rate: f64) -> f64 {
+        let record = if keep_rate.is_finite() {
+            ((1.0 - keep_rate) / keep_rate).ln().max(0.0)
         } else {
             0.0
         };
-        yank_evidence(
-            diag.yank_stdevs / width,
-            self.config.closure_yank_drift_range,
-        ) + record
+        yank_evidence(yank_stdevs / self.config.closure_yank_gate_width, self.config.closure_yank_drift_range) + record
     }
 
-    /// Evidence a match needs (yank units): `base` + ln(look-alike places fitting as well), counted only as far as `evidence` needs.
-    pub(crate) fn bar_with_places(
+    /// The solve's record on closures that pulled about as hard as `yank_stdevs`, so a gentle closure isn't charged for
+    /// rejected hard pullers: a Gaussian kernel of one yank sd (the yank's own noise unit), and Laplace's rule of
+    /// succession (uniform prior) on the share kept.
+    pub(crate) fn keep_rate(&self, yank_stdevs: f64) -> f64 {
+        let (kept, judged) = self.judged_yanks.iter().fold((0.0, 0.0), |(kept, judged), &(z, was_kept)| {
+            let weight = (-0.5 * (z - yank_stdevs).powi(2)).exp();
+            (kept + weight * was_kept as u8 as f64, judged + weight)
+        });
+        (kept + 1.0) / (judged + 2.0)
+    }
+
+    /// The yank (stdevs) an alignment `icp` of the source onto keyframe `place` makes, as `score_candidate` takes the
+    /// target's: its measured offset from the graph's, against the graph's covariance there (`graph_covariance`) plus
+    /// the fit's translation covariance; None for a fit without a covariance (no measurement).
+    pub(crate) fn place_yank_stdevs(
         &self,
-        evidence: f64,
+        place: usize,
+        icp: &crate::closure_check::connection_fit::IcpResult,
+        graph_covariance: &mat3::Mat3,
+    ) -> Option<f64> {
+        let noise = self.measured_noise_onto(place, icp)?;
+        let rotation = self.key_poses.rotation(place);
+        let block: mat3::Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+        let closure = mat3::mat_mul(&mat3::mat_mul(&rotation, &block), &mat3::transpose(&rotation));
+        let measured = self.measured_onto(place, &icp.rotation, &icp.translation).1;
+        let current = self.measured_onto(place, &mat3::identity(), &[0.0; 3]).1;
+        let v = mat3::mat_vec(&rotation, &mat3::sub(&measured, &current));
+        let covariance = mat3::add_mat(graph_covariance, &closure);
+        Some(match mat3::inverse(&covariance) {
+            Some(inverse) if v.iter().all(|x| x.is_finite()) => {
+                let iv = mat3::mat_vec(&inverse, &v);
+                (v[0] * iv[0] + v[1] * iv[1] + v[2] * iv[2]).max(0.0).sqrt()
+            }
+            _ => f64::INFINITY,
+        })
+    }
+
+    /// The look-alike places besides the target's, counted to the counter's cap, each seeded as the candidate was
+    /// (`GscPgo::begin`): at its position, turned by its scan-context yaw. None off scan context.
+    pub(crate) fn look_alike_seeds(
+        &self,
         diag: &mut ClosureCandidateDiag,
         look_alikes: &mut similarity_discovery::LookAlikes,
         error_estimate_sums: &mut Option<Vec<crate::loop_overlap::Sums>>,
-        base: f64,
-    ) -> f64 {
+    ) -> Vec<crate::extension::LookAlikeSeed> {
+        if !diag.from_scan_context {
+            return Vec::new();
+        }
+        diag.look_alike_places = self.count_places(f64::INFINITY, diag, look_alikes, error_estimate_sums);
         let cur_idx = diag.source_id;
-        let same_place_cutoff =
-            crate::loop_overlap::chi2_inverse_3dof(self.config.closure_gnc_inlier_probability);
-            if !diag.from_scan_context {
-                return base;
-            }
-            let sums = error_estimate_sums.get_or_insert_with(|| {
-                crate::loop_overlap::odometry_error_estimate_sums(
-                    &self.key_poses,
-                    &self.config,
-                    diag.learned_odometry_error_estimate,
-                )
-            });
-            let places = look_alikes.count_past(
-                (evidence - base).exp(),
-                &self.key_poses.descriptor(cur_idx),
-                |k| self.key_poses.descriptor(k),
-                self.scan_context_config.match_threshold,
-                |a, b| {
-                    crate::loop_overlap::could_be_same_place(
-                        &self.key_poses,
-                        sums,
-                        a,
-                        b,
-                        self.config.closure_search_radius,
-                        same_place_cutoff,
-                    )
-                },
-            );
-            diag.look_alike_places = places;
-            base + (places as f64).ln()
+        let query = self.key_poses.descriptor(cur_idx);
+        let source_position = self.key_poses.position(cur_idx);
+        let sums = error_estimate_sums.as_ref().expect("counted");
+        look_alikes
+            .found()
+            .iter()
+            .copied()
+            // the place the target is at is the hypothesis under test, not a look-alike of it
+            .filter(|&place| !self.same_place(sums, place, self.target_idx))
+            .map(|keyframe| {
+                let shift = similarity_discovery::best_distance(&query, &self.key_poses.descriptor(keyframe)).1;
+                let rotation = mat3::rot_z(similarity_discovery::yaw_from_shift(shift, self.scan_context_config.n_sectors));
+                let translation = mat3::sub(&self.key_poses.position(keyframe), &mat3::mat_vec(&rotation, &source_position));
+                crate::extension::LookAlikeSeed { keyframe, rotation, translation }
+            })
+            .collect()
+    }
+
+    /// Count the separate places the source's descriptor matches until more than `limit` are known (`LookAlikes::count_past`).
+    fn count_places(
+        &self,
+        limit: f64,
+        diag: &ClosureCandidateDiag,
+        look_alikes: &mut similarity_discovery::LookAlikes,
+        error_estimate_sums: &mut Option<Vec<crate::loop_overlap::Sums>>,
+    ) -> usize {
+        let sums = error_estimate_sums.get_or_insert_with(|| {
+            crate::loop_overlap::odometry_error_estimate_sums(&self.key_poses, &self.config, diag.learned_odometry_error_estimate)
+        });
+        look_alikes.count_past(
+            limit,
+            &self.key_poses.descriptor(diag.source_id),
+            |k| self.key_poses.descriptor(k),
+            self.scan_context_config.match_threshold,
+            |a, b| self.same_place(sums, a, b),
+        )
+    }
+
+    /// Two matching keyframes are one place if the odometry between them could have drifted that far apart.
+    fn same_place(&self, sums: &[crate::loop_overlap::Sums], a: usize, b: usize) -> bool {
+        let cutoff = crate::loop_overlap::chi2_inverse_3dof(self.config.closure_gnc_inlier_probability);
+        crate::loop_overlap::could_be_same_place(&self.key_poses, sums, a, b, self.config.closure_search_radius, cutoff)
     }
 }
 

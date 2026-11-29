@@ -103,8 +103,20 @@ pub struct ClosureCandidateDiag {
     pub extended_inliers: usize,
     pub extended_fitness: f64,
     pub extended_confidence: f64,
-    /// Extension confidence ratio per cloud (evidence / bar, yank units), single scan first; the candidate's score is their median.
+    /// Extension confidence ratio per cloud (its own evidence / its round's bar, yank units), single scan first.
     pub cloud_ratios: Vec<f64>,
+    /// The single scan's and every extension cloud's fit evidence summed (nats); the score is this plus agreement over the bar.
+    pub extension_evidence: f64,
+    /// The look-alike places the extension fit (keyframes), each one's summed fit evidence (nats, same clouds as the
+    /// target's), the bar's share from them (`extension::look_alike_evidence`, nats; NaN before a round) and the fits made.
+    pub look_alike_keyframes: Vec<usize>,
+    pub look_alike_summed_evidence: Vec<f64>,
+    pub look_alike_evidence: f64,
+    pub look_alike_fits: usize,
+    /// Each look-alike's prior cost from the graph (nats, `place_cost` at its own yank), and the look-alikes whose
+    /// rounds were skipped as negligible.
+    pub look_alike_costs: Vec<f64>,
+    pub look_alike_skipped: usize,
     /// Each extension step's agreement evidence (nats, `extension::agreement_evidence`, <= 0): how far its alignment of the
     /// source disagrees with the previous fit's beyond both fits' covariance and the drift between them; -inf for a cloud
     /// that did not fit.
@@ -147,7 +159,7 @@ pub struct ClosureCandidateDiag {
     pub verification_overshoot: bool,
     pub extension_rounds_source_points: Vec<usize>,
     pub extension_rounds_target_points: Vec<usize>,
-    /// The steps' agreement evidence summed (nats), added to the score over the bar (`extension::extension_score`).
+    /// The steps' agreement evidence summed (nats), added to the margin (`extension::place_margin`).
     pub agreement_evidence: f64,
     /// `connection_fit::likelihood_ratio` (mean log ratio, yank units) of the single and last extended alignment, and its width; NaN unscored.
     pub likelihood_ratio: f64,
@@ -206,6 +218,13 @@ impl ClosureCandidateDiag {
             extended_fitness: f64::NAN,
             extended_confidence: f64::NAN,
             cloud_ratios: Vec::new(),
+            extension_evidence: f64::NAN,
+            look_alike_keyframes: Vec::new(),
+            look_alike_summed_evidence: Vec::new(),
+            look_alike_evidence: f64::NAN,
+            look_alike_fits: 0,
+            look_alike_costs: Vec::new(),
+            look_alike_skipped: 0,
             cloud_agreement: Vec::new(),
             cloud_agreement_distance2: Vec::new(),
             cost_lookup_s: f64::NAN,

@@ -181,6 +181,25 @@ impl ClosureSearch {
             diag.innovation_covariance = model.relative(target_idx);
         }
     }
+    /// The graph's covariance of the source's offset from each keyframe in `places` (`OverlapModel::relative`, as
+    /// `prepare` takes the target's); NaN without a model.
+    pub(crate) fn graph_relative_covariances(&self, places: &[usize]) -> Vec<Mat3> {
+        let inputs = crate::loop_overlap::OverlapInputs {
+            key_poses: &self.key_poses,
+            config: &self.config,
+            keyframe_reach: self.keyframe_reach,
+            error_estimate: self.error_estimate,
+            solved_relative_covariance: self
+                .solved_relative_covariance
+                .as_ref()
+                .map(|(tip, covariance)| (*tip, covariance.as_slice())),
+        };
+        let model = inputs.overlap_model(self.diag.source_id);
+        places
+            .iter()
+            .map(|&k| model.as_ref().map_or([[f64::NAN; 3]; 3], |model| model.relative(k)))
+            .collect()
+    }
     /// A cloud alignment through the ICP cache, stored relative to the target (`relative_icp`).
     pub(crate) fn memo_alignment(
         &self,
@@ -189,7 +208,18 @@ impl ClosureSearch {
         at: usize,
         compute: &mut dyn FnMut() -> Vec<f64>,
     ) -> Vec<f64> {
-        let (cur_idx, target_idx) = (self.diag.source_id, self.target_idx);
+        self.memo_alignment_onto(self.target_idx, key_suffix, tag, at, compute)
+    }
+    /// `memo_alignment` of an alignment onto keyframe `target_idx` (the target or a look-alike place).
+    pub(crate) fn memo_alignment_onto(
+        &self,
+        target_idx: usize,
+        key_suffix: &str,
+        tag: &str,
+        at: usize,
+        compute: &mut dyn FnMut() -> Vec<f64>,
+    ) -> Vec<f64> {
+        let cur_idx = self.diag.source_id;
         let Some(cache) = &self.icp_cache else {
             return compute();
         };
@@ -220,8 +250,12 @@ impl ClosureSearch {
     /// The closure measurement's noise (`Edge` order) from the single fit's information (`IcpResult::information`,
     /// `alignment_memo::closure_information`) plus its clouds' grid floor (`connection_fit::quantization_floor`).
     pub(crate) fn measured_noise(&self, icp: &crate::closure_check::connection_fit::IcpResult) -> Option<Noise> {
-        let target = (self.key_poses.rotation(self.target_idx), self.key_poses.position(self.target_idx));
-        let measurement = self.measured(&icp.rotation, &icp.translation);
+        self.measured_noise_onto(self.target_idx, icp)
+    }
+    /// `measured_noise` of an alignment onto keyframe `target_idx` (the target or a look-alike place).
+    pub(crate) fn measured_noise_onto(&self, target_idx: usize, icp: &crate::closure_check::connection_fit::IcpResult) -> Option<Noise> {
+        let target = (self.key_poses.rotation(target_idx), self.key_poses.position(target_idx));
+        let measurement = self.measured_onto(target_idx, &icp.rotation, &icp.translation);
         let information = crate::closure_check::alignment_memo::closure_information(&icp.information?, (&target.0, &target.1), (&measurement.0, &measurement.1));
         let floor = crate::closure_check::connection_fit::quantization_floor(
             self.single_fit_target_grid(),
@@ -286,9 +320,13 @@ impl ClosureSearch {
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
+        self.measured_onto(self.target_idx, rotation, translation)
+    }
+    /// `measured` in keyframe `target_idx`'s frame (the target or a look-alike place).
+    pub(crate) fn measured_onto(&self, target_idx: usize, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
         let (source, target) = (
             &self.key_poses.get(self.diag.source_id),
-            &self.key_poses.get(self.target_idx),
+            &self.key_poses.get(target_idx),
         );
         let closure_rotation_transpose = mat3::transpose(&target.rotation_global);
         let moved = mat3::add(

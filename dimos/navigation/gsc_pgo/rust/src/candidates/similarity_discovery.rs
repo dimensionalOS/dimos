@@ -300,6 +300,10 @@ impl LookAlikes {
     pub fn places(&self) -> usize {
         self.places.len().max(1)
     }
+    /// Each place counted so far: the first keyframe found there.
+    pub fn found(&self) -> &[usize] {
+        &self.places
+    }
     /// Count until more than `limit` places are known or the candidates or `cap` run out; returns the places counted.
     pub fn count_past(
         &mut self,
