@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 import fnmatch
 import os
 from pathlib import Path
@@ -137,6 +138,24 @@ def _noop_check() -> None:
     pass
 
 
+_active_recording_check: ContextVar[Callable[[], None]] = ContextVar(
+    "_active_recording_check", default=_noop_check
+)
+
+
+def _check_active_recording() -> None:
+    _active_recording_check.get()()
+
+
+@contextmanager
+def _bind_recording_check(check: Callable[[], None]) -> Iterator[Callable[[], None]]:
+    token = _active_recording_check.set(check)
+    try:
+        yield check
+    finally:
+        _active_recording_check.reset(token)
+
+
 @contextmanager
 def recording(
     coordinator: ModuleCoordinator, *, rust_executable: Path | None = None
@@ -146,7 +165,8 @@ def recording(
     The Python engine follows runtime additions to the coordinator.
     """
     if not global_config.record or global_config.replay:
-        yield _noop_check
+        with _bind_recording_check(_noop_check) as check:
+            yield check
         return
     transports = coordinator.transports
     check_topics(global_config.record_topics, {n for n, _ in transports})
@@ -159,7 +179,8 @@ def recording(
         session = RustRecordingSession(make_plan(dict(transports)))
         session.start(rust_executable)
         try:
-            yield session._check_running
+            with _bind_recording_check(session._check_running) as check:
+                yield check
         finally:
             session.stop()
         return
@@ -181,7 +202,8 @@ def recording(
     try:
         with coordinator.observe_transports(tap_transport):
             logger.info("Recording to %s", path)
-            yield check_writer
+            with _bind_recording_check(check_writer) as check:
+                yield check
     finally:
         for unsubscribe in unsubscribes:
             unsubscribe()

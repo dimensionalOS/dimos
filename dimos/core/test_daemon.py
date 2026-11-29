@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import Any
 from unittest import mock
 import uuid
 
@@ -33,15 +34,17 @@ import pytest
 from dimos.cli.commands.lifecycle import _run_registered
 from dimos.core import run_registry
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.coordination.process_lifecycle import (
     DIMOS_RUN_ID_ENV,
     is_pid_alive,
     kill_run_processes,
 )
+from dimos.core.core import rpc
 from dimos.core.daemon import run_coordinator
 from dimos.core.global_config import global_config
+from dimos.core.module import Module
 from dimos.core.run_registry import (
     RunEntry,
     blueprint_from_run_id,
@@ -883,12 +886,13 @@ def recording_launch(mocker, monkeypatch, tmp_path):
     mocker.patch("dimos.core.daemon.install_signal_handlers")
     entry = RunEntry("recording-test", os.getpid(), "bp", "now", str(tmp_path))
 
-    def launch(engine, *, on_ready=None):
+    def launch(engine, *, blueprint_override: Blueprint | None = None, on_ready=None):
+        active_blueprint = blueprint_override or blueprint
         monkeypatch.setattr(global_config, "record_engine", engine)
-        config = BlueprintConfigParser(blueprint).parse(
+        config = BlueprintConfigParser(active_blueprint).parse(
             global_overrides={"record": "sqlite", "record_engine": engine, "build_native": True}
         )
-        _run_registered(blueprint, config, entry, on_ready=on_ready)
+        _run_registered(active_blueprint, config, entry, on_ready=on_ready)
 
     return launch, coordinator, entry
 
@@ -960,8 +964,19 @@ def test_registers_only_after_the_recorder_and_workers_are_ready(
     assert not entry.registry_path.exists()
 
 
+class _MetadataModule(Module):
+    @rpc
+    def mcp_url(self) -> str:
+        return "http://127.0.0.1:9990/mcp"
+
+
+@pytest.mark.parametrize("phase", ["health", "mcp_url"])
 def test_dead_recorder_during_worker_check_never_registers(
-    recording_launch, monkeypatch, mocker, tmp_path
+    recording_launch: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: Any,
+    tmp_path: Path,
+    phase: str,
 ) -> None:
     launch, coordinator, entry = recording_launch
     monkeypatch.setattr(tap, "RECORDINGS_DIR", tmp_path / "recordings")
@@ -982,17 +997,29 @@ def test_dead_recorder_during_worker_check_never_registers(
     recorder.chmod(0o755)
     mocker.patch.object(rust_cli_recorder, "prepare_rust_recorder", return_value=recorder)
 
-    def health() -> bool:
+    def kill_recorder() -> None:
         exit_gate.touch()
         wait_until(lambda: not is_pid_alive(int(pid_file.read_text())), timeout=5)
-        return True
 
-    coordinator.health_check.side_effect = health
-    ready = mock.Mock()
+    blueprint_override: Blueprint | None = None
+    if phase == "health":
+        coordinator.health_check.side_effect = lambda: (kill_recorder(), True)[1]
+    else:
+        coordinator.health_check.return_value = True
+        blueprint_override = autoconnect(_MetadataModule.blueprint()).solidify()
+        coordinator.get_instance.return_value.mcp_url.side_effect = lambda: (
+            kill_recorder(),
+            "http://127.0.0.1:9990/mcp",
+        )[1]
+
+    published: list[list[RunEntry]] = []
+    ready = mock.Mock(side_effect=lambda _: published.append(list_runs(alive_only=True)))
 
     with pytest.raises(RuntimeError, match="process exited with status 101"):
-        launch("rust", on_ready=ready)
+        launch("rust", blueprint_override=blueprint_override, on_ready=ready)
 
+    assert published == []
+    assert list_runs(alive_only=True) == []
     ready.assert_not_called()
     coordinator.loop.assert_not_called()
     coordinator.stop.assert_called_once_with()

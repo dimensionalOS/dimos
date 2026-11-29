@@ -78,9 +78,11 @@ def _run_registered(
     on_ready: Callable[[ModuleCoordinator], None] | None = None,
 ) -> None:
     """run_coordinator with ``entry`` in the registry from readiness until exit."""
+    from dimos.memory.tap import _check_active_recording
 
     def ready(coordinator: ModuleCoordinator) -> None:
         entry.mcp_url = _mcp_url(blueprint, coordinator)
+        _check_active_recording()
         entry.save()
         if on_ready is not None:
             on_ready(coordinator)
