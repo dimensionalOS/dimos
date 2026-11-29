@@ -117,10 +117,11 @@ def _open_pose_fill_streams(
         raise ValueError(f"streams not found in source dataset: {missing}")
 
     window = RecordingWindow.from_store(src, seek, duration)
-    pose_s = window.apply(src.stream(pose_source)).order_by("ts")
-    selected = [
-        (name, stream := src.stream(name), cast("Backend[Any]", stream._source)) for name in names
-    ]
+    pose_s: Stream[Any] = window.apply(src.stream(pose_source)).order_by("ts")
+    selected: list[tuple[str, Stream[Any], Backend[Any]]] = []
+    for name in names:
+        stream: Stream[Any] = src.stream(name)
+        selected.append((name, stream, cast("Backend[Any]", stream._source)))
     return window, pose_s, selected
 
 

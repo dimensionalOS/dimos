@@ -154,7 +154,7 @@ def main(
     with src:
         try:
             window = RecordingWindow.from_store(src, seek, duration)
-            sources = {
+            sources: dict[str, Stream[Any]] = {
                 src_name: window.apply(src.stream(src_name, payload_types[src_name]))
                 for src_name in kept
             }
