@@ -257,9 +257,9 @@ class HardwareModule(TfModule):
     config: HardwareModuleConfig
     # Frames of this hardware's USD that other hardware can mount onto.
     mounts: ClassVar[Mounts] = Mounts()
-    # A File naming a file this hardware provides, with the sha256 the asker already has.
+    # A File with no data naming a file this hardware provides.
     hardware_file_request: In[File]
-    # The reply (header only when the asker's sha256 is current), and the hardware.usda header announced at start.
+    # The whole file (no data for one it does not provide), and hardware.usda with no data announced once it can answer.
     hardware_file_response: Out[File]
     # The edges that never move, once at start (not latched: only what listens then gets them).
     tf_static: Out[TFMessage]
@@ -354,7 +354,7 @@ class HardwareModule(TfModule):
         checked.add_done_callback(self._on_usd_checked)
 
     def _on_usd_checked(self, checked: Future[list[str]]) -> None:
-        # Without pxr nothing is checked or provided, which the announcement says.
+        # Without pxr nothing is checked or provided, which a reply with no data for hardware.usda says.
         if not isinstance(checked.exception(), ImportError) and checked.result():
             return
         try:
@@ -425,7 +425,7 @@ class HardwareModule(TfModule):
         try:
             files = self._hardware_files
         except ImportError:
-            # A header with no sha256: what this module cannot provide here.
+            # No data: what this module cannot provide here.
             self.hardware_file_response.publish(File(request.uri))
             return
         self.hardware_file_response.publish(files.reply(request))
