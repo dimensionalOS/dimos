@@ -28,7 +28,7 @@ deterministic mode off.
 - Refit them by running the recordings in fast mode on that machine (`--timing <file> --config '{"mode": "fast"}'`)
   and taking the max over maps of each field of `pgo-eval: suggested deterministic_config:` in each `run.log`.
 - An older rev may not know every field (`deterministic_config` rejects unknown ones): give the base its own file
-  with `--base-timing`.
+  with `--base-timing` (`mac=FILE,jetson=FILE` keeps each recording's timings).
 
 ## Data
 

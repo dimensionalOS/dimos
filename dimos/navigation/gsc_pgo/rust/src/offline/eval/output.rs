@@ -87,6 +87,8 @@ pub(crate) struct EvalOutput {
     pub(crate) pressure_calls: Vec<(usize, usize, f64)>,
     /// Per LET (`GscPgo::runtime_profile`): largest measured/estimated scans, its jobs, its coefficients scaled by it (diagnostics).
     pub(crate) runtime_profile: Vec<RuntimeProfileRow>,
+    /// Every landed job's (kind, measured / estimated scans), in landing order (`GscPgo::job_ratios`; diagnostics).
+    pub(crate) job_ratios: Vec<(String, f64)>,
     /// Cumulative wall seconds per GSC stage (GscPgo::stage_seconds).
     pub(crate) stage_seconds: BTreeMap<String, f64>,
     /// How much faster than real each part of the module runs (`Speed`).

@@ -148,6 +148,10 @@ impl GscPgo {
         }
         suggested
     }
+    /// Every landed job's (kind, measured / estimated scans), in landing order; diagnostics only.
+    pub fn job_ratios(&self) -> &[(&'static str, f64)] {
+        &self.job_ratios
+    }
     pub fn runtime_profile(&self) -> Vec<RuntimeProfileRow> {
         let largest = |values: Vec<f64>| -> f64 {
             values.into_iter().filter(|v| v.is_finite()).max_by(f64::total_cmp).unwrap_or(f64::NAN)

@@ -503,6 +503,7 @@ fn run() -> Result<(), String> {
         keyframe_gnc_ms: recorder.keyframe_gnc_ms,
         scan_thread_ms: recorder.scan_thread_ms,
         pressure_calls: pgo.pressure_calls().to_vec(),
+        job_ratios: pgo.job_ratios().iter().map(|&(kind, ratio)| (kind.to_string(), ratio)).collect(),
         runtime_profile: pgo
             .runtime_profile()
             .into_iter()

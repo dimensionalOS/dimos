@@ -130,9 +130,19 @@ def json_arg(text: str) -> dict:
     )
 
 
-def side_config(timing: str, overlay: str) -> dict:
-    """config.json | the timing estimates (mac, jetson or a json file) | the overlay."""
-    timing_file = str(HERE / f"{timing}.json") if timing in ("mac", "jetson") else timing
+def parse_timing(text: str | None) -> tuple[str | None, dict[str, str]]:
+    """--timing: one timing for every recording (mac, jetson or a file), or `mac=FILE,jetson=FILE`: each recording's
+    own `timings`, with these files standing in for those names (an older rev's fields)."""
+    if not text or "=" not in text:
+        return text, {}
+    return None, dict(pair.split("=", 1) for pair in text.split(","))
+
+
+def side_config(timing: str, overlay: str, files: dict[str, str]) -> dict:
+    """config.json | the timing estimates (mac, jetson or a json file; `files` replaces a name) | the overlay."""
+    timing_file = files.get(timing) or (
+        str(HERE / f"{timing}.json") if timing in ("mac", "jetson") else timing
+    )
     return json_arg(str(HERE / "config.json")) | json_arg(timing_file) | json_arg(overlay or "{}")
 
 
@@ -156,25 +166,29 @@ def run(args: argparse.Namespace) -> None:
     if unknown := [n for n in names if n not in RECORDINGS]:
         sys.exit(f"unknown recordings {unknown}; known: {', '.join(RECORDINGS)}")
     overrides = parse_dbs(args.db)
-    sides = {"cand": (binary(args.binary, args.rev, args.build), args.config, args.timing)}
+    sides = {
+        "cand": (binary(args.binary, args.rev, args.build), args.config, parse_timing(args.timing))
+    }
     if args.base or args.base_binary:
         sides["base"] = (
             binary(args.base_binary, args.base, False),
             args.base_config or args.config,
-            args.base_timing or args.timing,
+            parse_timing(args.base_timing or args.timing),
         )
     jobs = []
     for name in names:
         db = dataset(name, overrides, args.data_dir)
         if db is None:
             continue
-        for side, (pgo_eval, overlay, timing) in sides.items():
+        for side, (pgo_eval, overlay, (timing, files)) in sides.items():
             for t in [timing] if timing else RECORDINGS[name].get("timings", [DEFAULT_TIMING]):
                 # a timing other than the default is its own map dir (huge_l1_jetson)
                 map_dir = (
                     args.out / side / (name if t == DEFAULT_TIMING else f"{name}_{Path(t).stem}")
                 )
-                jobs.append((pgo_eval, RECORDINGS[name], db, map_dir, side_config(t, overlay), t))
+                jobs.append(
+                    (pgo_eval, RECORDINGS[name], db, map_dir, side_config(t, overlay, files), t)
+                )
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(lambda job: run_one(*job), jobs))
     score(argparse.Namespace(out=args.out, write=None, db=args.db))
@@ -274,7 +288,9 @@ def main() -> None:
         "recording's `timings`, else mac); a timing other than mac runs in <map>_<timing>/",
     )
     r.add_argument(
-        "--base-timing", help="timing for the base instead of --timing (an older rev's own fields)"
+        "--base-timing",
+        help="timing for the base instead of --timing (an older rev's own fields; mac=FILE,jetson=FILE "
+        "keeps each recording's timings)",
     )
     r.add_argument(
         "--db", action="append", default=[], metavar="NAME=PATH", help="use this db for a recording"
