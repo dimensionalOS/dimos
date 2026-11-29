@@ -119,7 +119,13 @@ The build checks this in a container. This is the same check on the real target:
 export LD_LIBRARY_PATH=/opt/dimos/current/usr/lib
 for b in /opt/dimos/current/opt/native/*/bin/* /opt/dimos/current/usr/bin/deno \
     /opt/dimos/current/opt/python/bin/python3 /opt/dimos/current/opt/python/bin/dimos-viewer; do
-  echo "$(ldd "$b" 2>&1 | grep -c 'not found') $b"
+  if [[ ! -x "$b" ]]; then
+    echo "MISSING $b"
+  elif output="$(ldd "$b" 2>&1)"; then
+    echo "$(grep -c 'not found' <<< "$output") $b"
+  else
+    echo "LDD FAILED $b: $output"
+  fi
 done
 unset LD_LIBRARY_PATH
 for module in av cv2 ctranslate2 gtsam mujoco onnxruntime open3d PIL.Image pinocchio pygame \
@@ -135,7 +141,7 @@ Wait up to 300 s. It took 27 to 46 s.
 
 Pass:
 
-- Every `ldd` line starts with `0`. There are at least 18 lines. The baseline image has 15 native executables.
+- Every `ldd` line starts with `0`. There are at least 18 lines and no `MISSING` or `LDD FAILED` lines. The baseline image has 15 native executables.
 - No `IMPORT FAILED` line.
 - The last line is `numba tbb`.
 

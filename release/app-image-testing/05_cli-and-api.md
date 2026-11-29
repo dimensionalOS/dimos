@@ -60,7 +60,7 @@ Pass:
 
 Known issues:
 
-- `dimos --version` does not exist. It prints `No such option: --version` and exits with 2. The version of the installed image is the target of the link: `readlink /opt/dimos/current` prints `0.0.16`.
+- `dimos --version` does not exist. It prints `No such option: --version` and exits with 2. The version of the installed image is the target of the link `readlink /opt/dimos/current`.
 - `dimos log` with nothing running shows the log of the last run and exits with 0. On a machine that never ran a blueprint it prints `No log files found` and exits with 1. The check does not test it, because the result depends on what ran before. Check 5.1 tests it after a run.
 
 ## 5.1 Daemon lifecycle
@@ -638,6 +638,7 @@ A Host starts in the foreground with a name and a tag from the environment. `doc
 
    ```bash
    # vm
+   version=$(readlink /opt/dimos/current); echo "image version=$version"
    dimos host doctor; echo "doctor exit=$?"
    dimos host ls; echo "ls exit=$?"
    dimos host describe lab; echo "describe exit=$?"
@@ -657,14 +658,14 @@ A Host starts in the foreground with a name and a tag from the environment. `doc
 Pass:
 
 - Step 1 first prints `No dimos Hosts answered (tried 0 router(s))`. It prints `tries=` with a number below 30. Its last line has `Host up`, `name=lab`, `listen=['tcp/127.0.0.1:7447']` and `'release-test': ''`.
-- `doctor` prints exactly these ten lines, then `doctor exit=1`:
+- Step 2 first prints `image version=<version>`, where `<version>` is the installed image version. `doctor` prints exactly these ten lines, then `doctor exit=1`:
 
   ```text
   OK    Host config (HOST__* in the environment or .env) is valid
   OK    Host identity is readable
   OK    The configured Host port is free or held by this Host
   WARN  Other machines can reach this Host  (Only this machine can reach it: dimos host config listen=iface/<name>)
-  WARN  Code revision is a clean git commit, so Hosts can match on it  (not a commit: 0.0.16)
+  WARN  Code revision is a clean git commit, so Hosts can match on it  (not a commit: <version>)
   FAIL  The dimos-host systemd user unit is installed and enabled  (not installed)
   SKIP  The installed systemd unit matches this checkout  (unit not installed)
   SKIP  Lingering is on, so the unit starts at boot without a login  (unit not installed)
@@ -672,9 +673,8 @@ Pass:
   OK    The running Host serves this checkout's code revision
   ```
 
-  `0.0.16` is the version of the image.
-- `ls` prints a table with one Host: name `lab`, tags that include `arch=x86_64`, `cpus=8`, `ram_gb=15` and `release-test`, address `tcp/127.0.0.1:7447`, revision `0.0.16`, runs `-`. Then `ls exit=0`.
-- `describe lab` prints five lines that start with `Host ID:` (32 hex digits), `Name:          lab`, `Tags:` (includes `release-test`), `Revision:      0.0.16` and `Runs:          -`. Then `describe exit=0`.
+- `ls` prints a table with one Host: name `lab`, tags that include `arch=x86_64`, `cpus=8`, `ram_gb=15` and `release-test`, address `tcp/127.0.0.1:7447`, revision `<version>`, runs `-`. Then `ls exit=0`.
+- `describe lab` prints five lines that start with `Host ID:` (32 hex digits), `Name:          lab`, `Tags:` (includes `release-test`), `Revision:      <version>` and `Runs:          -`. Then `describe exit=0`.
 - Step 3 prints `unit stop exit=0`, `No dimos Hosts answered (tried 0 router(s))` and `ls exit=0`. `host.env` does not exist: a Host that is started this way writes no settings.
 
 Known issues:

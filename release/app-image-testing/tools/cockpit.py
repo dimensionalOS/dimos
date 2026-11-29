@@ -68,33 +68,33 @@ def page() -> bool:
     return ok
 
 
-def frames_in(channels: list[str]) -> dict[str, int] | None:
-    """Frame counters of the robot's channels, or None while no viewer watches them."""
+def frames_sent(channels: list[str]) -> tuple[int, dict[str, int]] | None:
+    """Sent frame counters for a subscribed viewer, or None if there is none."""
     reply = stats()
-    if reply["viewers"] < 1 or not reply["perRobot"]:
-        return None
-    robot = next(iter(reply["perRobot"].values()))
-    if not set(channels) <= set(robot["subs"]):
-        return None
-    return {ch: robot["channels"].get(ch, {}).get("framesIn", 0) for ch in channels}
+    for viewer in reply["perViewer"]:
+        if viewer["watched"] in reply["perRobot"] and set(channels) <= set(viewer["subs"]):
+            return viewer["id"], {
+                ch: viewer["channels"].get(ch, {}).get("sent", 0) for ch in channels
+            }
+    return None
 
 
 def flow(wait_s: float, channels: list[str]) -> bool:
     deadline = time.monotonic() + wait_s
-    first = frames_in(channels)
+    first = frames_sent(channels)
     while first is None and time.monotonic() < deadline:
         time.sleep(2)
-        first = frames_in(channels)
+        first = frames_sent(channels)
     if first is None:
         print(f"no viewer subscribed to {', '.join(channels)} within {wait_s:.0f} s")
         return False
     time.sleep(20)
-    second = frames_in(channels)
-    if second is None:
+    second = frames_sent(channels)
+    if second is None or second[0] != first[0]:
         print("the viewer left during the measurement")
         return False
-    gained = {ch: second[ch] - first[ch] for ch in channels}
-    print("frames in 20 s: " + " ".join(f"{ch}=+{n}" for ch, n in gained.items()))
+    gained = {ch: second[1][ch] - first[1][ch] for ch in channels}
+    print("frames sent in 20 s: " + " ".join(f"{ch}=+{n}" for ch, n in gained.items()))
     return all(n > 0 for n in gained.values())
 
 

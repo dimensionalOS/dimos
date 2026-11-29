@@ -117,7 +117,7 @@ Pass:
 
 - Step 1 prints `exit=0`.
 - Step 2 ends with `PASS`. Its lines show `status=200` for `index`, for one `/assets/*.js` file, for one `/assets/*.css` file and for `/sdk.js`. The `info` line has `wtUrl` that starts with `https://127.0.0.1:`, a `certHash` and `"v":` with a number (8 on image 0.0.16). The `robots` line has one robot with `"model": "unitree_go2"`.
-- Step 3 ends with `PASS`. Its line `frames in 20 s:` has a number above 0 for each of `color_image`, `odom`, `global_costmap` and `global_map`. Measured: `color_image=+47` to `+68`, `odom=+47` to `+68`, `global_costmap=+6` or `+7`, `global_map=+6` or `+7`.
+- Step 3 ends with `PASS`. Its line `frames sent in 20 s:` has a number above 0 for each of `color_image`, `odom`, `global_costmap` and `global_map`. The relay counts frames sent to the same viewer for the full measurement.
 - The screenshot of step 4 shows the page on the whole screen, and all of these:
   - top right: a green dot and the word `connected`, then the robot's name and `(unitree_go2)`,
   - panel `P0` (top left): the camera picture of an office (floor, wall, desks and chairs) and a badge with a number and `fps`,
@@ -186,7 +186,7 @@ From the "Try it" section of `docs/web/index.md`. No release check of its own. T
 Pass:
 
 - Step 1 prints `exit=0`, and `page` ends with `PASS`.
-- Step 2 ends with `PASS`. Its line `frames in 20 s:` has a number above 0 for each of `color_image`, `odom` and `global_costmap`. Measured: `color_image=+65` or `+66`, `odom=+65` or `+66`, `global_costmap=+7` or `+8`.
+- Step 2 ends with `PASS`. Its line `frames sent in 20 s:` has a number above 0 for each of `color_image`, `odom` and `global_costmap`. The relay counts frames sent to the same viewer for the full measurement.
 - The screenshot shows the page on the whole screen, and all of these:
   - top right: a green dot and the word `connected`, then the robot's name and `(unitree_go2)`,
   - panel `P0` (left, full height): the camera picture of an office and a badge with a number and `fps`,
