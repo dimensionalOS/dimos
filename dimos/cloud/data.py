@@ -31,6 +31,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import sys
+import tarfile
 import tempfile
 import time
 from typing import Any
@@ -42,6 +43,8 @@ from dimos.cloud.config import CloudConfig
 from dimos.constants import DOWNLOADS_DIR, RECORDINGS_DIR
 from dimos.core.run_registry import blueprint_from_run_id
 from dimos.memory.cli.dataset import open_store
+from dimos.memory.utils.sqlite import read_only_sqlite_uri
+from dimos.utils.data import is_packaged_data, writable_data_path
 
 Progress = Callable[[str, int, int], None]  # (phase, done_bytes, total_bytes)
 
@@ -110,10 +113,20 @@ class MultipartBackend:
                     raise RuntimeError(f"{what} failed after {attempt} attempts: {e}") from e
                 time.sleep(attempt)
 
-    def _staging(self, beside: Path) -> tempfile.TemporaryDirectory[str]:
+    def _staging(
+        self, beside: Path, *, outside: Path | None = None
+    ) -> tempfile.TemporaryDirectory[str]:
         parent = self.staging_dir or beside.parent
-        parent.mkdir(parents=True, exist_ok=True)
-        _reap_stale(parent)
+        if self.staging_dir is None and is_packaged_data(parent):
+            parent = Path(tempfile.gettempdir())
+        if outside is not None:
+            parent = parent.resolve()
+            if parent.is_relative_to(outside):
+                parent = outside.parent
+            if parent.is_relative_to(outside):
+                raise RuntimeError("directory upload needs staging outside the source tree")
+        writable_data_path(parent).mkdir(parents=True, exist_ok=True)
+        _reap_stale(parent, keep=outside)
         return tempfile.TemporaryDirectory(prefix=".dimos-staging-", dir=parent)
 
     def upload(
@@ -126,10 +139,16 @@ class MultipartBackend:
         progress: Progress | None,
     ) -> dict[str, Any]:
         tick = progress or (lambda phase, done, total: None)
-        manifest = _manifest(path)
-        if bp := _blueprint(path):
-            manifest = dict(manifest or {}, blueprint=bp)
-        with self._staging(path) as tmp:
+        root = path.resolve() if path.is_dir() else None
+        with self._staging(root or path, outside=root) as tmp:
+            if root is not None:
+                name = path.name if path.name not in ("", "..") else root.name or "root"
+                path = Path(tmp) / f"{name}.tar"
+                with tarfile.open(path, "w") as tar:
+                    tar.add(root, arcname=name)
+            manifest = _manifest(path)
+            if bp := _blueprint(path):
+                manifest = dict(manifest or {}, blueprint=bp)
             # A file already carrying the codec's suffix uploads as-is; it must not be
             # stamped, or pull would decompress bytes we never compressed.
             compress = bool(self.codec_id) and path.suffix != codecs.suffix(self.codec_id)
@@ -247,7 +266,7 @@ class MultipartBackend:
         d = self.api.download(upload_id)
         wire = d.get("content_encoding") or ""
         out = dest or DOWNLOADS_DIR / f"{tag}{_plain_name(d['filename'], wire)}"
-        out.parent.mkdir(parents=True, exist_ok=True)
+        writable_data_path(out).parent.mkdir(parents=True, exist_ok=True)
         with self._staging(out) as tmp:
             if size:
                 # wire and decompressed copies coexist in staging before the move
@@ -311,17 +330,19 @@ class CloudData:
         skip_recent: bool = False,
     ) -> dict[str, Any]:
         path = path.expanduser()
-        if not path.is_file():
-            raise FileNotFoundError(path)
-        if _is_sidecar(path):
-            raise RuntimeError(f"{path.name} is a SQLite sidecar, not the data file")
+        is_dir = path.is_dir()
+        if not is_dir:
+            if not path.is_file():
+                raise FileNotFoundError(path)
+            if _is_sidecar(path):
+                raise RuntimeError(f"{path.name} is a SQLite sidecar, not the data file")
         if skip_recent and time.time() - path.stat().st_mtime < self.config.upload_quiet_s:
             raise RuntimeError("file still being written — skipped")
         chunk_mb = chunk_mb if chunk_mb is not None else self.config.upload_chunk_mb
         return self.backend.upload(
             path,
             robot_id=robot_id,
-            kind=kind or kind_of(path),
+            kind=kind or ("blob" if is_dir else kind_of(path)),
             part_size=chunk_mb * 2**20 if chunk_mb else None,
             progress=progress,
         )
@@ -402,10 +423,12 @@ def _require_space(where: Path, need: int) -> None:
         )
 
 
-def _reap_stale(parent: Path, max_age_s: float = 86400) -> None:
+def _reap_stale(parent: Path, max_age_s: float = 86400, *, keep: Path | None = None) -> None:
     """A SIGKILL mid-transfer orphans the staging dir beside the file; nothing else
     would ever remove it."""
     for d in parent.glob(".dimos-staging-*"):
+        if keep is not None and keep.is_relative_to(d):
+            continue
         try:
             if d.is_dir() and time.time() - d.stat().st_mtime > max_age_s:
                 shutil.rmtree(d, ignore_errors=True)
@@ -431,9 +454,7 @@ def _is_sidecar(path: Path) -> bool:
 
 def _sqlite_streams(db: Path) -> list[dict[str, Any]] | None:
     try:
-        with contextlib.closing(
-            sqlite3.connect(f"{db.absolute().as_uri()}?mode=ro", uri=True)
-        ) as conn:
+        with contextlib.closing(sqlite3.connect(read_only_sqlite_uri(db), uri=True)) as conn:
             rows = conn.execute("SELECT name, config FROM _streams").fetchall()
     except sqlite3.Error:
         return None

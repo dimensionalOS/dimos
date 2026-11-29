@@ -46,9 +46,8 @@ from dimos.utils.timeseries.base import validate_replay_speed
 T = TypeVar("T")
 
 
-# Shared SqliteStore per .db path — ReplayConnection opens three adapters
-# (lidar, odom, color_image) for the same dataset, so sharing a connection
-# avoids redundant opens.
+# Shared SqliteStore per .db path: several adapters often open the same
+# dataset, so sharing a connection avoids redundant opens.
 _stores: dict[str, SqliteStore] = {}
 
 
