@@ -186,7 +186,11 @@ def run(args: argparse.Namespace) -> None:
         if db is None:
             continue
         for side, (pgo_eval, overlay, (timing, files)) in sides.items():
-            for t in [timing] if timing else RECORDINGS[name].get("timings", [DEFAULT_TIMING]):
+            timings = [timing] if timing else RECORDINGS[name].get("timings", [DEFAULT_TIMING])
+            # --only-timing: of a recording's own timings, run only these (e.g. mac: no <map>_jetson copy)
+            if args.only_timing:
+                timings = [t for t in timings if t in args.only_timing.split(",")]
+            for t in timings:
                 # a timing other than the default is its own map dir (huge_l1_jetson)
                 map_dir = (
                     args.out / side / (name if t == DEFAULT_TIMING else f"{name}_{Path(t).stem}")
@@ -312,6 +316,10 @@ def main() -> None:
         help="where cloud recordings are pulled to (default $GSC_BENCHMARK_DATA or the dimos cache)",
     )
     r.add_argument("--jobs", type=int, default=1, help="pgo-eval runs at once")
+    r.add_argument(
+        "--only-timing",
+        help="comma-separated timing names (mac, jetson): of each recording's own timings, run only these",
+    )
     s = commands.add_parser("score", help="(re)score <out>/{cand,base}/<map>/")
     s.add_argument("out", type=Path)
     s.add_argument("--write", type=Path, help="scores file (default <out>/scores.json)")
