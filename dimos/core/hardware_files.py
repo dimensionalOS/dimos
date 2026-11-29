@@ -106,8 +106,8 @@ class HardwareFiles:
         return self._usd.decode()
 
     def announcement(self) -> File:
-        """``hardware.usda`` with no data, published once the module can answer requests."""
-        return File(HARDWARE_USD)
+        """``hardware.usda`` whole, published once the module can answer requests."""
+        return File(HARDWARE_USD, self._usd)
 
     def reply(self, request: File) -> File:
         """The whole file, or one with no data for a uri this does not provide."""

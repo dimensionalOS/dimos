@@ -75,8 +75,6 @@ class _Fetching:
         self.tree = cache
         self._publish = publish
         self._lock = threading.Lock()
-        # Set when hardware.usda was asked for again on a reply with no data, so a second one in a row means it is not provided.
-        self._asked_again = False
         self._asked: set[str] = set()
         self._unprovided: set[str] = set()
         self._declared: dict[str, str | None] = {}
@@ -100,16 +98,14 @@ class _Fetching:
 
     def _take(self, reply: File) -> None:
         uri, data = reply.uri, reply.data
-        if uri == HARDWARE_USD and data is not None:
-            self.usd = _write(self.cache / _hex(asset_hash(data)) / HARDWARE_USD, data)
-            self.tree, self._asked_again = self.usd.parent, False
-        elif uri == HARDWARE_USD:
-            if self.usd is None and self._asked_again:
+        if uri == HARDWARE_USD:
+            if data is None:
                 raise RuntimeError(
                     f"the HardwareModule in {self.namespace!r} cannot provide its USD here"
                 )
-            # Announced when the module can answer, so everything is asked for again, hardware.usda first.
-            self.usd, self._asked_again = None, self.usd is None
+            # Announced whole when the module can answer, so what was asked before then is asked again.
+            self.usd = _write(self.cache / _hex(asset_hash(data)) / HARDWARE_USD, data)
+            self.tree = self.usd.parent
             self._asked.clear()
             self._unprovided.clear()
         elif uri not in self._declared:
