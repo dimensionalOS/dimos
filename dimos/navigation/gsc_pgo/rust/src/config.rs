@@ -63,7 +63,8 @@ pub struct DeterministicConfig {
     pub verification_scans_fixed_overhead: f64,
     pub verification_scans_per_round: f64,
     pub verification_scans_per_round_point: f64,
-    /// Solve: scale * keyframes^keyframe_power * (1 + closures)^closure_power * (1 + rejected by newest adopted solve)^rejected_power.
+    /// Solve: scale * keyframes^keyframe_power * (1 + closures)^closure_power * (1 + rejected by newest adopted solve)^rejected_power
+    /// * (1 + the newest adopted solve's GNC rounds) (one Levenberg-Marquardt solve per round; `solve_estimate_scans`).
     pub solve_scans_scale: f64,
     pub solve_keyframe_power: f64,
     pub solve_closure_power: f64,

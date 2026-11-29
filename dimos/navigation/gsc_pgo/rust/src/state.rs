@@ -83,6 +83,8 @@ pub struct GscPgo {
     pub(crate) recent_motion: std::collections::VecDeque<(f64, Vec3)>,
     /// Solves that overshot their estimate, and the newest scan's recorded time.
     pub(crate) solve_overshoots: usize,
+    /// The newest adopted solve's GNC rounds (0 before any), the next solve estimate's rounds input.
+    pub(crate) last_gnc_rounds: usize,
     pub(crate) scan_time: f64,
     /// Newest advancing scan time and count of scans whose stamp advanced (LET holds count these; repeated stamps span no time).
     pub(crate) newest_advancing_time: Option<f64>,
@@ -92,6 +94,8 @@ pub struct GscPgo {
     pub(crate) job_ratios: Vec<(&'static str, f64)>,
     /// Per LET kind, its jobs and overshoots (over the run and since the last warning), and the data time of that warning.
     pub(crate) overshoot_tally: std::collections::BTreeMap<&'static str, OvershootTally>,
+    /// Every overshoot, where it happened and what it was sized by (`OvershootRecord`; a report only).
+    pub(crate) overshoot_records: Vec<crate::schedule::OvershootRecord>,
     pub(crate) last_overshoot_warning: Option<f64>,
     /// Dispatched, unlanded closure searches in order, the next order number, advancing-scan times since the oldest's dispatch, the pool.
     pub(crate) closure_searches: std::collections::VecDeque<crate::schedule::closure_search::SearchJob>,

@@ -1,0 +1,64 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Deterministic-mode overshoots with where they happened: each run's overshoots.jsonl (pgo-eval writes one record per
+job that ran past its hold: stage, keyframe, data time, size inputs, estimate vs measured, the wait it caused)."""
+
+from collections import Counter
+import json
+from pathlib import Path
+
+
+def read(run_dir: Path) -> list[dict] | None:
+    """A run's overshoot records, or None for a run from before pgo-eval wrote them."""
+    path = run_dir / "overshoots.jsonl"
+    if not path.is_file():
+        return None
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def summary(records: list[dict], worst: int) -> dict:
+    """Per-stage counts, the summed wait, and the `worst` records by wait (then by measured / spanned)."""
+    ranked = sorted(
+        records,
+        key=lambda r: (r["wait_s"], r["measured_s"] / max(r["spanned_s"], 1e-12)),
+        reverse=True,
+    )
+    return {
+        "per_stage": dict(Counter(r["stage"] for r in records)),
+        "wait_s": round(sum(r["wait_s"] for r in records), 3),
+        "worst": ranked[:worst],
+    }
+
+
+def describe(record: dict) -> str:
+    """One line: stage, where, what it was sized by, estimate vs measured, the wait."""
+    inputs = ", ".join(f"{k} {v:g}" for k, v in record["inputs"].items())
+    return (
+        f"{record['stage']} at keyframe {record['keyframe']} (data t {record['data_time']:.1f}): "
+        f"{record['measured_s']:.3f} s vs a hold of {record['hold_scans']} scans ({record['spanned_s']:.3f} s; "
+        f"estimate {record['estimate_raw_scans']:.2f}), waited {record['wait_s']:.3f} s; {inputs}"
+    )
+
+
+def print_report(scores: dict) -> None:
+    """Per map and side: overshoots per stage, the wait they caused, and the worst few with their locations."""
+    for key in sorted(scores, key=lambda k: (k.split("/", 1)[1], k)):
+        report = scores[key].get("overshoot_records")
+        if report is None:
+            continue
+        stages = ", ".join(f"{s} {n}" for s, n in sorted(report["per_stage"].items())) or "none"
+        print(f"{key}: overshoots {stages}; waited {report['wait_s']} s")
+        for record in report["worst"]:
+            print(f"    {describe(record)}")

@@ -92,6 +92,8 @@ pub struct Solution {
     pub relative_position_covariance: Vec<Mat3>,
     /// Whether the published state's Levenberg-Marquardt reached a minimum (a stall is not one).
     pub converged: bool,
+    /// GNC's rounds, each a weighted Levenberg-Marquardt solve (0 when no closure exceeded its cutoff).
+    pub gnc_rounds: usize,
     /// Per source (xy, z, yaw, tilt, closure rotation, translation): (whitened sum of squares, redundancy).
     pub odometry_error_estimate_evidence: Option<[(f64, f64); 6]>,
     /// How GNC reached this solution, only when `GSC_SOLVE_LOG` is set (`solve_log_path`).
@@ -670,5 +672,6 @@ fn solve_from(
         error,
         relative_position_covariance,
         converged,
+        gnc_rounds: gnc_iterations,
     }
 }

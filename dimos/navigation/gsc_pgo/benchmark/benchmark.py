@@ -31,6 +31,7 @@ import sys
 import tempfile
 
 from dimos.constants import CACHE_DIR
+from dimos.navigation.gsc_pgo.benchmark import overshoots, timing as timing_report
 from dimos.navigation.gsc_pgo.benchmark.score import score_run
 
 HERE = Path(__file__).resolve().parent
@@ -50,6 +51,10 @@ FIXED_ARGS = [
     "--stationary-tail-s",
     "3600",
 ]
+
+
+# overshoots listed per run in the score report, worst first (a display length)
+WORST_OVERSHOOTS = 5
 
 
 def log(message: str) -> None:
@@ -222,9 +227,14 @@ def score(args: argparse.Namespace) -> None:
         key = f"{run_dir.parent.name}/{run_dir.name}"
         log(f"scoring {key}")
         scores[key] = score_run(run_dir, RECORDINGS[name], db)
+        records = overshoots.read(run_dir)
+        if records is not None:
+            scores[key]["overshoot_records"] = overshoots.summary(records, WORST_OVERSHOOTS)
     path = args.write or args.out / "scores.json"
     path.write_text(json.dumps(scores, indent=1) + "\n")
     print_table(scores)
+    print()
+    overshoots.print_report(scores)
     log(f"wrote {path}")
 
 
@@ -312,8 +322,27 @@ def main() -> None:
         metavar="NAME=PATH",
         help="db for GT/tags instead of the run's --db",
     )
+    t = commands.add_parser(
+        "timing", help="per-job timing, cand vs base: slower or worse-scaling stages"
+    )
+    t.add_argument("out", type=Path)
+    t.add_argument(
+        "--timing-files",
+        default=f"mac={HERE / 'mac.json'},jetson={HERE / 'jetson.json'}",
+        help="NAME=FILE,...: what each timing file assumes relative to the first (not measured)",
+    )
     args = parser.parse_args()
-    run(args) if args.command == "run" else score(args)
+    if args.command == "run":
+        run(args)
+    elif args.command == "score":
+        score(args)
+    else:
+        report = timing_report.compare(args.out)
+        (args.out / "timing.json").write_text(json.dumps(report, indent=1) + "\n")
+        files = {
+            n: Path(p) for n, p in (pair.split("=", 1) for pair in args.timing_files.split(","))
+        }
+        timing_report.print_report(report, timing_report.implied_by(files))
 
 
 if __name__ == "__main__":

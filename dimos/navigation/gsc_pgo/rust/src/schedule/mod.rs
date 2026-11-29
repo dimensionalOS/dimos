@@ -22,6 +22,25 @@ pub mod adoption;
 pub mod closure_search;
 pub mod pressure;
 
+/// A job that ran past its hold (deterministic mode): where it was, what it was sized by, its estimate against what
+/// it took, and how long the scan thread then waited for it (0 when it did not wait: a live run lands it late).
+#[derive(Clone, Debug)]
+pub struct OvershootRecord {
+    pub stage: &'static str,
+    /// The keyframe the job was about (a closure search's source; a solve's or pressure's newest) and the data time it
+    /// landed at.
+    pub keyframe: usize,
+    pub data_time: f64,
+    /// Its size inputs, as the estimate counts them.
+    pub inputs: Vec<(&'static str, f64)>,
+    pub estimate_raw_scans: f64,
+    pub hold_scans: usize,
+    /// Seconds it took, and the data seconds its hold spanned.
+    pub measured_s: f64,
+    pub spanned_s: f64,
+    pub wait_s: f64,
+}
+
 /// One LET kind's overshoots: over the run, and since the last warning (`Config::overshoot_warning_interval_s`).
 #[derive(Default)]
 pub(crate) struct OvershootTally {
@@ -65,6 +84,10 @@ impl GscPgo {
             "gsc_pgo: WARNING: jobs ran past their deterministic_config estimates (overshoots since the last warning: {}); this machine is slower than the config's, so a replay waits for them and a live run lands them late; a fast-mode run prints a deterministic_config that fits it",
             counts.join(", ")
         );
+    }
+    /// Every overshoot of the run, in landing order (a report only).
+    pub fn overshoot_records(&self) -> &[OvershootRecord] {
+        &self.overshoot_records
     }
     /// Per LET kind, its jobs and overshoots over the run (a report only).
     pub fn overshoot_report(&self) -> Vec<(&'static str, usize, usize)> {

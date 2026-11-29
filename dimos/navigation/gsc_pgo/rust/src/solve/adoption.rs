@@ -28,7 +28,8 @@ impl GscPgo {
         let joined = std::time::Instant::now();
         let (solution, seconds, landmark_ids) =
             solving.handle.join().expect("pose graph solve panicked");
-        self.solve_join_wait_s += joined.elapsed().as_secs_f64();
+        let join_wait_s = joined.elapsed().as_secs_f64();
+        self.solve_join_wait_s += join_wait_s;
         // a waited-for solve finished at the waiting scan; one slower than its estimate's data span overshot
         let schedule = SolveSchedule {
             finished_scan: Some(solving.schedule.finished_scan.unwrap_or(self.scans_seen)),
@@ -40,6 +41,22 @@ impl GscPgo {
         };
         self.note_overshoot("solve", schedule.overshoot);
         if schedule.overshoot {
+            self.overshoot_records.push(crate::schedule::OvershootRecord {
+                stage: "solve",
+                keyframe: solving.keyframes.saturating_sub(1),
+                data_time: schedule.dispatch_time,
+                inputs: vec![
+                    ("keyframes", solving.keyframes as f64),
+                    ("closures", solving.closures as f64),
+                    ("rejected", solving.rejected as f64),
+                    ("previous_gnc_rounds", solving.previous_gnc_rounds as f64),
+                ],
+                estimate_raw_scans: schedule.estimate_raw_scans,
+                hold_scans: schedule.estimate_scans,
+                measured_s: seconds,
+                spanned_s: schedule.due_time.unwrap_or(f64::NAN) - schedule.dispatch_time,
+                wait_s: join_wait_s,
+            });
             self.solve_overshoots += 1;
             eprintln!(
                 "gsc_pgo: SOLVE OVERSHOOT #{}: the solve over {} keyframes took {seconds:.2}s, past the {:.2}s of data its estimate of {} scans spanned",
@@ -194,6 +211,7 @@ impl GscPgo {
             }
         }
         self.graph_error = solution.error;
+        self.last_gnc_rounds = solution.gnc_rounds;
         if let (Some(dispatched), Some((largest_move_keyframe, largest_move))) =
             (&dispatched, largest_move)
         {

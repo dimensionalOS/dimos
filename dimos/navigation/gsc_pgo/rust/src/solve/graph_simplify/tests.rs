@@ -240,6 +240,7 @@ fn closures_past_the_per_pair_cap_keep_their_verdict() {
         error: 0.0,
         relative_position_covariance: Vec::new(),
         converged: true,
+        gnc_rounds: 0,
         odometry_error_estimate_evidence: None,
         trace: None,
         seeded: false,

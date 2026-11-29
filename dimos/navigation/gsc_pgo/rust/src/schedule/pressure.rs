@@ -111,6 +111,7 @@ impl GscPgo {
         if done.is_none() && !deterministic {
             return;
         }
+        let mut waited_s = 0.0;
         if done.is_none() {
             if !self.wait_for_due_jobs {
                 job.slot.changed.notify_all();
@@ -124,7 +125,8 @@ impl GscPgo {
                 .changed
                 .wait_while(done, |done| done.is_none())
                 .expect("pressure slot");
-            self.closure_search_wait_s += started.elapsed().as_secs_f64();
+            waited_s = started.elapsed().as_secs_f64();
+            self.closure_search_wait_s += waited_s;
         }
         let (overlap, seconds) = done.take().expect("finished");
         drop(done);
@@ -133,6 +135,17 @@ impl GscPgo {
         let overshoot = deterministic && (seconds > spanned || std::mem::take(&mut self.pressure_late));
         self.note_overshoot("pressure", overshoot);
         if overshoot {
+            self.overshoot_records.push(crate::schedule::OvershootRecord {
+                stage: "pressure",
+                keyframe: job.keyframes.saturating_sub(1),
+                data_time: self.newest_scan_time(),
+                inputs: vec![("keyframes", job.keyframes as f64), ("closures", job.closures as f64)],
+                estimate_raw_scans: job.estimate_raw_scans,
+                hold_scans: job.estimate_scans(),
+                measured_s: seconds,
+                spanned_s: spanned,
+                wait_s: waited_s,
+            });
             self.pressure_overshoots += 1;
             eprintln!(
                 "gsc_pgo: PRESSURE OVERSHOOT #{}: over {} keyframes and {} closures it took {seconds:.4}s, past the {spanned:.4}s of data its estimate of {:.4} vs ({} scans) spanned",

@@ -126,6 +126,8 @@ pub struct SearchJob {
     earlier_s: f64,
     /// Its hold passed while still running in a non-waiting run (lands late).
     late: std::cell::Cell<bool>,
+    /// Seconds the scan thread waited for it past its hold.
+    waited_s: std::cell::Cell<f64>,
 }
 
 impl SearchJob {
@@ -301,6 +303,7 @@ impl GscPgo {
             estimate_raw_scans,
             earlier_s,
             late: std::cell::Cell::new(false),
+            waited_s: std::cell::Cell::new(0.0),
         });
     }
     /// Whether `job`'s hold has passed with `rounds` rounds started.
@@ -335,7 +338,9 @@ impl GscPgo {
                 // replay is ahead: wait for it to finish or start another round (which moves its hold)
                 let started = std::time::Instant::now();
                 job.progress.wait_past(seen);
-                waited_s += started.elapsed().as_secs_f64();
+                let waited = started.elapsed().as_secs_f64();
+                job.waited_s.set(job.waited_s.get() + waited);
+                waited_s += waited;
             }
         }
         self.closure_search_wait_s += waited_s;
@@ -410,6 +415,32 @@ impl GscPgo {
             overshoot,
         );
         if overshoot {
+            let stage = match job.kind {
+                JobKind::Verification => "verification",
+                JobKind::FastMatch => "fast_match",
+            };
+            let mut inputs = vec![
+                ("source_points", diag.dispatch_source_points as f64),
+                ("target_points", diag.dispatch_target_points as f64),
+                ("map_keyframes", diag.map_keyframes as f64),
+                ("look_alike_scored", diag.look_alike_scored as f64),
+                ("look_alike_place_checks", diag.look_alike_place_checks as f64),
+            ];
+            if job.kind == JobKind::Verification {
+                inputs.push(("rounds", rounds as f64));
+                inputs.push(("look_alike_fits", diag.look_alike_fits as f64));
+            }
+            self.overshoot_records.push(crate::schedule::OvershootRecord {
+                stage,
+                keyframe: diag.source_id,
+                data_time: self.newest_scan_time(),
+                inputs,
+                estimate_raw_scans,
+                hold_scans: estimate_scans,
+                measured_s: seconds,
+                spanned_s: spanned.unwrap_or(f64::NAN),
+                wait_s: job.waited_s.get(),
+            });
             let count = if job.kind == JobKind::Verification {
                 self.verification_overshoots += 1;
                 self.verification_overshoots

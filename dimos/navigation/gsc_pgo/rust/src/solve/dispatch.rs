@@ -33,6 +33,10 @@ use crate::solve::world_positions::{solve_with_priors, PositionPrior};
 pub(crate) struct Solving {
     pub(crate) handle: JoinHandle<(Solution, f64, Vec<u64>)>,
     pub(crate) keyframes: usize,
+    /// Closures it was handed, and how many of them the newest adopted solve had rejected (its estimate's inputs).
+    pub(crate) closures: usize,
+    pub(crate) rejected: usize,
+    pub(crate) previous_gnc_rounds: usize,
     pub(crate) schedule: SolveSchedule,
     /// What the solve was handed, only when `GSC_SOLVE_LOG` is set.
     pub(crate) dispatched: Option<SolveDispatch>,
@@ -114,7 +118,11 @@ impl GscPgo {
             }
         }
     }
-    /// Upper bound on a solve's cost in scans (raw, held) from its node count and closures (committed indices) and rejected count.
+    /// A solve's cost in scans (raw, held) from its node count, closures (committed indices), rejected count and GNC rounds.
+    /// Rounds: each GNC round is one more weighted Levenberg-Marquardt solve of the same graph, so the cost is
+    /// (1 + rounds) solves; the rounds it will take are not known at dispatch, so it takes the newest adopted solve's
+    /// (the same closures but the new ones, decided by the same rule). Before any adopted solve: 0, the solve without GNC
+    /// (a first solve's closures are rarely past the cutoff); an underestimate there is an overshoot the fit rule counts.
     fn solve_estimate_scans(&self, keyframes: usize, closure_index: &[usize]) -> (f64, usize) {
         let config = &self.config;
         let closures = closure_index.len() as f64;
@@ -131,6 +139,7 @@ impl GscPgo {
                 * (keyframes as f64).powf(d.solve_keyframe_power)
                 * (1.0 + closures).powf(d.solve_closure_power)
                 * (1.0 + rejected).powf(d.solve_rejected_power)
+                * (1.0 + self.last_gnc_rounds as f64)
         };
         (estimate_raw_scans, hold_scans(estimate_raw_scans))
     }
@@ -296,6 +305,10 @@ impl GscPgo {
         let (solve_config_learned_evidence, prior_count, sighting_count) =
             (solve_config.learned_evidence, priors.len(), sightings.len());
         let (estimate_raw_scans, estimate_scans) = self.solve_estimate_scans(m, &closure_index);
+        let handed = (
+            closure_index.len(),
+            closure_index.iter().filter(|&&i| self.committed_closures.weight(i) <= 0.5).count(),
+        );
         // a simplified solve's nodes expand back to every keyframe (and its closures to every committed one) on its thread
         let expansion = simplified.then(|| crate::solve::graph_simplify::Expansion {
             placements: self.simplify.placements.clone(),
@@ -364,6 +377,9 @@ impl GscPgo {
         self.solving = Some(Solving {
             handle,
             keyframes: n,
+            closures: handed.0,
+            rejected: handed.1,
+            previous_gnc_rounds: self.last_gnc_rounds,
             schedule: SolveSchedule {
                 dispatch_scan: self.scans_seen,
                 estimate_scans,

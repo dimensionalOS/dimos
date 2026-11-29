@@ -539,6 +539,24 @@ fn run() -> Result<(), String> {
 
     let json = serde_json::to_string_pretty(&output).map_err(|e| e.to_string())?;
     std::fs::write(&args.output, json).map_err(|e| format!("write {:?}: {e}", args.output))?;
+    // every overshoot with where it happened (deterministic mode; empty file when none)
+    let overshoots_path = args.output.with_file_name("overshoots.jsonl");
+    let lines: Vec<String> = pgo
+        .overshoot_records()
+        .iter()
+        .map(|r| {
+            let inputs: serde_json::Map<String, serde_json::Value> =
+                r.inputs.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect();
+            serde_json::json!({
+                "stage": r.stage, "keyframe": r.keyframe, "data_time": r.data_time, "inputs": inputs,
+                "estimate_raw_scans": r.estimate_raw_scans, "hold_scans": r.hold_scans, "measured_s": r.measured_s,
+                "spanned_s": r.spanned_s, "wait_s": r.wait_s,
+            })
+            .to_string()
+        })
+        .collect();
+    std::fs::write(&overshoots_path, lines.iter().map(|l| format!("{l}\n")).collect::<String>())
+        .map_err(|e| format!("write {overshoots_path:?}: {e}"))?;
 
     let speed = &output.speed;
     let parts: Vec<String> = speed
