@@ -283,7 +283,6 @@ def run(
         typer.echo(f"Error: {error.errors()[0]['msg']}", err=True)
         raise typer.Exit(2) from error
 
-    replay_blueprints = None
     replay_placeholder = None
     if "replay" in blueprint_names:
         from dimos.memory import blueprints as replay_blueprints
@@ -338,7 +337,7 @@ def run(
             environ=run_environ,
             global_overrides=global_option_overrides,
         )
-        if replay_blueprints is not None and any(
+        if replay_placeholder is not None and any(
             atom.module is replay_blueprints.Replay for atom in blueprint.active_blueprints
         ):
             replay_kwargs = parsed_config.module_kwargs("replay")
