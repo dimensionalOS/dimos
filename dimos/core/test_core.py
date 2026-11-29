@@ -80,18 +80,16 @@ def test_classmethods(navigation) -> None:
 
     # Check that we have the expected RPC methods
     assert "navigate_to" in class_rpcs, "navigate_to should be in rpcs"
-    assert "start" in class_rpcs, "start should be in rpcs"
+    assert "start" not in class_rpcs
     assert "get_stream_descriptors" in class_rpcs
 
     # Check that the values are callable
     assert callable(class_rpcs["navigate_to"]), "navigate_to should be callable"
-    assert callable(class_rpcs["start"]), "start should be callable"
 
     # Check that they have the __rpc__ attribute
     assert hasattr(class_rpcs["navigate_to"], "__rpc__"), (
         "navigate_to should have __rpc__ attribute"
     )
-    assert hasattr(class_rpcs["start"], "__rpc__"), "start should have __rpc__ attribute"
 
 
 def test_rpc_signatures_keep_plain_and_message_types(navigation: Navigation) -> None:
@@ -100,11 +98,10 @@ def test_rpc_signatures_keep_plain_and_message_types(navigation: Navigation) -> 
     navigate_to = infos["navigate_to"]
     assert [(param.name, param.annotation) for param in navigate_to.params] == [("target", Vector3)]
     assert navigate_to.return_annotation is bool
-    assert infos["start"].return_annotation is None
+    assert "start" not in infos
     # Any becomes object.
     assert infos["peek_stream"].return_annotation is object
-    # The second hint cannot be resolved, and the first still is.
-    assert [param.annotation for param in infos["set_module_ref"].params] == [str, object]
+    assert "set_module_ref" not in infos
     assert decode(encode(navigate_to)) == navigate_to
 
 
@@ -129,8 +126,7 @@ def test_basic_deployment(dimos) -> None:
     nav.odometry.connect(robot.odometry)
     robot.mov.connect(nav.mov)
 
-    robot.start()
-    nav.start()
+    dimos.start_all_modules()
 
     deadline = time.monotonic() + 15.0
     while time.monotonic() < deadline:

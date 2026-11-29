@@ -45,6 +45,7 @@ class CallMethodRequest:
     name: str
     args: tuple[Any, ...]
     kwargs: dict[str, Any]
+    private_reply: bool = False
 
 
 @dataclass(frozen=True)

@@ -28,6 +28,8 @@ from typing import Any
 import numpy as np
 import pytest
 
+from dimos.core.core import rpc
+from dimos.core.module import Module
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.pubsubrpc import LCMRPC, RPC_WIRE_VERSION
@@ -554,3 +556,34 @@ def test_lcm_request_from_another_wire_version_is_ignored() -> None:
             assert calls == [1]
         finally:
             unsub()
+
+
+class LifecycleBoundaryModule(Module):
+    @rpc
+    def start(self) -> None:
+        raise AssertionError("lifecycle invoked")
+
+    alias = start
+
+    @rpc
+    def echo(self, fname: str) -> str:
+        return fname
+
+
+@pytest.mark.parametrize("rpc_context, impl_name", testdata)
+def test_module_registers_only_public_methods_and_preserves_kwargs(rpc_context, impl_name, mocker):
+    with rpc_context() as (server, client):
+        registered = mocker.spy(server, "serve_rpc")
+        module = LifecycleBoundaryModule()
+        try:
+            server.serve_module_rpc(module, "boundary")
+            names = {call.args[1] for call in registered.call_args_list}
+            assert names == {f"boundary/{name}" for name in LifecycleBoundaryModule.rpcs}
+            assert names.isdisjoint({"boundary/start", "boundary/alias"})
+            result, unsub = client.call_sync(
+                "boundary/echo", ([], {"fname": "hello"}), rpc_timeout=5
+            )
+            unsub()
+            assert result == "hello"
+        finally:
+            module.stop()

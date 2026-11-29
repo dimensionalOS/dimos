@@ -116,7 +116,7 @@ def test_uv_lock_enables_frozen_commands(project):
             "-c",
             "pass",
         ]
-        assert module._launch_command(7)[:5] == [
+        assert module._launch_command(7, 8)[:5] == [
             "uv",
             "run",
             "--frozen",
@@ -144,7 +144,7 @@ def test_pixi_supplies_uv_when_manifest_exists(project):
             "-c",
             "pass",
         ]
-        assert module._launch_command(7)[:4] == ["pixi", "run", "--executable", "uv"]
+        assert module._launch_command(7, 8)[:4] == ["pixi", "run", "--executable", "uv"]
 
     finally:
         module.stop()
@@ -176,6 +176,7 @@ def test_host_build_prepares_and_builds_runtime(mocker: MockerFixture) -> None:
     module = Contract()
     prepare = mocker.patch.object(module, "_run_prepare")
     spawn = mocker.patch.object(module, "_spawn_runtime")
+    lifecycle = mocker.patch.object(module, "_runtime_call")
     runtime_client = mocker.Mock()
     connect = mocker.patch.object(
         module,
@@ -188,7 +189,7 @@ def test_host_build_prepares_and_builds_runtime(mocker: MockerFixture) -> None:
         prepare.assert_called_once_with()
         spawn.assert_called_once_with()
         connect.assert_called_once_with()
-        runtime_client.build.assert_called_once_with()
+        lifecycle.assert_called_once_with("build")
     finally:
         module.stop()
 
@@ -218,7 +219,7 @@ def test_preparation_warms_the_launch_environment(project: Path, mocker: MockerF
         assert [call.args[0] for call in run.call_args_list] == [
             isolated_python_run_command(project, "python", "-c", "pass"),
         ]
-        assert module._launch_command(7)[:5] == run.call_args.args[0][:5]
+        assert module._launch_command(7, 8)[:5] == run.call_args.args[0][:5]
         for call in run.call_args_list:
             assert call.kwargs["cwd"] == project
             assert call.kwargs["env"] == module._runtime_env()

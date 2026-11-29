@@ -1218,7 +1218,7 @@ def test_unload_module_sends_the_remaining_modules(dynamic_coordinator) -> None:
     assert recorder.module_lists()[-1] == ["SystemModulesRecorder"]
 
 
-def test_restart_sends_the_module_list_once_the_module_is_back(dynamic_coordinator) -> None:
+def test_restart_reports_removal_before_reusing_the_address(dynamic_coordinator) -> None:
     dynamic_coordinator.load_module(SystemModulesRecorder)
     dynamic_coordinator.load_module(ModuleA)
     recorder = dynamic_coordinator.get_instance(SystemModulesRecorder)
@@ -1226,7 +1226,10 @@ def test_restart_sends_the_module_list_once_the_module_is_back(dynamic_coordinat
 
     dynamic_coordinator.restart_module(ModuleA, reload_source=False)
 
-    assert recorder.module_lists()[sent:] == [["ModuleA", "SystemModulesRecorder"]]
+    assert recorder.module_lists()[sent:] == [
+        ["SystemModulesRecorder"],
+        ["ModuleA", "SystemModulesRecorder"],
+    ]
 
 
 def test_restart_preserves_remapped_streams(dynamic_coordinator) -> None:

@@ -25,7 +25,7 @@ import uuid
 import pytest
 from reactivex.disposable import Disposable
 
-from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.core.coordination.module_coordinator import ModuleCoordinator, _lifecycle
 from dimos.core.core import rpc
 from dimos.core.demos.stress_test_module import StressTestModule
 from dimos.core.global_config import GlobalConfig
@@ -371,8 +371,10 @@ def test_remote_proxy_fallback_when_class_unimportable(client, monkeypatch):
 def stream_module(running_app, client):
     module = running_app._coordinator.deploy(StreamModule, instance_name="remote/streams")
     for name in ("messages", "commands", "state"):
-        module.set_transport(name, pLCMTransport(f"/remote_{uuid.uuid4().hex}/{name}"))
-    module.start()
+        _lifecycle(
+            module, "set_transport", name, pLCMTransport(f"/remote_{uuid.uuid4().hex}/{name}")
+        )
+    _lifecycle(module, "start")
     return module
 
 
@@ -468,7 +470,7 @@ def test_connected_stream_uses_configured_lcm_bus(
 ):
     running_app.run(VectorStreamModule)
     owner = running_app.VectorStreamModule
-    owner.set_transport("messages", custom_lcm_transport)
+    _lifecycle(owner, "set_transport", "messages", custom_lcm_transport)
     received, event, callback = collected
     with Disposable(client.VectorStreamModule.get_stream("messages").subscribe(callback)):
         owner.emit(Vector3(1.0, 2.0, 3.0))

@@ -50,7 +50,12 @@ from dimos.core.resource import CompositeResource
 from dimos.core.stream import IO, In, Out, RemoteOut, Transport, TransportSpec
 from dimos.core.transport import PubSubTransport
 from dimos.core.transport_factory import rpc_backend
-from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, RPCSpec
+from dimos.protocol.rpc.spec import (
+    DEFAULT_RPC_TIMEOUT,
+    DEFAULT_RPC_TIMEOUTS,
+    ORCHESTRATION_METHODS,
+    RPCSpec,
+)
 from dimos.protocol.service.spec import BaseConfig, Configurable
 from dimos.protocol.tf.tf import TF
 from dimos.utils import colors
@@ -342,9 +347,11 @@ class ModuleBase(Configurable, CompositeResource):
             name: getattr(self, name)
             for name in dir(self)
             if not name.startswith("_")
+            and name not in ORCHESTRATION_METHODS
             and name != "rpcs"  # Exclude the rpcs property itself to prevent recursion
             and callable(getattr(self, name, None))
             and hasattr(getattr(self, name), "__rpc__")
+            and getattr(self, name).__name__ not in ORCHESTRATION_METHODS
         }
 
     @rpc
@@ -398,7 +405,7 @@ class ModuleBase(Configurable, CompositeResource):
     @rpc
     def get_rpc_signatures(self) -> list[RpcInfo]:
         """Describe every RPC's parameters and return annotation."""
-        return [extract_rpc_info(fn) for fn in self.rpcs.values()]
+        return [extract_rpc_info(fn, name=name) for name, fn in self.rpcs.items()]
 
     @classmethod
     def _io_class(cls, color: bool = True) -> str:
@@ -531,11 +538,7 @@ class ModuleBase(Configurable, CompositeResource):
         # Static lookup on the class: getattr on the instance would evaluate
         # properties, and those may raise when unconfigured (tfbuffer without
         # a tf port) or block on a lazy load.
-        names = [
-            name
-            for name in dir(cls)
-            if hasattr(inspect.getattr_static(cls, name, None), "__skill__")
-        ]
+        names = [name for name, method in cls.rpcs.items() if hasattr(method, "__skill__")]
         if not names:
             return []
         from langchain_core.tools import tool  # ~170ms: deferred to avoid CLI startup cost

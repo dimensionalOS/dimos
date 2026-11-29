@@ -18,6 +18,18 @@ import threading
 from types import MappingProxyType
 from typing import Any, Protocol, overload
 
+ORCHESTRATION_METHODS = frozenset(
+    {
+        "build",
+        "start",
+        "stop",
+        "set_module_ref",
+        "set_transport",
+        "on_system_modules",
+        "on_system_modules_ready",
+    }
+)
+
 
 class Empty: ...
 
@@ -85,6 +97,7 @@ class RPCClient(Protocol):
         # Check if the result is an exception and raise it
         result = event.result  # type: ignore[attr-defined]
         if isinstance(result, BaseException):
+            unsub_fn()
             raise result
 
         return result, unsub_fn
@@ -108,15 +121,16 @@ class RPCServer(Protocol):
     def serve_rpc(self, f: Callable, name: str) -> Callable[[], None]: ...  # type: ignore[type-arg]
 
     def serve_module_rpc(self, module: RPCInspectable, name: str | None = None) -> None:
-        for fname in module.rpcs.keys():
-            if not name:
-                name = module.__class__.__name__
+        def endpoint(method: str) -> Callable[..., Any]:
+            # Resolve on invocation for facades whose runtime starts after registration.
+            def invoke(*args: Any, **kwargs: Any) -> Any:
+                return getattr(module, method)(*args, **kwargs)
 
-            def override_f(*args, fname=fname, **kwargs):  # type: ignore[no-untyped-def]
-                return getattr(module, fname)(*args, **kwargs)
+            return invoke
 
-            topic = name + "/" + fname
-            self.serve_rpc(override_f, topic)
+        prefix = name or type(module).__name__
+        for fname in module.rpcs:
+            self.serve_rpc(endpoint(fname), f"{prefix}/{fname}")
 
 
 class RPCSpec(RPCServer, RPCClient):

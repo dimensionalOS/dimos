@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import logging
 import multiprocessing
 from multiprocessing.connection import Connection
+from multiprocessing.reduction import recv_handle, send_handle
 import os
 import signal
 import sys
@@ -39,6 +40,7 @@ from dimos.core.coordination.worker_messages import (
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.webrtc.providers.spec import shutdown_all_providers
+from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, ORCHESTRATION_METHODS
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.sequential_ids import SequentialIds
 
@@ -152,6 +154,27 @@ class Actor:
                 raise AttributeError(response.error)
             raise RuntimeError(f"Worker error: {response.error}")
         return response.result
+
+    def call_lifecycle(self, name: str, *args: Any) -> Any:
+        if name not in ORCHESTRATION_METHODS or self._conn is None or self._lock is None:
+            raise ValueError(
+                "Lifecycle calls require a parent-owned actor and orchestration method"
+            )
+        request = CallMethodRequest(self._module_id, name, args, {}, private_reply=True)
+        # Each caller waits on its own reply pipe. Other modules on this worker
+        # can enter start() while this one waits for them.
+        reader, writer = multiprocessing.Pipe(duplex=False)
+        with reader, writer:
+            with self._lock:
+                _send(self._conn, request)
+                send_handle(self._conn, writer.fileno(), 0)
+            writer.close()
+            if not reader.poll(DEFAULT_RPC_TIMEOUTS.get(name, DEFAULT_RPC_TIMEOUT)):
+                raise TimeoutError(f"Worker lifecycle method {name!r} timed out")
+            reply: WorkerResponse = _recv(reader)
+            if reply.error:
+                raise RuntimeError(reply.error)
+            return reply.result
 
     def set_ref(self, ref: Any) -> ActorFuture:
         """Set the actor reference on the remote module."""
@@ -512,6 +535,20 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
             return WorkerResponse(error=f"Unknown request type: {type(request)}")
 
 
+def _reply_to_lifecycle(request: CallMethodRequest, state: _WorkerState, reply: Connection) -> None:
+    with reply:
+        try:
+            response = _handle_request(request, state)
+        except BaseException as exc:
+            response = WorkerResponse(
+                error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
+            )
+        try:
+            _send(reply, response)
+        except BrokenPipeError:
+            pass  # The coordinator stopped waiting.
+
+
 def _worker_loop(conn: Connection, state: _WorkerState) -> None:
     while True:
         try:
@@ -524,6 +561,12 @@ def _worker_loop(conn: Connection, state: _WorkerState) -> None:
         request: Any = None
         try:
             request = decode(payload)
+            if isinstance(request, CallMethodRequest) and request.private_reply:
+                reply = Connection(recv_handle(conn), readable=False)
+                threading.Thread(
+                    target=_reply_to_lifecycle, args=(request, state, reply), daemon=True
+                ).start()
+                continue
             response = _handle_request(request, state)
         except Exception as e:
             response = WorkerResponse(

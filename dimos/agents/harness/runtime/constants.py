@@ -18,6 +18,7 @@ import re
 from typing import TypeAlias
 
 from dimos.constants import HARNESS_STATE_DIR
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
 
 JSON: TypeAlias = "str | int | float | bool | None | list[JSON] | dict[str, JSON]"
 
@@ -41,19 +42,12 @@ EXCEPTION_GROUP_MARGIN = re.compile(r"^\s*\| ?")
 # These limits apply to compact inventory facts; the full result holds everything.
 INVENTORY_SECTION_LIMIT = 200
 INVENTORY_DOC_CHARS = 160
-LIFECYCLE_RPCS = frozenset(
+LIFECYCLE_RPCS = ORCHESTRATION_METHODS | frozenset(
     {
-        "build",
         "get_rpc_signatures",
         "get_skills",
         "get_stream_descriptors",
-        "on_system_modules",
-        "on_system_modules_ready",
         "peek_stream",
-        "set_module_ref",
-        "set_transport",
-        "start",
-        "stop",
     }
 )
 

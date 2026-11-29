@@ -18,7 +18,6 @@ import threading
 from typing import Any
 
 import pytest
-from pytest_mock import MockerFixture
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
@@ -65,9 +64,7 @@ class Companion(Module):
     """Keep the old worker alive after its recorded module is unloaded."""
 
 
-def test_restart_stops_old_instance_once_before_replacement_build(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
+def test_restart_stops_old_instance_once_before_replacement_build(tmp_path: Path) -> None:
     record = tmp_path / "events"
     coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=1, viewer="none"))
     coordinator.start()
@@ -78,10 +75,9 @@ def test_restart_stops_old_instance_once_before_replacement_build(
             ).solidify()
         )
         old_proxy = coordinator.get_instance(RecordedTeardown)
-        stop_rpc = mocker.spy(old_proxy, "stop")
+        assert not hasattr(old_proxy, "stop")
 
         coordinator.restart_module(RecordedTeardown, reload_source=False)
-        stop_rpc.assert_not_called()
     finally:
         coordinator.stop()
 
@@ -119,10 +115,10 @@ def test_companion_stack_lifecycle_calls_reach_only_its_own_module(
                 "build",
                 "start",
             ]
-            second.get_instance(RecordedTeardown).stop()
+            second.unload_module(RecordedTeardown)
             wait_until(lambda: "stopped " in second_record.read_text(), timeout=5)
 
-        first.get_instance(RecordedTeardown).build()
+        first.build_all_modules()
         assert [line.split()[0] for line in first_record.read_text().splitlines()] == [
             "build",
             "start",

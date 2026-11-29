@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from multiprocessing import Pipe
+from multiprocessing.connection import Connection
 import os
 from pathlib import Path
 import select
@@ -30,7 +32,8 @@ from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.rpc_client import RPCClient
-from dimos.protocol.encode.cbor import encode
+from dimos.protocol.encode.cbor import decode, encode
+from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS
 from dimos.utils.data import get_project_root
 from dimos.utils.generic import short_id
 from dimos.utils.logging_config import setup_logger
@@ -100,6 +103,8 @@ class IsolatedPythonModule(NativeModule):
     def __init__(self, _isolated_python_runtime: bool = False, **kwargs: Any) -> None:
         self._isolated_python_runtime = _isolated_python_runtime
         self._runtime_client = None
+        self._control: Connection | None = None
+        self._control_lock = threading.Lock()
         self._runtime_name = None
         self._module_refs = {}
         super().__init__(**kwargs)
@@ -138,7 +143,7 @@ class IsolatedPythonModule(NativeModule):
         # first install, which can take minutes, out of the startup timeout.
         return isolated_python_run_command(self.runtime_project, "python", "-c", "pass")
 
-    def _launch_command(self, handshake_fd: int) -> list[str]:
+    def _launch_command(self, handshake_fd: int, control_fd: int) -> list[str]:
         return isolated_python_run_command(
             self.runtime_project,
             "python",
@@ -152,6 +157,8 @@ class IsolatedPythonModule(NativeModule):
             self._new_runtime_name(),
             "--handshake-fd",
             str(handshake_fd),
+            "--control-fd",
+            str(control_fd),
         )
 
     def _new_runtime_name(self) -> str:
@@ -181,9 +188,9 @@ class IsolatedPythonModule(NativeModule):
 
     def _spawn_runtime(self) -> None:
         parent_read, child_write = os.pipe()
-        os.set_inheritable(child_write, True)
+        self._control, child = Pipe()
         try:
-            command = self._launch_command(child_write)
+            command = self._launch_command(child_write, child.fileno())
             logger.info(
                 "Starting isolated Python runtime",
                 module=type(self).__name__,
@@ -197,9 +204,10 @@ class IsolatedPythonModule(NativeModule):
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                pass_fds=(child_write,),
+                pass_fds=(child_write, child.fileno()),
                 start_new_session=True,
             )
+            child.close()
             os.close(child_write)
             child_write = -1
 
@@ -237,10 +245,25 @@ class IsolatedPythonModule(NativeModule):
                 self.stop()
             raise
         finally:
+            child.close()
             if parent_read >= 0:
                 os.close(parent_read)
             if child_write >= 0:
                 os.close(child_write)
+
+    def _runtime_call(self, name: str, *args: Any) -> None:
+        with self._control_lock:
+            control = self._control
+            if control is None:
+                raise RuntimeError("Isolated runtime control channel is closed")
+            control.send_bytes(encode((name, args)))
+            if not control.poll(DEFAULT_RPC_TIMEOUTS.get(name, DEFAULT_RPC_TIMEOUT)):
+                control.close()
+                self._control = None
+                raise TimeoutError(f"Isolated runtime {name} timed out")
+            error = decode(control.recv_bytes())
+            if error is not None:
+                raise RuntimeError(error)
 
     def _connect_runtime(self) -> None:
         if self._runtime_name is None:
@@ -249,9 +272,9 @@ class IsolatedPythonModule(NativeModule):
         for name, stream in {**self.inputs, **self.outputs, **self.ios}.items():
             transport = getattr(stream, "_transport", None)
             if transport is not None:
-                self._runtime_client.set_transport(name, transport)
+                self._runtime_call("set_transport", name, transport)
         for name, module_ref in self._module_refs.items():
-            self._runtime_client.set_module_ref(name, module_ref)
+            self._runtime_call("set_module_ref", name, module_ref)
 
     def _maybe_build(self) -> None:
         if not self._isolated_python_runtime:
@@ -265,7 +288,7 @@ class IsolatedPythonModule(NativeModule):
         self._spawn_runtime()
         self._connect_runtime()
         assert self._runtime_client is not None
-        self._runtime_client.build()
+        self._runtime_call("build")
 
     @rpc
     def start(self) -> None:
@@ -277,13 +300,13 @@ class IsolatedPythonModule(NativeModule):
         Module.start(self)
         if self._runtime_client is None:
             raise RuntimeError(f"{type(self).__name__} was not built")
-        self._runtime_client.start()
+        self._runtime_call("start")
 
     @rpc
     def set_transport(self, stream_name: str, transport: Any) -> bool:
         result = Module.set_transport(self, stream_name, transport)
         if not self._isolated_python_runtime and self._runtime_client is not None:
-            self._runtime_client.set_transport(stream_name, transport)
+            self._runtime_call("set_transport", stream_name, transport)
         return result
 
     @rpc
@@ -293,7 +316,7 @@ class IsolatedPythonModule(NativeModule):
             return
         self._module_refs[name] = module_ref
         if self._runtime_client is not None:
-            self._runtime_client.set_module_ref(name, module_ref)
+            self._runtime_call("set_module_ref", name, module_ref)
 
     @rpc
     def stop(self) -> None:
@@ -304,9 +327,12 @@ class IsolatedPythonModule(NativeModule):
         self._runtime_client = None
         if client is not None:
             try:
-                client.stop()
+                self._runtime_call("stop")
             except Exception:
                 logger.exception("Failed to stop isolated Python runtime module")
             finally:
                 client.stop_rpc_client()
+        if self._control is not None:
+            self._control.close()
+            self._control = None
         NativeModule.stop(self)

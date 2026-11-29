@@ -21,23 +21,20 @@ from dataclasses import dataclass, field
 import inspect
 from typing import TYPE_CHECKING, Any, NamedTuple, get_type_hints
 
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
+
 if TYPE_CHECKING:
     from dimos.core.stream import StreamDirection, TransportSpec
 
 # Internal RPCs to hide from io() output
 # Every module has these; io() shows what a module adds.
-INTERNAL_RPCS = {
-    "build",
+INTERNAL_RPCS = ORCHESTRATION_METHODS | {
     "dynamic_skills",
     "get_rpc_signatures",
     "get_skills",
     "get_stream_descriptors",
     "peek_stream",
-    "set_module_ref",
-    "set_transport",
     "skills",
-    "start",
-    "stop",
     "_io_instance",
 }
 
@@ -102,6 +99,8 @@ class RpcInfo:
     signature: str | None = None
     # Same rule as ParamInfo.annotation.
     return_annotation: type[Any] | None = object
+
+    defining_method: str | None = None
 
     def __repr__(self) -> str:
         prefix = f"{self.module_name}." if self.module_name else ""
@@ -170,7 +169,7 @@ def _portable(annotation: object) -> type[Any] | None:
     return object
 
 
-def extract_rpc_info(fn: Callable) -> RpcInfo:  # type: ignore[type-arg]
+def extract_rpc_info(fn: Callable, *, name: str | None = None) -> RpcInfo:  # type: ignore[type-arg]
     """Extract RPC information from a callable."""
     sig = inspect.signature(fn)
     hints = _resolved_hints(fn)
@@ -181,7 +180,11 @@ def extract_rpc_info(fn: Callable) -> RpcInfo:  # type: ignore[type-arg]
             continue
         type_name = None
         if p.annotation != inspect.Parameter.empty:
-            type_name = getattr(p.annotation, "__name__", str(p.annotation))
+            type_name = (
+                p.annotation
+                if isinstance(p.annotation, str)
+                else inspect.formatannotation(p.annotation)
+            )
         default = None
         if p.default != inspect.Parameter.empty:
             default = str(p.default)
@@ -197,10 +200,15 @@ def extract_rpc_info(fn: Callable) -> RpcInfo:  # type: ignore[type-arg]
 
     return_type = None
     if sig.return_annotation != inspect.Signature.empty:
-        return_type = getattr(sig.return_annotation, "__name__", str(sig.return_annotation))
+        return_type = (
+            sig.return_annotation
+            if isinstance(sig.return_annotation, str)
+            else inspect.formatannotation(sig.return_annotation)
+        )
 
     return RpcInfo(
-        name=fn.__name__,
+        name=name or fn.__name__,
+        defining_method=f"{fn.__module__}.{fn.__qualname__}",
         params=params,
         return_type=return_type,
         documentation=inspect.getdoc(fn),

@@ -66,7 +66,7 @@ def test_plain_method_override_is_a_clear_error(mocker: MockerFixture) -> None:
     actor = Actor(None, plain_start, worker_id=0)
     client = RPCClient(actor, plain_start, rpc=mocker.Mock(spec=RPCSpec))
 
-    with pytest.raises(AttributeError, match="without @rpc"):
+    with pytest.raises(AttributeError, match="reserved for orchestration"):
         client.start  # noqa: B018
 
 

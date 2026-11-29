@@ -121,11 +121,7 @@ def spec_methods_without_rpc(cls: type, spec: type) -> list[str]:
     A module reference is served by an RPC proxy, which can only call methods carrying
     the ``__rpc__`` marker, so such a provider would fail at call time instead of at build.
     """
-    return sorted(
-        name
-        for name in get_protocol_method_signatures(spec)
-        if not hasattr(getattr(cls, name, None), "__rpc__")
-    )
+    return sorted(name for name in get_protocol_method_signatures(spec) if name not in cls.rpcs)
 
 
 def _annotation_compatible(spec_ann: Any, impl_ann: Any) -> bool:

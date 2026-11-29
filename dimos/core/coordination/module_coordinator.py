@@ -87,6 +87,13 @@ class ModuleDescriptor(NamedTuple):
         return self.instance_name or self.rpc_name or self.class_name
 
 
+def _lifecycle(module: ModuleProxyProtocol, method: str, *args: Any) -> Any:
+    actor = getattr(module, "actor_instance", None)
+    if actor is None:
+        raise ValueError("Lifecycle calls require a coordinator-owned worker")
+    return actor.call_lifecycle(method, *args)
+
+
 class ModuleCoordinator(Resource):
     _managers: dict[str, WorkerManager]
     _global_config: GlobalConfig
@@ -324,7 +331,7 @@ class ModuleCoordinator(Resource):
             raise ValueError("No modules deployed. Call deploy() before build_all_modules().")
 
         try:
-            safe_thread_map(modules, lambda m: m.build())
+            safe_thread_map(modules, lambda m: _lifecycle(m, "build"))
         except:
             self.stop()
             raise
@@ -340,7 +347,7 @@ class ModuleCoordinator(Resource):
         def start(item: tuple[str, ModuleProxyProtocol]) -> None:
             name, module = item
             t0 = time.perf_counter()
-            module.start()
+            _lifecycle(module, "start")
             durations[name] = time.perf_counter() - t0
 
         safe_thread_map(modules, start)
@@ -415,11 +422,9 @@ class ModuleCoordinator(Resource):
         """
         modules = list(self._deployed_modules.values())
         for hook in ("on_system_modules", "on_system_modules_ready"):
-            for module in modules:
-                # Only an @rpc counts: a plain method would be fetched over the worker
-                # pipe as a bound method, which cannot cross it.
-                if hook in getattr(module, "rpcs", ()):
-                    getattr(module, hook)(modules)
+            for name, module in self._deployed_modules.items():
+                if callable(getattr(self._instance_classes[name], hook, None)):
+                    _lifecycle(module, hook, modules)
 
     def _connect_streams(
         self, blueprint: Blueprint, transports: Mapping[tuple[str, type], Transport[Any]]
@@ -445,7 +450,7 @@ class ModuleCoordinator(Resource):
                     callback(remapped_name, stream_type, transport)
             for instance_key, original_name in streams[key]:
                 instance = self.get_instance(instance_key)  # type: ignore[assignment]
-                instance.set_transport(original_name, transport)  # type: ignore[union-attr]
+                _lifecycle(instance, "set_transport", original_name, transport)
                 self._module_transports.setdefault(instance_key, {})[original_name] = transport
                 logger.debug(
                     "Transport",
@@ -630,8 +635,8 @@ class ModuleCoordinator(Resource):
         ]
 
         if new_modules:
-            safe_thread_map(new_modules, lambda m: m.build())
-            safe_thread_map(new_modules, lambda m: m.start())
+            safe_thread_map(new_modules, lambda m: _lifecycle(m, "build"))
+            safe_thread_map(new_modules, lambda m: _lifecycle(m, "start"))
 
         self._send_on_system_modules()
 
@@ -778,6 +783,7 @@ class ModuleCoordinator(Resource):
         ]
 
         self._unload_module(name)
+        self._send_on_system_modules()
 
         if reload_source:
             source_mod = sys.modules.get(module_class.__module__)
@@ -808,7 +814,7 @@ class ModuleCoordinator(Resource):
         for stream_ref in new_atom.streams:
             transport = saved_transports.get(stream_ref.name)
             if transport is not None:
-                new_proxy.set_transport(stream_ref.name, transport)
+                _lifecycle(new_proxy, "set_transport", stream_ref.name, transport)
         self._module_transports[name] = {
             s.name: t for s in new_atom.streams if (t := saved_transports.get(s.name)) is not None
         }
@@ -818,7 +824,7 @@ class ModuleCoordinator(Resource):
             if consumer_proxy is None:
                 continue
             setattr(consumer_proxy, ref_name, new_proxy)
-            consumer_proxy.set_module_ref(ref_name, new_proxy)  # type: ignore[attr-defined]
+            _lifecycle(consumer_proxy, "set_module_ref", ref_name, new_proxy)
             self._resolved_module_refs[consumer_key, ref_name] = name
 
         for ref_name, target_key in outbound_refs:
@@ -826,11 +832,11 @@ class ModuleCoordinator(Resource):
             if target_proxy is None:
                 continue
             setattr(new_proxy, ref_name, target_proxy)
-            new_proxy.set_module_ref(ref_name, target_proxy)  # type: ignore[attr-defined]
+            _lifecycle(new_proxy, "set_module_ref", ref_name, target_proxy)
             self._resolved_module_refs[name, ref_name] = target_key
 
-        new_proxy.build()
-        new_proxy.start()
+        _lifecycle(new_proxy, "build")
+        _lifecycle(new_proxy, "start")
 
         self._send_on_system_modules()
 
@@ -1401,7 +1407,7 @@ def _connect_module_refs(
         if async_methods:
             target_instance = AsyncSpecProxy(target_instance, async_methods)
         setattr(base_instance, ref_name, target_instance)
-        base_instance.set_module_ref(ref_name, target_instance)
+        _lifecycle(base_instance, "set_module_ref", ref_name, target_instance)
         if is_remote:
             module_coordinator._resolved_module_refs[base_key, ref_name] = target.remote_name
         elif isinstance(target, str):
@@ -1414,7 +1420,7 @@ def _connect_module_refs(
     for (base_key, ref_name), proxy in disabled_ref_proxies.items():
         base_instance = module_coordinator.get_instance(base_key)
         setattr(base_instance, ref_name, proxy)
-        base_instance.set_module_ref(ref_name, cast("Any", proxy))
+        _lifecycle(base_instance, "set_module_ref", ref_name, cast("Any", proxy))
 
 
 def _async_methods_of_spec(spec: Any) -> frozenset[str]:

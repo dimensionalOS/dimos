@@ -19,7 +19,7 @@ from typing import Any, TypeAlias
 
 from dimos.core.rpc_client import ModuleProxyProtocol, RpcCall, RPCClient
 from dimos.core.stream import RemoteOut
-from dimos.protocol.rpc.spec import RPCSpec
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS, RPCSpec
 
 
 class RemoteModuleProxy:
@@ -40,7 +40,7 @@ class RemoteModuleProxy:
         self._rpc = rpc
         self._remote_name = remote_name
         self.instance_name = instance_name or remote_name
-        self._rpc_names = rpc_names
+        self._rpc_names = rpc_names - ORCHESTRATION_METHODS
         self._stream_lookup = stream_lookup
         self._unsub_fns: list[Callable[[], None]] = []
 

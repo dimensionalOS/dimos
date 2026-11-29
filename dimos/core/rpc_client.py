@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from dimos.core.coordination.python_worker import Actor, MethodCallProxy
 from dimos.core.stream import RemoteOut, RemoteStream
 from dimos.core.transport_factory import rpc_backend
-from dimos.protocol.rpc.spec import RPCSpec
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS, RPCSpec
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -38,7 +38,6 @@ class RpcCall:
     _name: str
     _remote_name: str
     _unsub_fns: list  # type: ignore[type-arg]
-    _stop_rpc_client: Callable[[], None] | None = None
 
     def __init__(
         self,
@@ -47,7 +46,6 @@ class RpcCall:
         name: str,
         remote_name: str,
         unsub_fns: list,  # type: ignore[type-arg]
-        stop_client: Callable[[], None] | None = None,
         *,
         instance_name: str | None = None,
     ) -> None:
@@ -56,7 +54,6 @@ class RpcCall:
         self._remote_name = remote_name
         self.instance_name = instance_name or remote_name
         self._unsub_fns = unsub_fns
-        self._stop_rpc_client = stop_client
 
         self.__name__ = name
         self.__qualname__ = f"{self.__class__.__name__}.{name}"
@@ -84,14 +81,6 @@ class RpcCall:
     def __call__(self, *args, **kwargs):  # type: ignore[no-untyped-def]
         if not self._rpc:
             logger.warning("RPC client not initialized")
-            return None
-
-        # For stop, use call_nowait to avoid deadlock
-        # (the remote side stops its RPC service before responding)
-        if self._name == "stop":
-            self._rpc.call_nowait(f"{self._remote_name}/{self._name}", (args, kwargs))
-            if self._stop_rpc_client:
-                self._stop_rpc_client()
             return None
 
         result, unsub_fn = self._rpc.call_sync(f"{self._remote_name}/{self._name}", (args, kwargs))
@@ -144,7 +133,7 @@ class RPCClient:
         self.remote_name = remote_name
         self.instance_name = instance_name or remote_name
         self.actor_instance = actor_instance
-        self.rpcs = frozenset(rpcs)
+        self.rpcs = frozenset(rpcs) - ORCHESTRATION_METHODS
         self._unsub_fns: list = []  # type: ignore[type-arg]
         # Resolves streams in remote mode, where there is no Actor to ask.
         self._stream_lookup = stream_lookup
@@ -219,6 +208,9 @@ class RPCClient:
         }:
             raise AttributeError(f"{name} is not found.")
 
+        if name in ORCHESTRATION_METHODS:
+            raise AttributeError(f"{name} is reserved for orchestration")
+
         if name in self.rpcs:
             original_method = getattr(self.actor_class, name, None)
             return RpcCall(
@@ -227,7 +219,6 @@ class RPCClient:
                 name,
                 self.remote_name,
                 self._unsub_fns,
-                self.stop_rpc_client,
                 instance_name=self.instance_name,
             )
 

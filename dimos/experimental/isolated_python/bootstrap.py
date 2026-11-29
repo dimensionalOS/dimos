@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from importlib.metadata import EntryPoint
 import inspect
+from multiprocessing.connection import Connection
 import os
 import signal
 import sys
@@ -27,7 +28,8 @@ from typing import Any
 import typer
 
 from dimos.experimental.isolated_python.module import IsolatedPythonModule, contract_rpc_names
-from dimos.protocol.encode.cbor import decode
+from dimos.protocol.encode.cbor import decode, encode
+from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
 from dimos.spec.utils import _signatures_compatible
 
 
@@ -80,6 +82,7 @@ def main(
     declaration: str = typer.Option(..., "--declaration"),
     implementation: str = typer.Option(..., "--implementation"),
     instance_name: str = typer.Option(..., "--instance-name"),
+    control_fd: int = typer.Option(..., "--control-fd"),
     handshake_fd: int = typer.Option(..., "--handshake-fd"),
 ) -> None:
     module: IsolatedPythonModule | None = None
@@ -117,9 +120,28 @@ def main(
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
-    stopping.wait()
-    if module is not None:
-        module.stop()
+    with Connection(control_fd) as control:
+        try:
+            while not stopping.is_set():
+                if not control.poll(0.1):
+                    continue
+                name, args = decode(control.recv_bytes())
+                try:
+                    if name not in ORCHESTRATION_METHODS:
+                        raise ValueError(f"Unknown lifecycle method {name!r}")
+                    getattr(module, name)(*args)
+                except Exception as error:
+                    control.send_bytes(encode(f"{type(error).__name__}: {error}"))
+                else:
+                    control.send_bytes(encode(None))
+                    if name == "stop":
+                        module = None
+                        break
+        except EOFError:
+            pass
+        finally:
+            if module is not None:
+                module.stop()
 
 
 if __name__ == "__main__":

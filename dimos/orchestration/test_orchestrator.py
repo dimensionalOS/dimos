@@ -333,7 +333,7 @@ def test_stopping_the_orchestrator_cancels_the_activity_under_way(
         _blueprint(_written(tmp_path, JOB.replace("SUCCEEDED = 3", "SUCCEEDED = 99")))
     )
     assert _calls_with(coordinator, {"go_to lobby"}) == ["go_to lobby"]
-    coordinator.get_instance(Orchestrator).stop()
+    coordinator.unload_module(Orchestrator)
     assert _calls_with(coordinator, {"halt"}) == ["go_to lobby", "halt"]
 
 
