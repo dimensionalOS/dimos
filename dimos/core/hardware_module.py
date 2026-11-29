@@ -355,8 +355,15 @@ class HardwareModule(TfModule):
 
     def _on_usd_checked(self, checked: Future[list[str]]) -> None:
         # Without pxr nothing is checked or provided, which the announcement says.
-        if isinstance(checked.exception(), ImportError) or not checked.result():
+        if not isinstance(checked.exception(), ImportError) and checked.result():
+            return
+        try:
             self._announce_hardware_files()
+        except Exception as error:
+            # Raised on the check's thread, where nothing else would hear of it.
+            self.stop_blueprint(
+                f"{self.config.instance_name or self.name} cannot provide its files: {error}"
+            )
 
     def _stop_for_usd(self, report: str) -> None:
         self.stop_blueprint(
