@@ -28,7 +28,7 @@ from dimos.core.hardware_files import (
     hardware_file_topics,
 )
 from dimos.core.transport_factory import make_transport
-from dimos.msgs.files.FileInfo import FileInfo
+from dimos.msgs.files.File import File
 from dimos.robot.assets.usd_utils.assets import asset_hash, is_asset_hash
 from dimos.robot.assets.usd_utils.pxr import load_pxr
 from dimos.utils.logging_config import setup_logger
@@ -41,8 +41,8 @@ HARDWARE_FILES_CACHE = CACHE_DIR / "hardware_files"
 def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> Path:
     """The local ``hardware.usda`` of the HardwareModule in ``namespace``, with every file it reaches beside it."""
     request_topic, response_topic = hardware_file_topics(namespace)
-    requests = make_transport(request_topic, FileInfo)
-    responses = make_transport(response_topic, FileInfo)
+    requests = make_transport(request_topic, File)
+    responses = make_transport(response_topic, File)
     requests.start()
     responses.start()
     try:
@@ -65,7 +65,7 @@ def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> 
 class _Fetching:
     """Fire-and-forget requests for whatever the tree still lacks, re-walked on every reply until nothing is outstanding."""
 
-    def __init__(self, namespace: str, cache: Path, publish: Callable[[FileInfo], None]) -> None:
+    def __init__(self, namespace: str, cache: Path, publish: Callable[[File], None]) -> None:
         self.namespace = namespace
         self.cache = cache
         self.done = threading.Event()
@@ -82,12 +82,12 @@ class _Fetching:
         self._linked: set[tuple[Path, str, Path]] = set()
         self.tree = cache
 
-    def on_reply(self, reply: FileInfo) -> None:
+    def on_reply(self, reply: File) -> None:
         with self._lock:
             if self.done.is_set():
                 return
             try:
-                if reply.content is not None:
+                if reply.data is not None:
                     _store(self.cache, reply)
                 if reply.sha256 is None:
                     if reply.uri != HARDWARE_USD and reply.uri not in self._unprovided:
@@ -98,7 +98,7 @@ class _Fetching:
                 else:
                     self._latest[reply.uri] = reply.sha256
                     self._unprovided.discard(reply.uri)
-                if reply.uri == HARDWARE_USD and reply.content is None:
+                if reply.uri == HARDWARE_USD and reply.data is None:
                     # The module announces hardware.usda when it starts, so what was asked before then is asked again.
                     self._asked.clear()
             except Exception as error:
@@ -127,7 +127,7 @@ class _Fetching:
         self.failure = error
         self.done.set()
 
-    def _walk(self) -> list[FileInfo]:
+    def _walk(self) -> list[File]:
         """The requests the tree still needs, from ``hardware.usda`` down through every layer it reaches."""
         if HARDWARE_USD in self._unprovided:
             raise RuntimeError(
@@ -135,9 +135,9 @@ class _Fetching:
             )
         root = self._kept(HARDWARE_USD, None)
         if root is None:
-            return [FileInfo(HARDWARE_USD)]
+            return [File(HARDWARE_USD)]
         self.tree = root.parent
-        wanted: list[FileInfo] = []
+        wanted: list[File] = []
         visited = {HARDWARE_USD}
         layers = [(HARDWARE_USD, root)]
         while layers:
@@ -148,7 +148,7 @@ class _Fetching:
                 visited.add(reached)
                 kept = self._kept(reached, declared)
                 if kept is None:
-                    wanted.append(FileInfo(reached, _held(self.tree, reached)))
+                    wanted.append(File(reached, sha256=_held(self.tree, reached)))
                     continue
                 if (self.tree, reached, kept) not in self._linked:
                     _link(self.tree, reached, kept)
@@ -181,18 +181,18 @@ def _hex(sha256: str | None) -> str:
     return str(sha256).partition(":")[2]
 
 
-def _store(cache: Path, reply: FileInfo) -> Path:
+def _store(cache: Path, reply: File) -> Path:
     """Where the reply's file is kept, written there if it was not yet."""
     stored = cache / _hex(reply.sha256) / posixpath.basename(reply.uri)
     if stored.is_file():
         return stored
-    if reply.content is None:
+    if reply.data is None:
         raise ValueError(f"{reply.uri!r} came as a header, but {stored} is not kept here")
-    if asset_hash(reply.content) != reply.sha256:
+    if asset_hash(reply.data) != reply.sha256:
         raise ValueError(f"{reply.uri!r} does not hash to the {reply.sha256} it came with")
     stored.parent.mkdir(parents=True, exist_ok=True)
     partial = stored.with_name(f".{stored.name}.{uuid.uuid4().hex}")
-    partial.write_bytes(reply.content)
+    partial.write_bytes(reply.data)
     os.replace(partial, stored)
     return stored
 

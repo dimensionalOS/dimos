@@ -24,7 +24,7 @@ from dimos.core.hardware_file_client import fetch_hardware_files
 from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles, hardware_file_topics
 from dimos.core.test_hardware_files import _FOREARM, _HULL, _robot
 from dimos.core.transport_factory import make_transport
-from dimos.msgs.files.FileInfo import FileInfo
+from dimos.msgs.files.File import File
 from dimos.robot.assets.usd_utils.assets import asset_hash, resolve_usd_assets
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 
@@ -40,8 +40,8 @@ def _providing(robot: Path, namespace: str) -> Iterator[tuple[HardwareFiles, Cal
     )
     request_topic, response_topic = hardware_file_topics(namespace)
     requests, responses = (
-        make_transport(request_topic, FileInfo),
-        make_transport(response_topic, FileInfo),
+        make_transport(request_topic, File),
+        make_transport(response_topic, File),
     )
     requests.start()
     responses.start()
@@ -82,10 +82,10 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
         skin = forearm.GetChild("skin").GetAttribute("inputs:file").Get().resolvedPath
         assert Path(skin).read_bytes() == b"png"
 
-        listening = make_transport(f"/{namespace}/hardware_file_response", FileInfo)
+        listening = make_transport(f"/{namespace}/hardware_file_response", File)
         listening.start()
         unsubscribe = listening.subscribe(
-            lambda reply: fetched.append(reply.uri) if reply.content is not None else None
+            lambda reply: fetched.append(reply.uri) if reply.data is not None else None
         )
         try:
             assert fetch_hardware_files(namespace, cache) == usd
@@ -171,20 +171,20 @@ def test_a_layer_that_names_itself_is_fetched_once_and_one_not_provided_is_skipp
     namespace = f"files_{uuid.uuid4().hex[:8]}"
     request_topic, response_topic = hardware_file_topics(namespace)
     requests, responses = (
-        make_transport(request_topic, FileInfo),
-        make_transport(response_topic, FileInfo),
+        make_transport(request_topic, File),
+        make_transport(response_topic, File),
     )
     requests.start()
     responses.start()
     asked: list[str] = []
 
-    def answer(request: FileInfo) -> None:
+    def answer(request: File) -> None:
         asked.append(request.uri)
         content = layers.get(request.uri)
         if content is None:
-            responses.publish(FileInfo(request.uri))
+            responses.publish(File(request.uri))
             return
-        responses.publish(FileInfo(request.uri, asset_hash(content), content))
+        responses.publish(File(request.uri, content, asset_hash(content)))
 
     unsubscribe = requests.subscribe(answer)
     try:

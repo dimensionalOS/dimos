@@ -376,6 +376,7 @@ def test_render_file_request_serves_the_urdf_and_only_files_it_names(
         asyncio.run(module.handle_render_file_request(String(request)))
 
     assert [file.uri for file in sent] == [str(urdf), cube, texture]
+    assert sent[0].data is not None
     assert f'filename="{cube}"' in sent[0].data.decode()
     assert File.lcm_decode(sent[1].lcm_encode()).data == Path(cube).read_bytes()
     assert sent[2].data == b"png bytes"
