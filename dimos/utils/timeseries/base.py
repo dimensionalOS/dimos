@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from math import inf
 import time
 from typing import TYPE_CHECKING, Generic, TypeVar
 
@@ -226,19 +227,22 @@ class TimeSeriesStore(Generic[T], ABC):
         loop: bool = False,
     ) -> Iterator[tuple[float, T]]:
         """Iterate over (timestamp, data) tuples with optional seek/duration."""
-        first = self.first_timestamp()
-        if first is None:
-            return
-
-        if from_timestamp is not None:
-            first, seek = from_timestamp, 0.0
-        window = RecordingWindow.from_offsets(first, seek or 0.0, duration)
-        start = window.start if seek is not None else None
-        end = window.end if duration is not None else None
+        window = RecordingWindow.for_replay(
+            self.first_timestamp, seek=seek, duration=duration, from_timestamp=from_timestamp
+        )
+        start = (
+            None
+            if window.start == -inf or (seek is None and from_timestamp is None)
+            else window.start
+        )
+        end = None if window.end == inf else window.end
 
         while True:
-            yield from self._iter_items(start=start, end=end)
-            if not loop:
+            emitted = False
+            for item in self._iter_items(start=start, end=end):
+                emitted = True
+                yield item
+            if not loop or not emitted:
                 break
 
     def iterate(

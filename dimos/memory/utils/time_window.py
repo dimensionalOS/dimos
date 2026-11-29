@@ -29,6 +29,19 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
+def recording_start(store: Store) -> float | None:
+    """The earliest timestamp of any non-empty stream: what seek and duration count from."""
+    starts: list[float] = []
+    for name in store.list_streams():
+        try:
+            ts = store.stream(name).first_ts()
+        except (ImportError, AttributeError):
+            continue
+        if ts is not None:
+            starts.append(ts)
+    return min(starts, default=None)
+
+
 @dataclass(frozen=True)
 class RecordingWindow:
     """Absolute interval [start, end) that every stream of a recording is cut to."""
@@ -38,8 +51,8 @@ class RecordingWindow:
 
     @classmethod
     def from_store(cls, store: Store, seek: float, duration: float | None) -> RecordingWindow:
-        """Measure seek and duration from the recording start, as ``Store.replay`` does."""
-        return cls.for_replay(lambda: store.replay().first_ts(), seek=seek, duration=duration)
+        """Measure seek and duration from the recording start."""
+        return cls.for_replay(lambda: recording_start(store), seek=seek, duration=duration)
 
     @classmethod
     def for_replay(

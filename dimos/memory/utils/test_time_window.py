@@ -70,10 +70,8 @@ def test_adjacent_fractional_clips_share_one_epoch_boundary(session: Store) -> N
         stream.append(index, ts=origin + offset)
 
     def clip(seek: float) -> list[int]:
-        return [
-            frame
-            for _, frame in session.replay(seek=seek, duration=0.2).stream("camera").iterate_ts()
-        ]
+        window = RecordingWindow.from_store(session, seek, 0.2)
+        return [obs.data for obs in window.apply(stream)]
 
     assert clip(0.4) == [1]
     assert clip(0.4 + 0.2) == [2]

@@ -14,11 +14,14 @@
 """Tests for TimeSeriesStore implementations."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 from reactivex import operators as ops
 
 from dimos.types.timestamped import Timestamped
+from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 from dimos.utils.timeseries.base import TimeSeriesStore
 from dimos.utils.timeseries.inmemory import InMemoryStore
 
@@ -388,3 +391,19 @@ class TestCollectionAPI:
         # [2.0, 4.0) should include b, c
         result = store.slice_by_time(2.0, 4.0)
         assert result == [SampleData("b", 2.0), SampleData("c", 3.0)]
+
+
+@pytest.mark.parametrize("backend", ["memory", "pickle"])
+def test_absolute_window_skips_first_timestamp_and_excludes_end(
+    backend: str, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    store: TimeSeriesStore[SampleData] = (
+        InMemoryStore() if backend == "memory" else LegacyPickleStore(tmp_path)
+    )
+    store.save(SampleData("a", 10.0), SampleData("b", 10.4), SampleData("c", 10.6))
+    spy = mocker.spy(store, "first_timestamp")
+
+    assert [item.value for _, item in store.iterate_items(from_timestamp=10.4, duration=0.2)] == [
+        "b"
+    ]
+    assert spy.call_count == 0

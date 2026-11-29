@@ -46,9 +46,8 @@ from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 T = TypeVar("T")
 
 
-# Shared SqliteStore per .db path — ReplayConnection opens three adapters
-# (lidar, odom, color_image) for the same dataset, so sharing a connection
-# avoids redundant opens.
+# Shared SqliteStore per .db path: several adapters often open the same
+# dataset, so sharing a connection avoids redundant opens.
 _stores: dict[str, SqliteStore] = {}
 
 
@@ -251,10 +250,7 @@ class MemoryReplayAdapter(Generic[T]):
             yield data
 
     def first_timestamp(self) -> float | None:
-        try:
-            return float(self._stream.order_by("ts").first().ts)
-        except LookupError:
-            return None
+        return cast("float | None", self._stream.first_ts())
 
     def first(self) -> T | None:
         try:
