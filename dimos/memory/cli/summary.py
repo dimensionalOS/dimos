@@ -80,23 +80,28 @@ def main(
             typer.echo(store.summary())
         return
 
+    import sqlite3
+
     from rich.console import Console
     from rich.progress import Progress
     from rich.table import Table
 
     rows: list[tuple[str, int, float | None, float | None, int, str, int]] = []
-    with store, Progress(transient=True) as prog:
-        names = store.list_streams()
-        poses = store.pose_counts()
-        task = prog.add_task("scanning", total=len(names))
-        for name in names:
-            prog.update(task, description=name)
-            stream: Stream[Any] = store.stream(name)
-            n = stream.count()
-            t0, t1 = stream.get_time_range() if n else (None, None)
-            size, type_name = stream.size_bytes() or 0, _type_name(stream.data_type)
-            rows.append((name, n, t0, t1, size, type_name, poses[name]))
-            prog.advance(task)
+    try:
+        with store, Progress(transient=True) as prog:
+            names = store.list_streams()
+            poses = store.pose_counts()
+            task = prog.add_task("scanning", total=len(names))
+            for name in names:
+                prog.update(task, description=name)
+                stream: Stream[Any] = store.stream(name)
+                n = stream.count()
+                t0, t1 = stream.get_time_range() if n else (None, None)
+                size, type_name = stream.size_bytes() or 0, _type_name(stream.data_type)
+                rows.append((name, n, t0, t1, size, type_name, poses[name]))
+                prog.advance(task)
+    except (FileNotFoundError, sqlite3.DatabaseError) as exc:
+        raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
     rows.sort(key=lambda r: r[4], reverse=True)
 
     table = Table(title=db_path.name)

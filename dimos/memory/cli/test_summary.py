@@ -395,3 +395,58 @@ def test_packaged_recording_consumers_redirect_and_guard_outputs(
             res = runner.invoke(cli_app, args)
             assert res.exit_code == 2 and "Checkpoint" in res.output
         assert not wal_state.exists()
+
+
+def test_external_component_failure_leaves_outputs_retryable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dimos.msgs.nav_msgs.Odometry import Odometry
+    from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+    from dimos.utils import data as data_utils
+
+    pkg = tmp_path / "pkg"
+    sub = pkg / "session"
+    sub.mkdir(parents=True)
+    db, blob = sub / "meta.db", sub / "ext #1.db"
+    with SqliteStore(path=db) as writer:
+        writer.stream("lidar", PointCloud2).append(
+            PointCloud2.from_numpy(np.ones((1, 3)), frame_id="world", timestamp=1.0), ts=1.0
+        )
+        od = Odometry(ts=1.0, frame_id="world")
+        od.pose.pose.position.x = 4.0
+        writer.stream("odom", Odometry).append(od, ts=1.0)
+        writer.stream("z_notes", str, blob_store=SqliteBlobStore(path=str(blob))).append(
+            "v1", ts=1.0
+        )
+
+    state = tmp_path / "state"
+    renamed = tmp_path / "new_sub" / "renamed.db"
+    preexisting = tmp_path / "existing.db"
+    preexisting.write_bytes(b"keep")
+    runner = CliRunner()
+    with closing(sqlite3.connect(blob)) as ext_writer:
+        ext_writer.execute("PRAGMA journal_mode=WAL")
+        ext_writer.execute("PRAGMA wal_autocheckpoint=0")
+        raw = ext_writer.execute("SELECT data FROM z_notes_blob").fetchone()[0]
+        ext_writer.execute("UPDATE z_notes_blob SET data=?", (raw.replace(b"v1", b"v2"),))
+        ext_writer.commit()
+        monkeypatch.setenv("DIMOS_DATA_DIR", str(pkg))
+        monkeypatch.setattr(data_utils, "STATE_DIR", state)
+        for args in (
+            ["mem", "summary", str(db)],
+            ["mem", "rerun", str(db), "--no-gui"],
+            ["map", "pose-fill", str(db)],
+            ["map", "rename", str(db), "--out", str(renamed)],
+            ["map", "rename", str(db), "--out", str(preexisting)],
+        ):
+            assert runner.invoke(cli_app, args).exit_code != 0
+        assert not state.exists() and not renamed.parent.exists()
+        assert preexisting.read_bytes() == b"keep"
+
+    assert runner.invoke(cli_app, ["map", "pose-fill", str(db)]).exit_code == 0
+    assert runner.invoke(cli_app, ["map", "rename", str(db), "--out", str(renamed)]).exit_code == 0
+    with open_dataset(state / "session" / "meta_posed.db") as posed:
+        assert posed.stream("lidar").first().pose.position.x == 4.0
+        assert posed.stream("z_notes").first().data == "v2"
+    with open_dataset(renamed) as copied:
+        assert copied.stream("z_notes").first().data == "v2"

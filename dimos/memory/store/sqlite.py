@@ -15,9 +15,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sqlite3
+import tempfile
 from typing import Annotated, Any
 
 from pydantic import BeforeValidator
@@ -38,9 +40,29 @@ from dimos.memory.utils.sqlite import (
 from dimos.memory.utils.validation import validate_identifier
 from dimos.memory.vectorstore.base import VectorStore
 from dimos.memory.vectorstore.sqlite import SqliteVectorStore
-from dimos.utils.data import is_packaged_data
+from dimos.utils.data import is_packaged_data, writable_data_path
 
 SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
+
+
+@contextmanager
+def stage_sqlite_output(path: str | Path) -> Iterator[SqliteStore]:
+    """Write a new SQLite recording in a sibling temp dir and publish it on clean exit."""
+    dest = writable_data_path(path)
+    anchor = next(p for p in dest.resolve().parents if p.exists())
+    with tempfile.TemporaryDirectory(dir=anchor, prefix=f".{dest.name}.") as tmp:
+        staged = Path(tmp) / dest.name
+        with SqliteStore(path=staged) as store:
+            yield store
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(staged, dest)
+        except FileExistsError:
+            raise
+        except OSError:
+            if dest.exists() or dest.is_symlink():
+                raise FileExistsError(f"Output already exists: {dest}") from None
+            staged.replace(dest)
 
 
 class SqliteStoreConfig(StoreConfig):

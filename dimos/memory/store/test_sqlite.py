@@ -14,11 +14,15 @@
 
 """Read-only SQLite store access."""
 
+from contextlib import closing
 from pathlib import Path
+import shutil
 import sqlite3
 
 import pytest
+from typer.testing import CliRunner
 
+from dimos.cli.dimos import main as cli_app
 from dimos.memory.store.sqlite import SqliteStore
 
 
@@ -74,3 +78,54 @@ def test_packaged_recording_with_outstanding_wal_is_rejected(tmp_path, monkeypat
         monkeypatch.setenv("DIMOS_DATA_DIR", str(tmp_path))
         with pytest.raises(sqlite3.OperationalError, match="Checkpoint"):
             SqliteStore(path=path)
+
+
+def test_packaged_recording_with_hot_rollback_journal_is_rejected(tmp_path, monkeypatch) -> None:
+    seed = tmp_path / "seed.db"
+    with SqliteStore(path=seed) as writer:
+        writer.stream("measure", int).append(17, ts=1.0)
+    with closing(sqlite3.connect(seed)) as conn:
+        conn.execute("PRAGMA journal_mode=DELETE")
+        conn.executemany(
+            "INSERT INTO measure(ts, value) VALUES (?, 17)", ((i,) for i in range(2, 6002))
+        )
+        conn.commit()
+        conn.execute("PRAGMA cache_size=4")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE measure SET value=91")
+        pkg = tmp_path / "pkg"
+        pkg.mkdir()
+        target = pkg / "capture #1.db"
+        shutil.copyfile(seed, target)
+        shutil.copyfile(f"{seed}-journal", f"{target}-journal")
+        conn.rollback()
+
+    before = (target.read_bytes(), Path(f"{target}-journal").read_bytes())
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(pkg))
+    with pytest.raises(sqlite3.OperationalError, match="journal"):
+        SqliteStore(path=target)
+    out = tmp_path / "copied.db"
+    res = CliRunner().invoke(cli_app, ["map", "rename", str(target), "--out", str(out)])
+    assert res.exit_code == 2 and not out.exists()
+    assert (target.read_bytes(), Path(f"{target}-journal").read_bytes()) == before
+
+
+def test_stage_sqlite_output_discards_partial_write_and_preserves_existing(
+    tmp_path: Path,
+) -> None:
+    from dimos.memory.store.sqlite import stage_sqlite_output
+
+    dest = tmp_path / "nested" / "result.db"
+    with pytest.raises(RuntimeError, match="late failure"), stage_sqlite_output(dest) as staged:
+        staged.stream("values", int).append(11, ts=1.0)
+        raise RuntimeError("late failure")
+    assert not dest.parent.exists()
+
+    with stage_sqlite_output(dest) as staged:
+        staged.stream("values", int).append(29, ts=2.0)
+    before = dest.read_bytes()
+    with pytest.raises(FileExistsError), stage_sqlite_output(dest) as staged:
+        staged.stream("values", int).append(99, ts=3.0)
+    assert dest.read_bytes() == before
+    with SqliteStore(path=dest, read_only=True) as reader:
+        assert [obs.data for obs in reader.stream("values")] == [29]

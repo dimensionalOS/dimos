@@ -136,12 +136,10 @@ def render_store(
     from dimos.visualization.rerun.init import rerun_init
 
     src = getattr(store.config, "path", None)
-    if out is None:
-        out = str(generated_sibling(Path(src or "store").with_suffix(".rrd")))
-    else:
+    if out is not None:
         writable_data_path(out)
-    if src:
-        check_recording_output(src, out, store=store)
+        if src:
+            check_recording_output(src, out, store=store)
 
     base = root.strip("/") if root else ""
 
@@ -175,6 +173,10 @@ def render_store(
     renderable = [entry for entry in renderable if entry[0] not in paired]
 
     t0 = min((first.ts for _, _, first in renderable), default=None)
+    if out is None:
+        out = str(generated_sibling(Path(src or "store").with_suffix(".rrd")))
+        if src:
+            check_recording_output(src, out, store=store)
     if t0 is None:
         print("nothing renderable in this store")
         return out

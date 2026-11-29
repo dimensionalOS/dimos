@@ -68,6 +68,8 @@ def main(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
+    import sqlite3
+
     import rerun as rr
 
     from dimos.memory.cli.dataset import check_recording_output, open_cli_dataset
@@ -87,6 +89,14 @@ def main(
             raise typer.BadParameter(
                 "Marker replay requires a color_image stream", param_hint="DATASET"
             )
+        try:
+            window = RecordingWindow.from_store(store, seek, duration)
+            color_image = window.apply(store.stream("color_image", Image))
+            lidar = (
+                window.apply(store.stream("lidar", PointCloud2)) if "lidar" in store.streams else ()
+            )
+        except (FileNotFoundError, sqlite3.DatabaseError) as exc:
+            raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
         if out is None:
             out = generated_sibling(Path.cwd() / f"{db_path.stem}.rrd")
             check_recording_output(db_path, out, store=store)
@@ -100,10 +110,6 @@ def main(
         pinhole = cam_info.to_rerun()
         assert not isinstance(pinhole, list)
         rr.log("world/camera", pinhole, static=True)
-
-        window = RecordingWindow.from_store(store, seek, duration)
-        color_image = window.apply(store.stream("color_image", Image))
-        lidar = window.apply(store.stream("lidar", PointCloud2)) if "lidar" in store.streams else ()
 
         # Pass 1: robot base pose over time (from lidar.pose).
         for lidar_obs in lidar:

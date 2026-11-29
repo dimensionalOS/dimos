@@ -34,7 +34,7 @@ import typer
 
 from dimos.memory.cli.dataset import check_recording_output
 from dimos.memory.codecs.base import resolve_payload_type
-from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.store.sqlite import SqliteStore, stage_sqlite_output
 from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.sqlite import RecordingRegistryError, connect_to_recording
@@ -115,14 +115,14 @@ def main(
 ) -> None:
     """Copy a recording into a new .db, renaming and/or dropping streams."""
     writable_data_path(out)
-    if out.exists():
+    if out.exists() or out.is_symlink():
         raise typer.BadParameter(f"Output already exists: {out}")
 
     rename_map = _parse_renames(rename)
     try:
         src_path = resolve_named_path(dataset, ".db")
         payload_types = _stream_payload_types(src_path)
-    except (FileNotFoundError, RecordingRegistryError, sqlite3.OperationalError) as exc:
+    except (FileNotFoundError, RecordingRegistryError, sqlite3.DatabaseError) as exc:
         raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
     check_recording_output(src_path, out)
     print(f"analizing dataset {src_path}")
@@ -147,24 +147,34 @@ def main(
             )
         seen[dst_name] = src_name
 
-    print("rename plan:")
-    for src_name in payload_types:
-        if src_name in drop_set:
-            print(f"  {src_name:>16s} ✗ (dropped)")
-        else:
-            dst_name = kept[src_name]
-            arrow = "→" if src_name != dst_name else " "
-            print(f"  {src_name:>16s} {arrow} {dst_name}")
-    print()
-
-    src = SqliteStore(path=str(src_path), read_only=True)
+    try:
+        src = SqliteStore(path=str(src_path), read_only=True)
+    except (FileNotFoundError, RecordingRegistryError, sqlite3.DatabaseError) as exc:
+        raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
     with src:
-        window = RecordingWindow.from_store(src, seek, duration)
-        dst = SqliteStore(path=str(out))
-        with dst:
+        try:
+            window = RecordingWindow.from_store(src, seek, duration)
+            sources = {
+                src_name: window.apply(src.stream(src_name, payload_types[src_name]))
+                for src_name in kept
+            }
+        except (FileNotFoundError, RecordingRegistryError, sqlite3.DatabaseError) as exc:
+            raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
+
+        print("rename plan:")
+        for src_name in payload_types:
+            if src_name in drop_set:
+                print(f"  {src_name:>16s} ✗ (dropped)")
+            else:
+                dst_name = kept[src_name]
+                arrow = "→" if src_name != dst_name else " "
+                print(f"  {src_name:>16s} {arrow} {dst_name}")
+        print()
+
+        with stage_sqlite_output(out) as dst:
             for src_name, dst_name in kept.items():
                 ptype = payload_types[src_name]
-                src_s: Stream[Any] = window.apply(src.stream(src_name, ptype))
+                src_s = sources[src_name]
                 dst_s: Stream[Any] = dst.stream(dst_name, ptype)
                 total = src_s.count()
                 cb = progress(total, f"{dst_name:>16s}")

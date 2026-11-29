@@ -42,6 +42,7 @@ from dimos.utils.data import generated_sibling, resolve_named_path, writable_dat
 # `dimos map --help` stays fast. See test_cli_startup.py.
 if TYPE_CHECKING:
     from dimos.memory.backend import Backend
+    from dimos.memory.store.sqlite import SqliteStore
     from dimos.memory.stream import Stream
     from dimos.memory.type.observation import Observation
     from dimos.msgs.geometry_msgs.Transform import Transform
@@ -86,6 +87,92 @@ def pose_fill(
     return stream.align(pose_stream, tolerance=tolerance).map(_fill)
 
 
+def _new_pose_fill_dest(dest_path: str | Path) -> Path:
+    dest_p = writable_data_path(dest_path)
+    if dest_p.exists() or dest_p.is_symlink():
+        raise FileExistsError(
+            f"{dest_p} already exists — refusing to append into it (stale rows would "
+            "collide on ts). Delete it (and any -wal/-shm sidecars) first."
+        )
+    return dest_p
+
+
+def _open_pose_fill_streams(
+    src: SqliteStore,
+    *,
+    target: str,
+    pose_source: str,
+    streams: list[str] | None,
+    seek: float,
+    duration: float | None,
+) -> tuple[RecordingWindow, Stream[Any], list[tuple[str, Stream[Any], Backend[Any]]]]:
+    available = src.list_streams()
+    names = streams if streams is not None else available
+    if target not in names:
+        raise ValueError(f"target stream {target!r} not in {names}")
+    if pose_source not in available:
+        raise ValueError(f"pose_source stream {pose_source!r} not found in source dataset")
+    missing = sorted(set(names) - set(available))
+    if missing:
+        raise ValueError(f"streams not found in source dataset: {missing}")
+
+    window = RecordingWindow.from_store(src, seek, duration)
+    pose_s = window.apply(src.stream(pose_source)).order_by("ts")
+    selected = [
+        (name, stream := src.stream(name), cast("Backend[Any]", stream._source)) for name in names
+    ]
+    return window, pose_s, selected
+
+
+def _write_pose_fill(
+    dest_p: Path,
+    window: RecordingWindow,
+    pose_s: Stream[Any],
+    selected: list[tuple[str, Stream[Any], Backend[Any]]],
+    *,
+    target: str,
+    tolerance: float,
+) -> dict[str, int]:
+    from dimos.memory.store.sqlite import stage_sqlite_output
+
+    written: dict[str, int] = {}
+    with stage_sqlite_output(dest_p) as dest:
+        for name, src_stream, src_b in selected:
+            dest_b = cast(
+                "Backend[Any]", dest.stream(name, src_b.data_type, codec=src_b.codec)._source
+            )
+
+            # Re-posed observations for the target (ids preserved from source, so
+            # the source blob still resolves); plain metadata for everything else.
+            if name == target:
+                rows: Iterable[Observation[Any]] = pose_fill(
+                    window.apply(src_stream).order_by("ts"),
+                    pose_s,
+                    tolerance=tolerance,
+                )
+            else:
+                rows = window.apply(src_stream).order_by("ts")
+
+            scalar = src_b.data_type in (int, float)
+            n = 0
+            for obs in rows:
+                blob = (
+                    None
+                    if scalar or src_b.blob_store is None
+                    else src_b.blob_store.get(name, obs.id)
+                )
+                row_id = dest_b.metadata_store.insert(obs)
+                if blob is not None:
+                    assert dest_b.blob_store is not None
+                    dest_b.blob_store.put(name, row_id, blob)
+                n += 1
+            commit = getattr(dest_b.metadata_store, "commit", None)
+            if commit is not None:
+                commit()
+            written[name] = n
+    return written
+
+
 def pose_fill_db(
     src_path: str | Path,
     dest_path: str | Path,
@@ -109,64 +196,19 @@ def pose_fill_db(
     """
     from dimos.memory.store.sqlite import SqliteStore
 
-    dest_p = writable_data_path(dest_path)
-    if dest_p.exists():
-        raise FileExistsError(
-            f"{dest_p} already exists — refusing to append into it (stale rows would "
-            "collide on ts). Delete it (and any -wal/-shm sidecars) first."
-        )
-
-    written: dict[str, int] = {}
+    dest_p = _new_pose_fill_dest(dest_path)
     with SqliteStore(path=str(src_path), read_only=True) as src:
-        available = src.list_streams()
-        names = streams if streams is not None else available
-        if target not in names:
-            raise ValueError(f"target stream {target!r} not in {names}")
-        if pose_source not in available:
-            raise ValueError(f"pose_source stream {pose_source!r} not found in source dataset")
-        missing = sorted(set(names) - set(available))
-        if missing:
-            raise ValueError(f"streams not found in source dataset: {missing}")
-
-        window = RecordingWindow.from_store(src, seek, duration)
-        # Validate the full selection before creating a destination that would block retries.
-        with SqliteStore(path=str(dest_path)) as dest:
-            for name in names:
-                src_b = cast("Backend[Any]", src.stream(name)._source)
-                dest_b = cast(
-                    "Backend[Any]", dest.stream(name, src_b.data_type, codec=src_b.codec)._source
-                )
-
-                # Re-posed observations for the target (ids preserved from source, so
-                # the source blob still resolves); plain metadata for everything else.
-                if name == target:
-                    rows: Iterable[Observation[Any]] = pose_fill(
-                        window.apply(src.stream(name)).order_by("ts"),
-                        window.apply(src.stream(pose_source)).order_by("ts"),
-                        tolerance=tolerance,
-                    )
-                else:
-                    rows = window.apply(src.stream(name)).order_by("ts")
-
-                scalar = src_b.data_type in (int, float)
-                n = 0
-                for obs in rows:
-                    blob = (
-                        None
-                        if scalar or src_b.blob_store is None
-                        else src_b.blob_store.get(name, obs.id)
-                    )
-                    row_id = dest_b.metadata_store.insert(obs)
-                    if blob is not None:
-                        assert dest_b.blob_store is not None
-                        dest_b.blob_store.put(name, row_id, blob)
-                    n += 1
-                commit = getattr(dest_b.metadata_store, "commit", None)
-                if commit is not None:
-                    commit()
-                written[name] = n
-
-    return written
+        window, pose_s, selected = _open_pose_fill_streams(
+            src,
+            target=target,
+            pose_source=pose_source,
+            streams=streams,
+            seek=seek,
+            duration=duration,
+        )
+        return _write_pose_fill(
+            dest_p, window, pose_s, selected, target=target, tolerance=tolerance
+        )
 
 
 def main(
@@ -188,35 +230,47 @@ def main(
     ),
 ) -> None:
     """Copy a recording, baking nearest pose_source poses into the target stream."""
-    from contextlib import closing
     import sqlite3
 
     from dimos.memory.cli.dataset import check_recording_output
-    from dimos.memory.utils.sqlite import RecordingRegistryError, connect_to_recording
+    from dimos.memory.store.sqlite import SqliteStore
+    from dimos.memory.utils.sqlite import RecordingRegistryError
 
+    names = [s.strip() for s in streams.split(",")] if streams else None
     try:
         src = resolve_named_path(dataset, ".db")
-        with closing(connect_to_recording(src, read_only=True)):
-            pass
-    except (FileNotFoundError, RecordingRegistryError, sqlite3.OperationalError) as exc:
+        store = SqliteStore(path=str(src), read_only=True)
+    except (FileNotFoundError, RecordingRegistryError, sqlite3.DatabaseError) as exc:
         raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
-    dest = Path(out) if out else generated_sibling(src.with_name(f"{src.stem}_posed.db"))
-    check_recording_output(src, dest)
-    names = [s.strip() for s in streams.split(",")] if streams else None
-    print(f"pose-filling {src.name}: {target!r} <- nearest {pose_source!r} (±{tolerance}s)")
-    try:
-        written = pose_fill_db(
-            src,
-            dest,
-            target=target,
-            pose_source=pose_source,
-            tolerance=tolerance,
-            streams=names,
-            seek=seek,
-            duration=duration,
-        )
-    except (FileNotFoundError, RecordingRegistryError, sqlite3.OperationalError) as exc:
-        raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
+
+    with store:
+        if out is not None:
+            dest = Path(out)
+            check_recording_output(src, dest, store=store)
+            dest_p = _new_pose_fill_dest(dest)
+        try:
+            window, pose_s, selected = _open_pose_fill_streams(
+                store,
+                target=target,
+                pose_source=pose_source,
+                streams=names,
+                seek=seek,
+                duration=duration,
+            )
+        except (FileNotFoundError, RecordingRegistryError, sqlite3.DatabaseError) as exc:
+            raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
+
+        if out is None:
+            dest = generated_sibling(src.with_name(f"{src.stem}_posed.db"))
+            check_recording_output(src, dest, store=store)
+            dest_p = _new_pose_fill_dest(dest)
+        print(f"pose-filling {src.name}: {target!r} <- nearest {pose_source!r} (±{tolerance}s)")
+        try:
+            written = _write_pose_fill(
+                dest_p, window, pose_s, selected, target=target, tolerance=tolerance
+            )
+        except (FileNotFoundError, RecordingRegistryError, sqlite3.DatabaseError) as exc:
+            raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
     for name, n in written.items():
         print(f"  {name}: {n}")
     print(f"wrote {dest}")

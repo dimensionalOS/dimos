@@ -179,6 +179,8 @@ def main(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
+    import sqlite3
+
     import rerun as rr
 
     from dimos.mapping.voxels.module import VoxelMapTransformer
@@ -202,7 +204,10 @@ def main(
         cam_info = _camera_info_static()
         # Resolve which streams to voxelize: all PointCloud2 streams, or the
         # explicit --map-source subset. Validate up front so typos fail fast.
-        pc_streams = [n for n, t in stream_payload_types(store).items() if t is PointCloud2]
+        try:
+            pc_streams = [n for n, t in stream_payload_types(store).items() if t is PointCloud2]
+        except (FileNotFoundError, sqlite3.DatabaseError) as exc:
+            raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
         map_sources = list(map_source) or pc_streams
         if (map or map_final) and (bad := [s for s in map_sources if s not in pc_streams]):
             raise typer.BadParameter(f"--map-source: not PointCloud2 stream(s): {', '.join(bad)}")

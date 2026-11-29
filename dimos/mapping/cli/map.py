@@ -449,6 +449,8 @@ def main(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
+    import sqlite3
+
     import rerun as rr
 
     from dimos.memory.cli.dataset import check_recording_output, open_cli_dataset
@@ -473,12 +475,18 @@ def main(
         needed["--markers"] = "color_image"
         if image_pose is not None:
             needed["--image-pose"] = image_pose
-    for option, name in needed.items():
-        if name not in store.streams:
-            recorded = ", ".join(store.list_streams())
-            raise typer.BadParameter(
-                f"The recording has no {name!r} stream. Recorded: {recorded}", param_hint=option
-            )
+    try:
+        for option, name in needed.items():
+            if name not in store.streams:
+                recorded = ", ".join(store.list_streams())
+                raise typer.BadParameter(
+                    f"The recording has no {name!r} stream. Recorded: {recorded}", param_hint=option
+                )
+            store.stream(name)
+        if "tf" in store.streams:
+            store.stream("tf")
+    except (FileNotFoundError, sqlite3.DatabaseError) as exc:
+        raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
     if out is None:
         out = generated_sibling(Path.cwd() / f"{db_path.stem}.rrd")
     check_recording_output(db_path, out, store=store)

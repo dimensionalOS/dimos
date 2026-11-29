@@ -66,16 +66,31 @@ class RecordingRegistryError(ValueError):
     """The input database does not provide a readable dimOS stream registry."""
 
 
+def _has_hot_journal(journal: Path) -> bool:
+    try:
+        with journal.open("rb") as handle:
+            return handle.read(1) not in (b"", b"\x00")
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise sqlite3.OperationalError(f"Cannot inspect rollback journal {journal}: {exc}") from exc
+
+
 def read_only_sqlite_uri(path: str | Path) -> str:
     resolved = Path(path).resolve()
     uri = f"{resolved.as_uri()}?mode=ro"
     if str(path) != ":memory:" and is_packaged_data(path):
         # Even mode=ro can create -shm and -wal files. An immutable snapshot
-        # needs no sidecars, but SQLite ignores outstanding WAL transactions.
+        # needs no sidecars, but SQLite ignores outstanding WAL and rollback journals.
         for wal in {Path(f"{resolved}-wal"), Path(f"{Path(path)}-wal")}:
             if wal.exists() and wal.stat().st_size:
                 raise sqlite3.OperationalError(
                     f"Checkpoint {path} before packaging it in DIMOS_DATA_DIR"
+                )
+        for journal in {Path(f"{resolved}-journal"), Path(f"{Path(path)}-journal")}:
+            if _has_hot_journal(journal):
+                raise sqlite3.OperationalError(
+                    f"Recover rollback journal for {path} before packaging it in DIMOS_DATA_DIR"
                 )
         return f"{uri}&immutable=1"
     try:
@@ -146,11 +161,13 @@ def open_sqlite_connection(
     else:
         conn = sqlite3.connect(path, check_same_thread=False)
     try:
+        # WAL has one writer; concurrent writer threads outlast the 5s default
+        conn.execute("PRAGMA busy_timeout=30000")
         if not effective_read_only:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
-        # WAL has one writer; concurrent writer threads outlast the 5s default
-        conn.execute("PRAGMA busy_timeout=30000")
+        elif not existing_recording:
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 0")
         conn.enable_load_extension(True)
         sqlite_vec.load(conn)
         conn.enable_load_extension(False)

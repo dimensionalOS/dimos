@@ -45,9 +45,14 @@ def rerun(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
+    import sqlite3
+
     from dimos.memory.cli.dataset import open_cli_dataset
     from dimos.memory.cli.render import render_store
 
     _, store = open_cli_dataset(path, param_hint="PATH")
     with store:
-        render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)
+        try:
+            render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)
+        except sqlite3.DatabaseError as exc:
+            raise typer.BadParameter(str(exc), param_hint="PATH") from exc
