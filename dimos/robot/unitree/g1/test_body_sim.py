@@ -63,11 +63,11 @@ def _providing_hardware_files(module: Any) -> str:
     """Wire ``module``'s hardware_file streams to the topics a blueprint gives them and answer on them; its namespace."""
     from dimos.core.hardware_files import hardware_file_topics
     from dimos.core.transport_factory import make_transport
-    from dimos.msgs.files.FileInfo import FileInfo
+    from dimos.msgs.files.File import File
 
     request_topic, response_topic = hardware_file_topics(module.namespace)
-    module.hardware_file_request.transport = make_transport(request_topic, FileInfo)
-    module.hardware_file_response.transport = make_transport(response_topic, FileInfo)
+    module.hardware_file_request.transport = make_transport(request_topic, File)
+    module.hardware_file_response.transport = make_transport(response_topic, File)
     module.provide_hardware_files()
     return str(module.namespace)
 
