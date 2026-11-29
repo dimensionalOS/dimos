@@ -13,10 +13,13 @@
 # limitations under the License.
 
 import asyncio
+from concurrent.futures import Future
 from dataclasses import replace
 import math
+from pathlib import Path
 import threading
 from typing import Any
+import uuid
 
 import numpy as np
 import pytest
@@ -31,14 +34,17 @@ from dimos.core.coordination.blueprints import (
     autoconnect,
     config_defaults,
 )
-from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.core.coordination.module_coordinator import BlueprintStoppedError, ModuleCoordinator
+from dimos.core.hardware_files import HARDWARE_USD
 from dimos.core.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.core.stream import IO
 from dimos.core.tf_module import TfModule, TfModuleConfig
+from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.joint_transforms import joint_position
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.assets.usd_utils.assets import asset_hash
 from dimos.utils.safe_thread_map import ExceptionGroup
 
 _BODY = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
@@ -789,3 +795,114 @@ def test_a_mount_named_apart_from_its_prim_names_its_frame_and_what_mounts_on_it
 def test_a_role_that_could_be_called_like_a_prim_path_is_refused(role: str, fix: str) -> None:
     with pytest.raises(ValueError, match=fix):
         Arm(instance_name="left/arm", tf_frames_local={role: "arm/base"})
+
+
+# The arm with a mesh's points in its own layer: not a skeleton USD.
+_HEAVY_ARM_USD = _ARM_USD.replace(
+    '    def PhysicsRevoluteJoint "elbow" {',
+    '    def Mesh "shell" {\n        point3f[] points = [(0, 0, 0)]\n    }\n'
+    '    def PhysicsRevoluteJoint "elbow" {',
+)
+
+
+def test_a_usd_that_is_not_a_skeleton_stops_the_blueprint_saying_what_to_change() -> None:
+    solid = autoconnect(Arm.blueprint(usd=UsdModel.from_layer(_HEAVY_ARM_USD))).solidify()
+    parsed = BlueprintConfigParser(solid).parse(environ={}, overrides={"g": {"viewer": "none"}})
+    coordinator = ModuleCoordinator.build(
+        solid, parsed, reserve_rpc_name=f"coordinator_{uuid.uuid4().hex}"
+    )
+    with pytest.raises(
+        BlueprintStoppedError, match=r"arm's USD must be fixed[\s\S]*points on /arm/shell"
+    ):
+        coordinator.loop()
+
+
+@pytest.fixture
+def checks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Future[list[str]], Any]]:
+    """Each skeleton check a module starts, as its future and on_fail, finished by the test."""
+    started: list[tuple[Future[list[str]], Any]] = []
+
+    def enforce(usd: UsdModel, on_fail: Any) -> Future[list[str]]:
+        started.append((Future(), on_fail))
+        return started[-1][0]
+
+    monkeypatch.setattr(hardware_module, "enforce_usd_is_skeleton", enforce)
+    return started
+
+
+def _providing(monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> tuple[Arm, list[File], list[str]]:
+    """An arm providing its files with what it replies and what it stops the blueprint for recorded."""
+    arm = Arm(instance_name="arm", **kwargs)
+    replies: list[File] = []
+    stops: list[str] = []
+    monkeypatch.setattr(arm.hardware_file_response, "publish", replies.append)
+    monkeypatch.setattr(arm.hardware_file_request, "subscribe", lambda _: lambda: None)
+    monkeypatch.setattr(arm, "stop_blueprint", stops.append)
+    arm.provide_hardware_files()
+    return arm, replies, stops
+
+
+def test_its_files_are_held_back_until_its_usd_passes_the_check(
+    checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arm, replies, stops = _providing(monkeypatch)
+    try:
+        arm._on_hardware_file_request(File(HARDWARE_USD))
+        assert replies == []
+
+        ((checked, _),) = checks
+        checked.set_result([])
+        (announced,) = replies
+        assert (announced.uri, announced.data) == (HARDWARE_USD, None)
+        arm._on_hardware_file_request(File(HARDWARE_USD))
+        assert replies[-1].data is not None and stops == []
+    finally:
+        arm.stop()
+
+
+def test_a_failed_check_stops_the_blueprint_and_nothing_is_provided(
+    checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arm, replies, stops = _providing(monkeypatch)
+    try:
+        ((checked, on_fail),) = checks
+        on_fail("the report")
+        checked.set_result(["a problem"])
+        arm._on_hardware_file_request(File(HARDWARE_USD))
+        assert replies == []
+        (stop,) = stops
+        assert "arm's USD must be fixed" in stop and stop.endswith("the report")
+    finally:
+        arm.stop()
+
+
+def test_with_the_check_off_its_files_are_provided_at_once(
+    checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arm, replies, _ = _providing(monkeypatch, check_usd_skeleton=False)
+    try:
+        assert checks == []
+        assert [reply.uri for reply in replies] == [HARDWARE_USD]
+    finally:
+        arm.stop()
+
+
+def test_given_usd_hashes_are_declared_on_the_prims_naming_those_files(tmp_path: Path) -> None:
+    (tmp_path / "shell.usda").write_text(
+        '#usda 1.0\n(defaultPrim = "shell")\ndef Mesh "shell" {}\n'
+    )
+    usd = _ARM_USD.replace(
+        '    def PhysicsRevoluteJoint "elbow" {',
+        '    def Mesh "shell" (prepend references = @shell.usda@) {}\n'
+        '    def PhysicsRevoluteJoint "elbow" {',
+    )
+    given = asset_hash(b"what its generator hashed")
+    arm = Arm(
+        instance_name="arm",
+        usd=UsdModel.from_layer(usd, tmp_path / "arm.usda"),
+        usd_hashes={"shell.usda": given},
+    )
+    try:
+        assert given in arm.get_usd()
+    finally:
+        arm.stop()
