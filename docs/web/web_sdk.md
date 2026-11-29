@@ -559,9 +559,10 @@ The SDK never replays calls. A timeout ends the wait while Python work may conti
 | `status` | Store of the session state. `get()` returns a `SessionStatus`, `subscribe(cb)` calls back on every change and returns an unsubscribe function. |
 | `store` | The channel store. `get(ch)` returns the latest `Slot` or `null`. `subscribe(ch, cb)` fires on every accepted frame. Neither asks the relay for anything. |
 | `watch(robotId)` | Pins the watch to one robot. Resolves with the manifest once it is validated and adopted. Stays pending while the robot is absent. Rejects with `WatchRejectedError` when a newer `watch()` supersedes it or the session closes. |
+| `call(method, args?)` | Calls a public method on the watched robot with named arguments and resolves with its JSON result. See [Calling module methods](#calling-module-methods). |
 | `subscribe(ch, cb)` | Registers a UI-tick callback and asks the relay for the channel in one step. Allowed before a robot or manifest exists. Once a manifest is adopted, a missing or non-rx channel raises an `unknown_channel` session error and stays desired for a later manifest. Returns an unsubscribe function. |
 | `publish(ch, value, { clientTs? })` | Publishes one JSON value on a `publish="shared"` tx channel. Resolves with `{ ch, relayTs, bridgeTs }` (seconds since the epoch) once the bridge published it. See [Publishing](#publishing). |
-| `close()` | Closes the transport, drops every subscription and rejects pending publishes. |
+| `close()` | Closes the transport, drops every subscription and rejects pending publishes and calls. |
 | `rttMs()` | Lowest RTT in milliseconds among the last four matched pongs, or `null` before a measurement. Clears on reconnect. |
 | `topics.setAdaptation(enabled)` | Controls the topic adaptation controller; see [Adapting to a slow link](#adapting-to-a-slow-link) for options and `onSettings` / `stats`. |
 

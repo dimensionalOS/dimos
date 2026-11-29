@@ -28,9 +28,12 @@ from dimos.core.core import rpc
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import Module
 from dimos.core.rpc_client import RPCClient
+from dimos.msgs.files.File import File
+from dimos.msgs.manipulation_msgs.GraspCandidate import GraspCandidate
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.protocol.rpc.spec import RPCSpec
 from dimos.web.cockpit import Rpc, cockpit
+from dimos.web.lcm_codec import rpc_message_input
 from dimos.web.relay_bridge.protocol import PROTOCOL_VERSION, RpcCall, RpcError, RpcMode, RpcResult
 from dimos.web.relay_bridge.relay_bridge_module import RelayBridgeModule
 from dimos.web.relay_bridge.rpc import RpcDispatcher, _arguments
@@ -172,6 +175,21 @@ def test_message_validation_rejects_bad_inputs(args, binary):
             RpcCall(id="1", method="Reader.read", args=args, lcmArgs=binary),
             extract_rpc_info(Reader.read),
         )
+
+
+def test_data_only_custom_wire_without_a_fingerprint():
+    def read(file: File) -> str:
+        return file.uri
+
+    data = File("test.txt", b"hello", ts=1).lcm_encode()
+    call = RpcCall(
+        id="a", method="Reader.read", args={}, lcmArgs={"file": base64.b64encode(data).decode()}
+    )
+    decoded = _arguments(call, extract_rpc_info(read))["file"]
+    assert isinstance(decoded, File)
+    assert (decoded.uri, decoded.data) == ("test.txt", b"hello")
+    assert rpc_message_input(File) == {"wireType": "files.File", "inputs": ["lcm"]}
+    assert rpc_message_input(GraspCandidate) is None
 
 
 def test_trailing_and_truncated_message_bytes_are_invalid():

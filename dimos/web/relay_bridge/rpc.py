@@ -35,7 +35,7 @@ from dimos.orchestration.plain import from_plain
 from dimos.protocol.rpc.rpc_utils import RemoteError, RpcResultEncodingError
 from dimos.protocol.rpc.spec import ORCHESTRATION_METHODS
 from dimos.utils.logging_config import setup_logger
-from dimos.web.lcm_codec import rpc_message_input, schema_class_for
+from dimos.web.lcm_codec import rpc_binary_schema, rpc_message_input, schema_class_for
 from dimos.web.relay_bridge.protocol import (
     MAX_RPC_DATA_BYTES,
     RPC_TIMEOUT,
@@ -110,19 +110,22 @@ def _decode_message(
     name: str, value: Any, binary: bool, annotation: type[Any], message: dict[str, Any]
 ) -> Any:
     generated = schema_class_for(annotation) if "fields" in message["inputs"] else None
+    wire_type = message["wireType"]
     decoded: Any
     if binary:
         payload = base64.b64decode(value, validate=True)
         if base64.b64encode(payload).decode("ascii") != value:
             raise ValueError(f"{name} is not canonical base64")
-        fingerprint = (generated or annotation)._get_packed_fingerprint()
-        if not payload.startswith(fingerprint):
-            raise ValueError(f"{name} has the wrong fingerprint")
+        schema = generated or rpc_binary_schema(wire_type)
+        if wire_type == "visualization_msgs.EntityMarkers" and (
+            len(payload) < 4 or int.from_bytes(payload[:4], "big") != len(payload) - 4
+        ):
+            raise ValueError(f"{name} has an invalid JSON payload length")
         # Generated decoders accept a short final byte array or string. Check
         # the complete wire structure before handing it to a Python wrapper.
-        if generated is not None:
+        if schema is not None:
             stream = BytesIO(payload)
-            wire = generated.lcm_decode(stream)
+            wire = schema.lcm_decode(stream)
             if stream.tell() != len(payload) or wire.lcm_encode() != payload:
                 raise ValueError(f"{name} contains malformed LCM data")
         decoded = annotation.lcm_decode(payload)
@@ -135,8 +138,13 @@ def _decode_message(
         raise ValueError(f"{name} requires a message")
     if not isinstance(decoded, annotation):
         raise TypeError(f"{name} decoder returned the wrong message type")
-    if binary and generated is None and decoded.lcm_encode() != payload:
-        raise ValueError(f"{name} contains malformed LCM data")
+    if binary and schema is None and wire_type != "visualization_msgs.EntityMarkers":
+        encoded = decoded.lcm_encode()
+        # ImuInfo reconstructs its header timestamp from floating point seconds.
+        if len(encoded) != len(payload) or (
+            wire_type != "sensor_msgs.ImuInfo" and encoded != payload
+        ):
+            raise ValueError(f"{name} contains malformed LCM data")
     return decoded
 
 

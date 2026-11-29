@@ -66,6 +66,21 @@ def lcm_type_name(message_type: type[Any]) -> str | None:
     return msg_name if isinstance(msg_name, str) and msg_name.count(".") == 1 else None
 
 
+# These wrappers have dedicated data-only decoders. Some reuse a generated
+# message as the binary carrier while exposing different fields in Python.
+_RPC_CARRIERS = {
+    "agent_msgs.AgentNotice": "std_msgs.String",
+    "agent_msgs.AgentStep": "std_msgs.String",
+    "sim_msgs.Contacts": "std_msgs.String",
+    "nav_msgs.LineSegments3D": "nav_msgs.Path",
+}
+
+
+def rpc_binary_schema(wire_type: str) -> type[Any] | None:
+    carrier = _RPC_CARRIERS.get(wire_type)
+    return lcm_msg_type(carrier) if carrier else None
+
+
 def rpc_message_input(annotation: type[Any] | None) -> dict[str, Any] | None:
     """Only data-only LCM codecs may receive bytes from a viewer."""
     if annotation is None or not callable(getattr(annotation, "lcm_decode", None)):
@@ -80,7 +95,11 @@ def rpc_message_input(annotation: type[Any] | None) -> dict[str, Any] | None:
     try:
         schema_class_for(annotation)
     except ValueError:
-        if wire_type not in {
+        if wire_type not in _RPC_CARRIERS and wire_type not in {
+            "files.File",
+            "shape_msgs.TriangleMesh",
+            "sensor_msgs.ImuInfo",
+            "visualization_msgs.EntityMarkers",
             "trajectory_msgs.JointTrajectory",
             "trajectory_msgs.TrajectoryPoint",
             "trajectory_msgs.TrajectoryStatus",
