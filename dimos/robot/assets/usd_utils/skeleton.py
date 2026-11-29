@@ -147,7 +147,9 @@ def _walk(usd: UsdModel) -> _Walk:
     while skeleton:
         layer = skeleton.pop(0)
         stated = specs.get(layer.identifier, [])
-        walk.problems += _inlined(pxr, layer, stated)
+        # The USD itself is read from text, so its layer is named by where it came from.
+        shown = str(usd.source_path or "the inline USD") if layer is root else layer.identifier
+        walk.problems += _inlined(pxr, layer, shown, stated)
         for where, spec in stated:
             for path in _resolved(layer, spec_asset_paths(pxr, spec)):
                 walk.prim_files.setdefault(where, set()).add(path)
@@ -156,7 +158,7 @@ def _walk(usd: UsdModel) -> _Walk:
         for path in _resolved(layer, layer.subLayerPaths):
             if not is_skeleton(path):
                 walk.problems.append(
-                    f"{layer.identifier} sublayers {path}, which is an extra, but no prim can declare "
+                    f"{shown} sublayers {path}, which is an extra, but no prim can declare "
                     f"a sublayer's sha256: reference it from a prim instead"
                 )
     walk.problems += _physics_in_extras(pxr, extras, specs)
@@ -226,7 +228,7 @@ def _is_a(pxr: Pxr, spec: Spec, schema: Any) -> bool:
     )
 
 
-def _inlined(pxr: Pxr, layer: Layer, specs: Iterable[tuple[str, Spec]]) -> list[str]:
+def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]]) -> list[str]:
     """The heavy data a skeleton layer holds itself (point and index arrays, uv and normal primvars, skinning weights, time samples), each as what to move out."""
     boundable = pxr.Tf.Type.FindByName("UsdGeomBoundable")
     light = set(pxr.UsdGeom.Gprim.GetSchemaAttributeNames(True))
@@ -257,12 +259,12 @@ def _inlined(pxr: Pxr, layer: Layer, specs: Iterable[tuple[str, Spec]]) -> list[
         )
         if heavy:
             problems.append(
-                f"{layer.identifier} is a skeleton layer but holds {', '.join(heavy)} on {where} "
+                f"{shown} is a skeleton layer but holds {', '.join(heavy)} on {where} "
                 f"itself: move that data into its own file, referenced from {where}"
             )
         if animated:
             problems.append(
-                f"{layer.identifier} is a skeleton layer but holds time samples of {', '.join(animated)} "
+                f"{shown} is a skeleton layer but holds time samples of {', '.join(animated)} "
                 f"on {where}: move the animation into its own file, referenced from {where}"
             )
     return problems

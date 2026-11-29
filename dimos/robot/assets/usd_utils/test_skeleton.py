@@ -244,3 +244,18 @@ def test_enforce_reports_on_its_own_thread_and_only_on_failure(tmp_path: Path) -
     ((report, thread),) = failed
     assert thread is not threading.main_thread()
     assert "robot.usda is not a skeleton USD (1 problem(s))" in report and "/robot/hull" in report
+
+
+def test_the_usd_itself_is_named_by_its_file_or_as_inline(tmp_path: Path) -> None:
+    inline = _BODY.replace(
+        '    def Mesh "hull" (',
+        '    def Mesh "inline"\n    {\n        point3f[] points = [(0, 0, 0)]\n    }\n\n    def Mesh "hull" (',
+    )
+    model = _robot(tmp_path, _versioned(inline, "hull", asset_hash(_MESH.encode())))
+    (from_file,) = usd_skeleton_problems(model)
+    assert from_file.startswith(f"{tmp_path / 'robot.usda'} is a skeleton layer")
+    # With no file to resolve from, its mesh is not there either.
+    assert (
+        "the inline USD is a skeleton layer"
+        in usd_skeleton_problems(UsdModel.from_layer(model.usd))[0]
+    )
