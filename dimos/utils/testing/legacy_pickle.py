@@ -17,7 +17,9 @@ Compatible with TimedSensorReplay/TimedSensorStorage file format.
 """
 
 from collections.abc import Callable, Iterator
+from functools import partial
 import glob
+import io
 import os
 from pathlib import Path
 import pickle
@@ -27,7 +29,7 @@ from typing import Any, cast
 import reactivex as rx
 from reactivex.observable import Observable
 
-from dimos.utils.data import get_data, get_data_dir
+from dimos.utils.data import get_data, get_generated_data_dir, writable_data_path
 from dimos.utils.timeseries.base import T, TimeSeriesStore
 
 
@@ -67,32 +69,19 @@ class LegacyPickleStore(TimeSeriesStore[T]):
                       E.g., `Odometry.from_msg`. Saving stores frames unchanged.
         """
         self._name = str(name)
-        self._root_dir: Path | None = None
         self._counter: int = 0
         self._autocast = autocast
 
     def _get_root_dir(self, for_write: bool = False) -> Path:
         """Get root directory, creating on first write if needed."""
-        if self._root_dir is not None:
-            # Ensure directory exists if writing
-            if for_write:
-                self._root_dir.mkdir(parents=True, exist_ok=True)
-            return self._root_dir
-
-        # If absolute path, use directly
-        if Path(self._name).is_absolute():
-            self._root_dir = Path(self._name)
-            if for_write:
-                self._root_dir.mkdir(parents=True, exist_ok=True)
-        elif for_write:
-            # For writing: use get_data_dir and create if needed
-            self._root_dir = get_data_dir(self._name)
-            self._root_dir.mkdir(parents=True, exist_ok=True)
-        else:
-            # For reading: use get_data (handles LFS download)
-            self._root_dir = get_data(self._name)
-
-        return self._root_dir
+        path = Path(self._name)
+        if not path.is_absolute():
+            path = get_generated_data_dir(self._name)
+            if not for_write and not path.is_dir():
+                return get_data(self._name)
+        if for_write:
+            writable_data_path(path).mkdir(parents=True, exist_ok=True)
+        return path
 
     def _iter_files(self) -> Iterator[Path]:
         """Iterate pickle files in sorted order (by number in filename)."""
@@ -131,7 +120,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
             raise RuntimeError(f"File {full_path} already exists")
 
         # Save as (timestamp, data) tuple for legacy compatibility
-        with open(full_path, "wb") as f:
+        with writable_data_path(full_path).open("xb") as f:
             pickle.dump((timestamp, data), f)
 
         self._counter += 1
@@ -147,18 +136,21 @@ class LegacyPickleStore(TimeSeriesStore[T]):
         """Delete not supported for legacy pickle format."""
         raise NotImplementedError("LegacyPickleStore does not support deletion")
 
-    def _iter_items(
-        self, start: float | None = None, end: float | None = None
-    ) -> Iterator[tuple[float, T]]:
-        """Lazy iteration - loads one file at a time.
+    def _decode_pickle_bytes(self, blob: bytes) -> T:
+        raw = pickle.load(io.BytesIO(blob))
+        data = raw[1] if isinstance(raw, tuple) and len(raw) == 2 else raw
+        if self._autocast is not None:
+            data = self._autocast(data)
+        return cast("T", data)
 
-        Handles both timed format (timestamp, data) and non-timed format (just data).
-        For non-timed data, uses file index as synthetic timestamp.
-        """
+    def _iter_entries(
+        self, start: float | None = None, end: float | None = None
+    ) -> Iterator[tuple[float, T, Callable[[], T] | None]]:
         for idx, filepath in enumerate(self._iter_files()):
             try:
                 with open(filepath, "rb") as f:
-                    raw = pickle.load(f)
+                    blob = f.read()
+                raw = pickle.load(io.BytesIO(blob))
 
                 # Handle both timed (timestamp, data) and non-timed (just data) formats
                 if isinstance(raw, tuple) and len(raw) == 2:
@@ -178,7 +170,18 @@ class LegacyPickleStore(TimeSeriesStore[T]):
 
             if self._autocast is not None:
                 data = self._autocast(data)
-            yield (ts, cast("T", data))
+            yield (ts, cast("T", data), partial(self._decode_pickle_bytes, blob))
+
+    def _iter_items(
+        self, start: float | None = None, end: float | None = None
+    ) -> Iterator[tuple[float, T]]:
+        """Lazy iteration - loads one file at a time.
+
+        Handles both timed format (timestamp, data) and non-timed format (just data).
+        For non-timed data, uses file index as synthetic timestamp.
+        """
+        for ts, data, _ in self._iter_entries(start=start, end=end):
+            yield ts, data
 
     def _find_closest_timestamp(
         self, timestamp: float, tolerance: float | None = None
@@ -302,10 +305,10 @@ class LegacyPickleStore(TimeSeriesStore[T]):
 
         Uses stored timestamps from pickle files for timing (not data.ts).
         """
-        from dimos.utils.testing.replay import timed_playback
+        from dimos.utils.testing.replay import _timed_playback_entries
 
         return rx.defer(
-            lambda _: timed_playback(
-                self._clip_rows(seek, duration, from_timestamp), speed=speed, loop=loop
+            lambda _: _timed_playback_entries(
+                self._clip_entries(seek, duration, from_timestamp), speed=speed, loop=loop
             )
         )

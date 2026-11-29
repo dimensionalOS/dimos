@@ -406,14 +406,43 @@ def test_single_frame_clip_waits_between_passes(
     store.save(SampleData("before", 9), SampleData("selected", 10))
     clock = TestScheduler()
     mocker.patch("dimos.utils.testing.replay.time", SimpleNamespace(time=lambda: clock.clock))
-    events = []
+    events: list[tuple[float, float, str]] = []
+
+    def observe(frame: SampleData) -> None:
+        events.append((clock.clock, frame.ts, frame.value))
+        if backend == "pickle" and len(events) == 1:
+            frame.ts = 777
+            frame.value = "edited"
+
     with (
         store.stream(seek=1, speed=2, loop=True)
         .pipe(ops.take(3))
-        .subscribe(lambda frame: events.append((clock.clock, frame.ts)), scheduler=clock)
+        .subscribe(observe, scheduler=clock)
     ):
         clock.advance_to(1)
-    assert events == [(0, 10), (0.05, 10), (0.1, 10)]
+    assert events == [(0, 10, "selected"), (0.05, 10, "selected"), (0.1, 10, "selected")]
+    if backend == "pickle":
+        assert store.load(10) == SampleData("selected", 10)
+
+
+def test_in_memory_loop_accepts_memoryview_items() -> None:
+    from contextlib import closing
+
+    class BufferedFrame(Timestamped):
+        def __init__(self, ts: float, raw: bytes) -> None:
+            super().__init__(ts)
+            self.pixels = memoryview(raw)
+
+    two = InMemoryStore[BufferedFrame]()
+    two.save(BufferedFrame(1.0, b"a"), BufferedFrame(2.0, b"b"))
+    with closing(two.iterate_items(loop=True)) as rows:
+        got = [(ts, bytes(frame.pixels).decode()) for ts, frame in islice(rows, 4)]
+    assert got == [(1.0, "a"), (2.0, "b"), (1.0, "a"), (2.0, "b")]
+
+    one = InMemoryStore[BufferedFrame]()
+    one.save(BufferedFrame(10.0, b"z"))
+    with closing(one.iterate_items(loop=True)) as rows:
+        assert [(ts, bytes(f.pixels).decode()) for ts, f in islice(rows, 3)] == [(10.0, "z")] * 3
 
 
 def test_realtime_iterator_waits_between_single_frame_passes(mocker: MockerFixture) -> None:

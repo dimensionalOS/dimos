@@ -39,16 +39,16 @@ from reactivex.observable import Observable
 from reactivex.scheduler import TimeoutScheduler
 
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.type.observation import Observation
 from dimos.utils.data import get_data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
-from dimos.utils.timeseries.base import LOOP_GAP, playback_frames
+from dimos.utils.timeseries.base import LOOP_GAP, _playback_frames
 
 T = TypeVar("T")
 
 
-# Shared SqliteStore per .db path — ReplayConnection opens three adapters
-# (lidar, odom, color_image) for the same dataset, so sharing a connection
-# avoids redundant opens.
+# Shared SqliteStore per .db path: several adapters often open the same
+# dataset, so sharing a connection avoids redundant opens.
 _stores: dict[str, SqliteStore] = {}
 
 
@@ -107,7 +107,21 @@ def timed_playback(
 
     Source failures close the iterator before notifying on_error.
     """
+    return _timed_playback_entries(
+        lambda: ((ts, data, None) for ts, data in source()),
+        speed=speed,
+        detect_loop=detect_loop,
+        loop=loop,
+    )
 
+
+def _timed_playback_entries(
+    source: Callable[[], Iterator[tuple[float, T, Callable[[], T] | None]]],
+    speed: float = 1.0,
+    detect_loop: bool = True,
+    *,
+    loop: bool = False,
+) -> Observable[T]:
     def subscribe(
         observer: ObserverBase[T],
         scheduler: SchedulerBase | None = None,
@@ -116,7 +130,7 @@ def timed_playback(
         disp = SerialDisposable()
         disposed = threading.Event()
         emission_lock = threading.RLock()
-        iterator = playback_frames(source, loop)
+        iterator = _playback_frames(source, loop)
         iterator_disposable = Disposable(getattr(iterator, "close", None))
 
         def dispose() -> None:
@@ -234,9 +248,14 @@ class MemoryReplayAdapter(Generic[T]):
             data = self._autocast(data)
         return cast("T", data)
 
-    def _clip_rows(
-        self, seek: float | None, duration: float | None, from_timestamp: float | None
-    ) -> Callable[[], Iterator[tuple[float, T]]]:
+    def _clip_entries(
+        self,
+        seek: float | None,
+        duration: float | None,
+        from_timestamp: float | None,
+        *,
+        loop: bool,
+    ) -> Callable[[], Iterator[tuple[float, T, Callable[[], T] | None]]]:
         s = self._stream
 
         first_ts = self.first_timestamp()
@@ -266,7 +285,24 @@ class MemoryReplayAdapter(Generic[T]):
         else:
             bound = s
 
-        return lambda: ((obs.ts, self._decode(obs)) for obs in bound)
+        def entries() -> Iterator[tuple[float, T, Callable[[], T] | None]]:
+            first_row = loop
+            for obs in bound:
+                reload: Callable[[], T] | None = None
+                if first_row:
+                    first_row = False
+                    loader = s.prepare_repeat(obs)
+                    if loader is not None:
+
+                        def _reload(ld: Callable[[], Any] = loader, o: Any = obs) -> T:
+                            return self._decode(
+                                Observation(id=o.id, ts=o.ts, data_type=o.data_type, _loader=ld)
+                            )
+
+                        reload = _reload
+                yield (obs.ts, self._decode(obs), reload)
+
+        return entries
 
     def iterate_ts(
         self,
@@ -275,8 +311,8 @@ class MemoryReplayAdapter(Generic[T]):
         from_timestamp: float | None = None,
         loop: bool = False,
     ) -> Iterator[tuple[float, T]]:
-        rows = self._clip_rows(seek, duration, from_timestamp)
-        for ts, data, _ in playback_frames(rows, loop):
+        rows = self._clip_entries(seek, duration, from_timestamp, loop=loop)
+        for ts, data, _ in _playback_frames(rows, loop):
             yield ts, data
 
     def iterate(self) -> Iterator[T]:
@@ -339,8 +375,10 @@ class MemoryReplayAdapter(Generic[T]):
     ) -> Observable[T]:
         """Real-time scheduled playback as an RxPY Observable."""
         return rx.defer(
-            lambda _: timed_playback(
-                self._clip_rows(seek, duration, from_timestamp), speed=speed, loop=loop
+            lambda _: _timed_playback_entries(
+                self._clip_entries(seek, duration, from_timestamp, loop=loop),
+                speed=speed,
+                loop=loop,
             )
         )
 
