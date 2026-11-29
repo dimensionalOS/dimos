@@ -302,3 +302,96 @@ def test_rerun_preserves_recording_components(tmp_path: Path, mocker: MockerFixt
     with open_dataset(source) as reader:
         assert len(reader.stream("lidar").search(embedding, k=1).first().data) == 1
         assert reader.stream("notes").first().data == "sample"
+
+
+def test_packaged_recording_consumers_redirect_and_guard_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dimos.memory.utils.sqlite import read_only_sqlite_uri
+    from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+    from dimos.msgs.nav_msgs.Odometry import Odometry
+    from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+    from dimos.utils import data as data_utils
+
+    packaged = tmp_path / "packaged"
+    nested = packaged / "nested"
+    nested.mkdir(parents=True)
+    db = nested / "run #1?.db"
+    blobs = nested / "blobs"
+    with SqliteStore(path=db) as writer:
+        writer.stream("odom", PoseStamped).append(PoseStamped(), ts=1.0, pose=(1.0, 0.0, 0.0))
+        pose_msg = Odometry(ts=1.0, frame_id="world")
+        pose_msg.pose.pose.position.x = 3.5
+        writer.stream("pose_src", Odometry).append(pose_msg, ts=1.0)
+        writer.stream("lidar", PointCloud2).append(
+            PointCloud2.from_numpy(np.zeros((1, 3)), frame_id="world", timestamp=1.0), ts=1.0
+        )
+        writer.stream("notes", str, blob_store=FileBlobStore(root=str(blobs))).append("note")
+    original = db.read_bytes()
+
+    state = tmp_path / "state"
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(packaged))
+    monkeypatch.setattr(data_utils, "STATE_DIR", state)
+
+    assert "immutable=1" in read_only_sqlite_uri(db)
+    runner = CliRunner()
+    assert runner.invoke(cli_app, ["mem", "summary", "nested/run #1?.db"]).exit_code == 0
+    assert runner.invoke(cli_app, ["mem", "rerun", str(db), "--no-gui"]).exit_code == 0
+    rrd_out = state / "nested" / "run #1?.rrd"
+    assert rrd_out.is_file() and rrd_out.stat().st_size > 0
+    assert (
+        runner.invoke(
+            cli_app,
+            [
+                "map",
+                "pose-fill",
+                "nested/run #1?",
+                "--target",
+                "lidar",
+                "--pose-source",
+                "pose_src",
+            ],
+        ).exit_code
+        == 0
+    )
+    posed_db = state / "nested" / "run #1?_posed.db"
+    with open_dataset(posed_db) as posed_reader:
+        assert posed_reader.stream("lidar").first().pose.position.x == 3.5
+    renamed_db = work / "renamed.db"
+    assert (
+        runner.invoke(
+            cli_app,
+            ["map", "rename", "nested/run #1?", "--rename", "odom=odom2", "--out", str(renamed_db)],
+        ).exit_code
+        == 0
+    )
+    with open_dataset(renamed_db) as renamed_reader:
+        assert renamed_reader.stream("odom2").count() == 1
+
+    for args in (
+        ["mem", "rerun", str(db), "--no-gui", "--out", str(nested / "bad.rrd")],
+        ["map", "replay", str(db), "--no-gui", "--out", str(nested / "bad_replay.rrd")],
+        ["map", "rename", "nested/run #1?", "--out", str(nested / "bad_rename.db")],
+    ):
+        res = runner.invoke(cli_app, args)
+        assert isinstance(res.exception, PermissionError)
+    with pytest.raises(PermissionError, match="DIMOS_DATA_DIR"):
+        FileBlobStore(root=str(blobs)).put("notes", 99, b"blocked")
+    assert db.read_bytes() == original
+    assert sorted(p.name for p in nested.iterdir()) == ["blobs", "run #1?.db"]
+
+    wal_pkg = tmp_path / "wal_pkg"
+    wal_db = wal_pkg / "sub" / "live.db"
+    wal_state = tmp_path / "wal_state"
+    monkeypatch.delenv("DIMOS_DATA_DIR")
+    with SqliteStore(path=wal_db) as live_writer:
+        live_writer.stream("v", int).append(1, ts=1.0)
+        monkeypatch.setenv("DIMOS_DATA_DIR", str(wal_pkg))
+        monkeypatch.setattr(data_utils, "STATE_DIR", wal_state)
+        for args in (["mem", "summary", str(wal_db)], ["map", "pose-fill", str(wal_db)]):
+            res = runner.invoke(cli_app, args)
+            assert res.exit_code == 2 and "Checkpoint" in res.output
+        assert not wal_state.exists()

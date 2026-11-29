@@ -193,12 +193,12 @@ def main(
     from dimos.msgs.sensor_msgs.Image import Image
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2, register_colormap_annotation
     from dimos.robot.unitree.go2.connection import _camera_info_static
+    from dimos.utils.data import generated_sibling
 
     src_path, store = open_cli_dataset(dataset)
-    if out is None:
-        out = Path.cwd() / f"{src_path.stem}.rrd"
     with store:
-        check_recording_output(src_path, out, store=store)
+        if out is not None:
+            check_recording_output(src_path, out, store=store)
         cam_info = _camera_info_static()
         # Resolve which streams to voxelize: all PointCloud2 streams, or the
         # explicit --map-source subset. Validate up front so typos fail fast.
@@ -206,6 +206,9 @@ def main(
         map_sources = list(map_source) or pc_streams
         if (map or map_final) and (bad := [s for s in map_sources if s not in pc_streams]):
             raise typer.BadParameter(f"--map-source: not PointCloud2 stream(s): {', '.join(bad)}")
+        if out is None:
+            out = generated_sibling(Path.cwd() / f"{src_path.stem}.rrd")
+            check_recording_output(src_path, out, store=store)
 
         rr.init("dimos map_rrd", recording_id=src_path.stem)
         rr.save(str(out))

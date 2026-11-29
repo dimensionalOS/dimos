@@ -38,6 +38,7 @@ from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.teleop.utils.stream_stats import pcts
 from dimos.teleop.utils.video_stats import VideoStats
 from dimos.teleop.webxr.controller_types import Buttons
+from dimos.utils.data import generated_sibling, writable_data_path
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -62,9 +63,8 @@ def generate_report(db_path: Path, out_dir: Path | None = None) -> Path:
     """
     if not db_path.exists():
         raise FileNotFoundError(f"Recording not found: {db_path}")
-    if out_dir is None:
-        out_dir = db_path.parent
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir is not None:
+        writable_data_path(out_dir)
 
     # Pull each stream's rows out of the SqliteStore + decode by typed schema.
     store = SqliteStore(path=str(db_path), read_only=True)
@@ -98,7 +98,12 @@ def generate_report(db_path: Path, out_dir: Path | None = None) -> Path:
     # stays together: recording_teleop_<ts>.db → report_<ts>.json.
     suffix = db_path.stem.replace("recording_teleop", "").replace("recording", "").lstrip("_")
     report_name = f"report_{suffix}.json" if suffix else "report.json"
-    report_path = out_dir / report_name
+    report_path = (
+        writable_data_path(out_dir / report_name)
+        if out_dir is not None
+        else generated_sibling(db_path.parent / report_name)
+    )
+    report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True))
     logger.info("Report written to %s", report_path)
     return report_path

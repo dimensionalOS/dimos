@@ -77,16 +77,19 @@ def main(
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
     from dimos.perception.fiducial.marker_transformer import DetectMarkers
     from dimos.robot.unitree.go2.connection import _camera_info_static
+    from dimos.utils.data import generated_sibling
 
     db_path, store = open_cli_dataset(dataset)
     with store:
-        if out is None:
-            out = Path.cwd() / f"{db_path.stem}.rrd"
-        check_recording_output(db_path, out, store=store)
+        if out is not None:
+            check_recording_output(db_path, out, store=store)
         if "color_image" not in store.streams:
             raise typer.BadParameter(
                 "Marker replay requires a color_image stream", param_hint="DATASET"
             )
+        if out is None:
+            out = generated_sibling(Path.cwd() / f"{db_path.stem}.rrd")
+            check_recording_output(db_path, out, store=store)
         cam_info = _camera_info_static()
 
         rr.init("dimos markers", recording_id=db_path.stem)

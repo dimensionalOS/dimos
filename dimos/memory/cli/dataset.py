@@ -146,19 +146,21 @@ def resolve_dataset(dataset: str | Path, *, suffix: str | None = None) -> Path:
 
 def open_cli_dataset(dataset: str | Path, *, param_hint: str = "DATASET") -> tuple[Path, Store]:
     """Resolve and open CLI input, reporting a bad recording at its argument."""
+    import sqlite3
+
     import typer
 
     try:
         path = resolve_dataset(dataset)
         return path, open_store(path)
-    except (FileNotFoundError, AmbiguousDatasetError, ValueError) as exc:
+    except (FileNotFoundError, AmbiguousDatasetError, ValueError, sqlite3.OperationalError) as exc:
         raise typer.BadParameter(str(exc), param_hint=param_hint) from exc
 
 
 def check_recording_output(
     source: str | Path, output: str | Path | None, *, store: Store | None = None
 ) -> None:
-    """Refuse output that aliases any input file or a reserved SQLite sidecar."""
+    """Refuse output that aliases any input file, sidecar, or read-only data directory."""
     if output is None:
         return
     from dimos.memory.store.sqlite import SQLITE_SIDECARS, SqliteStore
@@ -170,7 +172,8 @@ def check_recording_output(
         target_stat = None
     resolved = target.resolve()
     if target_stat is None and not resolved.name.endswith(SQLITE_SIDECARS):
-        return  # A new file cannot alias an existing payload.
+        data.writable_data_path(target)
+        return  # A new file outside DIMOS_DATA_DIR cannot alias an existing payload.
 
     def aliases(path: Path) -> bool:
         if target_stat is None:
@@ -196,6 +199,7 @@ def check_recording_output(
         import typer
 
         raise typer.BadParameter(f"Output {output} refers to the input recording {source}")
+    data.writable_data_path(target)
 
 
 def open_dataset(dataset: str | Path) -> Store:

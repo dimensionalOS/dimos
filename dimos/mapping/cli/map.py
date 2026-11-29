@@ -461,6 +461,7 @@ def main(
     from dimos.navigation.go2.loop_closure.pgo_map import LIVE_PGO
     from dimos.perception.fiducial.marker_transformer import DetectMarkers
     from dimos.robot.unitree.go2.connection import BASE_TO_OPTICAL, _camera_info_static
+    from dimos.utils.data import generated_sibling
     from dimos.visualization.rerun.init import rerun_init
 
     db_path, store = open_cli_dataset(dataset)
@@ -479,15 +480,15 @@ def main(
                 f"The recording has no {name!r} stream. Recorded: {recorded}", param_hint=option
             )
     if out is None:
-        out = Path.cwd() / f"{db_path.stem}.rrd"
+        out = generated_sibling(Path.cwd() / f"{db_path.stem}.rrd")
     check_recording_output(db_path, out, store=store)
     if export_cloud:
-        out_path = Path.cwd() / f"{db_path.stem}_map.db"
+        out_path = generated_sibling(Path.cwd() / f"{db_path.stem}_map.db")
         check_recording_output(db_path, out_path, store=store)
     if export:
         from dimos.navigation.go2.loop_closure.premap import MAP_SUFFIX
 
-        map_path = Path.cwd() / f"{db_path.stem}{MAP_SUFFIX}"
+        map_path = generated_sibling(Path.cwd() / f"{db_path.stem}{MAP_SUFFIX}")
         check_recording_output(db_path, map_path, store=store)
     if export_cloud or full_pgo:
         pgo = True
