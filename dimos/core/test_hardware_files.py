@@ -159,7 +159,7 @@ def test_no_provided_file_or_uri_holds_a_host_path_nested_layers_included(tmp_pa
     )
 
 
-def test_only_the_layers_are_hashed_never_a_file_with_a_declared_sha256(
+def test_every_file_is_hashed_when_built_never_on_a_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hashed: list[bytes] = []
@@ -170,17 +170,32 @@ def test_only_the_layers_are_hashed_never_a_file_with_a_declared_sha256(
 
     monkeypatch.setattr(hardware_files, "asset_hash", counted)
     files = _files(tmp_path)
+    built = list(hashed)
     provided = _provided(files)
 
-    assert sorted(hashed) == sorted(
-        content for uri, content in provided.items() if uri.endswith(".usda")
-    )
-    for uri in ("meshes/hull.obj", "meshes/forearm.obj", "textures/skin.png"):
-        (reached,) = [name for name in provided if name.endswith(uri.rpartition("/")[2])]
-        assert files.reply(File(reached)).sha256 == asset_hash(provided[reached])
+    assert sorted(built) == sorted(provided.values())
+    assert hashed == built
 
 
-def test_a_file_with_no_declared_sha256_is_refused_when_the_hardware_starts(tmp_path: Path) -> None:
+def test_a_url_is_neither_served_nor_a_failure(tmp_path: Path) -> None:
+    (tmp_path / "hull.obj").write_bytes(_HULL)
+    usd = f"""#usda 1.0
+def Xform "robot" (
+    prepend references = @omniverse://localhost/Robots/arm.usd@
+)
+{{
+    def Mesh "hull"
+    {{
+        asset mesh = @{tmp_path / "hull.obj"}@
+    }}
+}}
+"""
+    assert sorted(HardwareFiles(usd)._files) == ["hull.obj"]
+
+
+def test_a_file_whose_prim_declares_no_sha256_is_still_provided_with_its_own(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "hull.obj").write_bytes(_HULL)
     usd = f"""#usda 1.0
 def Xform "robot"
@@ -191,5 +206,37 @@ def Xform "robot"
     }}
 }}
 """
-    with pytest.raises(ValueError, match=r"no sha256 declared[\s\S]*hull\.obj"):
-        HardwareFiles(usd)
+    reply = HardwareFiles(usd).reply(File("hull.obj"))
+    assert (reply.data, reply.sha256) == (_HULL, asset_hash(_HULL))
+
+
+def test_a_prim_naming_several_files_declares_each_one_ordered_by_path() -> None:
+    from dimos.robot.assets.usd_utils.assets import files_version
+
+    version = files_version({"/r/b.usdc": asset_hash(_FOREARM), "/r/a.obj": asset_hash(_HULL)})
+    usd = f"""#usda 1.0
+def Mesh "hull" (
+    assetInfo = {{
+        asset identifier = @b.usdc@
+        string version = "{version}"
+    }}
+    prepend references = @a.obj@
+)
+{{
+}}
+def Mesh "stale" (
+    assetInfo = {{
+        string version = "{asset_hash(_HULL)}"
+    }}
+    prepend references = [@a.obj@, @b.usdc@]
+)
+{{
+}}
+"""
+    declared = hardware_files.declared_hashes(usd, lambda name: f"/r/{name}")
+    assert declared == {"a.obj": asset_hash(_HULL), "b.usdc": asset_hash(_FOREARM)}
+    only_stale = usd.replace('def Mesh "hull"', 'def Mesh "hull_gone"').split("def Mesh")[2]
+    assert hardware_files.declared_hashes("#usda 1.0\ndef Mesh" + only_stale, str) == {
+        "a.obj": None,
+        "b.usdc": None,
+    }

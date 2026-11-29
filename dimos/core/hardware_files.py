@@ -14,12 +14,17 @@
 
 """What a HardwareModule provides: its USD as ``hardware.usda`` and every file it reaches, named by path under one folder."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import os
 from pathlib import Path
 
 from dimos.msgs.files.File import File
-from dimos.robot.assets.usd_utils.assets import asset_hash, is_asset_hash, rename_assets
+from dimos.robot.assets.usd_utils.assets import (
+    asset_hash,
+    is_url,
+    rename_assets,
+    version_hashes,
+)
 from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
@@ -35,25 +40,29 @@ def hardware_file_topics(namespace: str) -> tuple[str, str]:
     return f"{prefix}hardware_file_request", f"{prefix}hardware_file_response"
 
 
-def declared_hashes(usd: str) -> dict[str, str | None]:
-    """Each file a layer names, with the sha256 the assetInfo of the prim naming it declares, if it declares one."""
+def declared_hashes(usd: str, resolve: Callable[[str], str]) -> dict[str, str | None]:
+    """Each file a layer names -> its sha256 from the version of the prim naming it (see files_version), or None; ``resolve`` gives the path a name is ordered by."""
     pxr = load_pxr()
     layer = layer_from(pxr, usd, "a provided layer", None)
-    named: dict[str, str | None] = {}
+    by_prim: dict[str, set[str]] = {}
 
     def record(asset: str, where: str, required: bool) -> None:
-        if not required:
-            return
-        spec = layer.GetPrimAtPath(where) if where != "/" else None
-        info = (spec.assetInfo or {}) if spec else {}
-        identifier = info.get("identifier")
-        version = info.get("version")
-        if identifier is not None and str(identifier.path) == asset and is_asset_hash(version):
-            named[asset] = str(version)
-        else:
-            named.setdefault(asset, None)
+        if required:
+            by_prim.setdefault(where, set()).add(asset)
 
+    # Every variant's files are recorded on their prim, as its version lists them.
     rename_assets(pxr, layer, record)
+    named: dict[str, str | None] = {}
+    for where, assets in by_prim.items():
+        spec = layer.GetPrimAtPath(where) if where != "/" else None
+        version = (spec.assetInfo or {}).get("version") if spec else None
+        by_path = {resolve(asset): asset for asset in assets}
+        hashes = version_hashes(version, by_path) or {}
+        for path, asset in by_path.items():
+            if hashes.get(path) is not None:
+                named[asset] = hashes[path]
+            else:
+                named.setdefault(asset, None)
     return named
 
 
@@ -67,6 +76,8 @@ class HardwareFiles:
         layers, _, unresolved = pxr.UsdUtils.ComputeAllDependencies(
             pxr.Sdf.AssetPath(root.identifier)
         )
+        # A URL (omniverse://...) is not a file here, so it is neither served nor a failure.
+        unresolved = [name for name in unresolved if not is_url(name)]
         if unresolved:
             raise ValueError(f"this hardware's USD names files that are not there: {unresolved}")
         # Every file named by every layer, assetInfo identifiers (the .obj a renderer draws) included.
@@ -81,13 +92,6 @@ class HardwareFiles:
                     f"{layer.realPath} names a file by absolute path, so it cannot be provided as is"
                 )
         pull_lfs_files(Path(path) for path in paths)
-        # A layer is read whole when it is opened anyway, so it is hashed here; every other file declares its sha256.
-        declared = {
-            os.path.normpath(layer.ComputeAbsolutePath(name)): sha256
-            for layer in layers
-            for name, sha256 in declared_hashes(str(layer.ExportToString())).items()
-            if sha256 is not None
-        }
         # Named by path under the folder they share, so the layers that name each other relatively need no rewriting.
         folder = os.path.commonpath([os.path.dirname(path) for path in paths]) if paths else ""
         # One folder up while a file there is itself called hardware.usda, the root's own name.
@@ -100,22 +104,8 @@ class HardwareFiles:
             root, lambda name: os.path.relpath(name, folder) if os.path.isabs(name) else name
         )
         self._usd = str(root.ExportToString()).encode()
-        layer_paths = {os.path.normpath(layer.realPath) for layer in layers[1:]}
-        self._hashes = {
-            uri: asset_hash(path.read_bytes())
-            if str(path) in layer_paths
-            else declared.get(str(path))
-            for uri, path in self._files.items()
-        }
-        unhashed = sorted(uri for uri, sha256 in self._hashes.items() if sha256 is None)
-        if unhashed:
-            listed = "\n".join(f"  {uri}  ({self._files[uri]})" for uri in unhashed)
-            raise ValueError(
-                f"{len(unhashed)} file(s) this hardware provides have no sha256 declared, "
-                f'so a renderer cannot tell whether its copy is current. Set assetInfo["version"] '
-                f'to "sha256:<64 hex digits>" (and assetInfo["identifier"] to the file) on the '
-                f"prim naming each one, one file per prim:\n{listed}"
-            )
+        # Hashed here, every file; what each prim declares is checked by enforce_usd_is_skeleton.
+        self._hashes = {uri: asset_hash(path.read_bytes()) for uri, path in self._files.items()}
         self._hashes[HARDWARE_USD] = asset_hash(self._usd)
 
     @property
@@ -154,4 +144,4 @@ def _named(pxr: Pxr, layer: Layer) -> list[str]:
         return name
 
     pxr.UsdUtils.ModifyAssetPaths(layer, record)
-    return [name for name in named if name]
+    return [name for name in named if name and not is_url(name)]
