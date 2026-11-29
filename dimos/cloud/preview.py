@@ -57,6 +57,7 @@ from dimos.cloud.constants import (
 )
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.tf import StreamTF
+from dimos.memory.utils.sqlite import read_only_sqlite_uri
 from dimos.msgs.foxglove_msgs.CompressedVideo import VIDEO_DECODERS, CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -202,7 +203,7 @@ def _timing(path: Path, streams: dict[str, Any], t0: float) -> dict[str, Any]:
     live in doc.streams.
     """
     report = {}
-    with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(read_only_sqlite_uri(path), uri=True)) as db:
         for kind, stream in streams.items():
             if stream is None or kind == "joystick":
                 continue
