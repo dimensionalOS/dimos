@@ -13,12 +13,23 @@ import {
   encodeDatagram,
   type IceServer,
   type JsonValue,
+  MAX_PENDING_BYTES_PER_VIEWER,
+  MAX_PENDING_PER_VIEWER,
   MAX_PUB_DATA_BYTES,
+  MAX_RPC_DATA_BYTES,
   MAX_SDP_LEN,
   MAX_TOKEN_LEN,
   type Msg,
+  negotiatedRpcMode,
   PROTOCOL_VERSION,
+  publicRpc,
   type RobotInfo,
+  RPC_GRACE_MS,
+  RPC_TIMEOUT_MS,
+  rpcArgsBytes,
+  type RpcCallMsg,
+  rpcJsonValid,
+  type RpcMode,
   type RtcOfferMsg,
   TOPIC_GUARD_STREAM_MAGIC,
   TOPIC_PUBLISH_STREAM_MAGIC,
@@ -32,7 +43,7 @@ import {
   TRACK_ENCODING,
 } from "@dimos/shared/manifest";
 import { createDecoderRegistry, type DecoderRegistry } from "./decoders/index.ts";
-import { PublishError, WatchRejectedError } from "./errors.ts";
+import { PublishError, RpcError, WatchRejectedError } from "./errors.ts";
 import { registerTeleopHooks, type TeleopHooks } from "./internal/teleopMachine.ts";
 import { createPeerConnection, type PeerConnectionFactory, ViewerRtc } from "./rtc.ts";
 import { type ChannelSnapshot, ChannelStore, StatusStore } from "./store.ts";
@@ -130,6 +141,7 @@ export interface Session {
    * well have been published.
    */
   publish(ch: string, value: JsonValue, options?: PublishOptions): Promise<PublishReceipt>;
+  call(method: string, args?: Record<string, JsonValue | Uint8Array>): Promise<JsonValue>;
   close(): void;
 }
 
@@ -242,13 +254,15 @@ export function manifestsEqual(a: Manifest, b: Manifest): boolean {
       jsonEqual(p.params, other.params)
     );
   });
-  return channelsEqual && panelsEqual && jsonEqual(a.layout, b.layout) &&
+  return channelsEqual && panelsEqual && jsonEqual(a.rpcs, b.rpcs) &&
+    jsonEqual(a.layout, b.layout) &&
     a.pages.length === b.pages.length && a.pages.every((id, i) => id === b.pages[i]);
 }
 
 /** What a bare manifest reply (a robot that registered without a manifest)
  * adopts: valid, empty, renders nothing but the status bar. */
 export const EMPTY_MANIFEST: Manifest = {
+  rpcs: [],
   version: 1,
   channels: [],
   panels: [],
@@ -300,6 +314,14 @@ class SessionImpl implements Session {
   }>();
   #pubPrefix = randomIdPrefix();
   #pubN = 0;
+  #rpcMode?: RpcMode;
+  #calls = new Map<string, {
+    resolve: (value: JsonValue) => void;
+    reject: (error: RpcError) => void;
+    timer: ReturnType<typeof setTimeout>;
+    bytes: number;
+    runId: number;
+  }>();
 
   // Subscription refcounts. #desired counts live subscribe() consumers per
   // channel and survives reconnects and manifest changes. #wire mirrors the
@@ -365,8 +387,11 @@ class SessionImpl implements Session {
     const infoUrl = resolveInfoUrl(options.url);
     this.transport = new ReconnectingTransport(
       {
-        onPhase: (phase) => this.status.update({ transport: phase }),
-        onSession: (wt) => this.#runSession(wt),
+        onPhase: (phase) => {
+          if (phase.phase === "reconnecting") this.#endCalls("rpc_connection_lost");
+          this.status.update({ transport: phase });
+        },
+        onSession: (wt, info) => this.#runSession(wt, info.rpcMode),
       },
       {
         ...deps,
@@ -388,6 +413,7 @@ class SessionImpl implements Session {
     for (const ch of [...this.#wire]) this.#unsub(ch);
     this.#rejectWaiter(new WatchRejectedError("closed"));
     // A publish already sent may have been delivered; close cannot know.
+    this.#endCalls("rpc_connection_lost");
     this.#sweepPendingPublishes(null, "closed", "the session was closed");
     clearInterval(this.#ticker);
     this.#clearRtcRetry();
@@ -508,6 +534,77 @@ class SessionImpl implements Session {
         ...(clientTs !== undefined ? { clientTs } : {}),
       });
     });
+  }
+
+  async call(
+    method: string,
+    args: Record<string, JsonValue | Uint8Array> = {},
+  ): Promise<JsonValue> {
+    const fail = (code: string, message: string) => new RpcError("rejected", code, message);
+    const manifest = this.#manifest;
+    if (
+      this.#closed || this.#send === null || this.#wireRunId !== this.#runId || manifest === null
+    ) {
+      throw fail("rpc_no_watch", "watch a live robot first");
+    }
+    if (!this.#rpcMode) throw fail("rpc_unsupported", "RPC unavailable on this connection");
+    if (
+      typeof method !== "string" || !publicRpc(method) ||
+      (this.#rpcMode === "declared" && !manifest.rpcs.some((r) => r.id === method))
+    ) {
+      throw fail("rpc_forbidden", "method is not permitted");
+    }
+    const id = `rpc-${this.#pubPrefix}-${++this.#pubN}`;
+    const msg: RpcCallMsg = { t: "rpc_call", id, method, args: Object.create(null) };
+    try {
+      if (!args || ![null, Object.prototype].includes(Object.getPrototypeOf(args))) {
+        throw Error("expected named arguments");
+      }
+      for (const [name, value] of Object.entries(args)) {
+        if (value instanceof Uint8Array) {
+          if (value.length > MAX_RPC_DATA_BYTES) throw Error("oversized message");
+          (msg.lcmArgs ??= Object.create(null))[name] = btoa(String.fromCharCode(...value));
+        } else {
+          const invalid = findNonJson(value, 0);
+          if (invalid) throw Error(invalid);
+          msg.args[name] = JSON.parse(JSON.stringify(value));
+        }
+      }
+    } catch (e) {
+      throw fail("rpc_invalid_args", e instanceof Error ? e.message : "invalid arguments");
+    }
+    const bytes = rpcArgsBytes(msg);
+    if (bytes > MAX_RPC_DATA_BYTES) throw fail("rpc_invalid_args", "oversized arguments");
+    if (
+      this.#calls.size >= MAX_PENDING_PER_VIEWER ||
+      [...this.#calls.values()].reduce((n, c) => n + c.bytes, bytes) > MAX_PENDING_BYTES_PER_VIEWER
+    ) throw fail("rpc_busy", "too many pending calls");
+    return new Promise<JsonValue>((resolve, reject) => {
+      const timer = setTimeout(
+        () => this.#takeCall(id)?.reject(new RpcError("unknown", "rpc_timeout", "call timed out")),
+        RPC_TIMEOUT_MS + 2 * RPC_GRACE_MS,
+      );
+      this.#calls.set(id, { resolve, reject, timer, bytes, runId: this.#runId });
+      this.#send!(msg);
+    });
+  }
+
+  #takeCall(id: string) {
+    const call = this.#calls.get(id);
+    if (call) {
+      clearTimeout(call.timer);
+      this.#calls.delete(id);
+    }
+    return call;
+  }
+
+  #endCalls(code: string, runId = this.#runId) {
+    if (runId === this.#runId) this.#rpcMode = undefined;
+    for (const [id, call] of this.#calls) {
+      if (call.runId === runId) {
+        this.#takeCall(id)?.reject(new RpcError("unknown", code, "RPC connection or watch ended"));
+      }
+    }
   }
 
   /** Remove one pending publish, its timer cleared; null if already settled. */
@@ -719,7 +816,7 @@ class SessionImpl implements Session {
     this.#send?.({ t: "watch", robotId: id });
   }
 
-  async #runSession(wt: WebTransportLike): Promise<void> {
+  async #runSession(wt: WebTransportLike, relayMode?: RpcMode): Promise<void> {
     const runId = ++this.#runId;
     this.#wire.clear();
     this.#watchSentFor = null;
@@ -732,7 +829,14 @@ class SessionImpl implements Session {
       await writer.write(encodeControlFrame(msg));
     };
     this.#send = (msg) => {
-      if (runId === this.#runId) void send(msg).catch(() => {});
+      if (runId !== this.#runId) return;
+      void send(msg).catch(() => {
+        if (msg.t === "rpc_call") {
+          this.#takeCall(msg.id)?.reject(
+            new RpcError("unknown", "rpc_connection_lost", "writing the RPC control frame failed"),
+          );
+        }
+      });
     };
     this.#drainClose = () => {
       const finish = () => {
@@ -892,6 +996,7 @@ class SessionImpl implements Session {
               // Adopt before subscribing: a sub can trigger an immediate
               // frame (the bridge replays the cached costmap), and #ingest
               // drops everything while no manifest is adopted.
+              this.#rpcMode = negotiatedRpcMode(relayMode, msg.rpcMode);
               this.#applyManifest(manifest);
               this.#wireRunId = runId;
               this.#syncDesired();
@@ -923,6 +1028,19 @@ class SessionImpl implements Session {
             }
             case "rtc_offer":
               void this.#onRtcOffer(msg, runId);
+              break;
+            case "rpc_result": {
+              const pending = this.#takeCall(msg.id);
+              if (
+                !rpcJsonValid(msg.value, true) ||
+                new TextEncoder().encode(JSON.stringify(msg.value)).length > MAX_RPC_DATA_BYTES
+              ) {
+                pending?.reject(new RpcError("failed", "rpc_invalid_result", "invalid RPC result"));
+              } else pending?.resolve(msg.value);
+              break;
+            }
+            case "rpc_error":
+              this.#takeCall(msg.id)?.reject(new RpcError(msg.outcome, msg.code, msg.message));
               break;
             case "pub_ack":
               this.#settlePub(msg.id)?.resolve({
@@ -980,6 +1098,7 @@ class SessionImpl implements Session {
       // This connection can never answer its publishes; the commands may
       // have been delivered before it died, so the outcome is unknown and
       // nothing is ever resent.
+      this.#endCalls("rpc_connection_lost", runId);
       this.#sweepPendingPublishes(runId, "connection_lost", "the relay connection died");
       // The SFU session dies with the relay session; the next run offers again.
       this.#clearRtcRetry();
@@ -1014,6 +1133,7 @@ class SessionImpl implements Session {
    * nothing stale survives under whatever robot is confirmed next.
    */
   #clearProducer(): void {
+    this.#endCalls("rpc_watch_lost");
     if (this.#manifest === null) return;
     this.#manifest = null;
     this.store.reset();

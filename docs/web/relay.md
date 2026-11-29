@@ -152,6 +152,18 @@ Topic viewers receive a cumulative `pong.aborted` counter for congested latest-s
 
 A `--host` other than loopback is accepted only with `--cert`, `--key` and `--auth-file` together, or with `--unsafe-non-loopback` when your own TLS and access control sit in front. `--serve-dir` is refused on any non-loopback host: a public relay serves only the built cockpit. `--auth-file` alone on loopback is fine.
 
+## Module RPC access
+
+| Relay bind | Authentication | RPC policy |
+| --- | --- | --- |
+| Loopback | Off | Local when the bridge also connects over loopback without a robot key |
+| Loopback | On | Declared |
+| Non-loopback, including an unsafe development bind | Either | Declared |
+
+The relay advertises its policy in `/api/info`. A bridge may restrict it further. Viewers use their existing viewer token and must confirm a live watch. In declared mode every viewer of that robot can call the exact IDs in its manifest. Orchestration methods are reserved in both modes. Replacing a robot requires a fresh watch and retires outstanding calls. A disconnect after forwarding leaves the outcome unknown.
+
+Each viewer can have 16 outstanding RPCs totaling 256 KiB. Each robot can have 64 totaling 1 MiB. The relay returns `rpc_busy` before forwarding excess requests.
+
 ## Traffic
 
 What the relay does between the two sides, for reading the stats and the logs:

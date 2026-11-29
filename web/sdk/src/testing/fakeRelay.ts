@@ -48,10 +48,11 @@ export function manifest(
   layout: Manifest["layout"] = null,
   pages: string[] = [],
 ): Manifest {
-  return { version: 1, channels, panels, layout, pages };
+  return { version: 1, rpcs: [], channels, panels, layout, pages };
 }
 
 export const INFO: RelayInfo = {
+  rpcMode: "local",
   wtUrl: "https://127.0.0.1:1",
   certHash: "aGFzaA==",
   v: PROTOCOL_VERSION,

@@ -499,6 +499,45 @@ try {
 - The robot side decodes `json.v1` (strings, numbers, booleans, lists and dicts), `text.json.v1`, `point.json.v1` and `bool.json.v1` without registration, and `audio.json.v1` comes with the Chat panel. Any other encoding needs a `@web_decoder`, see [Publishing from the browser](/docs/web/bridge.md#publishing-from-the-browser) and the [encoding table](/docs/web/bridge.md#encodings).
 - [`web/examples/chat-input/index.html`](/web/examples/chat-input/index.html) in the repository is a minimal publish page.
 
+## Calling module methods
+
+A live watch lets the page await a module RPC. An automatic watch of the only robot also works.
+
+```ts
+const session = connect({ url });
+const manifest = await session.watch(robotId);
+const plan = await session.call("Navigator.plan_to", { x: 1.5, y: -0.2 });
+await session.call("Navigator.cancel");
+```
+
+`manifest.rpcs` lists the declared methods, parameters, and return annotations. Use the deployed instance name, including its namespace when named. Ordinary JSON arguments arrive as Python keyword arguments. Omit a key for its Python default or pass `null` for `None`. A top-level `Uint8Array` passes the exact bytes of one LCM message. For a parameter advertising the `fields` input, you can also pass a JSON object containing its LCM fields. The gateway message bundle supplies the JavaScript encoder for this example.
+
+```ts
+const { nav_msgs } = await import(`${gateway}/msgs.js`);
+const sample = nav_msgs.Odometry.encode({
+  header: { frame_id: "odom", stamp: { sec: 4, nsec: 500000000 } },
+  child_frame_id: "base_link",
+  pose: { pose: { position: { x: 1.5 }, orientation: { w: 1 } } },
+});
+const x = await session.call("Inspector.inspect_odom", { sample });
+```
+
+| Relay and bridge | Callable methods |
+| --- | --- |
+| Unauthenticated loopback relay, bridge connects over loopback without a key | Public module RPCs in the running stack |
+| Authenticated relay, non-loopback bind, or bridge using a key or remote endpoint | Exact IDs declared by the robot |
+| Peer without the RPC capability | Calls reject with `rpc_unsupported` |
+
+A successful call resolves to JSON, including `false`, `0`, and `null`. Catch `RpcError` and inspect its `code` and `outcome`.
+
+| Outcome | Meaning |
+| --- | --- |
+| `rejected` | Dispatch did not occur. Check the method, arguments, watch, or available capacity. |
+| `failed` | The target raised or its result could not be delivered as JSON. Side effects may have occurred. |
+| `unknown` | The connection, watch, or reply was lost, or the call timed out. Check the robot's state before deciding to call again. |
+
+The SDK never replays calls. A timeout ends the wait while Python work may continue. The serialized arguments or result must fit in 32 KiB, including base64 expansion for bytes. Return JSON values with finite numbers and integers within JavaScript's safe range.
+
 ## API reference
 
 ### connect

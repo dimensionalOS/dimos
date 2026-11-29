@@ -49,7 +49,7 @@ const LCM_POSE: ChannelSpec = {
 const LCM_BROKEN: ChannelSpec = { ...ODOM, ch: "lcm_bad", encoding: "t.Q.lcm.v1" };
 
 function mf(channels: ChannelSpec[], panels: PanelSpec[] = []): Manifest {
-  return { version: 1, channels, panels, layout: null, pages: [] };
+  return { version: 1, rpcs: [], channels, panels, layout: null, pages: [] };
 }
 
 const CAM: PanelSpec = {

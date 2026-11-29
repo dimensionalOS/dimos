@@ -9,6 +9,7 @@ import { PROTOCOL_VERSION } from "@dimos/shared";
 import type { PeerConnectionFactory } from "./rtc.ts";
 
 export interface RelayInfo {
+  rpcMode?: import("@dimos/shared").RpcMode;
   /** WebTransport base URL (no path); connectWebTransport appends /viewer. */
   wtUrl: string;
   /** base64 SHA-256 of the relay's ephemeral certificate; absent with a real one. */
@@ -126,6 +127,7 @@ export async function fetchRelayInfo(url: string, signal: AbortSignal): Promise<
     ((data as Record<string, unknown>).certHash !== undefined &&
       typeof (data as Record<string, unknown>).certHash !== "string") ||
     typeof (data as Record<string, unknown>).v !== "number" ||
+    ![undefined, "local", "declared"].includes((data as RelayInfo).rpcMode) ||
     ((data as Record<string, unknown>).rtc !== undefined &&
       typeof (data as Record<string, unknown>).rtc !== "boolean")
   ) {

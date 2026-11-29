@@ -67,6 +67,18 @@ A viewer opens one bidirectional control stream and sends length-prefixed JSON o
 
 Error codes: `hello_required`, `version_mismatch`, `role_mismatch`, `missing_robot_id`, `auth_failed`, `invalid_manifest`, `rtc_unavailable` (a track channel on a relay without `--rtc-file`), `hello_mismatch` (a repeated hello changed identity or manifest), `robot_id_conflict`, `invalid_control`, `control_too_large`, `carrier_failed`, `unknown_robot`, `unknown_channel`, `no_watch`, `teleop_held`, `duplicate_request`, `publish_too_large`, `not_publishable`, `pending_limit`, `rate_limited`, `publish_timeout`, `robot_disconnected`, `rtc_failed`, `rtc_session_gone`. `auth_failed` is terminal on both sides. An invalid message is dropped, and corrupt framing kills only its stream.
 
+## Module RPC control frames
+
+Protocol v8 negotiates RPC with an optional `rpcMode` of `local` or `declared` in relay discovery, robot hello, and the watch manifest reply. The relay applies the more restrictive negotiated policy. A missing capability disables calls for that watch. Manifest v1 adds an optional `rpcs` array, normalized to an empty array when absent.
+
+| Message | Direction and fields |
+| --- | --- |
+| `rpc_call` | Viewer control stream to relay, then reliable robot control carrier. Carries `id`, `method`, `args`, and optional `lcmArgs` mapping names to standard base64. |
+| `rpc_result` | Robot one-shot `@control` frame to relay and originating viewer control stream. Carries `id` and required JSON `value`, including null. |
+| `rpc_error` | Correlated reply with `id`, `code`, bounded `message`, and `outcome` of `rejected`, `failed`, or `unknown`. |
+
+The relay assigns a new robot-leg ID and restores the viewer ID on the first reply from that registration. The argument maps must have disjoint keys. They share a 32 KiB serialized limit, as does a result. The control envelope is capped at 64 KiB. The initial backend deadline is 120 seconds, with two seconds of grace at each subsequent hop. A timeout cannot cancel Python execution. The web layer forwards once. The underlying Zenoh transport can retry queries during discovery, so an ID gives correlation without an exactly-once guarantee.
+
 ## Delivery modes
 
 A `latest` channel sends each frame on its own stream, so frames can arrive out of order and a slow viewer sees only the newest. Consumers keep the newest frame by `seq`. The relay resets streams older than 500 ms, and a reset in the middle of a frame drops a stale partial by design (workaround 12).

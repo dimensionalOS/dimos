@@ -142,10 +142,10 @@ describe("Session over a fake WebTransport", () => {
     for (const handle of handles.splice(0)) handle.close();
   });
 
-  function start(options?: ConnectOptions): { relay: FakeRelayEnd; handle: Session } {
+  function start(options?: ConnectOptions, info = INFO): { relay: FakeRelayEnd; handle: Session } {
     const relay = new FakeRelayEnd();
     const handle = connect(options, {
-      fetchInfo: () => Promise.resolve(INFO),
+      fetchInfo: () => Promise.resolve(info),
       createWebTransport: () => relay.wt,
     });
     handles.push(handle);
@@ -501,6 +501,83 @@ describe("Session over a fake WebTransport", () => {
       },
     );
   }
+
+  it("requires discovery support even when the watch advertises RPC", async () => {
+    const { relay, handle } = start(undefined, { ...INFO, rpcMode: undefined });
+    await goLive(relay, handle);
+    relay.push({
+      t: "manifest",
+      robotId: "a",
+      rpcMode: "local",
+      manifest: { version: 1, channels: [] },
+    });
+    await until(() => handle.status.get().manifest?.channels.length === 0, "adopted watch");
+    await expect(handle.call("App.go")).rejects.toMatchObject({
+      code: "rpc_unsupported",
+      outcome: "rejected",
+    });
+    expect(relay.sent.some((m) => m.t === "rpc_call")).toBe(false);
+  });
+
+  it("negotiates RPC on adoption and correlates out-of-order replies", async () => {
+    const { relay, handle } = start();
+    await expect(handle.call("App.go")).rejects.toMatchObject({
+      outcome: "rejected",
+      code: "rpc_no_watch",
+    });
+    await goLive(relay, handle);
+    await expect(handle.call("App.go")).rejects.toMatchObject({
+      outcome: "rejected",
+      code: "rpc_unsupported",
+    });
+    const descriptors = [{ id: "App.go", params: [], returnType: null }];
+    relay.push({
+      t: "manifest",
+      robotId: "a",
+      rpcMode: "declared",
+      manifest: { version: 1, channels: [], rpcs: descriptors },
+    });
+    await until(() => handle.status.get().manifest?.rpcs.length === 1, "declared method");
+    await expect(handle.call("App.other")).rejects.toMatchObject({ code: "rpc_forbidden" });
+    await expect(handle.call("App.go", { x: [NaN] })).rejects.toMatchObject({
+      code: "rpc_invalid_args",
+    });
+    const first = handle.call("App.go", {
+      x: 0,
+      sample: new Uint8Array([0, 1, 2, 3]).subarray(1, 3),
+    });
+    const second = handle.call("App.go");
+    const calls = () =>
+      relay.sent.filter((m): m is Extract<Msg, { t: "rpc_call" }> => m.t === "rpc_call");
+    await until(() => calls().length === 2, "two calls");
+    const [a, b] = calls();
+    expect(a).toMatchObject({ args: { x: 0 }, lcmArgs: { sample: "AQI=" } });
+    expect(b.args).toEqual({});
+    relay.push({ t: "rpc_result", id: b.id, value: null });
+    relay.push({ t: "rpc_result", id: a.id, value: false });
+    await expect(Promise.all([first, second])).resolves.toEqual([false, null]);
+  });
+
+  it("settles an interrupted RPC without replaying on reconnect", async () => {
+    const { relays, handle } = startReconnecting();
+    await until(() => relays.length === 1, "first relay");
+    const relay = relays[0];
+    await goLive(relay, handle);
+    relay.push({
+      t: "manifest",
+      robotId: "a",
+      rpcMode: "local",
+      manifest: { version: 1, channels: [] },
+    });
+    await until(() => handle.status.get().manifest?.channels.length === 0, "local adoption");
+    const result = expect(handle.call("App.slow")).rejects.toMatchObject({ outcome: "unknown" });
+    await until(() => relay.sent.some((m) => m.t === "rpc_call"), "call sent");
+    relay.endControl();
+    await result;
+    await until(() => relays.length === 2, "reconnect");
+    await goLive(relays[1], handle);
+    expect(relays[1].sent.filter((m) => m.t === "rpc_call")).toHaveLength(0);
+  });
 
   it("publish resolves on pub_ack with the receipt fields", async () => {
     const { relay, handle } = start();
@@ -941,6 +1018,7 @@ describe("Session over a fake WebTransport", () => {
     relay.push({ t: "manifest", robotId: "a" });
     await until(() => handle.status.get().manifest !== null, "empty manifest adopted");
     expect(handle.status.get().manifest).toEqual({
+      rpcs: [],
       version: 1,
       channels: [],
       panels: [],

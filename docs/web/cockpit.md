@@ -140,6 +140,25 @@ Row needs at least one child
 
 Change the layout and rerun the robot: the browser rearranges. A panel you dropped stops its channel at the source, unless another panel, a page, the channels tab or another viewer still needs it (see [Which channels the page reads](#which-channels-the-page-reads)).
 
+## Declaring module RPCs
+
+Add a callable to the cockpit blueprint for each method a remote viewer may call. This example exposes two methods on an application-defined `Navigator` module.
+
+```python
+from dimos.web.cockpit import Channel, Rpc, cockpit
+
+go2_web = autoconnect(
+    unitree_go2,
+    Navigator.blueprint(),
+    cockpit(
+        channels=[Channel("odom", PoseStamped, encoding="pose.json.v1")],
+        rpcs=[Rpc(Navigator.plan_to), Rpc(Navigator.cancel)],
+    ),
+)
+```
+
+For a named instance use `Rpc(Navigator.plan_to, instance="fleet/front/nav")` and call `fleet/front/nav.plan_to`. The shorthand targets the defining class's default instance. Use an explicit instance for an inherited implementation on a differently named class, and declare the override itself when the subclass replaces it. The target must expose a public `@rpc` or `@skill` method that accepts its required arguments by name. An RPC-only cockpit has an empty layout. An empty declaration grants zero methods on a relay using declared access.
+
 ## Panels
 
 Every panel takes a `title` (shown in its title bar, the panel id when empty) and the names of the streams it reads. Stream names are matched by `autoconnect` against the robot's modules. A stream that no module publishes is still advertised, and its panel shows `waiting for data`.

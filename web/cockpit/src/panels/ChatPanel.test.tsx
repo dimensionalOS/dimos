@@ -40,6 +40,7 @@ const TELEOP_SPEC: PanelSpec = {
   params: {},
 };
 const MANIFEST: Manifest = {
+  rpcs: [],
   version: 1,
   channels: [
     {

@@ -32,7 +32,7 @@ function panel(over: Partial<PanelSpec> & { id: string; kind: string }): PanelSp
 }
 
 function mf(channels: ChannelSpec[], panels: PanelSpec[] = []): Manifest {
-  return { version: 1, channels, panels, layout: null, pages: [] };
+  return { version: 1, rpcs: [], channels, panels, layout: null, pages: [] };
 }
 
 const odom = spec();

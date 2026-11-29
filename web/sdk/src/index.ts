@@ -26,6 +26,7 @@ export {
 export {
   PublishError,
   type PublishOutcome,
+  RpcError,
   type SessionError,
   type SessionErrorCode,
   WatchRejectedError,
@@ -41,7 +42,8 @@ export type {
   RobotInfo,
 } from "@dimos/shared";
 export { TRACK_ENCODING } from "@dimos/shared/manifest";
-export type { Manifest } from "@dimos/shared/manifest";
+export type { RpcMode, RpcOutcome } from "@dimos/shared";
+export type { Manifest, RpcDescriptor, RpcParam, RpcParamKind } from "@dimos/shared/manifest";
 export type { TopicStats } from "./topicAdapt.ts";
 export { TopicError } from "./topics.ts";
 export type { TopicPublisher, TopicPublisherOptions } from "./topicPublishers.ts";

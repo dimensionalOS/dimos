@@ -10,6 +10,7 @@ export class FakeSession implements Session {
   rttMs = (): number | null => null;
   watch = () => new Promise<never>(() => {});
   subscribe = () => () => {};
+  call = () => Promise.resolve(null);
   publish = (ch: string, value: unknown) => {
     this.published.push([ch, value]);
     return this.reject === null

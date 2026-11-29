@@ -43,3 +43,14 @@ export class PublishError extends Error {
     this.name = "PublishError";
   }
 }
+
+export class RpcError extends Error {
+  constructor(
+    readonly outcome: "rejected" | "failed" | "unknown",
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RpcError";
+  }
+}

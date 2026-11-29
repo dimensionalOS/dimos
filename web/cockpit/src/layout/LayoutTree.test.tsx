@@ -27,7 +27,7 @@ function panel(id: string, kind: string, channels: string[] = []): PanelSpec {
 }
 
 function manifest(over: Partial<Manifest>): Manifest {
-  return { version: 1, channels: [], panels: [], layout: null, pages: [], ...over };
+  return { version: 1, rpcs: [], channels: [], panels: [], layout: null, pages: [], ...over };
 }
 
 // readout is an unknown kind in this build: panels render via UnknownPanel,

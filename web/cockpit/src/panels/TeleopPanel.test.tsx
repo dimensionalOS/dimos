@@ -13,6 +13,7 @@ import { TeleopPanel } from "./TeleopPanel.tsx";
 const CH = "tele_cmd_vel";
 const SPEC: PanelSpec = { id: "p0", kind: "teleop", title: "", channels: [CH], params: {} };
 const MANIFEST: Manifest = {
+  rpcs: [],
   version: 1,
   channels: [
     {

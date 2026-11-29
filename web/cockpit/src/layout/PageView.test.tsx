@@ -15,7 +15,7 @@ function panel(id: string, title = ""): PanelSpec {
 }
 
 function manifest(pages: string[], panels: PanelSpec[]): Manifest {
-  return { version: 1, channels: [], panels, layout: null, pages };
+  return { version: 1, rpcs: [], channels: [], panels, layout: null, pages };
 }
 
 describe("pageTabs", () => {
