@@ -128,6 +128,8 @@ class ModuleConfig(BaseConfig):
     # Optional RPC alias in a blueprint. The coordinator passes the resolved
     # wire address to the module, independently of its instance and stream names.
     rpc_name: str | None = None
+    # Set by the coordinator at deploy: its RPC name, where stop_blueprint asks it to stop.
+    coordinator_rpc_name: str | None = None
     g: GlobalConfig = global_config
 
 
@@ -232,6 +234,25 @@ class ModuleBase(Configurable, CompositeResource):
     def start(self) -> None:
         self._start_main()
         self._auto_bind_handlers()
+
+    def stop_blueprint(self, error: str) -> None:
+        """Stop every module of the blueprint, its coordinator raising ``error``; blocks until the coordinator takes the request or this module stops."""
+        from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
+
+        logger.error(f"{self.config.instance_name or self.name} stops the blueprint:\n{error}")
+        # The coordinator answers once it serves RPC, which is after every module has started.
+        while not self._module_closed:
+            try:
+                client = CoordinatorRPC.connect(
+                    timeout=self.config.default_rpc_timeout, name=self.config.coordinator_rpc_name
+                )
+            except TimeoutError:
+                continue
+            try:
+                client.call("shutdown", requesting_module=self.config.rpc_name, error=error)
+            finally:
+                client.stop()
+            return
 
     @rpc
     def stop(self) -> None:

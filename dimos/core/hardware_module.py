@@ -17,8 +17,10 @@
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cache, cached_property
+import threading
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, get_type_hints
 
@@ -36,6 +38,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.tf.utils import check_frame_path
 from dimos.robot.assets.model import TfEdge, UsdModel
+from dimos.robot.assets.usd_utils.skeleton import enforce_usd_is_skeleton
 from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
 
@@ -92,6 +95,10 @@ class Mounts:
 class HardwareModuleConfig(TfModuleConfig):
     # This hardware alone (sensors mount on with their own USD); required.
     usd: UsdModel
+    # The sha256 of files usd names (path, absolute or relative to it -> sha256), declared on their prims as start() provides it (UsdModel.with_hashes).
+    usd_hashes: dict[str, str] = {}
+    # Check in the background that usd is a skeleton USD, holding back its files until it passes and stopping the blueprint if not; off saves that compute.
+    check_usd_skeleton: bool = True
     # The name of the mount this sits on (set by HardwareModule.attach); None for the hardware everything mounts to.
     attached_to: str | None = None
     # The edges that never move go out once on tf_static at start, then on tf this often (0: never on tf), for whatever joins later.
@@ -256,6 +263,8 @@ class HardwareModule(TfModule):
     hardware_file_response: Out[File]
     # The edges that never move, once at start (not latched: only what listens then gets them).
     tf_static: Out[TFMessage]
+    # Set once its files are built and its USD passed the skeleton check (or the check is off).
+    _hardware_files_ready: threading.Event
 
     @classmethod
     def attach(cls, mount: Mount, **kwargs: Any) -> "Blueprint":
@@ -333,16 +342,36 @@ class HardwareModule(TfModule):
             await asyncio.sleep(1 / self.config.static_tf_rate_hz)
 
     def provide_hardware_files(self) -> None:
-        """Answer hardware_file_request and announce hardware.usda; start() does this once its streams are wired."""
-        # Built before subscribing, so no request can build it concurrently.
+        """Answer hardware_file_request and announce hardware.usda once its USD passes the skeleton check, which runs in the background; start() does this once its streams are wired."""
+        self._hardware_files_ready = threading.Event()
+        self.register_disposable(
+            Disposable(self.hardware_file_request.subscribe(self._on_hardware_file_request))
+        )
+        if not self.config.check_usd_skeleton:
+            self._announce_hardware_files()
+            return
+        checked = enforce_usd_is_skeleton(self._base_usd, self._stop_for_usd)
+        checked.add_done_callback(self._on_usd_checked)
+
+    def _on_usd_checked(self, checked: Future[list[str]]) -> None:
+        # Without pxr nothing is checked or provided, which the announcement says.
+        if isinstance(checked.exception(), ImportError) or not checked.result():
+            self._announce_hardware_files()
+
+    def _stop_for_usd(self, report: str) -> None:
+        self.stop_blueprint(
+            f"{self.config.instance_name or self.name}'s USD must be fixed before this blueprint can run, "
+            f"since what it provides could not be trusted:\n{report}"
+        )
+
+    def _announce_hardware_files(self) -> None:
+        """Build what this hardware provides, then answer requests and announce hardware.usda."""
         try:
             files: HardwareFiles | None = self._hardware_files
         except ImportError as error:
             logger.warning(f"{self.config.instance_name} provides no hardware files: {error}")
             files = None
-        self.register_disposable(
-            Disposable(self.hardware_file_request.subscribe(self._on_hardware_file_request))
-        )
+        self._hardware_files_ready.set()
         if files is not None:
             self.hardware_file_response.publish(files.announcement())
 
@@ -357,6 +386,12 @@ class HardwareModule(TfModule):
         return self.namespace if self.config.attached_to is not None else None
 
     @cached_property
+    def _base_usd(self) -> UsdModel:
+        """Its USD as provided and checked: with usd_hashes declared on their prims, if any are given."""
+        usd = self.config.usd
+        return usd.with_hashes(self.config.usd_hashes) if self.config.usd_hashes else usd
+
+    @cached_property
     def _hardware_files(self) -> HardwareFiles:
         from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
         from dimos.robot.assets.usd_utils.frames import usd_with_frame_names
@@ -367,7 +402,7 @@ class HardwareModule(TfModule):
         root = str(source.parent) if source is not None else ""
         names = hardware_frame_names(self.config.usd, self.config.tf_frames_local, self.mounts)
         named = usd_with_frame_names(
-            resolve_usd_assets(self.config.usd.usd, root),
+            resolve_usd_assets(self._base_usd.usd, root),
             self.namespace,
             {frame: self.tf_frames[frame] for frame, name in names.items() if name != frame},
             root or None,
@@ -376,6 +411,9 @@ class HardwareModule(TfModule):
         return HardwareFiles(usd)
 
     def _on_hardware_file_request(self, request: File) -> None:
+        # Unanswered until its USD passed the check: an asker asks again when hardware.usda is announced.
+        if not self._hardware_files_ready.is_set():
+            return
         # Answered on the request stream's own thread, so a burst (one per mesh) is never coalesced.
         try:
             files = self._hardware_files
