@@ -12,49 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""What a HardwareModule provides: its USD as ``hardware.usda`` and every file it reaches, named relative to it."""
+"""What a HardwareModule provides: its USD as ``hardware.usda`` and every file it reaches, named by path under one folder."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+import os
 from pathlib import Path
-import posixpath
 
 from dimos.msgs.files.File import File
-from dimos.robot.assets.usd_utils.assets import (
-    asset_hash,
-    is_asset_hash,
-    layer_asset_paths,
-    publish_usd_assets,
-    rename_assets,
-    resolve_usd_assets,
-)
-from dimos.robot.assets.usd_utils.lfs import pull_usd_assets
-from dimos.robot.assets.usd_utils.pxr import Pxr, layer_from, load_pxr
+from dimos.robot.assets.usd_utils.assets import asset_hash, is_asset_hash, rename_assets
+from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
+from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 HARDWARE_USD = "hardware.usda"
-
-
-@dataclass(frozen=True)
-class _Layer:
-    """A layer as provided: rewritten so the names in it are relative to where it is provided."""
-
-    content: bytes
-    sha256: str
-
-
-@dataclass(frozen=True)
-class _File:
-    """A file as it is on disk, with the sha256 the layer naming it declares, so it is never hashed here."""
-
-    path: Path
-    sha256: str
-
-
-def _layer(content: bytes) -> _Layer:
-    return _Layer(content, asset_hash(content))
 
 
 def hardware_file_topics(namespace: str) -> tuple[str, str]:
@@ -87,105 +59,72 @@ def declared_hashes(usd: str) -> dict[str, str | None]:
 
 class HardwareFiles:
     def __init__(self, usd: str) -> None:
-        """``usd`` names files by absolute path; each non-layer file needs a declared sha256 in the assetInfo of the prim naming it."""
+        """``usd`` names its files by absolute path; the layers it reaches name theirs relative to themselves."""
+        pxr = load_pxr()
         # Before any layer is opened: a clone without LFS smudging has pointers, not meshes.
         pull_usd_assets([usd])
-        # Reserved, so a sublayer that is also called hardware.usda never takes the root's name.
-        provided, published = publish_usd_assets(usd, reserved={HARDWARE_USD})
-        self._usd = _layer(provided.encode())
-        # None: named by a provided layer but not providable, which is said in a header with no sha256.
-        self._files: dict[str, _File | _Layer | None] = {}
-        self._unhashed: dict[str, Path] = {}
-        # Every uri given out, so a layer's files never take a name a file elsewhere in the tree has.
-        self._taken: set[str] = {HARDWARE_USD}
-        self._provide_reached("", provided, published, frozenset())
-        if self._unhashed:
-            listed = "\n".join(f"  {uri}  ({path})" for uri, path in sorted(self._unhashed.items()))
-            raise ValueError(
-                f"{len(self._unhashed)} file(s) this hardware provides have no sha256 declared, "
-                f'so a renderer cannot tell whether its copy is current. Set assetInfo["version"] '
-                f'to "sha256:<64 hex digits>" (and assetInfo["identifier"] to the file) on the '
-                f"prim naming each one, one file per prim:\n{listed}"
-            )
+        root = layer_from(pxr, usd, "a hardware USD", None)
+        layers, _, unresolved = pxr.UsdUtils.ComputeAllDependencies(
+            pxr.Sdf.AssetPath(root.identifier)
+        )
+        if unresolved:
+            raise ValueError(f"this hardware's USD names files that are not there: {unresolved}")
+        # Every file named by every layer, assetInfo identifiers (the .obj a renderer draws) included.
+        paths = {
+            os.path.normpath(layer.ComputeAbsolutePath(name))
+            for layer in layers
+            for name in _named(pxr, layer)
+        }
+        for layer in layers[1:]:
+            if any(os.path.isabs(name) for name in _named(pxr, layer)):
+                raise ValueError(
+                    f"{layer.realPath} names a file by absolute path, so it cannot be provided as is"
+                )
+        pull_lfs_files(Path(path) for path in paths)
+        # Named by path under the folder they share, so the layers that name each other relatively need no rewriting.
+        folder = os.path.commonpath([os.path.dirname(path) for path in paths]) if paths else ""
+        # One folder up while a file there is itself called hardware.usda, the root's own name.
+        while os.path.join(folder, HARDWARE_USD) in paths:
+            folder = os.path.dirname(folder)
+        self._files: Mapping[str, Path] = {
+            os.path.relpath(path, folder): Path(path) for path in paths
+        }
+        pxr.UsdUtils.ModifyAssetPaths(
+            root, lambda name: os.path.relpath(name, folder) if os.path.isabs(name) else name
+        )
+        self._usd = str(root.ExportToString()).encode()
+        self._hashes = {uri: asset_hash(path.read_bytes()) for uri, path in self._files.items()}
+        self._hashes[HARDWARE_USD] = asset_hash(self._usd)
 
     @property
     def usd(self) -> str:
         """``hardware.usda`` as provided."""
-        return self._usd.content.decode()
+        return self._usd.decode()
 
     def announcement(self) -> File:
         """The header of ``hardware.usda``, published when the module starts."""
-        return File(HARDWARE_USD, sha256=self._usd.sha256)
+        return File(HARDWARE_USD, sha256=self._hashes[HARDWARE_USD])
 
     def reply(self, request: File) -> File:
         """The whole file, or only its header when the request already has its sha256; a header with no sha256 for a uri this does not provide."""
         uri = request.uri
-        found = self._usd if uri == HARDWARE_USD else self._files.get(uri)
-        if found is None:
+        sha256 = self._hashes.get(uri)
+        if sha256 is None:
             return File(uri)
-        if request.sha256 == found.sha256:
-            return File(uri, sha256=found.sha256)
-        if isinstance(found, _Layer):
-            return File(uri, found.content, found.sha256)
+        if request.sha256 == sha256:
+            return File(uri, sha256=sha256)
         try:
-            content = found.path.read_bytes()
+            data = self._usd if uri == HARDWARE_USD else self._files[uri].read_bytes()
         except OSError as error:
             logger.warning(
-                f"hardware_file_request for {uri!r}: {found.path} cannot be read: {error}"
+                f"hardware_file_request for {uri!r}: {self._files[uri]} cannot be read: {error}"
             )
             return File(uri)
-        # The declared sha256, not one computed here: the renderer checks the content against it.
-        return File(uri, content, found.sha256)
+        return File(uri, data, sha256)
 
-    def _provide_reached(
-        self, directory: str, layer: str, published: Mapping[str, str], walking: frozenset[Path]
-    ) -> None:
-        """Provide each file ``layer`` (provided under ``directory``) names, and what each layer among them names, rewritten the same way."""
-        pxr = load_pxr()
-        declared = declared_hashes(layer)
-        self._taken |= {posixpath.join(directory, name) for name in published}
-        for name, real in published.items():
-            uri = posixpath.join(directory, name)
-            path = Path(real)
-            if uri in self._files:
-                logger.warning(f"{path} would be provided as {uri!r}, already another file's name")
-                continue
-            self._files[uri] = self._provided(pxr, uri, path, declared.get(name), walking)
 
-    def _provided(
-        self, pxr: Pxr, uri: str, path: Path, sha256: str | None, walking: frozenset[Path]
-    ) -> _File | _Layer | None:
-        if pxr.Sdf.FileFormat.FindByExtension(path.suffix[1:]) is None or not path.is_file():
-            if sha256 is None:
-                self._unhashed[uri] = path
-                return None
-            return _File(path, sha256)
-        if path.resolve() in walking:
-            logger.warning(
-                f"{path} reaches itself through what it names, so {uri!r} is not provided"
-            )
-            return None
-        try:
-            layer = pxr.Sdf.Layer.FindOrOpen(str(path))
-        except pxr.Tf.ErrorException as error:
-            logger.warning(f"{path} does not open as a layer, so {uri!r} is not provided: {error}")
-            return None
-        if not layer_asset_paths(pxr, layer):
-            # A layer is read whole when it is opened anyway, so it needs no declared sha256.
-            return _layer(path.read_bytes())
-        if path.suffix == ".usdc":
-            logger.warning(
-                f"{path} is a binary layer naming other files, so its names cannot be made "
-                f"relative and {uri!r} is not provided (export it as .usda)"
-            )
-            return None
-        text = resolve_usd_assets(str(layer.ExportToString()), str(path.parent))
-        pull_usd_assets([text])
-        directory = posixpath.dirname(uri)
-        prefix = f"{directory}/" if directory else ""
-        provided, reached = publish_usd_assets(
-            text,
-            reserved={taken[len(prefix) :] for taken in self._taken if taken.startswith(prefix)},
-        )
-        self._provide_reached(directory, provided, reached, walking | {path.resolve()})
-        return _layer(provided.encode())
+def _named(pxr: Pxr, layer: Layer) -> list[str]:
+    """Every asset path ``layer`` holds, as written."""
+    named: list[str] = []
+    pxr.UsdUtils.ModifyAssetPaths(layer, lambda name: (named.append(name), name)[1])
+    return [name for name in named if name]
