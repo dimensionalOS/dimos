@@ -126,5 +126,10 @@ class HardwareFiles:
 def _named(pxr: Pxr, layer: Layer) -> list[str]:
     """Every asset path ``layer`` holds, as written."""
     named: list[str] = []
-    pxr.UsdUtils.ModifyAssetPaths(layer, lambda name: (named.append(name), name)[1])
+
+    def record(name: str) -> str:
+        named.append(name)
+        return name
+
+    pxr.UsdUtils.ModifyAssetPaths(layer, record)
     return [name for name in named if name]
