@@ -41,6 +41,7 @@ from dimos.core.stream import IO
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.joint_transforms import joint_position
 from dimos.robot.assets.model import UsdModel
@@ -847,14 +848,14 @@ def test_its_files_are_held_back_until_its_usd_passes_the_check(
 ) -> None:
     arm, replies, stops = _providing(monkeypatch)
     try:
-        arm._on_hardware_file_request(File(HARDWARE_USD))
+        arm._on_hardware_file_request(String(HARDWARE_USD))
         assert replies == []
 
         ((checked, _),) = checks
         checked.set_result([])
         (announced,) = replies
-        assert announced.uri == HARDWARE_USD and announced.data is not None
-        arm._on_hardware_file_request(File(HARDWARE_USD))
+        assert announced.uri == HARDWARE_USD and announced.data
+        arm._on_hardware_file_request(String(HARDWARE_USD))
         assert replies[-1].data == announced.data and stops == []
     finally:
         arm.stop()
@@ -868,7 +869,7 @@ def test_a_failed_check_stops_the_blueprint_and_nothing_is_provided(
         ((checked, on_fail),) = checks
         on_fail("the report")
         checked.set_result(["a problem"])
-        arm._on_hardware_file_request(File(HARDWARE_USD))
+        arm._on_hardware_file_request(String(HARDWARE_USD))
         assert replies == []
         (stop,) = stops
         assert "arm's USD must be fixed" in stop and stop.endswith("the report")
