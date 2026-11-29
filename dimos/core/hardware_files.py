@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import posixpath
 
-from dimos.msgs.files.FileInfo import FileInfo
+from dimos.msgs.files.File import File
 from dimos.robot.assets.usd_utils.assets import (
     asset_hash,
     is_asset_hash,
@@ -113,29 +113,29 @@ class HardwareFiles:
         """``hardware.usda`` as provided."""
         return self._usd.content.decode()
 
-    def announcement(self) -> FileInfo:
+    def announcement(self) -> File:
         """The header of ``hardware.usda``, published when the module starts."""
-        return FileInfo(HARDWARE_USD, self._usd.sha256)
+        return File(HARDWARE_USD, sha256=self._usd.sha256)
 
-    def reply(self, request: FileInfo) -> FileInfo:
+    def reply(self, request: File) -> File:
         """The whole file, or only its header when the request already has its sha256; a header with no sha256 for a uri this does not provide."""
         uri = request.uri
         found = self._usd if uri == HARDWARE_USD else self._files.get(uri)
         if found is None:
-            return FileInfo(uri)
+            return File(uri)
         if request.sha256 == found.sha256:
-            return FileInfo(uri, found.sha256)
+            return File(uri, sha256=found.sha256)
         if isinstance(found, _Layer):
-            return FileInfo(uri, found.sha256, found.content)
+            return File(uri, found.content, found.sha256)
         try:
             content = found.path.read_bytes()
         except OSError as error:
             logger.warning(
                 f"hardware_file_request for {uri!r}: {found.path} cannot be read: {error}"
             )
-            return FileInfo(uri)
+            return File(uri)
         # The declared sha256, not one computed here: the renderer checks the content against it.
-        return FileInfo(uri, found.sha256, content)
+        return File(uri, content, found.sha256)
 
     def _provide_reached(
         self, directory: str, layer: str, published: Mapping[str, str], walking: frozenset[Path]
