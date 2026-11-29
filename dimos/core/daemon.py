@@ -201,11 +201,13 @@ def run_coordinator(
         remote_module_refs=remote_module_refs,
     )
     try:
-        with recording(coordinator, rust_executable=rust_executable):
+        with recording(coordinator, rust_executable=rust_executable) as check_recording:
             if not coordinator.health_check():
                 raise RuntimeError("health check failed, a worker process died")
+            check_recording()
             coordinator.start_rpc_service(name=rpc_name)
             install_signal_handlers(run_id, coordinator, sigint=sigint)
+            check_recording()
             if on_ready is not None:
                 on_ready(coordinator)
             coordinator.loop()

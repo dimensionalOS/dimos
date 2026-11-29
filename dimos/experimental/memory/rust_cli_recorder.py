@@ -24,7 +24,7 @@ from pathlib import Path
 import signal
 import subprocess
 import threading
-from typing import IO, Any
+from typing import IO, Any, NoReturn
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.global_config import global_config
@@ -43,6 +43,7 @@ logger = setup_logger()
 _READY_TIMEOUT = 10.0
 _DEFAULT_ENCODING_THREADS = 4
 _READY_MESSAGE = "memory recorder ready"
+_READY_TARGET = "dimos_memory_recorder"
 
 
 @dataclass(frozen=True)
@@ -193,7 +194,7 @@ class RustRecordingSession:
         env = {
             **os.environ,
             "DIMOS_TRANSPORT": self.plan.backend,
-            "RUST_LOG": native_log_filter(ready_target="dimos_memory_recorder"),
+            "RUST_LOG": native_log_filter(ready_target=_READY_TARGET),
         }
         if self.plan.lcm_url is not None:
             env["LCM_DEFAULT_URL"] = self.plan.lcm_url
@@ -210,21 +211,14 @@ class RustRecordingSession:
         self._process.stdin.close()
 
         self._threads = [
-            self._start_thread(self._read_logs, self._process.stdout, "info"),
-            self._start_thread(self._read_logs, self._process.stderr, "warning"),
+            self._start_thread(self._read_logs, self._process.stdout, "info", False),
+            self._start_thread(self._read_logs, self._process.stderr, "warning", True),
             self._start_thread(self._watch_process),
         ]
         ready = self._ready.wait(_READY_TIMEOUT)
         returncode = self._process.poll()
         if not ready or self._failure is not None or returncode is not None:
-            message = self._failure or f"did not report ready within {_READY_TIMEOUT:g}s"
-            if returncode is not None:
-                message = f"process exited with status {returncode}"
-            self.stop()  # Drain stderr before constructing the error returned to the daemon.
-            if self._startup_output:
-                message += ": " + " | ".join(self._startup_output)
-            raise RuntimeError(f"Rust recorder startup failed: {message}")
-        self._startup_output = None
+            self._fail_startup(returncode)
         logger.info(
             "Experimental Rust recorder ready",
             artifact_path=str(self.plan.path),
@@ -232,12 +226,48 @@ class RustRecordingSession:
             pid=self._process.pid,
         )
 
+    def _check_running(self) -> None:
+        process = self._process
+        returncode = process.poll() if process is not None else None
+        if process is None or self._failure is not None or returncode is not None:
+            self._fail_startup(returncode)
+
+    def _fail_startup(self, returncode: int | None) -> NoReturn:
+        if self._failure is not None:
+            message = self._failure
+        elif returncode is not None:
+            message = f"process exited with status {returncode}"
+        elif self._process is None:
+            message = "process stopped before startup completed"
+        else:
+            message = f"did not report ready within {_READY_TIMEOUT:g}s"
+        self.stop()  # Drain stderr before constructing the error returned to the daemon.
+        if self._startup_output:
+            message += ": " + " | ".join(self._startup_output)
+        raise RuntimeError(f"Rust recorder startup failed: {message}")
+
+    def _accept_ready(self, streams: Any) -> None:
+        expected = len(self.plan.streams)
+        if type(streams) is not int or streams != expected:
+            if self._failure is None:
+                self._failure = f"reported {streams!r} ready streams for {expected} planned"
+            self._ready.set()
+            return
+        if not self.plan.path.is_file():
+            if self._failure is None:
+                self._failure = f"recording artifact was not created: {self.plan.path}"
+            self._ready.set()
+            return
+        self._ready.set()
+
     def _start_thread(self, target: Any, *args: Any) -> threading.Thread:
         thread = threading.Thread(target=target, args=args, daemon=True, name="rust-recorder")
         thread.start()
         return thread
 
-    def _read_logs(self, stream: IO[bytes] | None, fallback_level: str) -> None:
+    def _read_logs(
+        self, stream: IO[bytes] | None, fallback_level: str, allow_ready: bool = False
+    ) -> None:
         if stream is None:
             return
         for raw in stream:
@@ -249,12 +279,20 @@ class RustRecordingSession:
             try:
                 data = json.loads(line)
                 fields = data.pop("fields", {})
+                streams = fields.get("streams")
                 message = fields.pop("message", line)
-                level = data.pop("level", fallback_level).lower()
+                raw_level = data.pop("level", None)
+                level = raw_level.lower() if isinstance(raw_level, str) else fallback_level
                 log = logger.warning if level in {"warn", "warning"} else getattr(logger, level)
                 log(message, module="rust-recorder", **fields, **data)
-                if message == _READY_MESSAGE:
-                    self._ready.set()
+                if (
+                    allow_ready
+                    and isinstance(raw_level, str)
+                    and level == "info"
+                    and data.get("target") == _READY_TARGET
+                    and message == _READY_MESSAGE
+                ):
+                    self._accept_ready(streams)
             except (json.JSONDecodeError, TypeError, AttributeError):
                 getattr(logger, fallback_level)(line, module="rust-recorder")
             output = self._startup_output
@@ -265,10 +303,16 @@ class RustRecordingSession:
     def _watch_process(self) -> None:
         assert self._process is not None
         returncode = self._process.wait()
-        if not self._stopping.is_set() and not self._ready.is_set():
-            self._failure = f"process exited with status {returncode}"
+        if self._stopping.is_set():
+            return
+        failure = f"process exited with status {returncode}"
+        if not self._ready.is_set():
+            if self._failure is None:
+                self._failure = failure
             self._ready.set()
-        elif not self._stopping.is_set():
+        else:
+            if self._failure is None:
+                self._failure = failure
             logger.error("Experimental Rust recorder exited", status=returncode)
 
     def stop(self) -> None:

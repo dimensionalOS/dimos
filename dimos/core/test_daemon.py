@@ -453,7 +453,7 @@ def test_signal_during_recorder_startup_aborts_before_readiness(tmp_path: Path, 
         f"Path({str(recorder_pid_file)!r}).write_text(f'{{os.getpid()}}\\n')\n"
         f"while not Path({str(release_file)!r}).exists():\n"
         "    time.sleep(0.01)\n"
-        'print(json.dumps({"level": "INFO", "fields": {"message": "memory recorder ready"}}), flush=True)\n'
+        'print(json.dumps({"level": "INFO", "target": "dimos_memory_recorder", "fields": {"message": "memory recorder ready", "streams": 1}}), file=sys.stderr, flush=True)\n'
         "signal.pause()\n"
     )
     recorder.chmod(0o755)
@@ -957,4 +957,43 @@ def test_registers_only_after_the_recorder_and_workers_are_ready(
         coordinator.stop.assert_called_once_with()
     prepare.assert_called_once_with(build_native=True)
     session.stop.assert_called_once_with()
+    assert not entry.registry_path.exists()
+
+
+def test_dead_recorder_during_worker_check_never_registers(
+    recording_launch, monkeypatch, mocker, tmp_path
+) -> None:
+    launch, coordinator, entry = recording_launch
+    monkeypatch.setattr(tap, "RECORDINGS_DIR", tmp_path / "recordings")
+    pid_file, exit_gate = tmp_path / "pid", tmp_path / "exit"
+    recorder = tmp_path / "dimos-memory-recorder"
+    recorder.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys, time\n"
+        "from pathlib import Path\n"
+        "sys.stdin.readline()\n"
+        f"Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
+        'print(json.dumps({"level": "INFO", "target": "dimos_memory_recorder", '
+        '"fields": {"message": "memory recorder ready", "streams": 1}}), file=sys.stderr, flush=True)\n'
+        f"while not Path({str(exit_gate)!r}).exists():\n"
+        "    time.sleep(0.005)\n"
+        "raise SystemExit(101)\n"
+    )
+    recorder.chmod(0o755)
+    mocker.patch.object(rust_cli_recorder, "prepare_rust_recorder", return_value=recorder)
+
+    def health() -> bool:
+        exit_gate.touch()
+        wait_until(lambda: not is_pid_alive(int(pid_file.read_text())), timeout=5)
+        return True
+
+    coordinator.health_check.side_effect = health
+    ready = mock.Mock()
+
+    with pytest.raises(RuntimeError, match="process exited with status 101"):
+        launch("rust", on_ready=ready)
+
+    ready.assert_not_called()
+    coordinator.loop.assert_not_called()
+    coordinator.stop.assert_called_once_with()
     assert not entry.registry_path.exists()

@@ -132,17 +132,24 @@ class _CapturedInput:
         self.closed = True
 
 
+_VALID_READY_STDERR = (
+    b'{"level":"INFO","target":"dimos_memory_recorder",'
+    b'"fields":{"message":"memory recorder ready","streams":1}}\n'
+)
+
+
 class _FakeProcess:
     def __init__(
         self,
-        stdout: bytes = b'{"fields":{"message":"memory recorder ready"},"level":"INFO"}\n',
+        stdout: bytes = b"",
         *,
+        stderr: bytes = _VALID_READY_STDERR,
         returncode: int | None = None,
         ignore_term: bool = False,
     ) -> None:
         self.stdin = _CapturedInput()
         self.stdout = BytesIO(stdout)
-        self.stderr = BytesIO()
+        self.stderr = BytesIO(stderr)
         self.pid = 1234
         self.returncode = returncode
         self.ignore_term = ignore_term
@@ -230,9 +237,9 @@ def test_launch_config_uses_default_or_configured_threads(
 def test_process_exit_before_ready_fails_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    process = _FakeProcess(stdout=b"", returncode=3)
-    process.stderr = BytesIO(
-        b'failed to create capture.mcap\n{"level":"ERROR","fields":{"message":"cause:\\nPermission denied"}}\n'
+    process = _FakeProcess(
+        stderr=b'failed to create capture.mcap\n{"level":"ERROR","fields":{"message":"cause:\\nPermission denied"}}\n',
+        returncode=3,
     )
     monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
     monkeypatch.setattr(
@@ -247,7 +254,7 @@ def test_process_exit_before_ready_fails_startup(
 
 
 def test_readiness_timeout_fails_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    process = _FakeProcess(stdout=b"")
+    process = _FakeProcess(stderr=b"")
     monkeypatch.setattr(rust_cli_recorder, "_READY_TIMEOUT", 0.01)
     monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
     monkeypatch.setattr(
@@ -259,6 +266,60 @@ def test_readiness_timeout_fails_startup(tmp_path: Path, monkeypatch: pytest.Mon
         RustRecordingSession(_plan(tmp_path)).start()
 
     assert process.signals == [signal.SIGTERM]
+
+
+@pytest.mark.parametrize(
+    "stdout,stderr,match",
+    [
+        (_VALID_READY_STDERR, b"", "did not report ready"),
+        (
+            b"",
+            b'{"level":"INFO","target":"other","fields":{"message":"memory recorder ready","streams":1}}\n',
+            "did not report ready",
+        ),
+        (
+            b"",
+            b'{"level":"WARN","target":"dimos_memory_recorder","fields":{"message":"memory recorder ready","streams":1}}\n',
+            "did not report ready",
+        ),
+        (
+            b"",
+            b'{"level":"INFO","target":"dimos_memory_recorder","fields":{"message":"memory recorder ready","streams":0}}\n',
+            "reported 0 ready streams for 1 planned",
+        ),
+        (b"", _VALID_READY_STDERR, "recording artifact was not created"),
+    ],
+)
+def test_unrelated_or_incomplete_ready_event_fails_startup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stdout: bytes,
+    stderr: bytes,
+    match: str,
+) -> None:
+    monkeypatch.setattr(global_config, "record", "mcap")
+    monkeypatch.setattr(rust_cli_recorder, "_READY_TIMEOUT", 0.01)
+    monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
+    process = _FakeProcess(stdout=stdout, stderr=stderr)
+    monkeypatch.setattr(
+        "dimos.experimental.memory.rust_cli_recorder.subprocess.Popen",
+        lambda *args, **kwargs: process,
+    )
+    plan = RustRecordingPlan(
+        backend="lcm",
+        topics={"stream_0": "/odom"},
+        streams=_plan(tmp_path).streams,
+        payload_types={"odom": PoseStamped},
+        path=tmp_path / "memory.mcap",
+    )
+
+    session = RustRecordingSession(plan)
+    try:
+        with pytest.raises(RuntimeError, match=match):
+            session.start()
+        assert process.signals == [signal.SIGTERM]
+    finally:
+        session.stop()
 
 
 def test_unexpected_runtime_exit_is_logged_without_raising(

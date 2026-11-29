@@ -133,16 +133,20 @@ class TransportRecorder:
         return transport.subscribe(on_msg)
 
 
+def _noop_check() -> None:
+    pass
+
+
 @contextmanager
 def recording(
     coordinator: ModuleCoordinator, *, rust_executable: Path | None = None
-) -> Iterator[None]:
+) -> Iterator[Callable[[], None]]:
     """Record streams while ``--record`` is set.
 
     The Python engine follows runtime additions to the coordinator.
     """
     if not global_config.record or global_config.replay:
-        yield
+        yield _noop_check
         return
     transports = coordinator.transports
     check_topics(global_config.record_topics, {n for n, _ in transports})
@@ -155,7 +159,7 @@ def recording(
         session = RustRecordingSession(make_plan(dict(transports)))
         session.start(rust_executable)
         try:
-            yield
+            yield session._check_running
         finally:
             session.stop()
         return
@@ -170,10 +174,14 @@ def recording(
         if (unsubscribe := recorder.tap(name, payload_type, transport)) is not None:
             unsubscribes.append(unsubscribe)
 
+    def check_writer() -> None:
+        if not recorder._writer.is_alive():
+            raise RuntimeError("Python recording writer stopped during startup")
+
     try:
         with coordinator.observe_transports(tap_transport):
             logger.info("Recording to %s", path)
-            yield
+            yield check_writer
     finally:
         for unsubscribe in unsubscribes:
             unsubscribe()
