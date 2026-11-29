@@ -371,7 +371,7 @@ impl ClosureSearch {
         let source_cloud = (!look_alikes.is_empty()).then(|| self.stacked_cloud(std::iter::once(cur_idx)));
         if let (Some(progress), Some(source)) = (&self.progress, &source_cloud) {
             let source_points = source.len() as f64;
-            let fit_scans: f64 = look_alikes
+            let fits: Vec<f64> = look_alikes
                 .iter()
                 .map(|seed| {
                     let window = seed.keyframe.saturating_sub(half_range)..=(seed.keyframe + half_range).min(self.key_poses.len() - 1);
@@ -379,8 +379,9 @@ impl ClosureSearch {
                         + config.fast_match_scans_per_point * (source_points + window.map(points).sum::<usize>() as f64)
                         + config.fast_match_scans_per_source_point * source_points
                 })
-                .sum();
-            progress.round_started(fit_scans);
+                .collect();
+            // they run in parallel (`parallel_fit_width`)
+            progress.round_started(parallel_scans(&fits, config.parallel_fit_width));
         }
         // H_l: each look-alike place, fit and scored by the same code as the target, its prior cost from its own yank
         let graph = self.graph_relative_covariances(&look_alikes.iter().map(|seed| seed.keyframe).collect::<Vec<usize>>());
@@ -481,15 +482,13 @@ impl ClosureSearch {
             // report this round's estimated cost to the deterministic schedule before its fits start: one fit per place
             if let Some(progress) = &self.progress {
                 let source_points = points(j) as f64;
-                let fit_scans: f64 = std::iter::once(&target)
-                    .chain(places.iter().filter(|place| place.extends))
-                    .map(|place| {
-                        config.verification_scans_per_round
-                            + config.verification_scans_per_round_point
-                                * (source_points + place.stack.index.points().len() as f64)
-                    })
-                    .sum();
-                progress.round_started(fit_scans);
+                let fit = |place: &Place| {
+                    config.verification_scans_per_round
+                        + config.verification_scans_per_round_point * (source_points + place.stack.index.points().len() as f64)
+                };
+                // the target's fit, then the look-alikes' together (`parallel_fit_width`)
+                let look_alike_fits: Vec<f64> = places.iter().filter(|place| place.extends).map(fit).collect();
+                progress.round_started(fit(&target) + parallel_scans(&look_alike_fits, config.parallel_fit_width));
             }
             // "xi": the round's fit information is stored (`encode_icp_logged`); older "xc" entries lack it
             let round = self.round_fit(&target, j, &params, inliers, &format!("xi{j}"), &format!("_c{j}"), memo);
@@ -588,6 +587,14 @@ const ROUND_LIKELIHOOD_AT: usize = 1 + crate::closure_check::alignment_memo::ICP
 /// The target's log posterior odds (nats) against the look-alikes and none of them: its term `target` (S_t - c_t) against
 /// each look-alike's term and 0 (none of these), equal priors over the hypotheses: -ln(e^-target + Σ_l e^(term_l - target)),
 /// taken so a tie stays below 0 (the largest summand is factored out and the rest added through ln_1p).
+/// Scans that independent jobs of `scans` take on `width` threads: at least their sum over the width and their longest
+/// (a schedule's makespan lower bounds, Graham 1969); 1 thread = their sum.
+pub(crate) fn parallel_scans(scans: &[f64], width: f64) -> f64 {
+    let sum: f64 = scans.iter().sum();
+    let longest = scans.iter().copied().fold(0.0, f64::max);
+    (sum / width.max(1.0)).max(longest)
+}
+
 pub(crate) fn log_posterior_odds(target: f64, look_alikes: &[f64]) -> f64 {
     let gaps: Vec<f64> = look_alikes.iter().copied().chain([0.0]).map(|term| term - target).collect();
     let (top_at, top) = gaps.iter().copied().enumerate().fold((0, f64::NEG_INFINITY), |best, (i, g)| if g > best.1 { (i, g) } else { best });
@@ -808,6 +815,18 @@ mod extension_tests {
     use crate::pointcloud::{KdForest, KdTree, NearestIndex, PointCloud};
 
     /// Source clouds never share a keyframe with the target side, stay half_range apart, and are spaced along odometry.
+    /// Parallel fits take their sum over the width or their longest, whichever is more; one thread is their sum.
+    #[test]
+    fn parallel_fits_are_charged_by_their_makespan_bound() {
+        use crate::extension::parallel_scans;
+        let fits = [4.0, 1.0, 1.0, 2.0];
+        assert_eq!(parallel_scans(&fits, 1.0), 8.0);
+        assert_eq!(parallel_scans(&fits, 2.0), 4.0);
+        assert_eq!(parallel_scans(&fits, 18.0), 4.0);
+        assert_eq!(parallel_scans(&[1.0; 8], 4.0), 2.0);
+        assert_eq!(parallel_scans(&[], 4.0), 0.0);
+    }
+
     #[test]
     fn the_sides_never_share_a_keyframe() {
         let half_range = 5;

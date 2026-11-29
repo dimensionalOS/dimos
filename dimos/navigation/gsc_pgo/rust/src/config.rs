@@ -55,6 +55,10 @@ pub struct DeterministicConfig {
     pub fast_match_scans_per_keyframe: f64,
     pub fast_match_scans_per_point: f64,
     pub fast_match_scans_per_source_point: f64,
+    /// Threads a verification's look-alike fits share (they run in parallel): this machine's worker pool width, a
+    /// property of the machine the estimates describe (so holds depend on the config only, not on where it runs). 1 =
+    /// charged one after another.
+    pub parallel_fit_width: f64,
     /// The fast match's look-alike count (`LookAlikes::count_past`), charged once it is known: per scan-context candidate
     /// scored and per same-place check against a place already counted (its work grows with the places found).
     pub look_alike_count_scans_per_candidate: f64,
@@ -88,6 +92,8 @@ impl Default for DeterministicConfig {
             fast_match_scans_per_keyframe: 1.448251991030438e-07,
             fast_match_scans_per_point: 7.970467536600849e-05,
             fast_match_scans_per_source_point: 0.00019838511484150277,
+            // not measured on the Jetson (Mac-only refit): fits charged one after another, as the Jetson fit measured them
+            parallel_fit_width: 1.0,
             // not measured on the Jetson (Mac-only refit): no charge, the hold the fast match had before
             look_alike_count_scans_per_candidate: 0.0,
             look_alike_count_scans_per_place_check: 0.0,
@@ -372,6 +378,7 @@ impl Config {
             ("fast_match_scans_per_keyframe", self.deterministic_config.fast_match_scans_per_keyframe),
             ("fast_match_scans_per_point", self.deterministic_config.fast_match_scans_per_point),
             ("fast_match_scans_per_source_point", self.deterministic_config.fast_match_scans_per_source_point),
+            ("parallel_fit_width", self.deterministic_config.parallel_fit_width),
             ("look_alike_count_scans_per_candidate", self.deterministic_config.look_alike_count_scans_per_candidate),
             ("look_alike_count_scans_per_place_check", self.deterministic_config.look_alike_count_scans_per_place_check),
             ("verification_scans_fixed_overhead", self.deterministic_config.verification_scans_fixed_overhead),
@@ -404,6 +411,9 @@ impl Config {
             if !(value >= 0.0) {
                 return Err(format!("{name} must be >= 0 (got {value})"));
             }
+        }
+        if !(self.deterministic_config.parallel_fit_width >= 1.0) {
+            return Err("parallel_fit_width must be >= 1".into());
         }
         if let Some((name, value)) = estimates.iter().find(|(_, v)| !(*v >= 0.0)) {
             return Err(format!("{name} must be >= 0 (got {value})"));

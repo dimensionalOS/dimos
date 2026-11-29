@@ -18,6 +18,7 @@
     "pressure_scans_per_keyframe": 4.417950195350808e-06,
     "pressure_scans_per_closure": 6.380759064429175e-06,
     "look_alike_count_scans_per_candidate": 0.0022640215399282516,
-    "look_alike_count_scans_per_place_check": 0.0002234001208335518
+    "look_alike_count_scans_per_place_check": 0.0002234001208335518,
+    "parallel_fit_width": 18.0
   }
 }

@@ -18,6 +18,7 @@
     "merge_scans_per_keyframe": 3.0032671115943386e-07,
     "pressure_scans_fixed_overhead": 0.0007777038336858567,
     "pressure_scans_per_keyframe": 8.708997476399469e-06,
-    "pressure_scans_per_closure": 1.2578234731596874e-05
+    "pressure_scans_per_closure": 1.2578234731596874e-05,
+    "parallel_fit_width": 1.0
   }
 }
