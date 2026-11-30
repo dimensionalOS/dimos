@@ -567,7 +567,7 @@ impl ClosureSearch {
             let at = |p: &Placement| mat3::add(&mat3::mat_vec(&p.rotation, &source_position), &p.translation);
             let shift = mat3::norm(&mat3::sub(&at(&current), &at(&previous)));
             let turn = mat3::angular_distance(&previous.rotation, &current.rotation);
-            let apart = ((shift.powi(2) + (self.mean_reach * turn).powi(2)).sqrt() / 0.387_298_334_620_741_7).min(5.0);
+            let apart = ((shift.powi(2) + (self.mean_reach * turn).powi(2)).sqrt() / self.config.closure_agreement_ruler_m).min(5.0);
             let apart = if apart.is_finite() && icp.converged { apart } else { 5.0 };
             let (round_agreement, distance2) = (1.5 * (1.0 - apart * apart), apart * apart);
             agreement += round_agreement;
