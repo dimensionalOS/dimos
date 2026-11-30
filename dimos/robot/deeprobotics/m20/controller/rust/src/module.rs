@@ -1015,6 +1015,9 @@ pub fn app_packs_of(
     direction: Direction,
     frame: &[u8],
 ) -> Option<[crate::app_reports::PackView; 2]> {
+    if !crate::hardware::bus::board_frame_intact(frame) {
+        return None;
+    }
     let (_, message) = m20_ecan::decode_ethernet(frame, direction).ok()?;
     let report = m20_battery::BatteryReport::from_message(&message).ok()?;
     Some(report.packs().map(|p| {
@@ -1035,6 +1038,9 @@ pub fn app_packs_of(
 
 /// The packs' charge state from a battery frame off the board, as docking reads it.
 pub fn charge_reading(direction: Direction, frame: &[u8], seq: u64) -> Option<ChargeReading> {
+    if !crate::hardware::bus::board_frame_intact(frame) {
+        return None;
+    }
     let (_, message) = m20_ecan::decode_ethernet(frame, direction).ok()?;
     if !matches!(message, m20_ecan::Message::Battery(_)) {
         return None;
@@ -1176,6 +1182,11 @@ fn run_owner(config: &Config, latest: &Latest) {
         }
         for frame in bus.drain() {
             last_reply = std::time::Instant::now();
+            // a damaged board frame reaches only latest.see, which drops it with a warning
+            if !crate::hardware::bus::board_frame_intact(&frame.frame) {
+                latest.see(frame.timestamp_ns, frame.direction, &frame.frame);
+                continue;
+            }
             if let Ok((_, m20_ecan::Message::JointStates { joints, .. })) =
                 m20_ecan::decode_ethernet(&frame.frame, frame.direction)
             {
@@ -1370,6 +1381,15 @@ mod tests {
         let off = charge_reading(Direction::FromBoard, &battery_frame(2, 1), 8).unwrap();
         assert_eq!(off.packs_charge_mos_on, 0);
         assert!(charge_reading(Direction::FromBoard, &[0u8; 20], 9).is_none());
+    }
+
+    #[test]
+    fn a_battery_frame_with_a_bad_checksum_gives_no_charge_reading_or_packs() {
+        let mut frame = battery_frame(3, 0);
+        let last = frame.len() - 1;
+        frame[last] ^= 0x40;
+        assert!(charge_reading(Direction::FromBoard, &frame, 1).is_none());
+        assert!(app_packs_of(Direction::FromBoard, &frame).is_none());
     }
 
     #[test]

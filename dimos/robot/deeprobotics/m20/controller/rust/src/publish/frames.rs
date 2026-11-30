@@ -78,6 +78,9 @@ impl FrameHandler {
         direction: Direction,
         frame: &[u8],
     ) -> Result<Option<Published>, String> {
+        if direction == Direction::FromBoard && !crate::hardware::bus::board_frame_intact(frame) {
+            return Err("checksum mismatch: a damaged board frame, dropped".into());
+        }
         let frame_id = self.frame_id.as_str();
         match decode_ethernet(frame, direction) {
             Ok((_, Message::JointStates { joints, .. })) => Ok(Some(Published::JointState(
@@ -117,6 +120,15 @@ mod tests {
         let body =
             m20_ecan::frame::encode(0, 6, 0x21, m20_ecan::FrameType::EcanStatus, &payload).unwrap();
         m20_ecan::ethernet::wrap([2, 0, 0, 0, 0, 1], &body)
+    }
+
+    #[test]
+    fn a_damaged_board_frame_publishes_nothing() {
+        let handler = FrameHandler::new("base_link");
+        let mut frame = ecan_status_frame(1);
+        // the hard-stop byte flipped in transit: the checksum no longer matches
+        frame[14 + m20_ecan::frame::HEADER_LEN] ^= 1;
+        assert!(handler.handle(0, Direction::FromBoard, &frame).is_err());
     }
 
     #[test]
