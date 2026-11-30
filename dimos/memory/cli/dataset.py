@@ -86,7 +86,7 @@ def open_store(path: str | Path, *, decode_metadata: bool = False) -> Store:
     if s.endswith(".db"):
         from dimos.memory.store.sqlite import SqliteStore
 
-        return SqliteStore(path=s, must_exist=True)
+        return SqliteStore(path=s, read_only=True)
     raise ValueError(f"unsupported dataset {s!r}: expected a .db or .mcap path")
 
 

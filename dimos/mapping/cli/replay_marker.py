@@ -96,7 +96,7 @@ def main(
     with store:
         window = RecordingWindow.from_store(store, seek, duration)
         color_image = window.apply(store.stream("color_image", Image))
-        lidar = window.apply(store.stream("lidar", PointCloud2))
+        lidar = window.apply(store.stream("lidar", PointCloud2)) if "lidar" in store.streams else ()
 
         # Pass 1: robot base pose over time (from lidar.pose).
         for lidar_obs in lidar:

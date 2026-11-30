@@ -78,3 +78,18 @@ def test_replay_marker_uses_shared_window_for_offset_camera(
     reader = RrdReader(output)
     reader.store()  # A finalized recording has a readable footer.
     assert set(reader.stream().collect().schema().entity_paths()) == expected_entities
+
+
+def test_replay_marker_does_not_add_a_lidar_stream(tmp_path: Path, marker_app: typer.Typer) -> None:
+    source = tmp_path / "source.db"
+    with SqliteStore(path=str(source)) as store:
+        image = Image(data=np.zeros((8, 8, 3), dtype=np.uint8), format=ImageFormat.RGB)
+        store.stream("color_image", Image, codec=LcmCodec(Image)).append(image, ts=101.0)
+    original = source.read_bytes()
+
+    result = CliRunner().invoke(
+        marker_app, [str(source), "--out", str(tmp_path / "markers.rrd"), "--no-gui"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert source.read_bytes() == original

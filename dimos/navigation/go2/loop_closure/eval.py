@@ -67,7 +67,7 @@ def _eval_recording(
     db_path = get_data(f"{name}.db")
     cam_info = _camera_info_static()
 
-    store = SqliteStore(path=str(db_path))
+    store = SqliteStore(path=str(db_path), read_only=True)
     with store:
         lidar = store.streams.lidar
 
