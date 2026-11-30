@@ -77,6 +77,15 @@ pub struct ReplyLag<T> {
     at_send: Option<T>,
 }
 
+/// Whether a board frame arrived whole (its ECAN checksum matches); non-ECAN frames pass.
+pub fn board_frame_intact(frame: &[u8]) -> bool {
+    match m20_ecan::frame::Frame::parse_ethernet(frame) {
+        Ok(f) => f.checksum_ok(),
+        Err(m20_ecan::FrameError::NotEcan { .. }) => true,
+        Err(_) => false,
+    }
+}
+
 impl<T: Clone> ReplyLag<T> {
     /// A reply came in.
     pub fn reply(&mut self, s: T) {
@@ -144,6 +153,8 @@ pub struct BusHardware {
     charge_pending: usize,
     zero: Option<ZeroRun>,
     zero_result: Option<i32>,
+    /// board frames dropped for a checksum that does not match
+    corrupt: u64,
 }
 
 /// A joint zeroing on the bus: AutoSetHome's frames, then rl_deploy's startup again.
@@ -193,6 +204,7 @@ impl BusHardware {
             charge_pending: 0,
             zero: None,
             zero_result: None,
+            corrupt: 0,
         })
     }
 
@@ -229,6 +241,19 @@ impl BusHardware {
 
     fn see(&mut self, t: u64, direction: Direction, frame: &[u8]) -> Option<RobotState> {
         (self.sink)(t, direction, frame);
+        if direction == Direction::FromBoard && !board_frame_intact(frame) {
+            // a damaged reply counts as a missed one: the last good state holds and missed_replies counts it
+            self.corrupt += 1;
+            let hex: String = frame.iter().map(|b| format!("{b:02x}")).collect();
+            #[cfg(feature = "module")]
+            tracing::warn!(corrupt = self.corrupt, frame = %hex, "dropped a board frame whose checksum does not match");
+            #[cfg(not(feature = "module"))]
+            eprintln!(
+                "dropped a board frame whose checksum does not match ({} so far): {hex}",
+                self.corrupt
+            );
+            return None;
+        }
         if let (Some(b), Direction::FromBoard) = (self.battery.as_mut(), direction) {
             b.on_frame(frame);
         }
