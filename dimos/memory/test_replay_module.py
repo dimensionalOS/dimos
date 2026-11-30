@@ -349,3 +349,75 @@ def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
         ),
         mocker.call("Replay finished", source=recording),
     ]
+
+
+def test_invalid_speed_is_rejected_before_opening_the_dataset(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="speed"):
+        replay_module("")(dataset=str(tmp_path / "missing.db"), speed=0)
+
+
+def test_public_registry_replay_discovers_ports_and_delivers_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from typer.testing import CliRunner
+
+    from dimos.cli.dimos import main
+    from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+    from dimos.core.coordination.blueprints import autoconnect
+    from dimos.core.global_config import global_config
+    from dimos.msgs.std_msgs.String import String
+    from dimos.robot.get_all_blueprints import get_by_name
+
+    db_path = tmp_path / "go2_short.db"
+    with SqliteStore(path=str(db_path)) as store:
+        sentence = store.stream("sentence", String)
+        for idx in range(2):
+            sentence.append(String(f"hello{idx}"), ts=1.0 + idx * 0.04)
+    env_db = tmp_path / "other.db"
+    with SqliteStore(path=str(env_db)) as store:
+        env_stream = store.stream("environment", String)
+        for idx in range(2):
+            env_stream.append(String(f"env{idx}"), ts=1.0 + idx * 0.04)
+
+    def _run_registry_replay() -> tuple[list[str], list[str]]:
+        bp = autoconnect(get_by_name("replay")).solidify()
+        parsed = BlueprintConfigParser(bp).parse(
+            ["--replay.speed", "0.5"], environ=dict(os.environ)
+        )
+        atom = next(b for b in bp.active_blueprints if b.name == "replay")
+        ports = [stream.name for stream in atom.streams]
+        mod = atom.module(**parsed.module_kwargs("replay"))
+        delivered: list[str] = []
+        try:
+            for port_out in mod.outputs.values():
+                port_out.subscribe(lambda msg: delivered.append(msg.data))
+            mod.start()
+            mod.on_system_modules_ready([])
+            assert mod.replay_done.wait(2.0)
+        finally:
+            mod.stop()
+        return ports, delivered
+
+    saved_globals = global_config.model_dump()
+    saved_fields_set = set(global_config.model_fields_set)
+    try:
+        monkeypatch.delenv("REPLAY_DB", raising=False)
+        help_res = CliRunner().invoke(
+            main, ["--viewer", "none", "run", "coordinator-basic", "--help"]
+        )
+        assert help_res.exit_code == 0
+
+        monkeypatch.setenv("REPLAY_DB", str(env_db))
+        assert _run_registry_replay() == (["environment"], ["env0", "env1"])
+
+        global_config.update(replay_db=str(db_path))
+        assert _run_registry_replay() == (["sentence"], ["hello0", "hello1"])
+    finally:
+        if hasattr(global_config, "apply_resolved"):
+            global_config.apply_resolved(saved_globals, saved_fields_set)
+        else:
+            global_config.update(**saved_globals)

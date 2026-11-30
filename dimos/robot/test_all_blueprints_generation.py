@@ -43,6 +43,9 @@ BLUEPRINT_METHODS = {
     "requirements",
     "configurators",
 }
+# These blueprint attributes are supplied by module __getattr__ on lookup.
+_LAZY_BLUEPRINT_EXPORTS = {"dimos.memory.blueprints": ("replay",)}
+
 _EXCLUDED_MODULE_NAMES = {
     "AgentModule",
     "BaseAgent",
@@ -194,6 +197,7 @@ def _scan_for_blueprints(root: Path) -> tuple[dict[str, str], dict[str, str]]:
     for file_path in sorted(_get_all_python_files(root)):
         module_name = _path_to_module_name(file_path, root)
         blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
+        blueprint_vars.extend(_LAZY_BLUEPRINT_EXPORTS.get(module_name, ()))
 
         for var_name in blueprint_vars:
             full_path = f"{module_name}:{var_name}"
@@ -363,3 +367,20 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
 
     assert blueprints == {"host-blueprint": "dimos.provider.contract:host_blueprint"}
     assert modules == {"host-contract": "dimos.provider.contract.HostContract"}
+
+
+def test_unbound_annotation_does_not_shadow_blueprint(tmp_path: Path) -> None:
+    root = tmp_path / "dimos"
+    root.mkdir()
+    (root / "camera.py").write_text(
+        "from dimos.core.coordination.blueprints import autoconnect\n"
+        "camera_pipeline = autoconnect()\n"
+    )
+    (root / "state.py").write_text(
+        "from dimos.core.coordination.blueprints import MetaBlueprint\n"
+        "camera_pipeline: MetaBlueprint\n"
+    )
+
+    blueprints, _ = _scan_for_blueprints(root)
+
+    assert blueprints == {"camera-pipeline": "dimos.camera:camera_pipeline"}
