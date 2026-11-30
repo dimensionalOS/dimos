@@ -734,6 +734,12 @@ class M20Controller(M20ControllerApi, NativeModule):
             return lambda: None
         return transport.subscribe(callback)  # type: ignore[no-any-return]
 
+    def _collect_topics(self) -> dict[str, str]:
+        # goal is published from Python only; the native refuses ports it doesn't declare
+        topics = super()._collect_topics()
+        topics.pop("goal", None)
+        return topics
+
 
 if TYPE_CHECKING:
     M20Controller()
