@@ -690,8 +690,8 @@ class Calibration:
         return result
 
     def run(self) -> None:
-        """Every step in order, then the arm parks at rest; on a failure or abort it holds and
-        home, then rest, is offered."""
+        """Every step in order, then the arm parks at init; on a failure or abort it holds and
+        home, then init, is offered."""
         ended: RunState = "failed"
         current, results = "check", {}
         try:
