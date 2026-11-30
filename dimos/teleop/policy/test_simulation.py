@@ -15,7 +15,7 @@
 """Exercise shared joint control with real Pink IK and headless MuJoCo."""
 
 from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from queue import Queue
 import shutil
@@ -27,11 +27,12 @@ from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState
-from dimos.robot.manipulators.common.coordinators import ArmTwistCoordinator
 from dimos.robot.manipulators.xarm.blueprints.policy_teleop_sim import (
     JointPolicyDemo,
     policy_teleop_sim,
 )
+from dimos.robot.manipulators.xarm.blueprints.teleop import XArmJogCoordinator
+from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
 from dimos.simulation.engines.mujoco_sim_module import MujocoSimModule
 from dimos.teleop.keyboard.keyboard_teleop_module import KeyboardTeleopModule, pygame
 from dimos.utils.testing.waiting import wait_until
@@ -39,7 +40,7 @@ from dimos.utils.testing.waiting import wait_until
 
 @dataclass
 class _Simulation:
-    coordinator: ArmTwistCoordinator
+    coordinator: XArmJogCoordinator
     policy: JointPolicyDemo
     commands: Queue[JointState]
     poses: Queue[Transform]
@@ -48,7 +49,7 @@ class _Simulation:
 @pytest.fixture
 def simulation(modules, tmp_path, mocker):
     mocker.patch("dimos.utils.shm.unregister", side_effect=lambda shm: shm)
-    atoms = {atom.module: atom for atom in policy_teleop_sim.active_blueprints}
+    atoms = {atom.module: atom for atom in policy_teleop_sim.solidify().active_blueprints}
     sim_kwargs = dict(atoms[MujocoSimModule].kwargs)
     scene = Path(sim_kwargs["address"])
     copied = tmp_path / "scene"
@@ -56,9 +57,9 @@ def simulation(modules, tmp_path, mocker):
     scene = copied / scene.name
     sim_kwargs.update(address=str(scene), headless=True)
     sim = modules(MujocoSimModule, **sim_kwargs)
-    coord_kwargs = dict(atoms[ArmTwistCoordinator].kwargs)
-    coord_kwargs["hardware"] = [replace(hw, address=str(scene)) for hw in coord_kwargs["hardware"]]
-    coordinator = modules(ArmTwistCoordinator, **coord_kwargs)
+    connection = modules(MujocoArmConnection, **atoms[MujocoArmConnection].kwargs)
+    mocker.patch.object(connection, "_mujoco_sim", sim, create=True)
+    coordinator = modules(XArmJogCoordinator, **atoms[XArmJogCoordinator].kwargs)
     policy = modules(JointPolicyDemo, **atoms[JointPolicyDemo].kwargs)
     mocker.patch.object(policy, "_control", coordinator, create=True)
     commands = Queue()
@@ -71,6 +72,19 @@ def simulation(modules, tmp_path, mocker):
 
     with ExitStack() as stack:
         stack.callback(
+            coordinator.arm_position_command.subscribe(
+                connection.position_command.transport.publish
+            )
+        )
+        stack.callback(
+            coordinator.arm_velocity_command.subscribe(
+                connection.velocity_command.transport.publish
+            )
+        )
+        stack.callback(
+            connection.joint_state.subscribe(coordinator.arm_joint_state.transport.publish)
+        )
+        stack.callback(
             coordinator.coordinator_joint_state.subscribe(
                 policy.coordinator_joint_state.transport.publish
             )
@@ -78,6 +92,7 @@ def simulation(modules, tmp_path, mocker):
         stack.callback(coordinator.coordinator_joint_command.subscribe(commands.put))
         stack.callback(coordinator.tf.subscribe(on_tf))
         sim.start()
+        connection.start()
         coordinator.start()
         wait_until(lambda: bool(coordinator.get_joint_positions()), timeout=10, interval=0.01)
         yield _Simulation(coordinator, policy, commands, poses)
@@ -89,7 +104,7 @@ def test_operator_can_join_and_leave_a_running_policy_in_simulation(simulation):
     initial = sim.poses.get(timeout=5)
     sim.policy.start()
     wait_until(
-        lambda: sim.coordinator.get_joint_positions()["joint1"] > 0.4,
+        lambda: sim.coordinator.get_joint_positions()["arm/joint1"] > 0.4,
         timeout=5,
         interval=0.01,
     )
@@ -131,7 +146,7 @@ def test_operator_can_join_and_leave_a_running_policy_in_simulation(simulation):
         interval=0.01,
     )
     wait_until(
-        lambda: sim.coordinator.get_joint_positions()["joint1"] < -0.4,
+        lambda: sim.coordinator.get_joint_positions()["arm/joint1"] < -0.4,
         timeout=8,
         interval=0.01,
     )
@@ -144,7 +159,7 @@ def test_keyboard_q_event_reaches_shared_control(simulation, modules, monkeypatc
     monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
     sim = simulation
-    atoms = {atom.module: atom for atom in policy_teleop_sim.active_blueprints}
+    atoms = {atom.module: atom for atom in policy_teleop_sim.solidify().active_blueprints}
     keyboard = modules(KeyboardTeleopModule, **atoms[KeyboardTeleopModule].kwargs)
     initial = sim.poses.get(timeout=5)
     with ExitStack() as stack:
