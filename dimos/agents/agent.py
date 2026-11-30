@@ -345,6 +345,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             if self._state_graph is None or self._stop_event.is_set():
                 raise RuntimeError("Agent is not running; it starts with the blueprint")
             turn = self._process_message(self._state_graph, x)
+            if self._stop_event.is_set():
+                raise RuntimeError("Agent stopped before it answered")
         answers = [m for m in turn if isinstance(m, AIMessage)]
         failed = [m for m in answers if TURN_FAILED_KEY in m.additional_kwargs]
         if failed or not answers:
@@ -430,8 +432,9 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         turn_start = len(self._history)
         self._call_model(state_graph, message)
         # The model sees an image a tool returned as the next message, before the turn ends.
-        while self._artifacts:
+        while self._artifacts and not self._stop_event.is_set():
             self._call_model(state_graph, self._artifacts.pop(0))
+        self._artifacts.clear()  # images left unseen when the agent stopped mid-turn
         if self._message_queue.empty():
             self.agent_idle.publish(True)
         return self._history[turn_start:]

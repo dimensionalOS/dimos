@@ -769,6 +769,27 @@ def test_infer_raises_when_any_image_of_its_turn_fails(
     assert mcp_client.infer(HumanMessage("q")).content == "saw b"
 
 
+def test_a_stop_during_a_turn_shows_the_model_no_more_images(
+    mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _CameraGraph(mcp_client, {"q": [("look", ["a", "b", "c"])]})
+    stream = graph.stream
+
+    def stop_at_first_image(state: dict[str, list[BaseMessage]], stream_mode: str) -> Iterator[Any]:
+        if TOOL_ORIGIN_KEY in state["messages"][-1].additional_kwargs:
+            mcp_client._stop_event.set()
+        return stream(state, stream_mode)
+
+    monkeypatch.setattr(graph, "stream", stop_at_first_image)
+    monkeypatch.setattr(mcp_client, "_state_graph", graph)
+
+    with pytest.raises(RuntimeError, match="stopped before it answered"):
+        mcp_client.infer(HumanMessage("q"))
+
+    assert _transcript(mcp_client) == ["q", "pending", "look:a", "saw a"]
+    assert mcp_client._artifacts == []
+
+
 def test_infer_raises_when_the_turn_has_no_answer(
     mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
