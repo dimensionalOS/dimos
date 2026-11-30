@@ -10,7 +10,7 @@ path = "src/main.rs"
 [dependencies]
 livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
 # Direct dependencies of the copied livox wire/pipeline/pcap modules. See src/main.rs.
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "7b469ea640d59e3a158628b7cd0d3462b80b8904" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e1a88e4479d4a05695f136cfcc7273abf3382762" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
 serde = { version = "1", features = ["derive"] }
 socket2 = "0.6"
