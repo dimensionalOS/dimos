@@ -23,6 +23,7 @@ class still ends up with the same ports.
 from __future__ import annotations
 
 from collections import deque
+from contextlib import closing
 from functools import partial
 import heapq
 from math import inf
@@ -46,9 +47,10 @@ from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.timeseries.base import LOOP_GAP, _playback_frames
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from dimos.memory.stream import Stream
 
@@ -64,6 +66,7 @@ class ReplayModuleConfig(ModuleConfig):
     # Shut the run down once every replayed stream has ended.
     exit_on_end: bool = False
     # With ``loop``, recording seconds between the last frame of a pass and the first of the next.
+    # A zero-duration pass with no explicit gap waits 50 ms of wall time.
     loop_gap: float = Field(default=0.0, ge=0.0)
     seek: float | None = None
     duration: float | None = None
@@ -252,30 +255,60 @@ class ReplayModule(Module):
     def _read_passes(self) -> bool:
         """Buffer every pass of the recording. False once stopped or failed."""
         offset = 0.0
-        while True:
-            rows = [self._rows_of(name) for name in self._rows]
-            first = last = None
-            try:
-                for ts, name, obs in heapq.merge(*rows, key=lambda row: row[0]):
-                    if obs is _FAILED:
-                        self._buffer.put((ts, name, _FAILED))
-                        return False
-                    first = ts if first is None else first
-                    last = ts
-                    try:
-                        value = obs.data
-                    except Exception as error:
-                        self._error = error
-                        self._buffer.put((ts, name, _FAILED))
-                        return False
-                    if not self._buffer.put((ts + offset, name, value)):
-                        return False
-            finally:
-                for stream_rows in rows:
-                    stream_rows.close()
-            if not self.config.loop or first is None or last is None:
-                return True
-            offset += last - first + self.config.loop_gap
+        first: float | None = None
+        last = 0.0
+        with closing(_playback_frames(self._read_pass, self.config.loop)) as frames:
+            for ts, (name, value), wrapped in frames:
+                if value is _FAILED:
+                    self._buffer.put((ts, name, _FAILED))
+                    return False
+                if wrapped and first is not None:
+                    gap = self.config.loop_gap
+                    if last == first and gap == 0:
+                        # A zero-length recording otherwise schedules all passes at once.
+                        gap = LOOP_GAP * self.config.speed
+                    offset += last - first + gap
+                if first is None or wrapped:
+                    first = ts
+                last = ts
+                if not self._buffer.put(((ts - first) + offset, name, value)):
+                    return False
+        return True
+
+    def _read_pass(
+        self,
+    ) -> Generator[tuple[float, tuple[str, Any], Callable[[], tuple[str, Any]] | None], None, None]:
+        rows = [self._rows_of(name) for name in self._rows]
+        first_row = self.config.loop
+        try:
+            for ts, name, obs in heapq.merge(*rows, key=lambda row: row[0]):
+                if obs is _FAILED:
+                    yield ts, (name, _FAILED), None
+                    return
+                reload: Callable[[], tuple[str, Any]] | None = None
+                try:
+                    if first_row:
+                        first_row = False
+                        prep = getattr(self._rows[name], "prepare_repeat", None)
+                        loader = prep(obs) if prep is not None else getattr(obs, "_loader", None)
+                        if loader is not None:
+                            reload = partial(self._reload_port, name, loader)
+                    value = obs.data
+                except Exception as error:
+                    self._error = error
+                    yield ts, (name, _FAILED), None
+                    return
+                yield ts, (name, value), reload
+        finally:
+            for stream_rows in rows:
+                stream_rows.close()
+
+    def _reload_port(self, name: str, loader: Callable[[], Any]) -> tuple[str, Any]:
+        try:
+            return name, loader()
+        except Exception as error:
+            self._error = error
+            return name, _FAILED
 
     def _rows_of(self, name: str) -> Generator[tuple[float, str, Any], None, None]:
         """*name*'s rows in ts order; a read error ends it at once."""
@@ -293,7 +326,6 @@ class ReplayModule(Module):
             yield -inf, name, _FAILED
 
     def _publish(self, wall_t0: float) -> None:
-        first_ts: float | None = None
         behind = False
         while (item := self._buffer.get()) is not None:
             ts, name, value = item
@@ -310,9 +342,7 @@ class ReplayModule(Module):
                 )
                 self.replay_done.set()
                 return
-            if first_ts is None:
-                first_ts = ts
-            early = wall_t0 + (ts - first_ts) / self.config.speed - time.monotonic()
+            early = wall_t0 + ts / self.config.speed - time.monotonic()
             if early > 0:
                 behind = False  # back on schedule
                 if self._stopped.wait(early):
@@ -340,7 +370,7 @@ class ReplayModule(Module):
             logger.error("Failed to request coordinator shutdown", exc_info=True)
 
 
-# A buffered item is (ts, port, value): ts is recording seconds plus the loop passes before
+# A buffered item is (ts, port, value): ts is recording seconds from the first frame plus the loop passes before
 # it, and value is a decoded frame or one of these.
 _END = object()  # the recording has no more frames
 _FAILED = object()  # a stream could not be read or decoded; ReplayModule._error says why

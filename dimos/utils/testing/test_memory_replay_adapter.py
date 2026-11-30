@@ -14,8 +14,12 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from pytest_mock import MockerFixture
+from reactivex import operators as ops
+from reactivex.testing import TestScheduler
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.utils.testing.replay import MemoryReplayAdapter
@@ -45,3 +49,66 @@ def test_duration_uses_earliest_source_timestamp(replay: MemoryReplayAdapter[int
 
 def test_find_closest_seek_uses_earliest_source_timestamp(replay: MemoryReplayAdapter[int]) -> None:
     assert replay.find_closest_seek(0.005) == 0
+
+
+def test_equal_timestamp_frames_stay_together_on_each_pass(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    with SqliteStore(path=str(tmp_path / "camera.db")) as sqlite_store:
+        stream = sqlite_store.stream("camera", int)
+        for value in (1, 2):
+            stream.append(value, ts=10.0)
+        mocker.patch("dimos.utils.testing.replay._get_store", return_value=sqlite_store)
+        clock = TestScheduler()
+        mocker.patch("dimos.utils.testing.replay.time", SimpleNamespace(time=lambda: clock.clock))
+        replay = MemoryReplayAdapter[int]("recording/camera")
+        events = []
+        with (
+            replay.stream(loop=True)
+            .pipe(ops.take(4))
+            .subscribe(lambda value: events.append((clock.clock, value)), scheduler=clock)
+        ):
+            clock.advance_to(1)
+        assert events == [(0, 1), (0, 2), (0.05, 1), (0.05, 2)]
+
+
+def test_single_frame_pointcloud_loop_preserves_fields(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    import numpy as np
+
+    from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+
+    def fields_of(msg: PointCloud2) -> dict[str, list[list[float]]]:
+        pts = msg.pointcloud_tensor.point
+        return {k: pts[k].numpy().tolist() for k in sorted(pts)}
+
+    path = tmp_path / "cloud.db"
+    with SqliteStore(path=str(path)) as store:
+        ch = store.stream("cloud", PointCloud2)
+        for t in (10.0, 11.0, 13.0):
+            ch.append(
+                PointCloud2.from_numpy(
+                    np.array([[1.0, 2.0, 3.0]], np.float32),
+                    timestamp=t,
+                    frame_id="local",
+                    intensities=np.array([t + 0.25], np.float32),
+                ),
+                ts=t,
+            )
+    clock = TestScheduler()
+    seen: list[tuple[float, dict[str, list[list[float]]]]] = []
+    with SqliteStore(path=str(path)) as store:
+        mocker.patch("dimos.utils.testing.replay._get_store", return_value=store)
+        mocker.patch("dimos.utils.testing.replay.time", SimpleNamespace(time=lambda: clock.clock))
+        adapter = MemoryReplayAdapter[PointCloud2]("recording/cloud")
+        with (
+            adapter.stream(seek=1.0, duration=0.125, loop=True)
+            .pipe(ops.take(3))
+            .subscribe(lambda m: seen.append((clock.clock, fields_of(m))), scheduler=clock)
+        ):
+            clock.advance_to(1.0)
+    with SqliteStore(path=str(path)) as store:
+        reopened = fields_of(list(store.stream("cloud").order_by("ts"))[1].data)
+    assert reopened["intensities"] == [[11.25]]
+    assert seen == [(0.0, reopened), (0.05, reopened), (0.1, reopened)]

@@ -41,7 +41,7 @@ from dimos.memory.type.filter import (
     TagsFilter,
     TimeRangeFilter,
 )
-from dimos.memory.type.observation import EmbeddedObservation, Observation
+from dimos.memory.type.observation import _UNLOADED, EmbeddedObservation, Observation
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.utils.human import human_bytes
 from dimos.utils.logging_config import setup_logger
@@ -522,6 +522,25 @@ class Stream(CompositeResource, Generic[T, O]):
         first = self.first()
         last = self.last()
         return (first.ts, last.ts)
+
+    def prepare_repeat(self, obs: O) -> Callable[[], T] | None:
+        """Install and return a zero-IO payload reloader on *obs* when backed by stored bytes."""
+        source = self._source
+        if isinstance(source, Backend) and source.blob_store is not None:
+            if isinstance(obs._data, (int, float)):
+                return None
+            bs, name, codec, row_id = source.blob_store, source.name, source.codec, obs.id
+            raw_cache: list[bytes] = []
+
+            def load_cached() -> T:
+                if not raw_cache:
+                    raw_cache.append(bs.get(name, row_id))
+                return cast("T", codec.decode(raw_cache[0]))
+
+            if isinstance(obs._data, type(_UNLOADED)):
+                obs._loader = load_cached
+            return load_cached
+        return obs._loader
 
     def size_bytes(self) -> int | None:
         """Total stored payload bytes, or None if unknown or the query narrows the stream."""
