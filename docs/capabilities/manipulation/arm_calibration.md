@@ -52,7 +52,7 @@ Stop `dimos run` with Ctrl-C in its terminal and start it again with `--calibrat
 | `keep`, `save` | Keep what the arm runs, or save a fit that is worse over all |
 | `home`, `stay` | After a failure or an abort: go home, or hold where it is |
 
-`cal.answer` and `cal.abort` return at once: `"ok"` or `"aborting"`, or why not. The calibration asks before every move; with `--calibrationmodule.confirm-each false` it asks only at the start of each step. A question waits until it is answered, and the arm holds meanwhile. `cal.status().log` keeps the last 50 messages, questions and answers. If the arm is not home when the calibration ends, the last message says so: support it before you stop `dimos run`, because stopping turns the motors off.
+`cal.answer` and `cal.abort` return at once: `"ok"` or `"aborting"`, or why not. The calibration asks before every move; with `--calibrationmodule.confirm-each false` it asks only at the start of each step. A question waits until it is answered, and the arm holds meanwhile. `cal.status().log` keeps the last 50 messages, questions and answers. If the arm is not back at init when the calibration ends, the last message says so: support it before you stop `dimos run`, because stopping turns the motors off.
 
 ## What each step does
 
