@@ -576,20 +576,24 @@ class M20ControllerApi(CompositeResource):
             self._charge_job = "dock"
         self._cancel_nav_goal()
         try:
-            failure = self._watch_dock()
+            failure, resume = self._watch_dock()
         finally:
             with self._status_changed:
                 if self._charge_job == "dock":
                     self._charge_job = None
                 self._status_changed.notify_all()
+        if resume:
+            # only once the dock job is over: standup() refuses while one is under way
+            failure = f"{failure} {self._resume_navigation()}"
         logger.info(f"M20 dock: {failure or 'Docked and charging.'}")
         if failure is not None:
             raise RuntimeError(failure)
 
-    def _watch_dock(self) -> str | None:
+    def _watch_dock(self) -> tuple[str | None, bool]:
+        """The dock's failure (None: charging), and whether to resume navigation after it."""
         # the settle lets an undock cancel the dock before it starts
         if self._wait_status(lambda _: self._charge_job != "dock", self.config.dock_settle_s):
-            return "Docking cancelled before it started."
+            return "Docking cancelled before it started.", False
         self._send("dock_cmd", String("dock"))
         started_at = time.monotonic()
         entered = False
@@ -597,15 +601,15 @@ class M20ControllerApi(CompositeResource):
         while True:
             self._wait_status(lambda _: self._charge_job != "dock", CHARGE_POLL_S)
             if self._charge_job != "dock":
-                return "Docking cancelled by undock."
+                return "Docking cancelled by undock.", False
             status = self._charger()
             error = self._charge_error() or error
             if status is None:
                 self._send("dock_cmd", String("cancel"))
-                return "Docking failed: the robot stopped reporting its charge status."
+                return "Docking failed: the robot stopped reporting its charge status.", False
             entered = entered or status != CHARGE_IDLE
             if status == CHARGE_CHARGING:
-                return None
+                return None, False
             failure = dock_failure(
                 status,
                 entered,
@@ -618,7 +622,7 @@ class M20ControllerApi(CompositeResource):
             if status in (CHARGE_ENTERING, CHARGE_ON_DOCK):
                 self._send("dock_cmd", String("cancel"))
             detail = "" if error is None else f" ({error})"
-            return f"Docking failed: {failure}{detail}. {self._resume_navigation()}"
+            return f"Docking failed: {failure}{detail}.", True
 
     def _resume_navigation(self) -> str:
         """M20Connection's: navigation mode back once the robot is idle (idle switches it to Basic)."""
