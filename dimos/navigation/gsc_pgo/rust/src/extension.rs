@@ -560,15 +560,18 @@ impl ClosureSearch {
                     drift: std::array::from_fn(|i| std::array::from_fn(|k| source_drift[i][k] + target_drift[i][k])),
                 });
             }
-            let (round_agreement, distance2) = match previous.agreement(&current, &source_position, &sums, &support) {
-                Some(measured) => measured,
-                None => (0.0, f64::NAN),
-            };
+            // EXPERIMENT (Jeff 2026-11-30): 0.0.6's agreement ruler: the gap between consecutive fits' placements of the
+            // source (shift, and turn at the mean reach) over 0.0.6's closure_icp_inlier_distance_m (0.387 m), capped at 5
+            // (a cloud that did not fit counts as 5), scored 1.5 (1 - apart²) nats (ln of 0.0.6's multiplier)
+            let _ = (&sums, &support);
+            let at = |p: &Placement| mat3::add(&mat3::mat_vec(&p.rotation, &source_position), &p.translation);
+            let shift = mat3::norm(&mat3::sub(&at(&current), &at(&previous)));
+            let turn = mat3::angular_distance(&previous.rotation, &current.rotation);
+            let apart = ((shift.powi(2) + (self.mean_reach * turn).powi(2)).sqrt() / 0.387_298_334_620_741_7).min(5.0);
+            let apart = if apart.is_finite() && icp.converged { apart } else { 5.0 };
+            let (round_agreement, distance2) = (1.5 * (1.0 - apart * apart), apart * apart);
             agreement += round_agreement;
-            // a fit with no covariance measures nothing: the next cloud is compared with the last one that did
-            if current.information.is_some() {
-                previous = current;
-            }
+            previous = current;
             diag.cloud_agreement.push(round_agreement);
             diag.cloud_agreement_distance2.push(distance2);
             diag.agreement_evidence = agreement;
