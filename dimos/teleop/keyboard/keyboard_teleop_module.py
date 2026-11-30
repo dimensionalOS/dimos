@@ -129,9 +129,10 @@ class KeyboardTeleopModule(Module):
             )
         super().start()
         self._stop_event.clear()
-        if sys.platform == "darwin":
+        if sys.platform == "darwin" and os.environ.get("SDL_VIDEODRIVER") != "dummy":
             # macOS only allows windows on a process's main thread, so the loop
             # runs in a child process and this module publishes what it prints.
+            # The dummy driver creates no native window and can use a thread.
             self._window = subprocess.Popen(
                 [
                     sys.executable,

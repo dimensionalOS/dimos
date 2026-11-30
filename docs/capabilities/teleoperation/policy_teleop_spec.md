@@ -95,6 +95,10 @@ change, and switch joints intentionally select whole targets at the threshold.
 ## Takeover function
 
 ```python
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+
+
 @dataclass(frozen=True)
 class TakeoverContext:
     joint_names: tuple[str, ...]
