@@ -1,6 +1,6 @@
 # Autoresearch
 
-Ask the DimOS agent to improve an artifact against a measurable objective. Its bundled [autoresearch skill](../agents/harness/skills/autoresearch/SKILL.md) guides it through measuring a baseline, proposing changes, and choosing a candidate from development results. A session freezes that choice before scoring it on held-out cases.
+Ask the DimOS agent to improve an artifact against a measurable objective. Its bundled [autoresearch skill](/dimos/agents/harness/skills/autoresearch/SKILL.md) guides it through measuring a baseline, proposing changes, and choosing a candidate from development results. A session freezes that choice before scoring it on held-out cases.
 
 > Autoresearch the alert threshold in this workspace. Use our labeled deliveries to minimize error cost, counting a missed late delivery three times as heavily as a false alarm. Compare against the current threshold and report held-out results.
 
@@ -10,7 +10,8 @@ Send a request like this through `dimos agent run "…"` or an open agent conver
 
 This example searches for a threshold for detecting late deliveries. Each candidate is a JSON file. The evaluator measures the cost of one misclassification per trial. A missing late delivery costs three points and a false alarm costs one.
 
-```bash
+```sh no-result
+cd "$(mktemp -d)"
 cat > evaluate.py <<'PY'
 import json
 from pathlib import Path
@@ -49,4 +50,4 @@ The baseline averages 1 point on development. Candidate 2 averages 0 on developm
 - **Session** owns immutable candidate files, the budget, trial indexes, checkpoints, development ranking and final held-out mean. One evaluation can write at a time, and a retried command skips completed trials. Each attempt has its own evidence directory.
 - **The evaluator** owns the candidate format, the meaning of the split and index, execution and scoring. The Python contract is `Callable[[Trial], Evaluation]`. A `Trial` carries the task, artifact path, split, index and output directory. An `Evaluation` carries a numeric score, a note and structured evidence. An evaluator error leaves the trial pending. Represent a measured poor result as a score.
 - **CommandEvaluator** runs the configured argv in the original working directory, exchanges these objects as JSON on stdin/stdout, and saves the response and stderr with the trial. The project supplies the evaluator, datasets and dependencies used throughout the experiment. An existing benchmark or a scorer from `dimos.evals.scorers` can provide the measurement.
-- **The [MuJoCo arm integration](mujoco/README.md)** implements the same contract in-process. It resets the scene, records an episode, executes the arm program, and turns its judge's verdict into a binary score. Metal supplies the model and scene. Its blueprint, MCP controls and specialized runnable skill export remain available.
+- **The [MuJoCo arm integration](/docs/usage/autoresearch/mujoco.md)** implements the same contract in-process. It resets the scene, records an episode, executes the arm program, and turns its judge's verdict into a binary score. Metal supplies the model and scene. Its blueprint, MCP controls and specialized runnable skill export remain available.

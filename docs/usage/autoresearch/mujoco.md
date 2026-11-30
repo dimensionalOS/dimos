@@ -1,10 +1,10 @@
 # Autoresearch on a simulated arm
 
-The Metal blueprint supplies a MuJoCo scene, motion planner, recorder and judge. Its module runs each candidate through the [shared autoresearch session](../README.md). The evaluator returns a binary score, the judge's explanation, trace and episode information. The original MCP tools accept Python programs using the arm API below.
+The Metal blueprint supplies a MuJoCo scene, motion planner, recorder and judge. Its module runs each candidate through the [shared autoresearch session](/docs/usage/autoresearch/index.md). The evaluator returns a binary score, the judge's explanation, trace and episode information. The original MCP tools accept Python programs using the arm API below.
 
 ## The program contract
 
-```python
+```python no-result
 import math  # the only allowed import
 
 
@@ -97,7 +97,7 @@ recorder on a stack without one.
 
 ## The autoresearch module
 
-`AutoresearchModule` (`module.py`) puts a robot behind the loop. Its config
+`AutoresearchModule` ([`mujoco/module.py`](/dimos/autoresearch/mujoco/module.py#L125)) puts a robot behind the loop. Its config
 names the session directory, the task, the budget and the judge; `start()`
 creates the session and homes the arm. The scene settings have no default:
 the robot's blueprint names `judge_body` (the object each reset places and
@@ -107,14 +107,14 @@ them fails at build. The coding agent's tools are its skills,
 served over MCP: `task`, `scene`, `submit`, `run`, `stop_run`, `results`,
 `leaderboard`, `freeze` and `note`. `run` and `freeze` run the trials on a
 background thread and return at once; `results` is polled. The world is
-`MujocoWorld` (`world.py`): a seeded reset places `judge_body` through
+`MujocoWorld` ([`mujoco/world.py`](/dimos/autoresearch/mujoco/world.py#L83)): a seeded reset places `judge_body` through
 `SimSceneSpec`, drives the arm home through the controller's trajectory task
 (no plan, so it works from any pose), waits for it to hold still and for an
 obstacle map of the new scene, then puts back whatever the last program
 cleared from that map and waits for fresh poses; a snapshot stops the arm and
-waits for it to hold still. Programs run on `LIVE_BACKEND`. `TruthSceneModule` (`truth_scene.py`) answers `scan` from the
+waits for it to hold still. Programs run on `LIVE_BACKEND`. `TruthSceneModule` ([`mujoco/truth_scene.py`](/dimos/autoresearch/mujoco/truth_scene.py#L41)) answers `scan` from the
 simulator's true poses so no detector is needed. The autoresearch module publishes an
-`AutoresearchStatus` document (`status.py`) on `autoresearch_status`, and
+`AutoresearchStatus` document ([`mujoco/status.py`](/dimos/autoresearch/mujoco/status.py#L30)) on `autoresearch_status`, and
 `session.json` goes idle, running, frozen, scored with the held-out rate.
 The blueprint is `autoresearch-metal-sim`.
 
@@ -123,7 +123,7 @@ The blueprint is `autoresearch-metal-sim`.
 `start_actor(model=None, provider=None)` is an RPC on the autoresearch module, not a skill, so
 the coding agent never sees it: it runs the coding agent on a thread of the autoresearch module
 itself, and a Desktop app button can run a whole session with no terminal.
-The agent is Pi (`dimos.evals.agents.pi`) with the prompt in `prompt.py`,
+The agent is Pi (`dimos.evals.agents.pi`) with the prompt in [`mujoco/prompt.py`](/dimos/autoresearch/mujoco/prompt.py),
 pointed at this stack's MCP server, on the config's `model` and
 `actor_provider` unless the call names others; `actor_max_steps` and
 `actor_timeout_s` bound the run. The provider's key must be in the autoresearch module's
@@ -144,7 +144,7 @@ system prompt and its stderr land under `<session>/actor/`.
 ## Export a skill
 
 A frozen candidate can leave the autoresearch module as an Agent Skill folder in the
-[agentskills.io](https://agentskills.io) format (`skill.py`):
+[agentskills.io](https://agentskills.io) format ([`mujoco/skill.py`](/dimos/autoresearch/mujoco/skill.py)):
 
 ```
 <name>/               the name is a slug of the task unless --name is given
@@ -159,12 +159,9 @@ A frozen candidate can leave the autoresearch module as an Agent Skill folder in
                       commit, blueprint, scene source) and up to four keyframes
 ```
 
-```bash
-dimos autoresearch export <session-dir> [--name NAME] [--root DIR] [--force]
-```
-
-needs no running stack; on a running autoresearch module the
-`export_skill(name=None, force=False)` RPC does the same. Both refuse before a
+Run `dimos autoresearch export <session-dir>` to export a skill offline. Use
+`--name` to set the skill name and `--root` to select the destination directory.
+On a running autoresearch module the `export_skill(name=None, force=False)` RPC does the same. Both refuse before a
 candidate is frozen, and while it has no held-out score or a held-out pass
 rate of 0, saying the score; `--force` (`force=True`) exports it anyway, and
 SKILL.md states the score. The default root is
