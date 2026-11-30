@@ -24,7 +24,7 @@ Any file type is accepted. Kind is inferred: a mem2 SQLite store (has a `_stream
 - Files are compressed before transfer (lz4 by default, see below), sha256-verified server-side, and deduplicated by content: re-uploading the same bytes reports `already uploaded`.
 - Interrupted uploads resume: the server's part listing is the only resume state, so a killed upload re-sends only the missing parts.
 - Recordings carry a manifest: the stream list from `_streams` plus the blueprint name parsed from the `<stamp>-<blueprint>` run directory. `dimos data ls` shows both.
-- Discovery modes (no argument, `--since`) skip files modified within the last `upload_quiet_s` seconds (default 30) so a store that is still being written is not shipped mid-run. Naming a path or `latest` is explicit intent and uploads immediately.
+- Discovery modes (no argument, `--since`) skip non-SQLite files modified within the last `upload_quiet_s` seconds (default 30) so an active file is not shipped mid-write. Naming a path or `latest` uploads immediately. SQLite files are staged before transfer in every mode: finished or already-backfilled databases upload without an age delay, while databases with uncheckpointed `-wal` commits, an unrecovered rollback journal, or concurrent writes during staging are refused before any API call with instructions to finish or checkpoint and retry.
 - Compression stages next to the source file (not `/tmp`), with a free-space check first; point `staging_dir` at a bigger partition if needed.
 - Each successful upload prints a `console:` link to it (production and staging APIs only).
 
@@ -77,7 +77,7 @@ These fields belong to [`CloudConfig`](/dimos/cloud/config.py). Prefix the upper
 | `upload_codec` | `lz4` | `lz4`, `gzip`, `bz2`, `xz`, or `""` for no compression |
 | `upload_chunk_mb` | `None` | Multipart part size in MB (`--chunk`); server default 64 |
 | `upload_retries` | `2` | Per-part retries for transfers |
-| `upload_quiet_s` | `30.0` | Discovery skips files modified this recently |
+| `upload_quiet_s` | `30.0` | Discovery skips non-SQLite files modified this recently |
 | `http_timeout` | `60.0` | Seconds per API request |
 | `staging_dir` | `None` | Archive, compression, and decode staging; defaults beside the source or destination. Directory uploads fall back to the source directory's parent if the configured location is inside the source tree. |
 
