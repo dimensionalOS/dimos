@@ -525,7 +525,7 @@ def test_files_from_the_calibration_tools_load_into_dual_openyam(
     start, boundary, calibration_root, tmp_path
 ):
     with offline_robot_assets():
-        require_model(DUAL_OPENYAM.gravity_model, "Dual OpenYAM")
+        require_model(DUAL_OPENYAM.model, "Dual OpenYAM")
         specs = specs_from_damiao_robot(DUAL_OPENYAM)
         for spec in specs:
             first, link = spec.joint_names[0], spec.gravity_links[-1]
