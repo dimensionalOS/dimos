@@ -195,8 +195,9 @@ pub(crate) fn damping_diagonal(diagonal: &[f64]) -> impl Iterator<Item = f64> + 
 
 /// Levenberg-Marquardt (Madsen, Nielsen & Tingleff 2004, Alg. 3.16, damping D = diag(JᵀWJ)) from `state`, until a taken
 /// step lowers the cost by no more than `tolerance` x (cost + 1) (`Config::solve_lm_relative_error_tolerance`), or the
-/// undamped model sees no decrease the cost resolves (`cost_resolution`): true. False if it stalled: no damping found a
-/// step that lowers the cost while the undamped model still predicts one.
+/// undamped model sees no decrease the cost resolves (`cost_resolution`): true. False if it stalled (no damping found a
+/// step that lowers the cost while the undamped model still predicts one) or ran `max_iterations` iterations
+/// (`Config::solve_lm_max_iterations`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn levenberg_marquardt(
     state: &mut State,
@@ -209,6 +210,7 @@ pub(crate) fn levenberg_marquardt(
     sightings: &[Sighting],
     sighting_weights: &[f64],
     tolerance: f64,
+    max_iterations: usize,
 ) -> bool {
     let size = pattern.size;
     let terms = 6 * (odometry.len() + closures.len() + sightings.len()) + 3 * unary.len();
@@ -224,7 +226,7 @@ pub(crate) fn levenberg_marquardt(
         sightings,
         sighting_weights,
     );
-    loop {
+    for _ in 0..max_iterations {
         let (mut values, gradient, diagonal) = normal_equations(
             state,
             pattern,
@@ -321,6 +323,8 @@ pub(crate) fn levenberg_marquardt(
             growth *= 2.0;
         }
     }
+    // the iteration limit: not converged
+    false
 }
 
 /// Gauss-Newton normal equations at `state`: J^T W J in `Pattern` fill order (no damping), -J^T W r, and its diagonal.

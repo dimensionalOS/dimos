@@ -66,6 +66,8 @@ pub struct SolveConfig {
     /// Levenberg-Marquardt's stop: a taken step (and a Huber reweighting round) lowering the cost by no more than this x
     /// (cost + 1) ends it (`Config::solve_lm_relative_error_tolerance`).
     pub lm_relative_error_tolerance: f64,
+    /// Levenberg-Marquardt's iteration limit (`Config::solve_lm_max_iterations`); reaching it reports not converged.
+    pub lm_max_iterations: usize,
     /// Per keyframe, the accepted graph as an alternate start used where it fits (`solve_seed_from_accepted`); empty = none.
     pub seed_start: Vec<(Mat3, Vec3)>,
     /// `planar_pose_graph`: every keyframe's roll, pitch and z are held, and edges and priors weigh only x, y and yaw (so a
@@ -387,6 +389,7 @@ fn solve_from(
         sightings,
         &sighting_weights,
         config.lm_relative_error_tolerance,
+        config.lm_max_iterations,
     );
     let mut r2 = residual(&state);
     let mut u2 = unary_residuals(&state);
@@ -455,6 +458,7 @@ fn solve_from(
                 sightings,
                 &sighting_weights,
                 config.lm_relative_error_tolerance,
+                config.lm_max_iterations,
             );
             r2 = residual(&state);
             u2 = unary_residuals(&state);
@@ -493,6 +497,7 @@ fn solve_from(
                 sightings,
                 &sighting_weights,
                 config.lm_relative_error_tolerance,
+                config.lm_max_iterations,
             );
         }
     }
@@ -531,6 +536,7 @@ fn solve_from(
                 sightings,
                 &sighting_kept,
                 config.lm_relative_error_tolerance,
+                config.lm_max_iterations,
             );
             // IRLS: w = min(1, k / |r|) makes w r² touch Huber's ρ(r) at r, so each round lowers Σρ
             let (mut moved, mut huber_cost) = (false, 0.0);
@@ -632,6 +638,7 @@ fn solve_from(
             sightings,
             &sighting_kept,
             config.lm_relative_error_tolerance,
+            config.lm_max_iterations,
         );
         converged
             .then(|| {

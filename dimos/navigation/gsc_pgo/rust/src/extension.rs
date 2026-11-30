@@ -389,8 +389,8 @@ impl ClosureSearch {
                         + config.fast_match_scans_per_source_point * source_points
                 })
                 .collect();
-            // they run in parallel (`parallel_fit_width`)
-            progress.round_started(parallel_scans(&fits, config.parallel_fit_width));
+            // they run in parallel (`Config::fit_job_width`)
+            progress.round_started(parallel_scans(&fits, self.config.fit_job_width()));
         }
         // H_l: each look-alike place, fit and scored by the same code as the target, its prior cost from its own yank
         let graph = self.graph_relative_covariances(&look_alikes.iter().map(|seed| seed.keyframe).collect::<Vec<usize>>());
@@ -503,9 +503,9 @@ impl ClosureSearch {
                     config.verification_scans_per_round
                         + config.verification_scans_per_round_point * (source_points + place.stack.index.points().len() as f64)
                 };
-                // the target's fit, then the look-alikes' together (`parallel_fit_width`)
+                // the target's fit, then the look-alikes' together (`Config::fit_job_width`)
                 let look_alike_fits: Vec<f64> = places.iter().filter(|place| place.extends).map(fit).collect();
-                progress.round_started(fit(&target) + parallel_scans(&look_alike_fits, config.parallel_fit_width));
+                progress.round_started(fit(&target) + parallel_scans(&look_alike_fits, self.config.fit_job_width()));
             }
             // "xi": the round's fit information is stored (`encode_icp_logged`); older "xc" entries lack it
             let round = self.round_fit(&target, j, &params, inliers, &format!("xi{j}"), &format!("_c{j}"), memo);

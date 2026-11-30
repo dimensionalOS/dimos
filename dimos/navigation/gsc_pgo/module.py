@@ -173,6 +173,8 @@ class PGOConfig(NativeModuleConfig):
     solve_factorization_threads: int = 1
     # Levenberg-Marquardt stops when a step lowers the cost by <= this x (cost + 1) (GTSAM's default; 0.0.6's value)
     solve_lm_relative_error_tolerance: float = 1e-5
+    # Levenberg-Marquardt iteration limit per call (0.0.6's value); reaching it reports not converged
+    solve_lm_max_iterations: int = 100
     # closure search pipeline: SC buffer (most similar first) -> fast-match workers -> verification buffer -> workers
     fast_match_workers: int = 2
     sc_buffer_size: int = 4

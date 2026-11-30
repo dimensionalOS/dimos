@@ -130,9 +130,9 @@ pub struct DeterministicConfig {
     pub fast_match_scans_per_keyframe: f64,
     pub fast_match_scans_per_point: f64,
     pub fast_match_scans_per_source_point: f64,
-    /// Threads a verification's look-alike fits share (they run in parallel): this machine's worker pool width, a
-    /// property of the machine the estimates describe (so holds depend on the config only, not on where it runs). 1 =
-    /// charged one after another.
+    /// This machine's worker pool width (threads), a property of the machine the estimates describe, so holds depend on
+    /// the config only, not on where it runs. A fit job's parallel look-alike fits are charged on its share of it
+    /// (`Config::fit_job_width`: the pool over the fit jobs that run at once). 1 = charged one after another.
     pub parallel_fit_width: f64,
     /// The fast match's look-alike count (`LookAlikes::count_past`), charged once it is known: per scan-context candidate
     /// scored and per same-place check against a place already counted (its work grows with the places found).
@@ -193,6 +193,12 @@ impl Default for DeterministicConfig {
 }
 
 impl Config {
+    /// The threads one fit job's parallel fits get: the machine's worker pool (`DeterministicConfig::parallel_fit_width`)
+    /// shared evenly by the fit jobs that can run at once (`fast_match_workers` + `verification_workers`), at least one.
+    pub fn fit_job_width(&self) -> f64 {
+        let jobs = (self.fast_match_workers + self.verification_workers).max(1) as f64;
+        (self.deterministic_config.parallel_fit_width / jobs).max(1.0)
+    }
     /// (rotation, translation) variance components on a fit's covariance (`connection_fit::calibrated`).
     pub fn closure_fit_components(&self) -> [f64; 2] {
         let k = &self.robot_calibration.icp_distrust;
@@ -292,6 +298,10 @@ pub struct Config {
     /// as GTSAM's LM defaults (relativeErrorTol and absoluteErrorTol both 1e-5). 1e-5 is what 0.0.6 used at every LM
     /// call; a stop at f64's resolution instead ran up to 1,339 iterations per call on huge_l1 (a 262 s solve).
     pub solve_lm_relative_error_tolerance: f64,
+    /// Levenberg-Marquardt's iteration limit per call (a GNC round, the polish, the evidence solve); reaching it reports
+    /// not converged. 100 is what 0.0.6 used (a GTSAM-style maxIterations). On huge_l1 a few calls per solve otherwise
+    /// ran thousands of iterations (its solves 2.9 s at most with the limit, 197 s without; small maps never reach it).
+    pub solve_lm_max_iterations: usize,
     /// Search pipeline (`schedule::closure_search`): candidate buffer -> fast-match workers; uncertain matches -> verification buffer -> workers.
     /// Rules: workers = the threads the machine can give closure search beside the scan thread and the solve; a buffer
     /// holds about the candidates that arrive while its workers are busy (past it the worst is dropped).
@@ -518,6 +528,7 @@ impl Default for Config {
             solve_seed_gnc_verdicts: false,
             solve_factorization_threads: 1,
             solve_lm_relative_error_tolerance: 1e-5,
+            solve_lm_max_iterations: 100,
             fast_match_workers: 2,
             sc_buffer_size: 4,
             verification_workers: 2,

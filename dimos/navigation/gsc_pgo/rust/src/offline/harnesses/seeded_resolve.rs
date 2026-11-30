@@ -145,6 +145,7 @@ fn main() {
                 seed_closure_weights,
                 factorization_threads: 1,
                 lm_relative_error_tolerance: config.solve_lm_relative_error_tolerance,
+                lm_max_iterations: config.solve_lm_max_iterations,
                 seed_start,
                 planar: config.planar_pose_graph,
                 landmark_warm_start_xy_variance_scale: config.landmark_warm_start_xy_variance_scale,
