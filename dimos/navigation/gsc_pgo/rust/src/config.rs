@@ -273,7 +273,8 @@ pub struct Config {
     pub closure_yank_drift_range: f64,
     /// Skip extending a candidate whose bar a full stack could not reach at its single scan's evidence per keyframe.
     pub closure_extension_skip_unreachable: bool,
-    /// EXPERIMENT: how far apart (m) two fits of one place may land and still agree (0.0.6: 0.387, its ICP pairing distance).
+    /// How far apart (m) two fits of one place may land and still agree: sqrt(0.15), 0.0.6's ICP pairing distance (the
+    /// original PGO's 0.15 m² fitness threshold as a distance).
     pub closure_agreement_ruler_m: f64,
     /// Uncertainty range as evidence/bar ratios: >= pass (> 1) accepts, <= fail (< 1) rejects, between extends (`UncertaintyRange`).
     /// Rules: barely_pass = how many times its bar a single scan's evidence must be to be accepted without extending
@@ -523,7 +524,7 @@ impl Default for Config {
             closure_yank_gate_width: 1.0,
             closure_yank_drift_range: 100.0,
             closure_extension_skip_unreachable: true,
-            closure_agreement_ruler_m: 0.387_298_334_620_741_7,
+            closure_agreement_ruler_m: 0.15_f64.sqrt(),
             barely_fail_uncertainty_range: 0.05,
             barely_pass_uncertainty_range: 3.0,
             decisive_pressure_rate: 1.0,

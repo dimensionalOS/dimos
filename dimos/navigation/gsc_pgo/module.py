@@ -20,6 +20,7 @@ tf at the scan's stamp, so a scan may be in any frame (sensor, body, or a fixed 
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import Field, model_validator
@@ -158,8 +159,8 @@ class PGOConfig(NativeModuleConfig):
     closure_yank_drift_range: float = 100.0
     # skip an extension candidate a full stack of scans could not carry
     closure_extension_skip_unreachable: bool = True
-    # EXPERIMENT: how far apart (m) two fits of one place may land and still agree (0.0.6: 0.387)
-    closure_agreement_ruler_m: float = 0.3872983346207417
+    # how far apart (m) two fits of one place may land and still agree: sqrt(0.15), 0.0.6's ICP pairing distance
+    closure_agreement_ruler_m: float = math.sqrt(0.15)
     # evidence / required (yank units): <= barely_fail reject, >= barely_pass accept, else extend (fail < 1 < pass)
     barely_fail_uncertainty_range: float = 0.05
     barely_pass_uncertainty_range: float = 3.0
