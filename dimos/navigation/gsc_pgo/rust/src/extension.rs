@@ -393,7 +393,7 @@ impl ClosureSearch {
             progress.round_started(parallel_scans(&fits, self.config.fit_job_width()));
         }
         // H_l: each look-alike place, fit and scored by the same code as the target, its prior cost from its own yank
-        let graph = self.yank_relative_covariances(&look_alikes.iter().map(|seed| seed.keyframe).collect::<Vec<usize>>());
+        let graph = self.graph_relative_covariances(&look_alikes.iter().map(|seed| seed.keyframe).collect::<Vec<usize>>());
         // each look-alike's single fit is independent of the others: in parallel, collected in seed order
         let mut places: Vec<Place> = look_alikes
             .par_iter()

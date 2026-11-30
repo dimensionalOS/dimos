@@ -153,9 +153,6 @@ class PGOConfig(NativeModuleConfig):
 
     # k (> 0) in the yank gate: confidence must clear 1 - exp(-z^2/2k^2), z = yank in predicted std devs (1 = covariances as stated)
     closure_yank_gate_width: float = 1.0
-    # what the yank gate measures a candidate against: "graph" (the solved graph's relative pose and covariance) or
-    # "odometry" (the odometry chain between the two keyframes, at the stated odometry error estimate)
-    closure_yank_reference: str = "graph"
     # max ratio of true drift to the stated odometry error estimate, averaged over by the yank gate (1 = trust it); rule:
     # the largest per-recording p99 of (real drift / stated estimate) at true revisits, measured on other sessions' recordings
     closure_yank_drift_range: float = 113.0

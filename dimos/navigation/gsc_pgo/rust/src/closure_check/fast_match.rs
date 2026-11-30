@@ -238,24 +238,13 @@ impl ClosureSearch {
 
         // graph yank: how far this constraint pulls the source from the current graph's relative pose (large = likely false closure);
         // a landmark-seeded search measures it from the pose the landmark implies, at that seed's covariance
-        // (`Config::closure_yank_reference`: the odometry chain instead, at its own covariance)
-        let ((current_relative_rotation, current_relative_translation), innovation_axes) =
+        let (current_relative_rotation, current_relative_translation) =
             match self.landmark_seed_covariance {
                 Some(covariance) => {
                     diag.innovation_covariance = covariance;
-                    (measured(&init_rotation, &init_translation), self.key_poses.rotation(target_idx))
+                    measured(&init_rotation, &init_translation)
                 }
-                None => {
-                    let reference = self.yank_reference_pose(target_idx);
-                    if self.config.closure_yank_reference == crate::config::YankReference::Odometry {
-                        // the chain's covariance, and the closure's in the same (odometry) axes
-                        diag.innovation_covariance = self.yank_relative_covariances(&[target_idx])[0];
-                        let axes = reference.1;
-                        diag.closure_translation_covariance =
-                            mat3::mat_mul(&mat3::mat_mul(&axes, &translation_block), &mat3::transpose(&axes));
-                    }
-                    reference
-                }
+                None => measured(&mat3::identity(), &[0.0; 3]),
             };
         diag.yank_translation = mat3::norm(&mat3::sub(
             &translation_offset,
@@ -264,7 +253,7 @@ impl ClosureSearch {
         diag.yank_rotation_deg =
             mat3::angular_distance(&rotation_offset, &current_relative_rotation).to_degrees();
         diag.innovation = mat3::mat_vec(
-            &innovation_axes,
+            &self.key_poses.rotation(target_idx),
             &mat3::sub(&translation_offset, &current_relative_translation),
         );
 
