@@ -1,0 +1,317 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! tag36h11 detections in one grayscale frame, each with its pose in the camera optical frame.
+
+use locus_core::config::TagFamily;
+use locus_core::pose::estimate_tag_pose;
+use locus_core::{CameraIntrinsics, Detector, ImageView};
+use nalgebra::{Isometry3, Matrix3, Matrix6, Translation3, UnitQuaternion, Vector3};
+
+/// Detector settings. Every value comes from the module config.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// Side of the black square, meters.
+    pub tag_size_m: f64,
+    /// The quad search runs on the frame shrunk by this factor, 1 keeps full resolution.
+    pub decimation: usize,
+    /// Threads per frame, 0 uses one per core.
+    pub threads: usize,
+    pub max_hamming: u32,
+    pub min_side_px: f64,
+    pub max_reprojection_px: f64,
+}
+
+/// One tag that passed the gates.
+#[derive(Clone, Debug)]
+pub struct Observation {
+    pub id: u32,
+    pub hamming: u32,
+    /// Corners in pixels with centers at integers: top-left, top-right, bottom-right, bottom-left of the tag.
+    pub corners_px: [[f64; 2]; 4],
+    /// The tag in the camera optical frame: x right, y up, z out of the tag's face.
+    pub camera_from_tag: Isometry3<f64>,
+    /// Pose covariance in the camera frame, ROS order (x, y, z, rotation about x, y, z).
+    pub covariance: Option<[[f64; 6]; 6]>,
+    /// RMS distance between the corners and the pose's projection of them.
+    pub reprojection_px: f64,
+    /// Mean side length in pixels.
+    pub side_px: f64,
+}
+
+/// Candidates dropped by each gate in one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rejected {
+    pub hamming: usize,
+    pub small: usize,
+    pub no_pose: usize,
+    pub reprojection: usize,
+}
+
+pub struct TagDetector {
+    detector: Detector,
+    settings: Settings,
+}
+
+impl TagDetector {
+    pub fn new(settings: Settings) -> Self {
+        let detector = Detector::builder()
+            .with_family(TagFamily::AprilTag36h11)
+            .with_decimation(settings.decimation)
+            .with_threads(settings.threads)
+            .build();
+        Self { detector, settings }
+    }
+
+    /// Tags in a row-major 8-bit grayscale frame seen through `intrinsics` (see [`crate::camera::intrinsics`]).
+    pub fn detect(
+        &mut self,
+        pixels: &[u8],
+        width: usize,
+        height: usize,
+        stride: usize,
+        intrinsics: &CameraIntrinsics,
+    ) -> Result<(Vec<Observation>, Rejected), String> {
+        let image = ImageView::new(pixels, width, height, stride)?;
+        let candidates = self
+            .detector
+            .detect(&image, None, None, false)
+            .map_err(|e| e.to_string())?
+            .reassemble_owned();
+        let settings = &self.settings;
+        let mut rejected = Rejected::default();
+        let mut observations = Vec::new();
+        for candidate in candidates {
+            if candidate.hamming > settings.max_hamming {
+                rejected.hamming += 1;
+                continue;
+            }
+            let corners = candidate.corners;
+            let side_px = (0..4)
+                .map(|i| distance(corners[i], corners[(i + 1) % 4]))
+                .sum::<f64>()
+                / 4.0;
+            if side_px < settings.min_side_px {
+                rejected.small += 1;
+                continue;
+            }
+            let (Some(pose), covariance) =
+                estimate_tag_pose(intrinsics, &corners, settings.tag_size_m, Some(&image))
+            else {
+                rejected.no_pose += 1;
+                continue;
+            };
+            let reprojection_px = (locus_tag_corners(settings.tag_size_m)
+                .iter()
+                .zip(&corners)
+                .map(|(point, seen)| distance(pose.project(point, intrinsics), *seen).powi(2))
+                .sum::<f64>()
+                / 4.0)
+                .sqrt();
+            if reprojection_px > settings.max_reprojection_px {
+                rejected.reprojection += 1;
+                continue;
+            }
+            let rotation = pose.quaternion() * flip_y_and_z();
+            observations.push(Observation {
+                id: candidate.id,
+                hamming: candidate.hamming,
+                corners_px: corners.map(|[x, y]| [x - 0.5, y - 0.5]),
+                camera_from_tag: Isometry3::from_parts(
+                    Translation3::from(pose.translation()),
+                    rotation,
+                ),
+                covariance: covariance
+                    .map(|body| camera_covariance(&pose.rotation_matrix(), &body)),
+                reprojection_px,
+                side_px,
+            });
+        }
+        Ok((observations, rejected))
+    }
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Corners in locus-core's tag frame (x right, y down, z into the tag), in its corner order.
+fn locus_tag_corners(tag_size_m: f64) -> [Vector3<f64>; 4] {
+    let h = tag_size_m / 2.0;
+    [
+        Vector3::new(-h, -h, 0.0),
+        Vector3::new(h, -h, 0.0),
+        Vector3::new(h, h, 0.0),
+        Vector3::new(-h, h, 0.0),
+    ]
+}
+
+/// Turns locus-core's tag frame into ours: half a turn about x.
+fn flip_y_and_z() -> UnitQuaternion<f64> {
+    UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f64::consts::PI)
+}
+
+/// locus-core's body-tangent covariance (rotation first) as position and rotation in the camera frame.
+fn camera_covariance(rotation: &Matrix3<f64>, body: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
+    let body = Matrix6::from_fn(|r, c| body[r][c]);
+    let mut jacobian = Matrix6::zeros();
+    jacobian.fixed_view_mut::<3, 3>(0, 3).copy_from(rotation);
+    jacobian.fixed_view_mut::<3, 3>(3, 0).copy_from(rotation);
+    let camera = jacobian * body * jacobian.transpose();
+    std::array::from_fn(|r| std::array::from_fn(|c| camera[(r, c)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::intrinsics;
+    use lcm_msgs::sensor_msgs::CameraInfo;
+
+    /// tag36h11 id 7: its black square, 1 is white, row 0 at the top.
+    const TAG_7: [[u8; 8]; 8] = [
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 1, 0, 1, 0, 0],
+        [0, 1, 1, 1, 0, 0, 0, 0],
+        [0, 0, 1, 1, 1, 0, 1, 0],
+        [0, 0, 0, 1, 0, 1, 0, 0],
+        [0, 0, 1, 1, 0, 0, 0, 0],
+        [0, 0, 0, 1, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0],
+    ];
+    const WIDTH: usize = 1280;
+    const HEIGHT: usize = 720;
+    const TAG_SIZE_M: f64 = 0.16;
+
+    /// Where a camera-frame point lands, by the CameraInfo's own model.
+    fn project(info: &CameraInfo, point: &Vector3<f64>) -> [f64; 2] {
+        let (x, y) = (point.x / point.z, point.y / point.z);
+        let scale = if info.distortion_model == "equidistant" {
+            let r = x.hypot(y);
+            let theta = r.atan();
+            let t2 = theta * theta;
+            let k = &info.D;
+            theta * (1.0 + t2 * (k[0] + t2 * (k[1] + t2 * (k[2] + t2 * k[3])))) / r
+        } else {
+            1.0
+        };
+        [
+            info.K[0] * x * scale + info.K[2],
+            info.K[4] * y * scale + info.K[5],
+        ]
+    }
+
+    /// The tag with a one-cell white margin on a gray background, splatted from dense samples of its plane.
+    fn render(info: &CameraInfo, camera_from_tag: &Isometry3<f64>) -> Vec<u8> {
+        let cell = TAG_SIZE_M / 8.0;
+        let samples_per_cell = 60;
+        let mut sum = vec![0u32; WIDTH * HEIGHT];
+        let mut count = vec![0u32; WIDTH * HEIGHT];
+        let n = 10 * samples_per_cell;
+        for row in 0..n {
+            for col in 0..n {
+                let (cell_row, cell_col) = (row / samples_per_cell, col / samples_per_cell);
+                let white = cell_row == 0
+                    || cell_col == 0
+                    || cell_row == 9
+                    || cell_col == 9
+                    || TAG_7[cell_row - 1][cell_col - 1] == 1;
+                let x = ((col as f64 + 0.5) / samples_per_cell as f64 - 5.0) * cell;
+                let y = (5.0 - (row as f64 + 0.5) / samples_per_cell as f64) * cell;
+                let [u, v] = project(
+                    info,
+                    &(camera_from_tag * nalgebra::Point3::new(x, y, 0.0)).coords,
+                );
+                let (u, v) = (u.round(), v.round());
+                if u < 0.0 || v < 0.0 || u >= WIDTH as f64 || v >= HEIGHT as f64 {
+                    continue;
+                }
+                let i = v as usize * WIDTH + u as usize;
+                sum[i] += if white { 230 } else { 30 };
+                count[i] += 1;
+            }
+        }
+        sum.iter()
+            .zip(&count)
+            .map(|(s, c)| if *c == 0 { 128 } else { (s / c) as u8 })
+            .collect()
+    }
+
+    #[test]
+    fn finds_a_tilted_tag_and_its_pose_through_pinhole_and_fisheye_lenses() {
+        let pinhole = CameraInfo {
+            width: WIDTH as i32,
+            height: HEIGHT as i32,
+            distortion_model: "plumb_bob".into(),
+            D: vec![0.0; 5],
+            K: [607.0, 0.0, 640.0, 0.0, 607.0, 360.0, 0.0, 0.0, 1.0],
+            ..Default::default()
+        };
+        let fisheye = CameraInfo {
+            distortion_model: "equidistant".into(),
+            D: vec![0.03, -0.005, 0.001, 0.0],
+            K: [486.0, 0.0, 641.0, 0.0, 486.0, 358.0, 0.0, 0.0, 1.0],
+            ..pinhole.clone()
+        };
+        // facing the camera (z toward it, y up), turned 30 degrees about the camera's y axis
+        let truth = Isometry3::from_parts(
+            Translation3::new(0.25, -0.1, 1.2),
+            UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 30f64.to_radians())
+                * flip_y_and_z(),
+        );
+        let mut detector = TagDetector::new(Settings {
+            tag_size_m: TAG_SIZE_M,
+            decimation: 1,
+            threads: 1,
+            max_hamming: 0,
+            min_side_px: 10.0,
+            max_reprojection_px: 1.0,
+        });
+        for info in [pinhole, fisheye] {
+            let image = render(&info, &truth);
+            let (observations, rejected) = detector
+                .detect(&image, WIDTH, HEIGHT, WIDTH, &intrinsics(&info).unwrap())
+                .unwrap();
+            assert_eq!(rejected, Rejected::default(), "{}", info.distortion_model);
+            assert_eq!(observations.len(), 1, "{}", info.distortion_model);
+            let tag = &observations[0];
+            assert_eq!(tag.id, 7);
+            let position_error =
+                (tag.camera_from_tag.translation.vector - truth.translation.vector).norm();
+            let angle_error = tag
+                .camera_from_tag
+                .rotation
+                .angle_to(&truth.rotation)
+                .to_degrees();
+            assert!(
+                position_error < 0.01,
+                "{}: {position_error} m",
+                info.distortion_model
+            );
+            assert!(
+                angle_error < 1.0,
+                "{}: {angle_error} deg",
+                info.distortion_model
+            );
+            let top_left = project(
+                &info,
+                &(truth * nalgebra::Point3::new(-0.08, 0.08, 0.0)).coords,
+            );
+            assert!(
+                distance(tag.corners_px[0], top_left) < 0.25,
+                "{:?} {top_left:?}",
+                tag.corners_px
+            );
+        }
+    }
+}
