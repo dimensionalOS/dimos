@@ -268,7 +268,8 @@ pub struct Config {
     /// The yank is priced under a drift scale log-uniform in [1, this]; past it a yank costs z²/2 at that scale. Rule:
     /// the largest per-recording 99th percentile of (real odometry drift ÷ stated odometry error estimate) at true
     /// revisits, measured on recordings from other sessions than the one tested; it covers how wrong a user's stated
-    /// estimate can be. 113 is that value over the benchmark's recordings (one config for every lidar).
+    /// estimate can be. That measures 113 over the benchmark's recordings (set by huge_fastlio); the default is 100
+    /// (0.0.6's, Jeff 2026-11-30), which covers every L1 recording (max 95.5).
     pub closure_yank_drift_range: f64,
     /// Skip extending a candidate whose bar a full stack could not reach at its single scan's evidence per keyframe.
     pub closure_extension_skip_unreachable: bool,
@@ -518,7 +519,7 @@ impl Default for Config {
             submap_resolution: 0.1,
             closure_min_occupancy: 80,
             closure_yank_gate_width: 1.0,
-            closure_yank_drift_range: 113.0,
+            closure_yank_drift_range: 100.0,
             closure_extension_skip_unreachable: true,
             barely_fail_uncertainty_range: 0.05,
             barely_pass_uncertainty_range: 3.0,

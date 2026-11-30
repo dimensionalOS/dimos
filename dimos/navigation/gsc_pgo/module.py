@@ -155,7 +155,7 @@ class PGOConfig(NativeModuleConfig):
     closure_yank_gate_width: float = 1.0
     # max ratio of true drift to the stated odometry error estimate, averaged over by the yank gate (1 = trust it); rule:
     # the largest per-recording p99 of (real drift / stated estimate) at true revisits, measured on other sessions' recordings
-    closure_yank_drift_range: float = 113.0
+    closure_yank_drift_range: float = 100.0
     # skip an extension candidate a full stack of scans could not carry
     closure_extension_skip_unreachable: bool = True
     # evidence / required (yank units): <= barely_fail reject, >= barely_pass accept, else extend (fail < 1 < pass)
