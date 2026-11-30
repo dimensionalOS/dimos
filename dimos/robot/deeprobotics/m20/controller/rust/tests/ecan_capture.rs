@@ -17,6 +17,7 @@
 //! the charge rule plus encoder reproduce rl_deploy's charge-enable frames.
 
 use m20_controller::config::Ecan;
+use m20_controller::hardware::bus::board_frame_intact;
 use m20_controller::hardware::ecan::{
     decode_state, encode_charge_enable, encode_command, Charge, Mapping,
 };
@@ -146,4 +147,40 @@ fn charge_rule_on_the_bus() {
     assert!(charge.take_tick() && charge.take_tick() && charge.take_tick() && !charge.take_tick());
     charge.on_frame(off_dock);
     assert!(!charge.take_tick(), "one probe per lie-down");
+}
+
+#[test]
+fn every_board_frame_rl_deploy_saw_is_intact() {
+    let mut n = 0;
+    for (_, direction, frame) in tap::read_capture(CAPTURE).unwrap() {
+        if direction == Direction::FromBoard {
+            assert!(board_frame_intact(frame), "{}", frame.len());
+            n += 1;
+        }
+    }
+    assert!(n >= 30);
+}
+
+#[test]
+fn damaged_joint_replies_from_the_live_robot_are_dropped() {
+    let text = include_str!("fixtures/corrupt_joint_replies_20261201.txt");
+    let frames: Vec<Vec<u8>> = text
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .map(|line| {
+            (0..line.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(frames.len(), 16);
+    for frame in &frames {
+        // each still decodes as a joint-state reply: only the checksum gives it away
+        assert!(matches!(
+            decode_ethernet(frame, Direction::FromBoard),
+            Ok((_, Message::JointStates { .. }))
+        ));
+        assert!(!board_frame_intact(frame));
+    }
 }
