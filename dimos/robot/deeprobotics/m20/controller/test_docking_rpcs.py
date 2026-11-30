@@ -86,6 +86,8 @@ def test_dock_returns_once_charging_and_cancels_the_goal(fake) -> None:
 def test_a_dock_that_returns_to_idle_raises_and_resumes_navigation(fake) -> None:
     fake.report(0)
     fake.on_dock_cmd = lambda cmd: [1, 0] if cmd == "dock" else []
+    # the real standup() refuses while a dock job is under way
+    fake.standup.side_effect = lambda: not fake._charge_busy()
     with pytest.raises(RuntimeError, match="returned to idle.*standing ready to navigate"):
         fake.dock()
 
