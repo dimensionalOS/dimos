@@ -54,8 +54,6 @@ MIN_LIVE_KEYFRAMES = 20
 GT_SPAN_SLACK_S = 1.0
 # a committed closure whose measured distance is this far from GT's counts as off (an estimate, not truth)
 CLOSURE_OFF_M = 10.0
-# tag sightings this far apart start a new visit
-VISIT_GAP_S = 20.0
 
 
 def read_states(path: Path) -> list[tuple[float, np.ndarray]]:
@@ -289,21 +287,26 @@ def live_error(kf: np.ndarray, states: list, gt: np.ndarray, with_scale: bool) -
     }
 
 
-def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving: list[int]) -> dict:
-    """AprilTag agreement: each tag's visits (one median position per visit) should land on one spot. Per tag, the RMS
-    distance of its visit positions to their centroid; mean over tags seen on 2+ visits (m, lower = tighter).
+def tag_spread(
+    kf: np.ndarray, states: list, db: Path, odom_stream: str, moving: list[int]
+) -> dict | None:
+    """AprilTag agreement: each row of the `april_tags` stream is one visit to its tag, and a tag's visits should land on
+    one spot. Per tag, the RMS distance of its visit positions to their centroid; mean over tags seen on 2+ visits (m,
+    lower = tighter). None when the db has no `april_tags` stream.
       raw    every visit through the odometry alone
       final  every visit through the finished graph
       live   at each revisit, it and all earlier visits through the graph GSC had right then, averaged over revisits
       belief each visit through the correction GSC had at that moment"""
     with SqliteStore(path=str(db)) as store:
+        if "april_tags" not in store.list_streams():
+            return None
         odom = _poses(store, odom_stream)
         mount_rotation, mount_translation = chain(
             db, _child_frame(store, odom_stream), "camera_optical"
         )
         sightings = [
             (o.ts, int(o.tags["marker_id"]), o.data.position)
-            for o in store.stream("raw_april_tags").order_by("ts")
+            for o in store.stream("april_tags").order_by("ts")
         ]
     raw_rotation = R.from_quat(kf["raw"][:, 3:])
     final_rotation = R.from_quat(kf["corrected"][:, 3:]) * raw_rotation.inv()
@@ -331,15 +334,6 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
             i -= 1
         return rotation[i].apply(xyz) + translation[i]
 
-    def visits(rows):
-        out, last = [], None
-        for ts, xyz in rows:
-            if last is None or ts - last > VISIT_GAP_S:
-                out.append([])
-            out[-1].append((ts, xyz))
-            last = ts
-        return out
-
     def rms(centers):
         centers = np.array(centers)
         return float(np.sqrt(np.mean(np.sum((centers - centers.mean(0)) ** 2, axis=1))))
@@ -347,6 +341,8 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
     ts = np.array([t for t, _, _ in sightings])
     keep = np.array([m not in moving for _, m, _ in sightings], bool)
     keep &= (ts >= max(odom[0, 0], kf["ts"][0])) & (ts <= min(odom[-1, 0], kf["ts"][-1]))
+    if not keep.any():
+        return None
     ts, ids = ts[keep], [m for (_, m, _), k in zip(sightings, keep, strict=True) if k]
     camera = np.array([[p.x, p.y, p.z] for (_, _, p), k in zip(sightings, keep, strict=True) if k])
     body_rotation, body_translation = _interp(odom, ts)
@@ -363,27 +359,16 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
 
     def spread(by_tag, live=False):
         per_tag = {}
-        for marker_id, rows in by_tag.items():
-            vs = visits(rows)
+        for marker_id, vs in by_tag.items():
             if live:
                 spreads = []
                 for k in range(1, len(vs)):
-                    newest = np.searchsorted(graph_ts, vs[k][-1][0]) - 1
-                    spreads.append(
-                        rms(
-                            [
-                                np.median([through(newest, ts, xyz) for ts, xyz in v], axis=0)
-                                for v in vs[: k + 1]
-                            ]
-                        )
-                    )
+                    newest = np.searchsorted(graph_ts, vs[k][0]) - 1
+                    spreads.append(rms([through(newest, ts, xyz) for ts, xyz in vs[: k + 1]]))
                 if spreads:
                     per_tag[marker_id] = (len(vs), float(np.mean(spreads)))
             elif len(vs) >= 2:
-                per_tag[marker_id] = (
-                    len(vs),
-                    rms([np.median([xyz for _, xyz in v], axis=0) for v in vs]),
-                )
+                per_tag[marker_id] = (len(vs), rms([xyz for _, xyz in vs]))
         return {
             "mean_spread_m": round(float(np.mean([s for _, s in per_tag.values()])), 3)
             if per_tag
@@ -493,8 +478,7 @@ def score_run(run: Path, recording: dict, db: Path | None) -> dict:
             "checked": len(off),
             "off_m": CLOSURE_OFF_M,
         }
-    if "tags" in recording:
-        out["tags"] = tag_spread(
-            kf, states, db, recording["odom"], recording["tags"].get("moving", [])
-        )
+    out["tags"] = tag_spread(
+        kf, states, db, recording["odom"], recording.get("tags", {}).get("moving", [])
+    )
     return out

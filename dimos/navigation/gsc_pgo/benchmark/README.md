@@ -14,7 +14,7 @@ python dimos/navigation/gsc_pgo/benchmark/benchmark.py score runs/ab
 
 Output: `<out>/cand/<map>/` and `<out>/base/<map>/` (`config.json`, `a.json`, `a.kf`, `a.kf.closures`, `a.kf.edges`,
 `solve.jsonl`, `a.log`, `run.log`, `summary.json`), and `<out>/scores.json` keyed `"<side>/<map>"`: GT error of the
-final map and live (median, p95), raw odometry error, AprilTag spread (raw / final / live) where the recording has tags,
+final map and live (median, p95), raw odometry error, AprilTag spread (raw / final / live) where the db has an `april_tags` stream,
 closures committed / kept, per-job overshoots, speed (x real time).
 
 ## Modes
