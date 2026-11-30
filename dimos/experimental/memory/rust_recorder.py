@@ -223,6 +223,7 @@ class RustRecorderConfig(NativeModuleConfig):
     ) -> Path:
         if (
             cwd is None
+            or self.prebuilt_executable() is not None
             or self.build_command != RustRecorderConfig.model_fields["build_command"].default
         ):
             return super().prepare_executable(cwd, exe, module, build_native=build_native)

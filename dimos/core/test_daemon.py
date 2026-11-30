@@ -930,6 +930,21 @@ def test_failed_rust_build_never_starts_workers_or_registers(recording_launch, m
     assert not entry.registry_path.exists()
 
 
+def test_missing_prebuilt_recorder_never_starts_workers_or_registers(
+    recording_launch, monkeypatch, mocker, tmp_path
+):
+    launch, _, entry = recording_launch
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path / "empty"))
+    ready = mocker.Mock()
+
+    with pytest.raises(FileNotFoundError, match="'dimos-memory-recorder' has no prebuilt binary"):
+        launch("rust", on_ready=ready)
+
+    ModuleCoordinator.build.assert_not_called()
+    ready.assert_not_called()
+    assert not entry.registry_path.exists()
+
+
 def test_python_store_error_never_registers(recording_launch, monkeypatch, tmp_path):
     launch, coordinator, entry = recording_launch
     invalid_dir = tmp_path / "file"

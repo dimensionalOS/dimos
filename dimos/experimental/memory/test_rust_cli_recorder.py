@@ -25,11 +25,12 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.core import native_module
-from dimos.core.global_config import global_config
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.transport import LCMTransport, ZenohTransport
+from dimos.core.transport_factory import rpc_backend
 from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import RustRecordingPlan, RustRecordingSession
-from dimos.experimental.memory.rust_recorder import RustStreamSpec
+from dimos.experimental.memory.rust_recorder import RustRecorder, RustStreamSpec
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
@@ -464,8 +465,41 @@ def test_prepare_reuses_executable_in_matching_source_cache(tmp_path, mocker):
     build.assert_not_called()
 
 
-def test_prepare_builds_in_matching_source_cache(tmp_path, mocker):
-    executable = tmp_path / "dimos/experimental/memory/rust/result/bin/dimos-memory-recorder"
+def test_prepare_uses_the_prebuilt_recorder_and_never_builds(tmp_path, mocker, monkeypatch):
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    monkeypatch.setattr(global_config, "build_native", True)
+    mocker.patch(
+        "dimos.core.native_module.get_project_root", side_effect=AssertionError("checkout")
+    )
+    backend = rpc_backend()
+    mocker.patch.object(backend, "start")
+    mocker.patch.object(backend, "serve_module_rpc")
+    mocker.patch.object(backend, "stop")
+    build = mocker.patch.object(rust_cli_recorder.subprocess, "Popen")
+    with pytest.raises(FileNotFoundError, match="'dimos-memory-recorder' has no prebuilt binary"):
+        rust_cli_recorder.prepare_rust_recorder()
+    executable = tmp_path / "dimos-memory-recorder/bin/dimos-memory-recorder"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    assert rust_cli_recorder.prepare_rust_recorder(build_native=True) == executable
+    recorder = RustRecorder(g=GlobalConfig(build_native=True))
+    try:
+        recorder.build()
+        assert recorder._executable == str(executable)
+        assert recorder._cwd == str(executable.parent)
+    finally:
+        recorder.stop()
+    build.assert_not_called()
+
+
+def test_prepare_builds_in_matching_source_cache(tmp_path, mocker, monkeypatch):
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
+    rust_dir = tmp_path / "dimos/experimental/memory/rust"
+    (rust_dir / "Cargo.lock").parent.mkdir(parents=True)
+    (rust_dir / "Cargo.lock").write_text("locked-v1")
+    executable = rust_dir / "result/bin/dimos-memory-recorder"
+    executable.parent.mkdir(parents=True)
+    executable.touch(mode=0o755)
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     process = mocker.Mock()
     process.stdout = []
@@ -473,12 +507,20 @@ def test_prepare_builds_in_matching_source_cache(tmp_path, mocker):
     process.wait.return_value = 0
 
     def build(*args, **kwargs):
-        executable.parent.mkdir(parents=True)
+        executable.parent.mkdir(parents=True, exist_ok=True)
         executable.touch(mode=0o755)
-        (executable.parents[1] / "recorder-source").mkdir()
+        source_copy = executable.parents[1] / "recorder-source"
+        source_copy.mkdir(exist_ok=True)
+        (source_copy / "Cargo.lock").write_text((rust_dir / "Cargo.lock").read_text())
         return process
 
     popen = mocker.patch.object(rust_cli_recorder.subprocess, "Popen", side_effect=build)
     assert rust_cli_recorder.prepare_rust_recorder() == executable
-    assert popen.call_args.kwargs["cwd"] == str(tmp_path / "dimos/experimental/memory/rust")
+    assert popen.call_count == 1
+    assert popen.call_args.kwargs["cwd"] == str(rust_dir)
     assert popen.call_args.args[0] == "nix build -L path:."
+    assert rust_cli_recorder.prepare_rust_recorder() == executable
+    assert popen.call_count == 1
+    (rust_dir / "Cargo.lock").write_text("locked-v2")
+    assert rust_cli_recorder.prepare_rust_recorder() == executable
+    assert popen.call_count == 2
