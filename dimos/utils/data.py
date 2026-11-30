@@ -14,6 +14,7 @@
 
 from datetime import datetime
 from functools import cache
+from hashlib import sha256 as hash_bytes
 import os
 from pathlib import Path
 import platform
@@ -25,11 +26,26 @@ import tarfile
 import tempfile
 import time
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from filelock import FileLock
 
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.utils.logging_config import setup_logger
+
+__all__ = [
+    "LfsPath",
+    "backup_file",
+    "generated_sibling",
+    "get_data",
+    "get_data_dir",
+    "get_generated_data_dir",
+    "get_project_root",
+    "is_packaged_data",
+    "resolve_model_uri",
+    "resolve_named_path",
+    "writable_data_path",
+]
 
 logger = setup_logger()
 
@@ -189,6 +205,114 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
         if p.name == names[-1]:
             raise
         return get_data(p.name)
+
+
+_HF_REPO_TYPES = {"models": "model", "datasets": "dataset", "spaces": "space"}
+
+
+def _verify_model(path: Path, expected: str | None) -> Path:
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if expected is not None:
+        digest = hash_bytes()
+        with path.open("rb") as model:
+            for block in iter(lambda: model.read(1024 * 1024), b""):
+                digest.update(block)
+        actual = digest.hexdigest()
+        if actual != expected:
+            raise ValueError(f"Model digest mismatch for {path}: expected {expected}, got {actual}")
+    return path
+
+
+def _hf_download(location: str, *, resolve_url: bool, cache_dir: Path | None) -> Path:
+    from huggingface_hub import hf_hub_download
+
+    prefix, _, rest = location.partition("/")
+    repo_type = _HF_REPO_TYPES.get(prefix, "model")
+    if prefix in _HF_REPO_TYPES:
+        location = rest
+    if resolve_url:
+        repo_id, _, artifact = location.partition("/resolve/")
+        revision, _, filename = artifact.partition("/")
+        if not revision:
+            raise ValueError("Hugging Face resolve URL needs a revision")
+    else:
+        # hf:// uses owner/repo[@revision]/filename (including nested filenames).
+        parts = location.split("/", 2)
+        if len(parts) != 3:
+            raise ValueError("Hugging Face URI needs owner/repo and filename")
+        owner, repo, filename = parts
+        repo, _, revision = repo.partition("@")
+        repo_id = f"{owner}/{repo}"
+    if not repo_id or not filename:
+        raise ValueError("Hugging Face model URI needs a repo and filename")
+    return Path(
+        hf_hub_download(
+            repo_id=unquote(repo_id),
+            filename=unquote(filename),
+            repo_type=repo_type,
+            revision=unquote(revision) if revision else None,
+            cache_dir=cache_dir,
+        )
+    )
+
+
+def resolve_model_uri(
+    uri: str | Path, *, sha256: str | None = None, cache_dir: Path | None = None
+) -> Path:
+    """Resolve a path, file URI, HF URI/resolve URL, or direct HTTP(S) artifact.
+
+    The HTTP cache is keyed by URL and expected digest. Use an immutable URL
+    or supply a digest when the delivered model must be reproducible.
+    """
+    if sha256 is not None:
+        if re.fullmatch(r"[a-fA-F0-9]{64}", sha256) is None:
+            raise ValueError("Expected SHA-256 must be 64 hexadecimal characters")
+        sha256 = sha256.lower()
+    if isinstance(uri, Path):
+        return _verify_model(uri.expanduser(), sha256)
+    parsed = urlsplit(uri)
+    if not parsed.scheme:
+        return _verify_model(Path(uri).expanduser(), sha256)
+    if parsed.scheme == "file":
+        if parsed.netloc not in ("", "localhost") or parsed.query or parsed.fragment:
+            raise ValueError("Expected a local file URI")
+        return _verify_model(Path(unquote(parsed.path)).expanduser(), sha256)
+    if parsed.scheme == "hf":
+        if parsed.query or parsed.fragment:
+            raise ValueError("Unexpected query or fragment in Hugging Face URI")
+        return _verify_model(
+            _hf_download(parsed.netloc + parsed.path, resolve_url=False, cache_dir=cache_dir),
+            sha256,
+        )
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Unsupported model URI: {uri}")
+    if parsed.hostname == "huggingface.co" and "/resolve/" in parsed.path:
+        return _verify_model(
+            _hf_download(parsed.path.lstrip("/"), resolve_url=True, cache_dir=cache_dir), sha256
+        )
+
+    import httpx
+
+    cache_dir = (cache_dir or (Path.home() / ".cache/dimos/models")).expanduser()
+    name = hash_bytes(f"{uri}\n{sha256 or ''}".encode()).hexdigest()
+    path = cache_dir / name
+    if path.exists():
+        return _verify_model(path, sha256)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as file:
+        temp = Path(file.name)
+        try:
+            with httpx.stream("GET", uri, follow_redirects=True, timeout=30.0) as response:
+                response.raise_for_status()
+                for chunk in response.iter_bytes():
+                    file.write(chunk)
+            file.close()
+            _verify_model(temp, sha256)
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+    return path
 
 
 def backup_file(path: str | Path, keep_last: int = 3) -> Path | None:

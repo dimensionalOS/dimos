@@ -40,6 +40,33 @@ from dimos.robot.manipulators.openyam.joints import (
 )
 from dimos.utils.data import LfsPath
 
+__all__ = [
+    "OPENYAM",
+    "OPENYAM_ARM_JOINTS",
+    "OPENYAM_DESCRIPTION_SOURCE",
+    "OPENYAM_DOF",
+    "OPENYAM_FINGER_JOINTS",
+    "OPENYAM_GRIPPER_JOINT",
+    "OPENYAM_GRIPPER_NAME",
+    "OPENYAM_HOME_JOINTS",
+    "OPENYAM_JOINTS",
+    "OPENYAM_MODEL_PATH",
+    "OPENYAM_PACKAGE",
+    "OPENYAM_PACKAGE_PATHS",
+    "OPENYAM_POLICY_MODEL_SHA256",
+    "OPENYAM_POLICY_MODEL_URI",
+    "OPENYAM_POLICY_TCP",
+    "OPENYAM_TEACH_DAMPING",
+    "make_openyam_model_config",
+]
+
+OPENYAM_POLICY_TCP = "arm_tcp"
+OPENYAM_POLICY_MODEL_URI = (
+    "hf://spaces/playercc7/superreach@2b31f86ecbfe0f08a067614cf66d28df628cfa88/"
+    "models/policy_e6_submm_20k.onnx"
+)
+OPENYAM_POLICY_MODEL_SHA256 = "46a47521575522d6793d332f77bf2d85e18f4f1badc2fc93879ad4445f8267a8"
+
 OPENYAM_HOME_JOINTS = [0.0, 1.047, 1.047, 0.0, 0.0, 0.0]
 OPENYAM_DESCRIPTION_SOURCE = RobotDescriptionSource(
     url="https://github.com/dimensionalOS/dim_description",

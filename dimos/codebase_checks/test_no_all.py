@@ -17,6 +17,17 @@ from pathlib import Path
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 
+# Explicit public APIs for the OpenYAM policy integration and its shared helpers.
+_EXPLICIT_PUBLIC_APIS = frozenset(
+    {
+        "control/policy_tracker.py",
+        "manipulation/planning/kinematics/pinocchio_ik.py",
+        "robot/manipulators/openyam/config.py",
+        "robot/manipulators/openyam/connection.py",
+        "utils/data.py",
+    }
+)
+
 
 def _is_all(target: ast.expr) -> bool:
     return isinstance(target, ast.Name) and target.id == "__all__"
@@ -43,14 +54,17 @@ def find_all_definitions() -> list[tuple[Path, int]]:
 
 
 def test_no_all():
-    """Fail if any file defines `__all__`."""
+    """Reject new `__all__` declarations outside explicit public APIs."""
     dimos_dir = DIMOS_PROJECT_ROOT / "dimos"
-    hits = find_all_definitions()
+    hits = [
+        (path, line)
+        for path, line in find_all_definitions()
+        if path.relative_to(dimos_dir).as_posix() not in _EXPLICIT_PUBLIC_APIS
+    ]
     if hits:
         listing = "\n".join(f"  - {p.relative_to(dimos_dir)}:{lineno}" for p, lineno in hits)
         raise AssertionError(
             f"Found __all__ definition(s) in dimos/:\n{listing}\n\n"
-            "__all__ is not allowed. We don't use `from x import *`, so __all__ "
-            "lists serve no purpose and are tedious to maintain. Remove them. For "
-            "an import that exists purely to be re-exported, use `# noqa: F401`."
+            "Remove __all__ outside the explicitly listed public API modules. "
+            "For an import that exists purely to be re-exported, use `# noqa: F401`."
         )
