@@ -78,8 +78,8 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 LOG_SIZE = 50
-NOT_AT_REST = (
-    "The arm is not at rest: support it before stopping the run, which turns its motors off."
+NOT_PARKED = (
+    "The arm is not parked at init: support it before stopping the run, which turns its motors off."
 )
 PARKED = "Parked at init; you can stop the run."
 RunState = Literal["idle", "running", "waiting", "done", "failed", "aborted"]
@@ -397,10 +397,10 @@ class Operator:
             if state not in ("failed", "aborted"):
                 self._where = ""
 
-    def finish(self, state: RunState, summary: str, rest: bool) -> None:
-        """The run ended ``state``, as ``summary`` says; ``rest``: the arm is parked at rest."""
+    def finish(self, state: RunState, summary: str, parked: bool) -> None:
+        """The run ended ``state``, as ``summary`` says; ``parked``: the arm is parked at init."""
         message = f"Calibration {'done' if state == 'done' else 'not done'}:\n{summary}"
-        message += f"\n{PARKED if rest else NOT_AT_REST}"
+        message += f"\n{PARKED if parked else NOT_PARKED}"
         with self._lock:
             self._status.state, self._status.summary, self._status.message = state, summary, message
             self._ended = time.monotonic()
@@ -468,7 +468,7 @@ class Calibration:
         self.stopped: dict[str, dict[tuple[float, float], str]] = {}
         self.friction: dict[str, float] = {}
         self.proposed: dict[str, dict[str, float]] = {}
-        self.at_home = self.at_rest = False
+        self.at_home = self.at_init = False
         self.init = np.zeros(self.arm.dof)
 
     def feed(self, msg: JointState) -> None:
@@ -616,7 +616,7 @@ class Calibration:
 
     def stream(self, motion: Motion) -> Motion:
         """Stream ``motion`` until it ends."""
-        self.at_home = self.at_rest = False
+        self.at_home = self.at_init = False
         with self._lock:
             if self._interrupt is not None:
                 raise self._interrupt
@@ -655,7 +655,7 @@ class Calibration:
                 reason = f"{reason}: {motion.detail}"
             logger.warning(reason)
             raise UnsettledError(reason, motion.detail)
-        self.at_home, self.at_rest = what == "home", what == "init"
+        self.at_home, self.at_init = what == "home", what == "init"
         return motion
 
     def home(
@@ -732,7 +732,7 @@ class Calibration:
             text += f"; parking failed: {type(error).__name__}: {error}"
         with self._lock:
             self._interrupt = None
-        self.operator.finish(ended, text, self.at_rest)
+        self.operator.finish(ended, text, self.at_init)
 
 
 def bake_calibration(

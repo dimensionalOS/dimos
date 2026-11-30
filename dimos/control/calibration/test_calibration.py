@@ -65,7 +65,7 @@ def arm() -> ArmModel:
 
 @pytest.fixture(scope="module")
 def bent() -> ArmModel:
-    """The toy arm with its home away from rest, where every joint is zero."""
+    """The toy arm with its home away from zero, where it starts."""
     return toy_arm(home_rad=(0.0, -0.3, 0.6))
 
 
@@ -113,15 +113,15 @@ def assert_the_saved_fit_finds_the_truth(arm: ArmModel, fake: FakeArm, run: Cali
     assert total["held_out"] < total["urdf"]
 
 
-def test_a_full_run_saves_the_fit_and_the_gains_and_parks_at_rest(bent: ArmModel) -> None:
+def test_a_full_run_saves_the_fit_and_the_gains_and_parks_at_init(bent: ArmModel) -> None:
     fake = FakeArm(bent, true_links=TRUE_LINKS, friction_nm=dict.fromkeys(bent.joint_names, 0.02))
     operator = FakeOperator()
     run = calibration(bent, operator, fake)
     run.run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
-    assert ok and rest, text
+    ok, text, parked = operator.done
+    assert ok and parked, text
     assert operator.status().message == f"Calibration done:\n{text}\n{PARKED}"
     assert_the_saved_fit_finds_the_truth(bent, fake, run)
     assert set(fake.file["gains"]) == set(bent.joint_names)
@@ -171,8 +171,8 @@ def test_abort_stops_streaming_so_the_deadman_holds_then_home_is_offered(bent: A
     run.run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
-    assert not ok and rest and "aborted by the operator" in text
+    ok, text, parked = operator.done
+    assert not ok and parked and "aborted by the operator" in text
     assert operator.status().message.endswith(f"\n{PARKED}")
     [t_abort] = aborted_at
     held = [t for t in fake.halts if t > t_abort]
@@ -330,9 +330,9 @@ def test_a_run_whose_readings_stop_fails_within_the_timeout_and_going_home_canno
     run.run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
+    ok, text, parked = operator.done
     lost = "RuntimeError: no joint_state for 1.0 s; the connection stopped publishing"
-    assert not ok and not rest
+    assert not ok and not parked
     assert text == f"gravity_poses failed: {lost}; parking failed: {lost}"
     assert f"gravity_poses failed: {lost}\nThe arm holds where it is. Go home?" in operator.asked
     [t_stop] = stopped
@@ -378,10 +378,10 @@ def test_a_refused_set_config_fails_the_run_and_the_arm_holds(arm: ArmModel) -> 
     calibration(arm, operator, fake, steps=["step_sweep"]).run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
-    assert not ok and not rest
+    ok, text, parked = operator.done
+    assert not ok and not parked
     assert operator.status().message.endswith(
-        "\nThe arm is not at rest: support it before stopping the run, which turns its motors off."
+        "\nThe arm is not parked at init: support it before stopping the run, which turns its motors off."
     )
     assert "step_sweep failed: ValueError: set_config changed nothing" in text
     assert "refused by the test" in text
@@ -569,8 +569,8 @@ def test_too_few_poses_measured_fails_gravity_poses(arm: ArmModel) -> None:
     run.run()
 
     assert operator.done is not None
-    ok, text, rest = operator.done
-    assert not ok and rest
+    ok, text, parked = operator.done
+    assert not ok and parked
     assert (
         "gravity_poses failed: RuntimeError: only 3 of 4 poses measured; need at least 4 "
         "(min_poses), 1 skipped: pose_02 (elbow oscillates "
