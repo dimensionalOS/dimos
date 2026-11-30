@@ -63,6 +63,8 @@ config! {
     submap_resolution: f64,
     closure_min_occupancy: i32,
     closure_yank_gate_width: f64,
+    // "graph" (default) or "odometry": what the yank gate measures a candidate against
+    closure_yank_reference: dimos_gsc_pgo::gsc_pgo::YankReference,
     closure_yank_drift_range: f64,
     closure_extension_skip_unreachable: bool,
     barely_fail_uncertainty_range: f64,

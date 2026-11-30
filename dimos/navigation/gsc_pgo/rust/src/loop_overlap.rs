@@ -59,6 +59,17 @@ pub(crate) fn odometry_error_estimate_sums(
     config: &Config,
     noise: [f64; 4],
 ) -> Vec<Sums> {
+    error_estimate_sums_in(key_poses, config, noise, false)
+}
+
+/// `odometry_error_estimate_sums` in the odometry's own frame (`odometry_frame`: each keyframe's raw odometry pose) or
+/// the solved graph's.
+pub(crate) fn error_estimate_sums_in(
+    key_poses: &KeyFrames,
+    config: &Config,
+    noise: [f64; 4],
+    odometry_frame: bool,
+) -> Vec<Sums> {
     let zero = [[0.0; 3]; 3];
     let mut sums = vec![[zero; 4]];
     for edge in odometry_edges(key_poses, config, noise) {
@@ -68,15 +79,20 @@ pub(crate) fn odometry_error_estimate_sums(
                 std::array::from_fn(|i| std::array::from_fn(|j| rotation[i][j] * variances[j]));
             mat3::mat_mul(&scaled, &mat3::transpose(rotation))
         };
+        let (from_rotation, to_rotation, to_translation) = if odometry_frame {
+            (&from.rotation_local, &to.rotation_local, &to.translation_local)
+        } else {
+            (&from.rotation_global, &to.rotation_global, &to.translation_global)
+        };
         let translation = world(
-            &from.rotation_global,
+            from_rotation,
             [edge.variances[3], edge.variances[4], edge.variances[5]],
         );
         let rotation = world(
-            &to.rotation_global,
+            to_rotation,
             [edge.variances[0], edge.variances[1], edge.variances[2]],
         );
-        let lever = skew(&to.translation_global);
+        let lever = skew(to_translation);
         let rotation_lever = mat3::mat_mul(&rotation, &mat3::transpose(&lever));
         let lever_rotation_lever = mat3::mat_mul(&lever, &rotation_lever);
         let last = sums.last().unwrap();

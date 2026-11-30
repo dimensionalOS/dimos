@@ -21,7 +21,7 @@ use crate::candidates::landmark_proposal::PlacedSighting;
 use crate::candidates::proposal::ClosureProposal;
 use crate::candidates::similarity_discovery;
 use crate::closure_check::connection_fit::IcpResult;
-use crate::config::Config;
+use crate::config::{Config, YankReference};
 use crate::diagnostics::ClosureCandidateDiag;
 use crate::extension::PendingExtension;
 use crate::keyframes::{planar, KeyPoseWithCloud};
@@ -213,6 +213,47 @@ impl ClosureSearch {
         // the graph's covariance of the source's offset from this target, at the odometry error estimate in use
         if let Some(model) = &model {
             diag.innovation_covariance = model.relative(target_idx);
+        }
+    }
+    /// The covariance of the source's offset from each keyframe in `places` the yank is measured at
+    /// (`Config::closure_yank_reference`): the graph's (`graph_relative_covariances`) or the odometry chain's.
+    pub(crate) fn yank_relative_covariances(&self, places: &[usize]) -> Vec<Mat3> {
+        match self.config.closure_yank_reference {
+            YankReference::Graph => self.graph_relative_covariances(places),
+            YankReference::Odometry => {
+                // the stated odometry error estimate accumulated along the chain, in the odometry's own frame
+                let sums = crate::loop_overlap::error_estimate_sums_in(
+                    &self.key_poses,
+                    &self.config,
+                    self.error_estimate,
+                    true,
+                );
+                let source = self.diag.source_id;
+                let at = self.key_poses.get(source).translation_local;
+                places
+                    .iter()
+                    .map(|&k| crate::loop_overlap::odometry_covariance(&sums, k, source, &at))
+                    .collect()
+            }
+        }
+    }
+    /// The source's pose relative to keyframe `place` the yank is measured from (`Config::closure_yank_reference`), in
+    /// `place`'s frame, and the rotation taking an offset in that frame to the reference's world axes.
+    pub(crate) fn yank_reference_pose(&self, place: usize) -> ((Mat3, Vec3), Mat3) {
+        match self.config.closure_yank_reference {
+            YankReference::Graph => {
+                (self.measured_onto(place, &mat3::identity(), &[0.0; 3]), self.key_poses.rotation(place))
+            }
+            YankReference::Odometry => {
+                let (source, target) = (&self.key_poses.get(self.diag.source_id), &self.key_poses.get(place));
+                let into_target = mat3::transpose(&target.rotation_local);
+                let relative = (
+                    mat3::mat_mul(&into_target, &source.rotation_local),
+                    mat3::mat_vec(&into_target, &mat3::sub(&source.translation_local, &target.translation_local)),
+                );
+                let relative = if self.config.planar_pose_graph { planar(&relative.0, &relative.1) } else { relative };
+                (relative, target.rotation_local)
+            }
         }
     }
     /// The graph's covariance of the source's offset from each keyframe in `places` (`OverlapModel::relative`, as

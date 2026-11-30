@@ -75,11 +75,11 @@ impl ClosureSearch {
         graph_covariance: &mat3::Mat3,
     ) -> Option<f64> {
         let noise = self.measured_noise_onto(place, icp)?;
-        let rotation = self.key_poses.rotation(place);
+        // the offset and the fit's covariance in the yank reference's world axes (`Config::closure_yank_reference`)
+        let ((_, current), rotation) = self.yank_reference_pose(place);
         let block: mat3::Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
         let closure = mat3::mat_mul(&mat3::mat_mul(&rotation, &block), &mat3::transpose(&rotation));
         let measured = self.measured_onto(place, &icp.rotation, &icp.translation).1;
-        let current = self.measured_onto(place, &mat3::identity(), &[0.0; 3]).1;
         let v = mat3::mat_vec(&rotation, &mat3::sub(&measured, &current));
         let covariance = mat3::add_mat(graph_covariance, &closure);
         Some(match mat3::inverse(&covariance) {

@@ -102,6 +102,22 @@ pub enum Mode {
     Deterministic,
 }
 
+/// `Config::closure_yank_reference`: the relative pose a candidate's yank is measured against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "native",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+pub enum YankReference {
+    /// The current solved graph's relative pose and covariance (0.0.6's behaviour): a closure the solve keeps moves the
+    /// reference, so one that disagrees with the place bends it and later true candidates look like large yanks.
+    Graph,
+    /// The odometry chain between the two keyframes, with the stated odometry error estimate accumulated along it (the
+    /// odometry-consistency check of Kimera-RPGO's isOdomConsistent and RRR): the same answer whatever the solve kept.
+    Odometry,
+}
+
 /// `Config::closure_sources`: where loop closures come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
@@ -264,6 +280,9 @@ pub struct Config {
     /// predicted standard deviations. Rule: 1 when the graph's and the closure's covariances are as stated; k > 1 widens
     /// both by k for covariances believed too small.
     pub closure_yank_gate_width: f64,
+    /// What the yank gate measures a candidate against (`YankReference`): "graph" (the solved graph, 0.0.6) or
+    /// "odometry" (the odometry chain between the two keyframes at the stated odometry error estimate).
+    pub closure_yank_reference: YankReference,
     /// How many times the stated odometry error estimate the true drift may be (`yank_gate::yank_evidence`); 1 = trust it.
     /// The yank is priced under a drift scale log-uniform in [1, this]; past it a yank costs z²/2 at that scale. Rule:
     /// the largest per-recording 99th percentile of (real odometry drift ÷ stated odometry error estimate) at true
@@ -518,6 +537,7 @@ impl Default for Config {
             submap_resolution: 0.1,
             closure_min_occupancy: 80,
             closure_yank_gate_width: 1.0,
+            closure_yank_reference: YankReference::Graph,
             closure_yank_drift_range: 113.0,
             closure_extension_skip_unreachable: true,
             barely_fail_uncertainty_range: 0.05,
