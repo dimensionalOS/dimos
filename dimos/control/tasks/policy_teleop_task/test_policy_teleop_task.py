@@ -382,3 +382,24 @@ def test_sources_cannot_be_shared_by_two_blenders(make_task, sources):
             PolicyTeleopTaskParams(operator_tasks=["operator"], policy_tasks=["policy"]),
             sources,
         )
+
+
+def test_preemption_discards_only_affected_cached_targets(make_task, sources):
+    task = make_task(alpha=0)
+    sources["operator"].compute.return_value = _output(j1=-2, j2=-4)
+    sources["policy"].compute.return_value = _output(j1=4, j2=8)
+    task.compute(_state())
+    sources["operator"].is_active.return_value = False
+    sources["policy"].is_active.return_value = False
+
+    task.on_preempted("safety", frozenset({"j1"}))
+
+    assert task.get_status() == {
+        "weights": {"j1": 1.0, "j2": 0.0, "gripper": 1.0},
+        "operator_present": ["j2"],
+        "policy_present": ["j2"],
+    }
+    assert task.compute(_state(1.01)) == _output(j2=-4)
+    sources["policy"].is_active.return_value = True
+    sources["policy"].compute.return_value = _output(j1=6)
+    assert task.compute(_state(1.02, 0.01)) == _output(j1=6, j2=-4)

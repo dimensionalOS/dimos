@@ -265,6 +265,14 @@ class PolicyTeleopTask(BaseControlTask):
         )
 
     def on_preempted(self, by_task: str, joints: frozenset[str]) -> None:
+        for joint in self._claim.joints & joints:
+            self._operator.pop(joint, None)
+            self._policy.pop(joint, None)
+            self._operator_times.pop(joint, None)
+            self._policy_times.pop(joint, None)
+            self._weights[joint] = 1.0
+            self._operator_present.discard(joint)
+            self._policy_present.discard(joint)
         for task in (*self._operator_tasks, *self._policy_tasks):
             task.on_preempted(by_task, joints)
 
