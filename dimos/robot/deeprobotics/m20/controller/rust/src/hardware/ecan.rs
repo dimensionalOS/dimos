@@ -395,6 +395,10 @@ impl Hardware for EcanBus {
                     bail!("no joint-state reply within {} s", self.cfg.reply_timeout_s);
                 };
                 let frame = self.buf[..n].to_vec();
+                // a damaged board frame is skipped: this tick's reply may still come
+                if !super::bus::board_frame_intact(&frame) {
+                    continue;
+                }
                 if let Some(charge) = self.charge.as_mut() {
                     charge.on_frame(&frame);
                 }
