@@ -55,9 +55,9 @@ from dimos.core.core import rpc
 
 class Reporter(AgentModule):
     @rpc
-    def report(self) -> bool:
+    def report(self) -> None:
         """Publish one notice for this module's owning conversation."""
-        return self.notify("Example is running")
+        self.notify("Example is running")
 ```
 
 From the directory containing `reporter.py`, create the module:
@@ -73,14 +73,15 @@ from dimos.porcelain.dimos import Dimos
 
 app = Dimos.connect()
 try:
-    print(app.get_module("Reporter").report())
+    app.get_module("Reporter").report()
 finally:
     app.stop()
 ```
 
-`report()` returns `True` when it publishes the notice. `Dimos.stop()` closes the attached client while the coordinator
-stays up. An MCP listener receives `dimos/harness_event`. Modules created through the CLI have no conversation owner,
-so their notices carry `conversation: null`.
+`Dimos.stop()` closes the attached client while the coordinator stays up. An MCP listener receives
+`dimos/harness_event`. Modules created through the CLI have no conversation owner, so their notices carry
+`conversation: null`. The [profile starter](/docs/usage/agent.md#use-agent-profiles) shows a camera frame and a
+location sent to the owning conversation when a delivery ends early.
 
 ### Edit, restart, and remove a module
 
@@ -130,10 +131,10 @@ class name. An RPC name without a module is an error. The result types and forma
 
 | Operation | Result |
 | --- | --- |
-| `create` | Copies `path` into the managed source file and starts a new module. Without `path`, uses the managed file already there. |
+| `create` | Starts a profile module from its authored `modules/*.py` file. Copies other sources into the managed source file. Without `path`, uses the managed file already there. |
 | `restart` | Compiles and imports the current source, then replaces the running revision. |
 | `unload` | Stops the module and keeps its source and saved record. |
-| `delete` | Stops the module and removes its source, revisions, and saved record. |
+| `delete` | Stops the module and removes its managed files and saved record. Profile source files stay in their skill directory. |
 | `list` | Returns saved module records with their current running or stopped state. |
 
 Names start with a lowercase letter, contain only lowercase letters, digits, and underscores, and have at most 64
@@ -176,9 +177,10 @@ The paths are defined in [constants.py](/dimos/agents/harness/runtime/constants.
 
 | Path | Contents |
 | --- | --- |
-| `RUNTIME_MODULES_DIR/dimos_agent/NAME.py` | Editable module source. Operation results return its absolute path. |
+| `~/.config/dimos/agent/profiles/PROFILE/modules/FILE.py` | Editable source for a profile module. Create and restart compile directly from this file. |
+| `RUNTIME_MODULES_DIR/dimos_agent/NAME.py` | Editable source for other agent modules. Operation results return its absolute path. |
 | `RUNTIME_MODULES_DIR/dimos_agent/NAME_rN.pyc` | Compiled revision loaded into a worker. |
-| `HARNESS_STATE_DIR/modules/NAME/module.json` | Owner, class name, and last error. |
+| `HARNESS_STATE_DIR/modules/NAME/module.json` | Owner, class name, last error, and source path for a profile module. |
 | `HARNESS_STATE_DIR/exports/` | Notice attachments. |
 
 By default, `RUNTIME_MODULES_DIR` is `~/.local/state/dimos/modules` and `HARNESS_STATE_DIR` is

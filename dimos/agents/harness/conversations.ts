@@ -3,8 +3,8 @@ import type { ConversationId, EntryId, Harness, ModelRef } from "@earendil-works
 import type { Facts } from "#dimos/agents/shared/protocol/runtime/context.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { RuntimeClient } from "#dimos/agents/harness/dimos/client.ts";
-import type { Profiles } from "#dimos/agents/harness/profiles.ts";
-import { bindProfile } from "#dimos/agents/harness/profiles.ts";
+import type { Profiles } from "#dimos/agents/harness/profiles/catalog.ts";
+import { bindProfile } from "#dimos/agents/harness/profiles/context.ts";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { writeBaseline } from "#dimos/agents/harness/context/baseline.ts";
 

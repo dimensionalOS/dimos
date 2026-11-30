@@ -3,7 +3,8 @@ import type { LoginState } from "#dimos/agents/shared/protocol/auth.ts";
 import type { ServeObject } from "#dimos/agents/gateway/server/objects/base.ts";
 import type { Standing } from "#dimos/agents/shared/protocol/actions/standing.ts";
 import type { Outcome } from "#dimos/agents/shared/protocol/outcome.ts";
-import { ProfileError } from "#dimos/agents/harness/profiles.ts";
+import { ProfileError } from "#dimos/agents/harness/profiles/files.ts";
+import { ProfileChanged } from "#dimos/agents/harness/profiles/catalog.ts";
 import { GATEWAY_ACTIONS } from "#dimos/agents/shared/protocol/actions/gateway.ts";
 import { GatewayContract, GatewayState } from "#dimos/agents/shared/protocol/gateway/contract.ts";
 import { GatewayStore } from "#dimos/agents/gateway/server/objects/store.ts";
@@ -21,6 +22,7 @@ async function profileResult<T>(run: () => Promise<T>): Promise<Outcome<T>> {
   try {
     return done(await run());
   } catch (error) {
+    if (error instanceof ProfileChanged) return refused({ code: "profile_changed", current: error.current });
     if (!(error instanceof ProfileError)) throw error;
     return refused({ code: "invalid", field: "profile", problem: error.message });
   }
@@ -47,7 +49,8 @@ export const serveGateway: ServeObject = (host, deps) =>
       const standing = (): Standing => ({ role: "owner", link: store.link.value, conversation: null });
       const handlers: Handlers<typeof GATEWAY_ACTIONS> = {
         profileOptions: async () => done(await agent.profiles.choices()),
-        saveProfile: ({ profile }, call) => profileResult(() => agent.profiles.save(profile, call.context)),
+        saveProfile: (args, call) =>
+          profileResult(() => agent.profiles.save("edit" in args ? args.edit : args.profile, call.context)),
         deleteProfile: ({ profile }, call) =>
           profileResult(async () => {
             await agent.profiles.delete(profile, call.context);

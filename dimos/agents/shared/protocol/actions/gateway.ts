@@ -16,7 +16,7 @@ import { Type } from "typebox";
 import { action } from "#dimos/agents/shared/protocol/actions/lib/action.ts";
 import { carried, nullable } from "#dimos/agents/shared/protocol/schema.ts";
 import { rules } from "#dimos/agents/shared/protocol/actions/standing.ts";
-import { ProfileDraftSchema } from "#dimos/agents/shared/protocol/profiles.ts";
+import { ProfileDraftSchema, ProfileEditSchema } from "#dimos/agents/shared/protocol/profiles.ts";
 import type { Profile, ProfileOptions } from "#dimos/agents/shared/protocol/profiles.ts";
 
 const JobActionSchema = Type.Union([
@@ -41,9 +41,9 @@ const JobDraftSchema = Type.Object({
 /** Operating the system: everything that is not one conversation's input or history. */
 export const GATEWAY_ACTIONS = {
   saveProfile: action({
-    args: Type.Object({ profile: ProfileDraftSchema }),
+    args: Type.Union([Type.Object({ profile: ProfileDraftSchema }), Type.Object({ edit: ProfileEditSchema })]),
     value: carried<Profile>(),
-    executor: "pi-durable",
+    executor: "gateway",
     access: "owner",
     retry: "unknown",
     rule: rules.open,

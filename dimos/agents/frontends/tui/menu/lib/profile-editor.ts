@@ -29,7 +29,7 @@ export class ProfileEditor {
   private readonly options: {
     tui: TUI;
     profile: Profile | null;
-    save: (profile: ProfileDraft) => void;
+    save: (profile: ProfileDraft, confirmed?: Profile) => void;
     cancel: () => void;
   };
   private readonly name = new Input({ prompt: "  ", placeholder: "Give this profile a name", placeholderStyle: muted });
@@ -48,6 +48,7 @@ export class ProfileEditor {
   private nameError = "";
   private error = "";
   private saving = false;
+  private conflict: Profile | null = null;
 
   constructor(options: ProfileEditor["options"]) {
     this.options = options;
@@ -86,7 +87,22 @@ export class ProfileEditor {
     this.saving = false;
   }
 
+  confirmOverwrite(current: Profile): void {
+    this.conflict = current;
+    this.saving = false;
+  }
+
   handleInput(data: string): void {
+    if (this.conflict !== null) {
+      if (matchesKey(data, "y") || matchesKey(data, "shift+y")) {
+        const confirmed = this.conflict;
+        this.conflict = null;
+        this.submit(confirmed);
+      } else if (matchesKey(data, "n") || matchesKey(data, "shift+n") || matchesKey(data, "escape")) {
+        this.conflict = null;
+      }
+      return;
+    }
     if (this.picker !== null) {
       this.picker.view.handleInput(data);
       return;
@@ -147,6 +163,12 @@ export class ProfileEditor {
   }
 
   render(width: number, height: number): string[] {
+    if (this.conflict !== null)
+      return [
+        ...wrapTextWithAnsi(accent("Changes were made to fields you edited. Overwrite those changes?"), width),
+        "",
+        ...wrapTextWithAnsi("Y overwrite · N or Esc keep editing", width),
+      ].slice(0, height);
     if (this.picker !== null) return this.picker.view.render(width, height);
     const focused = FOCUS[this.focused];
     const label = (key: typeof focused, text: string) => (key === focused ? accent(`› ${text}`) : `  ${text}`);
@@ -288,21 +310,24 @@ export class ProfileEditor {
     };
   }
 
-  private submit(): void {
-    const name = this.name.getValue().trim();
-    if (!name) {
+  private submit(confirmed?: Profile): void {
+    const name = this.name.getValue();
+    if (!name.trim()) {
       this.nameError = "Enter a name.";
       this.focused = 0;
       return;
     }
     this.error = "";
     this.saving = true;
-    this.options.save({
-      ...(this.options.profile === null ? {} : { id: this.options.profile.id }),
-      name,
-      description: this.description.getValue(),
-      role: this.role.getExpandedText(),
-      ...this.selections,
-    });
+    this.options.save(
+      {
+        ...(this.options.profile === null ? {} : { id: this.options.profile.id }),
+        name,
+        description: this.description.getValue(),
+        role: this.role.getExpandedText(),
+        ...this.selections,
+      },
+      confirmed,
+    );
   }
 }

@@ -23,6 +23,7 @@ import pytest
 from dimos.agents.llm_trace import request_path, response_path
 from dimos.evals.agents import pi
 from dimos.evals.agents.dimos_agent import DimosAgentAdapter
+from dimos.evals.agents.lib import profile as profile_files
 from dimos.evals.agents.lib.pi_config import RunPaths
 from dimos.evals.environments.dataset import Dataset
 from dimos.evals.types import RunningEnvironment, ToolCall
@@ -138,6 +139,8 @@ def test_run_records_tool_results_and_reports_unanswered_cases(
         "agent",
         "run",
         "--json",
+        "--profile",
+        "general",
         "--cwd",
         str(tmp_path),
         (tmp_path / "system-prompt.txt").read_text() + "\n\nRead facts.txt",
@@ -183,3 +186,47 @@ def test_its_own_mcp_server_gives_the_agent_dimos_md_not_a_tool_list(tmp_path, m
     assert f"- robot: {run_dir / 'DIMOS.md'}" in prompt
     assert "dimos mcp call" not in prompt
     listing.assert_not_called()
+
+
+def test_custom_profile_uses_a_working_copy_and_keeps_its_starting_inputs(tmp_path, monkeypatch):
+    monkeypatch.setattr(profile_files, "CONFIG_DIR", tmp_path / "config")
+    source = tmp_path / "config/agent/profiles/my-sorter"
+    source.mkdir(parents=True)
+    manifest = (
+        "---\nname: sorter\ndescription: Sorting\ndimos:\n  id: stable-sorter-id\n"
+        "  displayName: Candy sorter\n  alwaysLoadedSkills: [wrapper-colors]\n---\nGroup bars.\n"
+    )
+    (source / "SKILL.md").write_text(manifest)
+    skill = tmp_path / "config/agent/skills/colors"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: wrapper-colors\ndescription: Colors\n---\n")
+    (skill / "helper.py").write_text("colors = []\n")
+    paths = RunPaths.for_run(tmp_path / "case")
+    env = RunningEnvironment(mcp_url="", streams=(), artifacts={})
+
+    agent = DimosAgentAdapter(profile="my-sorter")
+    agent._configure(env, paths, "http://trace.test")
+    command = agent._build_pi_command("sort", "", paths)
+    working = paths.config / "dimos/agent"
+    (working / "profiles/my-sorter/SKILL.md").write_text("trial edits")
+
+    assert command[command.index("--profile") + 1] == "stable-sorter-id"
+    assert (source / "SKILL.md").read_text() == manifest
+    assert (paths.workspace / "profile-input/profiles/my-sorter/SKILL.md").read_text() == manifest
+    assert (working / "skills/colors/helper.py").read_text() == "colors = []\n"
+
+
+def test_plain_skill_cannot_silently_be_used_as_the_profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(profile_files, "CONFIG_DIR", tmp_path)
+    source = tmp_path / "agent/profiles/sorting"
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text("---\nname: sorting\ndescription: Sort by kind\n---\n")
+
+    with pytest.raises(ValueError, match="saved custom profile"):
+        profile_files.profile_inputs("sorting")
+
+
+@pytest.mark.parametrize("profile", ["/tmp/sorting", "../sorting", "group/sorting", "..", ""])
+def test_profile_selector_requires_a_directory_name(profile):
+    with pytest.raises(ValueError, match="Expected a profile directory name"):
+        profile_files.profile_inputs(profile)

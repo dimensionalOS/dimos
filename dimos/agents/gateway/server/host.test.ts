@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { GENERAL_PROFILE, profileIdentity } from "#dimos/agents/shared/protocol/profiles.ts";
 import { gatewayState, stopGateway } from "#dimos/agents/cli/process.ts";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { newActionRequest, newUserRequest } from "#dimos/agents/shared/protocol/actions/request.ts";
 import { once } from "node:events";
 import { parseJobName } from "#dimos/agents/harness/jobs/registry.ts";
@@ -81,6 +81,36 @@ test(
       (await gateway.saveProfile({ profile: { ...profile, name: "Edited snack sorter", role: "NEW_ROLE" } })).ok,
     );
     await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.name === "Edited snack sorter"));
+    const manifest = join(paths.profilesDir, "snack-sorter", "SKILL.md");
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace("NEW_ROLE", "Edited on disk."));
+    await until(gateway.profiles, (catalog) => catalog.profiles.find((entry) => entry.role === "Edited on disk."));
+    const renamed = await gateway.saveProfile({
+      edit: { id: profile.id, expected: { name: "Edited snack sorter" }, changes: { name: "Sorter" } },
+    });
+    assert.ok(renamed.ok);
+    assert.equal(renamed.value.role, "Edited on disk.");
+    const edit = { id: profile.id, expected: { role: "NEW_ROLE" }, changes: { role: "From the editor." } };
+    const conflict = await gateway.saveProfile({ edit });
+    assert.ok(!conflict.ok && conflict.refusal.code === "profile_changed");
+    assert.equal(conflict.refusal.current.role, "Edited on disk.");
+    assert.match(await readFile(manifest, "utf8"), /Edited on disk\./);
+
+    // A confirmation only covers the version the user was asked about.
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace("Edited on disk.", "Edited again."));
+    const changedAgain = await gateway.saveProfile({
+      edit: { ...edit, expected: { role: conflict.refusal.current.role } },
+    });
+    assert.ok(!changedAgain.ok && changedAgain.refusal.code === "profile_changed");
+    const confirmed = { ...edit, expected: { role: changedAgain.refusal.current.role } };
+    await writeFile(
+      manifest,
+      (await readFile(manifest, "utf8")).replace("displayName: Sorter", "displayName: Updated sorter"),
+    );
+    const overwritten = await gateway.saveProfile({ edit: confirmed });
+    assert.ok(overwritten.ok);
+    assert.equal(overwritten.value.name, "Updated sorter");
+    assert.equal(overwritten.value.role, "From the editor.");
+    assert.deepEqual(await gateway.saveProfile({ edit: confirmed }), overwritten);
     assert.equal((await gateway.deleteProfile({ profile: GENERAL_PROFILE.id })).ok, false);
     assert.ok((await gateway.deleteProfile({ profile: profile.id })).ok);
     await until(gateway.profiles, (catalog) =>

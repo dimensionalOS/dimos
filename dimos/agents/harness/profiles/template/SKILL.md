@@ -1,0 +1,2 @@
+- During setup, read and update the [deployment guide](references/deployment.md) with the startup procedure, calibration checks, and open issues you discover.
+- When evaluating an outcome or improving a policy, read the [evaluation guide](references/evaluation.md).

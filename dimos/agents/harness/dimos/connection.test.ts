@@ -77,10 +77,13 @@ test(
         { caller: null, timeoutMs: 120_000 },
       );
       const modules = join(String(system.env.XDG_STATE_HOME), "dimos", "modules", "dimos_agent");
-      assert.deepEqual(
-        deployed.content,
-        [{ type: "text", text: `sentinel created: running r1 from ${join(modules, "sentinel.py")}` }],
-        "the sentinel deploys",
+      assert.partialDeepStrictEqual(
+        deployed.structured,
+        {
+          message: `sentinel created: running r1 from ${join(modules, "sentinel.py")}`,
+          metadata: { op: "create", ok: true, state: "running", revision: 1, path: join(modules, "sentinel.py") },
+        },
+        "the sentinel deploys from its managed copy",
       );
 
       const quiet = transitions.length;

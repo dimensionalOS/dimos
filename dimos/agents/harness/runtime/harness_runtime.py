@@ -222,20 +222,20 @@ class HarnessRuntime(Module):
         and slow work in a background thread or task before the yield and stop them after it.
 
         Write the file with your write tool and create the module with path set to it.
-        create copies it to the module's own source file, which every result names; from
-        then on, edit that file and restart. Operation results report the resulting state
+        A profile's modules/*.py stays in place. Other source files are copied into
+        runtime state. Edit the source path in the result and restart to deploy it. Operation results report the resulting state
         and source path. Failures include an error and the module's traceback when available.
 
         Args:
             op: create starts a new module; restart runs the source file's current code,
                 and leaves the old code running if the file does not compile or import.
                 If the replacement fails during startup, the old code has already stopped;
-                unload stops it; delete unloads it and removes it with its source file;
+                unload stops it; delete unloads it and removes its managed files, preserving profile sources;
                 list shows saved modules.
             name: Starts with a lowercase letter, contains only lowercase letters, digits
                 and '_', and is at most 64 characters. Must not end in '_r' followed by
                 digits. Not needed for list.
-            path: With create, the absolute path of the file to start the module from.
+            path: With create, the absolute path of the Python source file.
                 Without it, create uses the module's source file as it is.
         """
         if op == "list":

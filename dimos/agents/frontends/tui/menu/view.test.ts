@@ -8,7 +8,9 @@ import {
   type Profile,
   type ProfileCatalog,
   type ProfileDraft,
+  type ProfileEdit,
 } from "#dimos/agents/shared/protocol/profiles.ts";
+import type { Outcome } from "#dimos/agents/shared/protocol/outcome.ts";
 import { MenuView, newMenuMemory } from "#dimos/agents/frontends/tui/menu/view.ts";
 import { Feedback } from "#dimos/agents/frontends/tui/feedback.ts";
 import type { Ui } from "#dimos/agents/frontends/tui/session.ts";
@@ -54,8 +56,14 @@ function fixture(
     modules: state(options.modules ?? []),
     jobs: state(options.jobs ?? []),
     profileOptions: async () => ({ ok: true, value: { blueprints: [], skills: [], blueprintsError: null } }),
-    saveProfile: async ({ profile }: { profile: ProfileDraft }) => {
-      const saved = { ...profile, id: profile.id ?? "new-profile" };
+    saveProfile: async (args: { profile: ProfileDraft } | { edit: ProfileEdit }): Promise<Outcome<Profile>> => {
+      let saved: Profile;
+      if ("profile" in args) saved = { ...args.profile, id: args.profile.id ?? "new-profile" };
+      else {
+        const existing = catalog.value.profiles.find((entry) => entry.id === args.edit.id);
+        assert.ok(existing);
+        saved = { ...existing, ...args.edit.changes };
+      }
       catalog.set({
         ...catalog.value,
         profiles: [...catalog.value.profiles.filter((row) => row.id !== saved.id), saved].sort((a, b) =>
@@ -287,6 +295,49 @@ test("editing returns to the same profile with updated values; create selects th
   menu.handleInput(keys.enter);
   await tick();
   assert.equal(f.created(), "new-profile");
+});
+
+test("a conflicting edit keeps the draft until the user confirms the overwrite", async (t) => {
+  const f = fixture([GENERAL_PROFILE, piper]);
+  const menu = f.open();
+  t.after(() => menu.dispose());
+  const current = { ...piper, name: "Bench", role: "Updated instructions" };
+  const edits: ProfileEdit[] = [];
+  f.gateway.saveProfile = async (args) => {
+    assert.ok("edit" in args);
+    edits.push(args.edit);
+    return args.edit.expected.name === current.name
+      ? { ok: true, value: { ...current, ...args.edit.changes } }
+      : { ok: false, refusal: { code: "profile_changed", current } };
+  };
+  presses(menu, keys.down, 2);
+  menu.handleInput(keys.enter);
+  menu.handleInput(keys.down);
+  menu.handleInput(keys.enter);
+  await tick();
+  type(menu, " A");
+  menu.handleInput("\x13");
+  await tick();
+  const render = () => stripVTControlCharacters(menu.render(60).join("\n"));
+  assert.match(render(), /Overwrite\s+those\s+changes\?/);
+  menu.handleInput(keys.enter);
+  menu.handleInput("n");
+  await tick();
+  assert.equal(edits.length, 1);
+  assert.match(render(), /Piper A/);
+  menu.handleInput("\x13");
+  await tick();
+  menu.handleInput("y");
+  await tick();
+  assert.deepEqual(
+    edits.map(({ expected, changes }) => [expected, changes]),
+    [
+      [{ name: "Piper" }, { name: "Piper A" }],
+      [{ name: "Piper" }, { name: "Piper A" }],
+      [{ name: "Bench" }, { name: "Piper A" }],
+    ],
+  );
+  assert.match(text(menu), /› Edit profile/);
 });
 
 test("long roles keep blueprints, both skill modes, and actions visible", (t) => {

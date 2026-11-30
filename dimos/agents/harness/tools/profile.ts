@@ -1,7 +1,8 @@
 import type { AgentTool } from "#dimos/agents/harness/tools/base.ts";
-import type { Profiles } from "#dimos/agents/harness/profiles.ts";
+import type { Profiles } from "#dimos/agents/harness/profiles/catalog.ts";
 import { ProfileDraftSchema, findProfile } from "#dimos/agents/shared/protocol/profiles.ts";
-import { ProfileError, boundProfile, profileCatalog, skillInstructions } from "#dimos/agents/harness/profiles.ts";
+import { ProfileError } from "#dimos/agents/harness/profiles/files.ts";
+import { boundProfile, skillInstructions } from "#dimos/agents/harness/profiles/context.ts";
 import { Type } from "typebox";
 import { agentTool } from "#dimos/agents/harness/tools/lib/tool.ts";
 import { defineTool } from "@earendil-works/pi-durable";
@@ -10,7 +11,7 @@ export function profileTool(profiles: Profiles): AgentTool<"profile"> {
   const tool = defineTool({
     name: "profile",
     description:
-      "List or get reusable agent profiles, save a profile when asked, or read an available skill's frozen instructions for this conversation. A profile has a name, description, role, blueprints, available skills, and always-loaded skills. Omit id when creating; keep the returned internal id when editing. Saving updates the catalog immediately, without starting DimOS or changing this conversation's profile.",
+      "List or get reusable agent profiles, create one when requested, update a definition, or read an available skill's frozen instructions for this conversation. List includes SKILL.md paths keyed by profile ID. To create, omit id and use the user's task as the role. To edit the definition, get its current Markdown role and id first. Use the ordinary file tools to maintain the active profile's guides, code and other resources as you work. Saving the definition updates the catalog for future conversations.",
     parameters: Type.Object({
       op: Type.Union([Type.Literal("list"), Type.Literal("get"), Type.Literal("save"), Type.Literal("read_skill")]),
       name: Type.Optional(Type.String({ description: "Profile name for get; skill name for read_skill." })),
@@ -21,10 +22,10 @@ export function profileTool(profiles: Profiles): AgentTool<"profile"> {
         let result: unknown;
         switch (args.op) {
           case "list":
-            result = await profileCatalog(api, context);
+            result = profiles.catalog();
             break;
           case "get": {
-            const catalog = await profileCatalog(api, context);
+            const catalog = profiles.catalog();
             result = findProfile(catalog.profiles, args.name ?? "");
             if (result === undefined) throw new ProfileError(`Unknown profile ${args.name ?? ""}.`);
             break;
@@ -35,7 +36,8 @@ export function profileTool(profiles: Profiles): AgentTool<"profile"> {
             break;
           case "read_skill": {
             const bound = await boundProfile(api, api.conversationId, context);
-            const skill = bound.skills.find((skill) => skill.name === args.name);
+            // The private profile skill can share its name with a reusable skill from another root.
+            const skill = bound.skills.findLast((skill) => skill.name === args.name);
             if (skill === undefined)
               throw new ProfileError(`No profile skill ${args.name ?? ""} in this conversation.`);
             return { output: [{ type: "text", text: skillInstructions(skill) }], details: {} };

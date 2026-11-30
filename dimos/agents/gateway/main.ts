@@ -64,6 +64,7 @@ async function openServices(launch: GatewayLaunch, report: (error: unknown) => v
       toolResultsDir: paths.toolResultsDir,
       renderCacheDir: paths.renderCacheDir,
       skillRoots: [launch.bundledSkillsDir, paths.userSkillsDir],
+      profilesDir: paths.profilesDir,
       defaults: () => ({
         model: config.status.value.model,
         thinkingLevel: config.status.value.thinkingLevel,

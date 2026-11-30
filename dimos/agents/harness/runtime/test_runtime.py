@@ -732,6 +732,53 @@ class Caller(AgentModule):
     runtime.call("agent_module", op="delete", name="caller")
 
 
+def test_profile_module_restarts_from_its_authored_source_and_preserves_it_on_delete(
+    runtime: Client, tmp_path: Path
+) -> None:
+    modules = tmp_path / "bench" / "modules"
+    modules.mkdir(parents=True)
+    (modules.parent / "SKILL.md").write_text(
+        "---\nname: bench\ndescription: Bench tasks\ndimos:\n  id: bench-id\n---\n"
+    )
+    source = modules / "example.py"
+    noop = (
+        "from dimos.agents.harness.runtime.agent_module import AgentModule\n"
+        "from dimos.core.core import rpc\n\n"
+        "class BenchExample(AgentModule):\n"
+        '    """Profile example."""\n'
+    )
+    source.write_text(noop)
+    _, created = _module(runtime, op="create", name="bench_example", path=str(source))
+    assert (created["state"], created["path"]) == ("running", str(source))
+    try:
+        updated = noop + (
+            "    @rpc\n"
+            "    def start(self) -> None:\n"
+            "        super().start()\n"
+            '        self.notify("Updated profile module")\n'
+        )
+        source.write_text(updated)
+        _, restarted = _module(runtime, op="restart", name="bench_example")
+        assert (restarted["state"], restarted["revision"], restarted["path"]) == (
+            "running",
+            2,
+            str(source),
+        )
+        notice = _until(lambda: runtime.events("bench_example"), "notice from the profile edit")[0]
+        assert (notice["text"], notice["conversation"]) == (
+            "Updated profile module",
+            runtime.conversation,
+        )
+        source.write_text("class (")
+        _, failed = _module(runtime, op="restart", name="bench_example")
+        assert (failed["ok"], failed["state"], failed["revision"]) == (False, "running", 2)
+        assert str(source) in failed["traceback"]
+        source.write_text(updated)
+    finally:
+        runtime.call("agent_module", op="delete", name="bench_example")
+    assert source.read_text() == updated
+
+
 def test_private_names_are_refused(runtime: Client, tmp_path: Path) -> None:
     private_name = """
 from dimos.agents.harness.runtime.agent_module import AgentModule

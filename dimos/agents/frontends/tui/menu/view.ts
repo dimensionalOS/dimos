@@ -3,6 +3,7 @@ import type { Component, TUI } from "@earendil-works/pi-tui";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { EpochMs } from "#dimos/agents/shared/protocol/time.ts";
 import type { Profile } from "#dimos/agents/shared/protocol/profiles.ts";
+import { profileEdit } from "#dimos/agents/shared/protocol/profiles.ts";
 import type { MenuDetail, MenuRow, MenuTab, TabContext } from "#dimos/agents/frontends/tui/menu/base.ts";
 import type { Ui } from "#dimos/agents/frontends/tui/session.ts";
 import { ProfileEditor } from "#dimos/agents/frontends/tui/menu/lib/profile-editor.ts";
@@ -395,24 +396,28 @@ export class MenuView implements Component {
     ];
   }
   private preview(profile: Profile): string[] {
+    const path = this.options.ui.gateway.profiles.value.skillPaths?.[profile.id];
     return [
       `${profile.name} · ${profile.description}`,
       `Role: ${profile.role || "unspecified"}`,
       `Expected blueprints: ${profile.blueprints.join(", ") || "none"}`,
       `Always-loaded skills: ${profile.alwaysLoadedSkills.join(", ") || "none"}`,
       `Available skills: ${profile.availableSkills.join(", ") || "none"}`,
+      ...(path ? [`Profile skill (always loaded): ${path}`] : []),
     ];
   }
   private edit(profile: Profile | null): void {
     const editor = new ProfileEditor({
       tui: this.options.tui,
       profile,
-      save: (value) => {
+      save: (value, confirmed) => {
         void Promise.resolve()
           .then(() =>
             this.options.ui.actions.observe(
               "save profile",
-              owner(this.options.ui.gateway).saveProfile({ profile: value }),
+              owner(this.options.ui.gateway).saveProfile(
+                profile === null ? { profile: value } : { edit: profileEdit(profile, value, confirmed) },
+              ),
             ),
           )
           .then((result) => {
@@ -424,7 +429,8 @@ export class MenuView implements Component {
                 this.filter = "";
                 this.selectSavedProfile();
               }
-            } else editor.setError(refusalText(result.refusal));
+            } else if (result.refusal.code === "profile_changed") editor.confirmOverwrite(result.refusal.current);
+            else editor.setError(refusalText(result.refusal));
           })
           .catch((error) => {
             if (this.editor === editor) editor.setError(refusalText(refusalOfFailure(error, Date.now() as EpochMs)));

@@ -41,7 +41,9 @@ import { jobsExtension } from "#dimos/agents/harness/jobs/extension.ts";
 import { mayChangeSystem, toolsExtension } from "#dimos/agents/harness/tools/extension.ts";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { promptExtension } from "#dimos/agents/harness/prompt.ts";
-import { Profiles, profileExtension } from "#dimos/agents/harness/profiles.ts";
+import { dirname, join } from "node:path";
+import { Profiles } from "#dimos/agents/harness/profiles/catalog.ts";
+import { profileExtension } from "#dimos/agents/harness/profiles/context.ts";
 import { profileTool } from "#dimos/agents/harness/tools/profile.ts";
 import { readTool } from "#dimos/agents/harness/tools/read.ts";
 import { runtimeTools } from "#dimos/agents/harness/tools/runtime.ts";
@@ -58,6 +60,8 @@ type AgentOptions = {
   readonly renderCacheDir: string;
   /** The bundled `harness/skills/`, then `~/.config/dimos/agent/skills/`. */
   readonly skillRoots: readonly string[];
+  /** Custom profile skills. Embedded callers default to profiles/ beside their store. */
+  readonly profilesDir?: string;
   readonly defaults: () => ConversationDefaults;
   readonly gatewayEnv: NodeJS.ProcessEnv;
   readonly report: (error: unknown) => void;
@@ -117,6 +121,7 @@ type ToolTableDeps = {
  */
 export async function openAgent(options: AgentOptions, context: Context): Promise<Agent> {
   const { install, gatewayEnv, report } = options;
+  const profilesDir = options.profilesDir ?? join(dirname(options.storePath), "profiles");
   const db = await openNodeSqliteDatabase(options.storePath);
   await db.exec("PRAGMA synchronous = FULL");
   await db.exec("PRAGMA locking_mode = EXCLUSIVE");
@@ -134,6 +139,13 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     },
     context,
   );
+  const profiles = await Profiles.open(
+    { harness, profilesDir, skillRoots: options.skillRoots, report, install, env: gatewayEnv },
+    context,
+  ).catch(async (error: unknown) => {
+    await harness.close(context);
+    throw error;
+  });
   const connection = new DimosConnection({
     url: install.mcpUrl,
     connectTimeoutMs: 30_000,
@@ -163,7 +175,6 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
   const firing: JobFiringDeps = { inputs, connection, skillTimeoutMs: 120_000 };
   const jobTask = createJobTask(firing);
   const jobs = new JobOps(harness, jobTask, firing);
-  const profiles = new Profiles({ harness, skillRoots: options.skillRoots, report, install, env: gatewayEnv });
   const catalog = await RuntimeToolCatalog.load(harness, context);
   const images = modelImages(await createNodePhotonImages());
   let table: AgentToolTable;
@@ -172,7 +183,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
       install,
       gatewayEnv,
       images,
-      skillRoots: options.skillRoots,
+      skillRoots: [...options.skillRoots, profilesDir],
       renderer,
       connection,
       runtime,
@@ -258,6 +269,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     runs,
     stateDir: install.stateDir,
     close: async (closeContext) => {
+      profiles.close();
       clearInterval(refreshTimer);
       stopRuntimeRefresh();
       kicker.stop();

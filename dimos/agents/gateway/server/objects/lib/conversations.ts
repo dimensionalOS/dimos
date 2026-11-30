@@ -26,7 +26,7 @@ import { DimosInputEntry } from "#dimos/agents/harness/inputs/source.ts";
 import { SEEN_DOC_KIND } from "#dimos/agents/harness/conversations.ts";
 import { epochMs } from "#dimos/agents/shared/protocol/time.ts";
 import { inputOf } from "#dimos/agents/shared/protocol/conversation/queue.ts";
-import { BoundProfileDoc, boundProfile } from "#dimos/agents/harness/profiles.ts";
+import { BoundProfileDoc, boundProfile } from "#dimos/agents/harness/profiles/context.ts";
 import { profileIdentity } from "#dimos/agents/shared/protocol/profiles.ts";
 
 const EMPTY_TITLE = "(empty)";

@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 from pydantic.alias_generators import to_camel
 
 from dimos.evals.agents.lib.pi_config import RunPaths
+from dimos.evals.agents.lib.profile import profile_inputs
 from dimos.evals.agents.pi import PiAdapter, PiAdapterConfig, read_pi_events
 from dimos.evals.environments.base import Environment
 from dimos.evals.types import RunningEnvironment
@@ -87,6 +88,12 @@ def _unserved_port() -> int:
 class DimosAgentAdapterConfig(PiAdapterConfig):
     cli: str = "dimos"
     """The `dimos` executable whose `dimos agent run` answers each case."""
+    profile: str | None = None
+    """Select a saved profile by its directory name under ``CONFIG_DIR/agent/profiles/``.
+
+    For example, ``"snack-sorter"`` loads ``~/.config/dimos/agent/profiles/snack-sorter/``
+    with the default config location. ``None`` selects the General agent.
+    """
 
 
 class DimosAgentAdapter(PiAdapter):
@@ -133,6 +140,8 @@ class DimosAgentAdapter(PiAdapter):
 
     def preflight(self, environment: Environment) -> None:
         super().preflight(environment)
+        if self.config.profile is not None:
+            profile_inputs(self.config.profile)
         # Checks Node and builds the agent when its inputs changed, before any case starts.
         version = subprocess.run(
             [shutil.which(self.config.cli) or self.config.cli, "agent", "version"],
@@ -158,6 +167,14 @@ class DimosAgentAdapter(PiAdapter):
             }
         agent_config = paths.config / "dimos" / "agent"
         agent_config.mkdir(parents=True, exist_ok=True)
+        self._profile_id = "general"
+        if self.config.profile is not None:
+            self._profile_id, sources = profile_inputs(self.config.profile)
+            for relative, source in sources.items():
+                # The agent can edit its working profile. Keep the starting files with the trial.
+                snapshot = paths.workspace / "profile-input" / relative
+                shutil.copytree(source, snapshot)
+                shutil.copytree(snapshot, agent_config / relative)
         (agent_config / "config.json").write_text(
             json.dumps(
                 {
@@ -173,7 +190,7 @@ class DimosAgentAdapter(PiAdapter):
     def _build_pi_command(self, inputs: str, system_prompt: str, paths: RunPaths) -> list[str]:
         return [
             shutil.which(self.config.cli) or self.config.cli,
-            "agent", "run", "--json", "--cwd", str(paths.workspace),
+            "agent", "run", "--json", "--profile", self._profile_id, "--cwd", str(paths.workspace),
             system_prompt + "\n\n" + inputs,
         ]  # fmt: skip
 
