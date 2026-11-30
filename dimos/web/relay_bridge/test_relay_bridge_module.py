@@ -1385,8 +1385,6 @@ def test_teleop_seq_guard_drops_stale_within_live_stream(teleop_bridge) -> None:
 def test_teleop_watchdog_deadline_and_high_water_survives_silence(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=100))
-    # At least, not exactly: the deadman zero lands one window later, so a
-    # late poll can already find two.
     assert wait_until(lambda: len(twists) >= 1)
     started = time.monotonic()
     # Silence while driving: the deadman publishes exactly one zero, within
@@ -1407,7 +1405,6 @@ def test_teleop_watchdog_deadline_and_high_water_survives_silence(teleop_bridge)
     settle(module)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=101))
-    assert wait_until(lambda: len(twists) >= 3)  # the deadman zeroes it again later
     assert twists[2].linear.x == 0.3
 
 
@@ -1683,9 +1680,7 @@ def test_teleop_watchdog_runs_during_replay_encode(monkeypatch) -> None:
         t1 = time.time()
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
         assert encode_started.wait(timeout=5.0)
-        # Drive only once the encode is blocked, so everything below happens
-        # during it. The deadman zeroes each twist one window after it lands,
-        # so wait for at least n twists: a late poll can already find n + 1.
+        # Drive only once the encode is blocked, so everything below happens during it.
         push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=1))
         assert wait_until(lambda: len(twists) >= 1)
         started = time.monotonic()
