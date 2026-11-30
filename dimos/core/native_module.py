@@ -486,9 +486,6 @@ class NativeModule(Module):
         if not readable:
             raise TimeoutError(f"[{self._module_label}] did not serve its rpcs in {timeout}s")
         if not ready.read(1):
-            with self._stop_lock:
-                if self._stopping:
-                    return
             raise RuntimeError(f"[{self._module_label}] exited before it served its rpcs")
         if self.native_lifecycle:
             remaining = deadline - time.monotonic()
