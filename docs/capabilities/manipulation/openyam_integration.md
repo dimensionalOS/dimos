@@ -83,7 +83,8 @@ its finger joints fixed, so these two are openings from 0.0 closed to 1.0 open.
 The deployed planner model, planning groups, task claims and recorded schema
 all use those exact names. Link and target-frame names remain unchanged.
 Single YAM retains a separate physical model for gravity compensation. Dual
-YAM uses its arm-only combined model for planning and gravity compensation.
+YAM plans on its arm-only combined model and compensates gravity with two
+copies of the single arm's physical model.
 
 `OpenYamConnection()` and `DualOpenYamConnection()` default to sources `yam` and
 `dual_openyam` when used directly. For a custom stack, declare the connection on
