@@ -14,9 +14,10 @@
 
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender};
@@ -26,26 +27,19 @@ use rayon::ThreadPool;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 use tracing::{debug, info};
-use validator::{Validate, ValidationError, ValidationErrors};
 
 use crate::encoding::StoredObservation;
-use crate::events::{EventConfig, EventWriter};
 use crate::store::{Observation, RecordingStore};
 
 mod decoding;
 mod encoding;
-pub mod events;
-pub mod recovery;
 pub mod store;
-mod window;
 
 const TF_PAYLOAD_TYPE: &str = "dimos.msgs.tf2_msgs.TFMessage.TFMessage";
 const IMAGE_PAYLOAD_TYPE: &str = "dimos.msgs.sensor_msgs.Image.Image";
 const QUEUE_CAPACITY: usize = 256;
 const WRITE_BATCH_SIZE: usize = 128;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
-// Window segments store the stream index as a u16.
-const MAX_STREAMS: u64 = u16::MAX as u64;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -87,48 +81,20 @@ impl StreamConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum RecordingMode {
-    Continuous,
-    Events(EventConfig),
-}
-
-impl Validate for RecordingMode {
-    fn validate(&self) -> Result<(), ValidationErrors> {
-        match self {
-            Self::Continuous => Ok(()),
-            Self::Events(events) => events.validate(),
-        }
-    }
-}
-
 #[dimos_module::native_config]
 #[derive(Clone)]
-#[validate(schema(function = "mode_matches_streams"))]
 pub struct RecorderConfig {
     pub store: store::RecordingStoreConfig,
     #[validate(range(min = 1))]
     pub encoding_threads: usize,
-    #[validate(length(max = MAX_STREAMS))]
     pub streams: Vec<StreamConfig>,
-    #[validate(nested)]
-    pub mode: RecordingMode,
-}
-
-fn mode_matches_streams(config: &RecorderConfig) -> Result<(), ValidationError> {
-    match &config.mode {
-        RecordingMode::Continuous => Ok(()),
-        RecordingMode::Events(events) => events.check_streams(&config.streams),
-    }
 }
 
 #[derive(Clone)]
 pub struct RecorderHandle {
     submission: Arc<Mutex<Option<Submission>>>,
     permits: Sender<()>,
-    sequence: Arc<Mutex<u64>>,
-    origin: Instant,
+    sequence: Arc<AtomicU64>,
 }
 
 #[derive(Clone)]
@@ -159,16 +125,7 @@ impl RecorderHandle {
         if self.permits.send(()).is_err() {
             return;
         }
-        // Stamped together so arrival order and monotonic time agree.
-        let (sequence, monotonic_ts) = {
-            let mut next = self
-                .sequence
-                .lock()
-                .expect("recorder sequence lock poisoned");
-            let sequence = *next;
-            *next += 1;
-            (sequence, monotonic_since(self.origin))
-        };
+        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
         let reception_ts = wall_time();
         pool.spawn_fifo(move || {
             let observations =
@@ -179,7 +136,6 @@ impl RecorderHandle {
                 sequence,
                 stream,
                 reception_ts,
-                monotonic_ts,
                 observations,
             });
             drop(pending);
@@ -213,19 +169,17 @@ impl RecorderEngine {
             sender: write_tx,
             pending: WaitGroup::new(),
         })));
-        let origin = Instant::now();
         let handle = RecorderHandle {
             submission,
             permits: permit_tx,
-            sequence: Arc::new(Mutex::new(0)),
-            origin,
+            sequence: Arc::new(AtomicU64::new(0)),
         };
 
         let writer_config = config.clone();
         let writer = thread::Builder::new()
             .name("mem2-writer".to_string())
             .spawn(move || {
-                let result = writer_loop(writer_config, write_rx, permit_rx, origin);
+                let result = writer_loop(writer_config, write_rx, permit_rx);
                 if let Err(error) = &result {
                     let _ = failure_tx.send(format!("{error:#}"));
                 }
@@ -277,7 +231,6 @@ struct EncodedBatch {
     sequence: u64,
     stream: Arc<StreamConfig>,
     reception_ts: f64,
-    monotonic_ts: f64,
     observations: Result<Vec<StoredObservation>, String>,
 }
 
@@ -304,10 +257,6 @@ fn wall_time() -> f64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
-}
-
-fn monotonic_since(origin: Instant) -> f64 {
-    origin.elapsed().as_secs_f64()
 }
 
 struct RecorderInput {
@@ -405,37 +354,20 @@ impl Module for MemoryRecorder {
     }
 }
 
-/// Opens the recording, behind the event window in event mode.
-fn open_store(config: &RecorderConfig) -> Result<Box<dyn RecordingStore>> {
-    Ok(match &config.mode {
-        RecordingMode::Continuous => {
-            store::open(&config.store, &config.streams, config.encoding_threads)?
-        }
-        RecordingMode::Events(events) => Box::new(EventWriter::start(
-            events,
-            &config.store,
-            &config.streams,
-            config.encoding_threads,
-        )?),
-    })
-}
-
 fn writer_loop(
     config: RecorderConfig,
     receiver: Receiver<EncodedBatch>,
     permits: Receiver<()>,
-    origin: Instant,
 ) -> Result<WriterStats> {
-    let mut store = open_store(&config)?;
+    let mut store = store::open(&config.store, &config.streams, config.encoding_threads)?;
 
     let mut pending = BTreeMap::new();
     let mut ready = Vec::with_capacity(WRITE_BATCH_SIZE);
     let mut next_sequence = 0;
     let mut stats = WriterStats::default();
-    let mut last_write = Instant::now();
 
     loop {
-        let flush = match receiver.recv_timeout(FLUSH_INTERVAL) {
+        match receiver.recv_timeout(FLUSH_INTERVAL) {
             Ok(batch) => {
                 stats.received += 1;
                 pending.insert(batch.sequence, batch);
@@ -443,9 +375,13 @@ fn writer_loop(
                     ready.push(batch);
                     next_sequence += 1;
                 }
-                ready.len() >= WRITE_BATCH_SIZE || last_write.elapsed() >= FLUSH_INTERVAL
+                if ready.len() >= WRITE_BATCH_SIZE {
+                    write_ready(store.as_mut(), &mut ready, &mut stats, &permits)?;
+                }
             }
-            Err(RecvTimeoutError::Timeout) => true,
+            Err(RecvTimeoutError::Timeout) => {
+                write_ready(store.as_mut(), &mut ready, &mut stats, &permits)?;
+            }
             Err(RecvTimeoutError::Disconnected) => {
                 while let Some(batch) = pending.remove(&next_sequence) {
                     ready.push(batch);
@@ -464,13 +400,6 @@ fn writer_loop(
                 );
                 return Ok(stats);
             }
-        };
-        if flush {
-            write_ready(store.as_mut(), &mut ready, &mut stats, &permits)?;
-            // Clock before permits, so a job submitted after the check is stamped later.
-            let now = monotonic_since(origin);
-            store.tick(now, permits.is_empty())?;
-            last_write = Instant::now();
         }
     }
 }
@@ -494,7 +423,6 @@ fn write_ready(
                         stream: Arc::clone(&batch.stream),
                         source_ts: observation.ts,
                         reception_ts: batch.reception_ts,
-                        monotonic_ts: batch.monotonic_ts,
                         data: observation.data,
                     });
                 }
@@ -678,14 +606,11 @@ mod tests {
             },
             encoding_threads: 2,
             streams: vec![(*stream("samples", Codec::Lcm, false)).clone()],
-            mode: RecordingMode::Continuous,
         };
         let (sender, receiver) = bounded(8);
         let (permit_sender, permit_receiver) = bounded(8);
         let writer_config = config.clone();
-        let writer = thread::spawn(move || {
-            writer_loop(writer_config, receiver, permit_receiver, Instant::now())
-        });
+        let writer = thread::spawn(move || writer_loop(writer_config, receiver, permit_receiver));
         for sequence in [1, 0, 2] {
             permit_sender.send(()).unwrap();
             sender
@@ -693,7 +618,6 @@ mod tests {
                     sequence,
                     stream: stream("samples", Codec::Lcm, false),
                     reception_ts: sequence as f64,
-                    monotonic_ts: 0.0,
                     observations: Ok(vec![StoredObservation {
                         ts: sequence as f64,
                         data: vec![sequence as u8],
@@ -759,7 +683,6 @@ mod tests {
                 stream: Arc::clone(&tf),
                 source_ts: 1.0,
                 reception_ts: 100.0,
-                monotonic_ts: 0.0,
                 data: vec![1, 2, 3],
             }])
             .unwrap();
@@ -803,7 +726,6 @@ mod tests {
                 stream: Arc::clone(&samples),
                 source_ts: 12.5,
                 reception_ts: 13.0,
-                monotonic_ts: 0.0,
                 data: encoded.clone(),
             }])
             .unwrap();
@@ -843,7 +765,6 @@ mod tests {
             },
             encoding_threads: 3,
             streams: vec![(*raw).clone()],
-            mode: RecordingMode::Continuous,
         };
         let engine = RecorderEngine::start(config).unwrap();
         let submission = engine.handle.submission.lock().unwrap();
@@ -867,7 +788,6 @@ mod tests {
             },
             encoding_threads: 1,
             streams: vec![(*image).clone()],
-            mode: RecordingMode::Continuous,
         };
         let engine = RecorderEngine::start(config).unwrap();
         engine.handle().record(image, b"not an lcm image");
@@ -888,7 +808,6 @@ mod tests {
             },
             encoding_threads: 0,
             streams: vec![],
-            mode: RecordingMode::Continuous,
         };
 
         assert!(validator::Validate::validate(&config).is_err());
@@ -913,7 +832,6 @@ mod tests {
             stream: Arc::clone(&stream),
             source_ts: stored.ts,
             reception_ts: 13.0,
-            monotonic_ts: 0.0,
             data: stored.data,
         }];
         for sqlite in [true, false] {
