@@ -193,3 +193,18 @@ def test_estop_resets_sources_and_cached_blend_targets(coordinator):
     # The twist source can hold after clear, but it re-anchors to feedback.
     assert solver.step.call_args.args[0]["tool"].position.x == 0
     assert blend.get_status()["policy_present"] == []
+
+
+@pytest.mark.parametrize("source_name", ["operator", "joint_trajectory"])
+def test_cannot_remove_a_source_until_its_blender_is_removed(coordinator, source_name):
+    instance, _, _, blend, _ = coordinator
+    source = instance.get_task(source_name)
+
+    assert not instance.remove_task(source_name)
+    assert instance.get_task(source_name) is source
+    instance.set_estop(True)
+    assert not source.is_active()
+
+    assert instance.remove_task(blend.name)
+    assert instance.remove_task(source_name)
+    assert instance.get_task(source_name) is None
