@@ -261,6 +261,19 @@ class Backend(CompositeResource, Generic[T]):
         self.metadata_store.warn_if_unposed(query)
         return self.metadata_store.count(query)
 
+    def first_ts(self) -> float | None:
+        return self.metadata_store.first_ts()
+
+    def time_bounds(self, query: StreamQuery) -> tuple[float, float] | None:
+        if query.search_vec is not None:
+            stamps = [float(obs.ts) for obs in self._vector_search(query)]
+            return None if not stamps else (min(stamps), max(stamps))
+        self.metadata_store.warn_if_unposed(query)
+        return self.metadata_store.time_bounds(query)
+
+    def has_timestamp_outside(self, ts: float) -> bool:
+        return self.metadata_store.has_timestamp_outside(ts)
+
     def serialize(self) -> dict[str, Any]:
         """Serialize the fully-resolved backend config to a dict."""
         return {
