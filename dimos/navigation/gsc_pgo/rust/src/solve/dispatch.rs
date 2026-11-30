@@ -162,6 +162,10 @@ impl GscPgo {
         }
         moved
     }
+    /// Whether the solve has nothing left to do: none running, no merge out, nothing arrived since the newest solve.
+    pub fn solve_idle(&self) -> bool {
+        self.solving.is_none() && !self.adoption_busy() && !self.unsolved()
+    }
     /// Whether a closure or a world position arrived after the newest solve started.
     pub(crate) fn unsolved(&self) -> bool {
         // nothing to solve before the first keyframe (a fix or sighting can arrive before it)

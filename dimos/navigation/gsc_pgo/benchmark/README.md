@@ -17,6 +17,15 @@ Output: `<out>/cand/<map>/` and `<out>/base/<map>/` (`config.json`, `a.json`, `a
 final map and live (median, p95), raw odometry error, AprilTag spread (raw / final / live) where the recording has tags,
 closures committed / kept, per-job overshoots, speed (x real time).
 
+## Modes
+
+- Deterministic (`config.json`'s default): every job is held to its estimate in scans, so a run gives the same graph on
+  any machine; the replay waits for a job past its hold. A lower bound approximation of the robot.
+- Non-deterministic (`run --nondeterministic`): a real robot running as fast as possible. Scans arrive at their recorded
+  times (1x real time), every job runs on the real worker pools and lands when it is done (mode fast, `pgo-eval --live`).
+  Not reproducible run to run, and it takes as long as the recording (plus its stationary tail: the same last scan in
+  real time until no solve, merge or closure search is left, at most `--stationary-tail-s`).
+
 ## Configs
 
 Each run's config is `config.json` (`{"mode": "deterministic"}`: every job is held to its estimate, so the graph is

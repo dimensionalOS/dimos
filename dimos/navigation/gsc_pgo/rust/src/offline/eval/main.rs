@@ -286,7 +286,10 @@ fn run() -> Result<(), String> {
                             break next;
                         }
                         if queued.1 {
-                            pgo.land_remaining_closure_search();
+                            // with a stationary tail the robot keeps running (below); without one, the old end
+                            if args.stationary_tail_s <= 0.0 {
+                                pgo.land_remaining_closure_search();
+                            }
                             return Ok(());
                         }
                         queued = arrived.wait(queued).expect("queue");
@@ -301,9 +304,52 @@ fn run() -> Result<(), String> {
                     })?;
                 }
                 scan_latency_ms.push((arrived_at.elapsed().as_secs_f64() * 1e3) as f32);
+                last_scan = Some((cloud_with_pose.clone(), ts));
             }
         })?;
         feed_error?;
+        // --live with a stationary tail: the robot stands still after the last scan, getting the same scan at the
+        // recording's rate in real time, until the pipeline is idle (no solve running, no closure search job running or
+        // buffered, nothing new to dispatch) or the tail's length; it is the live run's end of data, not finish()
+        if args.stationary_tail_s > 0.0 {
+            if let Some((last, last_scan_ts)) = last_scan.take() {
+                let period = if scans_processed > 1 { (last_ts - first_ts) / (scans_processed - 1) as f64 } else { 0.1 };
+                let tail_started = Instant::now();
+                let mut repeats = 0usize;
+                while (repeats as f64) * period < args.stationary_tail_s {
+                    repeats += 1;
+                    if let Some(wait) = std::time::Duration::from_secs_f64(repeats as f64 * period)
+                        .checked_sub(tail_started.elapsed())
+                    {
+                        std::thread::sleep(wait);
+                    }
+                    let ts = last_scan_ts + repeats as f64 * period;
+                    let mut scan = last.clone();
+                    let seconds = ts.floor() as i32;
+                    scan.pose.set_time(seconds, ((ts - seconds as f64) * 1e9) as u32);
+                    let step_started = Instant::now();
+                    if recorder.add_scan(&mut pgo, &scan, ts) {
+                        pgo.step_closure_search(false);
+                        recorder.keyframe_done(&mut pgo, step_started, ts, |pgo| {
+                            pgo.update();
+                        })?;
+                    } else {
+                        pgo.step_closure_search(false);
+                        if pgo.update() {
+                            recorder.dump(&pgo, ts)?;
+                        }
+                    }
+                    if pgo.solve_idle() && !pgo.closure_search_running() {
+                        break;
+                    }
+                }
+                eprintln!(
+                    "pgo-eval: live stationary tail: {repeats} repeats of the last scan every {period:.4}s in real time ({:.1}s) until idle (cap {:.0}s)",
+                    repeats as f64 * period,
+                    args.stationary_tail_s
+                );
+            }
+        }
     } else {
         // scans stream from the db one at a time, so the eval holds no more of the recording than the module would
         let fixes = match &args.world_positions {
@@ -352,8 +398,8 @@ fn run() -> Result<(), String> {
     // recording's scan rate (no new keyframes, so no closure search steps) and adopts a solve when it finishes past its
     // hold (its solve-finished wake): each repeat steps the solver that way. No finish(): a live robot runs it only at
     // shutdown, so nothing it does (settle, evidence solve) reaches a live map.
-    let stationary = args.stationary_tail_s > 0.0 && !args.live;
-    if stationary {
+    let stationary = args.stationary_tail_s > 0.0;
+    if stationary && !args.live {
         if let Some((last, last_scan_ts)) = last_scan.take() {
             let period = if scans_processed > 1 { (last_ts - first_ts) / (scans_processed - 1) as f64 } else { 0.1 };
             let tail_scans = (args.stationary_tail_s / period).ceil() as usize;

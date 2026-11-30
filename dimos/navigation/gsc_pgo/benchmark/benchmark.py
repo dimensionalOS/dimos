@@ -152,12 +152,22 @@ def side_config(timing: str, overlay: str, files: dict[str, str]) -> dict:
 
 
 def run_one(
-    pgo_eval: Path, recording: dict, db: Path, out: Path, config: dict, timing: str
+    pgo_eval: Path,
+    recording: dict,
+    db: Path,
+    out: Path,
+    config: dict,
+    timing: str,
+    nondeterministic: bool = False,
 ) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(config, indent=1) + "\n")
     command = [str(pgo_eval), "--db", str(db), "--odom-stream", recording["odom"]]
     command += ["--lidar-stream", recording["lidar"], *FIXED_ARGS]
+    if nondeterministic:
+        # a real robot running as fast as possible: scans at their recorded times, every job on the real worker pools
+        # as soon as it is done (mode fast: no holds); the stationary tail runs in real time until the pipeline is idle
+        command.append("--live")
     log(f"{out}: {' '.join(command)}")
     with open(out / "a.log", "w") as stdout, open(out / "run.log", "w") as stderr:
         result = subprocess.run(command, cwd=out, stdout=stdout, stderr=stderr)
@@ -195,8 +205,11 @@ def run(args: argparse.Namespace) -> None:
                 map_dir = (
                     args.out / side / (name if t == DEFAULT_TIMING else f"{name}_{Path(t).stem}")
                 )
+                config = side_config(t, overlay, files)
+                if args.nondeterministic:
+                    config["mode"] = "fast"
                 jobs.append(
-                    (pgo_eval, RECORDINGS[name], db, map_dir, side_config(t, overlay, files), t)
+                    (pgo_eval, RECORDINGS[name], db, map_dir, config, t, args.nondeterministic)
                 )
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(lambda job: run_one(*job), jobs))
@@ -316,6 +329,13 @@ def main() -> None:
         help="where cloud recordings are pulled to (default $GSC_BENCHMARK_DATA or the dimos cache)",
     )
     r.add_argument("--jobs", type=int, default=1, help="pgo-eval runs at once")
+    r.add_argument(
+        "--nondeterministic",
+        action="store_true",
+        help="simulate a real robot running as fast as possible: scans at their recorded times (1x real time), every job "
+        "on the real worker pools with no holds (mode fast); not reproducible run to run; the stationary tail runs until "
+        "the pipeline is idle",
+    )
     r.add_argument(
         "--only-timing",
         help="comma-separated timing names (mac, jetson): of each recording's own timings, run only these",
