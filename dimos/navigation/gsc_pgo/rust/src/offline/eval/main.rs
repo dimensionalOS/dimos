@@ -309,8 +309,9 @@ fn run() -> Result<(), String> {
         })?;
         feed_error?;
         // --live with a stationary tail: the robot stands still after the last scan, getting the same scan at the
-        // recording's rate in real time, until the pipeline is idle (no solve running, no closure search job running or
-        // buffered, nothing new to dispatch) or the tail's length; it is the live run's end of data, not finish()
+        // recording's rate in real time, handled as the live module does (closure search steps only on keyframes), until
+        // the solve is idle (none running, no merge out, nothing new to dispatch) or the tail's length; it is the live
+        // run's end of data, not finish()
         if args.stationary_tail_s > 0.0 {
             if let Some((last, last_scan_ts)) = last_scan.take() {
                 let period = if scans_processed > 1 { (last_ts - first_ts) / (scans_processed - 1) as f64 } else { 0.1 };
@@ -333,13 +334,13 @@ fn run() -> Result<(), String> {
                         recorder.keyframe_done(&mut pgo, step_started, ts, |pgo| {
                             pgo.update();
                         })?;
-                    } else {
-                        pgo.step_closure_search(false);
-                        if pgo.update() {
-                            recorder.dump(&pgo, ts)?;
-                        }
+                    } else if pgo.update() {
+                        // as the live module: a scan that isn't a keyframe only steps the solve (a closure search step
+                        // re-proposes the newest keyframe, starting a fast match on it every scan)
+                        recorder.dump(&pgo, ts)?;
                     }
-                    if pgo.solve_idle() && !pgo.closure_search_running() {
+                    // standing still, the closure search moves only on a keyframe: idle once the solve is
+                    if pgo.solve_idle() {
                         break;
                     }
                 }

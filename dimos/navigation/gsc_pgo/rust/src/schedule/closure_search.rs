@@ -171,6 +171,10 @@ impl GscPgo {
         (self.sc_dropped, self.verification_dropped)
     }
     /// Whether a closure search is running, held or buffered.
+    /// Fast matches dispatched so far.
+    pub fn fast_matches_dispatched(&self) -> u64 {
+        self.search_order
+    }
     pub fn closure_search_running(&self) -> bool {
         !self.closure_searches.is_empty()
             || !self.sc_buffer.is_empty()
