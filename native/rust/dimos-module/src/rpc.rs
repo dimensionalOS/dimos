@@ -277,8 +277,8 @@ const READY_FD_ENV: &str = "DIMOS_READY_FD";
 /// The wrapper's ready pipe, taken at launch so nothing the module spawns inherits it.
 static READY_PIPE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 
-/// Take the ready pipe out of the environment, as a close-on-exec handle; a no-op without one.
-fn take_ready_pipe() -> io::Result<()> {
+/// Take the ready pipe out of the environment, as a close-on-exec handle; call before other threads read the environment.
+pub(crate) fn take_ready_pipe() -> io::Result<()> {
     let Ok(fd) = std::env::var(READY_FD_ENV) else {
         return Ok(());
     };
@@ -324,7 +324,6 @@ pub(crate) fn rpc_wiring_from_launch(
     launch: &serde_json::Value,
     methods: &[&str],
 ) -> io::Result<Option<RpcWiring>> {
-    take_ready_pipe()?;
     let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
     let rpc = launch.get("rpc").filter(|v| !v.is_null());
     let declared: BTreeSet<&str> = rpc

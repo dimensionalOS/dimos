@@ -51,6 +51,10 @@ pub use dimos_lcm::LcmOptions;
 /// unset or unknown value is an error.
 pub async fn run_with_transport<M: Module>() {
     crate::module::init_tracing();
+    if let Err(e) = crate::rpc::take_ready_pipe() {
+        tracing::error!("{e}");
+        std::process::exit(1);
+    }
     // Check the transport first so a missing variable fails loudly instead of
     // blocking on stdin.
     let use_zenoh = match std::env::var("DIMOS_TRANSPORT").as_deref() {

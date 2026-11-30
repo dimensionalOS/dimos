@@ -439,6 +439,7 @@ fn run_host_fallible(spec: &HostSpec) -> io::Result<()> {
     if spec.modules.is_empty() {
         return Err(invalid("host bakes no modules"));
     }
+    crate::rpc::take_ready_pipe()?;
 
     // One worker for the host itself: it owns the transport, the ctrl_c watch
     // and (for LCM) the shared receive loop. Each module gets its own runtime.

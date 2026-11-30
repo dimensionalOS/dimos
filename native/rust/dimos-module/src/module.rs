@@ -740,6 +740,8 @@ where
     M: Module,
     T: Transport,
 {
+    // run_with_transport took it already; this is for callers of `run` with their own transport.
+    crate::rpc::take_ready_pipe()?;
     let (topics, config) = parse_config_value::<M::Config>(&json)?;
     validate_config(&config)?;
     let rpc = crate::rpc::rpc_wiring_from_launch(&json, M::rpc_names())?;
