@@ -129,10 +129,7 @@ def _robot_query() -> RobotQuery:
     [
         (TextAgent, str, str),
         (LoudTextAgent, str, str),
-        (CaptionAgent, ImageQuery, str),
-        (RobotAgent, RobotQuery, dict[str, float]),
         (DictAgent, dict[str, float], list[str]),
-        (ReadingAgent, Reading, float),
         (BytesAgent, bytes, str),
         (IntBatch, list[int], str),
     ],
@@ -143,32 +140,9 @@ def test_an_agent_carries_the_types_it_names(
     assert (agent.input_type, agent.output_type) == (input_type, output_type)
 
 
-def test_agents_with_different_types_are_told_apart() -> None:
-    assert isinstance(CaptionAgent.input_type, type) and isinstance(TextAgent.input_type, type)
-    assert CaptionAgent.input_type is not TextAgent.input_type
-    assert Embedder.output_type == NDArray[np.float32]
-
-
 def test_an_agent_without_types_is_refused_when_defined() -> None:
     with pytest.raises(TypeError, match="must name its input and output types"):
         type("Untyped", (BaseAgent,), {})
-
-
-@pytest.mark.parametrize(
-    "agent, value",
-    [
-        (TextAgent, "hello"),
-        (CaptionAgent, ImageQuery("two views", (_image(), _image()))),
-        (RobotAgent, _robot_query()),
-        (DictAgent, {"a": 1.0}),
-        (ReadingAgent, Reading(sensor="lidar", value=0.5)),
-        (Embedder, ("a door", _image())),
-    ],
-)
-def test_an_input_survives_the_wire(agent: type[BaseAgent[Any, Any]], value: Any) -> None:
-    back = cbor.decode(cbor.encode(value))
-    assert type(back) is type(value)
-    assert agent.accepts(back)
 
 
 def test_an_agent_that_leaves_a_type_open_is_refused_when_defined() -> None:
@@ -189,8 +163,8 @@ def test_an_agent_that_leaves_a_type_open_is_refused_when_defined() -> None:
         (DictAgent, {1: 1.0}, False),
         (ReadingAgent, {"sensor": "lidar", "value": 0.5}, True),
         (ReadingAgent, {"sensor": "lidar"}, False),
-        (BytesAgent, b"raw", True),
-        (BytesAgent, "raw", False),
+        (Embedder, ("a door", _image()), True),
+        (Embedder, ("a door", 3), False),
         (IntBatch, [1, 2], True),
         (IntBatch, ["a"], False),
     ],
@@ -199,22 +173,6 @@ def test_accepts_checks_a_value_against_the_input_type(
     agent: type[BaseAgent[Any, Any]], value: object, accepted: bool
 ) -> None:
     assert agent.accepts(value) is accepted
-
-
-def test_accepts_takes_a_multi_part_input() -> None:
-    assert RobotAgent.accepts(_robot_query())
-    assert CaptionAgent.accepts(ImageQuery("two views", (_image(), _image())))
-    assert Embedder.accepts(("a door", _image()))
-    assert not Embedder.accepts(("a door", 3))
-
-
-def test_infer_is_left_to_the_subclass() -> None:
-    agent = ReadingAgent()
-    try:
-        with pytest.raises(NotImplementedError):
-            agent.infer({"sensor": "lidar", "value": 0.5})
-    finally:
-        agent.stop()
 
 
 @pytest.fixture

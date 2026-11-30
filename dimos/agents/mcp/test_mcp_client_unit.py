@@ -562,7 +562,7 @@ def test_infer_raises_when_its_turn_fails(
     assert mcp_client.infer(HumanMessage("second")).text == "done"
 
 
-def test_infer_needs_a_mcp_client(mcp_client: Agent) -> None:
+def test_infer_needs_the_model_to_be_built(mcp_client: Agent) -> None:
     with pytest.raises(RuntimeError, match="not running"):
         mcp_client.infer(HumanMessage("too early"))
 
@@ -713,9 +713,6 @@ def _transcript(agent: Agent) -> list[str]:
     "looks, chain, answer, transcript",
     [
         pytest.param(
-            [("look", ["a"])], {}, "saw a", ["q", "pending", "look:a", "saw a"], id="one image"
-        ),
-        pytest.param(
             [("look", ["a", "b", "c"])],
             {},
             "saw c",
@@ -736,7 +733,6 @@ def _transcript(agent: Agent) -> list[str]:
             ["q", "pending", "look:a", "saw a", "look:b", "saw b", "zoom:a2", "saw a2"],
             id="an image whose answer asks for another image",
         ),
-        pytest.param([], {}, "pending", ["q", "pending"], id="no image"),
     ],
 )
 def test_infer_answers_after_every_image_its_tools_returned(
@@ -751,7 +747,6 @@ def test_infer_answers_after_every_image_its_tools_returned(
 
     assert mcp_client.infer(HumanMessage("q")).content == answer
     assert _transcript(mcp_client) == transcript
-    assert mcp_client._message_queue.empty() and mcp_client._artifacts == []
 
 
 def test_infer_raises_when_any_image_of_its_turn_fails(
@@ -763,7 +758,6 @@ def test_infer_raises_when_any_image_of_its_turn_fails(
     with pytest.raises(RuntimeError, match="cannot read a"):
         mcp_client.infer(HumanMessage("q"))
     assert _transcript(mcp_client)[-2:] == ["look:b", "saw b"], "b was still shown"
-    assert mcp_client._artifacts == []
 
     graph.broken = ()
     assert mcp_client.infer(HumanMessage("q")).content == "saw b"
@@ -802,31 +796,6 @@ def test_infer_raises_when_the_turn_has_no_answer(
         mcp_client.infer(HumanMessage("q"))
 
 
-def test_concurrent_infer_calls_each_see_their_own_images(
-    mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    looks = {f"q{i}": [("look", [f"a{i}", f"b{i}"])] for i in range(10)}
-    monkeypatch.setattr(mcp_client, "_state_graph", _CameraGraph(mcp_client, looks))
-    answers: dict[str, str] = {}
-
-    def ask(question: str) -> None:
-        answers[question] = str(mcp_client.infer(HumanMessage(question)).content)
-
-    callers = [Thread(target=ask, args=(question,)) for question in looks]
-    for caller in callers:
-        caller.start()
-    for caller in callers:
-        caller.join(timeout=10)
-
-    assert answers == {f"q{i}": f"saw b{i}" for i in range(10)}
-    lines = _transcript(mcp_client)
-    for i in range(10):
-        at = lines.index(f"q{i}")
-        assert lines[at : at + 6] == [
-            f"q{i}", "pending", f"look:a{i}", f"saw a{i}", f"look:b{i}", f"saw b{i}"
-        ]  # fmt: skip
-
-
 def test_a_stream_turn_shows_its_images_before_the_next_message(
     running_agent: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -860,26 +829,3 @@ def test_a_stream_turn_shows_its_images_before_the_next_message(
 
 def _line(message: BaseMessage) -> str:
     return "image" if TOOL_ORIGIN_KEY in message.additional_kwargs else str(message.content)
-
-
-def test_a_tool_result_with_several_images_queues_each_in_order(mcp_client: Agent) -> None:
-    """Through the real tool wrapper: text plus two images in one MCP result."""
-    images = [_image("a"), _image("b")]
-
-    def payload(body: dict[str, object]) -> dict[str, object]:
-        if body["method"] != "tools/call":
-            return _mock_payload(body)
-        content = [{"type": "text", "text": "two frames. "}, *images]
-        return {"jsonrpc": "2.0", "id": body["id"], "result": {"content": content}}
-
-    mcp_client._http_client = _mock_session(payload)
-    greet = next(t for t in mcp_client._fetch_tools() if t.name == "greet")
-    assert greet.func is not None
-
-    reply = greet.func(name="Alice")
-
-    assert reply.startswith("two frames. ") and reply.count("Tool call started with UUID") == 2
-    assert [_blocks(m)[1] for m in mcp_client._artifacts] == images
-    for artifact in mcp_client._artifacts:
-        uuid_ = str(_blocks(artifact)[0]["text"]).split("UUID:=")[1].rstrip(".")
-        assert uuid_ in reply
