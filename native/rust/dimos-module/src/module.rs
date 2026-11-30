@@ -601,23 +601,25 @@ where
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
 
     module.setup().await;
-    if let Some(rpc) = &rpc {
-        rpc.signal_ready()?;
+    if rpc.is_some() {
+        crate::rpc::signal_ready()?;
     }
 
     let (started, mut stop_calls) = match lifecycle {
-        Some((mut start_calls, stop_calls)) => {
-            let started = tokio::select! {
-                Some(call) = start_calls.recv() => {
-                    let result = module.start().await;
-                    let ok = result.is_ok();
-                    call.respond(crate::rpc::RpcError::reply(result));
-                    ok
-                },
-                _ = shutdown.changed() => false,
-            };
-            (started, Some(stop_calls))
-        }
+        Some((mut start_calls, mut stop_calls)) => tokio::select! {
+            Some(call) = start_calls.recv() => {
+                let result = module.start().await;
+                let ok = result.is_ok();
+                call.respond(crate::rpc::RpcError::reply(result));
+                (ok, Some(stop_calls))
+            },
+            // Stopped before it started: nothing to stop.
+            Some(call) = stop_calls.recv() => {
+                call.respond(crate::rpc::RpcError::reply(Ok::<(), String>(())));
+                (false, None)
+            },
+            _ = shutdown.changed() => (false, Some(stop_calls)),
+        },
         None => match module.start().await {
             Ok(()) => (true, None),
             Err(e) => {

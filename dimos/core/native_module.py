@@ -255,6 +255,8 @@ _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=Nativ
 # The rpcs the Rust SDK serves for its start and stop hooks; see `LIFECYCLE_START` in native/rust/dimos-module/src/rpc.rs.
 NATIVE_START = "_native_start"
 NATIVE_STOP = "_native_stop"
+# The fd the process writes one byte to once it serves its rpcs; see `READY_FD_ENV` in rpc.rs.
+READY_FD_ENV = "DIMOS_READY_FD"
 
 
 def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
@@ -377,7 +379,7 @@ class NativeModule(Module):
         cmd.extend(self.config.extra_args)
         return cmd
 
-    def _stdin_blob(self, topics: dict[str, str], ready_fd: int | None = None) -> bytes:
+    def _stdin_blob(self, topics: dict[str, str]) -> bytes:
         """The JSON line the native process reads its launch from."""
         config_dict = self.config.to_config_dict()
         if "frame_id_prefix" in self.config.base_fields:
@@ -391,7 +393,6 @@ class NativeModule(Module):
                 "name": self._rpc_address,
                 "methods": self.native_rpc_names(),
                 "lifecycle": self.native_lifecycle,
-                "ready_fd": ready_fd,
             },
         }
         qos = self._collect_output_qos()
@@ -421,9 +422,7 @@ class NativeModule(Module):
 
         # Built before the spawn: a config that cannot be serialized must fail
         # without leaving a child blocked on a stdin line it will never get.
-        # The process writes one byte to the pipe once it serves its rpcs (s6's readiness notification).
-        ready_read, ready_write = os.pipe() if self._serves_rpcs else (None, None)
-        stdin_blob = self._stdin_blob(topics, ready_write) if self.config.stdin_config else None
+        stdin_blob = self._stdin_blob(topics) if self.config.stdin_config else None
 
         env = self._spawn_env()
         cwd = self._cwd or str(Path(self._executable).resolve().parent)
@@ -435,52 +434,67 @@ class NativeModule(Module):
             cwd=cwd,
         )
 
-        self._process = subprocess.Popen(
-            cmd,
-            env=env,
-            cwd=cwd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-            preexec_fn=_set_process_to_die_when_parent_dies,
-            pass_fds=() if ready_write is None else (ready_write,),
-        )
-        if ready_write is not None:
-            os.close(ready_write)
-        assert self._process.stdin is not None
-        if stdin_blob is not None:
-            self._process.stdin.write(stdin_blob)
-        self._process.stdin.close()
-        logger.info(
-            "Native process started",
-            module=self._module_label,
-            pid=self._process.pid,
-        )
+        with contextlib.ExitStack() as pipes:
+            # s6-style readiness: the process writes one byte here once it serves its rpcs.
+            ready = ready_write = None
+            if self._serves_rpcs:
+                read_fd, write_fd = os.pipe()
+                ready = pipes.enter_context(os.fdopen(read_fd, "rb"))
+                ready_write = pipes.enter_context(os.fdopen(write_fd, "wb"))
+                env[READY_FD_ENV] = str(write_fd)
+            self._process = subprocess.Popen(
+                cmd,
+                env=env,
+                cwd=cwd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+                preexec_fn=_set_process_to_die_when_parent_dies,
+                pass_fds=() if ready_write is None else (ready_write.fileno(),),
+            )
+            if ready_write is not None:
+                # Only the child holds the write end now, so its exit reads as EOF.
+                ready_write.close()
+            assert self._process.stdin is not None
+            if stdin_blob is not None:
+                self._process.stdin.write(stdin_blob)
+            self._process.stdin.close()
+            logger.info(
+                "Native process started",
+                module=self._module_label,
+                pid=self._process.pid,
+            )
 
-        watchdog = threading.Thread(
-            target=self._watch_process,
-            daemon=True,
-            name=f"native-watchdog-{self._module_label}",
-        )
-        with self._stop_lock:
-            self._stopping = False
-            self._watchdog = watchdog
-        watchdog.start()
-        if ready_read is not None:
-            self._start_native(ready_read)
+            watchdog = threading.Thread(
+                target=self._watch_process,
+                daemon=True,
+                name=f"native-watchdog-{self._module_label}",
+            )
+            with self._stop_lock:
+                self._stopping = False
+                self._watchdog = watchdog
+            watchdog.start()
+            if ready is not None:
+                self._start_native(ready)
 
-    def _start_native(self, ready_read: int) -> None:
+    def _start_native(self, ready: IO[bytes]) -> None:
         """Wait until the process serves its rpcs, then run its start hook; its error raises here."""
         timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
-        with os.fdopen(ready_read, "rb") as ready:
-            readable, _, _ = select.select([ready], [], [], timeout)
-            if not readable:
-                raise TimeoutError(f"[{self._module_label}] did not serve its rpcs in {timeout}s")
-            if not ready.read(1):
-                raise RuntimeError(f"[{self._module_label}] exited before it served its rpcs")
+        deadline = time.monotonic() + timeout
+        readable, _, _ = select.select([ready], [], [], timeout)
+        if not readable:
+            raise TimeoutError(f"[{self._module_label}] did not serve its rpcs in {timeout}s")
+        if not ready.read(1):
+            if self._stopping:
+                return
+            raise RuntimeError(f"[{self._module_label}] exited before it served its rpcs")
         if self.native_lifecycle:
-            self.rpc.call_sync(f"{self._rpc_address}/{NATIVE_START}", ((), {}), rpc_timeout=timeout)
+            self.rpc.call_sync(
+                f"{self._rpc_address}/{NATIVE_START}",
+                ((), {}),
+                rpc_timeout=max(deadline - time.monotonic(), 0.0),
+            )
 
     @rpc
     def stop(self) -> None:
@@ -495,7 +509,14 @@ class NativeModule(Module):
 
         if proc is not None and proc.poll() is None and self.native_lifecycle:
             # The stop hook runs, then the process exits; SIGTERM below only if it does not.
-            self.rpc.call_nowait(f"{self._rpc_address}/{NATIVE_STOP}", ((), {}))
+            try:
+                self.rpc.call_sync(
+                    f"{self._rpc_address}/{NATIVE_STOP}",
+                    ((), {}),
+                    rpc_timeout=self.config.shutdown_timeout,
+                )
+            except Exception as e:
+                logger.error("Native stop hook failed", module=self._module_label, error=str(e))
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=self.config.shutdown_timeout)
 

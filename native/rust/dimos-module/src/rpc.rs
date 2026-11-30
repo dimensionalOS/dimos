@@ -263,27 +263,49 @@ pub const LIFECYCLE_START: &str = "_native_start";
 /// The rpc that runs the module's `stop` hook and ends the module, called by the wrapper's `stop()`.
 pub const LIFECYCLE_STOP: &str = "_native_stop";
 
-/// The launch line's `rpc` section: where to serve, whether the wrapper drives start/stop, and its ready pipe.
+/// The launch line's `rpc` section: where to serve, and whether the wrapper drives start/stop.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RpcWiring {
     pub(crate) name: String,
     pub(crate) lifecycle: bool,
-    pub(crate) ready_fd: Option<i32>,
 }
 
-impl RpcWiring {
-    /// Tell the wrapper the rpcs are served: one byte on its ready pipe, then close it.
-    pub(crate) fn signal_ready(&self) -> io::Result<()> {
-        #[cfg(unix)]
-        if let Some(fd) = self.ready_fd {
-            use std::io::Write;
-            use std::os::fd::FromRawFd;
-            // SAFETY: the wrapper passed this fd for us alone; the File owns and closes it.
-            let mut pipe = unsafe { std::fs::File::from_raw_fd(fd) };
-            pipe.write_all(b"\n")?;
-        }
-        Ok(())
+/// `READY_FD_ENV` in `dimos/core/native_module.py`: the pipe the wrapper's start() waits on.
+const READY_FD_ENV: &str = "DIMOS_READY_FD";
+
+/// Tell the wrapper the rpcs are served: one byte on its ready pipe, then close it. Only the first call writes.
+pub(crate) fn signal_ready() -> io::Result<()> {
+    static SIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Ok(fd) = std::env::var(READY_FD_ENV) else {
+        return Ok(());
+    };
+    if SIGNALLED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
     }
+    let fd: i32 = fd.parse().map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{READY_FD_ENV}={fd} is not an fd"),
+        )
+    })?;
+    write_ready(fd)
+}
+
+#[cfg(unix)]
+fn write_ready(fd: i32) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::fd::FromRawFd;
+    // SAFETY: the wrapper passed this fd for us alone, and SIGNALLED hands it out once; the File closes it.
+    let mut pipe = unsafe { std::fs::File::from_raw_fd(fd) };
+    pipe.write_all(b"\n")
+}
+
+#[cfg(not(unix))]
+fn write_ready(_fd: i32) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("{READY_FD_ENV} needs a unix pipe"),
+    ))
 }
 
 /// The `rpc` section, after checking the wrapper's @native_rpc methods against the module's. None when unused.
@@ -299,6 +321,12 @@ pub(crate) fn rpc_wiring_from_launch(
         .map(|m| m.iter().filter_map(|v| v.as_str()).collect())
         .unwrap_or_default();
     let served: BTreeSet<&str> = methods.iter().copied().collect();
+    if rpc.is_none() && !served.is_empty() {
+        return Err(invalid(format!(
+            "the module serves #[rpc_methods] {served:?}, but its launch line has no rpc section \
+             (a baked host does not serve rpcs yet)"
+        )));
+    }
     if declared != served {
         return Err(invalid(format!(
             "the python wrapper's @native_rpc methods {declared:?} do not match the module's \
@@ -318,15 +346,9 @@ pub(crate) fn rpc_wiring_from_launch(
         .ok_or_else(|| {
             invalid("launch config has no rpc.name to serve the module's rpcs at".into())
         })?;
-    let ready_fd = rpc
-        .and_then(|rpc| rpc.get("ready_fd"))
-        .and_then(|fd| fd.as_i64())
-        .map(|fd| i32::try_from(fd).map_err(|_| invalid(format!("rpc.ready_fd {fd} is not an fd"))))
-        .transpose()?;
     Ok(Some(RpcWiring {
         name: name.to_string(),
         lifecycle,
-        ready_fd,
     }))
 }
 
@@ -697,8 +719,7 @@ mod tests {
             wiring,
             Some(RpcWiring {
                 name: "gain".into(),
-                lifecycle: false,
-                ready_fd: None
+                lifecycle: false
             })
         );
         assert!(rpc_wiring_from_launch(&launch, &[]).is_err());
@@ -711,14 +732,13 @@ mod tests {
 
     #[test]
     fn a_lifecycle_alone_still_needs_an_address() {
-        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true, "ready_fd": 5}});
+        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true}});
         let wiring = rpc_wiring_from_launch(&launch, &[]).unwrap();
         assert_eq!(
             wiring,
             Some(RpcWiring {
                 name: "gain".into(),
-                lifecycle: true,
-                ready_fd: Some(5)
+                lifecycle: true
             })
         );
         let nameless = serde_json::json!({"rpc": {"methods": [], "lifecycle": true}});
