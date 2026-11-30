@@ -403,3 +403,26 @@ def test_preemption_discards_only_affected_cached_targets(make_task, sources):
     sources["policy"].is_active.return_value = True
     sources["policy"].compute.return_value = _output(j1=6)
     assert task.compute(_state(1.02, 0.01)) == _output(j1=6, j2=-4)
+
+
+def test_policy_sees_own_recent_targets_without_changing_measured_feedback(
+    make_task, sources, mocker
+):
+    takeover = mocker.Mock(return_value=0.5)
+    task = make_task(takeover_fn=takeover)
+    sources["operator"].compute.return_value = _output(j1=-2)
+    sources["policy"].compute.return_value = _output(j1=4)
+    task.compute(_state())
+    state = _state(1.1)
+
+    task.compute(state)
+
+    policy_state = sources["policy"].compute.call_args.args[0]
+    assert policy_state.joints.joint_positions == {"j1": 4, "j2": 0.2, "gripper": 0.3}
+    sources["operator"].compute.assert_called_with(state)
+    assert state.joints.joint_positions == {"j1": 0.1, "j2": 0.2, "gripper": 0.3}
+    assert takeover.call_args.args[0].measured == state.joints.joint_positions
+
+    sources["policy"].compute.return_value = None
+    task.compute(_state(1.31))
+    assert sources["policy"].compute.call_args.args[0].joints == state.joints

@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import importlib
 import math
 from types import MappingProxyType
@@ -166,7 +166,22 @@ class PolicyTeleopTask(BaseControlTask):
         values: dict[str, float],
         timestamps: dict[str, float],
         state: CoordinatorState,
+        own_targets: bool = False,
     ) -> set[str]:
+        if own_targets:
+            # The arm executes the blend; the policy plans from its own recent targets.
+            own = {
+                joint: value
+                for joint, value in values.items()
+                if state.t_now - timestamps[joint] <= self._params.source_timeout_s
+            }
+            if own:
+                state = replace(
+                    state,
+                    joints=replace(
+                        state.joints, joint_positions={**state.joints.joint_positions, **own}
+                    ),
+                )
         for task in sources:
             output = task.compute(state) if task.is_active() else None
             if output is None:
@@ -226,7 +241,7 @@ class PolicyTeleopTask(BaseControlTask):
             self._operator_tasks, self._operator, self._operator_times, state
         )
         self._policy_present = self._run_sources(
-            self._policy_tasks, self._policy, self._policy_times, state
+            self._policy_tasks, self._policy, self._policy_times, state, own_targets=True
         )
         both_present = self._operator_present & self._policy_present
         both = tuple(joint for joint in self._joint_names if joint in both_present)
