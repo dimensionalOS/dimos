@@ -30,6 +30,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
+from dimos.robot.manipulators.xarm.config import make_xarm7_sim_robot_config
 
 
 def _robot_model() -> RobotModelConfig:
@@ -178,6 +179,55 @@ def test_jog_starts_at_the_measured_joints_when_none_is_held(mocker: MockerFixtu
     task.compute(_state(1.01, measured=(0.02, -0.03)))
 
     assert _restarted_at(solver) == pytest.approx([0.02, -0.03])
+
+
+def test_jog_commands_nothing_until_the_arm_reports(mocker: MockerFixture) -> None:
+    task, solver = _task(mocker)
+    task.on_ee_twist_command(_twist(), t_now=1.0)
+
+    silent = CoordinatorState(joints=JointStateSnapshot(), t_now=1.01, dt=0.01)
+
+    assert task.compute(silent) is None
+    solver.step.assert_not_called()
+
+
+@pytest.mark.self_hosted
+def test_tapping_forward_and_back_does_not_move_an_arm_that_rests_off_its_command() -> None:
+    model = make_xarm7_sim_robot_config()
+    names = tuple(model.joint_names)
+    task = EEFTwistTask(
+        "eef",
+        EEFTwistTaskConfig(
+            joint_names=names,
+            robot_model=model,
+            target_frames=("link_tcp",),
+            timeout=0.0,
+            command_timeout=0.0,
+        ),
+    )
+    start = [0.0, 0.3, 0.0, 1.0, 0.0, 0.7, 0.0]
+    resting_offset = np.radians([0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0])
+    held = np.array(start)
+    taps = [speed for _ in range(5) for speed in (0.05, -0.05)]
+    ticks = [speed for tap in taps for speed in [tap] * 40 + [0.0] * 40]
+
+    for tick, speed in enumerate(ticks):
+        t_now = 1.0 + 0.01 * tick
+        task.on_ee_twist_command(_twist(speed), t_now=t_now)
+        command = task.compute(
+            CoordinatorState(
+                joints=JointStateSnapshot(
+                    joint_positions=dict(zip(names, held + resting_offset, strict=True)),
+                    joint_held_positions=dict(zip(names, held, strict=True)),
+                ),
+                t_now=t_now,
+                dt=0.01,
+            )
+        )
+        assert command is not None
+        held = np.asarray(command.positions)
+
+    assert held == pytest.approx(start, abs=np.radians(0.5))
 
 
 def test_a_hold_far_from_the_arm_is_brought_within_the_tracking_limit(
