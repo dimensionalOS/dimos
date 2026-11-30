@@ -166,30 +166,33 @@ class LegacyPickleStore(TimeSeriesStore[T]):
                 data = self._autocast(data)
             yield (ts, cast("T", data))
 
+    def _closest_item(
+        self, timestamp: float, tolerance: float | None = None
+    ) -> tuple[float, T] | None:
+        """Numbered files preserve arrival order, which can differ from timestamp order."""
+        best: tuple[float, T] | None = None
+        best_key: tuple[float, float] | None = None
+        for ts, data in self._iter_items():
+            diff = abs(ts - timestamp)
+            if tolerance is not None and diff > tolerance:
+                continue
+            if ts == timestamp:
+                return (ts, data)
+            key = (diff, ts)
+            if best_key is None or key < best_key:
+                best_key = key
+                best = (ts, data)
+        return best
+
     def _find_closest_timestamp(
         self, timestamp: float, tolerance: float | None = None
     ) -> float | None:
-        """Linear scan with early exit (assumes timestamps are monotonically increasing)."""
-        closest_ts: float | None = None
-        closest_diff = float("inf")
+        found = self._closest_item(timestamp, tolerance)
+        return found[0] if found is not None else None
 
-        for ts, _ in self._iter_items():
-            diff = abs(ts - timestamp)
-
-            if diff < closest_diff:
-                closest_diff = diff
-                closest_ts = ts
-            elif diff > closest_diff:
-                # Moving away from target, can stop
-                break
-
-        if closest_ts is None:
-            return None
-
-        if tolerance is not None and closest_diff > tolerance:
-            return None
-
-        return closest_ts
+    def find_closest(self, timestamp: float, tolerance: float | None = None) -> T | None:
+        found = self._closest_item(timestamp, tolerance)
+        return found[1] if found is not None else None
 
     def _count(self) -> int:
         return sum(1 for _ in self._iter_files())

@@ -41,6 +41,11 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
+def _materialize_payload(obs: Observation[T]) -> T:
+    """Reading data materializes and caches a lazy payload on the observation."""
+    return obs.data
+
+
 class Backend(CompositeResource, Generic[T]):
     """Orchestrates metadata, blob, vector, and live stores for one stream.
     (encode → insert → store blob → index vector → notify) lives here,
@@ -188,12 +193,21 @@ class Backend(CompositeResource, Generic[T]):
             if pending_query and pending_query.limit_val is not None:
                 it = _islice(it, pending_query.limit_val)
 
-        if self.eager_blobs and self.blob_store is not None:
+        if self.eager_blobs and self.blob_store is not None and query.nearest is None:
             for obs in it:
-                obs.data  # noqa: B018 -- eagerly trigger the lazy blob loader
+                _materialize_payload(obs)
                 yield obs
         else:
             yield from it
+
+    def materialize_nearest(self, obs: Observation[T], query: StreamQuery) -> None:
+        """Materialize a stored observation whose eager blob load was deferred for nearest."""
+        if (
+            self.eager_blobs
+            and self.blob_store is not None
+            and not (query.search_vec is not None and self.vector_store is not None)
+        ):
+            _materialize_payload(obs)
 
     def _vector_search(self, query: StreamQuery) -> Iterator[Observation[T]]:
         vs = self.vector_store
@@ -248,7 +262,7 @@ class Backend(CompositeResource, Generic[T]):
                 if filters and not all(f.matches(obs) for f in filters):
                     continue
                 if eager:
-                    obs.data  # noqa: B018 -- eagerly trigger the lazy blob loader
+                    _materialize_payload(obs)
                 yield obs
         except (ClosedError, StopIteration):
             pass

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections import namedtuple
+from dataclasses import replace
 from functools import cache
 import sys
 import time
@@ -225,19 +226,9 @@ class Stream(CompositeResource, Generic[T, O]):
             )
 
     def _replace_query(self, **overrides: Any) -> Stream[T, O]:
-        q = self._query
-        new_q = StreamQuery(
-            filters=overrides.get("filters", q.filters),
-            order_field=overrides.get("order_field", q.order_field),
-            order_desc=overrides.get("order_desc", q.order_desc),
-            limit_val=overrides.get("limit_val", q.limit_val),
-            offset_val=overrides.get("offset_val", q.offset_val),
-            live_buffer=overrides.get("live_buffer", q.live_buffer),
-            search_vec=overrides.get("search_vec", q.search_vec),
-            search_k=overrides.get("search_k", q.search_k),
-            search_text=overrides.get("search_text", q.search_text),
+        return Stream(
+            self._source, transform=self._transform, query=replace(self._query, **overrides)
         )
-        return Stream(self._source, transform=self._transform, query=new_q)
 
     def _with_filter(self, f: Filter) -> Stream[T, O]:
         return self._replace_query(filters=(*self._query.filters, f))
@@ -500,6 +491,46 @@ class Stream(CompositeResource, Generic[T, O]):
             return next(it)
         except StopIteration:
             raise LookupError("No matching observation") from None
+
+    def closest(self, timestamp: float, tolerance: float = 1.0) -> O:
+        """Nearest observation in this stream view within tolerance, preferring earlier timestamps on ties."""
+        if self.is_live():
+            raise TypeError(".closest() requires a finite stream")
+        q = self._query
+        paginated = (
+            q.limit_val is not None
+            or bool(q.offset_val)
+            or (q.search_vec is not None and q.search_k is not None)
+        )
+        window = AtFilter(timestamp, tolerance)
+        candidates = (
+            self._replace_query(nearest=(timestamp, tolerance))
+            if paginated
+            else self._replace_query(filters=(*q.filters, window), nearest=(timestamp, tolerance))
+        )
+        best: O | None = None
+        best_key: tuple[float, float] | None = None
+        it = iter(candidates)
+        try:
+            for obs in it:
+                if paginated and not window.matches(obs):
+                    continue
+                if obs.ts == timestamp:
+                    best = obs
+                    break
+                key = (abs(obs.ts - timestamp), obs.ts)
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best = obs
+        finally:
+            close = getattr(it, "close", None)
+            if close is not None:
+                close()
+        if best is None:
+            raise LookupError("No matching observation")
+        if isinstance(self._source, Backend):
+            self._source.materialize_nearest(best, q)
+        return best
 
     def last(self) -> O:
         """Return the last matching observation (by timestamp)."""
