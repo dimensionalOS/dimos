@@ -1,0 +1,158 @@
+{
+  "tested_at": "2026-12-01T00:49:00+01:00",
+  "dimos_base": "ff477b5da577ae336358a183b4d4bf7b35ed0f38",
+  "lingbot_source": "https://github.com/Robbyant/lingbot-map-v2",
+  "lingbot_commit": "e6d48aa9792c69ba7e8572c183bf8819b4fd4c1c",
+  "weights_revision": "49d6f80be737cdedfb59240b2739fdd71d1cda0a",
+  "weights_sha256": "d3ae62a09d3caaeb0947c4372f6fb23a4c0e85304867fa9702948ba030310e27",
+  "sim2_source_commit": "018ef87f6cd9503f529d05e1f83e3f4410e24d78",
+  "sim2_messages_commit": "e63ced404498e82e77963ab81649204054e80473",
+  "device": "NVIDIA RTX 5090",
+  "gpu_python": "3.10.20",
+  "torch": "2.8.0+cu128",
+  "flashinfer": "0.6.15",
+  "cuda_toolkit": "12.9",
+  "dimos_python": "3.12.11",
+  "tests_passed": 56,
+  "runs": {
+    "sim2": {
+      "lingbot": {
+        "stage": "mapping",
+        "epoch": 0,
+        "epoch_frames": 118,
+        "scale": 8.516775131225586,
+        "scale_spread": 0.04108078776451812,
+        "calibration_frames": 20,
+        "published_clouds": 98,
+        "last_cloud_stamp": 1796082351.1356006,
+        "dropped_stale": 0,
+        "rejected_reference": 0
+      },
+      "inferred_clouds_by_frame": {
+        "camera_head_left_link": 98
+      },
+      "cloud_latency_p50_p95_s": [
+        0.0913233757019043,
+        0.10053093433380127
+      ],
+      "final_global_map_points": 40677,
+      "longest_path_points": 0,
+      "nonzero_follower_commands": 0,
+      "last_command_after_cancel": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "navigation_statuses": [
+        0,
+        1,
+        1,
+        1,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4
+      ],
+      "replay": {
+        "running": false,
+        "finished": true,
+        "error": null,
+        "images": 120,
+        "scans": 240
+      }
+    },
+    "r1": {
+      "lingbot": {
+        "stage": "mapping",
+        "epoch": 0,
+        "epoch_frames": 70,
+        "scale": 6.826935768127441,
+        "scale_spread": 0.15958615146256352,
+        "calibration_frames": 20,
+        "published_clouds": 50,
+        "last_cloud_stamp": 1796082464.8023305,
+        "dropped_stale": 0,
+        "rejected_reference": 0
+      },
+      "inferred_clouds_by_frame": {
+        "camera_head_left_link": 50
+      },
+      "cloud_latency_p50_p95_s": [
+        0.07547581195831299,
+        0.0870057463645935
+      ],
+      "final_global_map_points": 30477,
+      "longest_path_points": 0,
+      "nonzero_follower_commands": 0,
+      "last_command_after_cancel": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "navigation_statuses": [],
+      "replay": {
+        "running": false,
+        "finished": true,
+        "error": null,
+        "images": 74,
+        "scans": 108
+      }
+    },
+    "sim2-rollover": {
+      "lingbot": {
+        "stage": "mapping",
+        "epoch": 2,
+        "epoch_frames": 21,
+        "scale": 8.894881248474121,
+        "scale_spread": 0.05459014025900618,
+        "calibration_frames": 20,
+        "published_clouds": 57,
+        "last_cloud_stamp": 1796082531.4449944,
+        "dropped_stale": 0,
+        "rejected_reference": 0
+      },
+      "inferred_clouds_by_frame": {
+        "camera_head_left_link": 57
+      },
+      "cloud_latency_p50_p95_s": [
+        0.08747363090515137,
+        0.10890045166015622
+      ],
+      "final_global_map_points": 40788,
+      "longest_path_points": 0,
+      "nonzero_follower_commands": 0,
+      "last_command_after_cancel": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "navigation_statuses": [],
+      "replay": {
+        "running": false,
+        "finished": true,
+        "error": null,
+        "images": 120,
+        "scans": 240
+      }
+    }
+  },
+  "interpretation": {
+    "sim2": "Paced generated Sim2 RGB/LiDAR through the actual seven-module replay blueprint and both native executables. Prescribed sensor motion; no robot dynamics. Goal (1, 1.2, 0) requested after 45 images: no route from recorded start; planner aborted and commands stayed zero. Separate final-map query reports disconnected surface components.",
+    "r1": "Paced extracted real recording; nearly stationary 23.4-second interval, not a driving test. No navigation goal submitted.",
+    "rollover": "Same Sim2 fixture, max_frames=48 to force two real GPU stream resets; mapping resumed after prefix scale calibration each time.",
+    "calibration": "20 valid capture-time LiDAR/image pairs per model stream; no calibration frames published, no future poses used. Missing/overloaded camera frames coalesced by module dispatcher.",
+    "limits": "The hardware blueprint composes the actual R1 connection, URDF body clearing and Point-LIO, but those hardware-specific modules were not started in replay. Camera confidences are thresholded; native voxel health is not confidence-weighted."
+  }
+}
