@@ -37,6 +37,23 @@ def test_rejects_low_precision_on_cpu(dtype: torch.dtype) -> None:
         DFineDetector(device="cpu", dtype=dtype, autostart=True)
 
 
+@pytest.mark.parametrize(("device", "resize_device"), [("mps", "cpu"), ("cuda:0", "cuda:0")])
+def test_resizes_on_the_cpu_for_mps(mocker: Any, device: str, resize_device: str) -> None:
+    """torch 2.6, the version in the lock for macOS, cannot do the antialiased resize on MPS."""
+    image = Image(data=np.zeros((48, 64, 3), dtype=np.uint8), format=ImageFormat.RGB)
+    mocker.patch("transformers.DFineForObjectDetection.from_pretrained")
+    processor = mocker.patch("transformers.AutoImageProcessor.from_pretrained").return_value
+    processor.return_value = {}
+    processor.post_process_object_detection.return_value = [
+        {"boxes": torch.empty(0, 4), "scores": torch.empty(0), "labels": torch.empty(0)}
+    ]
+    mocker.patch.object(DFineDetector, "_ensure_cuda_initialized")
+
+    DFineDetector(device=device).process_image(image)
+
+    assert processor.call_args.kwargs["device"] == resize_device
+
+
 def test_process_image_converts_the_model_output(mocker: Any) -> None:
     """COCO names, boxes clipped to the image, and no box without an area."""
     image = Image(data=np.zeros((48, 64, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=12.5)

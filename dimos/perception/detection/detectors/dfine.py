@@ -86,6 +86,11 @@ class DFineDetector(HuggingFaceModel, Detector):
         # The torch processor resizes on the model's device. The PIL one costs 5 ms more.
         return AutoImageProcessor.from_pretrained(self.config.model_name, use_fast=True)
 
+    @property
+    def _resize_device(self) -> str:
+        # The antialiased resize has no MPS kernel before torch 2.7, so a Mac resizes on the CPU.
+        return "cpu" if self.device.startswith("mps") else self.device
+
     def start(self) -> None:
         super().start()
         self._processor  # noqa: B018 -- load preprocessing alongside the weights at startup
@@ -94,7 +99,7 @@ class DFineDetector(HuggingFaceModel, Detector):
         """Detect the COCO classes in the image. Boxes below the threshold are dropped."""
         with torch.inference_mode():
             inputs = self._processor(
-                images=image.to_rgb().data, return_tensors="pt", device=self.config.device
+                images=image.to_rgb().data, return_tensors="pt", device=self._resize_device
             )
             outputs = self._model(**self._move_inputs_to_device(inputs))
             results = self._processor.post_process_object_detection(
