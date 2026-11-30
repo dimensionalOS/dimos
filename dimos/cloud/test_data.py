@@ -1013,7 +1013,7 @@ def test_sqlite_upload_completeness_and_cli_discovery(
         closing(sqlite3.connect(run_db)) as cx,
         closing(sqlite3.connect(run_db.as_uri() + "?mode=ro", uri=True)) as reader,
     ):
-        _ = reader.execute('SELECT count(*) FROM "odom"').fetchall()
+        assert reader.execute('SELECT count(*) FROM "odom"').fetchall() == [(5,)]
         cx.execute("PRAGMA wal_autocheckpoint=0")
         cx.execute("CREATE TABLE extra_meta (k TEXT)")
         cx.commit()
