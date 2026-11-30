@@ -14,6 +14,7 @@
 
 from datetime import datetime
 from functools import cache
+from hashlib import sha256 as hash_bytes
 import os
 from pathlib import Path
 import platform
@@ -189,6 +190,47 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
         if p.name == names[-1]:
             raise
         return get_data(p.name)
+
+
+def resolve_model_uri(uri: str | Path, *, sha256: str | None = None) -> Path:
+    """Resolve a local file or a file URI supported by Hugging Face's filesystem."""
+    if sha256 is not None and re.fullmatch(r"[a-fA-F0-9]{64}", sha256) is None:
+        raise ValueError("Expected SHA-256 must be 64 hexadecimal characters")
+
+    if isinstance(uri, str) and uri.startswith("hf://"):
+        # The Hub client is an optional dependency; local paths do not need it.
+        from huggingface_hub import HfFileSystem, hf_hub_download
+
+        try:
+            resolved = HfFileSystem().resolve_path(uri)
+        except NotImplementedError as exc:
+            raise ValueError(f"Expected a Hugging Face file URI with a filename: {uri}") from exc
+        if not resolved.path_in_repo:
+            raise ValueError(f"Expected a Hugging Face file URI with a filename: {uri}")
+        path = Path(
+            hf_hub_download(
+                repo_id=resolved.repo_id,
+                filename=resolved.path_in_repo,
+                repo_type=resolved.repo_type,
+                revision=resolved.revision,
+            )
+        )
+    elif isinstance(uri, str) and "://" in uri:
+        raise ValueError(f"Unsupported model URI: {uri}")
+    else:
+        path = Path(uri).expanduser()
+
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    if sha256 is not None:
+        digest = hash_bytes()
+        with path.open("rb") as model:
+            for block in iter(lambda: model.read(1024 * 1024), b""):
+                digest.update(block)
+        actual = digest.hexdigest()
+        if actual != sha256.lower():
+            raise ValueError(f"Model digest mismatch for {path}: expected {sha256}, got {actual}")
+    return path
 
 
 def backup_file(path: str | Path, keep_last: int = 3) -> Path | None:
