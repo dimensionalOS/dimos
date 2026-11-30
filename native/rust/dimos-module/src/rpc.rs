@@ -18,13 +18,14 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::future::Future;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use ciborium::Value;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sha1::{Digest, Sha1};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 use tracing::error;
 
 use crate::transport::Transport;
@@ -273,39 +274,49 @@ pub(crate) struct RpcWiring {
 /// `READY_FD_ENV` in `dimos/core/native_module.py`: the pipe the wrapper's start() waits on.
 const READY_FD_ENV: &str = "DIMOS_READY_FD";
 
-/// Tell the wrapper the rpcs are served: one byte on its ready pipe, then close it. Only the first call writes.
-pub(crate) fn signal_ready() -> io::Result<()> {
-    static SIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The wrapper's ready pipe, taken at launch so nothing the module spawns inherits it.
+static READY_PIPE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// Take the ready pipe out of the environment, as a close-on-exec handle; a no-op without one.
+fn take_ready_pipe() -> io::Result<()> {
     let Ok(fd) = std::env::var(READY_FD_ENV) else {
         return Ok(());
     };
-    if SIGNALLED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return Ok(());
-    }
+    std::env::remove_var(READY_FD_ENV);
     let fd: i32 = fd.parse().map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{READY_FD_ENV}={fd} is not an fd"),
         )
     })?;
-    write_ready(fd)
+    *READY_PIPE.lock().expect("ready pipe lock") = Some(open_ready_pipe(fd)?);
+    Ok(())
 }
 
 #[cfg(unix)]
-fn write_ready(fd: i32) -> io::Result<()> {
-    use std::io::Write;
+fn open_ready_pipe(fd: i32) -> io::Result<std::fs::File> {
     use std::os::fd::FromRawFd;
-    // SAFETY: the wrapper passed this fd for us alone, and SIGNALLED hands it out once; the File closes it.
-    let mut pipe = unsafe { std::fs::File::from_raw_fd(fd) };
-    pipe.write_all(b"\n")
+    // SAFETY: the wrapper passed this fd for us alone, and the env var is gone, so nothing else claims it.
+    let inherited = unsafe { std::fs::File::from_raw_fd(fd) };
+    // try_clone dups with close-on-exec; dropping `inherited` closes the inheritable original.
+    inherited.try_clone()
 }
 
 #[cfg(not(unix))]
-fn write_ready(_fd: i32) -> io::Result<()> {
+fn open_ready_pipe(_fd: i32) -> io::Result<std::fs::File> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         format!("{READY_FD_ENV} needs a unix pipe"),
     ))
+}
+
+/// Tell the wrapper the rpcs are served: one byte on its ready pipe, then close it.
+pub(crate) fn signal_ready() -> io::Result<()> {
+    use std::io::Write;
+    match READY_PIPE.lock().expect("ready pipe lock").take() {
+        Some(mut pipe) => pipe.write_all(b"\n"),
+        None => Ok(()),
+    }
 }
 
 /// The `rpc` section, after checking the wrapper's @native_rpc methods against the module's. None when unused.
@@ -313,6 +324,7 @@ pub(crate) fn rpc_wiring_from_launch(
     launch: &serde_json::Value,
     methods: &[&str],
 ) -> io::Result<Option<RpcWiring>> {
+    take_ready_pipe()?;
     let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
     let rpc = launch.get("rpc").filter(|v| !v.is_null());
     let declared: BTreeSet<&str> = rpc
@@ -471,6 +483,40 @@ fn encode_response(id: f64, reply: &RpcReply) -> Vec<u8> {
     ]))
 }
 
+static PENDING_REPLIES: AtomicUsize = AtomicUsize::new(0);
+static REPLIES_SENT: Notify = Notify::const_new();
+
+/// A reply the transport still owes a caller; the module waits for these before it exits.
+pub(crate) struct PendingReply(());
+
+impl PendingReply {
+    pub(crate) fn new() -> Self {
+        PENDING_REPLIES.fetch_add(1, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+impl Drop for PendingReply {
+    fn drop(&mut self) {
+        if PENDING_REPLIES.fetch_sub(1, Ordering::SeqCst) == 1 {
+            REPLIES_SENT.notify_waiters();
+        }
+    }
+}
+
+/// Wait until every owed reply is sent, or its call was dropped unanswered.
+pub(crate) async fn replies_sent() {
+    loop {
+        let sent = REPLIES_SENT.notified();
+        tokio::pin!(sent);
+        sent.as_mut().enable();
+        if PENDING_REPLIES.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        sent.await;
+    }
+}
+
 /// Queue a call without waiting (a full inbox refuses it as busy); Some(answer) when the caller waits.
 pub(crate) fn admit(
     inbox: &mpsc::Sender<RpcCall>,
@@ -525,7 +571,9 @@ pub(crate) async fn serve_over_pubsub<T: Transport>(
             return;
         };
         let (publisher, topic) = (Arc::clone(&publisher), response_topic.clone());
+        let pending = PendingReply::new();
         runtime.spawn(async move {
+            let _pending = pending;
             let reply = match admitted {
                 Ok(answer) => match answer.expect("a call with an id waits").await {
                     Ok(reply) => reply,

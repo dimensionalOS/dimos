@@ -486,14 +486,18 @@ class NativeModule(Module):
         if not readable:
             raise TimeoutError(f"[{self._module_label}] did not serve its rpcs in {timeout}s")
         if not ready.read(1):
-            if self._stopping:
-                return
+            with self._stop_lock:
+                if self._stopping:
+                    return
             raise RuntimeError(f"[{self._module_label}] exited before it served its rpcs")
         if self.native_lifecycle:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"[{self._module_label}] served its rpcs too late to start in {timeout}s"
+                )
             self.rpc.call_sync(
-                f"{self._rpc_address}/{NATIVE_START}",
-                ((), {}),
-                rpc_timeout=max(deadline - time.monotonic(), 0.0),
+                f"{self._rpc_address}/{NATIVE_START}", ((), {}), rpc_timeout=remaining
             )
 
     @rpc

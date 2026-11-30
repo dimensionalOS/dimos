@@ -665,6 +665,12 @@ where
     }
 
     module.teardown().await;
+    // Unanswered calls drop with the module, so the replies owed are only those being sent.
+    drop(module);
+    drop(stop_calls);
+    if rpc.is_some() {
+        crate::rpc::replies_sent().await;
+    }
 
     // if the result was an error, handle it here
     if let Some((name, res)) = failure {

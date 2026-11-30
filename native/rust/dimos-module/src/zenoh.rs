@@ -357,7 +357,11 @@ impl Transport for ZenohTransport {
                     }
                     return;
                 }
-                runtime.spawn(answer_query(query, admitted));
+                let pending = crate::rpc::PendingReply::new();
+                runtime.spawn(async move {
+                    answer_query(query, admitted).await;
+                    drop(pending);
+                });
             })
             .background()
             .await

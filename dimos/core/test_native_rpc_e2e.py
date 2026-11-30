@@ -21,6 +21,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -104,7 +105,11 @@ def test_stop_runs_the_rust_stop_and_the_process_exits(counter: Counter, stop_ma
     counter.add(3)
     process = counter._process
     assert process is not None
+    began = time.monotonic()
     counter.stop()
+    assert time.monotonic() - began < counter.config.shutdown_timeout, (
+        "stop waited out a lost reply"
+    )
     assert process.returncode == 0
     assert stop_marker.read_text() == "stopped at 3"
 
