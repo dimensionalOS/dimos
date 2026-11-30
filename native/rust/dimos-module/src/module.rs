@@ -587,7 +587,11 @@ where
         Some(rpc) => {
             serve_rpcs::<M, T>(&transport, &rpc.name, builder.rpc_inbox).await?;
             match rpc.lifecycle {
-                true => Some(serve_lifecycle(&transport, &rpc.name).await?),
+                true => Some((
+                    serve_lifecycle_call(&transport, &rpc.name, crate::rpc::LIFECYCLE_START)
+                        .await?,
+                    serve_lifecycle_call(&transport, &rpc.name, crate::rpc::LIFECYCLE_STOP).await?,
+                )),
                 false => None,
             }
         }
@@ -597,11 +601,12 @@ where
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
 
     module.setup().await;
+    if let Some(rpc) = &rpc {
+        rpc.signal_ready()?;
+    }
 
     let (started, mut stop_calls) = match lifecycle {
         Some((mut start_calls, stop_calls)) => {
-            // The python wrapper waits for this line before it calls start.
-            info!(dimos_native_ready = true, "native module ready");
             let started = tokio::select! {
                 Some(call) = start_calls.recv() => {
                     let result = module.start().await;
@@ -667,25 +672,17 @@ where
     Ok(())
 }
 
-/// Serve the wrapper's start and stop calls, each on its own queue.
-async fn serve_lifecycle<T: Transport>(
+/// Serve the wrapper's start or stop call on a queue of its own, which holds the one call the wrapper makes.
+async fn serve_lifecycle_call<T: Transport>(
     transport: &Arc<T>,
     rpc_name: &str,
-) -> io::Result<(
-    mpsc::Receiver<crate::rpc::RpcCall>,
-    mpsc::Receiver<crate::rpc::RpcCall>,
-)> {
-    let mut queues = Vec::new();
-    for method in [crate::rpc::LIFECYCLE_START, crate::rpc::LIFECYCLE_STOP] {
-        let (tx, rx) = mpsc::channel(1);
-        Arc::clone(transport)
-            .serve_rpc(format!("{rpc_name}/{method}"), method.to_string(), tx)
-            .await?;
-        queues.push(rx);
-    }
-    let stop = queues.pop().expect("two queues");
-    let start = queues.pop().expect("two queues");
-    Ok((start, stop))
+    method: &str,
+) -> io::Result<mpsc::Receiver<crate::rpc::RpcCall>> {
+    let (tx, rx) = mpsc::channel(1);
+    Arc::clone(transport)
+        .serve_rpc(format!("{rpc_name}/{method}"), method.to_string(), tx)
+        .await?;
+    Ok(rx)
 }
 
 async fn serve_rpcs<M: Module, T: Transport>(

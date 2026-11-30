@@ -305,7 +305,7 @@ impl GainDemo {
 }
 ```
 
-`start()` launches the process, waits until it reports ready, then runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
+`start()` launches the process and waits until it serves its RPCs: the process writes one byte to a pipe the wrapper passes it, as with s6's readiness notification. This wait happens for any module with `@native_rpc` stubs, so the first call never beats the process. With `native_lifecycle`, it then runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
 
 A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_counter.rs).
 

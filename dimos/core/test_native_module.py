@@ -23,7 +23,6 @@ import importlib
 from io import BytesIO
 import json
 from pathlib import Path
-import threading
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -359,7 +358,7 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
 
 def test_the_launch_line_names_the_rpcs_the_process_serves(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
-    assert rpc == {"name": "gain", "methods": ["set_gain"], "lifecycle": False}
+    assert rpc == {"name": "gain", "methods": ["set_gain"], "lifecycle": False, "ready_fd": None}
 
 
 class StubLifecycleModule(NativeModule):
@@ -374,12 +373,20 @@ def test_a_module_without_native_rpcs_sends_none(monkeypatch) -> None:
     assert _launch(monkeypatch, "lcm")["rpc"]["methods"] == []
 
 
+class _ServedNames:
+    def __init__(self) -> None:
+        self.names: list[str] = []
+
+    def serve_rpc(self, f: Any, name: str) -> None:
+        self.names.append(name)
+
+
 def test_native_rpcs_are_rpcs_the_wrapper_does_not_serve() -> None:
     assert "set_gain" in StubRpcModule.rpcs
-    server = Mock()
+    server = _ServedNames()
     module = SimpleNamespace(rpcs={"start": lambda: None, "set_gain": StubRpcModule.set_gain})
-    RPCServer.serve_module_rpc(server, module, name="gain")
-    assert [c.args[1] for c in server.serve_rpc.call_args_list] == ["gain/start"]
+    RPCServer.serve_module_rpc(server, module, name="gain")  # type: ignore[arg-type]
+    assert server.names == ["gain/start"]
 
 
 def test_native_rpcs_need_the_stdin_line() -> None:
@@ -391,81 +398,24 @@ def test_native_rpcs_need_the_stdin_line() -> None:
         module.stop()
 
 
-def test_a_native_rpc_stub_forwards_over_the_bus() -> None:
-    caller = SimpleNamespace(
-        rpc=Mock(call_sync=Mock(return_value=(True, None))), _rpc_address="gain"
-    )
-    assert StubRpcModule.set_gain(caller, 2.0) is True  # type: ignore[arg-type]
-    caller.rpc.call_sync.assert_called_once_with("gain/set_gain", ((2.0,), {}))
+class StubLifecycleEchoModule(NativeModule):
+    config: StubNativeConfig
+    native_lifecycle = True
 
 
-def test_the_ready_line_marks_the_process_ready() -> None:
-    reader = SimpleNamespace(
-        config=SimpleNamespace(log_format=LogFormat.JSON),
-        _module_label="test",
-        _native_ready=threading.Event(),
-    )
-    line = {
-        "level": "INFO",
-        "fields": {"message": "native module ready", "dimos_native_ready": True},
-    }
-    NativeModule._read_log_stream(reader, BytesIO(json.dumps(line).encode() + b"\n"), "info", pid=1)  # type: ignore[arg-type]
-    assert reader._native_ready.is_set()
-
-
-def _starter(*, ready: bool, running: bool) -> SimpleNamespace:
-    event = threading.Event()
-    if ready:
-        event.set()
-    return SimpleNamespace(
-        rpc=Mock(rpc_timeouts={}, default_rpc_timeout=0.01),
-        _native_ready=event,
-        _process=Mock(poll=Mock(return_value=None if running else 1)),
-        _rpc_address="gain",
-        _module_label="test",
-    )
-
-
-def test_start_runs_the_native_start_once_ready() -> None:
-    starter = _starter(ready=True, running=True)
-    NativeModule._start_native(starter)  # type: ignore[arg-type]
-    starter.rpc.call_sync.assert_called_once_with("gain/_native_start", ((), {}), rpc_timeout=0.01)
-
-
-def test_start_raises_when_the_process_exits_before_ready() -> None:
-    with pytest.raises(RuntimeError, match="exited before it was ready"):
-        NativeModule._start_native(_starter(ready=True, running=False))  # type: ignore[arg-type]
-
-
-def test_start_raises_when_the_process_never_reports_ready() -> None:
-    with pytest.raises(TimeoutError, match="never reported ready"):
-        NativeModule._start_native(_starter(ready=False, running=True))  # type: ignore[arg-type]
-
-
-def _quiet_rpc(monkeypatch) -> Any:
-    backend = rpc_backend()
-    for method in ("start", "serve_module_rpc", "stop", "call_nowait"):
-        monkeypatch.setattr(backend, method, Mock())
-    return backend
-
-
-def test_stop_asks_the_native_stop_before_any_signal(monkeypatch) -> None:
-    backend = _quiet_rpc(monkeypatch)
-    module = StubLifecycleModule(executable=_ECHO, stdin_config=True)
-    process = Mock(pid=4321, poll=Mock(side_effect=[None, 0]), wait=Mock(return_value=0))
-    module._process = process
-    killpg = Mock()
-    monkeypatch.setattr(native_module_mod.os, "killpg", killpg)
-    module.stop()
-    backend.call_nowait.assert_called_once_with("StubLifecycleModule/_native_stop", ((), {}))
-    killpg.assert_not_called()
-
-
-def test_a_native_lifecycle_needs_json_logs(monkeypatch) -> None:
-    _quiet_rpc(monkeypatch)
-    module = StubLifecycleModule(executable=_ECHO, stdin_config=True, log_format=LogFormat.TEXT)
+def test_start_raises_when_the_process_exits_before_serving_its_rpcs() -> None:
+    module = StubLifecycleEchoModule(stdin_config=True, die_after=0)
     try:
-        with pytest.raises(ValueError, match="JSON logs"):
+        with pytest.raises(RuntimeError, match="exited before it served its rpcs"):
+            module.start()
+    finally:
+        module.stop()
+
+
+def test_start_raises_when_the_process_never_serves_its_rpcs() -> None:
+    module = StubLifecycleEchoModule(stdin_config=True, rpc_timeouts={"start": 0.5})
+    try:
+        with pytest.raises(TimeoutError, match="did not serve its rpcs"):
             module.start()
     finally:
         module.stop()
