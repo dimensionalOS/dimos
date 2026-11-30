@@ -87,6 +87,7 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
         learned_evidence: true,
         seed_closure_weights: Vec::new(),
         factorization_threads: 1,
+        lm_relative_error_tolerance: 1e-5,
         seed_start: Vec::new(),
         planar: false,
         landmark_warm_start_xy_variance_scale: dimos_gsc_pgo::gsc_pgo::Config::default()
@@ -188,6 +189,7 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
         learned_evidence: true,
         seed_closure_weights: Vec::new(),
         factorization_threads: 1,
+        lm_relative_error_tolerance: 1e-5,
         seed_start: Vec::new(),
         planar: false,
         landmark_warm_start_xy_variance_scale: dimos_gsc_pgo::gsc_pgo::Config::default()
@@ -349,6 +351,7 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
             learned_evidence: false,
             seed_closure_weights: Vec::new(),
             factorization_threads: 1,
+            lm_relative_error_tolerance: 1e-5,
             seed_start: Vec::new(),
             planar: false,
             landmark_warm_start_xy_variance_scale: scale,

@@ -63,6 +63,9 @@ pub struct SolveConfig {
     pub seed_closure_weights: Vec<f64>,
     /// Threads each sparse factorization and solve may use (`solve_factorization_threads`; 1 = sequential).
     pub factorization_threads: usize,
+    /// Levenberg-Marquardt's stop: a taken step (and a Huber reweighting round) lowering the cost by no more than this x
+    /// (cost + 1) ends it (`Config::solve_lm_relative_error_tolerance`).
+    pub lm_relative_error_tolerance: f64,
     /// Per keyframe, the accepted graph as an alternate start used where it fits (`solve_seed_from_accepted`); empty = none.
     pub seed_start: Vec<(Mat3, Vec3)>,
     /// `planar_pose_graph`: every keyframe's roll, pitch and z are held, and edges and priors weigh only x, y and yaw (so a
@@ -383,6 +386,7 @@ fn solve_from(
         &unary_weights,
         sightings,
         &sighting_weights,
+        config.lm_relative_error_tolerance,
     );
     let mut r2 = residual(&state);
     let mut u2 = unary_residuals(&state);
@@ -450,6 +454,7 @@ fn solve_from(
                 &unary_weights,
                 sightings,
                 &sighting_weights,
+                config.lm_relative_error_tolerance,
             );
             r2 = residual(&state);
             u2 = unary_residuals(&state);
@@ -487,6 +492,7 @@ fn solve_from(
                 &unary_weights,
                 sightings,
                 &sighting_weights,
+                config.lm_relative_error_tolerance,
             );
         }
     }
@@ -524,6 +530,7 @@ fn solve_from(
                 &unary_kept,
                 sightings,
                 &sighting_kept,
+                config.lm_relative_error_tolerance,
             );
             // IRLS: w = min(1, k / |r|) makes w r² touch Huber's ρ(r) at r, so each round lowers Σρ
             let (mut moved, mut huber_cost) = (false, 0.0);
@@ -540,8 +547,13 @@ fn solve_from(
             }
             let total = huber_cost
                 + cost(&state, odometry, &[], &[], unary, &unary_kept, sightings, &sighting_kept);
-            // the weights are a fixed point, or a round no longer lowers Σρ by more than the cost resolves
-            if !moved || objective - total <= cost_resolution(total, terms) {
+            // the weights are a fixed point, or a round lowers Σρ by no more than the LM stop's share (or what the cost
+            // resolves)
+            let drop = objective - total;
+            if !moved
+                || drop <= config.lm_relative_error_tolerance * (total + 1.0)
+                || drop <= cost_resolution(total, terms)
+            {
                 break converged;
             }
             objective = total;
@@ -619,6 +631,7 @@ fn solve_from(
             &unary_kept,
             sightings,
             &sighting_kept,
+            config.lm_relative_error_tolerance,
         );
         converged
             .then(|| {

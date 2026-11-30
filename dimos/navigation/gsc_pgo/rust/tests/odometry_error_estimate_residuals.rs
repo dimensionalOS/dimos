@@ -90,6 +90,7 @@ fn residuals_measure_translation_and_heading_noise_apart() {
         learned_evidence: true,
         seed_closure_weights: Vec::new(),
         factorization_threads: 1,
+        lm_relative_error_tolerance: 1e-5,
         seed_start: Vec::new(),
         planar: false,
         landmark_warm_start_xy_variance_scale: 0.0,

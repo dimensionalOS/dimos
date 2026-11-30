@@ -193,7 +193,8 @@ pub(crate) fn damping_diagonal(diagonal: &[f64]) -> impl Iterator<Item = f64> + 
     diagonal.iter().map(move |d| d.max(floor))
 }
 
-/// Levenberg-Marquardt (Madsen, Nielsen & Tingleff 2004, Alg. 3.16, damping D = diag(JᵀWJ)) from `state`, until the
+/// Levenberg-Marquardt (Madsen, Nielsen & Tingleff 2004, Alg. 3.16, damping D = diag(JᵀWJ)) from `state`, until a taken
+/// step lowers the cost by no more than `tolerance` x (cost + 1) (`Config::solve_lm_relative_error_tolerance`), or the
 /// undamped model sees no decrease the cost resolves (`cost_resolution`): true. False if it stalled: no damping found a
 /// step that lowers the cost while the undamped model still predicts one.
 #[allow(clippy::too_many_arguments)]
@@ -207,6 +208,7 @@ pub(crate) fn levenberg_marquardt(
     unary_weights: &[f64],
     sightings: &[Sighting],
     sighting_weights: &[f64],
+    tolerance: f64,
 ) -> bool {
     let size = pattern.size;
     let terms = 6 * (odometry.len() + closures.len() + sightings.len()) + 3 * unary.len();
@@ -257,16 +259,16 @@ pub(crate) fn levenberg_marquardt(
             if !damping.is_finite() {
                 return false;
             }
-            let tolerance = cost_resolution(current, terms);
+            let resolution = cost_resolution(current, terms);
             let Some((step, predicted)) = step_at(damping) else {
                 damping *= growth;
                 growth *= 2.0;
                 continue;
             };
-            if predicted <= tolerance {
+            if predicted <= resolution {
                 // nothing left this damping sees: a minimum if the undamped model agrees, else a stall
                 return damping == LEAST_DAMPING
-                    || step_at(LEAST_DAMPING).is_some_and(|(_, undamped)| undamped <= tolerance);
+                    || step_at(LEAST_DAMPING).is_some_and(|(_, undamped)| undamped <= resolution);
             }
             let mut trial = state.clone();
             for j in 0..trial.landmark.len() {
@@ -307,7 +309,12 @@ pub(crate) fn levenberg_marquardt(
                 damping = (damping * (1.0f64 / 3.0).max(1.0 - (2.0 * rho - 1.0).powi(3))).max(LEAST_DAMPING);
                 growth = 2.0;
                 *state = trial;
+                // the stop: this step's drop is under `tolerance` x (cost + 1) of the cost it started from
+                let small = decrease <= tolerance * (current + 1.0);
                 current = trial_cost;
+                if small {
+                    return true;
+                }
                 break;
             }
             damping *= growth;

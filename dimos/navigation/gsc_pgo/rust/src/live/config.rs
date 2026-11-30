@@ -72,6 +72,7 @@ config! {
     solve_seed_from_accepted: bool,
     solve_seed_gnc_verdicts: bool,
     solve_factorization_threads: usize,
+    solve_lm_relative_error_tolerance: f64,
     fast_match_workers: usize,
     sc_buffer_size: usize,
     verification_workers: usize,

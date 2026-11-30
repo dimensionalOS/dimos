@@ -287,6 +287,11 @@ pub struct Config {
     /// faer's parallel factorization on the shared pool took a huge_l1 solve from 11.5 s to 69 s (same graph) and gained
     /// nothing on huge_fastlio's largest.
     pub solve_factorization_threads: usize,
+    /// Levenberg-Marquardt stops once a taken step lowers the cost by no more than this x (cost + 1) (and a Huber
+    /// reweighting round likewise): the relative drop where the cost is large, the absolute drop where it is under one,
+    /// as GTSAM's LM defaults (relativeErrorTol and absoluteErrorTol both 1e-5). 1e-5 is what 0.0.6 used at every LM
+    /// call; a stop at f64's resolution instead ran up to 1,339 iterations per call on huge_l1 (a 262 s solve).
+    pub solve_lm_relative_error_tolerance: f64,
     /// Search pipeline (`schedule::closure_search`): candidate buffer -> fast-match workers; uncertain matches -> verification buffer -> workers.
     /// Rules: workers = the threads the machine can give closure search beside the scan thread and the solve; a buffer
     /// holds about the candidates that arrive while its workers are busy (past it the worst is dropped).
@@ -512,6 +517,7 @@ impl Default for Config {
             solve_seed_from_accepted: true,
             solve_seed_gnc_verdicts: false,
             solve_factorization_threads: 1,
+            solve_lm_relative_error_tolerance: 1e-5,
             fast_match_workers: 2,
             sc_buffer_size: 4,
             verification_workers: 2,
