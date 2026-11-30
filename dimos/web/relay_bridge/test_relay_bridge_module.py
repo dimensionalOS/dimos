@@ -1405,6 +1405,7 @@ def test_teleop_watchdog_deadline_and_high_water_survives_silence(teleop_bridge)
     settle(module)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=101))
+    assert wait_until(lambda: len(twists) >= 3)
     assert twists[2].linear.x == 0.3
 
 
