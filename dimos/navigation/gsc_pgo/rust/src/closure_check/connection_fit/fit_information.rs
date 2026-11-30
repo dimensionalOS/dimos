@@ -109,6 +109,95 @@ pub(crate) fn fit_information(
     Some(information.map(|row| row.map(|v| v / variance * independent / n)))
 }
 
+/// Correlation-length ladder of `fit_structure`: cells and correlogram bins at the inlier cell times 2^0 .. 2^(LADDER-1).
+pub const FIT_STRUCTURE_LADDER: usize = 5;
+
+/// Diagnostics (GSC_FIT_STRUCTURE set; no decision reads it): how a fit's inlier residuals are spread, for an estimate of
+/// the length over which point errors are correlated. Per ladder step i (cell = inlier distance x 2^i): the inliers'
+/// occupied cells, and the correlogram of their residuals (mean r_a r_b / mean r^2 over pairs whose separation falls in
+/// [cell_(i-1), cell_i), cell_(-1) = 0) on an even subsample of the inliers.
+#[derive(Clone, Debug, Default)]
+#[cfg_attr(feature = "native", derive(serde::Serialize))]
+pub struct FitStructure {
+    pub cell_m: f64,
+    pub inliers: usize,
+    pub cells: [usize; FIT_STRUCTURE_LADDER],
+    pub correlation: [f64; FIT_STRUCTURE_LADDER],
+    pub correlation_pairs: [usize; FIT_STRUCTURE_LADDER],
+    pub residual_variance: f64,
+}
+
+/// Inliers the correlogram subsamples (evenly by index; all pairs among them).
+const CORRELOGRAM_SAMPLE: usize = 512;
+
+/// Whether the fit-structure diagnostics are on (`GSC_FIT_STRUCTURE`).
+pub(crate) fn fit_structure_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GSC_FIT_STRUCTURE").is_some())
+}
+
+/// `FitStructure` of the placed `moved` points against `target` (the residual: along the target normal when
+/// point-to-plane, else the gap's length); None without inliers.
+pub(crate) fn fit_structure(
+    moved: &[[f32; 3]],
+    target: &[[f32; 3]],
+    tree: &impl NearestIndex,
+    params: &IcpParams,
+) -> Option<FitStructure> {
+    let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
+    let mut points: Vec<([f64; 3], f64)> = Vec::new();
+    for p in moved {
+        let Some((i, d)) = tree.nearest(p) else { continue };
+        if d as f64 > params.inlier_squared_distance {
+            continue;
+        }
+        let (p, q) = (p.map(|v| v as f64), target[i].map(|v| v as f64));
+        let residual = if params.point_to_plane {
+            match normal_at(i, target, tree, &normals) {
+                Some(n) => (0..3).map(|k| (p[k] - q[k]) * n[k]).sum(),
+                None => continue,
+            }
+        } else {
+            mat3::norm(&mat3::sub(&p, &q))
+        };
+        points.push((p, residual));
+    }
+    if points.is_empty() {
+        return None;
+    }
+    let cell = params.inlier_squared_distance.sqrt();
+    let mut out = FitStructure { cell_m: cell, inliers: points.len(), ..Default::default() };
+    for step in 0..FIT_STRUCTURE_LADDER {
+        let size = cell * (1u64 << step) as f64;
+        let occupied: std::collections::HashSet<[i64; 3]> =
+            points.iter().map(|(p, _)| p.map(|v| (v / size).floor() as i64)).collect();
+        out.cells[step] = occupied.len();
+    }
+    let mean_square = points.iter().map(|(_, r)| r * r).sum::<f64>() / points.len() as f64;
+    out.residual_variance = mean_square;
+    let stride = (points.len() / CORRELOGRAM_SAMPLE).max(1);
+    let sample: Vec<&([f64; 3], f64)> = points.iter().step_by(stride).collect();
+    let mut sums = [0.0; FIT_STRUCTURE_LADDER];
+    for a in 0..sample.len() {
+        for b in a + 1..sample.len() {
+            let separation = mat3::norm(&mat3::sub(&sample[a].0, &sample[b].0));
+            let Some(step) = (0..FIT_STRUCTURE_LADDER).find(|&s| separation < cell * (1u64 << s) as f64) else {
+                continue;
+            };
+            sums[step] += sample[a].1 * sample[b].1;
+            out.correlation_pairs[step] += 1;
+        }
+    }
+    for step in 0..FIT_STRUCTURE_LADDER {
+        out.correlation[step] = if out.correlation_pairs[step] > 0 && mean_square > 0.0 {
+            sums[step] / out.correlation_pairs[step] as f64 / mean_square
+        } else {
+            f64::NAN
+        };
+    }
+    Some(out)
+}
+
 /// The closure covariance's floor (`Edge` order: rotation, then translation) from the clouds' voxel grids: a cloud's offset
 /// from its grid is common to all its points, so no point count averages it out. Each grid's offset is uniform over its
 /// cell (variance r² / 12 per axis) and the two clouds' grids are independent, so their variances add; the same shared

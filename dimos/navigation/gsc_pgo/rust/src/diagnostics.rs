@@ -131,6 +131,8 @@ pub struct ClosureCandidateDiag {
     pub cloud_agreement_distance2: Vec<f64>,
     /// Each extension round against the original single fit (diagnostics: `icp_distrust` from same-pass clouds).
     pub extension_round_differences: Vec<RoundDifference>,
+    /// Each fit's structure by memo tag (GSC_FIT_STRUCTURE set; `connection_fit::fit_structure`).
+    pub fit_structures: Vec<(String, crate::closure_check::connection_fit::FitStructure)>,
     /// Search cost in seconds per step (NaN where it did not run), for fitting pre-search cost estimates.
     pub cost_lookup_s: f64,
     pub cost_begin_s: f64,
@@ -254,6 +256,7 @@ impl ClosureCandidateDiag {
             cloud_agreement: Vec::new(),
             cloud_agreement_distance2: Vec::new(),
             extension_round_differences: Vec::new(),
+            fit_structures: Vec::new(),
             cost_lookup_s: f64::NAN,
             cost_begin_s: f64::NAN,
             cost_submap_s: f64::NAN,

@@ -130,6 +130,21 @@ impl ClosureSearch {
                 self.config.closure_icp_target_resolution_m,
             ))
         }));
+        // diagnostics: the single fit's structure (`connection_fit::fit_structure`), full target, the fit's own gates
+        if crate::closure_check::connection_fit::fit_structure_on() {
+            let (source_cloud, target_cloud, target_tree) = clouds();
+            let moved = crate::pointcloud::transform_cloud(source_cloud, &icp.rotation, &icp.translation);
+            let params = IcpParams {
+                max_iterations: 0,
+                max_correspondence_distance: 0.0,
+                inlier_squared_distance: inliers,
+                point_to_plane: self.config.closure_icp_point_to_plane,
+                settled_motion: 0.0,
+            };
+            if let Some(structure) = crate::closure_check::connection_fit::fit_structure(&moved, target_cloud, target_tree, &params) {
+                self.fit_structures.lock().expect("fit structures").push(("icpr".to_string(), structure));
+            }
+        }
         timing.icp_s += t0.elapsed().as_secs_f64() - (built_s.get() - built_before);
         timing.submap_s = built_s.get();
         if let Some((source, target, _)) = clouds_cell.get() {

@@ -34,6 +34,8 @@ pub struct NeighbourFit {
     pub converged: bool,
     pub source_points: usize,
     pub target_points: usize,
+    /// The fit's structure (`connection_fit::fit_structure`), when GSC_FIT_STRUCTURE is set.
+    pub structure: Option<crate::closure_check::connection_fit::FitStructure>,
 }
 
 impl GscPgo {
@@ -60,24 +62,39 @@ impl GscPgo {
             return None;
         }
         let tree = KdTree::build(&target_cloud);
+        // the clouds' surface thickness, which sets the inlier distance, as the single fit measures it
+        let samples = search.config.closure_likelihood_width_samples;
+        let source_tree = KdTree::build(&source_cloud);
+        let thickness = [
+            crate::closure_check::connection_fit::noise_and_spacing(&source_cloud, &source_tree, samples).0,
+            crate::closure_check::connection_fit::noise_and_spacing(&target_cloud, &tree, samples).0,
+        ];
+        search.surface_variance.set(thickness[0].powi(2) + thickness[1].powi(2));
         let grid = search.single_fit_target_grid();
         let inliers = search.inlier_squared_distance(grid);
+        let params = IcpParams {
+            max_iterations: search.config.closure_icp_max_iterations as usize,
+            max_correspondence_distance: search.seed_correspondence_distance(),
+            inlier_squared_distance: inliers,
+            point_to_plane: search.config.closure_icp_point_to_plane,
+            settled_motion: search.grid_resolution(grid),
+        };
         let icp = icp_thinned(
             &source_cloud,
             &target_cloud,
             &tree,
             &mat3::identity(),
             &[0.0; 3],
-            &IcpParams {
-                max_iterations: search.config.closure_icp_max_iterations as usize,
-                max_correspondence_distance: search.seed_correspondence_distance(),
-                inlier_squared_distance: inliers,
-                point_to_plane: search.config.closure_icp_point_to_plane,
-                settled_motion: search.grid_resolution(grid),
-            },
+            &params,
             None,
             search.config.closure_icp_target_resolution_m,
         );
+        let structure = crate::closure_check::connection_fit::fit_structure_on()
+            .then(|| {
+                let moved = crate::pointcloud::transform_cloud(&source_cloud, &icp.rotation, &icp.translation);
+                crate::closure_check::connection_fit::fit_structure(&moved, &target_cloud, &tree, &params)
+            })
+            .flatten();
         let (rotation, translation) = search.measured_onto(source - 1, &icp.rotation, &icp.translation);
         let target = (search.key_poses.rotation(source - 1), search.key_poses.position(source - 1));
         let information = crate::closure_check::alignment_memo::closure_information(
@@ -98,6 +115,7 @@ impl GscPgo {
             converged: icp.converged,
             source_points: source_cloud.len(),
             target_points: target_cloud.len(),
+            structure,
         })
     }
 }

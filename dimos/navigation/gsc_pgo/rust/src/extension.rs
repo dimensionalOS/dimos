@@ -47,9 +47,11 @@ impl PendingExtension {
     pub(crate) fn run(self) -> ClosureSearchResult {
         let fast_s = self.fast_s;
         let dumps = self.search.dump_s.clone();
+        let structures = self.search.fit_structures.clone();
         let dumped_before = *dumps.lock().expect("dump seconds");
         let started = std::time::Instant::now();
         let mut result = self.extend();
+        result.diag.fit_structures.extend(std::mem::take(&mut *structures.lock().expect("fit structures")));
         let dumped = *dumps.lock().expect("dump seconds") - dumped_before;
         result.timing.search_s = fast_s + started.elapsed().as_secs_f64() - dumped;
         result.finalize_costs();
@@ -277,6 +279,13 @@ impl ClosureSearch {
             );
             let target_points = place.stack.index.points();
             let icp = icp(&source, target_points, &place.stack.index, &place.first.rotation, &place.first.translation, params);
+            // diagnostics: the target place's round fits only (look-alikes' tags start "la")
+            if crate::closure_check::connection_fit::fit_structure_on() && tag.starts_with("xi") {
+                let moved = transform_cloud(&source, &icp.rotation, &icp.translation);
+                if let Some(structure) = crate::closure_check::connection_fit::fit_structure(&moved, target_points, &place.stack.index, params) {
+                    self.fit_structures.lock().expect("fit structures").push((tag.to_string(), structure));
+                }
+            }
             if !self.config.closure_icp_dump_dir.is_empty() {
                 let t0 = std::time::Instant::now();
                 dump_icp(

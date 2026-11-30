@@ -70,6 +70,8 @@ pub struct ClosureSearch {
     pub(crate) surface_variance: SharedF64,
     /// Every debug dump's seconds in this search (`closure_icp_dump_dir`), left out of `TimingStats::search_s`.
     pub(crate) dump_s: Arc<std::sync::Mutex<f64>>,
+    /// Diagnostics (`connection_fit::fit_structure_on`): each fit's structure, by memo tag ("icpr" single, "xi<j>" round).
+    pub(crate) fit_structures: Arc<std::sync::Mutex<Vec<(String, crate::closure_check::connection_fit::FitStructure)>>>,
     /// The keyframes' mean scan reach (m), which spaces an extension's separate source clouds.
     pub(crate) mean_reach: f64,
     /// Where the search reports each extension round's start and end.
@@ -154,17 +156,21 @@ impl ClosureSearch {
     /// Fast match (`schedule::closure_search`): up to the extension; a clear pass/fail is decided here, else `SearchStage::Extend`.
     pub(crate) fn run_stage(mut self) -> SearchStage {
         let (started, dumps) = (std::time::Instant::now(), self.dump_s.clone());
+        let structures = self.fit_structures.clone();
         self.prepare();
         let stage = self.search_stage();
         let seconds = started.elapsed().as_secs_f64() - *dumps.lock().expect("dump seconds");
+        let taken = std::mem::take(&mut *structures.lock().expect("fit structures"));
         match stage {
             SearchStage::Done(mut result) => {
                 result.timing.search_s = seconds;
                 result.finalize_costs();
+                result.diag.fit_structures.extend(taken);
                 SearchStage::Done(result)
             }
             SearchStage::Extend(mut pending) => {
                 pending.fast_s = seconds;
+                pending.diag.fit_structures.extend(taken);
                 SearchStage::Extend(pending)
             }
         }
@@ -542,6 +548,7 @@ impl GscPgo {
             debug_io_s: SharedF64::new(0.0),
             surface_variance: SharedF64::new(f64::NAN),
             dump_s: Arc::new(std::sync::Mutex::new(0.0)),
+            fit_structures: Arc::new(std::sync::Mutex::new(Vec::new())),
             progress: None,
             mean_reach: if self.keyframe_reach.1 > 0 {
                 self.keyframe_reach.0 / self.keyframe_reach.1 as f64

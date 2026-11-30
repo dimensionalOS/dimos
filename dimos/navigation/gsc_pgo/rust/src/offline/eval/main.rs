@@ -550,6 +550,7 @@ fn run() -> Result<(), String> {
                         "source": fit.source, "rotation": fit.rotation, "translation": fit.translation,
                         "covariance": fit.covariance, "converged": fit.converged,
                         "source_points": fit.source_points, "target_points": fit.target_points,
+                        "structure": fit.structure,
                     })
                     .to_string(),
                 );
