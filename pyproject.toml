@@ -888,6 +888,8 @@ ignore = [
     "*/package-lock.json",
     "Cargo.lock",
     "*/Cargo.lock",
+    # A robot's USD layer stays text, out of LFS, so it diffs; its meshes are in LFS.
+    "dimos/robot/*/*/assets/*.usda",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",

@@ -91,8 +91,8 @@ impl MapConfig {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct BodyMaskConfig {
-    /// The URDF's xml (fetched from the robot's hardware files before launch); empty cuts nothing.
-    urdf: String,
+    /// The robot's USD (hardware.usda, fetched from its hardware module before launch); empty cuts nothing.
+    usd: String,
     /// m added around every collision shape.
     padding_m: f64,
     /// Links to cut; empty cuts every link with collision geometry.
@@ -281,12 +281,12 @@ impl DimSlam {
             }
         }
         let mask = &self.config.body_mask;
-        if mask.urdf.is_empty() {
+        if mask.usd.is_empty() {
             return;
         }
         let links = (!mask.links.is_empty()).then(|| mask.links.clone());
-        match Body::from_urdf(
-            &mask.urdf,
+        match Body::from_usd(
+            &mask.usd,
             &Options {
                 padding_m: mask.padding_m,
                 links,

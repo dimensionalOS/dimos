@@ -96,6 +96,7 @@ dock_pose = "geometry_msgs.PoseStamped"
 dock_cmd = "std_msgs.String"
 dock_obstacle = "std_msgs.Float32"
 charge_manager_config = "std_msgs.String"
+hardware_file_request = "std_msgs.String"
 
 [package.metadata.dimos.module.m20_controller.outputs]
 joint_state = "sensor_msgs.JointState"
@@ -110,6 +111,7 @@ body_height = "std_msgs.Float32"
 controller_report = "std_msgs.String"
 hes_status = "std_msgs.Int32"
 hardware_estop = "std_msgs.Bool"
+hardware_file_response = "files.File"
 
 [package.metadata.dimos.module.m20_dock_detector]
 path = "m20_controller::dock::detector_module::M20DockDetector"
