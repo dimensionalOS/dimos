@@ -92,10 +92,14 @@ impl ModuleEntry {
 }
 
 fn prepare_module<M: Module>(section: &Value) -> io::Result<Prepared> {
-    let (mut topics, config) = parse_config_value::<M::Config>(section)?;
+    if !M::rpc_names().is_empty() {
+        return Err(invalid(format!(
+            "it serves #[rpc_methods] {:?}, but a baked host does not serve rpcs yet",
+            M::rpc_names()
+        )));
+    }
+    let (topics, config) = parse_config_value::<M::Config>(section)?;
     validate_config(&config)?;
-    let register = topics.remove(crate::rpc::MODULE_REGISTER);
-    let rpc = crate::rpc::rpc_wiring_from_launch(section, register, M::rpc_names())?;
     let module_topics = topics.clone();
     Ok(Prepared {
         topics,
@@ -104,7 +108,7 @@ fn prepare_module<M: Module>(section: &Value) -> io::Result<Prepared> {
                 transport,
                 module_topics,
                 config,
-                rpc,
+                None,
                 shutdown,
             ))
         }),
@@ -336,7 +340,6 @@ fn prepare_all(spec: &HostSpec, stdin: &Value) -> io::Result<Vec<Prepared>> {
         let merged = json!({
             "topics": merge_topics(defaults.get(entry.name), section.get("topics")),
             "config": section.get("config").cloned().unwrap_or(Value::Null),
-            "rpc": section.get("rpc").cloned().unwrap_or(Value::Null),
         });
         let one = (entry.prepare)(&merged)
             .map_err(|e| invalid(format!("module `{}`: {e}", entry.name)))?;

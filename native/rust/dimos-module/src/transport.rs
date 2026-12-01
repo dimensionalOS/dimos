@@ -92,36 +92,17 @@ type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// its modules are monomorphized one by one but share a single session.
 pub(crate) trait DynTransport: Send + Sync + 'static {
     fn publish_dyn<'a>(&'a self, channel: &'a str, data: Vec<u8>) -> BoxFuture<'a, io::Result<()>>;
-    fn publish_once_heard_dyn<'a>(
-        &'a self,
-        channel: &'a str,
-        data: Vec<u8>,
-    ) -> BoxFuture<'a, io::Result<()>>;
     fn subscribe_dyn<'a>(
         &'a self,
         channel: &'a str,
         on_msg: Dispatch,
     ) -> BoxFuture<'a, io::Result<()>>;
     fn set_publisher_qos_dyn(&self, qos: &serde_json::Value);
-    fn serve_rpc_dyn(
-        self: Arc<Self>,
-        address: RpcAddress,
-        method: String,
-        inbox: mpsc::UnboundedSender<RpcCall>,
-    ) -> BoxFuture<'static, io::Result<()>>;
 }
 
 impl<T: Transport> DynTransport for T {
     fn publish_dyn<'a>(&'a self, channel: &'a str, data: Vec<u8>) -> BoxFuture<'a, io::Result<()>> {
         Box::pin(self.publish(channel, data))
-    }
-
-    fn publish_once_heard_dyn<'a>(
-        &'a self,
-        channel: &'a str,
-        data: Vec<u8>,
-    ) -> BoxFuture<'a, io::Result<()>> {
-        Box::pin(self.publish_once_heard(channel, data))
     }
 
     fn subscribe_dyn<'a>(
@@ -134,15 +115,6 @@ impl<T: Transport> DynTransport for T {
 
     fn set_publisher_qos_dyn(&self, qos: &serde_json::Value) {
         self.set_publisher_qos(qos)
-    }
-
-    fn serve_rpc_dyn(
-        self: Arc<Self>,
-        address: RpcAddress,
-        method: String,
-        inbox: mpsc::UnboundedSender<RpcCall>,
-    ) -> BoxFuture<'static, io::Result<()>> {
-        Box::pin(self.serve_rpc(address, method, inbox))
     }
 }
 
@@ -163,26 +135,11 @@ impl Transport for SharedTransport {
         self.0.publish_dyn(channel, data).await
     }
 
-    async fn publish_once_heard(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
-        self.0.publish_once_heard_dyn(channel, data).await
-    }
-
     async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {
         self.0.subscribe_dyn(channel, on_msg).await
     }
 
     fn set_publisher_qos(&self, qos: &serde_json::Value) {
         self.0.set_publisher_qos_dyn(qos)
-    }
-
-    async fn serve_rpc(
-        self: Arc<Self>,
-        address: RpcAddress,
-        method: String,
-        inbox: mpsc::UnboundedSender<RpcCall>,
-    ) -> io::Result<()> {
-        Arc::clone(&self.0)
-            .serve_rpc_dyn(address, method, inbox)
-            .await
     }
 }
