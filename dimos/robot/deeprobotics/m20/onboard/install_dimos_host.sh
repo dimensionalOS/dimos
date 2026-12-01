@@ -8,8 +8,7 @@
 #
 # gos is the Host the blueprint root places its own modules on. It runs from the checkout itself (its full
 # venv: the GOS modules need more than the boards' base install), configured by its unit's environment
-# rather than a .env in the checkout, and its CPUAffinity keeps them off the cores m20 gives DimSLAM
-# alone when it runs there (M20_SLAM_BOARD=gos, constants.py GOS_SLAM_CPUS); with dimSLAM on NOS, every core.
+# rather than a .env in the checkout, on every core (dimSLAM runs on NOS).
 #
 # Layout: GOS builds the venv once at $dest (the same path the boards use, so the venv's
 # absolute paths hold), then rsyncs checkout + venv + uv + uv's Python to each board. The
@@ -32,13 +31,8 @@ src="${DIMOS_CHECKOUT:-$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/d
 dest=/var/opt/robot/data/dimos_host
 boards=("$@")
 [ ${#boards[@]} -gt 0 ] || boards=(aos nos)
-# Where m20 runs dimSLAM (its M20Slam choice): on GOS it has cores 4-5 alone (constants.GOS_SLAM_CPUS), so the
-# GOS Host and every module it starts stay off them; on NOS (the default) the GOS Host gets every core.
-case "${M20_SLAM_BOARD:-nos}" in
-    gos) gos_cpus=0-3,6-7 ;;
-    nos) gos_cpus=0-7 ;;
-    *) echo "M20_SLAM_BOARD is gos or nos, not ${M20_SLAM_BOARD}" >&2; exit 1 ;;
-esac
+# dimSLAM runs on NOS, so the GOS Host gets every core.
+gos_cpus=0-7
 sudo_pass="${M20_SUDO_PASS-}"
 [ -n "$sudo_pass" ] || sudo_pass="'"
 
