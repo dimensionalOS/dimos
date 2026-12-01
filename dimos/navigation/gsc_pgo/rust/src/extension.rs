@@ -432,6 +432,7 @@ impl ClosureSearch {
         if !places.is_empty() {
             if let Some(verdict) = place_verdict(single_margin, base, range.at(0)) {
                 let verdict = verdict.then(|| first.clone());
+                (diag.decision_margin, diag.decision_base, diag.decision_step) = (single_margin, base, 0);
                 if !record_all {
                     return verdict;
                 }
@@ -598,6 +599,9 @@ impl ClosureSearch {
             diag.extended_confidence = 1.0 - (-(odds + agreement).max(0.0)).exp();
             if let Some(verdict) = place_verdict(margin, base, range.at(step)) {
                 let verdict = verdict.then(|| first.clone());
+                if found.is_none() {
+                    (diag.decision_margin, diag.decision_base, diag.decision_step) = (margin, base, step);
+                }
                 if !record_all {
                     return verdict;
                 }
@@ -606,7 +610,10 @@ impl ClosureSearch {
         }
         match found {
             Some(verdict) => verdict,
-            None if agreement > f64::NEG_INFINITY => accept(margin),
+            None if agreement > f64::NEG_INFINITY => {
+                (diag.decision_margin, diag.decision_base, diag.decision_step) = (margin, base, diag.extension_clouds_used);
+                accept(margin)
+            }
             None => None,
         }
     }

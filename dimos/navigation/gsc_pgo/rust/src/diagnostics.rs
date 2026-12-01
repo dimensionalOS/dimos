@@ -103,6 +103,10 @@ pub struct ClosureCandidateDiag {
     pub extended_inliers: usize,
     pub extended_fitness: f64,
     pub extended_confidence: f64,
+    /// The extension's margin (nats), its prior cost and its round (0 = single scans) where the verdict was made. NaN / 0 if none.
+    pub decision_margin: f64,
+    pub decision_base: f64,
+    pub decision_step: usize,
     /// Extension confidence ratio per cloud (its own evidence / its round's bar, yank units), single scan first.
     pub cloud_ratios: Vec<f64>,
     /// The single scan's and every extension cloud's fit evidence summed (nats); the score is this plus agreement over the bar.
@@ -241,6 +245,9 @@ impl ClosureCandidateDiag {
             extended_inliers: 0,
             extended_fitness: f64::NAN,
             extended_confidence: f64::NAN,
+            decision_margin: f64::NAN,
+            decision_base: f64::NAN,
+            decision_step: 0,
             cloud_ratios: Vec::new(),
             extension_evidence: f64::NAN,
             look_alike_keyframes: Vec::new(),
