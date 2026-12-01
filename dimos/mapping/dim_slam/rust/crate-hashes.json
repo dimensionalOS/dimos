@@ -1,8 +1,8 @@
 {
-  "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#dim_slam@0.1.0": "1f2pgm5xhzqbg56dsjbspf3kb571s6kpx1q0am1z80mxnn90p2cx",
-  "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#dimos-lcm@0.1.0": "0zzaszjhsxkx6shc7jzy3y58hr989f29m74p57x86dgsr7h32s8q",
-  "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#lcm-msgs@0.1.0": "0zzaszjhsxkx6shc7jzy3y58hr989f29m74p57x86dgsr7h32s8q",
-  "git+https://github.com/dimensionalOS/dimos?rev=5eb9e7ae757a82f3481d537a86f3a96884c77fb1#dimos-module-macros@0.1.0": "0ryxp8nhbp8di499h9q3vxq5vakxmmmxj69l0i5inp6ad4w40cj5",
-  "git+https://github.com/dimensionalOS/dimos?rev=5eb9e7ae757a82f3481d537a86f3a96884c77fb1#dimos-module@0.1.0": "0ryxp8nhbp8di499h9q3vxq5vakxmmmxj69l0i5inp6ad4w40cj5",
-  "git+https://github.com/jeff-hykin/urdf-body-filter-rust?rev=dc2da358c11c19153190a0bb22f461cbe269459f#urdf-body-filter@0.1.1": "1dl1xqbbwkbi5kl2fm3g57acnhjl15zjf1wp3jxvi4j85vqq0di2"
+  "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#dim_slam@0.1.0": "sha256-7MPIkjovAxkxWZSyj2DPeHJrNZNNQygkvsnR+m11Cl4=",
+  "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#dimos-lcm@0.1.0": "sha256-GGkx4Mn6NYP6KZecmoRLKGWIih/+y8OgNn12DeXX6n8=",
+  "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#lcm-msgs@0.1.0": "sha256-GGkx4Mn6NYP6KZecmoRLKGWIih/+y8OgNn12DeXX6n8=",
+  "git+https://github.com/dimensionalOS/dimos?rev=5eb9e7ae757a82f3481d537a86f3a96884c77fb1#dimos-module-macros@0.1.0": "sha256-RTJAOGnKXBtLBDQZ2WutfapdcN8DJ5gSiQ3dBS263Wc=",
+  "git+https://github.com/dimensionalOS/dimos?rev=5eb9e7ae757a82f3481d537a86f3a96884c77fb1#dimos-module@0.1.0": "sha256-RTJAOGnKXBtLBDQZ2WutfapdcN8DJ5gSiQ3dBS263Wc=",
+  "git+https://github.com/jeff-hykin/urdf-body-filter-rust?rev=8b7b991fa662343522a43d8805844b3a1fc90d88#urdf-body-filter@0.2.0": "sha256-tx9eXhkvB2xxltq9iToSSr1DqkRwHah4X8Yb1BnXgE8="
 }
