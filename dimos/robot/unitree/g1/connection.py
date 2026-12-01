@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from enum import IntEnum
 import json
+import math
 import threading
 import time
 from typing import Any
@@ -53,6 +54,8 @@ class G1ConnectionConfig(ModuleConfig):
     network_interface: str = "eth0"
     motion_mode: str = "ai"  # the motion-switcher service the locomotion client needs
     command_ttl_s: float = Field(default=0.3, gt=0.0)  # the robot stops this long after a command
+    in_place_max_linear: float = Field(default=0.08, ge=0.0)  # m/s, a slower turn is in place
+    in_place_turn_floor: float = Field(default=0.9, ge=0.0)  # rad/s, slower ones only flex the legs
     state_poll_hz: float = Field(default=5.0, gt=0.0)
     state_max_age_s: float = Field(default=0.5, gt=0.0)  # older state closes the velocity gate
     transition_timeout_s: float = Field(default=10.0, gt=0.0)
@@ -65,7 +68,8 @@ class G1Connection(Module):
     The gantry start is three operator steps, each called once the robot is physically
     ready for it: ``damp()``, ``ready()`` with the feet on the floor, then ``walk()``
     with the gantry slack. Velocity reaches the robot only while it is walking, and
-    each command expires on the robot after ``command_ttl_s``.
+    each command expires on the robot after ``command_ttl_s``. A turn in place is
+    sent at ``in_place_turn_floor`` or faster.
     """
 
     config: G1ConnectionConfig
@@ -174,7 +178,14 @@ class G1Connection(Module):
                 and time.monotonic() - self._state_at <= self.config.state_max_age_s
             )
         if walking:
-            self._set_velocity(twist.linear.x, twist.linear.y, twist.angular.z, moving=True)
+            self._set_velocity(twist.linear.x, twist.linear.y, self._turn_rate(twist), moving=True)
+
+    def _turn_rate(self, twist: Twist) -> float:
+        wz = twist.angular.z
+        in_place = math.hypot(twist.linear.x, twist.linear.y) < self.config.in_place_max_linear
+        if wz == 0.0 or not in_place or abs(wz) >= self.config.in_place_turn_floor:
+            return wz
+        return math.copysign(self.config.in_place_turn_floor, wz)
 
     def _set_velocity(self, vx: float, vy: float, wz: float, moving: bool = False) -> None:
         with self._sdk_lock:
