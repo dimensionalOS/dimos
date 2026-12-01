@@ -235,6 +235,11 @@ pub struct Config {
     /// Rule: the offset between two visits' paths at which their scans still share most of their structure (under the
     /// scan reach; a corridor's width indoors).
     pub closure_search_radius: f64,
+    /// A closure's noise also counts where its fit would land from other starts (Brossard, Bonnabel & Barrau, RA-L 2020,
+    /// "A New Approach to 3D ICP Covariance Estimation"): the fit reruns from unscented sigma points of the start's
+    /// uncertainty (position uniform within `closure_search_radius`, yaw within one scan-context sector) and the spread of
+    /// where it lands adds to the fit's own covariance (false = the fit's covariance alone).
+    pub closure_noise_init_spread: bool,
     /// Point-to-plane closure ICP (false = point-to-point).
     pub closure_icp_point_to_plane: bool,
     /// Single-scan ICP aligns against the target voxelized at this (m; fitness/overlap still use the full target); 0 =
@@ -509,6 +514,7 @@ impl Default for Config {
             keyframe_min_rotation_degrees: 10.0,
             keyframe_min_distance_meters: 0.5,
             closure_search_radius: 3.0,
+            closure_noise_init_spread: false,
             closure_icp_point_to_plane: true,
             closure_icp_target_resolution_m: 0.15,
             closure_icp_early_stop: true,
