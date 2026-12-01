@@ -44,6 +44,11 @@ pub enum GncBentState {
 /// GNC's μ grows by this factor per round: Yang et al. 2020's and GTSAM's GncParams lambdaStep (1.4). 2 skipped past
 /// the cheaper verdict set on huge_l1 (kept a wrong closure over four right ones, TLS objective 453 vs 404).
 const MU_GROWTH: f64 = 1.4;
+/// GTSAM's GncParams defaults (TLS, linear schedule): the least starting μ (initializeLambda), the relative cost change
+/// that stops GNC, and its round cap.
+const GTSAM_LEAST_START_MU: f64 = 1e-6;
+const GTSAM_RELATIVE_COST_TOL: f64 = 1e-5;
+const GTSAM_MAX_ITERATIONS: usize = 100;
 
 #[derive(Clone)]
 pub struct SolveConfig {
@@ -393,7 +398,7 @@ fn solve_from(
         .into_iter()
         .flatten()
         .fold(f64::INFINITY, f64::min)
-        .max(f64::MIN_POSITIVE);
+        .max(GTSAM_LEAST_START_MU);
         // the μ from which residual r's TLS weight is 0 or 1: r <= μ/(μ+1) c̄² or r >= (μ+1)/μ c̄² (never, at r = c̄²)
         let settles_at = |r: f64, threshold: f64| {
             if r < threshold {
@@ -413,8 +418,16 @@ fn solve_from(
         };
         // until every weight settles, or μ passes 2/ε: the band (μ/(μ+1), (μ+1)/μ)·c̄² is then narrower than f64 resolves
         // around c̄², so only a residual exactly at its cutoff can still be between (the verdict below decides it)
-        gnc_stop = "at_resolution";
-        while mu < 2.0 / f64::EPSILON {
+        // GTSAM's GncOptimizer stops: every weight 0 or 1, the weighted cost changing by under GTSAM_RELATIVE_COST_TOL
+        // of the last round's, or GTSAM_MAX_ITERATIONS rounds. Not its weightsTol (1e-4): at the start μ a closure far past
+        // its cutoff weighs under 1e-4, so with large drift every round-one weight reads as settled and GNC stops having
+        // judged nothing (huge_l1: all closures out from the first round on)
+        let weighted_cost = |state: &State, weights: &[f64], unary_weights: &[f64], sighting_weights: &[f64]| -> f64 {
+            cost_parts(state, odometry, closures, weights, unary, unary_weights, sightings, sighting_weights).iter().sum()
+        };
+        let mut previous_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
+        gnc_stop = "max_iterations";
+        while gnc_iterations < GTSAM_MAX_ITERATIONS {
             gnc_iterations += 1;
             gnc_mu = mu;
             for (w, &r) in weights.iter_mut().zip(&r2) {
@@ -447,17 +460,18 @@ fn solve_from(
             r2 = residual(&state);
             u2 = unary_residuals(&state);
             s2 = sighting_residuals(&state);
-            // GTSAM's GncOptimizer stop: every weight this round solved with is 0 or 1 (the TLS weights are exactly
-            // binary outside their band, so no tolerance)
             let settled = weights
                 .iter()
                 .chain(&unary_weights)
                 .chain(&sighting_weights)
                 .all(|&w| w == 0.0 || w == 1.0);
-            if settled {
-                gnc_stop = "converged";
+            let round_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
+            // (GTSAM floors the previous cost at 1e-7)
+            if settled || (round_cost - previous_cost).abs() / previous_cost.max(1e-7) < GTSAM_RELATIVE_COST_TOL {
+                gnc_stop = if settled { "converged" } else { "cost_converged" };
                 break;
             }
+            previous_cost = round_cost;
             mu *= MU_GROWTH;
         }
     } else if seeded_out.iter().any(|&out| out) {
