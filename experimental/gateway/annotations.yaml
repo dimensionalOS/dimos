@@ -474,9 +474,6 @@ robots:
           - *robot_or_simulator
           - global: robot_ip
             when: {simulation: ''}
-        unitree-g1-record:
-          title: G1 recording
-          description: Drive a G1 and record what it sees (needs the Unitree SDK).
         unitree-g1-replay-mesh:
           title: G1 RGB-D mesh replay
           description: 'Replays a G1 recording and reconstructs a colored 3D triangle mesh from its RealSense RGB-D stream: no robot needed.'
