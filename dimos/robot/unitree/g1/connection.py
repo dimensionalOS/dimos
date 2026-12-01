@@ -51,6 +51,8 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
+_COMMAND_TTL_S = 0.3
+
 G1_BASE_JOINTS: tuple[str, str, str] = ("g1/base_forward", "g1/base_lateral", "g1/base_turn")
 # The fastest body speeds a command may ask for, in m/s, m/s and rad/s.
 _TOP_SPEEDS = (2.0, 1.0, 2.0)
@@ -92,11 +94,13 @@ class G1ConnectionConfig(ConnectionConfig):
     source: str = "g1"
     model: RobotModel | None = G1_BASE_MODEL
     joint_commands: dict[str, tuple[Interface, ...]] = G1_BASE_JOINT_COMMANDS
-    deadman_timeout_s: float = 0.3  # as long as command_ttl_s, the same stop from this side
+    deadman_timeout_s: float = _COMMAND_TTL_S  # matches command_ttl_s
     network_interface: str = "eth0"
     motion_mode: str = "ai"  # the motion-switcher service the locomotion client needs
-    command_ttl_s: float = Field(default=0.3, gt=0.0)  # the robot stops this long after a command
-    in_place_max_linear: float = Field(default=0.08, ge=0.0)  # m/s, a slower turn is in place
+    # The robot stops this long after a command.
+    command_ttl_s: float = Field(default=_COMMAND_TTL_S, gt=0.0)
+    # In m/s. A turn with less linear speed than this is in place.
+    in_place_max_linear: float = Field(default=0.08, ge=0.0)
     in_place_turn_floor: float = Field(default=0.9, ge=0.0)  # rad/s, slower ones only flex the legs
     state_poll_hz: float = Field(default=5.0, gt=0.0)
     state_max_age_s: float = Field(default=0.5, gt=0.0)  # older state closes the velocity gate
@@ -130,8 +134,8 @@ class G1Connection(ConnectionModule):
         # Both set by connect().
         self._loco: LocoClient
         self._get_fsm_id_api: int
-        # Held around every SDK call, and guards _state and _state_at.
-        self._sdk_lock = threading.Lock()
+        # Guards _state and _state_at, and keeps loco_state in their order.
+        self._state_lock = threading.Lock()
         self._state: int | None = None
         self._state_at = -float("inf")
         self._stop_event = threading.Event()
@@ -174,7 +178,10 @@ class G1Connection(ConnectionModule):
     @rpc
     def damp(self) -> bool:
         """Go limp but resisting motion. The gantry must be holding the robot."""
-        self.stop_movement()
+        try:
+            self.halt()
+        except Exception as e:
+            logger.warning("G1 did not take zero velocity before damp", error=str(e))
         return self._transition(LocoState.DAMP, allowed_from=None)
 
     @rpc
@@ -190,8 +197,7 @@ class G1Connection(ConnectionModule):
     @rpc
     def stop_movement(self) -> None:
         """Command zero velocity. The robot keeps its current mode."""
-        with self._hardware_lock:
-            self._call_halt()
+        self.halt()
 
     @rpc
     def get_state(self) -> str:
@@ -209,21 +215,20 @@ class G1Connection(ConnectionModule):
 
     def write(self, values: Values) -> None:
         vx, vy, wz = (values.get(f"{joint}/{Interface.VELOCITY}", 0.0) for joint in G1_BASE_JOINTS)
-        with self._sdk_lock:
+        with self._state_lock:
             state = self._state
             if time.monotonic() - self._state_at > self.config.state_max_age_s:
                 state = None
-            if state == LocoState.WALKING:
-                self._set_velocity(vx, vy, self._turn_rate(vx, vy, wz))
         if state != LocoState.WALKING:
             self._report(f"velocity dropped: the G1 is in {_state_name(state)}", rejection=True)
+            return
+        self._set_velocity(vx, vy, self._turn_rate(vx, vy, wz))
 
     def halt(self) -> None:
-        with self._sdk_lock:
-            self._set_velocity(0.0, 0.0, 0.0)
+        self._set_velocity(0.0, 0.0, 0.0)
 
     def _set_velocity(self, vx: float, vy: float, wz: float) -> None:
-        """Send body speeds that expire after ``command_ttl_s``. The caller holds the SDK lock."""
+        """Send body speeds that expire after ``command_ttl_s``."""
         code = self._loco.SetVelocity(vx, vy, wz, self.config.command_ttl_s)
         if code != 0:
             raise RuntimeError(f"SetVelocity returned {code}")
@@ -247,8 +252,7 @@ class G1Connection(ConnectionModule):
                 allowed=allowed,
             )
             return False
-        with self._sdk_lock:
-            code = self._loco.SetFsmId(int(target))
+        code = self._loco.SetFsmId(int(target))
         if code != 0:
             logger.error("G1 SetFsmId failed", target=target.name, code=code)
             return False
@@ -265,20 +269,22 @@ class G1Connection(ConnectionModule):
 
     def _read_state(self) -> int | None:
         state: int | None = None
-        with self._sdk_lock:
-            try:
-                code, data = self._loco._Call(self._get_fsm_id_api, "{}")
-                if code == 0 and data:
-                    state = int(json.loads(data)["data"])
-                else:
-                    logger.warning("G1 state query failed", code=code)
-            except Exception as e:
-                logger.warning("G1 state query failed", error=str(e))
-            changed = state != self._state
-            self._state = state
-            self._state_at = time.monotonic()
-        if changed and state is not None:
-            self.loco_state.publish(Int32(state))
+        asked_at = time.monotonic()
+        try:
+            code, data = self._loco._Call(self._get_fsm_id_api, "{}")
+            if code == 0 and data:
+                state = int(json.loads(data)["data"])
+            else:
+                logger.warning("G1 state query failed", code=code)
+        except Exception as e:
+            logger.warning("G1 state query failed", error=str(e))
+        with self._state_lock:
+            # An answer to an older question than the stored one says nothing new.
+            if asked_at > self._state_at:
+                changed = state != self._state
+                self._state, self._state_at = state, asked_at
+                if changed and state is not None:
+                    self.loco_state.publish(Int32(state))
         return state
 
     def _state_loop(self) -> None:
@@ -304,7 +310,10 @@ class G1Connection(ConnectionModule):
 
     def _ensure_motion_mode(self, switcher: MotionSwitcherClient) -> None:
         code, result = switcher.CheckMode()
-        active = result.get("name", "") if code == 0 and result else ""
+        if code != 0:
+            logger.error("G1 CheckMode failed. Leaving the motion mode as it is", code=code)
+            return
+        active = result.get("name", "") if result else ""
         if active == self.config.motion_mode:
             return
         if active:
