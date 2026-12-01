@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -37,3 +39,16 @@ def test_frames_read_coordinator_joint_state_when_joint_state_is_empty(tmp_path:
 
     assert first.joints == {"fl_knee_joint": 0.3}
     assert second.joints == {"fl_knee_joint": 0.9}
+
+
+def test_frames_does_not_add_a_ground_truth_stream(tmp_path: Path) -> None:
+    recording = tmp_path / "memory.db"
+    with SqliteStore(path=str(recording)) as store:
+        state = JointState(ts=1.0, name=["fl_knee_joint"], position=[0.3])
+        store.stream("joint_state", JointState).append(state, ts=1.0)
+    original = recording.read_bytes()
+
+    with pytest.raises(ValueError, match="no ground_truth"):
+        frames(recording)
+
+    assert recording.read_bytes() == original

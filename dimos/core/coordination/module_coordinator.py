@@ -906,7 +906,7 @@ def _coerce_transport_to_backend(transport: Transport[Any]) -> Transport[Any]:
 
     # Strip the zenoh namespace back to the logical name; the factory re-applies the right one.
     logical = next((raw[len(p) :] for p in (prefix, "dimos/") if raw.startswith(p)), raw)
-    return make_transport(logical, msg_type)
+    return make_transport(logical, msg_type, qos=is_zenoh and transport.cbor_encode()["qos"])
 
 
 def _materialize_transports(
