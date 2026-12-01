@@ -97,6 +97,12 @@ fn main() {
             )
         })
         .collect();
+    // `--drop s:t,...`: those closures (source:target) left out, to price a verdict set GNC did not pick
+    let dropped: Vec<(usize, usize)> = option("--drop").map_or(Vec::new(), |list| {
+        list.split(',').map(|p| p.split_once(':').map(|(s, t)| (s.parse().unwrap(), t.parse().unwrap())).unwrap()).collect()
+    });
+    let kept_index: Vec<bool> = closures.iter().map(|e| !dropped.contains(&(e.to, e.from))).collect();
+    let closures: Vec<Edge> = closures.into_iter().zip(&kept_index).filter(|(_, &k)| k).map(|(e, _)| e).collect();
     let half = config.target_half_range(1);
     let rho = |a: &Edge, b: &Edge| dimos_gsc_pgo::solve::shared_scans((a.from, a.to), (b.from, b.to), half);
     // `--pair-estimate`: each pair of committed closures that overlap directly (both ends within the span) and have
@@ -162,7 +168,7 @@ fn main() {
             "adopted"
         };
         let n = row["dispatch_keyframes"].as_u64().unwrap() as usize;
-        let count = row["closures"].as_u64().unwrap() as usize;
+        let count = kept_index[..row["closures"].as_u64().unwrap() as usize].iter().filter(|&&k| k).count();
         let seed = row["seed_adopted"].as_u64().expect("solve.jsonl without seed_adopted") as usize;
         assert!(
             row["priors"].as_u64() == Some(0) && row["sightings"].as_u64() == Some(0),
@@ -233,7 +239,11 @@ fn main() {
         if kind == "adopted" {
             run_kept.resize(count, false);
             for change in row["changed"].as_array().unwrap() {
-                run_kept[change["index"].as_u64().unwrap() as usize] = change["kept"].as_bool().unwrap();
+                // a run index past `--drop` shifts down by the dropped closures before it
+                let index = change["index"].as_u64().unwrap() as usize;
+                if kept_index[index] {
+                    run_kept[kept_index[..index].iter().filter(|&&k| k).count()] = change["kept"].as_bool().unwrap();
+                }
             }
         }
         let costs = |key: &str| -> Vec<Option<f64>> {
@@ -289,13 +299,15 @@ fn main() {
             + trace.final_cost[2]
             + trace.closure_residuals.iter().map(|r| r.min(trace.cutoff)).sum::<f64>();
         println!(
-            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{n},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\",\"tls_objective\":{tls:?}}}",
+            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{n},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\",\"tls_objective\":{tls:?},\"cutoff\":{:?},\"residuals\":{:?}}}",
             trace.gnc_iterations,
             trace.gnc_stop,
             solution.converged,
             trace.initial_cost,
             trace.final_cost,
             row["solve_s"],
+            trace.cutoff,
+            trace.closure_residuals,
         );
     }
     println!(
