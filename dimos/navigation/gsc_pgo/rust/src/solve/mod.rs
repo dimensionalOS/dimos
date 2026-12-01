@@ -32,6 +32,7 @@ pub mod gnc;
 pub mod graph_simplify;
 pub mod landmarks;
 pub mod levenberg_marquardt;
+pub mod loop_error;
 pub mod noise;
 pub mod odometry_evidence;
 pub mod residuals;

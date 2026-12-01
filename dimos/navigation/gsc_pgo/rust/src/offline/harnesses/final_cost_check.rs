@@ -240,6 +240,19 @@ fn main() {
         } else {
             pass_grouped(&closures[..count], &ends, &config)
         };
+        // `closure_noise_from_pass_mates`: the closures committed by then measure their own missing variance
+        let grouped = if config.closure_noise_from_pass_mates {
+            let list: Vec<_> =
+                closures[..count].iter().map(|e| (e.from, e.to, e.rotation, e.translation, e.covariance())).collect();
+            let (scale, _) = dimos_gsc_pgo::solve::loop_error::loop_error_variance_scale(
+                &list,
+                |k| local[k],
+                2 * config.target_half_range(1),
+            );
+            grouped.iter().map(|e| e.with_covariance_scaled(scale)).collect()
+        } else {
+            grouped
+        };
         let solution: Solution = solve(&rotations, &positions, &free, &odometry[..n - 1], &grouped, &solve_config);
         let seconds = started.elapsed().as_secs_f64();
         let trace = solution.trace.as_ref().unwrap();

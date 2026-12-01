@@ -219,6 +219,27 @@ impl GscPgo {
             .map(|&i| (self.committed_closures.fixed(i).target_id, self.committed_closures.fixed(i).source_id))
             .collect();
         let closures = pass_grouped(&closures, &ends, config);
+        // `closure_noise_from_pass_mates`: the committed closures measure the variance their fits' covariances miss
+        let closures = if config.closure_noise_from_pass_mates {
+            let list: Vec<_> = (0..closure_count)
+                .map(|i| {
+                    let c = self.committed_closures.fixed(i);
+                    (c.target_id, c.source_id, c.rotation_offset, c.translation_offset, c.noise.covariance)
+                })
+                .collect();
+            let (scale, pairs) = crate::solve::loop_error::loop_error_variance_scale(
+                &list,
+                |k| {
+                    let key = self.key_poses.fixed(k);
+                    (key.rotation_local, key.translation_local)
+                },
+                2 * config.target_half_range(1),
+            );
+            eprintln!("gsc_pgo: closure noise x{scale:.1} from {pairs} pass-mate pairs ({closure_count} closures)");
+            closures.iter().map(|e| e.with_covariance_scaled(scale)).collect()
+        } else {
+            closures
+        };
         // keyframe 0 pins the map; the rest start from the odometry, riding its correction
         let free: Vec<bool> = (0..m).map(|k| k > 0).collect();
         let pinned = &self.key_poses.get(0);
