@@ -253,7 +253,7 @@ def _wrist_depth() -> MetaBlueprint:
     )
 
 
-_CAMERA_TOPICS = {
+_CAMERA_TOPICS: dict[tuple[str, type], TransportSpec] = {
     **{
         (f"{name}_video", CompressedVideo): _zenoh(
             f"{name}_video", CompressedVideo, latest_wins=True
