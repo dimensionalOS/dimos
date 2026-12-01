@@ -99,6 +99,16 @@ pub struct M20DockDetector {
     height: Option<f64>,
     /// the dock in sight on the last sweep (logged on a change)
     seen: Option<bool>,
+    /// sweeps received from each lidar and docks found, logged every 10 s
+    counts: SweepCounts,
+}
+
+#[derive(Default)]
+struct SweepCounts {
+    front: u64,
+    rear: u64,
+    found: u64,
+    since: Option<std::time::Instant>,
 }
 
 /// (x, y, z, intensity) of every point, or why the cloud cannot be read.
@@ -272,6 +282,25 @@ impl M20DockDetector {
     }
 
     async fn on_lidar(&mut self, cloud: PointCloud2) {
+        let c = &mut self.counts;
+        if cloud.header.frame_id == self.config.lidar_frame_id {
+            c.front += 1;
+        } else if cloud.header.frame_id == self.config.rear_lidar_frame_id {
+            c.rear += 1;
+        }
+        let since = *c.since.get_or_insert_with(std::time::Instant::now);
+        if since.elapsed() >= Duration::from_secs(10) {
+            info!(
+                front = c.front,
+                rear = c.rear,
+                found = c.found,
+                "dock sweeps in the last 10 s"
+            );
+            *c = SweepCounts {
+                since: Some(std::time::Instant::now()),
+                ..Default::default()
+            };
+        }
         if cloud.header.frame_id == self.config.rear_lidar_frame_id {
             if let (Some(o), Ok(points)) = (self.obstacles.as_mut(), cloud_points(&cloud)) {
                 let (g, rear, min_range) = (o.grid.clone(), o.rear, o.min_range);
@@ -319,6 +348,7 @@ impl M20DockDetector {
             self.seen = Some(seen);
         }
         if let Detection::Found { pose, .. } = detection {
+            self.counts.found += 1;
             let msg = pose_message(
                 &cloud.header,
                 &self.config.frame_id,
