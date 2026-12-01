@@ -158,7 +158,7 @@ class Agent(BaseAgent):
         if "error" in data:
             raise RuntimeError(f"MCP error {data['error']['code']}: {data['error']['message']}")
 
-        return data["result"]
+        return data["result"]  # type: ignore[no-any-return]
 
     def _mcp_tool_call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         progress_token = str(uuid.uuid4())
