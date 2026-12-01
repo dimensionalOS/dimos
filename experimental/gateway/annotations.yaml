@@ -509,6 +509,10 @@ robots:
           title: R1 Pro planning preview
           description: 'Whole-body planning and execution on mock hardware: no robot needed.'
           hidden: true
+        r1pro-rust:
+          title: R1 Pro all-Rust drivers (experimental)
+          description: 'The R1 Pro without the vendor stack: CAN FD, lidar and hardware H.264 cameras from Rust, no ROS.'
+          hidden: true
     spot:
       name: Boston Dynamics Spot
       description: Boston Dynamics' quadruped (experimental support).
