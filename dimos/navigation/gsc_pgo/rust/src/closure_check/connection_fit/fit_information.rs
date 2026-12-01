@@ -198,51 +198,6 @@ pub(crate) fn fit_structure(
     Some(out)
 }
 
-/// The fit's information with the spread of its landings from other starts added to its covariance (Brossard, Bonnabel
-/// & Barrau, RA-L 2020): `landed` reruns the fit from the unscented sigma points of the start's uncertainty (yaw about
-/// `pivot`, then x and y), each landing's offset from `fit` is a correction (ω, τ) in the fit's step (`fit_information`),
-/// and their mean square adds to the covariance; None without the fit's information.
-pub(crate) fn with_init_spread(
-    information: Option<Mat6>,
-    fit: (&mat3::Mat3, &mat3::Vec3),
-    pivot: &mat3::Vec3,
-    position_variance: [f64; 2],
-    yaw_variance: f64,
-    landed: impl Fn(&mat3::Mat3, &mat3::Vec3) -> crate::closure_check::connection_fit::IcpResult,
-) -> Option<Mat6> {
-    let covariance = Noise::from_information(&information?)?.covariance;
-    let (rotation, translation) = fit;
-    let variances = [yaw_variance, position_variance[0], position_variance[1]];
-    let mut spread = [[0.0; 6]; 6];
-    for (axis, variance) in variances.iter().enumerate() {
-        for sign in [-1.0, 1.0] {
-            let step = sign * (variances.len() as f64 * variance).sqrt();
-            let turn = mat3::rot_z(if axis == 0 { step } else { 0.0 });
-            let shift = [if axis == 1 { step } else { 0.0 }, if axis == 2 { step } else { 0.0 }, 0.0];
-            let start_translation = mat3::add(&mat3::add(&mat3::mat_vec(&turn, &mat3::sub(translation, pivot)), pivot), &shift);
-            let result = landed(&mat3::mat_mul(&turn, rotation), &start_translation);
-            let relative = mat3::mat_mul(&result.rotation, &mat3::transpose(rotation));
-            let angle = mat3::rotation_angle(&relative);
-            let per_sine = if angle < 1e-9 { 0.5 } else { 0.5 * angle / angle.sin() };
-            let omega = [
-                (relative[2][1] - relative[1][2]) * per_sine,
-                (relative[0][2] - relative[2][0]) * per_sine,
-                (relative[1][0] - relative[0][1]) * per_sine,
-            ];
-            let tau = mat3::sub(&result.translation, &mat3::mat_vec(&relative, translation));
-            let correction = [omega[0], omega[1], omega[2], tau[0], tau[1], tau[2]];
-            let weight = 1.0 / (2 * variances.len()) as f64;
-            for i in 0..6 {
-                for j in 0..6 {
-                    spread[i][j] += weight * correction[i] * correction[j];
-                }
-            }
-        }
-    }
-    let total = Noise::from_covariance(&std::array::from_fn(|i| std::array::from_fn(|j| covariance[i][j] + spread[i][j])))?;
-    Some(crate::solve::noise::mat6_mul(&crate::solve::noise::transpose6(&total.whitening), &total.whitening))
-}
-
 /// The closure covariance's floor (`Edge` order: rotation, then translation) from the clouds' voxel grids: a cloud's offset
 /// from its grid is common to all its points, so no point count averages it out. Each grid's offset is uniform over its
 /// cell (variance r² / 12 per axis) and the two clouds' grids are independent, so their variances add; the same shared

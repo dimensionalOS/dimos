@@ -98,8 +98,6 @@ class PGOConfig(NativeModuleConfig):
 
     # Loop closure knobs
     closure_search_radius: float = 3.0
-    # add the spread of fits started across the searched area to a closure's covariance (Brossard et al. 2020)
-    closure_noise_init_spread: bool = False
     # closure ICP minimises gaps along surface normals (point-to-plane); False = point-to-point
     closure_icp_point_to_plane: bool = True
     # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full), a compute budget; rule: the

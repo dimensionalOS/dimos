@@ -111,7 +111,7 @@ impl ClosureSearch {
         let inliers = self.inlier_squared_distance(self.single_fit_target_grid());
         let fitness_gate = self.fitness_gate(self.single_fit_target_grid());
         diag.inlier_distance_m = inliers.sqrt();
-        let mut icp = crate::closure_check::alignment_memo::decode_icp(&memo_alignment("icpr", 0, &mut || {
+        let icp = crate::closure_check::alignment_memo::decode_icp(&memo_alignment("icpr", 0, &mut || {
             let (source_cloud, target_cloud, target_tree) = clouds();
             crate::closure_check::alignment_memo::encode_icp_logged(&crate::closure_check::connection_fit::icp_thinned(
                 source_cloud,
@@ -200,43 +200,6 @@ impl ClosureSearch {
         // the overlapping points' mean square is within a correct fit's bound; how much overlaps is the likelihood's to judge
         if !icp.converged || !fitness_gate.passes(&icp) {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
-        }
-        if self.config.closure_noise_init_spread {
-            let (source_cloud, target_cloud, target_tree) = clouds();
-            let landed = |rotation: &Mat3, translation: &Vec3| {
-                crate::closure_check::connection_fit::icp_thinned(
-                    source_cloud,
-                    target_cloud,
-                    target_tree,
-                    rotation,
-                    translation,
-                    &IcpParams {
-                        max_iterations: self.config.closure_icp_max_iterations as usize,
-                        max_correspondence_distance: self.seed_correspondence_distance(),
-                        inlier_squared_distance: inliers,
-                        point_to_plane: self.config.closure_icp_point_to_plane,
-                        settled_motion: self.grid_resolution(self.single_fit_target_grid()),
-                    },
-                    self.config.closure_icp_early_stop.then_some(&fitness_gate),
-                    self.config.closure_icp_target_resolution_m,
-                )
-            };
-            let pivot = self.key_poses.position(target_idx);
-            let sector = std::f64::consts::TAU / self.config.scan_context_num_sectors.max(1) as f64;
-            let before = icp.information;
-            icp.information = crate::closure_check::connection_fit::with_init_spread(
-                before,
-                (&icp.rotation, &icp.translation),
-                &pivot,
-                [self.config.closure_search_radius.powi(2) / 4.0; 2],
-                sector * sector / 12.0,
-                landed,
-            );
-            // diagnostics: per-axis translation sd (m) of the fit alone and with its landings' spread
-            let sd = |information: Option<[[f64; 6]; 6]>| {
-                information.and_then(|i| crate::solve::Noise::from_information(&i)).map(|n| [3, 4, 5].map(|k| n.covariance[k][k].sqrt()))
-            };
-            eprintln!("init_spread {cur_idx} {target_idx} fit_sd {:?} with_spread_sd {:?}", sd(before), sd(icp.information));
         }
         // a fit without a covariance (under 7 residuals) is no measurement
         let Some(noise) = self.measured_noise(&icp) else {
