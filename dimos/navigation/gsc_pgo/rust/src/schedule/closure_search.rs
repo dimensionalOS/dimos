@@ -398,7 +398,6 @@ impl GscPgo {
                 ("handed_on", handed_on_s.is_some() as u8 as f64),
                 ("look_alike_fits", diag.look_alike_fits as f64),
                 ("icp_s", diag.cost_icp_s),
-                ("icp_iterations", diag.icp_iterations as f64),
             ];
             self.record_job_ratio("fast_match", seconds - count_s, job.estimate_raw_scans, inputs);
             if count_s > 0.0 {

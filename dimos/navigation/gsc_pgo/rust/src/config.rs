@@ -130,9 +130,6 @@ pub struct DeterministicConfig {
     pub fast_match_scans_per_keyframe: f64,
     pub fast_match_scans_per_point: f64,
     pub fast_match_scans_per_source_point: f64,
-    /// Per ICP iteration per source point, charged once the single fit has run (a fit that keeps iterating is a promising
-    /// candidate and costs more; bad ones stop early), so the dispatch estimate need not cover the slow ones (0 = none).
-    pub fast_match_scans_per_icp_iteration_point: f64,
     /// This machine's worker pool width (threads), a property of the machine the estimates describe, so holds depend on
     /// the config only, not on where it runs. A fit job's parallel look-alike fits are charged on its share of it
     /// (`Config::fit_job_width`: the pool over the fit jobs that run at once). 1 = charged one after another.
@@ -173,7 +170,6 @@ impl Default for DeterministicConfig {
             fast_match_scans_per_keyframe: 1.448251991030438e-07,
             fast_match_scans_per_point: 7.970467536600849e-05,
             fast_match_scans_per_source_point: 0.00019838511484150277,
-            fast_match_scans_per_icp_iteration_point: 0.0,
             // not measured on the Jetson (Mac-only refit): fits charged one after another, as the Jetson fit measured them
             parallel_fit_width: 1.0,
             // not measured on the Jetson (Mac-only refit): no charge, the hold the fast match had before
@@ -464,7 +460,6 @@ impl Config {
             ("fast_match_scans_per_keyframe", self.deterministic_config.fast_match_scans_per_keyframe),
             ("fast_match_scans_per_point", self.deterministic_config.fast_match_scans_per_point),
             ("fast_match_scans_per_source_point", self.deterministic_config.fast_match_scans_per_source_point),
-            ("fast_match_scans_per_icp_iteration_point", self.deterministic_config.fast_match_scans_per_icp_iteration_point),
             ("parallel_fit_width", self.deterministic_config.parallel_fit_width),
             ("look_alike_count_scans_per_candidate", self.deterministic_config.look_alike_count_scans_per_candidate),
             ("look_alike_count_scans_per_place_check", self.deterministic_config.look_alike_count_scans_per_place_check),
