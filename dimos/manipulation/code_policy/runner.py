@@ -22,29 +22,35 @@ from __future__ import annotations
 
 import argparse
 import ast
-import builtins
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import suppress
+import dataclasses
 import importlib
+import json
 import math
+from operator import attrgetter
+import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import traceback
-from types import ModuleType
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 
 from pydantic import BaseModel
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.manipulation.code_policy import candidate
 from dimos.manipulation.code_policy.api import (
     TRACE_NAME,
     BackendFactory,
     Robot,
+    RobotBackend,
+    RobotCallError,
     RunStoppedError,
-    Task,
 )
 
 ProgramStatus = Literal["completed", "raised", "timeout"]
@@ -79,36 +85,6 @@ def validate_program(text: str) -> None:
         raise ValueError("program must define run(robot, task) at the top level")
 
 
-def _import_math(name: str, *args: object, **kwargs: object) -> ModuleType:
-    if name != "math":
-        raise ImportError(f"program imports {name!r}; only math may be imported")
-    return math
-
-
-# What a program's code may use: the builtins minus file and code access, with
-# imports resolving math only. Import statements go through __import__.
-_PROGRAM_BUILTINS: dict[str, Any] = {
-    name: value
-    for name, value in vars(builtins).items()
-    if name not in ("open", "exec", "eval", "compile")
-}
-_PROGRAM_BUILTINS["__import__"] = _import_math
-
-
-def load_program(path: Path) -> Callable[[Robot, Task], None]:
-    """Run the module body of the program at ``path`` with the program builtins
-    (no ``open``, ``exec``, ``eval`` or ``compile``; imports resolve ``math``
-    only) and return its ``run`` function."""
-    namespace: dict[str, Any] = {
-        "__name__": "candidate",
-        "__file__": str(path),
-        "__builtins__": dict(_PROGRAM_BUILTINS),
-    }
-    exec(compile(path.read_text(), str(path), "exec"), namespace)
-    run: Callable[[Robot, Task], None] = namespace["run"]
-    return run
-
-
 class ProgramOutcome(BaseModel):
     """How one program run ended. ``error`` is the traceback when it raised
     or a note when it was killed; ``duration_s`` counts the program's own run
@@ -134,14 +110,18 @@ def run_program(
     env: Mapping[str, str] | None = None,
     stop: threading.Event | None = None,
 ) -> ProgramOutcome:
-    """Run a program once in a fresh ``python -I`` process, killed after
-    ``timeout_s`` seconds. ``backend_factory`` is a ``"package.module:function"``
-    returning the ``RobotBackend``; ``env`` replaces the child's environment;
-    setting ``stop`` kills the child and raises ``RunStoppedError``. A child that
-    dies before writing an outcome (no backend, or killed first) raises ``RuntimeError``."""
+    """Run a confined candidate with a trusted robot backend on the configured bus.
+
+    The broker owns the backend and its cleanup. Closing its control pipe interrupts
+    the candidate, including when the calling process disappears.
+    """
+    if not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout_s must be positive and finite")
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / TRACE_NAME).unlink(missing_ok=True)
-    (run_dir / "outcome.json").unlink(missing_ok=True)
+    trace = run_dir / TRACE_NAME
+    trace.unlink(missing_ok=True)
+    outcome_path = run_dir / "outcome.json"
+    outcome_path.unlink(missing_ok=True)
     command = [
         sys.executable,
         "-I",
@@ -154,67 +134,168 @@ def run_program(
     ]
     log_path = run_dir / "program.log"
     started = time.monotonic()
-    with log_path.open("wb") as log:
-        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env)
+    granted = False
+    interrupted = False
+    with (
+        log_path.open("wb") as log,
+        subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=env,
+            start_new_session=True,
+        ) as broker,
+    ):
+        assert broker.stdin is not None
         try:
-            _wait(process, timeout_s, stop)
-        except subprocess.TimeoutExpired as error:
-            if not (run_dir / TRACE_NAME).is_file():
-                raise RuntimeError(
-                    f"the program runner was killed after {timeout_s} s before its backend "
-                    f"was up; see {log_path}"
-                ) from error
-            return ProgramOutcome(
-                status="timeout",
-                error=f"killed after {timeout_s} s",
-                duration_s=time.monotonic() - started,
-            )
-    outcome = run_dir / "outcome.json"
-    if process.returncode != 0 or not outcome.is_file():
+            while broker.poll() is None:
+                remaining = timeout_s - (time.monotonic() - started)
+                if remaining <= 0 or (stop is not None and stop.is_set()):
+                    interrupted = True
+                    break
+                if not granted and trace.is_file():
+                    # Once authorized, only the broker can stop the robot and restore the map.
+                    granted = True
+                    broker.stdin.write(b"G")
+                    broker.stdin.flush()
+                try:
+                    broker.wait(timeout=min(remaining, _STOP_POLL_S))
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            broker.stdin.close()
+            if not granted and broker.poll() is None:
+                broker.kill()
+            broker.wait()
+    if broker.returncode and (granted or not interrupted):
+        raise RuntimeError(f"program broker failed (exit {broker.returncode}); see {log_path}")
+    if stop is not None and stop.is_set():
+        raise RunStoppedError("the run was stopped while the program was running")
+    if outcome_path.is_file():
+        return ProgramOutcome.model_validate_json(outcome_path.read_text())
+    if not granted:
         raise RuntimeError(
-            f"the program runner exited with code {process.returncode} before writing "
-            f"an outcome; see {log_path}"
+            f"the program backend was unavailable before the timeout; see {log_path}"
         )
-    return ProgramOutcome.model_validate_json(outcome.read_text())
+    if not interrupted:
+        raise RuntimeError(f"program broker exited without an outcome; see {log_path}")
+    return ProgramOutcome(
+        status="timeout",
+        error=f"killed after {timeout_s} s",
+        duration_s=time.monotonic() - started,
+    )
 
 
-def _wait(process: subprocess.Popen[bytes], timeout_s: float, stop: threading.Event | None) -> None:
-    """Wait for the child; kill it at ``timeout_s`` (``TimeoutExpired``) or once ``stop`` is set (``RunStoppedError``)."""
-    deadline = time.monotonic() + timeout_s
-    while True:
+def _serve(
+    process: subprocess.Popen[bytes],
+    robot: Robot,
+    program: Path,
+    task: str,
+    stopped: threading.Event,
+) -> ProgramOutcome:
+    """Translate bounded JSON requests into calls to the published program API."""
+    assert process.stdin is not None and process.stdout is not None
+    methods = {name: attrgetter(name)(robot) for name in candidate.METHODS}
+    if process.stdout.readline(candidate.MAX_MESSAGE_BYTES + 1) != b'{"ready": true}\n':
+        raise RuntimeError("candidate failed to initialize its sandbox")
+    request = {"source": program.read_text(), "name": program.name, "task": task}
+    process.stdin.write(json.dumps(request).encode() + b"\n")
+    process.stdin.flush()
+    started = time.monotonic()
+    while not stopped.is_set():
+        line = process.stdout.readline(candidate.MAX_MESSAGE_BYTES + 1)
+        if not line or len(line) > candidate.MAX_MESSAGE_BYTES:
+            break
+        message = json.loads(line)
+        if stopped.is_set():
+            break
+        duration = time.monotonic() - started
+        if message == {"done": True}:
+            return ProgramOutcome(status="completed", duration_s=duration)
+        if "error" in message:
+            return ProgramOutcome(status="raised", error=str(message["error"]), duration_s=duration)
         try:
-            process.wait(timeout=min(_STOP_POLL_S, max(deadline - time.monotonic(), 0.0)))
-            return
-        except subprocess.TimeoutExpired:
-            if stop is not None and stop.is_set():
-                process.kill()
-                process.wait()
-                raise RunStoppedError("the run was stopped while the program was running") from None
-            if time.monotonic() >= deadline:
-                process.kill()
-                process.wait()
-                raise
+            result = methods[message["method"]](*message["args"], **message["kwargs"])
+            reply = {"result": result}
+        except RobotCallError as exc:
+            reply = {"error": str(exc), "status": exc.status}
+        except Exception as exc:
+            reply = {"error": str(exc), "kind": type(exc).__name__}
+        if stopped.is_set():
+            break
+        process.stdin.write(
+            json.dumps(reply, default=_wire_value, allow_nan=False).encode() + b"\n"
+        )
+        process.stdin.flush()
+    return ProgramOutcome(
+        status="raised",
+        error="Candidate stopped before returning a result",
+        duration_s=time.monotonic() - started,
+    )
+
+
+def _wire_value(value: Any) -> Any:
+    if isinstance(value, Path):
+        return str(value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.asdict(value)
+    raise TypeError(f"unsupported robot API result: {type(value).__name__}")
 
 
 def run_child(argv: Sequence[str]) -> None:
-    """Entry point of the program subprocess. ``argv`` is the program path, the
-    run directory, the task text and the backend factory, in that order."""
+    """Trusted broker. The candidate receives only its source, task and robot API pipes."""
     program, run, task, factory = argv
     run_dir = Path(run)
     module_name, function_name = factory.split(":")
     make_backend: BackendFactory = getattr(importlib.import_module(module_name), function_name)
-    robot = Robot(make_backend(run_dir), run_dir)
-    started = time.monotonic()
-    try:
-        entry = load_program(Path(program))
-        entry(robot, Task(task))
-    except (Exception, SystemExit):
-        outcome = ProgramOutcome(
-            status="raised", error=traceback.format_exc(), duration_s=time.monotonic() - started
-        )
-    else:
-        outcome = ProgramOutcome(status="completed", duration_s=time.monotonic() - started)
-    (run_dir / "outcome.json").write_text(outcome.model_dump_json(indent=2))
+    backend = make_backend(run_dir)
+    robot = Robot(backend, run_dir)
+    if sys.stdin.buffer.read(1) != b"G":
+        return
+    outcome = _run_candidate(Path(program), task, robot, backend, sys.stdin.buffer)
+    if outcome is not None:
+        (run_dir / "outcome.json").write_text(outcome.model_dump_json(indent=2))
+
+
+def _run_candidate(
+    program: Path, task: str, robot: Robot, backend: RobotBackend, control: BinaryIO
+) -> ProgramOutcome | None:
+    """Run until the candidate finishes or the caller closes the control pipe."""
+    stopped = threading.Event()
+    command = [sys.executable, "-I", "-S", candidate.__file__]
+    if sys.platform == "linux":
+        command.append(os.environ.get("DIMOS_LIBSECCOMP", "libseccomp.so.2"))
+    with subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={}
+    ) as process:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            serving = worker.submit(_serve, process, robot, program, task, stopped)
+            try:
+                while not serving.done():
+                    if select.select([control], [], [], _STOP_POLL_S)[0]:
+                        return None
+                return serving.result()
+            finally:
+                stopped.set()
+                process.kill()
+                process.wait()
+                try:
+                    # An RPC can be between planning and execution at the deadline.
+                    # Stop it as soon as possible, then confirm again after it drains.
+                    while not serving.done():
+                        backend.cancel()
+                        wait([serving], timeout=_STOP_POLL_S)
+                finally:
+                    wait([serving])
+                    # The candidate may exit while the broker is flushing its last reply.
+                    assert process.stdin is not None
+                    with suppress(BrokenPipeError):
+                        process.stdin.close()
+                    try:
+                        backend.cancel()
+                    finally:
+                        backend.restore()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

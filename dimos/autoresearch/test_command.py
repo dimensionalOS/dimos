@@ -17,6 +17,7 @@ from pathlib import Path
 import shlex
 import sys
 
+import click
 import pytest
 from typer.testing import CliRunner
 
@@ -149,5 +150,5 @@ def test_init_rejects_invalid_evaluator_without_creating_session(tmp_path, comma
         ],
     )
     assert result.exit_code == 2
-    assert "--evaluator" in result.output
+    assert "--evaluator" in click.unstyle(result.output)
     assert not directory.exists()

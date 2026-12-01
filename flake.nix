@@ -192,6 +192,9 @@
               [ -e "$lib" ] && ln -sf "$lib" "$NVIDIA_LIBS_DIR/" 2>/dev/null
             done
           fi
+          ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            export DIMOS_LIBSECCOMP="${lib.getLib pkgs.libseccomp}/lib/libseccomp.so.2"
+          ''}
           export LD_LIBRARY_PATH="$NVIDIA_LIBS_DIR:${pkgs.lib.makeLibraryPath ldLibraryPackages}:$LD_LIBRARY_PATH"
           export LIBRARY_PATH="$LD_LIBRARY_PATH" # fixes python find_library for pyaudio
           export DISPLAY=:0

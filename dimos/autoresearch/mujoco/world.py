@@ -157,7 +157,7 @@ class MujocoWorld:
         )
         self.wait_for_rest()
         self._wait_for_map()
-        # With the arm away from the objects, every object is an obstacle again.
+        # Also remove exclusions left by older runners, which used unscoped box names.
         with self._changed:
             bodies = sorted(set(self._poses) | {self._body})
         for body in bodies:

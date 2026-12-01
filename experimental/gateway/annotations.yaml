@@ -844,6 +844,14 @@ robots:
         makermods-metal-planner-coordinator:
           title: Metal motion planning
           description: Motion planning, execution, and Viser for a Metal arm.
+        metal-sim:
+          title: Metal bench simulation
+          description: Plan arm motions around a mapped bench in MuJoCo.
+          recommended_config: []
+        autoresearch-metal-sim:
+          title: Metal arm autoresearch
+          description: Evaluate arm programs on a simulated bench and export the winning program as a skill.
+          recommended_config: []
         metal-calibrate:
           title: Metal calibration
           description: Gravity and gain calibration on the real arm.

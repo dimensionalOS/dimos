@@ -12,19 +12,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
+import subprocess
+import sys
+import threading
 import time
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
+from pytest_mock import MockerFixture
 from scipy.spatial.transform import Rotation
 
-from dimos.manipulation.code_policy import backend
-from dimos.manipulation.code_policy._test_helpers import FAKE_BACKEND
-from dimos.manipulation.code_policy.api import RobotCallError, TraceLine
-from dimos.manipulation.code_policy.backend import DimosBackend, MapStamps, program_box
-from dimos.manipulation.code_policy.runner import run_program
+from dimos.core.introspection.module.info import StreamInfo
+from dimos.manipulation.code_policy import backend, candidate
+from dimos.manipulation.code_policy._test_helpers import FAKE_BACKEND, FakeBackend
+from dimos.manipulation.code_policy.api import Robot, RobotCallError, TraceLine
+from dimos.manipulation.code_policy.backend import DimosBackend, MapStamps
+from dimos.manipulation.code_policy.runner import _run_candidate, run_program
+from dimos.manipulation.code_policy.scene_spec import ObjectSceneSpec
 from dimos.manipulation.manipulation_spec import PlanningGroupInfo
+from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -171,14 +181,24 @@ class Bench:
         return removed
 
 
-def test_cleared_objects_stay_out_of_the_map_together_until_restore() -> None:
+def test_cleared_objects_stay_out_of_the_map_together_until_restore(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The simulated map is stamped one second after each filter change.
+    monkeypatch.setattr(time, "time", lambda: 100.0)
     bench = Bench()
     live = DimosBackend(bench, bench, bench, bench, bench.maps)
     live.objects(["cube", "bowl"])
     live.clear_object("cube", 0.03)
     live.clear_object("bowl", 0.03)
-    assert bench.boxes == {program_box("cube"), program_box("bowl")}
+    assert {box.rsplit("/", 1)[1] for box in bench.boxes} == {"cube", "bowl"}
+    other = DimosBackend(bench, bench, bench, bench, bench.maps)
+    other.objects(["cube"])
+    other.clear_object("cube", 0.03)
+    assert len(bench.boxes) == 3
     live.restore()
+    assert len(bench.boxes) == 1
+    other.restore()
     assert bench.boxes == set()
 
 
@@ -206,3 +226,116 @@ def test_poses_are_the_grasp_point_and_round_trip_to_the_same_tip_pose() -> None
     live.move_pose(grasp.position, grasp.orientation)
     assert bench.tip.position.to_tuple() == pytest.approx(tip.position.to_tuple())
     assert bench.tip.orientation.to_tuple() == pytest.approx(tip.orientation.to_tuple())
+
+
+def test_live_backend_subscribes_to_the_map_from_the_filter_that_clears_objects(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    app = mocker.patch.object(backend.Dimos, "connect").return_value
+    app.list_streams.return_value = [
+        StreamInfo("color_image", "Image", "camera", "out"),
+        StreamInfo("filtered_cloud", "PointCloud2", "wrist_filter", "out"),
+        StreamInfo("filtered_cloud", "PointCloud2", "map_filter", "out"),
+    ]
+    bench = Bench()
+    map_filter = mocker.Mock()
+    app.find_module_by_spec.side_effect = {
+        ObjectSceneSpec: bench,
+        PointCloudBoxFilterSpec: map_filter,
+    }.__getitem__
+    mocker.patch.object(backend.Arm, "from_app", return_value=bench)
+    mocker.patch.object(backend.atexit, "register")
+
+    backend.backend(tmp_path)
+
+    map_filter.get_stream.assert_called_once_with("filtered_cloud")
+    map_filter.get_stream.return_value.subscribe.assert_called_once()
+
+
+@pytest.fixture
+def control_pipe() -> Iterator[tuple[BinaryIO, BinaryIO]]:
+    read, write = os.pipe()
+    with os.fdopen(read, "rb") as control, os.fdopen(write, "wb") as caller:
+        yield control, caller
+
+
+@pytest.mark.parametrize(
+    ("ending", "status"), [("pass", "completed"), ("raise ValueError('miss')", "raised")]
+)
+def test_broker_restores_exclusions_when_candidate_exits(tmp_path, control_pipe, ending, status):
+    program = tmp_path / "program.py"
+    program.write_text(f"def run(robot, task):\n    robot.scene.clear('cube')\n    {ending}\n")
+    bench = FakeBackend()
+    robot = Robot(bench, tmp_path)
+    outcome = _run_candidate(program, "grasp", robot, bench, control_pipe[0])
+    assert outcome is not None and outcome.status == status
+    assert bench.cleared == {}
+    assert (
+        TraceLine.model_validate_json((tmp_path / "trace.jsonl").read_text()).call == "scene.clear"
+    )
+
+
+def test_interrupted_motion_is_stopped_before_the_map_is_restored(tmp_path, control_pipe):
+    started, cancelled, settled = threading.Event(), threading.Event(), threading.Event()
+
+    class MovingArm(FakeBackend):
+        def move_linear(self, dx: float, dy: float, dz: float) -> None:
+            started.set()
+            if not cancelled.wait(10):
+                raise TimeoutError("broker did not cancel remote motion")
+            settled.set()
+
+        def cancel(self) -> None:
+            cancelled.set()
+
+        def restore(self) -> None:
+            assert settled.is_set()
+            super().restore()
+
+    program = tmp_path / "move.py"
+    program.write_text(
+        "def run(robot, task):\n    robot.scene.clear('cube')\n    robot.arm.move_linear(dz=0.1)\n"
+    )
+    bench = MovingArm()
+    control, caller = control_pipe
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        result = worker.submit(
+            _run_candidate, program, "lift", Robot(bench, tmp_path), bench, control
+        )
+        try:
+            assert started.wait(10)
+            assert bench.cleared == {"cube": 0.03}
+        finally:
+            caller.close()
+        assert result.result(timeout=10) is None
+    assert settled.is_set() and bench.cleared == {}
+
+
+def test_candidate_os_profile_denies_opening_a_host_file(tmp_path):
+    marker = tmp_path / "host-only.txt"
+    marker.write_text("host data")
+    check = """
+import os, runpy, sys
+from pathlib import Path
+marker = Path(sys.argv[2])
+assert marker.read_text() == 'host data'
+runpy.run_path(sys.argv[1])['_confine'](os.environ.get('DIMOS_LIBSECCOMP', 'libseccomp.so.2'))
+try:
+    marker.read_bytes()
+except PermissionError:
+    sys.exit(0)
+sys.exit(1)
+"""
+    subprocess.run(
+        [sys.executable, "-I", "-S", "-c", check, candidate.__file__, str(marker)], check=True
+    )
+
+
+def test_unconfirmed_stop_restores_exclusions_and_fails_the_run(tmp_path, control_pipe, mocker):
+    program = tmp_path / "move.py"
+    program.write_text("def run(robot, task):\n    robot.scene.clear('cube')\n")
+    bench = FakeBackend()
+    mocker.patch.object(bench, "cancel", side_effect=RuntimeError("stop unconfirmed"))
+    with pytest.raises(RuntimeError, match="stop unconfirmed"):
+        _run_candidate(program, "grasp", Robot(bench, tmp_path), bench, control_pipe[0])
+    assert bench.cleared == {}

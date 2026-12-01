@@ -101,6 +101,9 @@ class FakeBackend:
     def clear_object(self, object_id: str, margin: float) -> None:
         self.cleared[object_id] = margin
 
+    def cancel(self) -> None:
+        """Fake moves finish synchronously."""
+
     def restore(self) -> None:
         self.cleared.clear()
 

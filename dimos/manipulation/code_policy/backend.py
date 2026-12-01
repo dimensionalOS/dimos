@@ -25,6 +25,8 @@ import math
 from pathlib import Path
 import threading
 import time
+from typing import cast
+from uuid import uuid4
 
 from dimos.core.stream import RemoteOut
 from dimos.manipulation.code_policy.api import (
@@ -52,6 +54,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.porcelain.dimos import Dimos
+from dimos.porcelain.module_handle import ModuleHandle
 
 # How long scene.clear and scene.restore wait for an obstacle map with their change, seconds.
 MAP_TIMEOUT_S = 2.0
@@ -59,9 +62,9 @@ MAP_TIMEOUT_S = 2.0
 FRAME_TIMEOUT_S = 10.0
 
 
-def program_box(object_id: str) -> str:
-    """The box filter's name for the box that leaves ``object_id`` out of the obstacle map."""
-    return f"program/{object_id}"
+def program_box(object_id: str, run_id: str | None = None) -> str:
+    """Name a run's exclusion, or an older session's unscoped exclusion."""
+    return f"program/{run_id}/{object_id}" if run_id else f"program/{object_id}"
 
 
 class MapStamps:
@@ -84,21 +87,6 @@ class MapStamps:
         """True once a map captured after ``than`` (Unix time, seconds) has arrived; False after ``timeout_s``."""
         with self._changed:
             return self._changed.wait_for(lambda: self._newest > than, timeout_s)
-
-
-def subscribe_map(app: Dimos, maps: MapStamps) -> Callable[[], None]:
-    """Feed ``maps`` from the box filter's output, the map the planner avoids; returns the unsubscribe."""
-    outputs = [
-        info
-        for info in app.list_streams()
-        if info.name == "filtered_cloud" and info.direction == "out"
-    ]
-    if len(outputs) != 1 or outputs[0].module_name is None:
-        raise RuntimeError(
-            f"expected one filtered_cloud stream, found {[info.module_name for info in outputs]}"
-        )
-    stream = app.get_module(outputs[0].module_name).get_stream("filtered_cloud")
-    return stream.subscribe(maps.on_map)
 
 
 class StreamObserver:
@@ -158,6 +146,9 @@ class DimosBackend:
         self._seen: dict[str, SceneObject] = {}
         # The boxes this program set, so restore() clears them all.
         self._boxes: set[str] = set()
+        self._run_id = uuid4().hex
+        # A motion can still be running after an RPC times out or loses its response.
+        self._motion_pending = threading.Event()
 
     def joints(self) -> list[float]:
         return [float(value) for value in self._arm.joints()]
@@ -220,14 +211,15 @@ class DimosBackend:
         obj = self._seen.get(object_id)
         if obj is None:
             raise ValueError(f"no object with id {object_id!r} in any scene.objects answer")
-        name = program_box(object_id)
+        name = program_box(object_id, self._run_id)
+        # A lost RPC reply can still mean the filter applied the change.
+        self._boxes.add(name)
         self._box_filter.set_box(
             name,
             PoseMsg(position=Vector3(*obj.position), orientation=Quaternion()),
             Vector3(*(extent + 2.0 * margin for extent in obj.size)),
             "world",
         )
-        self._boxes.add(name)
         self._wait_for_map(f"a map without {object_id!r}")
 
     def restore(self) -> None:
@@ -235,8 +227,12 @@ class DimosBackend:
             return
         for name in sorted(self._boxes):
             self._box_filter.clear_box(name)
-        self._boxes.clear()
         self._wait_for_map("a map with the cleared objects back")
+        self._boxes.clear()
+
+    def cancel(self) -> None:
+        if self._motion_pending.is_set():
+            self._arm.cancel()
 
     def _wait_for_map(self, what: str) -> None:
         # Taken after the box filter changed, so any later capture reaches the planner with the change.
@@ -247,10 +243,11 @@ class DimosBackend:
     def capture(self, path: Path) -> None:
         self._observer.capture(path)
 
-    @staticmethod
-    def _motion(action: Callable[[], object]) -> None:
+    def _motion(self, action: Callable[[], object]) -> None:
+        self._motion_pending.set()
         try:
             action()
+            self._motion_pending.clear()
         except MotionError as error:
             raise RobotCallError(_status_of(error.result), str(error)) from error
 
@@ -291,5 +288,6 @@ def backend(run_dir: Path) -> RobotBackend:
     scene = app.find_module_by_spec(ObjectSceneSpec)
     box_filter = app.find_module_by_spec(PointCloudBoxFilterSpec)
     maps = MapStamps()
-    atexit.register(subscribe_map(app, maps))
+    map_stream = cast("ModuleHandle", box_filter).get_stream("filtered_cloud")
+    atexit.register(map_stream.subscribe(maps.on_map))
     return DimosBackend(arm, scene, box_filter, observer, maps)

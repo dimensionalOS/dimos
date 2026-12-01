@@ -1,6 +1,6 @@
 # Autoresearch
 
-Ask the DimOS agent to improve an artifact against a measurable objective. Its bundled [autoresearch skill](/dimos/agents/harness/skills/autoresearch/SKILL.md) guides it through measuring a baseline, proposing changes, and choosing a candidate from development results. A session freezes that choice before scoring it on held-out cases.
+Ask the dimOS agent to improve an artifact against a measurable objective. Its bundled [autoresearch skill](/dimos/agents/harness/skills/autoresearch/SKILL.md) guides it through measuring a baseline, proposing changes, and choosing a candidate from development results. A session freezes that choice before scoring it on held-out cases.
 
 > Autoresearch the alert threshold in this workspace. Use our labeled deliveries to minimize error cost, counting a missed late delivery three times as heavily as a false alarm. Compare against the current threshold and report held-out results.
 
@@ -40,7 +40,7 @@ dimos autoresearch status research
 dimos autoresearch freeze research 2
 ```
 
-Use `--evaluator evaluate.py` to run a script with the DimOS Python interpreter. For commands with arguments, quote the whole command, for example `--evaluator "python3 evaluate.py --dataset 'delivery cases.json'"`.
+Use `--evaluator evaluate.py` to run a script with the dimOS Python interpreter. For commands with arguments, quote the whole command, for example `--evaluator "python3 evaluate.py --dataset 'delivery cases.json'"`.
 
 The baseline averages 1 point on development. Candidate 2 averages 0 on development and 0 on held-out cases. `dimos autoresearch results research 2` prints its immutable artifact path and evidence. To publish it as a skill, put directions for using the policy in a Markdown file and pass that file to `dimos autoresearch export research --instructions USAGE.md`.
 

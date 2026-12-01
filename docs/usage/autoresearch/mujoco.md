@@ -20,9 +20,9 @@ def run(robot, task):
 ```
 
 `task.text` is the task in words. The program never sees the judge or any
-score. The import rule is checked on submit and enforced when the program
-runs: its builtins have no `open`, `exec`, `eval` or `compile`, and an
-import of anything but `math` raises `ImportError`. Motion calls block and
+score. Submission checks import statements. The candidate interpreter
+provides `math` and the robot API. The operating system confines the interpreter
+before it reads the submitted source. Motion calls block and
 raise `RobotCallError` (with a `status`) when planning or execution fails;
 the program may catch it and try another way.
 
@@ -52,13 +52,14 @@ after.
 ## Running a program
 
 `run_program(program_path, run_dir, task, timeout_s, backend_factory, env)`
-runs the candidate in a fresh `python -I` process (no `PYTHONPATH`, no current
-directory on the path; only the DimOS checkout is added) and kills it at the
-timeout. `env`, when given, is the child's whole environment, so the autoresearch module can
-hand it the bus settings `Dimos.connect()` needs. The child gets four
-arguments: the program path, the trial directory, the task text and
-`backend_factory`, a `"package.module:function"` string. It imports that
-function and calls it with the trial directory to get its `RobotBackend`:
+starts a trusted backend process with the supplied bus environment. It runs the
+candidate in a separate `python -I -S` process with an empty environment.
+The candidate receives the task and source over a pipe and can request the robot
+operations listed above. The backend owns the bus connection, keyframes and trace.
+
+Linux requires `libseccomp.so.2`. macOS uses its system sandbox. The runner
+stops before executing the candidate if confinement cannot be installed.
+The `backend_factory` argument names a Python factory that accepts the trial directory.
 
 - `dimos.manipulation.code_policy._test_helpers:fake_backend` for tests:
   moves are bookkeeping, every word finds one object, frames are blank PNGs.
@@ -68,12 +69,12 @@ function and calls it with the trial directory to get its `RobotBackend`:
   from the `color_image` stream. Configure the object localizer to report poses
   in the arm planning frame, `world`.
 
-The child's prints go to `program.log`; `outcome.json` says whether `run`
-completed, raised (with the traceback, also when the module body fails or
-the program calls `exit()`) or was killed. A child that dies before writing
-an outcome, because the backend could not connect or the kill came before
-the backend was up, raises in the parent instead of counting as a failed
-trial.
+Candidate prints go to `program.log`. On normal completion or a Python exception,
+`outcome.json` records the outcome and any traceback. On a timeout or stop, the
+backend kills the candidate, cancels any outstanding arm motion and waits for
+confirmation. Every exit restores this run's obstacle exclusions, including for
+exported skills. Setup or cleanup failures raise an error and leave the trial
+pending. A timeout after startup returns a timed-out outcome to the caller.
 
 ## One trial
 
@@ -169,7 +170,7 @@ SKILL.md states the score. The default root is
 The running gateway picks up the exported skill for the next model call and for
 `/skill:` completion in open conversations. SKILL.md's metadata names the program API version as
 `code-policy-api`. An agent reads SKILL.md, checks a matching stack is up,
-then runs `python scripts/run.py` with the DimOS environment's Python; any
+then runs `python scripts/run.py` with the dimOS environment's Python; any
 program runs the same way with
 `python -m dimos.manipulation.code_policy.runner <program.py> --task "..."`. Sessions from
 before these fields existed export the blueprint, success rule, commit and
