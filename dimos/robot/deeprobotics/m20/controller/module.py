@@ -656,12 +656,13 @@ class M20ControllerApi(CompositeResource):
             if self._charger() != CHARGE_EXITING:
                 self._send("dock_cmd", String("undock"))
             failure = self._watch_undock()
-            if failure is None and not self.standup():
-                failure = "Off the dock, but the robot did not stand ready to navigate."
         finally:
             with self._status_changed:
                 self._charge_job = None
                 self._status_changed.notify_all()
+        # only once the undock job is over: standup() refuses while one is under way
+        if failure is None and not self.standup():
+            failure = "Off the dock, but the robot did not stand ready to navigate."
         logger.info(f"M20 undock: {failure or 'Off the dock and ready to navigate.'}")
         if failure is not None:
             raise RuntimeError(failure)

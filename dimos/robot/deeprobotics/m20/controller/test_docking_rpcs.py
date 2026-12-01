@@ -106,6 +106,8 @@ def test_dock_is_refused_unless_idle_and_standing(fake) -> None:
 def test_undock_waits_until_idle_then_stands(fake) -> None:
     fake.report(2)
     fake.on_dock_cmd = lambda cmd: [3, 3, 3, 3, 3, 0] if cmd == "undock" else []
+    # the real standup() refuses while an undock job is under way
+    fake.standup.side_effect = lambda: not fake._charge_busy()
     fake.undock()
     assert ("dock_cmd", "undock") in [(p, m.data) for p, m in fake.sent]
     FakeController.standup.assert_called_once()  # type: ignore[attr-defined]
