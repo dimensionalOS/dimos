@@ -1250,7 +1250,7 @@ robots:
           title: ESP32 gesture sensor
           description: 'Hand gestures over an ESP32 distance sensor, as Joy messages on gesture_joy: input only, moves nothing.'
           recommended_config:
-          - {module: esp32gesturedemo, field: address, label: Board Bluetooth address, required: true, placeholder: 'AA:BB:CC:DD:EE:FF'}
+          - {module: demoesp32gesture, field: address, label: Board Bluetooth address, required: true, placeholder: 'AA:BB:CC:DD:EE:FF'}
         replay:
           title: Replay a recording
           description: Plays every stream of a dimos recording back onto the bus, with the viewer.

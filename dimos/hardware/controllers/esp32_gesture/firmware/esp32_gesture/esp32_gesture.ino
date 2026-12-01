@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Reference firmware for Esp32GestureTeleop: a distance sensor on any ESP32 becomes a
+// Reference firmware for DemoEsp32Gesture: a distance sensor on any ESP32 becomes a
 // one-gesture controller that advertises over BLE. It knows nothing about any robot.
 //
 // Gesture: something (a hand) stays between MIN_CM and MAX_CM for HOLD_MS. The board then

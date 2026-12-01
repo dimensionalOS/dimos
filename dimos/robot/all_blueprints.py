@@ -274,7 +274,6 @@ all_modules = {
     "dual-open-yam-leader-coordinator": "dimos.robot.manipulators.dual_openyam.blueprints.leader_teleop.DualOpenYamLeaderCoordinator",
     "episode-driver": "dimos.navigation.bench.driver.EpisodeDriver",
     "episode-monitor-module": "dimos.imitation.collection.episode_monitor.EpisodeMonitorModule",
-    "esp32-gesture-demo": "dimos.hardware.controllers.esp32_gesture.esp32_gesture_demo.Esp32GestureDemo",
     "eval-module": "dimos.evals.module.EvalModule",
     "flow-base-connection": "dimos.robot.flowbase.connection.FlowBaseConnection",
     "flow-base-coordinator": "dimos.control.blueprints.mobile.FlowBaseCoordinator",

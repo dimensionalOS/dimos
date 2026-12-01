@@ -11,7 +11,7 @@ Wire `gesture_joy` to whatever should react.
 ## Run
 
 ```bash
-dimos run demo-esp32-gesture --esp32gesturedemo.address AA:BB:CC:DD:EE:FF
+dimos run demo-esp32-gesture --demoesp32gesture.address AA:BB:CC:DD:EE:FF
 ```
 
 The address is the board's Bluetooth MAC. Tested on Linux (BlueZ, Raspberry Pi 5).
