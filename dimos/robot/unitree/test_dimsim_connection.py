@@ -184,7 +184,7 @@ def test_headless_start_waits_for_the_first_odom(simulator: Any, mocker: Any) ->
     simulator.stop.assert_called_once()
     assert not conn.move(Twist())
 
-    simulator.start.side_effect = lambda: conn._odom.on_next(PoseStamped(frame_id="world"))
+    simulator.start.side_effect = lambda cancel: conn._odom.on_next(PoseStamped(frame_id="world"))
     conn.start()
     try:
         assert conn.move(Twist())
@@ -194,23 +194,29 @@ def test_headless_start_waits_for_the_first_odom(simulator: Any, mocker: Any) ->
 
 def test_stop_cuts_the_first_odom_wait_short(simulator: Any) -> None:
     conn = DimSimConnection(DimSimConfig(headless=True))
+    launched = threading.Event()
+    simulator.start.side_effect = lambda cancel: launched.set()
     starting = threading.Thread(target=conn.start)
     starting.start()
-    time.sleep(0.3)
-    began = time.monotonic()
-    conn.stop()
-    starting.join(5)
+    try:
+        assert launched.wait(5)
+        began = time.monotonic()
+        conn.stop()
+        starting.join(5)
 
-    assert not starting.is_alive()
-    assert time.monotonic() - began < 2
-    assert not conn.move(Twist())
+        assert not starting.is_alive()
+        assert time.monotonic() - began < 2
+        assert not conn.move(Twist())
+    finally:
+        conn.stop()
+        starting.join(5)
 
 
 def test_stop_during_start_closes_everything(simulator: Any, mocker: Any) -> None:
     mocker.patch.object(dimsim_connection, "LCMTransport")
     entered, release = threading.Event(), threading.Event()
 
-    def starting() -> None:
+    def starting(cancel: threading.Event) -> None:
         entered.set()
         assert release.wait(5)
 

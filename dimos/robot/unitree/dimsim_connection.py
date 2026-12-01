@@ -102,10 +102,10 @@ class DimSimConnection:
                 # Stop the producer before detaching subscribers or closing LCM.
                 resources.callback(self._dimsim_process.stop)
                 try:
-                    self._dimsim_process.start()
+                    self._dimsim_process.start(self._stopping)
                     got_odom = not self.config.headless or self._wait_first_odom()
                 except Exception:
-                    # A start that stop() killed fails as it may; that is the stop.
+                    # A start that stop() killed may fail; that is the stop.
                     if self._stopping.is_set():
                         return
                     raise

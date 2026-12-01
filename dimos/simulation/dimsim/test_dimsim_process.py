@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterator
 import os
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 from pytest_mock import MockerFixture
@@ -83,3 +85,30 @@ def test_lcm_url_reaches_only_the_child(
 
     assert launch.call_args.kwargs["env"]["LCM_DEFAULT_URL"] == wire_url
     assert os.environ["LCM_DEFAULT_URL"] == "udpm://239.255.76.67:7667?ttl=0"
+
+
+def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:
+    mocker.patch.object(dimsim_process, "_check_lfs_stubs")
+    mocker.patch.object(dimsim_process, "ensure_deno", return_value="deno")
+    mocker.patch.object(dimsim_process, "ensure_playwright_chromium")
+    launch = mocker.patch("subprocess.Popen")
+    cancel = threading.Event()
+    cancel.set()
+
+    DimSimProcess(DimSimConfig()).start(cancel)
+
+    launch.assert_not_called()
+
+
+def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
+    proc = fake_dimsim("import time\ntime.sleep(30)\n")
+    cancel = threading.Event()
+    timer = threading.Timer(0.2, cancel.set)
+    timer.start()
+    began = time.monotonic()
+    try:
+        proc.wait_until_ready(timeout=10.0, cancel=cancel)
+    finally:
+        timer.join()
+
+    assert time.monotonic() - began < 2

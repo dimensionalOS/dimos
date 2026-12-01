@@ -44,7 +44,12 @@ class DimSimProcess:
         self.process: subprocess.Popen[bytes] | None = None
         self._ready = threading.Event()
 
-    def start(self) -> None:
+    def start(self, cancel: threading.Event | None = None) -> None:
+        """Launch the simulator; a headless one is waited for until ready.
+
+        ``cancel`` set ends the start early: before launching, nothing is
+        launched; while waiting, the wait ends. The caller stops what was launched.
+        """
         scene = self.config.scene
         _check_lfs_stubs(scene)
 
@@ -83,6 +88,9 @@ class DimSimProcess:
                 f"Open http://localhost:{port} in your browser; sensors won't publish until that tab is loaded."
             )
 
+        # Installing deno or Chromium above can take minutes.
+        if cancel is not None and cancel.is_set():
+            return
         self._ready.clear()
         env = os.environ.copy()
         if self.lcm_url is not None:
@@ -97,23 +105,27 @@ class DimSimProcess:
         # gate is headless-only.
         if headless:
             try:
-                self.wait_until_ready(self.config.ready_timeout)
+                self.wait_until_ready(self.config.ready_timeout, cancel)
             except BaseException:
                 self.stop()
                 raise
 
-    def wait_until_ready(self, timeout: float) -> None:
+    def wait_until_ready(self, timeout: float, cancel: threading.Event | None = None) -> None:
         """Block until the bridge reports server physics live, or fail fast.
 
         Anything started after this can reach the sim: teleports land, scene
         commands have a browser to run in, and odom is on the bus. Without the
         gate the blueprint reports ready while DimSim may still be building
-        its frontend or launching Chromium.
+        its frontend or launching Chromium. ``cancel`` set ends the wait at once.
         """
-        assert self.process is not None
+        # stop() from another thread clears self.process.
+        process = self.process
+        assert process is not None
         deadline = time.monotonic() + timeout
         while not self._ready.wait(0.5):
-            code = self.process.poll()
+            if cancel is not None and cancel.is_set():
+                return
+            code = process.poll()
             if code is not None:
                 raise RuntimeError(
                     f"DimSim exited with code {code} before reporting ready; "
