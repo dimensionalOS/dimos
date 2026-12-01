@@ -93,3 +93,25 @@ def test_replay_marker_does_not_add_a_lidar_stream(tmp_path: Path, marker_app: t
 
     assert result.exit_code == 0, result.output
     assert source.read_bytes() == original
+
+
+def test_replay_marker_logs_lidar_poses_without_camera(
+    tmp_path: Path, marker_app: typer.Typer
+) -> None:
+    source = tmp_path / "lidar.db"
+    output = tmp_path / "markers.rrd"
+    with SqliteStore(path=source) as store:
+        cloud = PointCloud2.from_numpy(np.array([[1.0, 2.0, 3.0]]), frame_id="world", timestamp=1.0)
+        store.stream("lidar", PointCloud2).append(cloud, ts=1.0, pose=Transform())
+    original = source.read_bytes()
+
+    result = CliRunner().invoke(marker_app, [str(source), "--out", str(output), "--no-gui"])
+
+    assert result.exit_code == 0, result.output
+    reader = RrdReader(output)
+    reader.store()
+    assert set(reader.stream().collect().schema().entity_paths()) == {
+        "/world/camera",
+        "/world/robot",
+    }
+    assert source.read_bytes() == original
