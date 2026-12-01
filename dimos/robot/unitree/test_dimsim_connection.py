@@ -210,33 +210,34 @@ def test_stop_cuts_the_first_odom_wait_short(simulator: Any) -> None:
         starting.join(5)
 
 
-def test_stop_during_start_closes_everything(simulator: Any, mocker: Any) -> None:
-    mocker.patch.object(dimsim_connection, "LCMTransport")
+def test_stop_does_not_wait_for_a_start_still_installing(simulator: Any) -> None:
     entered, release = threading.Event(), threading.Event()
 
-    def starting(cancel: threading.Event) -> None:
+    def installing(cancel: threading.Event) -> None:
+        # Stands in for ensure_deno / ensure_playwright_chromium, which ignore stop().
         entered.set()
         assert release.wait(5)
 
-    simulator.start.side_effect = starting
+    simulator.start.side_effect = installing
     conn = DimSimConnection(HEADED)
-    start = threading.Thread(target=conn.start)
-    stop = threading.Thread(target=conn.stop)
+    starting = threading.Thread(target=conn.start)
+    starting.start()
     try:
-        start.start()
-        assert entered.wait(3)
-        stop.start()
-        release.set()
-        start.join(5)
-        stop.join(5)
-        assert not start.is_alive() and not stop.is_alive()
-        simulator.stop.assert_called()
+        assert entered.wait(5)
+        began = time.monotonic()
+        conn.stop()
+        assert time.monotonic() - began < 1
         assert not conn.move(Twist())
+
+        release.set()
+        starting.join(5)
+        assert not starting.is_alive()
+        # The start saw the stop: it closed what it opened and left moves off.
+        assert not conn.move(Twist())
+        assert conn._resources is None
     finally:
         release.set()
-        start.join(5)
-        if stop.ident is not None:
-            stop.join(5)
+        starting.join(5)
         conn.stop()
 
 

@@ -106,31 +106,32 @@ class DimSimConnection:
                     if self._stopping.is_set():
                         return
                     raise
-                if self._stopping.is_set():
-                    # stop() came during the start: leaving the block closes it all.
-                    return
-                if not got_odom:
-                    raise TimeoutError(
-                        f"DimSim reported ready but no /odom arrived within "
-                        f"{_FIRST_ODOM_TIMEOUT:.0f} s on its bus {self.wire_url}."
-                    )
-                self._resources = resources.pop_all()
+                # Under the lock stop() takes, so a stop lands before or after, not between.
                 with self._command_lock:
+                    if self._stopping.is_set():
+                        # stop() came during the start: leaving the block closes it all.
+                        return
+                    if not got_odom:
+                        raise TimeoutError(
+                            f"DimSim reported ready but no /odom arrived within "
+                            f"{_FIRST_ODOM_TIMEOUT:.0f} s on its bus {self.wire_url}."
+                        )
+                    self._resources = resources.pop_all()
                     self._command_ready = True
 
     def stop(self) -> None:
+        """Return at once, without waiting for a start in progress.
+
+        That start, installing, launching or waiting, sees the stop and closes what
+        it opened; a running simulator is stopped here.
+        """
         with self._command_lock:
             self._command_ready = False
-        # Outside the lock, so a start still building or waiting for odom ends now.
-        self._stopping.set()
-        self._dimsim_process.stop()
-        with self._lifecycle_lock:
-            # Again: a start that ran on meanwhile may have opened it.
-            with self._command_lock:
-                self._command_ready = False
+            self._stopping.set()
             resources, self._resources = self._resources, None
-            if resources is not None:
-                resources.close()
+        self._dimsim_process.stop()
+        if resources is not None:
+            resources.close()
 
     def _wait_first_odom(self) -> bool:
         """True once odom arrives; False on timeout, or at once when stop() is called."""
