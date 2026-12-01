@@ -222,8 +222,6 @@ class PGOConfig(NativeModuleConfig):
     closure_gnc_inlier_probability: float = 0.95
     # GNC with the Geman-McClure loss (Yang et al. 2020): past the cutoff a closure's weight falls instead of dropping to 0
     closure_gnc_geman_mcclure: bool = False
-    # the solve weighs closures at their fit covariance times what their pass-mates measure it to miss (>= 1)
-    closure_noise_from_pass_mates: bool = False
     # GNC's bent state: "rc4" = rounds warm-start, the final solve also runs from the solve's start and the lower cost wins;
     # "gtsam" = every GNC round starts from the solve's start (GTSAM's GncOptimizer), one final solve from it
     gnc_bent_state_handling: str = "rc4"
