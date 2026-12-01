@@ -14,9 +14,11 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import asdict
 import json
 from pathlib import Path
+import sqlite3
 import warnings
 
 from mcap.writer import Writer
@@ -31,10 +33,11 @@ from dimos.memory.cli.dataset import (
     open_dataset,
     open_store,
     resolve_dataset,
+    resolve_db_path,
 )
-from dimos.memory.replay import resolve_db_path
 from dimos.memory.replay_module import dataset_path, stream_types_of
 from dimos.memory.store.mcap import McapStore
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.unitree.go2.dds.msgs.ControlEvent import ControlEvent
@@ -236,11 +239,11 @@ def dataset_dirs(tmp_path, monkeypatch):
     downloads.mkdir()
     recordings.mkdir()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(data, "DIMOS_PROJECT_ROOT", project)
+    monkeypatch.setattr(data, "WRITE_ROOT", project)
     monkeypatch.setattr(data, "get_project_root", lambda: project)
     monkeypatch.setattr(data, "get_data_dir", lambda: data_dir)
     monkeypatch.setattr(data, "_get_lfs_dir", lambda: data_dir / ".lfs")
-    monkeypatch.setattr(constants, "DIMOS_PROJECT_ROOT", project)
+    monkeypatch.setattr(constants, "WRITE_ROOT", project)
     monkeypatch.setattr(constants, "DOWNLOADS_DIR", downloads)
     monkeypatch.setattr(constants, "RECORDINGS_DIR", recordings)
     return recordings, downloads
@@ -309,7 +312,7 @@ def test_resolve_dataset_preserves_dotted_stem_extension(dataset_dirs):
 @pytest.mark.parametrize("name", ["session", "session.v1"])
 @pytest.mark.parametrize("location", ["cwd", "project"])
 def test_resolve_exact_input_before_suffixed_candidate(dataset_dirs, resolver, name, location):
-    roots = {"cwd": Path.cwd(), "project": data.DIMOS_PROJECT_ROOT}
+    roots = {"cwd": Path.cwd(), "project": data.WRITE_ROOT}
     exact = roots[location] / name
     exact.touch()
     (Path.cwd() / f"{name}.db").touch()
@@ -327,7 +330,7 @@ def test_resolve_existing_locations_before_recordings_and_downloads(
     run.parent.mkdir()
     run.touch()
     (downloads / f"{_tag({'id': 'abcdef1234567890'})}memory.db").touch()
-    roots = [Path.cwd(), data.DIMOS_PROJECT_ROOT, data.get_data_dir()]
+    roots = [Path.cwd(), data.WRITE_ROOT, data.get_data_dir()]
     for root in roots[location_index:]:
         (root / "memory.db").touch()
 
@@ -387,3 +390,33 @@ def test_unknown_dataset_lists_search_locations(dataset_dirs):
     assert str(downloads) in str(error.value)
     assert str(data.get_data_dir()) in str(error.value)
     assert "Test file" not in str(error.value)
+
+
+def test_reading_a_recording_does_not_change_it(tmp_path: Path) -> None:
+    path = tmp_path / "recording.db"
+    with SqliteStore(path=path) as writer:
+        writer.stream("odom", int).append(17, ts=1.0)
+    # Rollback mode: a writable open would switch the file to WAL.
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA journal_mode=DELETE")
+    original = path.read_bytes()
+
+    with open_dataset(path) as store:
+        assert store.stream("odom").last().data == 17
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            store.stream("lidar", int)
+        assert store.list_streams() == ["odom"]
+
+    assert path.read_bytes() == original
+
+
+def test_opening_a_database_that_is_not_a_recording_does_not_change_it(tmp_path: Path) -> None:
+    path = tmp_path / "other.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE measurements (value REAL)")
+    original = path.read_bytes()
+
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        open_dataset(path)
+
+    assert path.read_bytes() == original
