@@ -51,8 +51,6 @@ class DamiaoCoordinator(ControlCoordinator):
 class DamiaoTwistCoordinator(ArmTwistCoordinator):
     """End-effector twists and gripper inputs, with joint commands over streams."""
 
-    # The 100 Hz tick loop must not share a Python process with an input window
-    # or Viser: a stall there outlasts the connection's deadman and halts the arm.
     dedicated_worker: ClassVar[bool] = True
 
     arm_position_command: Out[JointState]
