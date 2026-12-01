@@ -18,7 +18,7 @@
 //! of it. Prints a JSON line per solve: GNC's verdicts, final cost, the farthest keyframe from the raw odometry chain
 //! (an all-rejected solve's optimum is that chain), time, and whether it matches the run's logged solve (verdicts,
 //! costs, GNC iterations and μ, bit for bit); then a summary line.
-//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K]
+//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K] [--drop s:t,...] [--closure-scale F]
 
 use dimos_gsc_pgo::gsc_pgo::Config;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
@@ -79,14 +79,19 @@ fn main() {
             }
         })
         .collect() };
+    // `--closure-scale F`: every closure's covariance x F (its whitening / sqrt F), to test a closure-noise size
+    let closure_scale: f64 = option("--closure-scale").map_or(1.0, |v| v.parse().unwrap());
     let closures: Vec<Edge> = json["committed_closure_edges"]
         .as_array()
         .unwrap()
         .iter()
         .map(|e| {
+            let covariance: [[f64; 6]; 6] = serde_json::from_value(e["covariance"].clone()).unwrap();
+            let whitening: [[f64; 6]; 6] =
+                serde_json::from_value(e["whitening"].clone()).expect("closures logged without whitening");
             let noise = Noise {
-                covariance: serde_json::from_value(e["covariance"].clone()).unwrap(),
-                whitening: serde_json::from_value(e["whitening"].clone()).expect("closures logged without whitening"),
+                covariance: covariance.map(|row| row.map(|v| v * closure_scale)),
+                whitening: whitening.map(|row| row.map(|v| v / closure_scale.sqrt())),
             };
             Edge::correlated(
                 e["target_id"].as_u64().unwrap() as usize,
