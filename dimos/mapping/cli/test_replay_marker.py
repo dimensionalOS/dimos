@@ -96,8 +96,6 @@ def test_replay_marker_does_not_add_a_lidar_stream(tmp_path: Path, marker_app: t
     assert source.read_bytes() == original
 
 
-
-
 @pytest.mark.parametrize("standalone", [False, True])
 def test_replay_marker_logs_lidar_poses_without_camera(tmp_path: Path, standalone: bool) -> None:
     source = tmp_path / "lidar.db"

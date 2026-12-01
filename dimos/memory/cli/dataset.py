@@ -38,9 +38,7 @@ class AmbiguousDatasetError(RuntimeError):
     """More than one local recording matches a dataset name."""
 
 
-def open_store(
-    path: str | Path, *, decode_metadata: bool = False, read_only: bool = True
-) -> Store:
+def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bool = True) -> Store:
     """Open an already-resolved dataset *path*, dispatching on its extension.
 
     ``decode_metadata`` trusts an .mcap channel's ``dimos.payload_type`` (see ``McapStore``).
