@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
+from dimos.codebase_checks.import_paths import is_type_checking, module_name
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 ROOTS = {"dimos.core.module.Module", "dimos.core.module.ModuleBase"}
@@ -54,7 +55,7 @@ def _name_of(node: ast.expr) -> str:
 def _nodes(node: ast.AST) -> Iterator[ast.AST]:
     """Every node below ``node``, skipping the bodies of ``if TYPE_CHECKING:`` blocks."""
     for child in ast.iter_child_nodes(node):
-        if isinstance(child, ast.If) and _name_of(child.test) == "TYPE_CHECKING":
+        if isinstance(child, ast.If) and is_type_checking(child.test):
             children = child.orelse
         else:
             children = [child]
@@ -127,8 +128,7 @@ def _python_classes() -> dict[str, _ClassDef]:
     table: dict[str, _ClassDef] = {}
     for directory in PYTHON_DIRS:
         for path in sorted((DIMOS_PROJECT_ROOT / directory).rglob("*.py")):
-            module = ".".join(path.relative_to(DIMOS_PROJECT_ROOT).with_suffix("").parts)
-            module = module.removesuffix(".__init__")
+            module = module_name(path.relative_to(DIMOS_PROJECT_ROOT))
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             table.update(_classes_in(tree, module, path))
     return table
