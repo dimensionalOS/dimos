@@ -36,6 +36,8 @@ dimos/cli/commands/rerun_bridge.py -> dimos.visualization.rerun.bridge
 dimos/cli/dimos.py -> dimos.evals.cli
 dimos/cli/dimos.py -> dimos.navigation.bench.cli
 dimos/cli/dimos.py -> dimos.robot.unitree.go2.cli.go2tool
+dimos/cli/hardware/a1z.py -> dimos.robot.manipulators.a1z.connection
+dimos/cli/hardware/a1z.py -> dimos.robot.manipulators.a1z.gs_usb_bus
 dimos/cli/hardware/g1.py -> dimos.control.tasks.trajectory_task.trajectory_task
 dimos/cli/hardware/g1.py -> dimos.robot.unitree.g1.ready_pose
 dimos/cli/shell.py -> dimos.control.calibration.shell
@@ -309,4 +311,3 @@ dimos/mapping/relocalization/tune.py -> dimos.visualization.rerun.init
 dimos/navigation/global_planner/mls_planner/viz.py -> dimos.visualization.rerun.bridge
 dimos/perception/localize/tools/tool_localize.py -> dimos.visualization.rerun.init
 dimos/simulation/habitat/blueprints.py -> dimos.visualization.rerun.websocket_server
-dimos/web/websocket_vis/websocket_vis_module.py -> dimos.visualization.rerun.spec
