@@ -416,7 +416,22 @@ def test_opening_a_database_that_is_not_a_recording_does_not_change_it(tmp_path:
         db.execute("CREATE TABLE measurements (value REAL)")
     original = path.read_bytes()
 
-    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+    with pytest.raises(sqlite3.DatabaseError, match="missing _streams table"):
         open_dataset(path)
 
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("args", [["summary"], ["rerun", "--no-gui"]])
+def test_memory_cli_rejects_sqlite_without_a_recording_registry(tmp_path: Path, args: list[str]):
+    path = tmp_path / "other.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE measurements (value REAL)")
+    original = path.read_bytes()
+
+    result = CliRunner().invoke(mem_app, [*args, str(path)], env={"COLUMNS": "1000"})
+
+    assert result.exit_code == 2, result.output
+    assert str(path) in result.output
+    assert "missing _streams table" in result.output
     assert path.read_bytes() == original

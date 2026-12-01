@@ -79,7 +79,7 @@ def main(
     from dimos.robot.unitree.go2.connection import _camera_info_static
 
     db_path = resolve_dataset(dataset)
-    store = open_store(db_path)
+    store = open_store(db_path, read_only=True)
     if out is None:
         out = Path.cwd() / f"{db_path.stem}.rrd"
     cam_info = _camera_info_static()
