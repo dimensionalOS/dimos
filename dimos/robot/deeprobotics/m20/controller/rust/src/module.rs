@@ -741,6 +741,15 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let owner = m20_ecan::owner::OwnerConfig {
         allow_gains: cfg.ecan.allow_gains,
     };
+    // before the bus opens: its receive thread inherits SCHED_FIFO and the loop's CPU
+    if let Err(error) = rt::control_realtime(&cfg.realtime) {
+        tracing::error!(
+            error = format!("{error:#}"),
+            fix = REALTIME_FIX,
+            "the 1 kHz loop is not real-time; refusing to run"
+        );
+        std::process::exit(1);
+    }
     let mut hardware = match BusHardware::open(
         &cfg.ecan.interface,
         owner,
@@ -760,14 +769,6 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
         }
     };
     hardware.set_battery(cfg.battery.clone());
-    if let Err(error) = rt::control_realtime(&cfg.realtime) {
-        tracing::error!(
-            error = format!("{error:#}"),
-            fix = REALTIME_FIX,
-            "the 1 kHz loop is not real-time; refusing to run"
-        );
-        std::process::exit(1);
-    }
     info!(
         interface = %cfg.ecan.interface,
         allow_gains = cfg.ecan.allow_gains,
