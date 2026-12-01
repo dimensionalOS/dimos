@@ -86,7 +86,6 @@ fn residuals_measure_translation_and_heading_noise_apart() {
     let config = SolveConfig {
         gnc_inlier_probability: 0.95,
         gnc_bent_state: GncBentState::Rc4,
-        gnc_geman_mcclure: false,
         evidence_core: false,
         learned_evidence: true,
         seed_closure_weights: Vec::new(),
