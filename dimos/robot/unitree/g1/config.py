@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,12 @@ G1_JOINT_NAMES = make_humanoid_joints("g1")
 G1_JOINT_MODEL = RobotModel.from_file(Path(__file__).parent / "g1.urdf").with_renamed_joints(
     {f"{name.partition('/')[2]}_joint": name for name in G1_JOINT_NAMES}
 )
+# The frame the Mid-360 reports in: it hangs upside down in the head, and the URDF's mid360_link is its mount, upright.
+G1_LIDAR_FRAME = "mid360_sensor_link"
+# The URDF as posed on tf, with the lidar's own frame and base_link, where navigation reads the pose, at the pelvis.
+G1_TF_MODEL = G1_JOINT_MODEL.with_fixed_frame(
+    G1_LIDAR_FRAME, "mid360_link", rpy=(math.pi, 0.0, 0.0)
+).with_fixed_frame("base_link", "pelvis")
 
 
 @dataclass(frozen=True)
