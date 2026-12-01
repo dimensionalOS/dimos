@@ -98,6 +98,8 @@ class PGOConfig(NativeModuleConfig):
 
     # Loop closure knobs
     closure_search_radius: float = 3.0
+    # add the spread of fits started across the searched area to a closure's covariance (Brossard et al. 2020)
+    closure_noise_init_spread: bool = False
     # closure ICP minimises gaps along surface normals (point-to-plane); False = point-to-point
     closure_icp_point_to_plane: bool = True
     # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full), a compute budget; rule: the
@@ -154,6 +156,8 @@ class PGOConfig(NativeModuleConfig):
 
     # k (> 0) in the yank gate: confidence must clear 1 - exp(-z^2/2k^2), z = yank in predicted std devs (1 = covariances as stated)
     closure_yank_gate_width: float = 1.0
+    # weigh a closure's jump against the odometry chain alone, not the solved graph that trusts unconfirmed closures
+    closure_yank_gate_odometry_only: bool = False
     # higher means more loops get past the yank gate (how many times the stated odometry error the drift may be; 1 = trust it)
     yank_slack: float = 1.0
     # skip an extension candidate a full stack of scans could not carry
