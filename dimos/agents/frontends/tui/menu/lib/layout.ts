@@ -13,7 +13,6 @@ export function menuPanel(width: number, height: number, body: string[], footer:
   return [...rows, ...bottom].map((row) => truncateToWidth(row, width));
 }
 
-/** Keep the selected row centered until either end of the list is visible. */
 export function menuList<T>(
   items: readonly T[],
   selected: number,
@@ -26,7 +25,6 @@ export function menuList<T>(
     .map((item, offset) => (start + offset === selected ? accent("› ") : "  ") + label(item));
 }
 
-/** Align two terminal columns by their displayed width, including wide and styled characters. */
 export function columns(left: string, right: string, leftWidth: number): string {
   const label = truncateToWidth(left, leftWidth);
   return label + " ".repeat(leftWidth - visibleWidth(label)) + " │ " + right;
