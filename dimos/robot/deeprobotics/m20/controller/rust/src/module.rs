@@ -136,6 +136,9 @@ pub struct M20Controller {
     /// charge_manager.toml's text from m20_dock_detector_module (read on NOS)
     #[input(decode = std_msgs::String::decode, handler = on_charge_manager_config)]
     charge_manager_config: Input<std_msgs::String>,
+    /// a file of the M20's USD by uri (hardware.usda or a mesh it references), as a HardwareModule is asked
+    #[input(decode = std_msgs::String::decode, handler = on_hardware_file_request)]
+    hardware_file_request: Input<std_msgs::String>,
 
     #[output(encode = JointState::encode)]
     joint_state: Output<JointState>,
@@ -168,6 +171,9 @@ pub struct M20Controller {
     /// true while the ECAN board's hard-stop byte is non-zero, on every 0x8a frame (hes_status as a Bool)
     #[output(encode = Bool::encode)]
     hardware_estop: Output<Bool>,
+    /// the requested file whole (empty for one not provided), and hardware.usda once at start
+    #[output(encode = crate::hardware_files::encode)]
+    hardware_file_response: Output<crate::hardware_files::File>,
 
     #[config]
     config: Config,
@@ -342,6 +348,8 @@ struct Status {
 impl M20Controller {
     async fn start(&mut self) {
         let config = self.config.clone();
+        self.provide_hardware_file(crate::hardware_files::HARDWARE_USD)
+            .await;
         self.shared.operator.set_start_gait(config.gait);
         let (joint_state, joint_state_rx) = watch::channel(None);
         let (joint_command, joint_command_rx) = watch::channel(None);
@@ -587,6 +595,20 @@ impl M20Controller {
                 error = format!("{error:#}"),
                 "bad charge_manager.toml from the dock detector module"
             ),
+        }
+    }
+
+    async fn on_hardware_file_request(&mut self, msg: std_msgs::String) {
+        self.provide_hardware_file(&msg.data).await;
+    }
+
+    async fn provide_hardware_file(&self, uri: &str) {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        let file = crate::hardware_files::reply(uri, ts);
+        if let Err(error) = self.hardware_file_response.publish(&file).await {
+            warn!(%error, uri, "cannot publish hardware_file_response");
         }
     }
 

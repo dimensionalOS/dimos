@@ -51,6 +51,7 @@ from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.resource import CompositeResource
 from dimos.core.stream import In, Out
+from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -237,6 +238,8 @@ class M20ControllerApi(CompositeResource):
     dock_cmd: In[String]
     dock_obstacle: In[Float32]
     charge_manager_config: In[String]
+    # a file of the M20's USD by uri (hardware.usda or a mesh it references)
+    hardware_file_request: In[String]
     joint_state: Out[JointState]
     joint_command: Out[JointState]
     battery: Out[BatteryState]
@@ -251,6 +254,8 @@ class M20ControllerApi(CompositeResource):
     hes_status: Out[Int32]
     # true while the ECAN board's hard-stop byte is non-zero (hes_status as a Bool)
     hardware_estop: Out[Bool]
+    # the requested file whole (empty for one not provided), and hardware.usda once at start
+    hardware_file_response: Out[File]
     # nav goal cancels around docking (M20Connection's)
     goal: Out[PoseStamped]
 

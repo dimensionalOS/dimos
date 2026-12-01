@@ -14,18 +14,22 @@
 
 """The M20's model, from the vendor's MJCF, and its standing pose for robots that do not report joint angles."""
 
+from pathlib import Path
 import threading
 import time
 from typing import Any
 
 import mujoco
 from pydantic import Field
+from reactivex.disposable import Disposable
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import Out
+from dimos.core.stream import In, Out
+from dimos.msgs.files.File import File
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.mjcf import mjcf_to_urdf
 from dimos.robot.deeprobotics.m20.assets.description import SparseDescriptionSource
 
@@ -61,6 +65,12 @@ M20_MODEL = mjcf_to_urdf(mujoco.MjSpec.from_file(str(M20_MJCF))).with_joint_velo
     dict.fromkeys(STAND_JOINT_POSITIONS, JOINT_VELOCITY_LIMIT_RAD_S)
 )
 
+# The M20's USD as its hardware provides it (the controller serves the same files from its binary).
+M20_USD_DIR = Path(__file__).parent / "assets"
+M20_USD_FILES = {"hardware.usda": M20_USD_DIR / "m20.usda"} | {
+    f"meshes/{mesh.name}": mesh for mesh in sorted((M20_USD_DIR / "meshes").glob("*.usdc"))
+}
+
 
 class M20StandingJointStateConfig(ModuleConfig):
     # Seconds between republishes of the fixed pose.
@@ -68,11 +78,15 @@ class M20StandingJointStateConfig(ModuleConfig):
 
 
 class M20StandingJointState(Module):
-    """Publishes the standing pose as the joint state; the M20 bridge does not expose measured joint angles yet."""
+    """Publishes the standing pose as the joint state, and the M20's USD as the controller does when it is the joint source."""
 
     config: M20StandingJointStateConfig
 
     coordinator_joint_state: Out[JointState]
+    # a file of the M20's USD by uri (hardware.usda or a mesh it references)
+    hardware_file_request: In[String]
+    # the requested file whole (empty for one not provided), and hardware.usda once at start
+    hardware_file_response: Out[File]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -82,11 +96,17 @@ class M20StandingJointState(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        self.register_disposable(Disposable(self.hardware_file_request.subscribe(self._provide)))
+        self._provide(String("hardware.usda"))
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._publish, name="m20-standing-joint-state", daemon=True
         )
         self._thread.start()
+
+    def _provide(self, request: String) -> None:
+        path = M20_USD_FILES.get(request.data)
+        self.hardware_file_response.publish(File(request.data, path.read_bytes() if path else b""))
 
     def _publish(self) -> None:
         while not self._stop_event.is_set():

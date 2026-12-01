@@ -29,7 +29,7 @@ place each sensor's frame relative to ``output_frame_id`` (the body being tracke
 Outputs: ``odometry`` (and ``odom_frame_id`` -> ``output_frame_id`` on tf unless ``publish_tf`` is off),
 ``depth_cloud`` from depth images, and with ``deskew.enabled`` each lidar scan motion-corrected on
 ``deskewed_cloud``. With ``body_mask.enabled`` the robot's body is cut from each deskewed scan: the URDF is
-requested on ``render_file_request`` at start (UrdfManager answers on ``file_info``) and ``joint_state`` poses it at
+requested on ``hardware_file_request`` at start (the robot's hardware module answers on ``hardware_file_response``) and ``joint_state`` poses it at
 each scan's end. ``publish_every`` thins the odometry (a pose per lidar scan, IMU sample or measurement).
 
 Example, two lidars and one IMU::
@@ -233,13 +233,13 @@ class DeskewConfig(_Strict):
 
 
 class BodyMaskConfig(_Strict):
-    """The robot's body (the URDF's collision shapes, posed by joint_state at each scan's end) cut from deskewed scans."""
+    """The robot's body (its USD's collision shapes, posed by joint_state at each scan's end) cut from deskewed scans."""
 
     enabled: bool = False
-    # asked for on render_file_request at start; any *.urdf name gets the robot's URDF from UrdfManager
-    urdf_request: str = "robot.urdf"
-    # s to wait for the URDF before start fails
-    urdf_timeout_s: float = Field(default=30.0, gt=0)
+    # asked for on hardware_file_request at start; the hardware module answers with its USD
+    usd_request: str = "hardware.usda"
+    # s to wait for the USD before start fails
+    usd_timeout_s: float = Field(default=30.0, gt=0)
     # m added around every collision shape
     padding_m: float = Field(default=0.05, ge=0)
     # links to cut; empty cuts every link with collision geometry
@@ -385,8 +385,8 @@ class DimSlamConfig(NativeModuleConfig):
                 )
         return self
 
-    # the URDF's xml, fetched at start; sent to the native process in place of body_mask's request settings
-    _urdf_xml: str = PrivateAttr(default="")
+    # the USD's text, fetched at start; sent to the native process in place of body_mask's request settings
+    _usd_text: str = PrivateAttr(default="")
 
     @model_validator(mode="after")
     def _body_mask_needs_deskew(self) -> DimSlamConfig:
@@ -396,9 +396,9 @@ class DimSlamConfig(NativeModuleConfig):
 
     @field_serializer("body_mask")
     def _body_mask_as_the_module_reads_it(self, body_mask: BodyMaskConfig) -> dict[str, Any]:
-        # an empty urdf cuts nothing
+        # an empty usd cuts nothing
         return {
-            "urdf": self._urdf_xml if body_mask.enabled else "",
+            "usd": self._usd_text if body_mask.enabled else "",
             "padding_m": body_mask.padding_m,
             "links": body_mask.links,
             "keep_s": body_mask.keep_s,
@@ -434,9 +434,9 @@ class DimSlam(NativeModule):
     odom_sources: In[Odometry]
     # poses the body mask (body_mask.enabled); any rate, interpolated to each scan's end
     joint_state: In[JointState]
-    # body_mask.enabled: the URDF is requested once at start and read here (not by the native process)
-    render_file_request: Out[String]
-    file_info: In[File]
+    # body_mask.enabled: the USD is requested once at start and read here (not by the native process)
+    hardware_file_request: Out[String]
+    hardware_file_response: In[File]
 
     odometry: Out[Odometry]
     # range-gated depth points, in the depth frame
@@ -448,40 +448,40 @@ class DimSlam(NativeModule):
     @rpc
     def start(self) -> None:
         if self.config.body_mask.enabled:
-            self.config._urdf_xml = self._fetch_urdf()
+            self.config._usd_text = self._fetch_usd()
         super().start()
 
-    def _fetch_urdf(self) -> str:
-        """The robot's URDF from the hardware file service, asked for again each second until it answers."""
-        name = self.config.body_mask.urdf_request
+    def _fetch_usd(self) -> str:
+        """The robot's USD from its hardware module, asked for again each second until it answers."""
+        name = self.config.body_mask.usd_request
         got: dict[str, str] = {}
         answered = threading.Event()
 
         def on_file(file: File) -> None:
             if file.uri == name and not answered.is_set():
-                got["xml"] = file.data.decode()
+                got["usd"] = file.data.decode()
                 answered.set()
 
-        unsubscribe = self.file_info.subscribe(on_file)
+        unsubscribe = self.hardware_file_response.subscribe(on_file)
         try:
             waited = 0.0
-            while not answered.is_set() and waited < self.config.body_mask.urdf_timeout_s:
-                self.render_file_request.publish(String(name))
+            while not answered.is_set() and waited < self.config.body_mask.usd_timeout_s:
+                self.hardware_file_request.publish(String(name))
                 answered.wait(1.0)
                 waited += 1.0
         finally:
             unsubscribe()
         if not answered.is_set():
             raise RuntimeError(
-                f"DimSlam body_mask: no answer to {name!r} on file_info within "
-                f"{self.config.body_mask.urdf_timeout_s} s; is a UrdfManager wired to render_file_request/file_info?"
+                f"DimSlam body_mask: no answer to {name!r} on hardware_file_response within "
+                f"{self.config.body_mask.usd_timeout_s} s; is the robot's hardware module wired to hardware_file_request/hardware_file_response?"
             )
-        logger.info("DimSlam body mask URDF fetched", request=name, bytes=len(got["xml"]))
-        return got["xml"]
+        logger.info("DimSlam body mask USD fetched", request=name, bytes=len(got["usd"]))
+        return got["usd"]
 
     def _collect_topics(self) -> dict[str, str]:
-        # the URDF exchange is this Python side's; the native process never sees those ports
+        # the USD exchange is this Python side's; the native process never sees those ports
         topics = super()._collect_topics()
-        topics.pop("render_file_request", None)
-        topics.pop("file_info", None)
+        topics.pop("hardware_file_request", None)
+        topics.pop("hardware_file_response", None)
         return topics

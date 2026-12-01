@@ -33,6 +33,8 @@ pub mod config;
 pub mod dock;
 pub mod frames;
 pub mod hardware;
+#[cfg(feature = "module")]
+pub mod hardware_files;
 pub mod joint_zero;
 #[cfg(feature = "module")]
 pub mod module;

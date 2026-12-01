@@ -481,7 +481,7 @@ dependencies = [
 [[package]]
 name = "dim_slam"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#2b95cffba0d6f2419c38b265158a2ab25629ee8f"
+source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#8d0a261a6f40ea384d54a7b9f8c350a41404ed66"
 dependencies = [
  "cu_vslam_rs",
  "nalgebra",
@@ -2820,8 +2820,8 @@ dependencies = [
 
 [[package]]
 name = "urdf-body-filter"
-version = "0.1.1"
-source = "git+https://github.com/jeff-hykin/urdf-body-filter-rust?rev=dc2da358c11c19153190a0bb22f461cbe269459f#dc2da358c11c19153190a0bb22f461cbe269459f"
+version = "0.2.0"
+source = "git+https://github.com/jeff-hykin/urdf-body-filter-rust?rev=8b7b991fa662343522a43d8805844b3a1fc90d88#8b7b991fa662343522a43d8805844b3a1fc90d88"
 dependencies = [
  "roxmltree",
 ]
