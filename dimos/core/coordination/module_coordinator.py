@@ -906,7 +906,11 @@ def _coerce_transport_to_backend(transport: Transport[Any]) -> Transport[Any]:
 
     # Strip the zenoh namespace back to the logical name; the factory re-applies the right one.
     logical = next((raw[len(p) :] for p in (prefix, "dimos/") if raw.startswith(p)), raw)
-    return make_transport(logical, msg_type)
+    rebuilt = make_transport(logical, msg_type)
+    if is_zenoh and not is_untyped and transport.topic.qos is not None:
+        # a QoS the blueprint pinned survives the move into the run's domain
+        rebuilt.topic.qos = transport.topic.qos
+    return rebuilt
 
 
 def _materialize_transports(

@@ -267,6 +267,14 @@ def test_coerce_rescopes_a_plain_zenoh_transport_into_the_run(use_zenoh, mocker)
     assert _coerce_transport_to_backend(jpeg) is jpeg
 
 
+def test_a_pinned_qos_survives_the_move_into_the_run(use_zenoh, mocker) -> None:
+    mocker.patch.object(global_config, "zenoh_domain", "r1")
+    pinned = ZenohTransport(ZenohTopic("dimos/dock_lidar", Image, qos=QOS_NEVER_DROP))
+    t = _coerce_transport_to_backend(pinned)
+    assert t.topic.topic == "dimos-domains/r1/dock_lidar"
+    assert t.topic.qos == QOS_NEVER_DROP
+
+
 def test_without_a_domain_a_custom_zenoh_key_is_left_alone(use_zenoh) -> None:
     t = ZenohTransport("rt/cmd_vel", Image)
     assert _coerce_transport_to_backend(t) is t
