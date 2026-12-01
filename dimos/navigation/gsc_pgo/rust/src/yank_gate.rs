@@ -51,7 +51,7 @@ impl ClosureSearch {
         } else {
             0.0
         };
-        yank_evidence(yank_stdevs / self.config.closure_yank_gate_width, self.config.closure_yank_odometry_distrust) + record
+        yank_evidence(yank_stdevs / self.config.closure_yank_gate_width, self.config.yank_slack) + record
     }
 
     /// The solve's record on closures that pulled about as hard as `yank_stdevs`, so a gentle closure isn't charged for

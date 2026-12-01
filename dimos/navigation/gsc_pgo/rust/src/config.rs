@@ -264,11 +264,10 @@ pub struct Config {
     /// predicted standard deviations. Rule: 1 when the graph's and the closure's covariances are as stated; k > 1 widens
     /// both by k for covariances believed too small.
     pub closure_yank_gate_width: f64,
-    /// How many times the stated odometry error estimate the true drift may be, for the yank gate only
-    /// (`yank_gate::yank_evidence`: the yank is priced under a drift scale log-uniform in [1, this]); 1 = trust it, a yank
-    /// costs z²/2. Rule: 1; a robot whose odometry error estimate is too small gets a better estimate
-    /// (robot_calibration), not a looser gate, since the solve and the search use the estimate as stated.
-    pub closure_yank_odometry_distrust: f64,
+    /// Higher means more loops get past the yank gate: how many times the stated odometry error estimate the true drift
+    /// may be, for the gate only (`yank_gate::yank_evidence`, the yank priced under a drift scale log-uniform in [1, this]);
+    /// 1 = trust it, a yank costs z²/2. Rule: 1; a too-small odometry error estimate is fixed in robot_calibration.
+    pub yank_slack: f64,
     /// Skip extending a candidate whose bar a full stack could not reach at its single scan's evidence per keyframe.
     pub closure_extension_skip_unreachable: bool,
     /// How far apart (m) two fits of one place may land and still agree: sqrt(0.15), 0.0.6's ICP pairing distance (the
@@ -520,7 +519,7 @@ impl Default for Config {
             submap_resolution: 0.1,
             closure_min_occupancy: 80,
             closure_yank_gate_width: 1.0,
-            closure_yank_odometry_distrust: 1.0,
+            yank_slack: 1.0,
             closure_extension_skip_unreachable: true,
             closure_agreement_ruler_m: 0.15_f64.sqrt(),
             barely_fail_uncertainty_range: 0.05,
