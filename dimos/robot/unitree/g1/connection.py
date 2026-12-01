@@ -21,7 +21,7 @@ import json
 import math
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
     from unitree_sdk2py.core.channel import ChannelSubscriber
     from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
+    from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.control.connection.connection_module import (
@@ -49,8 +50,6 @@ from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-_API_GET_FSM_ID = 7001
 
 G1_BASE_JOINTS: tuple[str, str, str] = ("g1/base_forward", "g1/base_lateral", "g1/base_turn")
 # The fastest body speeds a command may ask for, in m/s, m/s and rad/s.
@@ -128,7 +127,9 @@ class G1Connection(ConnectionModule):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._loco: LocoClient  # set by connect()
+        # Both set by connect().
+        self._loco: LocoClient
+        self._get_fsm_id_api: int
         # Held around every SDK call, and guards _state and _state_at.
         self._sdk_lock = threading.Lock()
         self._state: int | None = None
@@ -157,13 +158,14 @@ class G1Connection(ConnectionModule):
         super().stop()
 
     def connect(self) -> None:
-        switcher, self._loco, lowstate = _open_sdk(self.config.network_interface)
-        self._ensure_motion_mode(switcher)
-        logger.info(f"G1 locomotion controller is in {self.get_state()}")
+        sdk = _open_sdk(self.config.network_interface)
+        self._loco, self._get_fsm_id_api = sdk.loco, sdk.get_fsm_id_api
+        self._ensure_motion_mode(sdk.switcher)
+        logger.info("G1 locomotion controller connected", state=self.get_state())
         self._threads = [
             threading.Thread(target=self._state_loop, name="g1-loco-state", daemon=True),
             threading.Thread(
-                target=self._lowstate_loop, args=(lowstate,), name="g1-lowstate", daemon=True
+                target=self._lowstate_loop, args=(sdk.lowstate,), name="g1-lowstate", daemon=True
             ),
         ]
         for thread in self._threads:
@@ -239,13 +241,16 @@ class G1Connection(ConnectionModule):
         if allowed_from is not None and state not in allowed_from:
             allowed = ", ".join(s.name for s in allowed_from)
             logger.error(
-                f"G1 cannot go to {target.name} from {_state_name(state)}, only from {allowed}"
+                "G1 transition refused from this state",
+                target=target.name,
+                state=_state_name(state),
+                allowed=allowed,
             )
             return False
         with self._sdk_lock:
             code = self._loco.SetFsmId(int(target))
         if code != 0:
-            logger.error(f"G1 refused {target.name}: SetFsmId returned {code}")
+            logger.error("G1 SetFsmId failed", target=target.name, code=code)
             return False
         period = 1.0 / self.config.state_poll_hz
         for _ in range(round(self.config.transition_timeout_s / period)):
@@ -253,22 +258,22 @@ class G1Connection(ConnectionModule):
                 return False
             state = self._read_state()
             if state == target:
-                logger.info(f"G1 is in {target.name}")
+                logger.info("G1 transition done", state=target.name)
                 return True
-        logger.error(f"G1 did not reach {target.name}, it is in {_state_name(state)}")
+        logger.error("G1 transition timed out", target=target.name, state=_state_name(state))
         return False
 
     def _read_state(self) -> int | None:
         state: int | None = None
         with self._sdk_lock:
             try:
-                code, data = self._loco._Call(_API_GET_FSM_ID, "{}")
+                code, data = self._loco._Call(self._get_fsm_id_api, "{}")
                 if code == 0 and data:
                     state = int(json.loads(data)["data"])
                 else:
-                    logger.warning(f"G1 state query failed: code={code}")
+                    logger.warning("G1 state query failed", code=code)
             except Exception as e:
-                logger.warning(f"G1 state query failed: {e}")
+                logger.warning("G1 state query failed", error=str(e))
             changed = state != self._state
             self._state = state
             self._state_at = time.monotonic()
@@ -283,22 +288,17 @@ class G1Connection(ConnectionModule):
 
     def _lowstate_loop(self, lowstate: ChannelSubscriber) -> None:
         period = 1.0 / self.config.joint_state_hz
-        count = len(G1_JOINT_NAMES)
         while not self._stop_event.is_set():
             try:
                 sample = lowstate.Read(period)
-                if sample is not None:
-                    motors = sample.motor_state
-                    self.joint_state.publish(
-                        JointState(
-                            name=G1_JOINT_NAMES,
-                            position=[float(motors[i].q) for i in range(count)],
-                            velocity=[float(motors[i].dq) for i in range(count)],
-                            effort=[float(motors[i].tau_est) for i in range(count)],
-                        )
-                    )
             except Exception as e:
-                logger.warning(f"G1 low state read failed: {e}")
+                logger.warning("G1 low state read failed", error=str(e))
+                sample = None
+            if sample is not None:
+                try:
+                    self.joint_state.publish(_joint_state(sample))
+                except Exception as e:
+                    logger.warning("G1 joint state publish failed", error=str(e))
             self._stop_event.wait(period)
         lowstate.Close()
 
@@ -309,13 +309,14 @@ class G1Connection(ConnectionModule):
             return
         if active:
             logger.error(
-                f"G1 motion mode is '{active}', not '{self.config.motion_mode}'. "
-                "Leaving it as it is, so velocity and state calls may fail"
+                "G1 is in another motion mode. Leaving it, so velocity and state calls may fail",
+                active=active,
+                wanted=self.config.motion_mode,
             )
             return
         code, _ = switcher.SelectMode(self.config.motion_mode)
         if code != 0:
-            logger.error(f"G1 refused motion mode '{self.config.motion_mode}': code={code}")
+            logger.error("G1 SelectMode failed", mode=self.config.motion_mode, code=code)
 
 
 def _state_name(state: int | None) -> str:
@@ -327,13 +328,30 @@ def _state_name(state: int | None) -> str:
         return f"FSM {state}"
 
 
-def _open_sdk(
-    network_interface: str,
-) -> tuple[MotionSwitcherClient, LocoClient, ChannelSubscriber]:
-    """The motion switcher, locomotion client and low-state subscriber on one DDS interface."""
+def _joint_state(sample: LowState_) -> JointState:
+    motors = sample.motor_state
+    count = len(G1_JOINT_NAMES)
+    return JointState(
+        name=G1_JOINT_NAMES,
+        position=[float(motors[i].q) for i in range(count)],
+        velocity=[float(motors[i].dq) for i in range(count)],
+        effort=[float(motors[i].tau_est) for i in range(count)],
+    )
+
+
+class _Sdk(NamedTuple):
+    switcher: MotionSwitcherClient
+    loco: LocoClient
+    lowstate: ChannelSubscriber  # on rt/lowstate
+    get_fsm_id_api: int  # the locomotion API that reads the FSM id
+
+
+def _open_sdk(network_interface: str) -> _Sdk:
+    """The Unitree SDK's clients on one DDS interface."""
     # Lazy SDK imports - file must import cleanly outside the [unitree-dds] extra.
     from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
     from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
+    from unitree_sdk2py.g1.loco.g1_loco_api import ROBOT_API_ID_LOCO_GET_FSM_ID
     from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
     from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
 
@@ -344,4 +362,4 @@ def _open_sdk(
     loco.Init()
     lowstate = ChannelSubscriber("rt/lowstate", LowState_)
     lowstate.Init(None, 0)
-    return switcher, loco, lowstate
+    return _Sdk(switcher, loco, lowstate, ROBOT_API_ID_LOCO_GET_FSM_ID)
