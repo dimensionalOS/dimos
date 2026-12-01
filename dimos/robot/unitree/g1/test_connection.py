@@ -14,6 +14,7 @@
 
 from collections.abc import Callable, Iterator
 import json
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -33,6 +34,9 @@ from dimos.utils.testing.waiting import wait_until
 TTL = 0.3
 # Long enough that the deadman never halts mid-test.
 DEADMAN_S = 5.0
+JOINTS = len(G1_JOINT_NAMES)
+# The low state has more motor slots than the G1 has joints.
+MOTOR_SLOTS = 35
 FORWARD = Twist(linear=Vector3(0.4, 0.0, 0.0), angular=Vector3(0.0, 0.0, 0.1))
 
 
@@ -42,29 +46,33 @@ class FakeLocoClient:
     def __init__(self, state: LocoState) -> None:
         self.state = int(state)
         self.obeys = True
+        self.fsm_code = 0
         self.reply: Callable[[], tuple[int, str]] | None = None
         self.SetVelocity = MagicMock(return_value=0)
 
     def SetFsmId(self, fsm_id: int) -> int:
         if self.obeys:
             self.state = fsm_id
-        return 0
+        return self.fsm_code
 
     def _Call(self, api_id: int, parameter: str) -> tuple[int, str]:
         if self.reply is not None:
             return self.reply()
         return 0, json.dumps({"data": self.state})
 
-    def moving_calls(self) -> list[tuple[Any, ...]]:
+    def moving_calls(self) -> list[tuple[float, ...]]:
         return [c.args for c in self.SetVelocity.call_args_list if c.args[:3] != (0.0, 0.0, 0.0)]
 
 
 class FakeSwitcher:
-    def __init__(self, active: str = "ai") -> None:
+    def __init__(self, active: str = "ai", code: int = 0) -> None:
         self.active = active
+        self.code = code
         self.selected: list[str] = []
 
-    def CheckMode(self) -> tuple[int, dict[str, str]]:
+    def CheckMode(self) -> tuple[int, dict[str, str] | None]:
+        if self.code != 0:
+            return self.code, None
         return 0, {"name": self.active}
 
     def SelectMode(self, name: str) -> tuple[int, None]:
@@ -73,12 +81,17 @@ class FakeSwitcher:
 
 
 class FakeLowState:
-    def __init__(self, sample: Any = None) -> None:
-        self.sample = sample
+    """Hands out ``reads`` in order, raising any that is an exception, then repeats the last."""
 
-    def Read(self, timeout: float) -> Any:
+    def __init__(self, *reads: SimpleNamespace | Exception | None) -> None:
+        self.reads = list(reads) or [None]
+
+    def Read(self, timeout: float) -> SimpleNamespace | None:
         time.sleep(timeout)
-        return self.sample
+        read = self.reads.pop(0) if len(self.reads) > 1 else self.reads[0]
+        if isinstance(read, Exception):
+            raise read
+        return read
 
     def Close(self) -> None:
         pass
@@ -116,11 +129,11 @@ def connect(monkeypatch: pytest.MonkeyPatch) -> Iterator[Connect]:
         state: LocoState,
         *,
         switcher: FakeSwitcher | None = None,
-        sample: Any = None,
+        lowstate: FakeLowState | None = None,
         **config: Any,
     ) -> tuple[G1Connection, FakeLocoClient]:
         loco = FakeLocoClient(state)
-        sdk = connection._Sdk(switcher or FakeSwitcher(), loco, FakeLowState(sample), 7001)
+        sdk = connection._Sdk(switcher or FakeSwitcher(), loco, lowstate or FakeLowState(), 7001)
         monkeypatch.setattr(connection, "_open_sdk", lambda interface: sdk)
         config = {
             "command_ttl_s": TTL,
@@ -143,6 +156,11 @@ def connect(monkeypatch: pytest.MonkeyPatch) -> Iterator[Connect]:
 
 def _drive(conn: G1Connection, twist: Twist) -> None:
     conn.cmd_vel.transport.publish(twist)
+
+
+def _low_state() -> SimpleNamespace:
+    motors = [SimpleNamespace(q=0.1 * i, dq=-0.1 * i, tau_est=float(i)) for i in range(MOTOR_SLOTS)]
+    return SimpleNamespace(motor_state=motors)
 
 
 def test_gantry_start_then_velocity_expires_on_the_robot(connect: Connect) -> None:
@@ -191,6 +209,39 @@ def test_step_the_robot_ignores_times_out(connect: Connect) -> None:
     loco.obeys = False
     assert not conn.ready()
     assert conn.get_state() == "DAMP"
+
+
+def test_step_reports_a_failed_request(connect: Connect) -> None:
+    conn, loco = connect(LocoState.DAMP)
+    loco.fsm_code = 3104
+    assert not conn.ready()
+
+
+def test_stopping_ends_a_step_in_progress(connect: Connect) -> None:
+    conn, loco = connect(LocoState.DAMP, transition_timeout_s=5.0)
+    loco.obeys = False
+    results: list[bool] = []
+    step = threading.Thread(target=lambda: results.append(conn.ready()))
+    step.start()
+    conn.stop()
+    step.join(timeout=2.0)
+    assert results == [False]
+
+
+def test_damp_stops_the_robot_first(connect: Connect) -> None:
+    conn, loco = connect(LocoState.WALKING)
+    _drive(conn, FORWARD)
+    assert conn.damp()
+    assert loco.SetVelocity.call_args_list[-1].args == (0.0, 0.0, 0.0, TTL)
+
+
+def test_refused_velocity_halts_and_shows_in_the_status(connect: Connect) -> None:
+    conn, loco = connect(LocoState.WALKING)
+    loco.SetVelocity.return_value = 3104
+    _drive(conn, FORWARD)
+    calls = [c.args for c in loco.SetVelocity.call_args_list]
+    assert calls == [(0.4, 0.0, 0.1, TTL), (0.0, 0.0, 0.0, TTL)]
+    assert "SetVelocity" in (conn.status().last_error or "")
 
 
 def test_slow_turn_in_place_is_raised_to_the_floor(connect: Connect) -> None:
@@ -245,14 +296,23 @@ def test_stopping_mid_walk_leaves_the_robot_still(connect: Connect) -> None:
 
 
 def test_joint_state_carries_the_motor_readings(connect: Connect) -> None:
-    motors = [SimpleNamespace(q=0.1 * i, dq=-0.1 * i, tau_est=float(i)) for i in range(35)]
-    conn, _ = connect(LocoState.DAMP, sample=SimpleNamespace(motor_state=motors))
+    conn, _ = connect(LocoState.DAMP, lowstate=FakeLowState(_low_state()))
     sent = conn.joint_state.transport.sent
     wait_until(lambda: len(sent) > 0, timeout=2.0, interval=0.01)
     assert sent[0].name == G1_JOINT_NAMES
-    assert sent[0].position == pytest.approx([0.1 * i for i in range(29)])
-    assert sent[0].velocity == pytest.approx([-0.1 * i for i in range(29)])
-    assert sent[0].effort == pytest.approx([float(i) for i in range(29)])
+    assert sent[0].position == pytest.approx([0.1 * i for i in range(JOINTS)])
+    assert sent[0].velocity == pytest.approx([-0.1 * i for i in range(JOINTS)])
+    assert sent[0].effort == pytest.approx([float(i) for i in range(JOINTS)])
+
+
+def test_joint_state_survives_a_failed_read_and_a_bad_sample(connect: Connect) -> None:
+    lowstate = FakeLowState(
+        RuntimeError("DDS read failed"), SimpleNamespace(motor_state=[]), _low_state()
+    )
+    conn, _ = connect(LocoState.DAMP, lowstate=lowstate)
+    sent = conn.joint_state.transport.sent
+    wait_until(lambda: len(sent) > 0, timeout=2.0, interval=0.01)
+    assert len(sent[0].position) == JOINTS
 
 
 def test_loco_state_is_published_once_per_change(connect: Connect) -> None:
@@ -264,10 +324,12 @@ def test_loco_state_is_published_once_per_change(connect: Connect) -> None:
     assert [msg.data for msg in conn.loco_state.transport.sent] == [1, 200]
 
 
-@pytest.mark.parametrize(("active", "selected"), [("", ["ai"]), ("normal", [])])
+@pytest.mark.parametrize(
+    ("active", "code", "selected"), [("", 0, ["ai"]), ("normal", 0, []), ("", 3104, [])]
+)
 def test_motion_mode_is_selected_only_when_none_is_active(
-    connect: Connect, active: str, selected: list[str]
+    connect: Connect, active: str, code: int, selected: list[str]
 ) -> None:
-    switcher = FakeSwitcher(active)
+    switcher = FakeSwitcher(active, code)
     connect(LocoState.DAMP, switcher=switcher)
     assert switcher.selected == selected
