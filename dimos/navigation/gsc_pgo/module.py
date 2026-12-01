@@ -154,9 +154,9 @@ class PGOConfig(NativeModuleConfig):
 
     # k (> 0) in the yank gate: confidence must clear 1 - exp(-z^2/2k^2), z = yank in predicted std devs (1 = covariances as stated)
     closure_yank_gate_width: float = 1.0
-    # max ratio of true drift to the stated odometry error estimate, averaged over by the yank gate (1 = trust it); rule:
-    # the largest per-recording p99 of (real drift / stated estimate) at true revisits, measured on other sessions' recordings
-    closure_yank_drift_range: float = 100.0
+    # how many times the stated odometry error estimate the true drift may be, yank gate only (1 = trust it); rule: 1, a
+    # too-small estimate is fixed in robot_calibration, not by a looser gate
+    closure_yank_odometry_distrust: float = 1.0
     # skip an extension candidate a full stack of scans could not carry
     closure_extension_skip_unreachable: bool = True
     # how far apart (m) two fits of one place may land and still agree: sqrt(0.15), 0.0.6's ICP pairing distance
