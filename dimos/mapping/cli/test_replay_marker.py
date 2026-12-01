@@ -28,6 +28,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.navigation.go2.loop_closure.utils.markers_rrd import main as standalone_main
 
 
 @pytest.fixture
@@ -95,9 +96,10 @@ def test_replay_marker_does_not_add_a_lidar_stream(tmp_path: Path, marker_app: t
     assert source.read_bytes() == original
 
 
-def test_replay_marker_logs_lidar_poses_without_camera(
-    tmp_path: Path, marker_app: typer.Typer
-) -> None:
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+def test_replay_marker_logs_lidar_poses_without_camera(tmp_path: Path, standalone: bool) -> None:
     source = tmp_path / "lidar.db"
     output = tmp_path / "markers.rrd"
     with SqliteStore(path=source) as store:
@@ -105,7 +107,15 @@ def test_replay_marker_logs_lidar_poses_without_camera(
         store.stream("lidar", PointCloud2).append(cloud, ts=1.0, pose=Transform())
     original = source.read_bytes()
 
-    result = CliRunner().invoke(marker_app, [str(source), "--out", str(output), "--no-gui"])
+    app = typer.Typer()
+    app.command()(standalone_main if standalone else main)
+    args = [str(source), "--out", str(output)]
+    if not standalone:
+        args.append("--no-gui")
+    try:
+        result = CliRunner().invoke(app, args)
+    finally:
+        rr.rerun_shutdown()
 
     assert result.exit_code == 0, result.output
     reader = RrdReader(output)
