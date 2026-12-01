@@ -391,7 +391,15 @@ impl GscPgo {
         // a fast match's look-alike count is its own estimate: each part's ratio against its own charge
         if job.kind == JobKind::FastMatch {
             let (count_s, count_scans) = (diag.look_alike_count_s, diag.look_alike_count_estimate_scans);
-            self.record_job_ratio("fast_match", seconds - count_s, job.estimate_raw_scans, vec![]);
+            let inputs = vec![
+                ("source_points", diag.dispatch_source_points as f64),
+                ("target_points", diag.dispatch_target_points as f64),
+                ("map_keyframes", if diag.cost_lookup_s > 0.0 { diag.map_keyframes as f64 } else { 0.0 }),
+                ("handed_on", handed_on_s.is_some() as u8 as f64),
+                ("look_alike_fits", diag.look_alike_fits as f64),
+                ("icp_s", diag.cost_icp_s),
+            ];
+            self.record_job_ratio("fast_match", seconds - count_s, job.estimate_raw_scans, inputs);
             if count_s > 0.0 {
                 let inputs = vec![
                     ("scored", diag.look_alike_scored as f64),
