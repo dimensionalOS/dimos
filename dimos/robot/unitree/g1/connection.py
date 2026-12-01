@@ -52,10 +52,12 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 _COMMAND_TTL_S = 0.3
+# The controller ignores a mode request that arrives mid-transition, so it is sent again.
+_FSM_RESEND_S = 1.0
 
 G1_BASE_JOINTS: tuple[str, str, str] = ("g1/base_forward", "g1/base_lateral", "g1/base_turn")
 # The fastest body speeds a command may ask for, in m/s, m/s and rad/s.
-_TOP_SPEEDS = (2.0, 1.0, 2.0)
+_TOP_SPEEDS = (1.92, 1.28, 4.0)
 G1_BASE_MODEL = RobotModel.from_root_link("base_link", name="g1").with_added_joints(
     *(
         JointDescription(
@@ -257,6 +259,7 @@ class G1Connection(ConnectionModule):
             logger.error("G1 SetFsmId failed", target=target.name, code=code)
             return False
         period = 1.0 / self.config.state_poll_hz
+        sent_at = time.monotonic()
         for _ in range(round(self.config.transition_timeout_s / period)):
             if self._stop_event.wait(period):
                 return False
@@ -264,6 +267,9 @@ class G1Connection(ConnectionModule):
             if state == target:
                 logger.info("G1 transition done", state=target.name)
                 return True
+            if time.monotonic() - sent_at >= _FSM_RESEND_S:
+                self._loco.SetFsmId(int(target))
+                sent_at = time.monotonic()
         logger.error("G1 transition timed out", target=target.name, state=_state_name(state))
         return False
 

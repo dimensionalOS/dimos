@@ -46,12 +46,16 @@ class FakeLocoClient:
     def __init__(self, state: LocoState) -> None:
         self.state = int(state)
         self.obeys = True
+        # How many more FSM requests it drops, as it does mid-transition.
+        self.busy = 0
         self.fsm_code = 0
         self.reply: Callable[[], tuple[int, str]] | None = None
         self.SetVelocity = MagicMock(return_value=0)
 
     def SetFsmId(self, fsm_id: int) -> int:
-        if self.obeys:
+        if self.busy > 0:
+            self.busy -= 1
+        elif self.obeys:
             self.state = fsm_id
         return self.fsm_code
 
@@ -209,6 +213,16 @@ def test_step_the_robot_ignores_times_out(connect: Connect) -> None:
     loco.obeys = False
     assert not conn.ready()
     assert conn.get_state() == "DAMP"
+
+
+def test_step_is_sent_again_when_the_robot_was_busy(
+    connect: Connect, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_FSM_RESEND_S", 0.02)
+    conn, loco = connect(LocoState.DAMP, transition_timeout_s=2.0)
+    loco.busy = 1
+    assert conn.ready()
+    assert conn.get_state() == "LOCKED_STAND"
 
 
 def test_step_reports_a_failed_request(connect: Connect) -> None:
