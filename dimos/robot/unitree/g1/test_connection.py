@@ -225,6 +225,22 @@ def test_step_is_sent_again_when_the_robot_was_busy(
     assert conn.get_state() == "LOCKED_STAND"
 
 
+def test_step_is_not_sent_again_after_a_remote_mode_change(
+    connect: Connect, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection, "_FSM_RESEND_S", 0.02)
+    conn, loco = connect(LocoState.LOCKED_STAND, transition_timeout_s=0.2)
+
+    def damped_on_the_remote(fsm_id: int) -> int:
+        loco.state = int(LocoState.DAMP)
+        return 0
+
+    set_fsm_id = mocker.patch.object(loco, "SetFsmId", side_effect=damped_on_the_remote)
+    assert not conn.walk()
+    set_fsm_id.assert_called_once()
+    assert conn.get_state() == "DAMP"
+
+
 def test_step_reports_a_failed_request(connect: Connect) -> None:
     conn, loco = connect(LocoState.DAMP)
     loco.fsm_code = 3104
