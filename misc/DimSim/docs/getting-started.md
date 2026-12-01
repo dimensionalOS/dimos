@@ -19,8 +19,8 @@ Driven by dimos, DimSim talks LCM on a private multicast group of its own, set
 through `LCM_DEFAULT_URL` for the simulator process only. `GO2Connection` reads
 the camera, lidar and odometry there and publishes them as its outputs, on
 `--transport zenoh` or `--transport lcm`, and sends `cmd_vel` back. It also
-publishes the tf, `lidar_link` included. The lidar is registered in `world`, so
-`odom_frame_id` must stay `world`. A tool that listens to DimSim's own LCM
+publishes the tf. The lidar is registered in `world`, so `odom_frame_id` must
+stay `world`. A tool that listens to DimSim's own LCM
 topics needs the private group, printed in the bridge's log line
 `channel "default" LCM on ...`.
 

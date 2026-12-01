@@ -130,13 +130,11 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
             assert got["odom"].frame_id == "world"
             if sensors:
                 assert got["color_image"].frame_id == "test_robot/camera_optical"
-                assert messages["/color_image"].frame_id == "camera_optical"
                 assert got["lidar"].frame_id == "world"
                 np.testing.assert_array_equal(got["lidar"].points_f32(), [[1, 2, 3]])
                 assert got["camera_info"].frame_id == "test_robot/camera_optical"
                 assert {t.child_frame_id for t in got["tf"].transforms} == {
-                    f"test_robot/{n}"
-                    for n in ("base_link", "camera_link", "camera_optical", "lidar_link")
+                    f"test_robot/{n}" for n in ("base_link", "camera_link", "camera_optical")
                 }
             else:
                 assert not changed.wait_for(lambda: len(got) > 1, timeout=0.1)
