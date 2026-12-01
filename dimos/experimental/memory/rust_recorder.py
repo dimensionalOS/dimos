@@ -22,7 +22,7 @@ from typing import Annotated, Any, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.constants import WRITE_ROOT
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.native_module import NativeModule, NativeModuleConfig
@@ -32,7 +32,7 @@ from dimos.memory.type.recording import OnExisting
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.utils.data import backup_file
+from dimos.utils.data import backup_file, writable_data_path
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -72,7 +72,7 @@ class RustStoreConfig(BaseModel):
     def _resolve_path(cls, value: str | os.PathLike[str]) -> str:
         path = Path(os.fspath(value))
         if not path.is_absolute():
-            path = DIMOS_PROJECT_ROOT / path
+            path = WRITE_ROOT / path
         return str(path)
 
 
@@ -100,7 +100,7 @@ class RustMcapStoreConfig(RustStoreConfig):
     """Write storage-encoded observations to an indexed, compressed MCAP artifact.
 
     ``attachments`` optionally embeds source files as-is under the supplied names
-    and media types. Relative source paths are resolved against the project root.
+    and media types. Relative source paths are resolved like the artifact path.
     A missing or unreadable source file prevents the native writer from opening
     the MCAP.
     """
@@ -307,7 +307,7 @@ class RustRecorder(NativeModule):
             )
 
     def _prepare_store(self, specs: list[RustStreamSpec]) -> None:
-        path = Path(self.config.store.path)
+        path = writable_data_path(self.config.store.path)
         if self.config.store.kind == "mcap" and self.config.on_existing is OnExisting.APPEND:
             raise ValueError("MCAP append is unsupported; choose overwrite, backup, or error")
         if path.exists():
