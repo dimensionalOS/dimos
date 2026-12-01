@@ -16,3 +16,5 @@
 
 pub mod camera;
 pub mod detect;
+pub mod frames;
+pub mod module;
