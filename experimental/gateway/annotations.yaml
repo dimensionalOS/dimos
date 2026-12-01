@@ -1246,6 +1246,11 @@ robots:
           title: PICO body tracking test
           description: Checks a PICO 4 Ultra's WebXR body tracking (joint poses in the debug log).
           hidden: true
+        demo-esp32-gesture:
+          title: ESP32 gesture sensor
+          description: 'Hand gestures over an ESP32 distance sensor, as Joy messages on gesture_joy: input only, moves nothing.'
+          recommended_config:
+          - {module: esp32gesturedemo, field: address, label: Board Bluetooth address, required: true, placeholder: 'AA:BB:CC:DD:EE:FF'}
         replay:
           title: Replay a recording
           description: Plays every stream of a dimos recording back onto the bus, with the viewer.

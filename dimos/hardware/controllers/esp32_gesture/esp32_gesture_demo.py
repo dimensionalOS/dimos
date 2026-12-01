@@ -54,7 +54,7 @@ FRAME_ID = "esp32_gesture"
 FULL_SCALE_CM = 100.0
 
 
-class Esp32GestureTeleopConfig(ModuleConfig):
+class Esp32GestureDemoConfig(ModuleConfig):
     """Settings for the ESP32 gesture sensor.
 
     Attributes:
@@ -83,8 +83,8 @@ def gesture_joy(packet: GesturePacket) -> tuple[Joy, Joy]:
     )
 
 
-class Esp32GestureTeleop(Module):
-    config: Esp32GestureTeleopConfig
+class Esp32GestureDemo(Module):
+    config: Esp32GestureDemoConfig
 
     gesture_joy: Out[Joy]
 
@@ -102,7 +102,7 @@ class Esp32GestureTeleop(Module):
     @rpc
     def start(self) -> None:
         if not self.config.address:
-            raise ValueError("Esp32GestureTeleop needs the board's BLE address (address=...)")
+            raise ValueError("Esp32GestureDemo needs the board's BLE address (address=...)")
         super().start()
         self._stop_event.clear()
         self._tracker = GestureTracker()

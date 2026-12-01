@@ -16,13 +16,13 @@ from collections.abc import Iterator
 
 import pytest
 
-from dimos.hardware.controllers.esp32_gesture.esp32_gesture_teleop import Esp32GestureTeleop
+from dimos.hardware.controllers.esp32_gesture.esp32_gesture_demo import Esp32GestureDemo
 from dimos.msgs.sensor_msgs.Joy import Joy
 
 
 @pytest.fixture
-def module() -> Iterator[Esp32GestureTeleop]:
-    module = Esp32GestureTeleop(address="aa:bb:cc:dd:ee:01", press_hold_s=0)
+def module() -> Iterator[Esp32GestureDemo]:
+    module = Esp32GestureDemo(address="aa:bb:cc:dd:ee:01", press_hold_s=0)
     try:
         yield module
     finally:
@@ -33,7 +33,7 @@ def published(publish) -> list[Joy]:  # type: ignore[no-untyped-def]
     return [call.args[0] for call in publish.call_args_list]
 
 
-def test_gesture_is_published_as_a_tap_on_joy(module: Esp32GestureTeleop, mocker) -> None:
+def test_gesture_is_published_as_a_tap_on_joy(module: Esp32GestureDemo, mocker) -> None:
     publish = mocker.patch.object(module.gesture_joy, "publish")
 
     module._on_payload(bytes([0, 0, 1, 20, 1]), now=0.0)  # baseline
@@ -46,7 +46,7 @@ def test_gesture_is_published_as_a_tap_on_joy(module: Esp32GestureTeleop, mocker
     assert press.frame_id == release.frame_id == "esp32_gesture"
 
 
-def test_repeated_advertisements_publish_once(module: Esp32GestureTeleop, mocker) -> None:
+def test_repeated_advertisements_publish_once(module: Esp32GestureDemo, mocker) -> None:
     publish = mocker.patch.object(module.gesture_joy, "publish")
 
     module._on_payload(bytes([0, 0, 2, 20, 1]), now=0.0)
@@ -56,13 +56,13 @@ def test_repeated_advertisements_publish_once(module: Esp32GestureTeleop, mocker
     assert [msg.buttons for msg in published(publish)] == [[1, 0], [0, 0]]
 
 
-def test_malformed_payload_publishes_nothing(module: Esp32GestureTeleop, mocker) -> None:
+def test_malformed_payload_publishes_nothing(module: Esp32GestureDemo, mocker) -> None:
     publish = mocker.patch.object(module.gesture_joy, "publish")
     module._on_payload(bytes(3), now=0.0)
     publish.assert_not_called()
 
 
-def test_other_boards_are_ignored(module: Esp32GestureTeleop, mocker) -> None:
+def test_other_boards_are_ignored(module: Esp32GestureDemo, mocker) -> None:
     on_payload = mocker.patch.object(module, "_on_payload")
     other = mocker.Mock(address="AA:BB:CC:DD:EE:FF")
     module._on_advertisement(other, mocker.Mock(manufacturer_data={0xFFFF: bytes(5)}))
@@ -70,7 +70,7 @@ def test_other_boards_are_ignored(module: Esp32GestureTeleop, mocker) -> None:
 
 
 def test_start_requires_an_address() -> None:
-    module = Esp32GestureTeleop()
+    module = Esp32GestureDemo()
     try:
         with pytest.raises(ValueError):
             module.start()
@@ -79,7 +79,7 @@ def test_start_requires_an_address() -> None:
 
 
 def test_advertisement_without_manufacturer_data_is_ignored(
-    module: Esp32GestureTeleop, mocker
+    module: Esp32GestureDemo, mocker
 ) -> None:
     on_payload = mocker.patch.object(module, "_on_payload")
     board = mocker.Mock(address="AA:BB:CC:DD:EE:01")
@@ -88,7 +88,7 @@ def test_advertisement_without_manufacturer_data_is_ignored(
 
 
 def test_press_is_held_until_the_release(mocker) -> None:
-    module = Esp32GestureTeleop(address="aa:bb:cc:dd:ee:01", press_hold_s=60)
+    module = Esp32GestureDemo(address="aa:bb:cc:dd:ee:01", press_hold_s=60)
     publish = mocker.patch.object(module.gesture_joy, "publish")
     try:
         module._on_payload(bytes([0, 0, 1, 20, 1]), now=0.0)  # baseline
@@ -102,7 +102,7 @@ def test_press_is_held_until_the_release(mocker) -> None:
     assert [msg.buttons for msg in published(publish)][-1] == [0, 0]
 
 
-def test_scanner_failure_is_retried(module: Esp32GestureTeleop, mocker) -> None:
+def test_scanner_failure_is_retried(module: Esp32GestureDemo, mocker) -> None:
     attempts = []
 
     async def listen() -> None:
@@ -117,7 +117,7 @@ def test_scanner_failure_is_retried(module: Esp32GestureTeleop, mocker) -> None:
 
 
 def test_no_tap_is_published_once_stopping(mocker) -> None:
-    module = Esp32GestureTeleop(address="aa:bb:cc:dd:ee:01", press_hold_s=60)
+    module = Esp32GestureDemo(address="aa:bb:cc:dd:ee:01", press_hold_s=60)
     publish = mocker.patch.object(module.gesture_joy, "publish")
     module._on_payload(bytes([0, 0, 1, 20, 1]), now=0.0)  # baseline
     module.stop()
@@ -127,7 +127,7 @@ def test_no_tap_is_published_once_stopping(mocker) -> None:
 
 
 def test_stale_timer_does_not_release_a_newer_tap(mocker) -> None:
-    module = Esp32GestureTeleop(address="aa:bb:cc:dd:ee:01", press_hold_s=60)
+    module = Esp32GestureDemo(address="aa:bb:cc:dd:ee:01", press_hold_s=60)
     publish = mocker.patch.object(module.gesture_joy, "publish")
     try:
         module._on_payload(bytes([0, 0, 1, 20, 1]), now=0.0)  # baseline
