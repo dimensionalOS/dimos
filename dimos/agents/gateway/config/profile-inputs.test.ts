@@ -29,3 +29,35 @@ test("evals stage the profile and the selected user override by its actual direc
   for (const selector of ["", ".", "..", "../sorter", directory])
     await assert.rejects(resolve(selector), /directory name/);
 });
+
+test("evals copy implicit bundled overrides and disable markers for a profile with no selected skills", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "profile-overrides-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const paths = agentPaths({ HOME: home });
+  const bundled = join(home, "bundled");
+  const directory = join(paths.profilesDir, "bench");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, "SKILL.md"),
+    "---\nname: bench\ndescription: Bench\ndimos: {id: bench, displayName: Bench}\n---\n",
+  );
+  for (const [root, folder, name, disabled] of [
+    [bundled, "runtime", "dimos-runtime", false],
+    [bundled, "guide", "guide", false],
+    [paths.userSkillsDir, "local-runtime", "dimos-runtime", false],
+    [paths.userSkillsDir, "hide-guide", "guide", true],
+    [paths.userSkillsDir, "unrelated", "unrelated", false],
+  ] as const) {
+    const dir = join(root, folder);
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "SKILL.md"),
+      `---\nname: ${name}\ndescription: ${name}\ndisable-model-invocation: ${disabled}\n---\n${folder}`,
+    );
+  }
+  const { userSkills } = await profileInputs(["bench"], paths, bundled);
+  assert.deepEqual(
+    userSkills.sort(),
+    ["hide-guide", "local-runtime"].map((name) => join(paths.userSkillsDir, name)),
+  );
+});

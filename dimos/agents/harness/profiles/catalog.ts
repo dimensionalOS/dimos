@@ -13,7 +13,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type { BoundProfile } from "#dimos/agents/harness/profiles/context.ts";
 import { defineDoc } from "@earendil-works/pi-durable";
-import { loadSkillFiles } from "#dimos/agents/harness/skills/catalog.ts";
+import { loadSkillCatalog } from "#dimos/agents/harness/skills/catalog.ts";
 import { resolve } from "node:path";
 import { unlinkSync } from "node:fs";
 import { isDeepStrictEqual, promisify } from "node:util";
@@ -169,7 +169,10 @@ export class Profiles {
     if (!selected) throw new ProfileError(`Unknown profile ${JSON.stringify(id)}.`);
     const file = files.find((entry) => entry.profile.id === selected.id);
     if (!file) return { profile: selected, skills: [] };
-    const skills = await selectedSkills(selected, this.options.skillRoots, this.options.report);
+    const hasSelections = selected.alwaysLoadedSkills.length > 0 || selected.availableSkills.length > 0;
+    const skills = hasSelections
+      ? selectedSkills(selected, (await loadSkillCatalog(this.options.skillRoots, this.options.report)).skills)
+      : [];
     skills.unshift({
       name: String(file.header.get("name")),
       description: selected.description,
@@ -181,7 +184,8 @@ export class Profiles {
   }
 
   async choices(): Promise<ProfileOptions> {
-    const skills = (await loadSkillFiles(this.options.skillRoots, this.options.report)).map(skillSummary);
+    const catalog = await loadSkillCatalog(this.options.skillRoots, this.options.report);
+    const skills = catalog.skills.map(skillSummary);
     try {
       const { stdout } = await runFile(this.options.install.cli, ["list", "--json"], {
         cwd: this.options.install.root,

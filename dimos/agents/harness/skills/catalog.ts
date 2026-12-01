@@ -11,17 +11,21 @@ export type SkillInfo = SkillSummary & {
   readonly path: string;
 };
 
+export type CatalogSkill = SkillInfo & { readonly bundled: boolean };
+export type SkillFile = CatalogSkill & { readonly instructions: string };
+
 /**
  * Every `*\/SKILL.md` under the roots, in root order; a later root's skill replaces an earlier one with the same name,
  * and one with `disable-model-invocation: true` takes it off the list. A missing root is empty; a SKILL.md whose YAML
  * frontmatter does not parse, or has no name and description, is reported and skipped.
  */
-export async function loadSkillFiles(
+export async function loadSkillCatalog(
   roots: readonly string[],
   report: (error: unknown) => void,
   observe?: (path: string) => void,
 ) {
-  const skills = new Map<string, SkillInfo & { instructions: string; bundled: boolean }>();
+  const skills = new Map<string, SkillFile>();
+  const bundledOverrides = new Map<string, string>();
   const bundledNames = new Set<string>();
   for (const root of roots) {
     observe?.(root);
@@ -44,6 +48,8 @@ export async function loadSkillFiles(
         report(new Error(`${path}: no name and description in its frontmatter`));
         continue;
       }
+      // The winning override file also belongs to an eval when it hides the bundled skill.
+      if (root !== roots[0] && bundledNames.has(name)) bundledOverrides.set(name, path);
       if (frontmatter["disable-model-invocation"] === true) {
         skills.delete(name);
         if (root === roots[0]) bundledNames.delete(name);
@@ -59,10 +65,8 @@ export async function loadSkillFiles(
       });
     }
   }
-  return [...skills.values()];
+  return { skills: [...skills.values()], bundledOverrides: [...bundledOverrides.values()] };
 }
-
-export type CatalogSkill = SkillInfo & { readonly bundled: boolean };
 
 /** Watch root listings and individual SKILL.md files. Stat watches also follow paths created or replaced later. */
 export async function watchSkills(
@@ -71,7 +75,7 @@ export async function watchSkills(
 ): Promise<{ skills: Live<readonly CatalogSkill[]>; close(): void }> {
   const skills = new Status<readonly CatalogSkill[]>([], report);
   const close = await watchFiles(async (observe, active) => {
-    const files = await loadSkillFiles(roots, report, observe);
+    const { skills: files } = await loadSkillCatalog(roots, report, observe);
     const next = files.map(({ instructions: _, ...info }) => info);
     if (active() && JSON.stringify(next) !== JSON.stringify(skills.value)) skills.set(next);
   }, report);

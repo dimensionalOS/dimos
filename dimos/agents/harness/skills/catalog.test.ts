@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { loadSkillFiles, resolveSkill, watchSkills } from "#dimos/agents/harness/skills/catalog.ts";
+import { loadSkillCatalog, resolveSkill, watchSkills } from "#dimos/agents/harness/skills/catalog.ts";
 
 test("explicit references use the resolved catalog, including user overrides and disabled skills", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "dimos-skills-"));
@@ -22,7 +22,7 @@ test("explicit references use the resolved catalog, including user overrides and
     await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: A guide\n${extra}---\nInstructions.`);
   }
   const reports: unknown[] = [];
-  const skills = await loadSkillFiles([bundled, user], (error) => reports.push(error));
+  const { skills } = await loadSkillCatalog([bundled, user], (error) => reports.push(error));
   assert.deepEqual(
     skills.map(({ instructions, ...info }) => info),
     [{ bundled: true, name: "guide", description: "A guide", path: join(user, "guide", "SKILL.md") }],

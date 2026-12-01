@@ -1,4 +1,4 @@
-import { loadSkillFiles } from "#dimos/agents/harness/skills/catalog.ts";
+import type { SkillFile } from "#dimos/agents/harness/skills/catalog.ts";
 import type { BoundSkill } from "#dimos/agents/harness/profiles/context.ts";
 import type { Profile } from "#dimos/agents/shared/protocol/profiles.ts";
 import { GENERAL_PROFILE, ProfileSchema, profileSelections } from "#dimos/agents/shared/protocol/profiles.ts";
@@ -166,15 +166,9 @@ export function profileModules(skillPath: string): string[] {
   }
 }
 
-/** Resolve the same files for a conversation snapshot and an isolated eval workspace. */
-export async function selectedSkills(
-  profile: Profile,
-  roots: readonly string[],
-  report: (error: unknown) => void,
-): Promise<BoundSkill[]> {
+/** Select the profile's frozen skills from the same catalog used by the gateway. */
+export function selectedSkills(profile: Profile, catalog: readonly SkillFile[]): BoundSkill[] {
   const names = new Set([...profile.alwaysLoadedSkills, ...profile.availableSkills]);
-  if (!names.size) return [];
-  const catalog = await loadSkillFiles(roots, report);
   return Array.from(names, (name) => {
     const skill = catalog.find((entry) => entry.name === name);
     if (!skill) throw new ProfileError(`Profile ${profile.id} requires missing skill ${JSON.stringify(name)}.`);
