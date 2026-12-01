@@ -594,6 +594,11 @@ class pZenohTransport(PubSubTransport[T]):
         return self._zenoh_topic.key_expr
 
     @property
+    def zenoh_topic(self) -> ZenohTopic:
+        """The full topic, QoS included (`topic` is the plain string)."""
+        return self._zenoh_topic
+
+    @property
     def publish_qos(self) -> dict[str, str] | None:
         qos = self._zenoh_topic.qos
         return qos.to_wire() if qos is not None else None

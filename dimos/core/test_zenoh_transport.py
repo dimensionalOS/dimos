@@ -273,6 +273,10 @@ def test_a_pinned_qos_survives_the_move_into_the_run(use_zenoh, mocker) -> None:
     t = _coerce_transport_to_backend(pinned)
     assert t.topic.topic == "dimos-domains/r1/dock_lidar"
     assert t.topic.qos == QOS_NEVER_DROP
+    untyped = _coerce_transport_to_backend(
+        pZenohTransport(ZenohTopic("dimos/agent", qos=QOS_NEVER_DROP))
+    )
+    assert untyped.zenoh_topic.qos == QOS_NEVER_DROP
 
 
 def test_without_a_domain_a_custom_zenoh_key_is_left_alone(use_zenoh) -> None:
