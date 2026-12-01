@@ -170,6 +170,8 @@ class NativeModuleConfig(ModuleConfig):
     auto_build: bool = False
 
     stdin_config: bool = False
+    # Calls that may wait while the native module is busy (more are refused); raise it for bursty callers.
+    rpc_queue_size: int = Field(default=8, ge=1)
 
     cli_exclude: frozenset[str] = frozenset()
     cli_name_override: dict[str, str] = Field(default_factory=dict)
@@ -419,6 +421,7 @@ class NativeModule(Module):
                 "name": self._rpc_address,
                 "methods": self.native_rpc_names(),
                 "lifecycle": self.native_lifecycle,
+                "queue_size": self.config.rpc_queue_size,
             },
         }
         qos = self._collect_output_qos()

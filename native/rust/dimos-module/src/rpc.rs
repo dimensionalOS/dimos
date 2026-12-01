@@ -148,8 +148,8 @@ pub struct RpcInbox {
 }
 
 impl RpcInbox {
-    pub(crate) fn new() -> (mpsc::Sender<RpcCall>, Self) {
-        let (tx, receiver) = mpsc::channel(crate::module::INPUT_BUFFER_LEN);
+    pub(crate) fn new(queue_size: usize) -> (mpsc::Sender<RpcCall>, Self) {
+        let (tx, receiver) = mpsc::channel(queue_size);
         (tx, Self { receiver })
     }
 
@@ -269,6 +269,8 @@ pub const LIFECYCLE_STOP: &str = "_native_stop";
 pub(crate) struct RpcWiring {
     pub(crate) name: String,
     pub(crate) lifecycle: bool,
+    /// `rpc_queue_size` in the wrapper's config: calls that may wait while the module is busy.
+    pub(crate) queue_size: usize,
 }
 
 /// `READY_FD_ENV` in `dimos/core/native_module.py`: the pipe the wrapper's start() waits on.
@@ -357,9 +359,15 @@ pub(crate) fn rpc_wiring_from_launch(
         .ok_or_else(|| {
             invalid("launch config has no rpc.name to serve the module's rpcs at".into())
         })?;
+    let queue_size = rpc
+        .and_then(|rpc| rpc.get("queue_size"))
+        .and_then(|q| q.as_u64())
+        .filter(|&q| q >= 1)
+        .ok_or_else(|| invalid("launch config has no rpc.queue_size of at least 1".into()))?;
     Ok(Some(RpcWiring {
         name: name.to_string(),
         lifecycle,
+        queue_size: queue_size as usize,
     }))
 }
 
@@ -760,13 +768,15 @@ mod tests {
 
     #[test]
     fn the_launch_rpc_section_must_match_the_served_methods() {
-        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": ["set_gain"]}});
+        let launch =
+            serde_json::json!({"rpc": {"name": "gain", "methods": ["set_gain"], "queue_size": 3}});
         let wiring = rpc_wiring_from_launch(&launch, &["set_gain"]).unwrap();
         assert_eq!(
             wiring,
             Some(RpcWiring {
                 name: "gain".into(),
-                lifecycle: false
+                lifecycle: false,
+                queue_size: 3
             })
         );
         assert!(rpc_wiring_from_launch(&launch, &[]).is_err());
@@ -779,23 +789,28 @@ mod tests {
 
     #[test]
     fn a_lifecycle_alone_still_needs_an_address() {
-        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true}});
+        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true, "queue_size": 3}});
         let wiring = rpc_wiring_from_launch(&launch, &[]).unwrap();
         assert_eq!(
             wiring,
             Some(RpcWiring {
                 name: "gain".into(),
-                lifecycle: true
+                lifecycle: true,
+                queue_size: 3
             })
         );
-        let nameless = serde_json::json!({"rpc": {"methods": [], "lifecycle": true}});
+        let nameless =
+            serde_json::json!({"rpc": {"methods": [], "lifecycle": true, "queue_size": 3}});
         assert!(rpc_wiring_from_launch(&nameless, &[]).is_err());
+        let no_queue =
+            serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true}});
+        assert!(rpc_wiring_from_launch(&no_queue, &[]).is_err());
     }
 
     #[test]
     fn a_full_inbox_refuses_calls_instead_of_queueing_them() {
-        let (inbox, _receiver) = RpcInbox::new();
-        for _ in 0..crate::module::INPUT_BUFFER_LEN {
+        let (inbox, _receiver) = RpcInbox::new(3);
+        for _ in 0..3 {
             assert!(admit(&inbox, "add".into(), vec![], true).is_ok());
         }
         let refused = admit(&inbox, "add".into(), vec![], true).unwrap_err();
@@ -804,7 +819,7 @@ mod tests {
 
     #[test]
     fn a_stopped_module_refuses_calls() {
-        let (inbox, receiver) = RpcInbox::new();
+        let (inbox, receiver) = RpcInbox::new(3);
         drop(receiver);
         let refused = admit(&inbox, "add".into(), vec![], false).unwrap_err();
         assert!(refused.message.contains("stopped"), "{refused}");

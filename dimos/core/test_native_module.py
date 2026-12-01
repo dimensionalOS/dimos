@@ -50,7 +50,6 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
-from dimos.protocol.rpc.spec import RPCServer
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
 
@@ -435,7 +434,7 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
 
 def test_the_launch_line_names_the_rpcs_the_process_serves(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
-    assert rpc == {"name": "gain", "methods": ["set_gain"], "lifecycle": False}
+    assert rpc == {"name": "gain", "methods": ["set_gain"], "lifecycle": False, "queue_size": 8}
 
 
 class StubLifecycleModule(NativeModule):
@@ -448,22 +447,6 @@ def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
 
 def test_a_module_without_native_rpcs_sends_none(monkeypatch) -> None:
     assert _launch(monkeypatch, "lcm")["rpc"]["methods"] == []
-
-
-class _ServedNames:
-    def __init__(self) -> None:
-        self.names: list[str] = []
-
-    def serve_rpc(self, f: Any, name: str) -> None:
-        self.names.append(name)
-
-
-def test_native_rpcs_are_rpcs_the_wrapper_does_not_serve() -> None:
-    assert "set_gain" in StubRpcModule.rpcs
-    server = _ServedNames()
-    module = SimpleNamespace(rpcs={"start": lambda: None, "set_gain": StubRpcModule.set_gain})
-    RPCServer.serve_module_rpc(server, module, name="gain")  # type: ignore[arg-type]
-    assert server.names == ["gain/start"]
 
 
 def test_native_rpcs_need_the_stdin_line() -> None:

@@ -21,11 +21,12 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import time
+from unittest.mock import Mock
 
 import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.core import native_module
 from dimos.core.global_config import global_config
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.transport_factory import rpc_backend
@@ -101,15 +102,17 @@ def test_start_runs_the_rust_start_before_returning(counter: Counter) -> None:
     assert counter.started() is True
 
 
-def test_stop_runs_the_rust_stop_and_the_process_exits(counter: Counter, stop_marker: Path) -> None:
+def test_stop_runs_the_rust_stop_and_the_process_exits(
+    counter: Counter, stop_marker: Path, monkeypatch
+) -> None:
+    logger = Mock()
+    monkeypatch.setattr(native_module, "logger", logger)
     counter.add(3)
     process = counter._process
     assert process is not None
-    began = time.monotonic()
     counter.stop()
-    assert time.monotonic() - began < counter.config.shutdown_timeout, (
-        "stop waited out a lost reply"
-    )
+    # A lost reply to the stop hook is logged as an error, after waiting out its timeout.
+    logger.error.assert_not_called()
     assert process.returncode == 0
     assert stop_marker.read_text() == "stopped at 3"
 

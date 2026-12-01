@@ -65,7 +65,7 @@ pub(crate) fn init_tracing() {
 
 // Only absorbs jitter between the transport and the handler. A full buffer
 // blocks the transport so congestion reaches the publisher's QoS.
-pub(crate) const INPUT_BUFFER_LEN: usize = 8;
+const INPUT_BUFFER_LEN: usize = 8;
 const PUBLISH_CHANNEL_CAPACITY: usize = 32;
 
 // Each input() call produces a TypedRoute that decodes its message type
@@ -337,6 +337,8 @@ pub struct Builder {
     outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
     tf: Option<crate::tf::Tf>,
     rpc_inbox: Option<mpsc::Sender<crate::rpc::RpcCall>>,
+    // From the launch line's rpc section; a module served no rpcs never makes an inbox.
+    rpc_queue_size: Option<usize>,
 }
 
 impl Builder {
@@ -348,6 +350,7 @@ impl Builder {
             outputs: Vec::new(),
             tf: None,
             rpc_inbox: None,
+            rpc_queue_size: None,
         }
     }
 
@@ -461,7 +464,8 @@ impl Builder {
             self.rpc_inbox.is_none(),
             "a module has at most one rpc inbox"
         );
-        let (tx, inbox) = crate::rpc::RpcInbox::new();
+        // Without an rpc section nothing calls the module, so one slot is enough.
+        let (tx, inbox) = crate::rpc::RpcInbox::new(self.rpc_queue_size.unwrap_or(1));
         self.rpc_inbox = Some(tx);
         inbox
     }
@@ -579,6 +583,7 @@ where
     T: Transport,
 {
     let mut builder = Builder::new(topics);
+    builder.rpc_queue_size = rpc.as_ref().map(|rpc| rpc.queue_size);
     let mut module = M::build(&mut builder, config);
     builder.enforce_topics_match_ports()?;
 
