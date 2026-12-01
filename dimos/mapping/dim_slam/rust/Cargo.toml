@@ -9,9 +9,9 @@ name = "dim_slam"
 path = "src/main.rs"
 
 [dependencies]
-# tag, not rev: nix's fetchGit only searches the ref the url names, so a bare rev is
+# a ref, not rev: nix's fetchGit only searches the ref the url names, so a bare rev is
 # unfetchable. Cargo.lock still pins the exact commit.
-dim_slam = { git = "https://github.com/dimensionalOS/dimSLAM", tag = "v1.0.0-beta" }
+dim_slam = { git = "https://github.com/dimensionalOS/dimSLAM", branch = "beta" }
 # Unused directly, but cargo hands DEP_CUVSLAM_LIB_DIR only to immediate dependents
 # and build.rs needs it for the rpath.
 cu_vslam_rs = "0.2.0"

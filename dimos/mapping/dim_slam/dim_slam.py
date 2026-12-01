@@ -28,7 +28,9 @@ place each sensor's frame relative to ``output_frame_id`` (the body being tracke
 
 Outputs: ``odometry`` (and ``odom_frame_id`` -> ``output_frame_id`` on tf unless ``publish_tf`` is off),
 ``depth_cloud`` from depth images, and with ``deskew.enabled`` each lidar scan motion-corrected on
-``deskewed_cloud``. ``publish_every`` thins the odometry (a pose per lidar scan, IMU sample or measurement).
+``deskewed_cloud``. With ``body_mask.enabled`` the robot's body is cut from each deskewed scan: the URDF is
+requested on ``render_file_request`` at start (UrdfManager answers on ``file_info``) and ``joint_state`` poses it at
+each scan's end. ``publish_every`` thins the odometry (a pose per lidar scan, IMU sample or measurement).
 
 Example, two lidars and one IMU::
 
@@ -44,17 +46,22 @@ Example, two lidars and one IMU::
 from __future__ import annotations
 
 import math
+import threading
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer, model_validator
 
+from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
+from dimos.msgs.files.File import File
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.nvidia_env import driver_env, sdk_variant
@@ -219,10 +226,26 @@ class DeskewConfig(_Strict):
     """Each lidar scan's points moved to where they lie at the scan's end, by the filter's pose at each point's time."""
 
     enabled: bool = False
-    # output: the body (output_frame_id) at the scan's end; odom: odom_frame_id
-    frame: Literal["output", "odom"] = "output"
+    # output: the body (output_frame_id) at the scan's end; odom: odom_frame_id; lidar: the scan's own lidar frame
+    frame: Literal["output", "odom", "lidar"] = "output"
     # m: one point per cube of this side; 0 keeps every point
     voxel: float = Field(default=0.0, ge=0)
+
+
+class BodyMaskConfig(_Strict):
+    """The robot's body (the URDF's collision shapes, posed by joint_state at each scan's end) cut from deskewed scans."""
+
+    enabled: bool = False
+    # asked for on render_file_request at start; any *.urdf name gets the robot's URDF from UrdfManager
+    urdf_request: str = "robot.urdf"
+    # s to wait for the URDF before start fails
+    urdf_timeout_s: float = Field(default=30.0, gt=0)
+    # m added around every collision shape
+    padding_m: float = Field(default=0.05, ge=0)
+    # links to cut; empty cuts every link with collision geometry
+    links: list[str] = Field(default_factory=list)
+    # s of joint states kept to interpolate between (a standing robot may send one a second)
+    keep_s: float = Field(default=3.0, gt=0)
 
 
 class DimSlamConfig(NativeModuleConfig):
@@ -246,6 +269,8 @@ class DimSlamConfig(NativeModuleConfig):
     map_frame_id: str = "map"
     # ms: how far apart one frame set's stamps may be
     max_skew_ms: float = Field(default=1.0, gt=0)
+    # s: images this far behind the newest stop waiting for partners (cuVSLAM's own default)
+    max_frame_delta_s: float = Field(default=1.0, gt=0)
     # m: a camera frame whose translation std exceeds this is dropped and the path rebased; 0 disables
     covariance_gate_translation_std: float = 1.0
     # m/s and rad/s: a camera step faster than these is dropped as a teleport; 0 disables
@@ -277,6 +302,7 @@ class DimSlamConfig(NativeModuleConfig):
     initial_stds: InitialStds = Field(default_factory=InitialStds)
     map: MapConfig = Field(default_factory=MapConfig)
     deskew: DeskewConfig = Field(default_factory=DeskewConfig)
+    body_mask: BodyMaskConfig = Field(default_factory=BodyMaskConfig)
     # s between repeats of one throttled warning
     warn_throttle_s: float = Field(default=10.0, ge=0)
     # log handler time and input age every this many lidar scans; 0 never
@@ -359,6 +385,25 @@ class DimSlamConfig(NativeModuleConfig):
                 )
         return self
 
+    # the URDF's xml, fetched at start; sent to the native process in place of body_mask's request settings
+    _urdf_xml: str = PrivateAttr(default="")
+
+    @model_validator(mode="after")
+    def _body_mask_needs_deskew(self) -> DimSlamConfig:
+        if self.body_mask.enabled and not self.deskew.enabled:
+            raise ValueError("body_mask cuts deskewed scans, so it needs deskew.enabled")
+        return self
+
+    @field_serializer("body_mask")
+    def _body_mask_as_the_module_reads_it(self, body_mask: BodyMaskConfig) -> dict[str, Any]:
+        # an empty urdf cuts nothing
+        return {
+            "urdf": self._urdf_xml if body_mask.enabled else "",
+            "padding_m": body_mask.padding_m,
+            "links": body_mask.links,
+            "keep_s": body_mask.keep_s,
+        }
+
     @field_serializer("camera_mode")
     def _no_camera_as_empty(self, camera_mode: str | None) -> str:
         # the module reads an empty camera_mode as no cameras
@@ -387,6 +432,11 @@ class DimSlam(NativeModule):
     lidar: In[PointCloud2]
     # external odometry, told apart by header.frame_id and child_frame_id
     odom_sources: In[Odometry]
+    # poses the body mask (body_mask.enabled); any rate, interpolated to each scan's end
+    joint_state: In[JointState]
+    # body_mask.enabled: the URDF is requested once at start and read here (not by the native process)
+    render_file_request: Out[String]
+    file_info: In[File]
 
     odometry: Out[Odometry]
     # range-gated depth points, in the depth frame
@@ -394,3 +444,44 @@ class DimSlam(NativeModule):
     # with deskew.enabled: one cloud per input scan, stamped at its end
     deskewed_cloud: Out[PointCloud2]
     tf: IO[TFMessage]
+
+    @rpc
+    def start(self) -> None:
+        if self.config.body_mask.enabled:
+            self.config._urdf_xml = self._fetch_urdf()
+        super().start()
+
+    def _fetch_urdf(self) -> str:
+        """The robot's URDF from the hardware file service, asked for again each second until it answers."""
+        name = self.config.body_mask.urdf_request
+        got: dict[str, str] = {}
+        answered = threading.Event()
+
+        def on_file(file: File) -> None:
+            if file.uri == name and not answered.is_set():
+                got["xml"] = file.data.decode()
+                answered.set()
+
+        unsubscribe = self.file_info.subscribe(on_file)
+        try:
+            waited = 0.0
+            while not answered.is_set() and waited < self.config.body_mask.urdf_timeout_s:
+                self.render_file_request.publish(String(name))
+                answered.wait(1.0)
+                waited += 1.0
+        finally:
+            unsubscribe()
+        if not answered.is_set():
+            raise RuntimeError(
+                f"DimSlam body_mask: no answer to {name!r} on file_info within "
+                f"{self.config.body_mask.urdf_timeout_s} s; is a UrdfManager wired to render_file_request/file_info?"
+            )
+        logger.info("DimSlam body mask URDF fetched", request=name, bytes=len(got["xml"]))
+        return got["xml"]
+
+    def _collect_topics(self) -> dict[str, str]:
+        # the URDF exchange is this Python side's; the native process never sees those ports
+        topics = super()._collect_topics()
+        topics.pop("render_file_request", None)
+        topics.pop("file_info", None)
+        return topics

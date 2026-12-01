@@ -14,13 +14,14 @@
 
 mod msg_convert;
 
+use dim_slam::urdf_body_filter::{Body, BodyMask, Options, Transform};
 use dim_slam::{
     CameraConfig, DeskewConfig, DimSlamCore, DimSlamCoreConfig, ImuConfig, InitialStds,
     LidarConfig, ProcessNoise, SourceConfig, SourceKind,
 };
 use dimos_module::{native_config, run_with_transport, Input, Module, Output, Tf};
 use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2};
+use lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, JointState, PointCloud2};
 use msg_convert::{
     tf_lookup, to_camera_model, to_deskewed_cloud_msg, to_estimate, to_image_frame, to_imu_sample,
     to_lidar_scan, to_odometry_msg, to_point_cloud2, to_transform,
@@ -86,6 +87,20 @@ impl MapConfig {
     }
 }
 
+/// The robot's body, cut from each deskewed scan where the joint states pose it at the scan's end.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct BodyMaskConfig {
+    /// The URDF's xml (fetched from the robot's hardware files before launch); empty cuts nothing.
+    urdf: String,
+    /// m added around every collision shape.
+    padding_m: f64,
+    /// Links to cut; empty cuts every link with collision geometry.
+    links: Vec<String>,
+    /// s of joint states kept to interpolate between.
+    keep_s: f64,
+}
+
 #[native_config]
 struct DimSlamConfig {
     /// Empty runs no cameras: lidar, IMU and odometry sources only.
@@ -101,6 +116,8 @@ struct DimSlamConfig {
     speed_gate_max_linear: f64,
     speed_gate_max_angular: f64,
     max_skew_ms: f64,
+    /// s: images this far behind the newest stop waiting for partners.
+    max_frame_delta_s: f64,
     /// Trust in the in-process visual odometry source.
     visual_odom_pose_variances: Covariance,
 
@@ -126,6 +143,7 @@ struct DimSlamConfig {
     warn_throttle_s: f64,
     /// Each scan deskewed onto `deskewed_cloud`.
     deskew: DeskewConfig,
+    body_mask: BodyMaskConfig,
     /// Every this many scans, log the handlers' time and the inputs' age on arrival; 0 never.
     stats_every_scans: u64,
     /// CPUs the process runs on (Linux); empty leaves it to the scheduler.
@@ -149,6 +167,7 @@ impl DimSlamConfig {
             speed_gate_max_linear: self.speed_gate_max_linear,
             speed_gate_max_angular: self.speed_gate_max_angular,
             max_skew_ms: self.max_skew_ms,
+            max_frame_delta_s: self.max_frame_delta_s,
             visual_odom_pose_variances: self.visual_odom_pose_variances.to_array(),
             odom_frame_id: self.odom_frame_id.clone(),
             output_frame_id: self.output_frame_id.clone(),
@@ -229,6 +248,9 @@ struct DimSlam {
     imu: Input<Imu>,
     #[input(decode = Odometry::decode)]
     odom_sources: Input<Odometry>,
+    /// Poses the body mask; any rate (a standing robot may send one a second).
+    #[input(decode = JointState::decode)]
+    joint_state: Input<JointState>,
     #[output(encode = Odometry::encode)]
     odometry: Output<Odometry>,
     /// Range-gated depth points, in the depth frame.
@@ -243,6 +265,9 @@ struct DimSlam {
 
     slam: Option<DimSlamCore>,
     stats: Stats,
+    /// The body, until tf places output_frame_id in its root link, and the joint states that came meanwhile.
+    unplaced_body: Option<Body>,
+    early_joint_states: Vec<(i64, Vec<(String, f64)>)>,
 }
 
 impl DimSlam {
@@ -254,6 +279,73 @@ impl DimSlam {
             Err(error) => {
                 tracing::error!(%error, "dim_slam config refused; every input is dropped")
             }
+        }
+        let mask = &self.config.body_mask;
+        if mask.urdf.is_empty() {
+            return;
+        }
+        let links = (!mask.links.is_empty()).then(|| mask.links.clone());
+        match Body::from_urdf(
+            &mask.urdf,
+            &Options {
+                padding_m: mask.padding_m,
+                links,
+            },
+        ) {
+            Ok(body) => {
+                tracing::info!(
+                    shapes = body.shape_count(),
+                    root = body.root_link(),
+                    "body mask loaded"
+                );
+                self.unplaced_body = Some(body);
+                self.place_body();
+            }
+            Err(error) => tracing::error!(%error, "body mask refused; scans are not cut"),
+        }
+    }
+
+    /// Hands the body to the filter once output_frame_id is placed in its root link (at once when they match).
+    fn place_body(&mut self) {
+        let (Some(body), Some(slam)) = (self.unplaced_body.as_ref(), self.slam.as_mut()) else {
+            return;
+        };
+        let root_from_output = if body.root_link() == self.config.output_frame_id {
+            Transform::IDENTITY
+        } else {
+            let Some(pose) = tf_lookup(&self.tf)(body.root_link(), &self.config.output_frame_id)
+            else {
+                return;
+            };
+            let q = pose.rotation;
+            Transform::from_translation_quaternion(
+                pose.translation.vector.into(),
+                [q.i, q.j, q.k, q.w],
+            )
+        };
+        let Some(body) = self.unplaced_body.take() else {
+            return;
+        };
+        slam.set_body_mask(BodyMask::new(
+            body,
+            root_from_output,
+            self.config.body_mask.keep_s,
+        ));
+        for (stamp_ns, positions) in self.early_joint_states.drain(..) {
+            slam.push_joint_state(stamp_ns, positions);
+        }
+    }
+
+    async fn handle_joint_state(&mut self, msg: JointState) {
+        let stamp_ns = msg.header.stamp.sec as i64 * 1_000_000_000 + msg.header.stamp.nsec as i64;
+        let positions: Vec<(String, f64)> = msg.name.into_iter().zip(msg.position).collect();
+        if self.unplaced_body.is_some() {
+            self.early_joint_states.push((stamp_ns, positions));
+            self.place_body();
+            return;
+        }
+        if let Some(slam) = self.slam.as_mut() {
+            slam.push_joint_state(stamp_ns, positions);
         }
     }
 
@@ -323,6 +415,9 @@ impl DimSlam {
             return;
         };
         let (start, age) = (std::time::Instant::now(), age_s(scan.timestamp_ns));
+        if self.unplaced_body.is_some() {
+            self.place_body();
+        }
         let Self { slam, tf, .. } = self;
         let Some(slam) = slam.as_mut() else {
             return;
@@ -416,6 +511,17 @@ impl DimSlam {
             "input stats"
         );
         if let Some(slam) = &self.slam {
+            let mask = slam.body_mask_stats();
+            if mask.scans + mask.unposed > 0 || self.unplaced_body.is_some() {
+                tracing::info!(
+                    cut_scans = mask.scans,
+                    dropped_unposed_scans = mask.unposed,
+                    points_in = mask.points_in,
+                    points_cut = mask.points_removed,
+                    unplaced = self.unplaced_body.is_some(),
+                    "body mask stats"
+                );
+            }
             slam.report();
         }
     }

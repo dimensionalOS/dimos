@@ -14,16 +14,24 @@
 
 """DimSlamConfig refuses fields it does not have, so an old or misspelled setting fails loudly."""
 
+from types import SimpleNamespace
+from typing import get_type_hints
+
 from pydantic import ValidationError
 import pytest
 
+from dimos.core.stream import In, Out
 from dimos.mapping.dim_slam.dim_slam import (
+    DimSlam,
     DimSlamConfig,
     ImuConfig,
     LidarConfig,
     MapConfig,
     SourceConfig,
 )
+from dimos.msgs.files.File import File
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.String import String
 
 
 @pytest.mark.parametrize(
@@ -62,3 +70,80 @@ def test_a_valid_config_still_builds() -> None:
         publish_every=4,
     )
     assert config.to_config_dict()["camera_mode"] == ""
+
+
+def test_body_mask_needs_deskew() -> None:
+    with pytest.raises(ValidationError, match="needs deskew.enabled"):
+        DimSlamConfig(body_mask={"enabled": True})
+
+
+def test_body_mask_reaches_the_module_as_the_fetched_urdf() -> None:
+    config = DimSlamConfig(
+        deskew={"enabled": True, "frame": "lidar"},
+        body_mask={"enabled": True, "padding_m": 0.1, "links": ["leg"], "keep_s": 2.0},
+    )
+    config._urdf_xml = "<robot/>"
+    wire = config.to_config_dict()
+    assert wire["deskew"]["frame"] == "lidar"
+    assert wire["body_mask"] == {
+        "urdf": "<robot/>",
+        "padding_m": 0.1,
+        "links": ["leg"],
+        "keep_s": 2.0,
+    }
+    # off: no URDF reaches the module, so nothing is cut
+    assert DimSlamConfig().to_config_dict()["body_mask"]["urdf"] == ""
+
+
+def test_the_module_takes_joint_states_and_asks_for_its_urdf() -> None:
+    hints = get_type_hints(DimSlam)
+    assert hints["joint_state"] == In[JointState]
+    assert hints["render_file_request"] == Out[String]
+    assert hints["file_info"] == In[File]
+
+
+class _Port:
+    def __init__(self) -> None:
+        self.subscribers: list = []
+        self.sent: list = []
+
+    def subscribe(self, callback):
+        self.subscribers.append(callback)
+        return lambda: self.subscribers.remove(callback)
+
+    def publish(self, msg) -> None:
+        self.sent.append(msg)
+
+
+def test_the_urdf_is_asked_for_until_it_answers() -> None:
+    file_info, render_file_request = _Port(), _Port()
+
+    def answer(msg: String) -> None:
+        render_file_request.sent.append(msg)
+        # the first request is lost (UrdfManager not up yet); the second is answered, after another file
+        if len(render_file_request.sent) == 2:
+            for callback in list(file_info.subscribers):
+                callback(File("other.obj", b"mesh"))
+                callback(File("robot.urdf", b"<robot/>"))
+
+    render_file_request.publish = answer
+    module = SimpleNamespace(
+        config=DimSlamConfig(deskew={"enabled": True}, body_mask={"enabled": True}),
+        file_info=file_info,
+        render_file_request=render_file_request,
+    )
+    assert DimSlam._fetch_urdf(module) == "<robot/>"
+    assert [msg.data for msg in render_file_request.sent] == ["robot.urdf", "robot.urdf"]
+    assert file_info.subscribers == []
+
+
+def test_no_urdf_fails_start_rather_than_running_uncut() -> None:
+    module = SimpleNamespace(
+        config=DimSlamConfig(
+            deskew={"enabled": True}, body_mask={"enabled": True, "urdf_timeout_s": 1.0}
+        ),
+        file_info=_Port(),
+        render_file_request=_Port(),
+    )
+    with pytest.raises(RuntimeError, match="no answer to 'robot.urdf'"):
+        DimSlam._fetch_urdf(module)
