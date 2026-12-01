@@ -26,7 +26,7 @@ use crate::mat3::{self, Mat3};
 use crate::solve::edges::Edge;
 use crate::solve::gnc::Unary;
 use crate::solve::landmarks::Sighting;
-use crate::solve::levenberg_marquardt::{damping_diagonal, normal_equations, Pattern, LEAST_DAMPING};
+use crate::solve::levenberg_marquardt::{normal_equations, Pattern};
 use crate::solve::residuals::State;
 
 /// Keyframe `tip`'s position covariance seen from each keyframe (m², world axes), via Takahashi on the Cholesky factor.
@@ -55,8 +55,17 @@ pub(crate) fn relative_position_covariances(
         sightings,
         sighting_weights,
     );
-    // the pattern's damping diagonal, at Levenberg-Marquardt's smallest damping
-    values.extend(damping_diagonal(&diagonal).map(|d| LEAST_DAMPING * d));
+    // the gauge: relative factors leave the whole map free to move, so the first keyframe is held where it is (a known
+    // pose: its rows and columns cleared, unit pivot), unless a fixed keyframe or position priors place the map; held
+    // dofs get a unit pivot too
+    let gauge = unary.is_empty() && pattern.slot.iter().all(Option::is_some);
+    let fixed = |i: usize| pattern.held.get(i).copied().unwrap_or(false) || (gauge && i < 6);
+    if gauge {
+        for (v, _) in values.iter_mut().zip(&pattern.gauge_entries).filter(|(_, &g)| g) {
+            *v = 0.0;
+        }
+    }
+    values.extend((0..diagonal.len()).map(|i| if fixed(i) { 1.0 } else { 0.0 }));
     let hessian =
         SparseColMat::new_from_argsort(pattern.symbolic.clone(), &pattern.order, &values).ok()?;
     let symbolic = factorize_symbolic_cholesky(
@@ -99,8 +108,8 @@ pub(crate) fn relative_position_covariances(
             )),
         );
     }
-    // planar: a held dof is known exactly (its pivot is only the damping)
-    let held = |i: usize| pattern.held.get(i).copied().unwrap_or(false);
+    // a held dof and the gauge are known exactly
+    let held = fixed;
     for i in (0..size).filter(|&i| held(i)) {
         for c in 0..3 {
             tip_columns[(i, c)] = 0.0;

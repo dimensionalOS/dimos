@@ -35,6 +35,8 @@ pub(crate) struct Pattern {
     /// Planar: per matrix index, whether it is a keyframe's held roll, pitch or z; per fill entry, whether it touches one.
     pub(crate) held: Vec<bool>,
     held_entries: Vec<bool>,
+    /// Per fill entry, whether it touches the first keyframe's pose (the gauge `covariance` holds).
+    pub(crate) gauge_entries: Vec<bool>,
     pub(crate) symbolic: SymbolicSparseColMat<usize>,
     pub(crate) order: Argsort<usize>,
     cholesky: SymbolicCholesky<usize>,
@@ -128,6 +130,7 @@ impl Pattern {
         } else {
             Vec::new()
         };
+        let gauge_entries = indices.iter().map(|p| p.row < 6 || p.col < 6).collect();
         // the damping diagonal last, so the matrix is never structurally singular
         indices.extend((0..size).map(|i| Pair::new(i, i)));
         let (symbolic, order) = SymbolicSparseColMat::try_new_from_indices(size, size, &indices)
@@ -146,6 +149,7 @@ impl Pattern {
             size,
             held,
             held_entries,
+            gauge_entries,
             symbolic,
             order,
             cholesky,
