@@ -481,12 +481,13 @@ dependencies = [
 [[package]]
 name = "dim_slam"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimSLAM?tag=v1.0.0-beta#e558827b291a058c0e7936567e1d7ac67d60f89c"
+source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#2b95cffba0d6f2419c38b265158a2ab25629ee8f"
 dependencies = [
  "cu_vslam_rs",
  "nalgebra",
  "serde",
  "tracing",
+ "urdf-body-filter",
 ]
 
 [[package]]
@@ -1982,6 +1983,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2806,6 +2816,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "urdf-body-filter"
+version = "0.1.1"
+source = "git+https://github.com/jeff-hykin/urdf-body-filter-rust?rev=dc2da358c11c19153190a0bb22f461cbe269459f#dc2da358c11c19153190a0bb22f461cbe269459f"
+dependencies = [
+ "roxmltree",
 ]
 
 [[package]]
