@@ -96,6 +96,7 @@ MODULE_OWNERS = {
     "dimos.utils": "dimos-core",
     "dimos.visualization": "dimos-visualization",
     "dimos.visualization.rerun.constants": "dimos-core",
+    "dimos.visualization.rerun.spec": "dimos-core",
     "dimos.visualization.vis_module": "dimos-core",
     "dimos.web": "dimos-web",
     "dimos.web.lcm_codec": "dimos-core",

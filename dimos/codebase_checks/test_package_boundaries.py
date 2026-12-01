@@ -15,11 +15,11 @@
 from pathlib import Path
 
 from dimos.codebase_checks.import_paths import module_name
-from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, owner, tracked_files
+from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, owner, python_files
 
 
 def test_package_boundaries() -> None:
-    files = tracked_files()
+    files = python_files()
     errors = [f"No package owns {path}" for path in files if owner(module_name(path)) is None]
     actual = crossings(files)
     whitelist = {
@@ -30,4 +30,4 @@ def test_package_boundaries() -> None:
         source = owner(module_name(Path(path)))
         errors.append(f"{line} ({source} does not require {owner(target)})")
     errors.extend(f"Stale whitelist entry: {line}" for line in sorted(whitelist - actual))
-    assert not errors, "\n" + "\n".join(errors)
+    assert not errors, "\n".join(["", *errors, "See docs/development/packages.md."])

@@ -20,7 +20,7 @@ from collections.abc import Iterator
 from pathlib import Path
 import subprocess
 
-from dimos.codebase_checks.import_paths import module_name, resolve_from
+from dimos.codebase_checks.import_paths import is_type_checking, module_name, resolve_from
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.packages import MODULE_OWNERS, REQUIRES
 
@@ -37,12 +37,24 @@ def owner(module: str) -> str | None:
     return None
 
 
-def tracked_files() -> list[Path]:
+def python_files() -> list[Path]:
+    """The Python files git does not ignore, untracked ones included, that exist on disk."""
     output = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "dimos/*.py", "experimental/gateway/*.py"],
+        [
+            "git",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "dimos/*.py",
+            "experimental/gateway/*.py",
+        ],
         cwd=DIMOS_PROJECT_ROOT,
     )
-    return [Path(path.decode()) for path in output.split(b"\0") if path]
+    paths = [Path(path.decode()) for path in output.split(b"\0") if path]
+    return [path for path in paths if (DIMOS_PROJECT_ROOT / path).is_file()]
 
 
 def required_packages(package: str) -> set[str]:
@@ -60,14 +72,10 @@ def runtime_imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         yield node
         return
-    if isinstance(node, ast.If):
-        test = node.test
-        if (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
-            isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
-        ):
-            for stmt in node.orelse:
-                yield from runtime_imports(stmt)
-            return
+    if isinstance(node, ast.If) and is_type_checking(node.test):
+        for stmt in node.orelse:
+            yield from runtime_imports(stmt)
+        return
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
             yield from runtime_imports(child)
@@ -106,7 +114,7 @@ def main() -> None:
     parser.add_argument("--files", action="store_true", help="list owned files")
     args = parser.parse_args()
     package = f"dimos-{args.package}"
-    files = tracked_files()
+    files = python_files()
     if args.files:
         for path in sorted(files):
             if owner(module_name(path)) == package:

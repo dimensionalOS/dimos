@@ -399,7 +399,7 @@ CI asserts the file is current — if it's stale, CI fails. Externally packaged 
 
 ## Further Reading
 
-- [Python package boundaries](docs/development/packages.md)
+- Python package boundaries: `docs/development/packages.md`
 - Module system: `docs/usage/modules.md`
 - Blueprints: `docs/usage/blueprints.md`
 - Visualization: `docs/usage/visualization.md`
