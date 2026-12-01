@@ -17,6 +17,8 @@
 Fit runs: deterministic, on the timing file being refit. A fast-mode run's job mix differs (2026-11-30: its solves ran at
 a median 0.025 of their estimate, a deterministic run's at 0.37), and each estimate governs deterministic jobs.
 
+The solve's shape (its powers on keyframes, closures, rejected, GNC rounds) is a least-squares fit of every measured solve
+on the logs of the estimate's inputs, as the look-alike count's shape is; then the same rule as every LET.
 Rule, per LET (fast_match, look_alike_count, verification, solve, merge, pressure): the coefficients the runs used,
 times the smallest scale under which the fit runs' jobs together overshoot at most once per run. A job overshoots
 when its measured scans exceed scale x its estimate (stricter than the code's test, which allows up to the
@@ -129,6 +131,34 @@ def main() -> None:
             if per_candidate * s + per_check * c > 0
         ]
 
+    # the solve's shape: log of each measured solve (scans) on log keyframes, closures, rejected and GNC rounds (the last
+    # two as the estimate takes them at dispatch: the newest adopted solve's), least squares over every solve measured
+    shape_rows = []
+    for a_path in sorted(runs.glob("cand/*/a.json")):
+        m = a_path.parent.name
+        if m.endswith("_jetson") or not (a_path.parent / "solve.jsonl").is_file():
+            continue
+        a = json.loads(a_path.read_text())
+        rate = a["scans_processed"] / a["data_duration_s"]
+        rejected = rounds = 0.0
+        for line in (a_path.parent / "solve.jsonl").read_text().splitlines():
+            row = json.loads(line)
+            if row.get("closures") and "solve_s" in row:
+                shape_rows.append((m, row["solve_s"] * rate, row["dispatch_keyframes"], row["closures"], rejected, rounds))
+            if row.get("converged"):
+                rejected, rounds = row["closures"] - (row.get("kept") or 0), row.get("gnc_iterations") or 0
+    if shape_rows:
+        X = np.array([[1.0, math.log(k), math.log1p(c), math.log1p(r), math.log1p(g)] for _, _, k, c, r, g in shape_rows])
+        (ln_scale, old["solve_keyframe_power"], old["solve_closure_power"], old["solve_rejected_power"],
+         old["solve_rounds_power"]), *_ = np.linalg.lstsq(X, np.log([t for _, t, *_ in shape_rows]), rcond=None)
+        old["solve_scans_scale"] = math.exp(ln_scale)
+        for m in ratios:
+            ratios[m]["solve"] = [
+                t / (old["solve_scans_scale"] * k ** old["solve_keyframe_power"] * (1 + c) ** old["solve_closure_power"]
+                     * (1 + r) ** old["solve_rejected_power"] * (1 + g) ** old["solve_rounds_power"])
+                for mm, t, k, c, r, g in shape_rows if mm == m
+            ]
+
     def fit(maps: list[str], g: str) -> float:
         with_jobs = [m for m in maps if ratios[m][g]]
         # a LET without measured jobs (none ran, or an older rev logs none) keeps its coefficients
@@ -145,6 +175,12 @@ def main() -> None:
                 fitted[f] = old[f] * scales[g]
     new.write_text(json.dumps({"deterministic_config": fitted}, indent=2) + "\n")
 
+    if shape_rows:
+        print(
+            f"solve shape (scans): {old['solve_scans_scale']:.3e} x keyframes^{old['solve_keyframe_power']:.3f}"
+            f" x (1+closures)^{old['solve_closure_power']:.3f} x (1+rejected)^{old['solve_rejected_power']:.3f}"
+            f" x (1+rounds)^{old['solve_rounds_power']:.3f}, from {len(shape_rows)} solves (before the scale below)"
+        )
     print(
         f"look-alike count shape (scans): {per_candidate:.3e} per candidate, {per_check:.3e} per check, from {len(rows)} counts"
     )

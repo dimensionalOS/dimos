@@ -143,11 +143,14 @@ pub struct DeterministicConfig {
     pub verification_scans_per_round: f64,
     pub verification_scans_per_round_point: f64,
     /// Solve: scale * keyframes^keyframe_power * (1 + closures)^closure_power * (1 + rejected by newest adopted solve)^rejected_power
-    /// * (1 + the newest adopted solve's GNC rounds) (one Levenberg-Marquardt solve per round; `solve_estimate_scans`).
+    /// * (1 + the newest adopted solve's GNC rounds)^rounds_power (`solve_estimate_scans`).
     pub solve_scans_scale: f64,
     pub solve_keyframe_power: f64,
     pub solve_closure_power: f64,
     pub solve_rejected_power: f64,
+    /// Power on (1 + the newest adopted solve's GNC rounds): each round is a warm-started Levenberg-Marquardt solve, so
+    /// rounds cost less than linearly (fit by `fit_timing.py` from measured solves; 1 = every round a full solve).
+    pub solve_rounds_power: f64,
     /// A solve with no closures (only landmark sightings or world positions): closure_free_scale * keyframes^closure_free_power.
     pub solve_closure_free_scans_scale: f64,
     pub solve_closure_free_keyframe_power: f64,
@@ -179,6 +182,7 @@ impl Default for DeterministicConfig {
             solve_keyframe_power: 2.017,
             solve_closure_power: -0.215,
             solve_rejected_power: 0.558,
+            solve_rounds_power: 1.0,
             // the battery's Mac solve-cost fit at zero closures (17 maps: 3.585e-5 n^1.651 scans), times the margin the
             // closure model above keeps over those measured solves (its 1st percentile, 18.4x); the closure model, fit where
             // every solve has closures, overstates a closure-free one (huge_fastlio tags-only: 105 s modeled, 1.4 s on the Mac)
