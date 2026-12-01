@@ -33,7 +33,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.robot.assets.model import RobotModel
+from dimos.robot.assets.model import LoadedRobotModel, RobotModel
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -47,6 +47,9 @@ class UrdfManagerConfig(ModuleConfig):
     model: RobotModel
     # Every single-DOF and fixed URDF joint as a parent -> child tf edge; off where another module owns those frames.
     publish_joint_tf: bool = True
+    # The link the published tree hangs from, the URDF root when unset. Name the link another module places on tf
+    # (a LIO's sensor frame): the edges from it up to the URDF root go out child -> parent, so it keeps one parent.
+    root_frame: str | None = None
     # An edge goes out when it moves, at most this often...
     joint_tf_hz: float = Field(default=30.0, gt=0.0)
     # ...and otherwise at this keepalive rate: a tf lookup needs a sample within its time tolerance, so keep
@@ -73,6 +76,7 @@ class UrdfManager(Module):
         self._description = self.config.model.load()
         self._file_paths = _files_named_by(self._description.xml)
         self._joints = {joint.name: joint for joint in self._description.joints}
+        self._inverted_joints = _joints_up_to_root(self._description, self.config.root_frame)
         self._next_joint_tf_t = 0.0
         # Per edge: the last transform sent (translation + rotation) and when.
         self._sent_edges: dict[tuple[str, str], tuple[tuple[float, ...], float]] = {}
@@ -127,23 +131,39 @@ class UrdfManager(Module):
         return due
 
     def joint_transforms(self, state: JointState) -> list[Transform]:
-        """One parent -> child transform per URDF joint; joints the state leaves out stay at zero."""
+        """One transform per URDF joint, pointing away from root_frame; joints the state leaves out stay at zero."""
         positions = dict(zip(state.name, state.position, strict=False))
         for joint in self._joints.values():
             if joint.mimic is not None and joint.mimic[0] in positions:
                 leader, multiplier, offset = joint.mimic
                 positions[joint.name] = multiplier * positions[leader] + offset
         # Fixed joints are republished with the moving ones: a chained lookup is only as fresh as its stalest edge.
-        return [
-            Transform.from_matrix(
+        transforms = []
+        for joint in self._joints.values():
+            if joint.type in MULTI_DOF_JOINT_TYPES:
+                continue
+            transform = Transform.from_matrix(
                 joint.parent_from_child(positions.get(joint.name, 0.0)),
                 frame_id=joint.parent_link,
                 child_frame_id=joint.child_link,
                 ts=state.ts,
             )
-            for joint in self._joints.values()
-            if joint.type not in MULTI_DOF_JOINT_TYPES
-        ]
+            transforms.append(-transform if joint.name in self._inverted_joints else transform)
+        return transforms
+
+
+def _joints_up_to_root(description: LoadedRobotModel, link: str | None) -> frozenset[str]:
+    """The names of the joints between `link` and the URDF root."""
+    if link is None:
+        return frozenset()
+    joint_above = {joint.child_link: joint for joint in description.joints}
+    if link != description.root_link and link not in joint_above:
+        raise ValueError(f"root_frame {link!r} is not a link of the URDF")
+    names = set()
+    while link in joint_above:
+        names.add(joint_above[link].name)
+        link = joint_above[link].parent_link
+    return frozenset(names)
 
 
 def _files_named_by(xml: str) -> set[str]:
