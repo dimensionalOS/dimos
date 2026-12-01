@@ -15,9 +15,8 @@
 
 """Drive-and-record blueprint for the G1.
 
-Rerun viewer keyboard teleop walks the robot while Point-LIO odom+lidar, the
-RealSense color+depth streams, and tf are recorded into a timestamped folder
-under recordings/.
+Rerun viewer keyboard teleop walks the robot with Point-LIO odom+lidar, the
+RealSense color+depth streams, and tf. Run with `dimos --record` to record them.
 """
 
 from typing import Any
@@ -28,15 +27,11 @@ from dimos.core.global_config import global_config
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
-from dimos.memory.module import default_recording_dir
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.robot.unitree.g1.effectors.high_level.dds_sdk import G1HighLevelDdsSdk
-from dimos.robot.unitree.g1.g1_recorder import G1Recorder
 from dimos.robot.unitree.g1.g1_tf_publisher import G1TfPublisher
 from dimos.visualization.vis_module import vis_module
-
-_RECORDING_DIR = default_recording_dir()
 
 
 def _g1_record_rerun_blueprint() -> Any:
@@ -118,7 +113,6 @@ unitree_g1_record = autoconnect(
             (RealSenseCamera, "depth_camera_info", "realsense_depth_camera_info"),
         ]
     ),
-    G1Recorder.blueprint(db_path=str(_RECORDING_DIR / "mem2.db")),
     # Mount frames onto tf, base_link edge live from the waist joints.
     G1TfPublisher.blueprint(),
     # Viewer keyboard teleop feeds MovementManager via tele_cmd_vel.

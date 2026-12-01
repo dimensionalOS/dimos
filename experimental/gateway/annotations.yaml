@@ -123,7 +123,6 @@ modules:
   fast-lio2-recorder: {abilities: [recording]}
   g1-collection-recorder: {abilities: [data-collection]}
   g1-manipulation-module: {abilities: [motion-planning]}
-  g1-recorder: {abilities: [recording]}
   go2-audio-bridge-module: {abilities: [remote-teleop]}
   go2-command-module: {abilities: [remote-teleop]}
   go2-l1-lidar: {abilities: [lidar-odometry]}
