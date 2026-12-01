@@ -25,7 +25,9 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.damiao._damiao_native_test_helpers import LocalTransport
 import dimos.simulation.engines.mujoco_arm_connection as connection_module
 from dimos.simulation.engines.mujoco_arm_connection import MujocoArmConnection
+from dimos.simulation.engines.mujoco_engine import MujocoEngine
 from dimos.simulation.engines.mujoco_shm import ManipShmWriter
+from dimos.simulation.engines.mujoco_sim_module import _WholeBodySimHooks
 from dimos.utils.testing.waiting import wait_until
 
 # The xArm Gripper's scene joint: 0 rad open, 0.85 rad closed.
@@ -33,12 +35,12 @@ GRIPPER_RANGE = (0.0, 0.85)
 
 
 @pytest.fixture
-def sim(monkeypatch):
+def sim(monkeypatch, request):
     """The sim's side of the shared memory: two arm joints and a gripper, updating."""
     key = f"test_{uuid.uuid4().hex[:10]}"
     monkeypatch.setattr(connection_module, "shm_key_from_path", lambda _: key)
     writer = ManipShmWriter(key)
-    writer.write_gripper_range(*GRIPPER_RANGE)
+    writer.write_gripper_range(*getattr(request, "param", GRIPPER_RANGE))
     writer.signal_ready(num_joints=3, arm_joints=2)
     stop = threading.Event()
 
@@ -108,6 +110,39 @@ def test_a_scaled_gripper_takes_and_reads_model_units(sim, rig):
     sim.write_gripper_state(0.3)
     wait_until(lambda: bool(readings.sent) and readings.sent[-1].position[-1] > 0.5, timeout=2)
     assert readings.sent[-1].position[-1] == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize(
+    ("sim", "ctrl_range", "joint", "ctrl"),
+    [
+        ((-0.05, 0.0), (-0.05, 0.0), -0.05, -0.05),  # Metal open
+        ((-0.05, 0.0), (-0.05, 0.0), 0.0, 0.0),  # Metal closed
+        (GRIPPER_RANGE, (0.0, 255.0), 0.0, 0.0),  # xArm open
+        (GRIPPER_RANGE, (0.0, 255.0), 0.85, 255.0),  # xArm closed
+    ],
+    indirect=["sim"],
+)
+def test_gripper_target_and_readback_use_the_model_joint_coordinate(
+    sim, rig, ctrl_range, joint, ctrl, mocker
+):
+    module, commands, readings = rig
+    hooks = _WholeBodySimHooks(
+        sim,
+        dof=2,
+        gripper_idx=2,
+        gripper_ctrl_range=ctrl_range,
+        gripper_joint_range=module._shm.read_gripper_range(),
+    )
+    engine = mocker.Mock(spec=MujocoEngine)
+    commands.publish(JointState(name=["arm/drive_joint"], position=[joint]))
+    hooks.pre_step(engine)
+    engine.set_position_target.assert_called_once_with(2, pytest.approx(ctrl))
+
+    engine.joint_positions = [0.2, 0.0, joint]
+    engine.joint_velocities = engine.joint_efforts = [0.0] * 3
+    hooks.post_step(engine)
+    wait_until(lambda: bool(readings.sent) and readings.sent[-1].position[0] == 0.2, timeout=2)
+    assert readings.sent[-1].position[-1] == pytest.approx(joint)
 
 
 def test_a_scene_with_other_joint_counts_is_refused(sim, mocker):
