@@ -12,11 +12,11 @@ There are no arm64 wheels, so the Python package builds C extensions against the
 
 ```bash
 sudo apt install -y build-essential cmake git
-git clone --depth 1 -b 11.1.0 https://github.com/eclipse-cyclonedds/cyclonedds ~/cyclonedds-src
-cmake -S ~/cyclonedds-src -B ~/cyclonedds-src/build -DCMAKE_INSTALL_PREFIX="$HOME/cyclonedds-11" \
+git clone --depth 1 -b 11.1.0 https://github.com/eclipse-cyclonedds/cyclonedds cyclonedds-src
+cmake -S cyclonedds-src -B cyclonedds-src/build -DCMAKE_INSTALL_PREFIX="$PWD/cyclonedds-11" \
     -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_SSL=OFF -DENABLE_SECURITY=OFF
-cmake --build ~/cyclonedds-src/build --target install -j"$(nproc)"
-export CYCLONEDDS_HOME="$HOME/cyclonedds-11"
+cmake --build cyclonedds-src/build --target install -j"$(nproc)"
+export CYCLONEDDS_HOME="$PWD/cyclonedds-11"
 export LD_LIBRARY_PATH="$CYCLONEDDS_HOME/lib:${LD_LIBRARY_PATH:-}"
 uv sync --extra dds --inexact
 ```
@@ -25,16 +25,16 @@ uv sync --extra dds --inexact
 
 ```bash
 # Per-venv (auto-set on `source .venv/bin/activate`)
-cat >> .venv/bin/activate <<'EOF'
-export CYCLONEDDS_HOME="$HOME/cyclonedds-11"
-export LD_LIBRARY_PATH="$CYCLONEDDS_HOME/lib:${LD_LIBRARY_PATH:-}"
+cat >> .venv/bin/activate <<EOF
+export CYCLONEDDS_HOME="$PWD/cyclonedds-11"
+export LD_LIBRARY_PATH="\$CYCLONEDDS_HOME/lib:\${LD_LIBRARY_PATH:-}"
 EOF
 ```
 
 ```bash
 # Global (every shell)
-cat >> ~/.bashrc <<'EOF'
-export CYCLONEDDS_HOME="$HOME/cyclonedds-11"
-export LD_LIBRARY_PATH="$CYCLONEDDS_HOME/lib:${LD_LIBRARY_PATH:-}"
+cat >> ~/.bashrc <<EOF
+export CYCLONEDDS_HOME="$PWD/cyclonedds-11"
+export LD_LIBRARY_PATH="\$CYCLONEDDS_HOME/lib:\${LD_LIBRARY_PATH:-}"
 EOF
 ```
