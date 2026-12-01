@@ -1,6 +1,6 @@
 # Python package boundaries
 
-DimOS currently ships from one Python tree. The following rules and table describe
+dimOS currently ships from one Python tree. The following rules and table describe
 the planned distributions. The boundary test applies the map to the current checkout.
 
 ## The rules
