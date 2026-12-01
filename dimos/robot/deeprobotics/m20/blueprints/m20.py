@@ -16,25 +16,23 @@
 """The M20: one blueprint for the real robot and its simulation, picked with ``--choice M20Mode=...``.
 
 ``real`` (default) runs on the robot on its own Rust drivers with dimSLAM, the voxel map, MLS planning, local planner,
-follower and continuous relocalization, with its own choices (M20Joints, M20Walker, M20BodyFilter, M20BodyImu,
-M20Cameras, M20Slam). ``sim`` drives the simulated walking M20 with the same navigation stack to a clicked goal.
+follower and continuous relocalization, with its own choices (M20Joints, M20Walker, M20BodyImu, M20Cameras,
+M20Slam). ``sim`` drives the simulated walking M20 with the same navigation stack to a clicked goal.
 ``sim-bench`` is ``sim`` with one nav-bench case driven against it (``dimos nav-bench`` runs it).
 
 Real mode runs the M20 on its own Rust drivers, with no vendor DrDDS stack: dimSLAM in place of the vendor LIO.
 
 AOS (a ``dimos host`` tagged ``board=aos``) runs the body IMU, the cameras and, with ``--choice M20Joints=controller``, the
 motor-bus joint state and batteries (the M20 controller; needs rl_deploy with the ecan shim). NOS (``board=nos``) takes the Airys' multicast
-on its own lidar NIC and runs both Airy pairs off it: full sweeps with the body cut, for the map and relocalization,
-and 10 ms slices of each sweep for dimSLAM beside them (``--choice M20Slam=gos`` runs dimSLAM on GOS on the full sweeps).
-Everything else runs on the machine that starts the run (GOS): the ray tracer, planners and relocalization.
+on its own lidar NIC and runs one driver per Airy, dimSLAM and the dock detector beside them (``--choice M20Slam=gos``
+runs dimSLAM on GOS instead). Everything else runs on the machine that starts the run (GOS): the ray tracer, planners
+and relocalization.
 
-Both Airys publish onto one ``lidar`` stream (their IMUs onto ``lidar_imu``), each scan in its own frame (front_lidar,
-rear_lidar), with the robot's body already cut out by the lidar driver (the URDF's collision geometry at the standing
-pose, or at the controller's joint state with ``--choice M20Joints=controller``): dimSLAM tells the lidars apart by frame_id, the ray
-tracer traces each from its own lidar's origin, and relocalization places each by tf at its stamp.
-``--choice M20BodyFilter=python`` cuts it with the Python UrdfManagerPointClearing instead (lidars onto ``lidar_raw``,
-the filter onto ``lidar``). dimSLAM runs on the rear lidar's IMU alone (two IMUs ran under real time
-on the RK3588). Each Airy is namespaced but publishes its mount onto the one global tf. ``--choice M20Cameras=off`` runs no cameras; the body IMU (``imu``) is sniffed off the vendor
+Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto ``lidar_imu``), each in its own frame
+(front_lidar, rear_lidar). dimSLAM tells the lidars apart by frame_id, deskews each sweep, cuts the robot's body out
+of it and publishes it on ``deskewed_cloud`` in that lidar's frame: the ray tracer traces each from its own lidar's
+origin and relocalization places each by tf at its stamp. dimSLAM runs on the rear lidar's IMU alone (two IMUs ran
+under real time on the RK3588). ``--choice M20Cameras=off`` runs no cameras; the body IMU (``imu``) is sniffed off the vendor
 yesense_node by default; ``--choice M20BodyImu=serial`` reads the UART instead, with yesense_node stopped. Nothing commands the legs
 unless ``--choice M20Walker=rl_deploy|controller`` gives cmd_vel a walker.
 """
@@ -84,13 +82,10 @@ from dimos.robot.deeprobotics.m20.controller.module import M20Controller
 from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClient
 from dimos.robot.deeprobotics.m20.model import (
     M20_MODEL,
-    STAND_JOINT_POSITIONS,
     M20StandingJointState,
-    M20StandingJointStateConfig,
 )
 from dimos.robot.deeprobotics.m20.rerun import m20_sim_rerun_config
 from dimos.robot.urdf_manager import UrdfManager
-from dimos.robot.urdf_manager_point_clearing import UrdfManagerPointClearing
 from dimos.simulation.m20_sim.world import SIM_M20, SimM20World
 from dimos.visualization.vis_module import vis_module
 
@@ -229,13 +224,9 @@ def _airy(
     ports: tuple[int, int, int],
     mount_xyz: tuple[float, float, float],
     mount_rpy: tuple[float, float, float],
-    lidar: str = "lidar",
-    imu: str = "lidar_imu",
-    suffix: str = "",
-    publish_mount: bool = True,
     **settings: Any,
 ) -> Blueprint:
-    """One of the M20's Airys onto `lidar` and `imu`, namespaced by its frame + `suffix` (tf and the joint state global)."""
+    """One of the M20's Airys onto the shared `lidar` and `lidar_imu`, namespaced by its frame, its mount on the global tf."""
     msop_port, difop_port, imu_port = ports
     return (
         Airy.blueprint(
@@ -247,8 +238,7 @@ def _airy(
             msop_port=msop_port,
             difop_port=difop_port,
             imu_port=imu_port,
-            # a second pair on the same lidars leaves the mount to the first, so each mount has one publisher
-            mount_parent_frame_id="base_link" if publish_mount else None,
+            mount_parent_frame_id="base_link",
             mount_xyz=mount_xyz,
             mount_rpy=mount_rpy,
             # the vendor driver's config.yaml: 0.1 to 60 m, PTP-synced lidar clock (settings may narrow the range)
@@ -260,19 +250,13 @@ def _airy(
                 **settings,
             },
         )
-        .remappings(
-            [
-                (Airy, "lidar", lidar),
-                (Airy, "imu", imu),
-                (Airy, "joint_state", "coordinator_joint_state"),
-            ]
-        )
-        .namespace(frame + suffix, shared={lidar, imu, "coordinator_joint_state"})
+        .remappings([(Airy, "imu", "lidar_imu")])
+        .namespace(frame, shared={"lidar", "lidar_imu"})
     )
 
 
-def _airys(front: dict[str, Any], rear: dict[str, Any], **both: Any) -> MetaBlueprint:
-    """Both Airys at their mounts, `both` settings to each and `front` / `rear` to one."""
+def _airys(**both: Any) -> MetaBlueprint:
+    """Both Airys at their mounts, `both` settings to each."""
     c = constants
     return autoconnect(
         _airy(
@@ -283,7 +267,6 @@ def _airys(front: dict[str, Any], rear: dict[str, Any], **both: Any) -> MetaBlue
             c.FRONT_LIDAR_XYZ_M,
             c.FRONT_LIDAR_RPY,
             **both,
-            **front,
         ),
         _airy(
             c.REAR_LIDAR_FRAME,
@@ -293,98 +276,12 @@ def _airys(front: dict[str, Any], rear: dict[str, Any], **both: Any) -> MetaBlue
             c.REAR_LIDAR_XYZ_M,
             c.REAR_LIDAR_RPY,
             **both,
-            **rear,
         ),
     )
 
 
-def _dim_slam_on_nos() -> MetaBlueprint:
-    """dimSLAM on NOS, next to its own pair of Airy drivers. NOS's lidar NIC gets the multicast as early as AOS (13.8 ms
-    after the lidar's stamp on both), so the slices never cross a board, and each 10 ms slice is fused as soon as it is
-    measured instead of after the whole 100 ms sweep (walk #2 replay: 198 poses/s at the same CPU and accuracy as full
-    sweeps, each pose's work 1.5 ms p50 / 8.7 ms p95 against 56 ms mean)."""
-    return autoconnect(
-        # the lidars' own stream (body cut, full sweeps) still feeds the map and relocalization from AOS; this pair
-        # is dimSLAM's alone: raw slices of ~179 blocks (10 ms of a 10 Hz sweep), voxelized as the ray tracer's
-        _airys(
-            {},
-            {},
-            lidar="lidar_slices",
-            imu="lidar_slices_imu",
-            suffix="_slices",
-            publish_mount=False,
-            body_filter=False,
-            voxel=VOXEL_SIZE_M,
-            split_blocks=179,
-        ).hosted(tags=NOS),
-        m20_dim_slam(
-            cpus=NOS_SLAM_CPUS,
-            # a pose per slice is ~200/s: every 4th keeps the newest pose at most 40 ms stale for its readers
-            publish_every=4,
-        )
-        .remappings([(DimSlam, "lidar", "lidar_slices"), (DimSlam, "imu", "lidar_slices_imu")])
-        .hosted(tags=NOS),
-    )
-
-
-def _dock_detector_on_nos() -> MetaBlueprint:
-    """The controller's dock pose and obstacle check: drivers of both Airys of their own (the shared stream drops
-    intensity, which the reflector posts are found by, and voxels away the points charge_manager's obstacle check
-    counts), out to the detector's range, and the detector beside them, so their full sweeps never leave NOS; only ~10
-    small poses and obstacle readings a second cross to the controller on AOS."""
-    c = constants
-    dock_driver: dict[str, Any] = {
-        "lidar": "dock_lidar",
-        "imu": "dock_lidar_imu",
-        "suffix": "_dock",
-        "publish_mount": False,
-        "point_format": "full",
-        "body_filter": False,
-        "enable_imu": False,
-        # the vendor driver's (NOS node_driver config.yaml, 0.2 to 60 m): what reflective_column_node and
-        # charge_manager's obstacle check see
-        "min_distance": 0.2,
-        "max_distance": 60.0,
-        # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
-        "fused_multiply_add": True,
-    }
-    return autoconnect(
-        _airy(
-            c.FRONT_LIDAR_FRAME,
-            c.FRONT_LIDAR_GROUP,
-            c.FRONT_LIDAR_IP,
-            c.FRONT_LIDAR_PORTS,
-            c.FRONT_LIDAR_XYZ_M,
-            c.FRONT_LIDAR_RPY,
-            **dock_driver,
-        ).hosted(tags=NOS),
-        _airy(
-            c.REAR_LIDAR_FRAME,
-            c.REAR_LIDAR_GROUP,
-            c.REAR_LIDAR_IP,
-            c.REAR_LIDAR_PORTS,
-            c.REAR_LIDAR_XYZ_M,
-            c.REAR_LIDAR_RPY,
-            **dock_driver,
-        ).hosted(tags=NOS),
-        M20DockDetector.blueprint()
-        .remappings([(M20DockDetector, "lidar", "dock_lidar")])
-        .hosted(tags=NOS),
-    )
-
-
-def _python_body_filter(**config: Any) -> Blueprint:
-    """The Python filter: the body cut out of every raw scan, at the joint state nearest its stamp, onto lidar."""
-    return UrdfManagerPointClearing.blueprint(model=M20_MODEL, **config).remappings(
-        [
-            (UrdfManagerPointClearing, "pointcloud", "lidar_raw"),
-            (UrdfManagerPointClearing, "filtered_pointcloud", "lidar"),
-        ]
-    )
-
-
-def _lidars_and_body_filter(joints: str) -> MetaBlueprint:
-    """Both lidars and where the body is cut out of their scans, for one joint source (standing or controller)."""
+def _lidars(joints: str) -> MetaBlueprint:
+    """Both Airys' raw sweeps on NOS (its own lidar NIC takes their multicast) and the body's joint source."""
     controller = M20ControllerClient if joints == "service" else M20Controller
     joint_source: Blueprint = (
         M20StandingJointState.blueprint()
@@ -393,44 +290,20 @@ def _lidars_and_body_filter(joints: str) -> MetaBlueprint:
         .remappings([(controller, "joint_state", "coordinator_joint_state")])
         .hosted(tags=AOS)
     )
-    # the lidars' voxel thins the scans on the wire: the rear Airy sees ~5x the front's points at
-    # the ray tracer's voxel, so it voxelizes coarser to keep both under m20's one vendor cloud; x, y, z and
-    # offset_time on the wire (nothing past the body cut reads intensity or ring)
-    front, rear = {"voxel": VOXEL_SIZE_M}, {"voxel": 0.12}
-    # on NOS, which takes the Airys' multicast on its own lidar NIC like AOS (and its cores 0-3 are idle), so the
-    # scans skip the AOS -> NOS hop; the controller's joint state still comes from AOS over zenoh. The body is the
-    # URDF's collision geometry, at the standing pose unless the controller's joint state poses it
-    in_driver = _airys(
-        front,
-        rear,
-        point_format="minimal",
-        body_filter=True,
-        body_filter_urdf=M20_MODEL.load().xml,
-        body_filter_joint_positions=dict(STAND_JOINT_POSITIONS),
-        body_filter_joint_source="fixed" if joints == "standing" else "joint_state",
-    ).hosted(tags=NOS)
-    python = autoconnect(
-        _airys(front, rear, lidar="lidar_raw", point_format="minimal", body_filter=False).hosted(
-            tags=NOS
-        ),
-        joint_source,
-        # a fixed pose republished every period is matched within that period
-        _python_body_filter(state_tolerance_s=M20StandingJointStateConfig().publish_period_s)
-        if joints == "standing"
-        else _python_body_filter(),
-    )
-    # in autoconnect: a choice's options are blueprints, so a nested choice goes in one
     return autoconnect(
-        ChoiceAtom(
-            name="M20BodyFilter",
-            default="lidar",
-            choices={
-                # cut in each lidar's driver on AOS before publishing: no extra hop
-                "lidar": autoconnect(joint_source, in_driver),
-                "python": python,
-            },
-        )
+        joint_source,
+        _airys(
+            # the vendor NOS driver's 0.2 m minimum: what reflective_column_node and charge_manager's obstacle check see
+            min_distance=0.2,
+            # rounded as the vendor driver's build rounds (fused multiply-adds): reflective_column_node's points to the bit
+            fused_multiply_add=True,
+        ).hosted(tags=NOS),
     )
+
+
+def _dock_detector_on_nos() -> Blueprint:
+    """The controller's dock pose and obstacle check, beside the Airy drivers on NOS so their sweeps never leave it."""
+    return M20DockDetector.blueprint().hosted(tags=NOS)
 
 
 # the M20 Yesense's output frame (yesense_node's data_proc length 0x31)
@@ -443,10 +316,10 @@ _m20_real = autoconnect(
         name="M20Joints",
         default="standing",
         choices={
-            "standing": _lidars_and_body_filter("standing"),
-            "controller": _lidars_and_body_filter("controller"),
+            "standing": _lidars("standing"),
+            "controller": _lidars("controller"),
             # the m20-controller service on AOS (rust/service), which keeps holding the robot between runs
-            "service": _lidars_and_body_filter("service"),
+            "service": _lidars("service"),
         },
     ),
     # who takes cmd_vel. off (default): nobody, nothing walks. rl_deploy: the vendor walking controller, through its
@@ -519,23 +392,24 @@ _m20_real = autoconnect(
             "off": autoconnect(),
         },
     ),
-    # nos: dimSLAM beside its own lidar drivers on NOS, fed 10 ms slices; gos: on GOS, fed AOS's full sweeps
+    # nos: dimSLAM beside the lidar drivers on NOS; gos: on GOS. Either reads the raw sweeps on lidar / lidar_imu
     ChoiceAtom(
         name="M20Slam",
         default="nos",
         choices={
-            "nos": _dim_slam_on_nos(),
+            "nos": m20_dim_slam(cpus=NOS_SLAM_CPUS)
+            .remappings([(DimSlam, "imu", "lidar_imu")])
+            .hosted(tags=NOS),
             "gos": m20_dim_slam(cpus=GOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]),
         },
     ),
     # the robot's links on tf and its model for viewers, from whichever joint state the run has, as m20
     UrdfManager.blueprint(model=M20_MODEL),
-    # m20's 5/5 subsampling on top of the lidars' voxel, as m20 traces the vendor cloud; the two Airys publish a cloud
-    # each per sweep, so a local map every 2nd cloud and a relocalization once both have landed keep m20's one per sweep
-    m20_nav_stack(lidar="lidar", emit_every=2),
+    # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map every 2nd cloud keeps m20's one per sweep
+    m20_nav_stack(lidar="deskewed_cloud", emit_every=2),
     # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
     m20_relocalization(
-        lidar="lidar",
+        lidar="deskewed_cloud",
         attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
         attempt_every_sweeps=10,
     ),

@@ -44,7 +44,6 @@ from dimos.robot.deeprobotics.m20.blueprints.m20 import (
 )
 from dimos.robot.deeprobotics.m20.connection import M20Connection
 from dimos.robot.deeprobotics.m20.constants import GOS_SLAM_CPUS, NOS_SLAM_CPUS
-from dimos.robot.deeprobotics.m20.model import M20StandingJointStateConfig
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
 from dimos.simulation.m20_sim.world import SIM_M20, STEP_LIMIT
 from dimos.spec.utils import Spec
@@ -61,11 +60,11 @@ _HOSTS = (
     ),
 )
 _AOS_DRIVERS = {"m20bodyimusniff", "rockchiph264cameras"}
-# both lidar pairs read the multicast on NOS: the full scans (body cut) for the map, the slices for dimSLAM
+# one driver per Airy reads the multicast on NOS, dimSLAM beside them
 _NOS_LIDARS = {"front_lidar/airy", "rear_lidar/airy"}
-_NOS_SLAM = {"front_lidar_slices/airy", "rear_lidar_slices/airy", "dimslam"}
-# with the controller walking: the dock detector and its own drivers of both Airys (intensity on the wire)
-_NOS_DOCK = {"front_lidar_dock/airy", "rear_lidar_dock/airy", "m20dockdetector"}
+_NOS_SLAM = {"dimslam"}
+# with the controller walking: the dock detector, on the same raw sweeps
+_NOS_DOCK = {"m20dockdetector"}
 
 
 # m20 on the vendor's sensors was these with the vendor bridge; the real mode keeps their settings
@@ -86,7 +85,6 @@ def test_no_vendor_bridge() -> None:
     for blueprint in (
         _solid(),
         _solid(M20Joints="controller", M20Cameras="off"),
-        _solid(M20BodyFilter="python"),
     ):
         assert M20Connection not in {atom.module for atom in blueprint.active_blueprints}
 
@@ -102,8 +100,6 @@ def test_no_vendor_bridge() -> None:
             _AOS_DRIVERS - {"rockchiph264cameras", "m20bodyimusniff"} | {"yesenseimu"},
         ),
         ({"M20BodyImu": "off"}, _AOS_DRIVERS - {"m20bodyimusniff"}),
-        ({"M20BodyFilter": "python"}, _AOS_DRIVERS),
-        ({"M20Joints": "controller", "M20BodyFilter": "python"}, _AOS_DRIVERS | {"m20controller"}),
         ({"M20Walker": "rl_deploy"}, _AOS_DRIVERS | {"m20cmdvel"}),
         ({"M20Walker": "controller"}, _AOS_DRIVERS | {"m20controller"}),
         ({"M20Joints": "controller", "M20Walker": "controller"}, _AOS_DRIVERS | {"m20controller"}),
@@ -122,69 +118,41 @@ def test_drivers_on_aos_lidars_and_dimslam_on_nos_and_the_rest_where_the_run_sta
     assert len(compile_fragments(_solid(**choices), placement, run_id="r", revision=_REVISION)) == 3
 
 
-def test_the_dock_detector_reads_its_own_lidars_with_intensity() -> None:
+def test_the_dock_detector_reads_the_lidars_raw_sweeps() -> None:
     blueprint = _solid(M20Walker="controller")
-    assert _readers(blueprint, "dock_lidar") == {"m20dockdetector"}
+    assert _readers(blueprint, "lidar") == {"dimslam", "m20dockdetector"}
     assert _readers(blueprint, "dock_pose") == {"m20controller"}
     assert _readers(blueprint, "dock_obstacle") == {"m20controller"}
     assert _readers(blueprint, "charge_manager_config") == {"m20controller"}
     assert _readers(blueprint, "body_height") == {"m20dockdetector"}
     assert "m20dockdetector" in _readers(blueprint, "dock_state")
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
-    for name in ("front_lidar_dock/airy", "rear_lidar_dock/airy"):
-        # the vendor driver's 0.2 m minimum, full points (no voxel, no body cut)
-        assert atoms[name].kwargs["point_format"] == "full"
+    for name in _NOS_LIDARS:
+        # the vendor driver's 0.2 m minimum and its rounding: reflective_column_node's points to the bit
         assert atoms[name].kwargs["min_distance"] == 0.2
-        assert atoms[name].kwargs["body_filter"] is False
+        assert atoms[name].kwargs["fused_multiply_add"] is True
 
 
-def test_dimslam_on_gos_stays_selectable() -> None:
-    blueprint = _solid(M20Slam="gos")
+@pytest.mark.parametrize("slam", ["nos", "gos"])
+def test_dimslam_reads_the_raw_sweeps_and_the_map_reads_its_deskewed_cloud(slam: str) -> None:
+    blueprint = _solid(M20Slam=slam)
     placement = _placement(blueprint)
-    assert placement["dimslam"] == "gos"
-    assert {name for name, host in placement.items() if host == "nos"} == _NOS_LIDARS
-    assert _readers(blueprint, "lidar") == {"dimslam", "raytracingvoxelmap", "premapmodule"}
-    assert _topic(blueprint, "dimslam", "imu") == "lidar_imu"
-    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
-    assert atoms["dimslam"].kwargs["cpus"] == list(GOS_SLAM_CPUS)
-
-
-def test_dimslam_on_nos_reads_only_its_own_slices_of_the_lidars() -> None:
-    blueprint = _solid()
-    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
-    slices = ("front_lidar_slices/airy", "rear_lidar_slices/airy")
-    for name in slices:
-        kwargs = atoms[name].kwargs
-        assert (_topic(blueprint, name, "lidar"), _topic(blueprint, name, "imu")) == (
-            "lidar_slices",
-            "lidar_slices_imu",
-        )
-        # raw slices, ~10 ms of the 10 Hz sweep each, at the same voxel as the full sweeps
-        assert kwargs["split_blocks"] == 179
-        assert kwargs["body_filter"] is False
-        assert kwargs["voxel"] == atoms["front_lidar/airy"].kwargs["voxel"]
-    # each lidar is the same frame in both pairs: dimSLAM's lidar and IMU frames are the slices'
-    assert {atoms[n].kwargs["frame_id"] for n in slices} == {"front_lidar", "rear_lidar"}
-    assert _readers(blueprint, "lidar_slices") == {"dimslam"}
-    assert _readers(blueprint, "lidar_slices_imu") == {"dimslam"}
-    assert _readers(blueprint, "lidar") == {"raytracingvoxelmap", "premapmodule"}
+    assert placement["dimslam"] == slam
+    assert _readers(blueprint, "lidar") == {"dimslam"}
+    assert _readers(blueprint, "lidar_imu") == {"dimslam"}
+    assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "premapmodule"}
     assert _topic(blueprint, "dimslam", "odometry") == "slam_odom"
-    slam = atoms["dimslam"].kwargs
-    assert slam["cpus"] == list(NOS_SLAM_CPUS)
-    assert slam["publish_every"] >= 1
+    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
+    assert atoms["dimslam"].kwargs["cpus"] == list(
+        NOS_SLAM_CPUS if slam == "nos" else GOS_SLAM_CPUS
+    )
 
 
 @pytest.mark.parametrize("joints", ["standing", "controller"])
-def test_every_lidar_mount_has_one_publisher(joints: str) -> None:
-    """Both pairs read the same two Airys; only AOS's publishes base_link -> lidar, so tf has one writer per edge."""
+def test_exactly_two_airys_each_publishing_its_mount(joints: str) -> None:
     atoms = {atom.name: atom for atom in _solid(M20Joints=joints).active_blueprints}
-    publishers = [
-        atoms[name].kwargs["frame_id"]
-        for name in atoms
-        if name.endswith("/airy") and atoms[name].kwargs.get("mount_parent_frame_id")
-    ]
-    assert sorted(publishers) == ["front_lidar", "rear_lidar"]
-    for name in ("front_lidar/airy", "rear_lidar/airy"):
+    assert {name for name in atoms if name.endswith("/airy")} == _NOS_LIDARS
+    for name in _NOS_LIDARS:
         assert atoms[name].kwargs["mount_parent_frame_id"] == "base_link"
 
 
@@ -202,67 +170,31 @@ def _readers(blueprint: Blueprint, topic: str) -> set[str]:
 
 
 @pytest.mark.parametrize("joints", ["standing", "controller"])
-def test_the_lidars_cut_the_body_and_every_consumer_takes_their_stream(joints: str) -> None:
+def test_both_lidars_publish_raw_sweeps_onto_one_stream(joints: str) -> None:
     blueprint = _solid(M20Joints=joints)
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
-    for lidar in ("front_lidar/airy", "rear_lidar/airy"):
+    for lidar in _NOS_LIDARS:
         assert (_topic(blueprint, lidar, "lidar"), _topic(blueprint, lidar, "imu")) == (
             "lidar",
             "lidar_imu",
         )
         assert _topic(blueprint, lidar, "tf") == "tf"
-        assert atoms[lidar].kwargs["body_filter_joint_source"] == (
-            "fixed" if joints == "standing" else "joint_state"
-        )
-        assert _topic(blueprint, lidar, "joint_state") == "coordinator_joint_state"
-    assert {
-        atoms["front_lidar/airy"].kwargs["frame_id"],
-        atoms["rear_lidar/airy"].kwargs["frame_id"],
-    } == {
-        "front_lidar",
-        "rear_lidar",
-    }
-    # no separate filter: dimSLAM, the ray tracer and relocalization read the lidars' own stream
+        assert not any(key.startswith("body_filter") for key in atoms[lidar].kwargs)
+    assert {atoms[name].kwargs["frame_id"] for name in _NOS_LIDARS} == {"front_lidar", "rear_lidar"}
+    # dimSLAM cuts the body: no separate filter
     assert "urdfmanagerpointclearing" not in atoms
-    assert _readers(blueprint, "lidar") == {"raytracingvoxelmap", "premapmodule"}
     streams = stream_name_types(blueprint)
     assert {("lidar", PointCloud2), ("lidar_imu", Imu), ("tf", TFMessage)} <= streams
     assert not any(name.startswith(("front_lidar", "rear_lidar")) for name, _ in streams)
-    assert "lidar_raw" not in {name for name, _ in streams}
 
 
-@pytest.mark.parametrize("joints", ["standing", "controller"])
-def test_the_python_filter_stays_selectable_between_lidar_raw_and_lidar(joints: str) -> None:
-    blueprint = _solid(M20Joints=joints, M20BodyFilter="python")
-    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
-    for lidar in ("front_lidar/airy", "rear_lidar/airy"):
-        assert _topic(blueprint, lidar, "lidar") == "lidar_raw"
-        assert atoms[lidar].kwargs["body_filter"] is False
-    assert _readers(blueprint, "lidar_raw") == {"urdfmanagerpointclearing"}
-    assert _topic(blueprint, "urdfmanagerpointclearing", "filtered_pointcloud") == "lidar"
-    assert _readers(blueprint, "lidar") == {"raytracingvoxelmap", "premapmodule"}
-
-
-def test_the_lidars_thin_at_or_above_the_ray_tracers_voxel_and_it_subsamples_as_m20() -> None:
-    """The lidars thin their own scans (no finer than the map's voxel) and send only x, y, z and offset_time; the ray
-    tracer then subsamples them as m20's does the vendor cloud."""
+def test_the_ray_tracer_subsamples_as_m20() -> None:
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
     m20_atoms = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
-    voxel = atoms["raytracingvoxelmap"].kwargs["voxel_size"]
-    for lidar in ("front_lidar/airy", "rear_lidar/airy"):
-        assert atoms[lidar].kwargs["voxel"] >= voxel
-        assert atoms[lidar].kwargs["point_format"] == "minimal"
     for key in ("pre_trace_subsample", "ray_subsample"):
         assert (
             atoms["raytracingvoxelmap"].kwargs[key] == m20_atoms["raytracingvoxelmap"].kwargs[key]
         )
-
-
-def test_dimslams_slices_keep_every_field_at_the_ray_tracers_voxel() -> None:
-    atoms = {atom.name: atom for atom in _solid().active_blueprints}
-    for lidar in ("front_lidar_slices/airy", "rear_lidar_slices/airy"):
-        assert atoms[lidar].kwargs["voxel"] == atoms["raytracingvoxelmap"].kwargs["voxel_size"]
-        assert "point_format" not in atoms[lidar].kwargs
 
 
 def test_dimslam_keeps_its_own_lidar_and_imu_frames() -> None:
@@ -271,10 +203,7 @@ def test_dimslam_keeps_its_own_lidar_and_imu_frames() -> None:
     slam = atoms["dimslam"].kwargs
     expected = m20_dim_slam().blueprints[0].kwargs
     assert (slam["lidars"], slam["imus"]) == (expected["lidars"], expected["imus"])
-    lidar_frames = {
-        atoms[name].kwargs["imu_frame_id"]
-        for name in ("front_lidar_slices/airy", "rear_lidar_slices/airy")
-    }
+    lidar_frames = {atoms[name].kwargs["imu_frame_id"] for name in _NOS_LIDARS}
     assert {imu.frame_id for imu in slam["imus"]} <= lidar_frames
     assert {lidar.frame_id for lidar in slam["lidars"]} == lidar_frames
 
@@ -293,18 +222,6 @@ def test_navigation_and_relocalization_match_m20() -> None:
         assert (rust[name].module, rust_kwargs) == (vendor[name].module, vendor_kwargs)
 
 
-def test_the_python_filter_matches_the_joint_source_it_is_given() -> None:
-    """A fixed pose republished every period is matched within that period; the controller's 1 kHz state keeps the default."""
-    standing = {a.name: a for a in _solid(M20BodyFilter="python").active_blueprints}[
-        "urdfmanagerpointclearing"
-    ].kwargs
-    controller = {
-        a.name: a for a in _solid(M20Joints="controller", M20BodyFilter="python").active_blueprints
-    }["urdfmanagerpointclearing"].kwargs
-    assert standing["state_tolerance_s"] == M20StandingJointStateConfig().publish_period_s
-    assert "state_tolerance_s" not in controller
-
-
 def test_dimslam_runs_on_nos_a76_cores() -> None:
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
     assert atoms["dimslam"].kwargs["cpus"] == list(NOS_SLAM_CPUS)
@@ -317,7 +234,6 @@ def test_dimslam_runs_on_nos_a76_cores() -> None:
         {},
         {"M20Slam": "gos"},
         {"M20Joints": "controller"},
-        {"M20Joints": "controller", "M20BodyFilter": "python"},
         {"M20Walker": "rl_deploy"},
         {"M20Walker": "controller"},
     ],

@@ -25,7 +25,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.robot.deeprobotics.m20.blueprints.m20 import m20
 from dimos.robot.deeprobotics.m20.constants import FRONT_LIDAR_XYZ_M, REAR_LIDAR_XYZ_M
-from dimos.robot.deeprobotics.m20.model import M20_MODEL, STAND_JOINT_POSITIONS
+from dimos.robot.deeprobotics.m20.model import M20_MODEL
 
 FRONT, REAR = "front_lidar/airy", "rear_lidar/airy"
 
@@ -70,8 +70,9 @@ def test_each_lidar_has_its_network_and_the_vendor_drivers_range_and_clock() -> 
         6682,
     )
     for wire in (front, rear):
+        # the vendor NOS driver's range, which the dock detector's reflector posts and obstacle check were tuned on
         assert (wire["min_distance"], wire["max_distance"], wire["use_lidar_clock"]) == (
-            0.1,
+            0.2,
             60.0,
             True,
         )
@@ -82,28 +83,20 @@ def test_both_namespaced_lidars_land_on_lidar_and_the_global_tf() -> None:
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
     for name in (FRONT, REAR):
         assert atoms[name].module is Airy
-        assert blueprint.remapping_map[(name, "lidar")] == "lidar"
+        assert blueprint.remapping_map.get((name, "lidar"), "lidar") == "lidar"
         assert blueprint.remapping_map[(name, "imu")] == "lidar_imu"
         # tf is exposed, never namespaced
         assert blueprint.remapping_map.get((name, "tf"), "tf") == "tf"
-        # the body filter's joint state is exposed too
-        assert blueprint.remapping_map[(name, "joint_state")] == "coordinator_joint_state"
 
 
-def test_the_body_is_cut_in_the_driver_at_the_standing_pose_or_the_controllers_joint_state() -> (
-    None
-):
+def test_the_lidars_send_raw_full_sweeps_mounted_on_the_urdfs_root() -> None:
     for name in (FRONT, REAR):
         wire = _wire(name)
-        assert wire["body_filter"] is True
-        assert wire["body_filter_joint_source"] == "fixed"
-        assert wire["body_filter_joint_positions"] == STAND_JOINT_POSITIONS
-        assert wire["body_filter_urdf"] == M20_MODEL.load().xml
-        # the URDF's root is the frame the lidar is mounted in, which places the body around the lidar
+        assert not any(key.startswith("body_filter") for key in wire)
+        # rounded as the vendor driver's build rounds, for the dock detector
+        assert wire["fused_multiply_add"] is True
+        assert wire["enable_imu"] is True
         assert wire["mount_parent_frame_id"] == M20_MODEL.load().root_link
-        assert _wire(name, M20Joints="controller")["body_filter_joint_source"] == "joint_state"
-        # the Python filter cuts the raw scans instead
-        assert _wire(name, M20BodyFilter="python")["body_filter"] is False
 
 
 def test_frames_come_from_the_blueprint_not_the_namespace() -> None:

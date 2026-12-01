@@ -18,7 +18,6 @@ python = "dimos.hardware.sensors.lidar.robosense.module:Airy"
 
 [package.metadata.dimos.module.airy.inputs]
 tf = "tf2_msgs.TFMessage"
-joint_state = "sensor_msgs.JointState"
 
 [package.metadata.dimos.module.airy.outputs]
 lidar = "sensor_msgs.PointCloud2"
@@ -26,7 +25,6 @@ imu = "sensor_msgs.Imu"
 
 [dependencies]
 robosense-airy = "0.1.3"
-urdf-body-filter = "0.1.1"
 libc = "0.2"
 dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "16957513ebc78c67c95bbbc866135e4a8d9ec0dc" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }

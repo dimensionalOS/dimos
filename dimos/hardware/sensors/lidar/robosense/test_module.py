@@ -63,11 +63,6 @@ def test_counts_must_be_positive(field: str) -> None:
         AiryConfig(**{field: 0})
 
 
-def test_negative_voxel_is_rejected() -> None:
-    with pytest.raises(ValidationError):
-        AiryConfig(voxel=-0.1)
-
-
 def test_host_ip_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "dimos.hardware.sensors.lidar.robosense.module.resolve_host_ip",
