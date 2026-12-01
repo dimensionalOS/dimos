@@ -26,17 +26,22 @@ from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.robot.assets.model import RobotModel
+from dimos.utils.data import LfsPath
 
 G1_JOINT_NAMES = make_humanoid_joints("g1")
-G1_JOINT_MODEL = RobotModel.from_file(Path(__file__).parent / "g1.urdf").with_renamed_joints(
-    {f"{name.partition('/')[2]}_joint": name for name in G1_JOINT_NAMES}
-)
+_G1_URDF = Path(__file__).parent / "g1.urdf"
+_G1_JOINT_RENAMES = {f"{name.partition('/')[2]}_joint": name for name in G1_JOINT_NAMES}
+G1_JOINT_MODEL = RobotModel.from_file(_G1_URDF).with_renamed_joints(_G1_JOINT_RENAMES)
 # The frame the Mid-360 reports in: it hangs upside down in the head, and the URDF's mid360_link is its mount, upright.
 G1_LIDAR_FRAME = "mid360_sensor_link"
-# The URDF as posed on tf, with the lidar's own frame and base_link, where navigation reads the pose, at the pelvis.
-G1_TF_MODEL = G1_JOINT_MODEL.with_fixed_frame(
-    G1_LIDAR_FRAME, "mid360_link", rpy=(math.pi, 0.0, 0.0)
-).with_fixed_frame("base_link", "pelvis")
+# The URDF as posed on tf and shown by renderers: its meshes, the lidar's own frame, and base_link, where navigation
+# reads the pose, at the pelvis.
+G1_TF_MODEL = (
+    RobotModel.from_file(_G1_URDF, package_paths={"g1_description": LfsPath("g1_urdf")})
+    .with_renamed_joints(_G1_JOINT_RENAMES)
+    .with_fixed_frame(G1_LIDAR_FRAME, "mid360_link", rpy=(math.pi, 0.0, 0.0))
+    .with_fixed_frame("base_link", "pelvis")
+)
 
 
 @dataclass(frozen=True)
