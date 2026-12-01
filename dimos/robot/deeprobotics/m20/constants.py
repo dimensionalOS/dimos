@@ -43,3 +43,6 @@ WORLD_FRAME = "world"
 # its end of the body with its spin axis level.
 FRONT_LIDAR_XYZ_M = (0.32028, 0.0, -0.013)
 REAR_LIDAR_XYZ_M = (-0.32028, 0.0, -0.013)
+# Camera centers in base_link, as Deep Robotics documents them.
+FRONT_CAMERA_XYZ_M = (0.37646, 0.0, 0.03738)
+REAR_CAMERA_XYZ_M = (-0.37646, 0.0, 0.03738)
