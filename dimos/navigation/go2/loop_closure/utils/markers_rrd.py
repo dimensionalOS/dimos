@@ -70,10 +70,8 @@ def main(
     assert not isinstance(pinhole, list)
     rr.log("world/camera", pinhole, static=True)
 
-    store = SqliteStore(path=str(db_path))
-    with store:
-        color_image = store.stream("color_image", Image)
-        lidar = store.stream("lidar", PointCloud2)
+    def log_streams(store: SqliteStore) -> None:
+        lidar = store.stream("lidar", PointCloud2) if "lidar" in store.streams else ()
 
         # Pass 1: robot base pose from lidar.pose.
         for lidar_obs in lidar:
@@ -88,8 +86,14 @@ def main(
                 ),
             )
 
+        if "color_image" not in store.streams:
+            return
+
         # Pass 2: camera pose + image per color_image frame.
+        color_image = store.stream("color_image", Image)
         n_img = color_image.count()
+        if not n_img:
+            return
         for i, img_obs in enumerate(color_image):
             rr.set_time(TIMELINE, timestamp=img_obs.ts)
             if img_obs.pose_tuple is not None:
@@ -212,6 +216,9 @@ def main(
                 n_updates += 1
             print(f"tracks: {len(seen_tracks)} unique, {n_updates} updates")
 
+    with SqliteStore(path=db_path, read_only=True) as store:
+        log_streams(store)
+    rr.rerun_shutdown()
     print(f"wrote {out}")
     print(f"open with: rerun {out}")
 
