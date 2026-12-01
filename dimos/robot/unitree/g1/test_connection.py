@@ -138,6 +138,13 @@ def test_step_the_robot_ignores_times_out(conn: G1Connection) -> None:
     assert conn.get_state() == "DAMP"
 
 
+def test_slow_turn_in_place_is_raised_to_the_floor(conn: G1Connection) -> None:
+    loco = _attach(conn, LocoState.WALKING)
+    conn._read_state()
+    conn._on_cmd_vel(Twist(linear=Vector3(0.0, 0.0, 0.0), angular=Vector3(0.0, 0.0, -0.3)))
+    assert loco.moving_calls() == [(0.0, 0.0, -0.9, TTL)]
+
+
 def test_remote_mode_change_closes_the_gate(conn: G1Connection) -> None:
     loco = _attach(conn, LocoState.WALKING)
     conn._read_state()
