@@ -21,24 +21,63 @@ import json
 import math
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import Field
 from reactivex.disposable import Disposable
 
+if TYPE_CHECKING:
+    from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
+    from unitree_sdk2py.core.channel import ChannelSubscriber
+    from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
+
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.control.connection.connection_module import (
+    ConnectionConfig,
+    ConnectionModule,
+    Values,
+)
+from dimos.control.contract.convert import joint_state_to_values
+from dimos.control.contract.keys import Interface
 from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Int32 import Int32
+from dimos.robot.assets.model import JointDescription, RobotModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 _API_GET_FSM_ID = 7001
+
+G1_BASE_JOINTS: tuple[str, str, str] = ("g1/base_forward", "g1/base_lateral", "g1/base_turn")
+# The fastest body speeds a command may ask for, in m/s, m/s and rad/s.
+_TOP_SPEEDS = (2.0, 1.0, 2.0)
+G1_BASE_MODEL = RobotModel.from_root_link("base_link", name="g1").with_added_joints(
+    *(
+        JointDescription(
+            name=name,
+            type="continuous" if i == 2 else "prismatic",
+            parent_link="base_link",
+            child_link=f"g1_body_control_{i}",
+            axis=axis,
+            velocity=speed,
+        )
+        for i, (name, axis, speed) in enumerate(
+            zip(
+                G1_BASE_JOINTS,
+                ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+                _TOP_SPEEDS,
+                strict=True,
+            )
+        )
+    )
+)
+G1_BASE_JOINT_COMMANDS: dict[str, tuple[Interface, ...]] = {
+    name: (Interface.VELOCITY,) for name in G1_BASE_JOINTS
+}
 
 
 class LocoState(IntEnum):
@@ -50,7 +89,11 @@ class LocoState(IntEnum):
     WALKING = 200
 
 
-class G1ConnectionConfig(ModuleConfig):
+class G1ConnectionConfig(ConnectionConfig):
+    source: str = "g1"
+    model: RobotModel | None = G1_BASE_MODEL
+    joint_commands: dict[str, tuple[Interface, ...]] = G1_BASE_JOINT_COMMANDS
+    deadman_timeout_s: float = 0.3  # as long as command_ttl_s, the same stop from this side
     network_interface: str = "eth0"
     motion_mode: str = "ai"  # the motion-switcher service the locomotion client needs
     command_ttl_s: float = Field(default=0.3, gt=0.0)  # the robot stops this long after a command
@@ -62,88 +105,69 @@ class G1ConnectionConfig(ModuleConfig):
     joint_state_hz: float = Field(default=50.0, gt=0.0)
 
 
-class G1Connection(Module):
-    """Velocity to the G1's locomotion controller, and its state and joint angles back.
+class G1Connection(ConnectionModule):
+    """Body speeds to the G1's locomotion controller, and its state and joint angles back.
+
+    Body speeds come in on ``velocity_command``: ``g1/base_forward`` and
+    ``g1/base_lateral`` in m/s, ``g1/base_turn`` in rad/s. A Twist on ``cmd_vel``
+    does the same, with the same limits. They reach the robot only while it is
+    walking, and each command expires on the robot after ``command_ttl_s``. A turn
+    in place is sent at ``in_place_turn_floor`` or faster.
 
     The gantry start is three operator steps, each called once the robot is physically
     ready for it: ``damp()``, ``ready()`` with the feet on the floor, then ``walk()``
-    with the gantry slack. Velocity reaches the robot only while it is walking, and
-    each command expires on the robot after ``command_ttl_s``. A turn in place is
-    sent at ``in_place_turn_floor`` or faster.
+    with the gantry slack.
     """
 
     config: G1ConnectionConfig
 
     cmd_vel: In[Twist]
+    velocity_command: In[JointState]
     joint_state: Out[JointState]
     loco_state: Out[Int32]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._loco: Any = None
+        self._loco: LocoClient  # set by connect()
+        # Held around every SDK call, and guards _state and _state_at.
         self._sdk_lock = threading.Lock()
         self._state: int | None = None
         self._state_at = -float("inf")
-        self._state_lock = threading.Lock()
         self._stop_event = threading.Event()
-        self._lowstate: Any = None
         self._threads: list[threading.Thread] = []
 
     @rpc
     def start(self) -> None:
         super().start()
-        self._stop_event.clear()
-        switcher, self._loco, self._lowstate = self._connect()
-        self._ensure_motion_mode(switcher)
-        logger.info(f"G1 locomotion controller is in {self.get_state()}")
-
-        self._threads = [
-            threading.Thread(target=self._state_loop, name="g1-loco-state", daemon=True),
-            threading.Thread(target=self._lowstate_loop, name="g1-lowstate", daemon=True),
-        ]
-        for thread in self._threads:
-            thread.start()
-        self.register_disposable(Disposable(self.cmd_vel.subscribe(self._on_cmd_vel)))
-
-    def _connect(self) -> tuple[Any, Any, Any]:
-        """The motion switcher, locomotion client and low-state subscriber."""
-        # Lazy SDK imports - file must import cleanly outside the [unitree-dds] extra.
-        from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import (  # type: ignore[import-not-found]
-            MotionSwitcherClient,
+        self.register_disposable(
+            Disposable(
+                self.velocity_command.subscribe(
+                    lambda msg: self.command(joint_state_to_values(msg, (Interface.VELOCITY,)))
+                )
+            )
         )
-        from unitree_sdk2py.core.channel import (  # type: ignore[import-not-found]
-            ChannelFactoryInitialize,
-            ChannelSubscriber,
-        )
-        from unitree_sdk2py.g1.loco.g1_loco_client import (  # type: ignore[import-not-found]
-            LocoClient,
-        )
-        from unitree_sdk2py.idl.unitree_hg.msg.dds_ import (  # type: ignore[import-not-found]
-            LowState_,
-        )
-
-        ChannelFactoryInitialize(0, self.config.network_interface)
-        switcher = MotionSwitcherClient()
-        switcher.Init()
-        loco = LocoClient()
-        loco.Init()
-        lowstate = ChannelSubscriber("rt/lowstate", LowState_)
-        lowstate.Init(None, 0)
-        return switcher, loco, lowstate
+        self.register_disposable(Disposable(self.cmd_vel.subscribe(self._on_twist)))
 
     @rpc
     def stop(self) -> None:
-        # Commands check the event under the SDK lock, so none follows this zero.
         self._stop_event.set()
-        if self._loco is not None:
-            self.stop_movement()
         for thread in self._threads:
             thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
         self._threads = []
-        if self._lowstate is not None:
-            self._lowstate.Close()
-            self._lowstate = None
         super().stop()
+
+    def connect(self) -> None:
+        switcher, self._loco, lowstate = _open_sdk(self.config.network_interface)
+        self._ensure_motion_mode(switcher)
+        logger.info(f"G1 locomotion controller is in {self.get_state()}")
+        self._threads = [
+            threading.Thread(target=self._state_loop, name="g1-loco-state", daemon=True),
+            threading.Thread(
+                target=self._lowstate_loop, args=(lowstate,), name="g1-lowstate", daemon=True
+            ),
+        ]
+        for thread in self._threads:
+            thread.start()
 
     @rpc
     def damp(self) -> bool:
@@ -164,36 +188,49 @@ class G1Connection(Module):
     @rpc
     def stop_movement(self) -> None:
         """Command zero velocity. The robot keeps its current mode."""
-        self._set_velocity(0.0, 0.0, 0.0)
+        with self._hardware_lock:
+            self._call_halt()
 
     @rpc
     def get_state(self) -> str:
         """The locomotion controller's current state."""
         return _state_name(self._read_state())
 
-    def _on_cmd_vel(self, twist: Twist) -> None:
-        with self._state_lock:
-            walking = (
-                self._state == LocoState.WALKING
-                and time.monotonic() - self._state_at <= self.config.state_max_age_s
-            )
-        if walking:
-            self._set_velocity(twist.linear.x, twist.linear.y, self._turn_rate(twist), moving=True)
+    def _on_twist(self, twist: Twist) -> None:
+        speeds = (twist.linear.x, twist.linear.y, twist.angular.z)
+        self.command(
+            {
+                f"{joint}/{Interface.VELOCITY}": speed
+                for joint, speed in zip(G1_BASE_JOINTS, speeds, strict=True)
+            }
+        )
 
-    def _turn_rate(self, twist: Twist) -> float:
-        wz = twist.angular.z
-        in_place = math.hypot(twist.linear.x, twist.linear.y) < self.config.in_place_max_linear
+    def write(self, values: Values) -> None:
+        vx, vy, wz = (values.get(f"{joint}/{Interface.VELOCITY}", 0.0) for joint in G1_BASE_JOINTS)
+        with self._sdk_lock:
+            state = self._state
+            if time.monotonic() - self._state_at > self.config.state_max_age_s:
+                state = None
+            if state == LocoState.WALKING:
+                self._set_velocity(vx, vy, self._turn_rate(vx, vy, wz))
+        if state != LocoState.WALKING:
+            self._report(f"velocity dropped: the G1 is in {_state_name(state)}", rejection=True)
+
+    def halt(self) -> None:
+        with self._sdk_lock:
+            self._set_velocity(0.0, 0.0, 0.0)
+
+    def _set_velocity(self, vx: float, vy: float, wz: float) -> None:
+        """Send body speeds that expire after ``command_ttl_s``. The caller holds the SDK lock."""
+        code = self._loco.SetVelocity(vx, vy, wz, self.config.command_ttl_s)
+        if code != 0:
+            raise RuntimeError(f"SetVelocity returned {code}")
+
+    def _turn_rate(self, vx: float, vy: float, wz: float) -> float:
+        in_place = math.hypot(vx, vy) < self.config.in_place_max_linear
         if wz == 0.0 or not in_place or abs(wz) >= self.config.in_place_turn_floor:
             return wz
         return math.copysign(self.config.in_place_turn_floor, wz)
-
-    def _set_velocity(self, vx: float, vy: float, wz: float, moving: bool = False) -> None:
-        with self._sdk_lock:
-            if moving and self._stop_event.is_set():
-                return
-            code = self._loco.SetVelocity(vx, vy, wz, self.config.command_ttl_s)
-        if code != 0:
-            logger.warning(f"G1 SetVelocity returned {code}")
 
     def _transition(self, target: LocoState, allowed_from: set[LocoState] | None) -> bool:
         state = self._read_state()
@@ -223,16 +260,15 @@ class G1Connection(Module):
 
     def _read_state(self) -> int | None:
         state: int | None = None
-        try:
-            with self._sdk_lock:
+        with self._sdk_lock:
+            try:
                 code, data = self._loco._Call(_API_GET_FSM_ID, "{}")
-            if code == 0 and data:
-                state = int(json.loads(data)["data"])
-            else:
-                logger.warning(f"G1 state query failed: code={code}")
-        except Exception as e:
-            logger.warning(f"G1 state query failed: {e}")
-        with self._state_lock:
+                if code == 0 and data:
+                    state = int(json.loads(data)["data"])
+                else:
+                    logger.warning(f"G1 state query failed: code={code}")
+            except Exception as e:
+                logger.warning(f"G1 state query failed: {e}")
             changed = state != self._state
             self._state = state
             self._state_at = time.monotonic()
@@ -245,12 +281,12 @@ class G1Connection(Module):
         while not self._stop_event.wait(period):
             self._read_state()
 
-    def _lowstate_loop(self) -> None:
+    def _lowstate_loop(self, lowstate: ChannelSubscriber) -> None:
         period = 1.0 / self.config.joint_state_hz
         count = len(G1_JOINT_NAMES)
         while not self._stop_event.is_set():
             try:
-                sample = self._lowstate.Read(period)
+                sample = lowstate.Read(period)
                 if sample is not None:
                     motors = sample.motor_state
                     self.joint_state.publish(
@@ -264,8 +300,9 @@ class G1Connection(Module):
             except Exception as e:
                 logger.warning(f"G1 low state read failed: {e}")
             self._stop_event.wait(period)
+        lowstate.Close()
 
-    def _ensure_motion_mode(self, switcher: Any) -> None:
+    def _ensure_motion_mode(self, switcher: MotionSwitcherClient) -> None:
         code, result = switcher.CheckMode()
         active = result.get("name", "") if code == 0 and result else ""
         if active == self.config.motion_mode:
@@ -288,3 +325,23 @@ def _state_name(state: int | None) -> str:
         return LocoState(state).name
     except ValueError:
         return f"FSM {state}"
+
+
+def _open_sdk(
+    network_interface: str,
+) -> tuple[MotionSwitcherClient, LocoClient, ChannelSubscriber]:
+    """The motion switcher, locomotion client and low-state subscriber on one DDS interface."""
+    # Lazy SDK imports - file must import cleanly outside the [unitree-dds] extra.
+    from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
+    from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
+    from unitree_sdk2py.g1.loco.g1_loco_client import LocoClient
+    from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowState_
+
+    ChannelFactoryInitialize(0, network_interface)
+    switcher = MotionSwitcherClient()
+    switcher.Init()
+    loco = LocoClient()
+    loco.Init()
+    lowstate = ChannelSubscriber("rt/lowstate", LowState_)
+    lowstate.Init(None, 0)
+    return switcher, loco, lowstate
