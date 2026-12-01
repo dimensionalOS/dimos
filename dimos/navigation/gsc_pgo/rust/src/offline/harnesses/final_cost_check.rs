@@ -249,7 +249,7 @@ fn main() {
                 |k| local[k],
                 2 * config.target_half_range(1),
             );
-            grouped.iter().map(|e| e.with_covariance_scaled(scale)).collect()
+            grouped.iter().map(|e| dimos_gsc_pgo::solve::loop_error::scaled_components(e, scale)).collect()
         } else {
             grouped
         };

@@ -344,8 +344,9 @@ pub struct Config {
     /// GNC with the Geman-McClure loss (Yang et al. 2020; GTSAM's GncLossType::GM) instead of truncated least squares: a
     /// closure past the cutoff keeps a weight that falls with its residual instead of being dropped (false = TLS).
     pub closure_gnc_geman_mcclure: bool,
-    /// The solve weighs closures at their fits' covariances times what the committed closures' pass-mates measure them to
-    /// miss (`solve::loop_error`, variance component estimation; >= 1), every solve (false = the fits' covariances).
+    /// The solve weighs closures at their fits' covariances with the rotation and translation blocks each times what the
+    /// committed closures' pass-mates measure that component to miss (`solve::loop_error`, variance component estimation;
+    /// >= 1), every solve (false = the fits' covariances).
     pub closure_noise_from_pass_mates: bool,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
     pub closure_uninformative_gate: bool,

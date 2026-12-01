@@ -235,8 +235,11 @@ impl GscPgo {
                 },
                 2 * config.target_half_range(1),
             );
-            eprintln!("gsc_pgo: closure noise x{scale:.1} from {pairs} pass-mate pairs ({closure_count} closures)");
-            closures.iter().map(|e| e.with_covariance_scaled(scale)).collect()
+            eprintln!(
+                "gsc_pgo: closure noise rotation x{:.1} translation x{:.1} from {pairs} pass-mate pairs ({closure_count} closures)",
+                scale[0], scale[1]
+            );
+            closures.iter().map(|e| crate::solve::loop_error::scaled_components(e, scale)).collect()
         } else {
             closures
         };
