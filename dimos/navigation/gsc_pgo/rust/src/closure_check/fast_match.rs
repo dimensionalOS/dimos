@@ -165,6 +165,12 @@ impl ClosureSearch {
                 &icp,
                 "",
             );
+            // diagnostics: both keyframes' graph poses at this fit, beside the dump
+            let pose = |k: usize| (self.key_poses.rotation(k), self.key_poses.position(k));
+            let _ = std::fs::write(
+                std::path::Path::new(&self.config.closure_icp_dump_dir).join(format!("{cur_idx}_{target_idx}.poses.json")),
+                format!("{{\"source\":{:?},\"target\":{:?}}}", pose(cur_idx), pose(target_idx)).replace('(', "[").replace(')', "]"),
+            );
             *self.dump_s.lock().expect("dump seconds") += dump_started.elapsed().as_secs_f64();
         }
         diag.icp_converged = icp.converged;
