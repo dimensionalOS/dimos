@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable
+from contextlib import ExitStack, closing
 import errno
 import hashlib
 import json
@@ -25,14 +26,21 @@ import tempfile
 import time
 from typing import Any, Literal
 
+import numpy as np
 import pytest
 import typer
+from typer.testing import CliRunner
 
-from dimos.cloud import cli, data as cd
+from dimos.cli.commands.data import data_app
+from dimos.cloud import cli, codecs, data as cd
 from dimos.cloud.config import CloudConfig
 from dimos.cloud.data import CloudData, DataApi, MultipartBackend
+from dimos.memory.store.sqlite import SqliteStore
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Joy import Joy
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 
 class FakeTransport:
@@ -155,6 +163,137 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[CloudData, Fak
     monkeypatch.setattr(cd.time, "sleep", lambda s: None)
     cloud = CloudData(MultipartBackend(DataApi(t), "lz4", None, retries=1))
     return cloud, t, recording(tmp_path)
+
+
+@pytest.fixture
+def timing_recording(tmp_path: Path) -> Path:
+    path = tmp_path / "sensors.db"
+    with SqliteStore(path=path) as store:
+        lidar = store.stream("lidar", PointCloud2)
+        lidar.append(
+            PointCloud2.from_numpy(np.zeros((1, 3), np.float32), frame_id="world"), ts=101.0
+        )
+        camera = store.stream("color_image", Image)
+        image = Image.from_numpy(np.zeros((8, 8, 3), np.uint8))
+        for t in (102.0, 105.0, 103.0, 103.0, 106.0):
+            camera.append(image, ts=t)
+        odom = store.stream("odom", Pose)
+        for i in range(8):
+            odom.append(Pose(i, 0, 0.3), ts=100.0 + i)
+        store.stream("joystick", Joy).append(Joy(axes=[], buttons=[]), ts=99.0)
+    return path
+
+
+def test_sqlite_upload_sends_stored_timestamp_gaps(
+    env: tuple[CloudData, FakeTransport, Path], timing_recording: Path
+) -> None:
+    cloud, transport, _ = env
+    result = cloud.upload(timing_recording)
+    doc = transport.previews[result["upload_id"]]
+    assert doc["duration_s"] == 7.0
+    assert doc["streams"]["odom"] == {"name": "odom", "count": 8}
+    assert doc["streams"]["camera"] == {"name": "color_image", "count": 5}
+    report = doc["timing"]
+    assert (report["version"], report["gap_threshold_s"]) == (1, 1.0)
+    assert set(report["streams"]) == {"camera", "lidar", "odom"}
+    assert report["streams"]["camera"] == {
+        "first_s": 2.0,
+        "last_s": 6.0,
+        "span_s": 4.0,
+        "max_gap_s": 2.0,
+        "gaps": [[3.0, 5.0]],
+        "gap_count": 1,
+        "truncated": False,
+    }
+    assert report["streams"]["lidar"] == {
+        "first_s": 1.0,
+        "last_s": 1.0,
+        "span_s": 0.0,
+        "max_gap_s": 0.0,
+        "gaps": [],
+        "gap_count": 0,
+        "truncated": False,
+    }
+    assert report["streams"]["odom"]["max_gap_s"] == 1.0
+    assert report["streams"]["odom"]["gaps"] == []
+
+
+def test_preview_timing_budget_includes_video(
+    env: tuple[CloudData, FakeTransport, Path],
+    timing_recording: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cloud, transport, _ = env
+    original = timing_recording.read_bytes()
+    uid = cloud.upload(timing_recording)["upload_id"]
+    full = transport.previews[uid]
+    assert "video" in full and "timing" in full
+    size = len(json.dumps(full).encode())
+    monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", size)
+    assert cloud.upload(timing_recording)["skipped"]
+    assert transport.previews[uid] == full
+    monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", size - 1)
+    assert cloud.upload(timing_recording)["skipped"]
+    expected = {k: v for k, v in full.items() if k != "timing"}
+    expected["streams"] = {k: v for k, v in full["streams"].items() if k != "odom"}
+    assert transport.previews[uid] == expected
+    transport.previews.clear()
+    monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", len(json.dumps(expected)) - 1)
+    result = cloud.upload(timing_recording)
+    assert result["skipped"] and "exceeds" in result["preview"]
+    assert transport.previews == {}
+    assert timing_recording.read_bytes() == original
+
+
+@pytest.mark.parametrize("timestamps", [[float("inf")], [-1e308, 1e308]])
+def test_nonfinite_timing_preserves_valid_lidar_preview(
+    env: tuple[CloudData, FakeTransport, Path], tmp_path: Path, timestamps: list[float]
+) -> None:
+    cloud, transport, _ = env
+    path = tmp_path / "bad-odom.db"
+    with SqliteStore(path=path) as store:
+        lidar = store.stream("lidar", PointCloud2)
+        for t in (100.0, 101.0):
+            scan = PointCloud2.from_numpy(
+                np.zeros((1, 3), np.float32), frame_id="world", timestamp=t
+            )
+            lidar.append(scan, ts=t, pose=Pose())
+        odom = store.stream("odom", Pose)
+        for t in timestamps:
+            odom.append(Pose(), ts=t)
+    result = cloud.upload(path)
+    doc = transport.previews[result["upload_id"]]
+    assert doc["streams"] == {"lidar": {"name": "lidar", "count": 2}}
+    assert doc["duration_s"] == 1.0 and len(doc["scans"]) == 2
+    assert "timing" not in doc
+
+
+def test_nonfinite_spatial_preview_is_not_sent(
+    env: tuple[CloudData, FakeTransport, Path], tmp_path: Path
+) -> None:
+    cloud, transport, _ = env
+    path = tmp_path / "bad-timeline.db"
+    with SqliteStore(path=path) as store:
+        odom = store.stream("odom", Pose)
+        for t in (0.0, float("inf")):
+            odom.append(Pose(), ts=t)
+    result = cloud.upload(path)
+    assert result["state"] == "complete"
+    assert result["preview"].startswith("failed:") and "JSON" in result["preview"]
+    assert transport.previews == {}
+
+
+def test_empty_recording_has_no_preview(
+    env: tuple[CloudData, FakeTransport, Path], tmp_path: Path
+) -> None:
+    cloud, transport, _ = env
+    path = tmp_path / "empty.db"
+    with SqliteStore(path=path) as store:
+        store.stream("odom", Pose)
+    result = cloud.upload(path)
+    assert result["state"] == "complete"
+    assert result["preview"] == "none (no lidar, camera or odometry)"
+    assert transport.previews == {}
 
 
 def test_roundtrip_with_resume_and_manifest(env: tuple[CloudData, FakeTransport, Path]) -> None:
@@ -683,14 +822,25 @@ def test_mcap_recording_sends_preview_with_joystick(
     assert [s[1:] for s in doc["joy"]] == [[[0.0, 0.5, -1.0, 0.0], [1, 0, 0]]] * 3
 
 
-def test_mcap_upload_sends_its_preview(env: tuple[CloudData, FakeTransport, Path]) -> None:
+def test_mcap_upload_sends_its_preview(
+    env: tuple[CloudData, FakeTransport, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     from dimos.memory.store.test_mcap import ros2_odom, write_ros2_mcap
 
-    cloud, _t, db = env
+    cloud, transport, db = env
     mcap = db.parent / "run.mcap"
     write_ros2_mcap(mcap, [("/odometry", "nav_msgs/Odometry", 1.0, ros2_odom(1.0, 0, 0))])
     before = mcap.read_bytes()
+
+    def no_sqlite_scan(*args: Any) -> Any:
+        pytest.fail("MCAP preview attempted to scan SQLite timestamps")
+
+    monkeypatch.setattr(cd.preview, "_timing", no_sqlite_scan, raising=False)
     assert cloud.upload(mcap)["preview"] == "sent"  # opened read-only in place, not as SQLite
+    transport.previews.clear()
+    monkeypatch.setattr(cd, "PREVIEW_MAX_BYTES", 1)
+    assert "exceeds" in cloud.upload(mcap)["preview"]
+    assert transport.previews == {}
     assert mcap.read_bytes() == before
 
 
@@ -717,3 +867,403 @@ def test_a_file_that_is_no_recording_has_no_manifest(tmp_path: Path) -> None:
     junk = tmp_path / "notes.txt"
     junk.write_text("not a recording")
     assert cd._manifest(junk) is None
+
+
+class _SpyTransport(FakeTransport):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[tuple[str, str]] = []
+
+    def request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        self.calls.append((method, path))
+        return super().request(method, path, body)
+
+    def put(self, url: str, body: bytes) -> None:
+        self.calls.append(("PUT_PART", url))
+        super().put(url, body)
+
+
+def _seed_pose_recording(path: Path, stamps: list[float]) -> None:
+    with SqliteStore(path=path) as store:
+        odom = store.stream("odom", Pose)
+        for idx, ts in enumerate(stamps):
+            odom.append(Pose(idx, 0, 0), ts=ts)
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+
+
+def _dir_digests(path: Path) -> dict[str, str]:
+    return {
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(path.parent.iterdir())
+        if p.is_file()
+    }
+
+
+def _decode_wire_db(blob: bytes, codec: str, scratch: Path, name: str) -> Path:
+    out = scratch / f"{name}.db"
+    if codec:
+        wire = scratch / f"{name}.{codec}"
+        wire.write_bytes(blob)
+        codecs.decompress(codec, wire, out)
+    else:
+        out.write_bytes(blob)
+    return out
+
+
+def _odom_stamps(path: Path, *, immutable: bool = True) -> list[float]:
+    suffix = "?mode=ro&immutable=1" if immutable else "?mode=ro"
+    with closing(sqlite3.connect(path.as_uri() + suffix, uri=True)) as conn:
+        return [float(v) for (v,) in conn.execute('SELECT ts FROM "odom" ORDER BY ts')]
+
+
+@pytest.mark.parametrize("codec", ["", "lz4"])
+def test_sqlite_upload_completeness_and_cli_discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec: str
+) -> None:
+    rec_dir = tmp_path / "recordings"
+    rec_dir.mkdir()
+    run_db = rec_dir / "session #1.db"
+    _seed_pose_recording(run_db, [100.0, 101.0, 106.0])
+
+    now = 1_800_000_000.0
+    os.utime(run_db, (now, now))
+    monkeypatch.setenv("DIMOS_CLOUD_API_KEY", "dimos_sk_test")
+    monkeypatch.setenv("DIMOS_CLOUD_UPLOAD_CODEC", codec)
+    monkeypatch.setenv("DIMOS_CLOUD_UPLOAD_RETRIES", "0")
+    monkeypatch.setenv("DIMOS_CLOUD_UPLOAD_QUIET_S", "30")
+    monkeypatch.setattr(cd, "RECORDINGS_DIR", rec_dir)
+    monkeypatch.setattr(cd.time, "time", lambda: now + 0.1)
+
+    warm = _SpyTransport()
+    cold = _SpyTransport()
+    runner = CliRunner()
+
+    # Complete SQLite recording uploads immediately via no-arg discovery without waiting upload_quiet_s.
+    monkeypatch.setattr(cd, "HttpCloudRequest", lambda *a, **k: warm)
+    first = runner.invoke(data_app, ["upload"])
+    assert first.exit_code == 0, first.output
+    u0 = next(iter(warm.uploads))
+    assert _odom_stamps(_decode_wire_db(warm.uploads[u0]["blob"], codec, tmp_path, "u0")) == [
+        100.0,
+        101.0,
+        106.0,
+    ]
+
+    # Add 2 WAL-only committed rows (5 committed, 3 in raw .db): fresh and dedup retry refuse pre-network.
+    with SqliteStore(path=run_db) as writer:
+        odom = writer.stream("odom", Pose)
+        odom.append(Pose(3, 0, 0), ts=106.5)
+        odom.append(Pose(4, 0, 0), ts=119.25)
+        for f in rec_dir.iterdir():
+            if f.is_file():
+                os.utime(f, (now, now))
+        assert _odom_stamps(run_db, immutable=True) == [100.0, 101.0, 106.0]
+        assert _odom_stamps(run_db, immutable=False) == [100.0, 101.0, 106.0, 106.5, 119.25]
+        before = _dir_digests(run_db)
+
+        for tr, argv in (
+            (cold, ["upload", str(run_db)]),
+            (cold, ["upload", "latest"]),
+            (cold, ["upload"]),
+            (cold, ["upload", "--since", "1h"]),
+            (warm, ["upload", str(run_db)]),
+            (warm, ["upload"]),
+            (warm, ["upload", "--since", "1h"]),
+        ):
+            tr.calls.clear()
+            monkeypatch.setattr(cd, "HttpCloudRequest", lambda *a, _tr=tr, **k: _tr)
+            refused = runner.invoke(data_app, argv)
+            msg = refused.output.lower()
+            assert refused.exit_code == 1
+            assert tr.calls == []
+            assert ("finish" in msg or "stop" in msg) and "retry" in msg
+        assert _dir_digests(run_db) == before
+
+    # Writer finalized -> immediate upload (still 0.1s old) sends all 5 samples with updated timing.
+    os.utime(run_db, (now, now))
+    warm.calls.clear()
+    monkeypatch.setattr(cd, "HttpCloudRequest", lambda *a, **k: warm)
+    done = runner.invoke(data_app, ["upload"])
+    assert done.exit_code == 0, done.output
+    u1 = next(uid for uid in warm.uploads if uid != u0)
+    u1_row = warm.uploads[u1]
+    assert hashlib.sha256(u1_row["blob"]).hexdigest() == u1_row["sha256"]
+    decoded = _decode_wire_db(u1_row["blob"], codec, tmp_path, "u1")
+    assert decoded.read_bytes() == run_db.read_bytes()
+    assert _odom_stamps(decoded) == [100.0, 101.0, 106.0, 106.5, 119.25]
+    assert warm.previews[u1]["timing"]["streams"]["odom"]["gaps"] == [[1.0, 6.0], [6.5, 19.25]]
+
+    # Non-SQLite quiet-period protection stays active for no-arg newest and --since batch.
+    live_bin = rec_dir / "live.bin"
+    live_bin.write_bytes(b"active stream")
+    os.utime(live_bin, (now + 0.05, now + 0.05))
+    batch_tr = _SpyTransport()
+    monkeypatch.setattr(cd, "HttpCloudRequest", lambda *a, **k: batch_tr)
+    newest_bin = runner.invoke(data_app, ["upload"])
+    assert newest_bin.exit_code == 1 and "still being written" in newest_bin.output
+    assert batch_tr.calls == []
+    since_res = runner.invoke(data_app, ["upload", "--since", "1h"])
+    assert since_res.exit_code == 1
+    assert f"{run_db.name}: complete" in since_res.output
+    assert f"{live_bin.name}: file still being written" in since_res.output
+
+    # Nonempty already-backfilled WAL with idle open reader/writer uploads without mutating source/sidecars.
+    with (
+        closing(sqlite3.connect(run_db)) as cx,
+        closing(sqlite3.connect(run_db.as_uri() + "?mode=ro", uri=True)) as reader,
+    ):
+        assert reader.execute('SELECT count(*) FROM "odom"').fetchall() == [(5,)]
+        cx.execute("PRAGMA wal_autocheckpoint=0")
+        cx.execute("CREATE TABLE extra_meta (k TEXT)")
+        cx.commit()
+        busy, total, ckpt = cx.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        assert not busy and total == ckpt > 0
+        assert Path(f"{run_db}-wal").stat().st_size > 0
+        snap = _dir_digests(run_db)
+        bf_tr = _SpyTransport()
+        bf_cloud = CloudData(MultipartBackend(DataApi(bf_tr), codec, None, retries=0))
+        bf_res = bf_cloud.upload(run_db)
+        assert bf_res["state"] == "complete"
+        assert _dir_digests(run_db) == snap
+
+
+@pytest.mark.parametrize("codec", ["", "lz4"])
+def test_sqlite_staging_consistency_rollback_and_readonly_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codec: str
+) -> None:
+    # 1. Ordinary write occurring mid-stage refuses before any network call.
+    mid_db = tmp_path / "mid.db"
+    _seed_pose_recording(mid_db, [1.0, 2.0, 5.0])
+    mid_tr = _SpyTransport()
+    mid_cloud = CloudData(MultipartBackend(DataApi(mid_tr), codec, None, retries=0))
+    real_copy = getattr(cd, "_copy_file", shutil.copyfile)
+    wrote_mid = False
+
+    def copy_with_concurrent_write(src: Path, dst: Path) -> None:
+        nonlocal wrote_mid
+        real_copy(src, dst)
+        if not wrote_mid and src == mid_db:
+            wrote_mid = True
+            with SqliteStore(path=mid_db) as writer:
+                writer.stream("odom", Pose).append(Pose(9, 0, 0), ts=9.0)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(cd, "_copy_file", copy_with_concurrent_write, raising=False)
+        with pytest.raises(RuntimeError, match="retry"):
+            mid_cloud.upload(mid_db)
+    assert mid_tr.calls == []
+
+    # 2. Writer resuming during compression (before POST /v1/data/uploads) refuses on fresh and retry.
+    if codec == "lz4":
+        for retry in (False, True):
+            res_db = tmp_path / ("resume_retry.db" if retry else "resume_fresh.db")
+            _seed_pose_recording(res_db, [10.0, 11.0, 13.0])
+            res_tr = _SpyTransport()
+            res_cloud = CloudData(MultipartBackend(DataApi(res_tr), codec, None, retries=0))
+            if retry:
+                assert res_cloud.upload(res_db)["state"] == "complete"
+            res_tr.calls.clear()
+            with ExitStack() as stack:
+
+                def on_compress(
+                    phase: str, _done: int, _total: int, _p: Path = res_db, _s: ExitStack = stack
+                ) -> None:
+                    if phase == "compress":
+                        w = _s.enter_context(SqliteStore(path=_p))
+                        w.stream("odom", Pose).append(Pose(), ts=20.0)
+
+                with pytest.raises(RuntimeError, match="retry"):
+                    res_cloud.upload(res_db, progress=on_compress)
+            assert res_tr.calls == []
+
+    # 3. Replacement after upload starts binds artifact, manifest, and preview to the staged cut.
+    rot_dir = tmp_path / "rot"
+    rot_dir.mkdir()
+    latest = rot_dir / "latest.db"
+    replacement = rot_dir / "next.db"
+    _seed_pose_recording(latest, [10.0, 11.0, 12.0])
+    _seed_pose_recording(replacement, [20.0, 23.0, 27.0, 32.0, 39.0])
+    expected_bytes = latest.read_bytes()
+
+    def rotate(phase: str, done: int, total: int) -> None:
+        if phase == "upload" and done == total and done > 0 and replacement.exists():
+            replacement.replace(latest)
+
+    rot_tr = _SpyTransport()
+    rot_cloud = CloudData(MultipartBackend(DataApi(rot_tr), codec, None, retries=0))
+    rot_res = rot_cloud.upload(latest, progress=rotate)
+    rot_uid = rot_res["upload_id"]
+    rot_decoded = _decode_wire_db(rot_tr.uploads[rot_uid]["blob"], codec, tmp_path, "rotated")
+    assert rot_decoded.read_bytes() == expected_bytes
+    assert rot_tr.previews[rot_uid]["streams"]["odom"]["count"] == 3
+    assert rot_tr.previews[rot_uid]["timing"]["streams"]["odom"]["last_s"] == 2.0
+
+    # 4. Read-only packaged DB with already-backfilled nonempty WAL keeps recording kind and preview.
+    pkg_root = tmp_path / "pkg"
+    packed = pkg_root / "closed_run"
+    packed.mkdir(parents=True)
+    src_bf = tmp_path / "src_bf.db"
+    with SqliteStore(path=src_bf) as store:
+        s = store.stream("odom", Pose)
+        for ts in (20.0, 22.0, 35.0):
+            s.append(Pose(), ts=ts)
+        busy, total, ckpt = store._registry_conn.execute(
+            "PRAGMA wal_checkpoint(PASSIVE)"
+        ).fetchone()
+        assert not busy and total == ckpt > 0
+        for tail in ("", "-wal"):
+            shutil.copyfile(f"{src_bf}{tail}", f"{packed / 'run.db'}{tail}")
+    for item in packed.iterdir():
+        item.chmod(0o444)
+    packed.chmod(0o555)
+    try:
+        with monkeypatch.context() as mp:
+            mp.setenv("DIMOS_DATA_DIR", str(pkg_root))
+            pkg_before = _dir_digests(packed / "run.db")
+            pkg_tr = _SpyTransport()
+            pkg_cloud = CloudData(MultipartBackend(DataApi(pkg_tr), codec, None, retries=0))
+            pkg_res = pkg_cloud.upload(packed / "run.db")
+            pkg_uid = pkg_res["upload_id"]
+            assert pkg_tr.uploads[pkg_uid]["kind"] == "recording"
+            assert pkg_tr.uploads[pkg_uid]["manifest"] is not None
+            assert pkg_tr.previews[pkg_uid]["streams"]["odom"]["count"] == 3
+            assert pkg_tr.previews[pkg_uid]["timing"]["streams"]["odom"]["gaps"] == [
+                [0.0, 2.0],
+                [2.0, 15.0],
+            ]
+            assert cd.kind_of(packed / "run.db") == "recording"
+            assert _dir_digests(packed / "run.db") == pkg_before
+    finally:
+        packed.chmod(0o755)
+        for item in packed.iterdir():
+            item.chmod(0o644)
+
+    # 5. Hot rollback journal refuses pre-network without mutating source or journal.
+    spill = tmp_path / "spill.db"
+    _seed_pose_recording(spill, [1.0, 2.0, 3.0])
+    hot_dir = tmp_path / "hot"
+    hot_dir.mkdir()
+    with closing(sqlite3.connect(spill)) as db:
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("CREATE TABLE filler (x BLOB)")
+        db.executemany("INSERT INTO filler VALUES (zeroblob(3000))", [()] * 64)
+        db.commit()
+        db.execute("PRAGMA cache_size=4")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE odom SET ts = ts + 100")
+        db.execute("UPDATE filler SET x = randomblob(3000)")
+        for sfx in ("", "-journal"):
+            shutil.copyfile(f"{spill}{sfx}", f"{hot_dir / 'saved.db'}{sfx}")
+        db.rollback()
+    hot_db = hot_dir / "saved.db"
+    hot_before = _dir_digests(hot_db)
+    hot_tr = _SpyTransport()
+    hot_cloud = CloudData(MultipartBackend(DataApi(hot_tr), codec, None, retries=0))
+    with pytest.raises(RuntimeError, match="recover.*retry"):
+        hot_cloud.upload(hot_db)
+    assert hot_tr.calls == []
+    assert _dir_digests(hot_db) == hot_before
+
+
+@pytest.mark.parametrize("codec", ["", "lz4"])
+def test_sqlite_symlinks_ordinary_blobs_and_non_db_names(tmp_path: Path, codec: str) -> None:
+    # 1. Stable latest.db symlink tracks target sidecars on fresh and retry while keeping wire name.
+    link_dir = tmp_path / "links"
+    link_dir.mkdir()
+    target_db = link_dir / "mission.db"
+    _seed_pose_recording(target_db, [30.0, 31.0, 34.0])
+    latest_link = link_dir / "latest.db"
+    latest_link.symlink_to(target_db.name)
+
+    fresh_tr, warm_tr = _SpyTransport(), _SpyTransport()
+    fresh_cloud = CloudData(MultipartBackend(DataApi(fresh_tr), codec, None, retries=0))
+    warm_cloud = CloudData(MultipartBackend(DataApi(warm_tr), codec, None, retries=0))
+    first = warm_cloud.upload(latest_link)
+    u0 = first["upload_id"]
+    expected_link_name = f"latest.db.{codec}" if codec else "latest.db"
+    assert warm_tr.uploads[u0]["filename"] == expected_link_name
+
+    with SqliteStore(path=target_db) as writer:
+        odom = writer.stream("odom", Pose)
+        odom.append(Pose(3, 0, 0), ts=37.0)
+        odom.append(Pose(4, 0, 0), ts=52.0)
+        before_link = _dir_digests(target_db)
+        for client, tr in ((fresh_cloud, fresh_tr), (warm_cloud, warm_tr)):
+            tr.calls.clear()
+            with pytest.raises(RuntimeError, match="retry"):
+                client.upload(latest_link)
+            assert tr.calls == []
+        assert _dir_digests(target_db) == before_link
+
+    done_link = warm_cloud.upload(latest_link)
+    u1 = done_link["upload_id"]
+    assert u1 != u0
+    assert warm_tr.uploads[u1]["filename"] == expected_link_name
+    decoded_link = _decode_wire_db(warm_tr.uploads[u1]["blob"], codec, tmp_path, "link_done")
+    assert decoded_link.read_bytes() == target_db.read_bytes()
+    assert _odom_stamps(decoded_link) == [30.0, 31.0, 34.0, 37.0, 52.0]
+    assert warm_tr.previews[u1]["streams"]["odom"]["count"] == 5
+
+    # 2. Ordinary SQLite databases (.db, .sqlite, extensionless; DELETE & WAL) upload byte-identically as blobs.
+    for idx, (fname, jmode) in enumerate(
+        (
+            ("inventory.db", "DELETE"),
+            ("inventory_wal.db", "WAL"),
+            ("inventory.sqlite", "DELETE"),
+            ("inventory", "DELETE"),
+        )
+    ):
+        blob_dir = tmp_path / f"blob_{idx}"
+        blob_dir.mkdir()
+        inv_path = blob_dir / fname
+        with closing(sqlite3.connect(inv_path)) as conn:
+            conn.execute(f"PRAGMA journal_mode={jmode}")
+            conn.execute("CREATE TABLE inventory (n INTEGER)")
+            conn.execute("INSERT INTO inventory VALUES (17)")
+            conn.commit()
+        raw_bytes = inv_path.read_bytes()
+        entries_before = sorted(p.name for p in blob_dir.iterdir())
+        assert cd.kind_of(inv_path) == "blob"
+        assert inv_path.read_bytes() == raw_bytes
+        assert sorted(p.name for p in blob_dir.iterdir()) == entries_before
+
+        inv_tr = _SpyTransport()
+        inv_cloud = CloudData(MultipartBackend(DataApi(inv_tr), codec, None, retries=0))
+        inv_res = inv_cloud.upload(inv_path)
+        inv_uid = inv_res["upload_id"]
+        inv_row = inv_tr.uploads[inv_uid]
+        assert inv_row["kind"] == "blob"
+        assert inv_row["manifest"] is None
+        assert inv_row["filename"] == (f"{fname}.{codec}" if codec else fname)
+        assert inv_res["preview"] is None
+        assert inv_uid not in inv_tr.previews
+        inv_decoded = _decode_wire_db(inv_row["blob"], codec, tmp_path, f"inv_{idx}")
+        assert inv_decoded.read_bytes() == raw_bytes
+        assert inv_path.read_bytes() == raw_bytes
+        assert sorted(p.name for p in blob_dir.iterdir()) == entries_before
+
+    # 3. Valid SQLite recordings named .sqlite or without an extension keep wire names and send timing previews.
+    for idx, rec_name in enumerate(("flight.db", "flight.sqlite", "flight")):
+        rec_dir = tmp_path / f"rec_{idx}"
+        rec_dir.mkdir()
+        rec_path = rec_dir / rec_name
+        _seed_pose_recording(rec_path, [20.0, 21.0, 27.0])
+        rec_bytes = rec_path.read_bytes()
+        entries_before = sorted(p.name for p in rec_dir.iterdir())
+        assert cd.kind_of(rec_path) == "recording"
+        assert sorted(p.name for p in rec_dir.iterdir()) == entries_before
+
+        rec_tr = _SpyTransport()
+        rec_cloud = CloudData(MultipartBackend(DataApi(rec_tr), codec, None, retries=0))
+        rec_res = rec_cloud.upload(rec_path)
+        rec_uid = rec_res["upload_id"]
+        rec_row = rec_tr.uploads[rec_uid]
+        assert rec_row["kind"] == "recording"
+        assert rec_row["filename"] == (f"{rec_name}.{codec}" if codec else rec_name)
+        assert rec_res["preview"] == "sent"
+        assert rec_tr.previews[rec_uid]["timing"]["streams"]["odom"]["gaps"] == [[1.0, 7.0]]
+        rec_decoded = _decode_wire_db(rec_row["blob"], codec, tmp_path, f"rec_out_{idx}")
+        assert rec_decoded.read_bytes() == rec_bytes
+        assert rec_path.read_bytes() == rec_bytes
+        assert sorted(p.name for p in rec_dir.iterdir()) == entries_before

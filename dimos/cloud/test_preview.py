@@ -14,8 +14,11 @@
 
 import base64
 from collections.abc import Iterator, Sequence
+from contextlib import closing
 from fractions import Fraction
 from pathlib import Path
+import shutil
+import sqlite3
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -24,7 +27,10 @@ import pytest
 
 from dimos.cloud import preview
 from dimos.cloud.constants import PREVIEW_SCALE
+from dimos.memory.cli.dataset import open_store
+from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.store.base import Store
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -324,3 +330,78 @@ def test_a_camera_whose_packets_never_decode_leaves_no_timelapse(tmp_path: Path)
     out = tmp_path / "t.mp4"
     assert preview.timelapse(store(front_camera=rubbish), out) is None
     assert not out.exists()
+
+
+def test_timing_counts_all_gaps_without_decoding_eager_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "eager.db"
+    with SqliteStore(path=path) as recording:
+        camera = recording.stream("color_image", Image, eager_blobs=True, codec=LcmCodec(Image))
+        image = Image.from_numpy(np.zeros((8, 8, 3), np.uint8))
+        # Arrivals are reversed, with the largest gap beyond the 64 displayed intervals.
+        for t in reversed([100.0 + 2 * i for i in range(200)] + [510.0]):
+            camera.append(image, ts=t)
+
+        def no_decode(*args: Any) -> Any:
+            pytest.fail("timestamp scan decoded a payload")
+
+        monkeypatch.setattr(LcmCodec, "decode", no_decode)
+        stats = preview._timing(path, {"camera": camera}, 100.0)["streams"]["camera"]
+
+    assert stats == {
+        "first_s": 0.0,
+        "last_s": 410.0,
+        "span_s": 410.0,
+        "max_gap_s": 12.0,
+        "gaps": [[2.0 * i, 2.0 * (i + 1)] for i in range(64)],
+        "gap_count": 200,
+        "truncated": True,
+    }
+
+
+def test_timing_handles_packaged_readonly_and_live_wal_recordings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = tmp_path / "seed.db"
+    with SqliteStore(path=seed) as recording:
+        odom = recording.stream("odom", Pose)
+        odom.append(Pose(0.0, 0.0, 0.0), ts=100.0)
+        odom.append(Pose(1.0, 0.0, 0.0), ts=103.0)
+    with closing(sqlite3.connect(seed)) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    pkg_dir = tmp_path / "packaged #data" / "run #1"
+    pkg_dir.mkdir(parents=True)
+    pkg_db = pkg_dir / "clip #2.db"
+    shutil.copyfile(seed, pkg_db)
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(pkg_dir.parent))
+
+    with open_store(pkg_db) as store_rw:
+        doc_rw = preview.build(store_rw)
+        assert [p.name for p in pkg_dir.iterdir()] == [pkg_db.name]
+    assert [p.name for p in pkg_dir.iterdir()] == [pkg_db.name]
+    assert doc_rw is not None and doc_rw["timing"]["streams"]["odom"]["gaps"] == [[0.0, 3.0]]
+
+    pkg_db.chmod(0o444)
+    pkg_dir.chmod(0o555)
+    try:
+        with open_store(pkg_db) as store_ro:
+            doc_ro = preview.build(store_ro)
+        assert doc_ro is not None and doc_ro["timing"]["streams"]["odom"]["gaps"] == [[0.0, 3.0]]
+        assert [p.name for p in pkg_dir.iterdir()] == [pkg_db.name]
+    finally:
+        pkg_dir.chmod(0o755)
+        pkg_db.chmod(0o644)
+
+    live_db = tmp_path / "live #wal" / "active.db"
+    live_db.parent.mkdir(parents=True)
+    shutil.copyfile(seed, live_db)
+    monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
+    with SqliteStore(path=live_db) as writer:
+        writer.stream("odom", Pose).append(Pose(2.0, 0.0, 0.0), ts=108.0)
+        assert Path(f"{live_db}-wal").stat().st_size > 0
+        with open_store(live_db) as live_reader:
+            doc_live = preview.build(live_reader)
+    assert doc_live is not None
+    assert doc_live["timing"]["streams"]["odom"]["gaps"] == [[0.0, 3.0], [3.0, 8.0]]

@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import contextlib
 from datetime import datetime
+import filecmp
 import functools
 import hashlib
 import json
@@ -40,11 +41,15 @@ from dimos.cli.cloud import api_key
 from dimos.cloud import codecs, preview
 from dimos.cloud.cloud_request import CloudRequest, HttpCloudRequest
 from dimos.cloud.config import CloudConfig
+from dimos.cloud.constants import PREVIEW_MAX_BYTES
 from dimos.constants import DOWNLOADS_DIR, RECORDINGS_DIR
 from dimos.core.run_registry import blueprint_from_run_id
 from dimos.memory.cli.dataset import open_store
 from dimos.memory.utils.sqlite import read_only_sqlite_uri
 from dimos.utils.data import is_packaged_data, writable_data_path
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 Progress = Callable[[str, int, int], None]  # (phase, done_bytes, total_bytes)
 
@@ -134,42 +139,62 @@ class MultipartBackend:
         path: Path,
         *,
         robot_id: str | None,
-        kind: str,
+        kind: str | None = None,
         part_size: int | None,
         progress: Progress | None,
     ) -> dict[str, Any]:
         tick = progress or (lambda phase, done, total: None)
+        orig_path = path
         root = path.resolve() if path.is_dir() else None
+        is_sqlite = root is None and _is_sqlite_file(path)
         with self._staging(root or path, outside=root) as tmp:
+            tmp_dir = Path(tmp)
+            sqlite_state: _SourceSig | None = None
             if root is not None:
                 name = path.name if path.name not in ("", "..") else root.name or "root"
-                path = Path(tmp) / f"{name}.tar"
+                path = tmp_dir / f"{name}.tar"
                 with tarfile.open(path, "w") as tar:
                     tar.add(root, arcname=name)
-            manifest = _manifest(path)
-            if bp := _blueprint(path):
-                manifest = dict(manifest or {}, blueprint=bp)
+            orig_name = path.name
             # A file already carrying the codec's suffix uploads as-is; it must not be
             # stamped, or pull would decompress bytes we never compressed.
             compress = bool(self.codec_id) and path.suffix != codecs.suffix(self.codec_id)
+            if is_sqlite:
+                path, sqlite_state = _stage_sqlite(orig_path, tmp_dir, compress=compress)
+            manifest = _manifest(path, clean_staged=is_sqlite)
+            is_recording = root is None and (orig_path.suffix == ".mcap" or manifest is not None)
+            resolved_kind = kind or ("recording" if is_recording else "blob")
+            if root is None and (
+                bp := _blueprint(orig_path)
+                or (sqlite_state is not None and _blueprint(sqlite_state[0]))
+            ):
+                manifest = dict(manifest or {}, blueprint=bp)
             if compress:
-                _require_space(Path(tmp), path.stat().st_size)
-                artifact = Path(tmp) / (path.name + codecs.suffix(self.codec_id))
+                if not is_sqlite:
+                    _require_space(tmp_dir, path.stat().st_size)
+                artifact = tmp_dir / (orig_name + codecs.suffix(self.codec_id))
                 tick("compress", 0, 0)
                 codecs.compress(self.codec_id, path, artifact)
+                wire_name = artifact.name
             else:
                 artifact = path
+                wire_name = artifact.name if root is not None else orig_name
             size = artifact.stat().st_size
             spec = dict(
-                filename=artifact.name,
+                filename=wire_name,
                 size=size,
                 sha256=_sha256(artifact),
-                kind=kind,
+                kind=resolved_kind,
                 content_encoding=self.codec_id if compress else None,
                 robot_id=robot_id,
                 manifest=manifest,
                 part_size=part_size,
             )
+            if sqlite_state is not None and _source_state(orig_path) != sqlite_state:
+                raise RuntimeError(
+                    f"{orig_path.name} changed while staging for upload — "
+                    "finish or stop the recording and retry"
+                )
             create = self.api.create(**spec)
             if create["state"] == "complete":
                 # already uploaded: (re)send the preview, so a failed send is repaired
@@ -177,8 +202,14 @@ class MultipartBackend:
                 return {
                     **create,
                     "skipped": True,
-                    "preview": self._preview(create["upload_id"], path, Path(tmp))
-                    if kind_of(path) == "recording"
+                    "preview": self._preview(
+                        create["upload_id"],
+                        path,
+                        tmp_dir,
+                        is_sqlite=is_sqlite,
+                        already_staged=is_sqlite,
+                    )
+                    if is_recording
                     else None,
                 }
             uid = create["upload_id"]
@@ -219,23 +250,40 @@ class MultipartBackend:
                 **done,
                 "upload_id": uid,
                 "skipped": False,
-                "preview": self._preview(uid, path, Path(tmp))
-                if kind_of(path) == "recording"
+                "preview": self._preview(
+                    uid, path, tmp_dir, is_sqlite=is_sqlite, already_staged=is_sqlite
+                )
+                if is_recording
                 else None,
             }
 
-    def _preview(self, upload_id: str, path: Path, tmp: Path) -> str:
+    def _preview(
+        self,
+        upload_id: str,
+        path: Path,
+        tmp: Path,
+        *,
+        is_sqlite: bool | None = None,
+        already_staged: bool = False,
+    ) -> str:
         """The console's spatial preview, built here while the recording is at hand.
-        A .db is built from a copy: the store opens read-write (WAL), and the user's
-        recording must stay byte-identical to what was uploaded; an .mcap opens
-        read-only. Best effort: the upload stands without it."""
+        A SQLite recording is built from a staged copy: the store opens read-write (WAL),
+        and the user's recording must stay byte-identical to what was uploaded; an .mcap
+        opens read-only. Best effort: the upload stands without it."""
         try:
+            sqlite_input = _is_sqlite_file(path) if is_sqlite is None else is_sqlite
             source, clip = path, tmp / "timelapse.mp4"
-            if path.suffix != ".mcap":
+            if sqlite_input and not already_staged:
                 source = tmp / "preview.db"
-                shutil.copyfile(path, source)
+                shutil.copyfile(path.resolve(), source)
             note = ""
-            with open_store(source) as store:
+            if sqlite_input:
+                from dimos.memory.store.sqlite import SqliteStore
+
+                store_cm: Any = SqliteStore(path=source, must_exist=True)
+            else:
+                store_cm = open_store(source)
+            with store_cm as store:
                 doc = preview.build(store)
                 try:  # the preview stands without its clip
                     video = preview.timelapse(store, clip) if doc is not None else None
@@ -245,6 +293,16 @@ class MultipartBackend:
                 return "none (no lidar, camera or odometry)"
             if video:
                 doc["video"] = video
+            # The transport sends ASCII-escaped JSON, so its length is the UTF-8 byte count.
+            size = len(json.dumps(doc, allow_nan=False))
+            if "timing" in doc and size > PREVIEW_MAX_BYTES:
+                del doc["timing"]
+                if "lidar" in doc["streams"]:
+                    doc["streams"].pop("odom", None)  # only the timing report needed both counts
+                logger.warning("Preview timing omitted: preview exceeds size limit", size=size)
+                size = len(json.dumps(doc, allow_nan=False))
+            if size > PREVIEW_MAX_BYTES:
+                return f"failed: preview size {size} exceeds {PREVIEW_MAX_BYTES} bytes"
             sent = self.api.put_preview(upload_id, doc)
             if not (video and sent.get("video_url")):
                 return "sent" + note
@@ -336,13 +394,17 @@ class CloudData:
                 raise FileNotFoundError(path)
             if _is_sidecar(path):
                 raise RuntimeError(f"{path.name} is a SQLite sidecar, not the data file")
-        if skip_recent and time.time() - path.stat().st_mtime < self.config.upload_quiet_s:
+        if (
+            skip_recent
+            and (is_dir or not _is_sqlite_file(path))
+            and time.time() - path.stat().st_mtime < self.config.upload_quiet_s
+        ):
             raise RuntimeError("file still being written — skipped")
         chunk_mb = chunk_mb if chunk_mb is not None else self.config.upload_chunk_mb
         return self.backend.upload(
             path,
             robot_id=robot_id,
-            kind=kind or ("blob" if is_dir else kind_of(path)),
+            kind=kind,
             part_size=chunk_mb * 2**20 if chunk_mb else None,
             progress=progress,
         )
@@ -407,9 +469,136 @@ def kind_of(path: Path) -> str:
     """Server category inferred from the file: a dimos recording (mem2 sqlite with a
     `_streams` table, or mcap) is `recording`; everything else is a generic `blob`.
     `--kind` overrides for video/pointcloud/log."""
-    if path.suffix == ".mcap" or _manifest(path) is not None:
+    if path.suffix == ".mcap":
         return "recording"
-    return "blob"
+    if _is_sqlite_file(path):
+        resolved = path.resolve()
+        if _has_nonempty_sidecar(resolved) and (
+            is_packaged_data(resolved) or not Path(f"{resolved}-shm").exists()
+        ):
+            try:
+                with tempfile.TemporaryDirectory(prefix=".dimos-staging-") as tmp:
+                    staged, _ = _stage_sqlite(resolved, Path(tmp), compress=False)
+                    return (
+                        "recording" if _manifest(staged, clean_staged=True) is not None else "blob"
+                    )
+            except RuntimeError:
+                return "blob"
+        return "recording" if _manifest(resolved) is not None else "blob"
+    return "recording" if _manifest(path) is not None else "blob"
+
+
+_SQLITE_HEADER = b"SQLite format 3\x00"
+_FileSig = tuple[int, int, int, int] | None
+_SourceSig = tuple[Path, _FileSig, _FileSig, _FileSig, _FileSig]
+
+
+def _copy_file(src: Path, dst: Path) -> None:
+    shutil.copyfile(src, dst)
+
+
+def _file_sig(path: Path, *, follow_symlinks: bool = True) -> _FileSig:
+    try:
+        st = path.stat(follow_symlinks=follow_symlinks)
+    except FileNotFoundError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _source_state(path: Path) -> _SourceSig:
+    resolved = path.resolve()
+    return (
+        resolved,
+        _file_sig(path, follow_symlinks=False),
+        _file_sig(resolved),
+        _file_sig(Path(f"{resolved}-wal")),
+        _file_sig(Path(f"{resolved}-journal")),
+    )
+
+
+def _has_nonempty_sidecar(path: Path) -> bool:
+    for suffix in ("-wal", "-journal"):
+        sidecar = Path(f"{path}{suffix}")
+        try:
+            if sidecar.is_file() and sidecar.stat().st_size > 0:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def _is_sqlite_file(path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+        with resolved.open("rb") as f:
+            header = f.read(len(_SQLITE_HEADER))
+    except OSError:
+        return False
+    return header == _SQLITE_HEADER or (header == b"" and _has_nonempty_sidecar(resolved))
+
+
+def _stage_sqlite(path: Path, tmp: Path, *, compress: bool) -> tuple[Path, _SourceSig]:
+    before = _source_state(path)
+    resolved = before[0]
+    if before[1] is None or before[2] is None:
+        raise FileNotFoundError(path)
+    main_bytes = before[2][2]
+    wal_bytes = before[3][2] if before[3] is not None else 0
+    journal_bytes = before[4][2] if before[4] is not None else 0
+    sidecar_bytes = wal_bytes + journal_bytes
+    extra_bytes = max(
+        main_bytes + sidecar_bytes if sidecar_bytes else 0,
+        main_bytes if compress else 0,
+    )
+    _require_space(tmp, main_bytes + extra_bytes)
+    stage_dir = tmp / "stage"
+    stage_dir.mkdir()
+    staged = stage_dir / "staged.db"
+    _copy_file(resolved if path.is_symlink() else path, staged)
+    check_dir = tmp / "check"
+    check_db = check_dir / "check.db"
+    if sidecar_bytes > 0:
+        check_dir.mkdir()
+        shutil.copyfile(staged, check_db)
+        try:
+            if wal_bytes > 0:
+                _copy_file(Path(f"{resolved}-wal"), Path(f"{check_db}-wal"))
+            if journal_bytes > 0:
+                _copy_file(Path(f"{resolved}-journal"), Path(f"{check_db}-journal"))
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                f"{path.name} changed while staging for upload — finish or stop the recording and retry"
+            ) from exc
+    if _source_state(path) != before:
+        raise RuntimeError(
+            f"{path.name} changed while staging for upload — finish or stop the recording and retry"
+        )
+    if sidecar_bytes > 0:
+        try:
+            with contextlib.closing(sqlite3.connect(check_db)) as conn:
+                conn.execute("PRAGMA schema_version").fetchone()
+                if wal_bytes > 0:
+                    row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if row is None or row[0]:
+                        raise sqlite3.OperationalError("SQLite WAL checkpoint busy")
+        except sqlite3.Error as exc:
+            raise RuntimeError(
+                f"{path.name} has unreadable or active SQLite sidecars ({exc}) — "
+                "finish, stop, or recover the recording and retry"
+            ) from exc
+        changed = not filecmp.cmp(staged, check_db, shallow=False)
+        shutil.rmtree(check_dir, ignore_errors=True)
+        if changed:
+            if journal_bytes > 0:
+                raise RuntimeError(
+                    f"{path.name} has an unrecovered SQLite rollback journal — "
+                    "finish, stop, or recover the recording and retry"
+                )
+            raise RuntimeError(
+                f"{path.name} has committed SQLite WAL data not yet in the database file — "
+                "finish or stop the recording (or checkpoint its WAL) and retry"
+            )
+    return staged, before
 
 
 def _require_space(where: Path, need: int) -> None:
@@ -452,11 +641,18 @@ def _is_sidecar(path: Path) -> bool:
     return path.name.endswith(("-shm", "-wal", "-journal"))  # SQLite's own suffixes
 
 
-def _sqlite_streams(db: Path) -> list[dict[str, Any]] | None:
+def _sqlite_streams(db: Path, *, clean_staged: bool = False) -> list[dict[str, Any]] | None:
+    target = db if clean_staged else db.resolve()
+    uri = (
+        f"{target.as_uri()}?mode=ro&immutable=1"
+        if clean_staged
+        or (not Path(f"{target}-wal").exists() and not Path(f"{target}-journal").exists())
+        else read_only_sqlite_uri(target)
+    )
     try:
-        with contextlib.closing(sqlite3.connect(read_only_sqlite_uri(db), uri=True)) as conn:
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
             rows = conn.execute("SELECT name, config FROM _streams").fetchall()
-    except sqlite3.Error:
+    except (sqlite3.Error, ValueError):
         return None
     return [{"name": n, **json.loads(c)} for n, c in rows]
 
@@ -484,7 +680,7 @@ def _store_streams(recording: Path) -> list[dict[str, Any]] | None:
         return None
 
 
-def _manifest(recording: Path) -> dict[str, Any] | None:
+def _manifest(recording: Path, *, clean_staged: bool = False) -> dict[str, Any] | None:
     """What the recording holds: the server keeps it, and it is what says a preview can be built.
 
     A dimos sqlite database answers from its own `_streams` table, cheaply and without importing
@@ -492,9 +688,12 @@ def _manifest(recording: Path) -> dict[str, Any] | None:
     that an .mcap had no manifest, and no manifest meant no console preview at all, whatever the
     preview itself could make of it.
     """
-    streams = _sqlite_streams(recording)
-    if streams is None:
+    if clean_staged or _is_sqlite_file(recording):
+        streams = _sqlite_streams(recording, clean_staged=clean_staged)
+    elif recording.suffix == ".mcap":
         streams = _store_streams(recording)
+    else:
+        streams = None
     return {"streams": streams} if streams else None
 
 
