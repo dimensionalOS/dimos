@@ -40,9 +40,7 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# The intrinsics scale the provisional M20/Whale calibration to the 800x600 images
-# actually emitted by this robot; the vendor documentation does not publish a
-# factory calibration.
+# Intrinsics: the provisional M20/Whale calibration scaled to this robot's 800x600 images (no published factory calibration).
 _OPTICAL_ROT = Quaternion(-0.5, 0.5, -0.5, 0.5)
 _CAMERA_WIDTH = 800
 _CAMERA_HEIGHT = 600
