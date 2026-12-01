@@ -40,6 +40,7 @@ from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.connection_source import COMMAND_PORTS, READING_PORTS, ConnectionSource
 from dimos.control.routing import Routing
 from dimos.control.task import ControlTask
+from dimos.control.tasks.policy_teleop_task.policy_teleop_task import PolicyTeleopTask
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     JointTrajectoryTask,
     TrajectoryCancellationResult,
@@ -234,6 +235,7 @@ class ControlCoordinator(Module):
             cfg.type,
             cfg,
             connections=self._connections,
+            tasks=self._tasks,
         )
 
     def _frame_pose_port(self) -> Out[TFMessage]:
@@ -392,8 +394,12 @@ class ControlCoordinator(Module):
 
     @rpc
     def remove_task(self, task_name: TaskName) -> bool:
-        """Remove a task by name."""
+        """Remove a task by name, unless a policy teleop task still uses it."""
         with self._task_lock:
+            for owner in self._tasks.values():
+                if isinstance(owner, PolicyTeleopTask) and task_name in owner.source_task_names:
+                    logger.warning(f"Task {task_name} is still used by {owner.name}")
+                    return False
             task = self._tasks.pop(task_name, None)
             if task is None:
                 return False

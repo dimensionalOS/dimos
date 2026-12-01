@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from queue import Queue
 
 import pytest
 
@@ -24,6 +25,7 @@ from dimos.teleop.keyboard.keyboard_teleop_module import (
     KeyboardTeleopModule,
     _twist_from_keys,
 )
+from dimos.utils.testing.waiting import wait_until
 
 
 class PressedKeys:
@@ -41,6 +43,30 @@ def module() -> Iterator[KeyboardTeleopModule]:
         yield module
     finally:
         module.stop()
+
+
+def test_headless_macos_keyboard_events_publish_twists(module, monkeypatch, mocker):
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIODRIVER", "dummy")
+    mocker.patch.object(keyboard_mod, "sys", platform="darwin")
+    mocker.patch.object(keyboard_mod.subprocess, "Popen")
+    commands = Queue()
+    mocker.patch.object(module.ee_twist_command, "publish", side_effect=commands.put)
+
+    module.start()
+    wait_until(
+        lambda: keyboard_mod.pygame.display.get_init()
+        and keyboard_mod.pygame.display.get_surface() is not None,
+        timeout=3,
+        interval=0.01,
+    )
+    keyboard_mod.pygame.event.post(
+        keyboard_mod.pygame.event.Event(keyboard_mod.pygame.KEYDOWN, key=keyboard_mod.pygame.K_q)
+    )
+
+    command = commands.get(timeout=3)
+    assert [command.linear.x, command.linear.y, command.linear.z] == [0.0, 0.0, 0.05]
+    assert [command.angular.x, command.angular.y, command.angular.z] == [0.0, 0.0, 0.0]
 
 
 def test_publish_twist_emits_unaddressed_twist_stamped(
