@@ -320,8 +320,7 @@ pub(crate) fn rpc_wiring_from_launch(
     let Some(rpc) = launch.get("rpc").filter(|v| !v.is_null()) else {
         if !methods.is_empty() {
             return Err(invalid(format!(
-                "the module serves #[rpc_methods] {methods:?}, but its launch line has no rpc section \
-                 (a baked host does not serve rpcs yet)"
+                "the module serves #[rpc_methods] {methods:?}, but its launch line has no rpc section"
             )));
         }
         return Ok(None);
