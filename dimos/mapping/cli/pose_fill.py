@@ -117,7 +117,7 @@ def pose_fill_db(
         )
 
     written: dict[str, int] = {}
-    with SqliteStore(path=str(src_path), must_exist=True) as src:
+    with SqliteStore(path=str(src_path), read_only=True) as src:
         available = src.list_streams()
         names = streams if streams is not None else available
         if target not in names:

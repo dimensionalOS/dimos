@@ -14,9 +14,11 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import asdict
 import json
 from pathlib import Path
+import sqlite3
 import warnings
 
 from mcap.writer import Writer
@@ -35,6 +37,7 @@ from dimos.memory.cli.dataset import (
 )
 from dimos.memory.replay_module import dataset_path, stream_types_of
 from dimos.memory.store.mcap import McapStore
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.unitree.go2.dds.msgs.ControlEvent import ControlEvent
@@ -387,3 +390,33 @@ def test_unknown_dataset_lists_search_locations(dataset_dirs):
     assert str(downloads) in str(error.value)
     assert str(data.get_data_dir()) in str(error.value)
     assert "Test file" not in str(error.value)
+
+
+def test_reading_a_recording_does_not_change_it(tmp_path: Path) -> None:
+    path = tmp_path / "recording.db"
+    with SqliteStore(path=path) as writer:
+        writer.stream("odom", int).append(17, ts=1.0)
+    # Rollback mode: a writable open would switch the file to WAL.
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA journal_mode=DELETE")
+    original = path.read_bytes()
+
+    with open_dataset(path) as store:
+        assert store.stream("odom").last().data == 17
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            store.stream("lidar", int)
+        assert store.list_streams() == ["odom"]
+
+    assert path.read_bytes() == original
+
+
+def test_opening_a_database_that_is_not_a_recording_does_not_change_it(tmp_path: Path) -> None:
+    path = tmp_path / "other.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE measurements (value REAL)")
+    original = path.read_bytes()
+
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        open_dataset(path)
+
+    assert path.read_bytes() == original
