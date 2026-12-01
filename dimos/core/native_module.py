@@ -407,14 +407,14 @@ class NativeModule(Module):
         cmd.extend(self.config.extra_args)
         return cmd
 
-    def _stdin_blob(self, topics: dict[str, str], register: str | None) -> bytes:
+    def _stdin_blob(self, topics: dict[str, str]) -> bytes:
         """The JSON line the native process reads its launch from."""
         config_dict = self.config.to_config_dict()
         if "frame_id_prefix" in self.config.base_fields:
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
         blob: dict[str, Any] = {
-            "topics": topics if register is None else {**topics, MODULE_REGISTER: register},
+            "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
             "rpc": {
@@ -451,7 +451,7 @@ class NativeModule(Module):
         # without leaving a child blocked on a stdin line it will never get.
         if not self._serves_rpcs:
             self._registrations = None
-            self._launch(cmd, self._stdin_blob(topics, None) if self.config.stdin_config else None)
+            self._launch(cmd, self._stdin_blob(topics) if self.config.stdin_config else None)
             return
         # Heard before the spawn, so the process cannot register before anyone listens.
         register = make_transport(f"{MODULE_REGISTER}/{self._rpc_address}")
@@ -459,7 +459,7 @@ class NativeModule(Module):
         self._registrations = registrations
         unsubscribe = register.subscribe(registrations.put)
         try:
-            self._launch(cmd, self._stdin_blob(topics, register.channel))
+            self._launch(cmd, self._stdin_blob({**topics, MODULE_REGISTER: register.channel}))
             self._start_native(registrations)
         finally:
             unsubscribe()

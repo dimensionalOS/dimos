@@ -37,13 +37,7 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
-from dimos.core.native_module import (
-    MODULE_REGISTER,
-    LogFormat,
-    NativeModule,
-    NativeModuleConfig,
-    native_rpc,
-)
+from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import IO, In, Out
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
@@ -404,7 +398,6 @@ def _launch(
     monkeypatch,
     transport: TransportBackend,
     module_cls: type[NativeModule] = StubBuildModule,
-    register: str | None = None,
     **config_kwargs: Any,
 ) -> dict[str, Any]:
     """The launch line the native subprocess would get, without spawning it."""
@@ -428,7 +421,7 @@ def _launch(
     monkeypatch.setattr(backend, "stop", Mock())
     module = module_cls(executable=_ECHO, stdin_config=True, **config_kwargs)
     try:
-        return json.loads(module._stdin_blob({}, register))
+        return json.loads(module._stdin_blob({}))
     finally:
         module.stop()
 
@@ -442,11 +435,6 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
 def test_the_launch_line_names_the_rpc_address(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
     assert rpc == {"name": "gain", "lifecycle": False}
-
-
-def test_the_register_channel_arrives_among_the_topics(monkeypatch) -> None:
-    launch = _launch(monkeypatch, "lcm", StubRpcModule, register="/_module_register/gain")
-    assert launch["topics"] == {MODULE_REGISTER: "/_module_register/gain"}
 
 
 class StubLifecycleModule(NativeModule):
