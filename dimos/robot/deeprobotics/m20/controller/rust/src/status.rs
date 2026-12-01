@@ -63,6 +63,8 @@ pub struct ControllerStatus {
     /// the 1 kHz loop's reads skipped so far because a receiver held the lock (rt::try_read)
     pub lock_skips: u64,
     pub max_tick_ms: f64,
+    /// the 1 kHz loop's tick count when the slowest tick happened (ticks are ms, so seconds into the run x 1000)
+    pub max_tick_at: u64,
     pub dock_active: bool,
     pub charging: bool,
     /// rl_deploy's battery level (normal, warning under 21 %, error under 6 % or at 54 V); none before a report
@@ -121,6 +123,7 @@ impl ControllerStatus {
             overruns: tick.stats.overruns,
             lock_skips: crate::rt::LOCK_SKIPS.load(std::sync::atomic::Ordering::Relaxed),
             max_tick_ms: round(tick.stats.max_tick_s * 1e3),
+            max_tick_at: tick.stats.max_tick_at,
             dock_active: dock.is_some_and(|d| d.active),
             charging: dock.is_some_and(|d| d.charging),
             battery: tick.state.battery,
@@ -285,6 +288,7 @@ mod tests {
             overruns: 0,
             lock_skips: 0,
             max_tick_ms: Default::default(),
+            max_tick_at: 0,
             dock_active: false,
             charging: false,
             battery: None,
