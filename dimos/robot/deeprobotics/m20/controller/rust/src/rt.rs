@@ -63,6 +63,8 @@ pub struct LoopStats {
     pub overruns: u64,
     pub hardware_errors: u64,
     pub max_tick_s: f64,
+    /// ticks into the run when the slowest tick happened
+    pub max_tick_at: u64,
 }
 
 /// What each tick saw and sent, for observers (tests, logging off the hot path).
@@ -271,7 +273,11 @@ pub fn run<H: Hardware + ?Sized>(
             }
         }
         stats.ticks += 1;
-        stats.max_tick_s = stats.max_tick_s.max(tick_start.elapsed().as_secs_f64());
+        let took = tick_start.elapsed().as_secs_f64();
+        if took > stats.max_tick_s {
+            stats.max_tick_s = took;
+            stats.max_tick_at = stats.ticks;
+        }
         observe(
             hardware,
             &Tick {
