@@ -97,6 +97,7 @@ fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
     }
     let mut names = Vec::new();
     let mut arms = Vec::new();
+    let mut takes_args = false;
     let mut hooks = Vec::new();
     for item in &block.items {
         let syn::ImplItem::Fn(method) = item else {
@@ -140,6 +141,7 @@ fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
         let ident = &sig.ident;
         let name = ident.to_string();
         let count = params.len();
+        takes_args |= count > 0;
         let takes = params.iter().enumerate().map(|(index, (binding, param_name, ty))| {
             quote!(let #binding: #ty = args.take(#index, #param_name)?;)
         });
@@ -159,19 +161,23 @@ fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
         names.push(name);
     }
     let self_ty = &block.self_ty;
+    let args = if takes_args {
+        quote!(mut args)
+    } else {
+        quote!(args)
+    };
     Ok(quote! {
         impl ::dimos_module::rpc::RpcMethods for #self_ty {
             const NAMES: &'static [&'static str] = &[#(#names),*];
 
             #(#hooks)*
 
-            #[allow(unused_mut)]
             async fn call_rpc(
                 &mut self,
                 method: &str,
                 body: ::std::vec::Vec<u8>,
             ) -> ::dimos_module::rpc::RpcReply {
-                let mut args = ::dimos_module::rpc::RpcArgs::decode(&body)?;
+                let #args = ::dimos_module::rpc::RpcArgs::decode(&body)?;
                 match method {
                     #(#arms)*
                     other => ::core::result::Result::Err(::dimos_module::rpc::RpcError::type_error(

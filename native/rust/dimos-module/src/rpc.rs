@@ -24,7 +24,7 @@ use ciborium::Value;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot, Notify};
-use tracing::error;
+use tracing::{debug, error};
 
 use crate::transport::Transport;
 
@@ -125,7 +125,9 @@ impl RpcCall {
             error!(method = %self.method, error = %e, "rpc failed");
         }
         if let Some(tx) = self.reply {
-            let _ = tx.send(reply);
+            if tx.send(reply).is_err() {
+                debug!(method = %self.method, "the caller stopped waiting before the reply");
+            }
         }
     }
 
