@@ -214,6 +214,13 @@ impl ClosureSearch {
         if let Some(model) = &model {
             diag.innovation_covariance = model.relative(target_idx);
         }
+        // the odometry chain's alone, not leaning on solved closures (`closure_yank_gate_odometry_only`)
+        if self.config.closure_yank_gate_odometry_only {
+            let odometry_only = crate::loop_overlap::OverlapInputs { solved_relative_covariance: None, ..inputs };
+            if let Some(model) = odometry_only.overlap_model(source_id) {
+                diag.innovation_covariance = model.relative(target_idx);
+            }
+        }
     }
     /// The graph's covariance of the source's offset from each keyframe in `places` (`OverlapModel::relative`, as
     /// `prepare` takes the target's); NaN without a model.
