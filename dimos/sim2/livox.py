@@ -29,11 +29,10 @@ from dimos.sim2.mujoco.sensor_mount import SensorMount
 from dimos.sim2.mujoco.sensor_world import WorldView, rotation_matrix
 from dimos.sim2.sim import SimSensorConfig
 from dimos.sim2.view_sensor import ViewSensor, imu_message
-from dimos.simulation.sensors.lidar import OcclusionMap, SimLidar
+from dimos.simulation.sensors.lidar import SimLidar
 from dimos.simulation.sensors.mid360.lidar import sim_mid360
 from dimos.simulation.sensors.mid360.pattern import POINT_RATE
 from dimos.spec import perception
-from dimos.utils.data import get_data
 
 
 class LivoxSimConfig(SimSensorConfig):
@@ -45,7 +44,6 @@ class LivoxSimConfig(SimSensorConfig):
     # stamp_tolerance for its IMU; None is one IMU sample period.
     imu_stamp_tolerance: float | None = None
     geom_groups: tuple[int, ...] = (0, 3)
-    go2_occlusion: bool = False
     seed: int = 0
 
 
@@ -83,11 +81,7 @@ class LivoxSim(ViewSensor, perception.Lidar, perception.IMU):
             if view is None:
                 view, waited = await self._view()
                 sensor = sim_mid360(
-                    view.raycaster(self.config.geom_groups, mounted_at=site),
-                    self.config.seed,
-                    OcclusionMap.load(get_data("go2_sim") / "go2_mid360_occlusion.npz")
-                    if self.config.go2_occlusion
-                    else None,
+                    view.raycaster(self.config.geom_groups, mounted_at=site), self.config.seed
                 )
                 if waited:
                     # Opening took this tick, so the next tick is the first read on time.
