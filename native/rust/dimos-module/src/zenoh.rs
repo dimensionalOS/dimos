@@ -337,7 +337,7 @@ impl Transport for ZenohTransport {
         self: Arc<Self>,
         name: String,
         method: String,
-        inbox: tokio::sync::mpsc::Sender<RpcCall>,
+        inbox: tokio::sync::mpsc::UnboundedSender<RpcCall>,
     ) -> io::Result<()> {
         let runtime = tokio::runtime::Handle::current();
         self.session
@@ -382,7 +382,7 @@ async fn answer_query(
             // The module stopped before answering.
             Err(_) => return,
         },
-        Err(busy) => Err(busy),
+        Err(refused) => Err(refused),
     };
     let sent = match reply {
         Ok(result) => query.reply(query.key_expr().clone(), result).await,

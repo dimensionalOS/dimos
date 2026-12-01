@@ -144,12 +144,13 @@ impl RpcCall {
 
 /// The `#[rpc]` field: where the transport queues calls for the module's loop.
 pub struct RpcInbox {
-    receiver: mpsc::Receiver<RpcCall>,
+    receiver: mpsc::UnboundedReceiver<RpcCall>,
 }
 
 impl RpcInbox {
-    pub(crate) fn new(queue_size: usize) -> (mpsc::Sender<RpcCall>, Self) {
-        let (tx, receiver) = mpsc::channel(queue_size);
+    /// Unbounded, like the queue of Python's rpc thread pool: a busy module delays calls, never refuses them.
+    pub(crate) fn new() -> (mpsc::UnboundedSender<RpcCall>, Self) {
+        let (tx, receiver) = mpsc::unbounded_channel();
         (tx, Self { receiver })
     }
 
@@ -269,8 +270,6 @@ pub const LIFECYCLE_STOP: &str = "_native_stop";
 pub(crate) struct RpcWiring {
     pub(crate) name: String,
     pub(crate) lifecycle: bool,
-    /// `rpc_queue_size` in the wrapper's config: calls that may wait while the module is busy.
-    pub(crate) queue_size: usize,
 }
 
 /// `READY_FD_ENV` in `dimos/core/native_module.py`: the pipe the wrapper's start() waits on.
@@ -359,15 +358,9 @@ pub(crate) fn rpc_wiring_from_launch(
         .ok_or_else(|| {
             invalid("launch config has no rpc.name to serve the module's rpcs at".into())
         })?;
-    let queue_size = rpc
-        .and_then(|rpc| rpc.get("queue_size"))
-        .and_then(|q| q.as_u64())
-        .filter(|&q| q >= 1)
-        .ok_or_else(|| invalid("launch config has no rpc.queue_size of at least 1".into()))?;
     Ok(Some(RpcWiring {
         name: name.to_string(),
         lifecycle,
-        queue_size: queue_size as usize,
     }))
 }
 
@@ -524,9 +517,9 @@ pub(crate) async fn replies_sent() {
     }
 }
 
-/// Queue a call without waiting (a full inbox refuses it as busy); Some(answer) when the caller waits.
+/// Queue a call without waiting; Some(answer) when the caller waits.
 pub(crate) fn admit(
-    inbox: &mpsc::Sender<RpcCall>,
+    inbox: &mpsc::UnboundedSender<RpcCall>,
     method: String,
     body: Vec<u8>,
     wants_reply: bool,
@@ -542,13 +535,9 @@ pub(crate) fn admit(
         body,
         reply: tx,
     };
-    match inbox.try_send(call) {
+    match inbox.send(call) {
         Ok(()) => Ok(rx),
-        Err(mpsc::error::TrySendError::Full(call)) => Err(RpcError::new(format!(
-            "{} refused: the module is still busy with earlier calls",
-            call.method
-        ))),
-        Err(mpsc::error::TrySendError::Closed(call)) => Err(RpcError::new(format!(
+        Err(mpsc::error::SendError(call)) => Err(RpcError::new(format!(
             "{} refused: the module has stopped",
             call.method
         ))),
@@ -560,7 +549,7 @@ pub(crate) async fn serve_over_pubsub<T: Transport>(
     transport: Arc<T>,
     name: String,
     method: String,
-    inbox: mpsc::Sender<RpcCall>,
+    inbox: mpsc::UnboundedSender<RpcCall>,
 ) -> io::Result<()> {
     let runtime = tokio::runtime::Handle::current();
     let response_topic = lcm_rpc_topic(&name, true);
@@ -587,7 +576,7 @@ pub(crate) async fn serve_over_pubsub<T: Transport>(
                     // The module stopped before answering.
                     Err(_) => return,
                 },
-                Err(busy) => Err(busy),
+                Err(refused) => Err(refused),
             };
             if let Err(e) = publisher.publish(&topic, encode_response(id, &reply)).await {
                 error!(topic = %topic, error = %e, "failed to publish an rpc reply");
@@ -768,15 +757,13 @@ mod tests {
 
     #[test]
     fn the_launch_rpc_section_must_match_the_served_methods() {
-        let launch =
-            serde_json::json!({"rpc": {"name": "gain", "methods": ["set_gain"], "queue_size": 3}});
+        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": ["set_gain"]}});
         let wiring = rpc_wiring_from_launch(&launch, &["set_gain"]).unwrap();
         assert_eq!(
             wiring,
             Some(RpcWiring {
                 name: "gain".into(),
-                lifecycle: false,
-                queue_size: 3
+                lifecycle: false
             })
         );
         assert!(rpc_wiring_from_launch(&launch, &[]).is_err());
@@ -789,37 +776,22 @@ mod tests {
 
     #[test]
     fn a_lifecycle_alone_still_needs_an_address() {
-        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true, "queue_size": 3}});
+        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true}});
         let wiring = rpc_wiring_from_launch(&launch, &[]).unwrap();
         assert_eq!(
             wiring,
             Some(RpcWiring {
                 name: "gain".into(),
-                lifecycle: true,
-                queue_size: 3
+                lifecycle: true
             })
         );
-        let nameless =
-            serde_json::json!({"rpc": {"methods": [], "lifecycle": true, "queue_size": 3}});
+        let nameless = serde_json::json!({"rpc": {"methods": [], "lifecycle": true}});
         assert!(rpc_wiring_from_launch(&nameless, &[]).is_err());
-        let no_queue =
-            serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true}});
-        assert!(rpc_wiring_from_launch(&no_queue, &[]).is_err());
-    }
-
-    #[test]
-    fn a_full_inbox_refuses_calls_instead_of_queueing_them() {
-        let (inbox, _receiver) = RpcInbox::new(3);
-        for _ in 0..3 {
-            assert!(admit(&inbox, "add".into(), vec![], true).is_ok());
-        }
-        let refused = admit(&inbox, "add".into(), vec![], true).unwrap_err();
-        assert!(refused.message.contains("busy"), "{refused}");
     }
 
     #[test]
     fn a_stopped_module_refuses_calls() {
-        let (inbox, receiver) = RpcInbox::new(3);
+        let (inbox, receiver) = RpcInbox::new();
         drop(receiver);
         let refused = admit(&inbox, "add".into(), vec![], false).unwrap_err();
         assert!(refused.message.contains("stopped"), "{refused}");

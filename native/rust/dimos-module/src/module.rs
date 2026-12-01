@@ -336,9 +336,7 @@ pub struct Builder {
     // One publish queue per output channel, drained by its own worker.
     outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
     tf: Option<crate::tf::Tf>,
-    rpc_inbox: Option<mpsc::Sender<crate::rpc::RpcCall>>,
-    // From the launch line's rpc section; a module served no rpcs never makes an inbox.
-    rpc_queue_size: Option<usize>,
+    rpc_inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
 }
 
 impl Builder {
@@ -350,7 +348,6 @@ impl Builder {
             outputs: Vec::new(),
             tf: None,
             rpc_inbox: None,
-            rpc_queue_size: None,
         }
     }
 
@@ -464,8 +461,7 @@ impl Builder {
             self.rpc_inbox.is_none(),
             "a module has at most one rpc inbox"
         );
-        // Without an rpc section nothing calls the module, so one slot is enough.
-        let (tx, inbox) = crate::rpc::RpcInbox::new(self.rpc_queue_size.unwrap_or(1));
+        let (tx, inbox) = crate::rpc::RpcInbox::new();
         self.rpc_inbox = Some(tx);
         inbox
     }
@@ -583,7 +579,6 @@ where
     T: Transport,
 {
     let mut builder = Builder::new(topics);
-    builder.rpc_queue_size = rpc.as_ref().map(|rpc| rpc.queue_size);
     let mut module = M::build(&mut builder, config);
     builder.enforce_topics_match_ports()?;
 
@@ -685,13 +680,13 @@ where
     Ok(())
 }
 
-/// Serve the wrapper's start or stop call on a queue of its own, which holds the one call the wrapper makes.
+/// Serve the wrapper's start or stop call on a queue of its own.
 async fn serve_lifecycle_call<T: Transport>(
     transport: &Arc<T>,
     rpc_name: &str,
     method: &str,
-) -> io::Result<mpsc::Receiver<crate::rpc::RpcCall>> {
-    let (tx, rx) = mpsc::channel(1);
+) -> io::Result<mpsc::UnboundedReceiver<crate::rpc::RpcCall>> {
+    let (tx, rx) = mpsc::unbounded_channel();
     Arc::clone(transport)
         .serve_rpc(format!("{rpc_name}/{method}"), method.to_string(), tx)
         .await?;
@@ -701,7 +696,7 @@ async fn serve_lifecycle_call<T: Transport>(
 async fn serve_rpcs<M: Module, T: Transport>(
     transport: &Arc<T>,
     rpc_name: &str,
-    inbox: Option<mpsc::Sender<crate::rpc::RpcCall>>,
+    inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
 ) -> io::Result<()> {
     if M::rpc_names().is_empty() {
         return Ok(());

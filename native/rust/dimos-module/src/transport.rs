@@ -68,7 +68,7 @@ pub trait Transport: Send + Sync + 'static {
         self: Arc<Self>,
         name: String,
         method: String,
-        inbox: mpsc::Sender<RpcCall>,
+        inbox: mpsc::UnboundedSender<RpcCall>,
     ) -> impl Future<Output = io::Result<()>> + Send
     where
         Self: Sized,
@@ -94,7 +94,7 @@ pub(crate) trait DynTransport: Send + Sync + 'static {
         self: Arc<Self>,
         name: String,
         method: String,
-        inbox: mpsc::Sender<RpcCall>,
+        inbox: mpsc::UnboundedSender<RpcCall>,
     ) -> BoxFuture<'static, io::Result<()>>;
 }
 
@@ -119,7 +119,7 @@ impl<T: Transport> DynTransport for T {
         self: Arc<Self>,
         name: String,
         method: String,
-        inbox: mpsc::Sender<RpcCall>,
+        inbox: mpsc::UnboundedSender<RpcCall>,
     ) -> BoxFuture<'static, io::Result<()>> {
         Box::pin(self.serve_rpc(name, method, inbox))
     }
@@ -154,7 +154,7 @@ impl Transport for SharedTransport {
         self: Arc<Self>,
         name: String,
         method: String,
-        inbox: mpsc::Sender<RpcCall>,
+        inbox: mpsc::UnboundedSender<RpcCall>,
     ) -> io::Result<()> {
         Arc::clone(&self.0).serve_rpc_dyn(name, method, inbox).await
     }
