@@ -38,10 +38,13 @@ class AmbiguousDatasetError(RuntimeError):
     """More than one local recording matches a dataset name."""
 
 
-def open_store(path: str | Path, *, decode_metadata: bool = False) -> Store:
+def open_store(
+    path: str | Path, *, decode_metadata: bool = False, read_only: bool = True
+) -> Store:
     """Open an already-resolved dataset *path*, dispatching on its extension.
 
     ``decode_metadata`` trusts an .mcap channel's ``dimos.payload_type`` (see ``McapStore``).
+    ``read_only`` opens SQLite without creating or changing tables.
     """
     s = str(path)
     if s.endswith(".mcap"):
@@ -86,7 +89,7 @@ def open_store(path: str | Path, *, decode_metadata: bool = False) -> Store:
     if s.endswith(".db"):
         from dimos.memory.store.sqlite import SqliteStore
 
-        return SqliteStore(path=s, read_only=True)
+        return SqliteStore(path=s, must_exist=True, read_only=read_only)
     raise ValueError(f"unsupported dataset {s!r}: expected a .db or .mcap path")
 
 
