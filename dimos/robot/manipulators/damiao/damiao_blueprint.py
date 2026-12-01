@@ -21,6 +21,8 @@ that must agree with the connection: the simulation swap and the stream remaps.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.connection.mock_joint_connection import MockJointConnection
 from dimos.control.contract.keys import Interface
@@ -48,6 +50,10 @@ class DamiaoCoordinator(ControlCoordinator):
 
 class DamiaoTwistCoordinator(ArmTwistCoordinator):
     """End-effector twists and gripper inputs, with joint commands over streams."""
+
+    # The 100 Hz tick loop must not share a Python process with an input window
+    # or Viser: a stall there outlasts the connection's deadman and halts the arm.
+    dedicated_worker: ClassVar[bool] = True
 
     arm_position_command: Out[JointState]
     arm_joint_state: In[JointState]
