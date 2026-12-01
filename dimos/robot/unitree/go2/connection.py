@@ -19,7 +19,7 @@ import math
 import sys
 from threading import Event, Lock, Thread
 import time
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from pydantic import Field, model_validator
 from reactivex import timer
@@ -193,6 +193,13 @@ class Go2ConnectionProtocol(Protocol):
     def set_light(self, level: int) -> bool: ...
     def switch_joystick(self, enable: bool = True) -> bool: ...
     def publish_request(self, topic: str, data: dict) -> dict: ...  # type: ignore[type-arg]
+
+
+@runtime_checkable
+class RobotFramesFromOdom(Protocol):
+    """A connection that builds the robot's tf from odom itself, e.g. DimSim with its lidar."""
+
+    def odom_to_tf(self, odom: PoseStamped, prefix: str | None = None) -> list[Transform]: ...
 
 
 _FRONT_CAMERA_720_YAML = resources.files("dimos.robot.unitree.go2").joinpath(
@@ -515,11 +522,13 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
                 )
         msg.frame_id = self.config.odom_frame_id
         if self.config.publish_tf:
-            # A connection with frames of its own, such as DimSim's lidar, builds them.
             # Go2Replay, sharing this method, has no connection.
             connection = getattr(self, "connection", None)
-            odom_to_tf = getattr(connection, "odom_to_tf", self._odom_to_tf)
-            transforms = odom_to_tf(msg, prefix=self.frame_id_prefix)
+            transforms = (
+                connection.odom_to_tf(msg, prefix=self.frame_id_prefix)
+                if isinstance(connection, RobotFramesFromOdom)
+                else self._odom_to_tf(msg, prefix=self.frame_id_prefix)
+            )
             self.tf.publish(TFMessage(*transforms))
         return True
 

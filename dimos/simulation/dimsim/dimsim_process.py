@@ -142,8 +142,6 @@ class DimSimProcess:
             # to write or exit.
             if self.process.stderr:
                 self.process.stderr.close()
-            if self.process.stdout:
-                self.process.stdout.close()
             self.process = None
 
     def _start_log_reader(self) -> None:

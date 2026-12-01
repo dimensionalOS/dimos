@@ -192,7 +192,21 @@ def test_headless_start_waits_for_the_first_odom(simulator: Any, mocker: Any) ->
         conn.stop()
 
 
-def test_stop_waits_for_startup_then_closes_everything(simulator: Any, mocker: Any) -> None:
+def test_stop_cuts_the_first_odom_wait_short(simulator: Any) -> None:
+    conn = DimSimConnection(DimSimConfig(headless=True))
+    starting = threading.Thread(target=conn.start)
+    starting.start()
+    time.sleep(0.3)
+    began = time.monotonic()
+    conn.stop()
+    starting.join(5)
+
+    assert not starting.is_alive()
+    assert time.monotonic() - began < 2
+    assert not conn.move(Twist())
+
+
+def test_stop_during_start_closes_everything(simulator: Any, mocker: Any) -> None:
     mocker.patch.object(dimsim_connection, "LCMTransport")
     entered, release = threading.Event(), threading.Event()
 
@@ -212,7 +226,7 @@ def test_stop_waits_for_startup_then_closes_everything(simulator: Any, mocker: A
         start.join(5)
         stop.join(5)
         assert not start.is_alive() and not stop.is_alive()
-        simulator.stop.assert_called_once()
+        simulator.stop.assert_called()
         assert not conn.move(Twist())
     finally:
         release.set()
@@ -244,6 +258,8 @@ def test_a_failed_start_can_be_retried(simulator: Any, mocker: Any) -> None:
         for thread in threads:
             thread.join(5)
             assert not thread.is_alive()
-    assert simulator.start.call_count == simulator.stop.call_count == 2
+    assert simulator.start.call_count == 2
+    # Each stop() and each started run's teardown stops the simulator; a repeat is harmless.
+    assert simulator.stop.call_count >= 2
     for transport in transports:
         assert transport.start.call_count == transport.stop.call_count == 2

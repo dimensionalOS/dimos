@@ -14,6 +14,7 @@
 
 from contextlib import ExitStack
 import threading
+import time
 from typing import Any
 import uuid
 
@@ -37,6 +38,8 @@ logger = setup_logger()
 _WIDTH = 640
 _HEIGHT = 288
 _FOV_DEG = 46
+# LCM's usual UDP port; the multicast group alone sets each simulator apart.
+_LCM_PORT = 7667
 # The bridge publishes odom at 50 Hz from the moment it reports ready, so the
 # first message is a quick end-to-end check that the sim's bus reaches us.
 _FIRST_ODOM_TIMEOUT = 30.0
@@ -44,9 +47,6 @@ _FIRST_ODOM_TIMEOUT = 30.0
 
 class DimSimConnection:
     """DimSim on a private LCM bus; GO2Connection publishes what it sends on any transport."""
-
-    # DimSim's lidar is registered in this frame, so odometry must be too.
-    world_frame = "world"
 
     camera_info_static: CameraInfo = CameraInfo.from_fov(
         fov_deg=_FOV_DEG,
@@ -61,9 +61,7 @@ class DimSimConnection:
         # A multicast group of its own per simulator keeps its LCM topics off the
         # public ones and off other simulators'.
         group = uuid.uuid4().bytes
-        self.wire_url = (
-            f"udpm://239.{192 + group[0] % 64}.{group[1]}.{group[2]}:{config.port}?ttl=0"
-        )
+        self.wire_url = f"udpm://239.{192 + group[0] % 64}.{group[1]}.{group[2]}:{_LCM_PORT}?ttl=0"
         self._dimsim_process = DimSimProcess(config, lcm_url=self.wire_url)
         self._cmd_transport: PubSubTransport[Twist] = LCMTransport(
             "/cmd_vel", Twist, url=self.wire_url
@@ -78,6 +76,8 @@ class DimSimConnection:
             (LCMTransport("/lidar", PointCloud2, url=self.wire_url), self._lidar),
         ]
         self._first_odom = threading.Event()
+        # Set by stop() to cut a start short.
+        self._stopping = threading.Event()
         self._resources: ExitStack | None = None
         self._lifecycle_lock = threading.Lock()
         self._command_lock = threading.Lock()
@@ -88,6 +88,7 @@ class DimSimConnection:
             if self._resources is not None:
                 return
             self._first_odom.clear()
+            self._stopping.clear()
             with ExitStack() as resources:
                 resources.callback(self._cmd_transport.stop)
                 self._cmd_transport.start()
@@ -100,8 +101,18 @@ class DimSimConnection:
                 resources.callback(first.dispose)
                 # Stop the producer before detaching subscribers or closing LCM.
                 resources.callback(self._dimsim_process.stop)
-                self._dimsim_process.start()
-                if self.config.headless and not self._first_odom.wait(_FIRST_ODOM_TIMEOUT):
+                try:
+                    self._dimsim_process.start()
+                    got_odom = not self.config.headless or self._wait_first_odom()
+                except Exception:
+                    # A start that stop() killed fails as it may; that is the stop.
+                    if self._stopping.is_set():
+                        return
+                    raise
+                if self._stopping.is_set():
+                    # stop() came during the start: leaving the block closes it all.
+                    return
+                if not got_odom:
                     raise TimeoutError(
                         f"DimSim reported ready but no /odom arrived within "
                         f"{_FIRST_ODOM_TIMEOUT:.0f} s on its bus {self.wire_url}."
@@ -111,12 +122,26 @@ class DimSimConnection:
                     self._command_ready = True
 
     def stop(self) -> None:
+        with self._command_lock:
+            self._command_ready = False
+        # Outside the lock, so a start still building or waiting for odom ends now.
+        self._stopping.set()
+        self._dimsim_process.stop()
         with self._lifecycle_lock:
+            # Again: a start that ran on meanwhile may have opened it.
             with self._command_lock:
                 self._command_ready = False
             resources, self._resources = self._resources, None
             if resources is not None:
                 resources.close()
+
+    def _wait_first_odom(self) -> bool:
+        """True once odom arrives; False on timeout, or at once when stop() is called."""
+        deadline = time.monotonic() + _FIRST_ODOM_TIMEOUT
+        while not self._stopping.is_set() and time.monotonic() < deadline:
+            if self._first_odom.wait(0.1):
+                return True
+        return False
 
     def lidar_stream(self) -> Observable[PointCloud2]:
         return self._lidar
