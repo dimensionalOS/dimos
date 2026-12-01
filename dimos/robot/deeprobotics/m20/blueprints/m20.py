@@ -46,6 +46,7 @@ from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
+from dimos.core.transport import ZenohTransport
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Cameras
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.hardware.sensors.lidar.robosense.module import Airy
@@ -59,6 +60,7 @@ from dimos.mapping.dim_slam.dim_slam import (
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
 from dimos.mapping.relocalization.module import PremapModule
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
 from dimos.navigation.embodiment.m20 import M20
@@ -66,6 +68,7 @@ from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPl
 from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
+from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.body_imu_sniff.module import M20BodyImuSniff
 from dimos.robot.deeprobotics.m20.cmd_vel.module import M20CmdVel
@@ -370,6 +373,13 @@ def _dock_detector_on_nos() -> MetaBlueprint:
         M20DockDetector.blueprint()
         .remappings([(M20DockDetector, "lidar", "dock_lidar")])
         .hosted(tags=NOS),
+    ).transports(
+        # reliable: a ~1 MB sweep is many batches, and drop-when-busy loses whole sweeps in a loaded router
+        {
+            ("dock_lidar", PointCloud2): ZenohTransport.spec(
+                ZenohTopic("dimos/dock_lidar", PointCloud2, qos=QOS_NEVER_DROP)
+            )
+        }
     )
 
 
