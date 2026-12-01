@@ -103,14 +103,13 @@ def test_dock_is_refused_unless_idle_and_standing(fake) -> None:
         fake.dock()
 
 
-def test_undock_waits_until_idle_then_stands(fake) -> None:
+def test_undock_waits_until_idle_and_switches_no_gait(fake) -> None:
     fake.report(2)
     fake.on_dock_cmd = lambda cmd: [3, 3, 3, 3, 3, 0] if cmd == "undock" else []
-    # the real standup() refuses while an undock job is under way
-    fake.standup.side_effect = lambda: not fake._charge_busy()
     fake.undock()
     assert ("dock_cmd", "undock") in [(p, m.data) for p, m in fake.sent]
-    FakeController.standup.assert_called_once()  # type: ignore[attr-defined]
+    # a dock right after needs the spot the undock left it on
+    FakeController.standup.assert_not_called()  # type: ignore[attr-defined]
 
 
 def test_undock_off_the_dock_returns_at_once(fake) -> None:
@@ -144,4 +143,4 @@ def test_undock_from_the_nochargeplug_error_leaves_the_dock(fake) -> None:
     fake.on_dock_cmd = lambda cmd: [3, 3, 0] if cmd == "undock" else []
     fake.undock()
     assert ("dock_cmd", "undock") in [(p, m.data) for p, m in fake.sent]
-    FakeController.standup.assert_called_once()  # type: ignore[attr-defined]
+    FakeController.standup.assert_not_called()  # type: ignore[attr-defined]

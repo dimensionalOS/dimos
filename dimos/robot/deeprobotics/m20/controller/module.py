@@ -643,7 +643,7 @@ class M20ControllerApi(CompositeResource):
 
     @rpc
     def undock(self) -> None:
-        """M20Connection.undock(): leave the dock, stand ready to navigate; raises RuntimeError on failure."""
+        """Leave the dock and stand as charge_manager leaves it (no gait switch); raises RuntimeError on failure."""
         if not self._can_sequence("undock"):
             raise RuntimeError("Not undocking: the controller does not drive the robot.")
         charger = self._charger()
@@ -665,10 +665,8 @@ class M20ControllerApi(CompositeResource):
             with self._status_changed:
                 self._charge_job = None
                 self._status_changed.notify_all()
-        # only once the undock job is over: standup() refuses while one is under way
-        if failure is None and not self.standup():
-            failure = "Off the dock, but the robot did not stand ready to navigate."
-        logger.info(f"M20 undock: {failure or 'Off the dock and ready to navigate.'}")
+        # ends as charge_manager leaves it (standing, its restored gait): a gait switch here moves the robot off the spot a dock right after needs
+        logger.info(f"M20 undock: {failure or 'Off the dock, standing.'}")
         if failure is not None:
             raise RuntimeError(failure)
 
