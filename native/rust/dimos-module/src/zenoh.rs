@@ -300,22 +300,36 @@ impl ZenohTransport {
         }
         builder.await.map_err(to_io)
     }
+
+    /// The cached publisher for `channel`, declared on first use.
+    async fn publisher(&self, channel: &str) -> io::Result<Arc<Publisher<'static>>> {
+        // Released before the caller's `put` so a stalled channel can't block others.
+        let mut publishers = self.publishers.lock().await;
+        if let Some(publisher) = publishers.get(channel) {
+            return Ok(Arc::clone(publisher));
+        }
+        let publisher = Arc::new(self.declare_publisher(channel).await?);
+        publishers.insert(channel.to_string(), Arc::clone(&publisher));
+        Ok(publisher)
+    }
 }
 
 impl Transport for ZenohTransport {
     async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
-        // Release the lock before `put` so a stalled channel can't block others.
-        let publisher = {
-            let mut publishers = self.publishers.lock().await;
-            match publishers.get(channel) {
-                Some(publisher) => Arc::clone(publisher),
-                None => {
-                    let publisher = Arc::new(self.declare_publisher(channel).await?);
-                    publishers.insert(channel.to_string(), Arc::clone(&publisher));
-                    publisher
-                }
-            }
-        };
+        self.publisher(channel)
+            .await?
+            .put(data)
+            .await
+            .map_err(to_io)
+    }
+
+    async fn publish_once_heard(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
+        // A put made before zenoh routes it to the subscriber is dropped, so wait for the route.
+        let publisher = self.publisher(channel).await?;
+        let listener = publisher.matching_listener().await.map_err(to_io)?;
+        if !publisher.matching_status().await.map_err(to_io)?.matching() {
+            while !listener.recv_async().await.map_err(to_io)?.matching() {}
+        }
         publisher.put(data).await.map_err(to_io)
     }
 

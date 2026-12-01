@@ -129,6 +129,25 @@ def test_a_failing_rust_start_raises_from_start(
     assert not stop_marker.exists(), "stop runs only after a successful start"
 
 
+class CounterMissingAStub(NativeModule):
+    config: CounterConfig
+    native_lifecycle = True
+
+    @native_rpc
+    def add(self, amount: float) -> float: ...
+
+
+def test_start_raises_when_the_rpcs_registered_differ_from_the_stubs(
+    transport: str, counter_binary: Path, stop_marker: Path
+) -> None:
+    module = CounterMissingAStub(executable=str(counter_binary), stop_marker=str(stop_marker))
+    try:
+        with pytest.raises(RuntimeError, match="serves rpcs"):
+            module.start()
+    finally:
+        module.stop()
+
+
 def test_calls_reach_the_rust_module_and_keep_its_state(counter: Counter) -> None:
     assert counter.add(2) == 2.0
     assert counter.add(amount=0.5) == 2.5

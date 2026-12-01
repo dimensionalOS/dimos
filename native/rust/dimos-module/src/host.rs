@@ -92,9 +92,10 @@ impl ModuleEntry {
 }
 
 fn prepare_module<M: Module>(section: &Value) -> io::Result<Prepared> {
-    let (topics, config) = parse_config_value::<M::Config>(section)?;
+    let (mut topics, config) = parse_config_value::<M::Config>(section)?;
     validate_config(&config)?;
-    let rpc = crate::rpc::rpc_wiring_from_launch(section, M::rpc_names())?;
+    let register = topics.remove(crate::rpc::MODULE_REGISTER);
+    let rpc = crate::rpc::rpc_wiring_from_launch(section, register, M::rpc_names())?;
     let module_topics = topics.clone();
     Ok(Prepared {
         topics,
@@ -439,7 +440,6 @@ fn run_host_fallible(spec: &HostSpec) -> io::Result<()> {
     if spec.modules.is_empty() {
         return Err(invalid("host bakes no modules"));
     }
-    crate::rpc::take_ready_pipe()?;
 
     // One worker for the host itself: it owns the transport, the ctrl_c watch
     // and (for LCM) the shared receive loop. Each module gets its own runtime.

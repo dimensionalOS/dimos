@@ -14,7 +14,6 @@
 
 //! RPCs a native module serves, on the same wire as python's `LCMRPC` and `ZenohRPC`.
 
-use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::future::Future;
 use std::io;
@@ -270,86 +269,45 @@ pub const LIFECYCLE_STOP: &str = "_native_stop";
 pub(crate) struct RpcWiring {
     pub(crate) name: String,
     pub(crate) lifecycle: bool,
+    /// The channel the module registers on once its rpcs are served.
+    pub(crate) register: String,
 }
 
-/// `READY_FD_ENV` in `dimos/core/native_module.py`: the pipe the wrapper's start() waits on.
-const READY_FD_ENV: &str = "DIMOS_READY_FD";
+/// The `topics` key of the channel the wrapper hears the module register on; `MODULE_REGISTER` in native_module.py.
+pub const MODULE_REGISTER: &str = "_module_register";
 
-/// The wrapper's ready pipe, taken at launch so nothing the module spawns inherits it.
-static READY_PIPE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
-
-/// Take the ready pipe out of the environment, as a close-on-exec handle; call before other threads read the environment.
-pub(crate) fn take_ready_pipe() -> io::Result<()> {
-    let Ok(fd) = std::env::var(READY_FD_ENV) else {
-        return Ok(());
-    };
-    std::env::remove_var(READY_FD_ENV);
-    let fd: i32 = fd.parse().map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{READY_FD_ENV}={fd} is not an fd"),
-        )
-    })?;
-    *READY_PIPE.lock().expect("ready pipe lock") = Some(open_ready_pipe(fd)?);
-    Ok(())
-}
-
-#[cfg(unix)]
-fn open_ready_pipe(fd: i32) -> io::Result<std::fs::File> {
-    use std::os::fd::FromRawFd;
-    // SAFETY: the wrapper passed this fd for us alone, and the env var is gone, so nothing else claims it.
-    let inherited = unsafe { std::fs::File::from_raw_fd(fd) };
-    // try_clone dups with close-on-exec; dropping `inherited` closes the inheritable original.
-    inherited.try_clone()
-}
-
-#[cfg(not(unix))]
-fn open_ready_pipe(_fd: i32) -> io::Result<std::fs::File> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!("{READY_FD_ENV} needs a unix pipe"),
-    ))
-}
-
-/// Tell the wrapper the rpcs are served: one byte on its ready pipe, then close it.
-pub(crate) fn signal_ready() -> io::Result<()> {
-    use std::io::Write;
-    match READY_PIPE.lock().expect("ready pipe lock").take() {
-        Some(mut pipe) => pipe.write_all(b"\n"),
-        None => Ok(()),
+/// What the module tells the wrapper once its rpcs are served: which rpcs, and whether it waits for a start call.
+pub(crate) fn registration(rpcs: &[&str], lifecycle: bool) -> Vec<u8> {
+    #[derive(Serialize)]
+    struct Registration<'a> {
+        rpcs: &'a [&'a str],
+        lifecycle: bool,
     }
+    let mut out = Vec::new();
+    ciborium::into_writer(&Registration { rpcs, lifecycle }, &mut out)
+        .expect("a registration always encodes");
+    out
 }
 
-/// The `rpc` section, after checking the wrapper's @native_rpc methods against the module's. None when unused.
+/// The `rpc` section and the register channel from `topics`. None when unused.
 pub(crate) fn rpc_wiring_from_launch(
     launch: &serde_json::Value,
+    register: Option<String>,
     methods: &[&str],
 ) -> io::Result<Option<RpcWiring>> {
     let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
     let rpc = launch.get("rpc").filter(|v| !v.is_null());
-    let declared: BTreeSet<&str> = rpc
-        .and_then(|rpc| rpc.get("methods"))
-        .and_then(|m| m.as_array())
-        .map(|m| m.iter().filter_map(|v| v.as_str()).collect())
-        .unwrap_or_default();
-    let served: BTreeSet<&str> = methods.iter().copied().collect();
-    if rpc.is_none() && !served.is_empty() {
+    if rpc.is_none() && !methods.is_empty() {
         return Err(invalid(format!(
-            "the module serves #[rpc_methods] {served:?}, but its launch line has no rpc section \
+            "the module serves #[rpc_methods] {methods:?}, but its launch line has no rpc section \
              (a baked host does not serve rpcs yet)"
-        )));
-    }
-    if declared != served {
-        return Err(invalid(format!(
-            "the python wrapper's @native_rpc methods {declared:?} do not match the module's \
-             #[rpc_methods] {served:?}"
         )));
     }
     let lifecycle = rpc
         .and_then(|rpc| rpc.get("lifecycle"))
         .and_then(|l| l.as_bool())
         .unwrap_or(false);
-    if served.is_empty() && !lifecycle {
+    if methods.is_empty() && !lifecycle {
         return Ok(None);
     }
     let name = rpc
@@ -358,9 +316,15 @@ pub(crate) fn rpc_wiring_from_launch(
         .ok_or_else(|| {
             invalid("launch config has no rpc.name to serve the module's rpcs at".into())
         })?;
+    let register = register.ok_or_else(|| {
+        invalid(format!(
+            "launch config has no topics.{MODULE_REGISTER} to register on"
+        ))
+    })?;
     Ok(Some(RpcWiring {
         name: name.to_string(),
         lifecycle,
+        register,
     }))
 }
 
@@ -756,37 +720,51 @@ mod tests {
     }
 
     #[test]
-    fn the_launch_rpc_section_must_match_the_served_methods() {
-        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": ["set_gain"]}});
-        let wiring = rpc_wiring_from_launch(&launch, &["set_gain"]).unwrap();
+    fn served_rpcs_need_an_rpc_section_and_a_register_channel() {
+        let launch = serde_json::json!({"rpc": {"name": "gain"}});
+        let register = || Some("_module_register/gain".to_string());
         assert_eq!(
-            wiring,
+            rpc_wiring_from_launch(&launch, register(), &["set_gain"]).unwrap(),
             Some(RpcWiring {
                 name: "gain".into(),
-                lifecycle: false
+                lifecycle: false,
+                register: "_module_register/gain".into(),
             })
         );
-        assert!(rpc_wiring_from_launch(&launch, &[]).is_err());
-        assert!(rpc_wiring_from_launch(&serde_json::json!({}), &["set_gain"]).is_err());
+        assert!(rpc_wiring_from_launch(&launch, None, &["set_gain"]).is_err());
+        assert!(rpc_wiring_from_launch(&serde_json::json!({}), register(), &["set_gain"]).is_err());
         assert_eq!(
-            rpc_wiring_from_launch(&serde_json::json!({}), &[]).unwrap(),
+            rpc_wiring_from_launch(&serde_json::json!({}), None, &[]).unwrap(),
             None
         );
     }
 
     #[test]
     fn a_lifecycle_alone_still_needs_an_address() {
-        let launch = serde_json::json!({"rpc": {"name": "gain", "methods": [], "lifecycle": true}});
-        let wiring = rpc_wiring_from_launch(&launch, &[]).unwrap();
+        let launch = serde_json::json!({"rpc": {"name": "gain", "lifecycle": true}});
+        let register = || Some("_module_register/gain".to_string());
         assert_eq!(
-            wiring,
+            rpc_wiring_from_launch(&launch, register(), &[]).unwrap(),
             Some(RpcWiring {
                 name: "gain".into(),
-                lifecycle: true
+                lifecycle: true,
+                register: "_module_register/gain".into(),
             })
         );
-        let nameless = serde_json::json!({"rpc": {"methods": [], "lifecycle": true}});
-        assert!(rpc_wiring_from_launch(&nameless, &[]).is_err());
+        let nameless = serde_json::json!({"rpc": {"lifecycle": true}});
+        assert!(rpc_wiring_from_launch(&nameless, register(), &[]).is_err());
+    }
+
+    #[test]
+    fn the_registration_lists_the_rpcs_and_the_lifecycle() {
+        let decoded: Value = ciborium::from_reader(&registration(&["set_gain"], true)[..]).unwrap();
+        assert_eq!(
+            decoded,
+            Value::Map(vec![
+                (text("rpcs"), Value::Array(vec![text("set_gain")])),
+                (text("lifecycle"), Value::Bool(true)),
+            ])
+        );
     }
 
     #[test]

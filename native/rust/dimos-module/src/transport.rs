@@ -51,6 +51,14 @@ impl<F: Fn(&[u8]) + Send + Sync> Deliver for F {
 pub trait Transport: Send + Sync + 'static {
     /// Send `data` on `channel`.
     fn publish(&self, channel: &str, data: Vec<u8>) -> impl Future<Output = io::Result<()>> + Send;
+    /// Send one message on `channel` once a subscriber can hear it; the default is a plain publish.
+    fn publish_once_heard(
+        &self,
+        channel: &str,
+        data: Vec<u8>,
+    ) -> impl Future<Output = io::Result<()>> + Send {
+        self.publish(channel, data)
+    }
     /// Deliver each message on `channel` to `on_msg`.
     fn subscribe(
         &self,
@@ -84,6 +92,11 @@ type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// its modules are monomorphized one by one but share a single session.
 pub(crate) trait DynTransport: Send + Sync + 'static {
     fn publish_dyn<'a>(&'a self, channel: &'a str, data: Vec<u8>) -> BoxFuture<'a, io::Result<()>>;
+    fn publish_once_heard_dyn<'a>(
+        &'a self,
+        channel: &'a str,
+        data: Vec<u8>,
+    ) -> BoxFuture<'a, io::Result<()>>;
     fn subscribe_dyn<'a>(
         &'a self,
         channel: &'a str,
@@ -101,6 +114,14 @@ pub(crate) trait DynTransport: Send + Sync + 'static {
 impl<T: Transport> DynTransport for T {
     fn publish_dyn<'a>(&'a self, channel: &'a str, data: Vec<u8>) -> BoxFuture<'a, io::Result<()>> {
         Box::pin(self.publish(channel, data))
+    }
+
+    fn publish_once_heard_dyn<'a>(
+        &'a self,
+        channel: &'a str,
+        data: Vec<u8>,
+    ) -> BoxFuture<'a, io::Result<()>> {
+        Box::pin(self.publish_once_heard(channel, data))
     }
 
     fn subscribe_dyn<'a>(
@@ -140,6 +161,10 @@ impl SharedTransport {
 impl Transport for SharedTransport {
     async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
         self.0.publish_dyn(channel, data).await
+    }
+
+    async fn publish_once_heard(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
+        self.0.publish_once_heard_dyn(channel, data).await
     }
 
     async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {

@@ -47,7 +47,7 @@ import functools
 import json
 import os
 from pathlib import Path
-import select
+import queue
 import signal
 import subprocess
 import sys
@@ -61,7 +61,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.transport_factory import session_config
+from dimos.core.transport_factory import make_transport, session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
@@ -281,8 +281,8 @@ _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=Nativ
 # The rpcs the Rust SDK serves for its start and stop hooks; see `LIFECYCLE_START` in native/rust/dimos-module/src/rpc.rs.
 NATIVE_START = "_native_start"
 NATIVE_STOP = "_native_stop"
-# The fd the process writes one byte to once it serves its rpcs; see `READY_FD_ENV` in rpc.rs.
-READY_FD_ENV = "DIMOS_READY_FD"
+# The `topics` key of the channel the process registers on once it serves its rpcs; see `MODULE_REGISTER` in rpc.rs.
+MODULE_REGISTER = "_module_register"
 
 
 def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
@@ -316,8 +316,9 @@ class NativeModule(Module):
     topics directly. On ``stop()``, the process receives SIGTERM.
 
     With ``@native_rpc`` methods or ``native_lifecycle`` (Rust SDK only), ``start()``
-    waits until the process serves its rpcs. With ``native_lifecycle`` it then runs
-    the process's start hook, and ``stop()`` runs its stop hook first.
+    waits until the process registers on ``_module_register/<instance name>``, saying
+    which rpcs it serves. With ``native_lifecycle`` it then runs the process's start
+    hook, and ``stop()`` runs its stop hook first.
     """
 
     config: NativeModuleConfig
@@ -325,6 +326,7 @@ class NativeModule(Module):
     native_lifecycle: bool = False
 
     _process: subprocess.Popen[bytes] | None = None
+    _registrations: queue.Queue[dict[str, Any] | None] | None = None
     _watchdog: threading.Thread | None = None
     _stopping: bool = False
     _stop_lock: threading.Lock
@@ -405,19 +407,18 @@ class NativeModule(Module):
         cmd.extend(self.config.extra_args)
         return cmd
 
-    def _stdin_blob(self, topics: dict[str, str]) -> bytes:
+    def _stdin_blob(self, topics: dict[str, str], register: str | None) -> bytes:
         """The JSON line the native process reads its launch from."""
         config_dict = self.config.to_config_dict()
         if "frame_id_prefix" in self.config.base_fields:
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
         blob: dict[str, Any] = {
-            "topics": topics,
+            "topics": topics if register is None else {**topics, MODULE_REGISTER: register},
             "config": config_dict or None,
             "session": self._session().to_wire(),
             "rpc": {
                 "name": self._rpc_address,
-                "methods": self.native_rpc_names(),
                 "lifecycle": self.native_lifecycle,
             },
         }
@@ -448,8 +449,23 @@ class NativeModule(Module):
 
         # Built before the spawn: a config that cannot be serialized must fail
         # without leaving a child blocked on a stdin line it will never get.
-        stdin_blob = self._stdin_blob(topics) if self.config.stdin_config else None
+        if not self._serves_rpcs:
+            self._registrations = None
+            self._launch(cmd, self._stdin_blob(topics, None) if self.config.stdin_config else None)
+            return
+        # Heard before the spawn, so the process cannot register before anyone listens.
+        register = make_transport(f"{MODULE_REGISTER}/{self._rpc_address}")
+        registrations: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self._registrations = registrations
+        unsubscribe = register.subscribe(registrations.put)
+        try:
+            self._launch(cmd, self._stdin_blob(topics, register.channel))
+            self._start_native(registrations)
+        finally:
+            unsubscribe()
+            register.stop()
 
+    def _launch(self, cmd: list[str], stdin_blob: bytes | None) -> None:
         env = self._spawn_env()
         cwd = self._cwd or str(Path(self._executable).resolve().parent)
 
@@ -460,64 +476,57 @@ class NativeModule(Module):
             cwd=cwd,
         )
 
-        with contextlib.ExitStack() as pipes:
-            # s6-style readiness: the process writes one byte here once it serves its rpcs.
-            ready = ready_write = None
-            if self._serves_rpcs:
-                read_fd, write_fd = os.pipe()
-                ready = pipes.enter_context(os.fdopen(read_fd, "rb"))
-                ready_write = pipes.enter_context(os.fdopen(write_fd, "wb"))
-                env[READY_FD_ENV] = str(write_fd)
-            self._process = subprocess.Popen(
-                cmd,
-                env=env,
-                cwd=cwd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-                preexec_fn=_set_process_to_die_when_parent_dies,
-                pass_fds=() if ready_write is None else (ready_write.fileno(),),
-            )
-            if ready_write is not None:
-                # Only the child holds the write end now, so its exit reads as EOF.
-                ready_write.close()
-            assert self._process.stdin is not None
-            if stdin_blob is not None:
-                self._process.stdin.write(stdin_blob)
-            self._process.stdin.close()
-            logger.info(
-                "Native process started",
-                module=self._module_label,
-                pid=self._process.pid,
-            )
+        self._process = subprocess.Popen(
+            cmd,
+            env=env,
+            cwd=cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            preexec_fn=_set_process_to_die_when_parent_dies,
+        )
+        assert self._process.stdin is not None
+        if stdin_blob is not None:
+            self._process.stdin.write(stdin_blob)
+        self._process.stdin.close()
+        logger.info(
+            "Native process started",
+            module=self._module_label,
+            pid=self._process.pid,
+        )
 
-            watchdog = threading.Thread(
-                target=self._watch_process,
-                daemon=True,
-                name=f"native-watchdog-{self._module_label}",
-            )
-            with self._stop_lock:
-                self._stopping = False
-                self._watchdog = watchdog
-            watchdog.start()
-            if ready is not None:
-                self._start_native(ready)
+        watchdog = threading.Thread(
+            target=self._watch_process,
+            daemon=True,
+            name=f"native-watchdog-{self._module_label}",
+        )
+        with self._stop_lock:
+            self._stopping = False
+            self._watchdog = watchdog
+        watchdog.start()
 
-    def _start_native(self, ready: IO[bytes]) -> None:
-        """Wait until the process serves its rpcs, then run its start hook; its error raises here."""
+    def _start_native(self, registrations: queue.Queue[dict[str, Any] | None]) -> None:
+        """Wait for the process to register, check its rpcs, then run its start hook; its error raises here."""
         timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
         deadline = time.monotonic() + timeout
-        readable, _, _ = select.select([ready], [], [], timeout)
-        if not readable:
-            raise TimeoutError(f"[{self._module_label}] did not serve its rpcs in {timeout}s")
-        if not ready.read(1):
-            raise RuntimeError(f"[{self._module_label}] exited before it served its rpcs")
-        if self.native_lifecycle:
+        try:
+            registration = registrations.get(timeout=timeout)
+        except queue.Empty:
+            raise TimeoutError(f"[{self._module_label}] did not register in {timeout}s") from None
+        if registration is None:
+            raise RuntimeError(f"[{self._module_label}] exited before it registered")
+        served = sorted(registration["rpcs"])
+        if served != self.native_rpc_names():
+            raise RuntimeError(
+                f"[{self._module_label}] serves rpcs {served}, "
+                f"but its @native_rpc methods are {self.native_rpc_names()}"
+            )
+        if registration["lifecycle"]:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError(
-                    f"[{self._module_label}] served its rpcs too late to start in {timeout}s"
+                    f"[{self._module_label}] registered too late to start in {timeout}s"
                 )
             self.rpc.call_sync(
                 f"{self._rpc_address}/{NATIVE_START}", ((), {}), rpc_timeout=remaining
@@ -596,6 +605,9 @@ class NativeModule(Module):
         stdout_t = self._start_reader(proc.stdout, "info", pid)
         stderr_t = self._start_reader(proc.stderr, "warning", pid)
         rc = proc.wait()
+        if self._registrations is not None:
+            # Wakes a start() still waiting for the process to register.
+            self._registrations.put(None)
         stdout_t.join(timeout=self.config.shutdown_timeout)
         stderr_t.join(timeout=self.config.shutdown_timeout)
 

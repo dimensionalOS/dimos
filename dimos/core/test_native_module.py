@@ -37,7 +37,13 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
-from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig, native_rpc
+from dimos.core.native_module import (
+    MODULE_REGISTER,
+    LogFormat,
+    NativeModule,
+    NativeModuleConfig,
+    native_rpc,
+)
 from dimos.core.stream import IO, In, Out
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
@@ -398,6 +404,7 @@ def _launch(
     monkeypatch,
     transport: TransportBackend,
     module_cls: type[NativeModule] = StubBuildModule,
+    register: str | None = None,
     **config_kwargs: Any,
 ) -> dict[str, Any]:
     """The launch line the native subprocess would get, without spawning it."""
@@ -421,7 +428,7 @@ def _launch(
     monkeypatch.setattr(backend, "stop", Mock())
     module = module_cls(executable=_ECHO, stdin_config=True, **config_kwargs)
     try:
-        return json.loads(module._stdin_blob({}))
+        return json.loads(module._stdin_blob({}, register))
     finally:
         module.stop()
 
@@ -432,9 +439,14 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
     assert session["connect"] == ["tcp/192.0.2.10:7447"]
 
 
-def test_the_launch_line_names_the_rpcs_the_process_serves(monkeypatch) -> None:
+def test_the_launch_line_names_the_rpc_address(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
-    assert rpc == {"name": "gain", "methods": ["set_gain"], "lifecycle": False}
+    assert rpc == {"name": "gain", "lifecycle": False}
+
+
+def test_the_register_channel_arrives_among_the_topics(monkeypatch) -> None:
+    launch = _launch(monkeypatch, "lcm", StubRpcModule, register="/_module_register/gain")
+    assert launch["topics"] == {MODULE_REGISTER: "/_module_register/gain"}
 
 
 class StubLifecycleModule(NativeModule):
@@ -443,10 +455,6 @@ class StubLifecycleModule(NativeModule):
 
 def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
     assert _launch(monkeypatch, "lcm", StubLifecycleModule)["rpc"]["lifecycle"] is True
-
-
-def test_a_module_without_native_rpcs_sends_none(monkeypatch) -> None:
-    assert _launch(monkeypatch, "lcm")["rpc"]["methods"] == []
 
 
 def test_native_rpcs_need_the_stdin_line() -> None:
@@ -463,20 +471,20 @@ class StubLifecycleEchoModule(NativeModule):
     native_lifecycle = True
 
 
-def test_start_raises_when_the_process_exits_before_serving_its_rpcs() -> None:
+def test_start_raises_when_the_process_exits_before_registering() -> None:
     module = StubLifecycleEchoModule(stdin_config=True, die_after=0)
     try:
-        with pytest.raises(RuntimeError, match="exited before it served its rpcs"):
+        with pytest.raises(RuntimeError, match="exited before it registered"):
             module.start()
     finally:
         module.stop()
 
 
-def test_start_raises_when_the_process_never_serves_its_rpcs() -> None:
-    # The stub never says it is ready, so even a zero wait times out; nothing depends on machine speed.
+def test_start_raises_when_the_process_never_registers() -> None:
+    # The stub never registers, so even a zero wait times out; nothing depends on machine speed.
     module = StubLifecycleEchoModule(stdin_config=True, rpc_timeouts={"start": 0})
     try:
-        with pytest.raises(TimeoutError, match="did not serve its rpcs"):
+        with pytest.raises(TimeoutError, match="did not register"):
             module.start()
     finally:
         module.stop()

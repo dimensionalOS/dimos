@@ -601,8 +601,14 @@ where
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
 
     module.setup().await;
-    if rpc.is_some() {
-        crate::rpc::signal_ready()?;
+    if let Some(rpc) = &rpc {
+        let (transport, channel) = (Arc::clone(&transport), rpc.register.clone());
+        let registration = crate::rpc::registration(M::rpc_names(), rpc.lifecycle);
+        tokio::spawn(async move {
+            if let Err(e) = transport.publish_once_heard(&channel, registration).await {
+                error!(channel = %channel, error = %e, "failed to register with the wrapper");
+            }
+        });
     }
 
     let (started, mut stop_calls) = match lifecycle {
@@ -740,11 +746,10 @@ where
     M: Module,
     T: Transport,
 {
-    // run_with_transport took it already; this is for callers of `run` with their own transport.
-    crate::rpc::take_ready_pipe()?;
-    let (topics, config) = parse_config_value::<M::Config>(&json)?;
+    let (mut topics, config) = parse_config_value::<M::Config>(&json)?;
     validate_config(&config)?;
-    let rpc = crate::rpc::rpc_wiring_from_launch(&json, M::rpc_names())?;
+    let register = topics.remove(crate::rpc::MODULE_REGISTER);
+    let rpc = crate::rpc::rpc_wiring_from_launch(&json, register, M::rpc_names())?;
     transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
 
     log_wiring(&exe_name(), &topics, &config);
