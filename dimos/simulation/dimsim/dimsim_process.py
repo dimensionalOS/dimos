@@ -37,8 +37,10 @@ _READY_LINE = re.compile(r"^\[bridge:[^\]]*\] ready$")
 
 
 class DimSimProcess:
-    def __init__(self, config: DimSimConfig) -> None:
+    def __init__(self, config: DimSimConfig, *, lcm_url: str | None = None) -> None:
         self.config = config
+        # The simulator's own LCM bus; None for the default one.
+        self.lcm_url = lcm_url
         self.process: subprocess.Popen[bytes] | None = None
         self._ready = threading.Event()
 
@@ -82,7 +84,12 @@ class DimSimProcess:
             )
 
         self._ready.clear()
-        self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        env = os.environ.copy()
+        if self.lcm_url is not None:
+            env["LCM_DEFAULT_URL"] = self.lcm_url
+        self.process = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
+        )
 
         self._start_log_reader()
 
@@ -135,6 +142,8 @@ class DimSimProcess:
             # to write or exit.
             if self.process.stderr:
                 self.process.stderr.close()
+            if self.process.stdout:
+                self.process.stdout.close()
             self.process = None
 
     def _start_log_reader(self) -> None:

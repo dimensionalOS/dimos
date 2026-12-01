@@ -5,8 +5,8 @@
 ## The two ways DimSim runs
 
 ```bash
-# 1. dimos drives DimSim (production / agentic / CI). DimSim speaks LCM only.
-uv run dimos --simulation dimsim --transport lcm run unitree-go2-agentic --go2connection.dimsim.scene=apartment
+# 1. dimos drives DimSim (production / agentic / CI), on any transport.
+uv run dimos --simulation dimsim run unitree-go2-agentic --go2connection.dimsim.scene=apartment
 
 # 2. DimSim runs standalone (engine dev / scene authoring)
 cd misc/DimSim/cli
@@ -14,6 +14,15 @@ deno run -A --unstable-net cli.ts dev --scene apartment
 ```
 
 Both end up with a Vite-built `dist/` and a bridge on port 8090. Same scenes, same browser. The difference is just who's driving the agent.
+
+Driven by dimos, DimSim talks LCM on a private multicast group of its own, set
+through `LCM_DEFAULT_URL` for the simulator process only. `GO2Connection` reads
+the camera, lidar and odometry there and publishes them as its outputs, on
+`--transport zenoh` or `--transport lcm`, and sends `cmd_vel` back. It also
+publishes the tf, `lidar_link` included. The lidar is registered in `world`, so
+`odom_frame_id` must stay `world`. A tool that listens to DimSim's own LCM
+topics needs the private group, printed in the bridge's log line
+`channel "default" LCM on ...`.
 
 If you install the CLI globally, replace the `deno run` boilerplate with `dimsim`:
 

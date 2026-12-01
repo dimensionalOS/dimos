@@ -159,10 +159,11 @@ class ConnectionConfig(JointConnectionConfig):
                     "--simulation dimsim needs a DimOS source checkout. An installed "
                     f"package does not include DimSim: {DIMSIM_DIR} is missing."
                 )
-            if self.g.transport != "lcm":
+            # DimSim's lidar comes registered in the world frame.
+            if self.odom_frame_id != "world":
                 raise ValueError(
-                    "DimSim publishes over LCM only; the transport is "
-                    f"{self.g.transport!r}. Use --transport lcm with --simulation dimsim."
+                    f"DimSim needs odom_frame_id 'world', not {self.odom_frame_id!r}: "
+                    "its lidar is registered in the world frame."
                 )
         return self
 
@@ -243,7 +244,7 @@ def make_connection(
     elif mode == "dimsim":
         from dimos.robot.unitree.dimsim_connection import DimSimConnection
 
-        return DimSimConnection(cfg.dimsim, transport=cfg.g.transport)
+        return DimSimConnection(cfg.dimsim)
     elif mode == "webrtc":
         ip = require_robot_ip(ip, _ROBOT_IP_GUIDANCE)
         return UnitreeWebRTCConnection(
@@ -340,6 +341,8 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
             return
 
         def onimage(image: Image) -> None:
+            # A copy: the connection may hand the same image to others.
+            image = copy.copy(image)
             image.frame_id = _prefixed(self.frame_id_prefix, image.frame_id)
             self.color_image.publish(image)
 
@@ -359,8 +362,8 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
                     )
 
             self.register_disposable(self.connection.lidar_stream().subscribe(on_lidar))
-            # Diagnose the physical robot. DimSim sends lidar directly over LCM,
-            # and replay/simulation timing need not match hardware startup.
+            # Diagnose the physical robot: replay and simulation timing need not
+            # match hardware startup.
             if isinstance(self.connection, UnitreeWebRTCConnection):
                 self.register_disposable(
                     timer(_LIDAR_STARTUP_TIMEOUT_S).subscribe(warn_missing_lidar)
@@ -512,7 +515,11 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
                 )
         msg.frame_id = self.config.odom_frame_id
         if self.config.publish_tf:
-            transforms = self._odom_to_tf(msg, prefix=self.frame_id_prefix)
+            # A connection with frames of its own, such as DimSim's lidar, builds them.
+            # Go2Replay, sharing this method, has no connection.
+            connection = getattr(self, "connection", None)
+            odom_to_tf = getattr(connection, "odom_to_tf", self._odom_to_tf)
+            transforms = odom_to_tf(msg, prefix=self.frame_id_prefix)
             self.tf.publish(TFMessage(*transforms))
         return True
 
