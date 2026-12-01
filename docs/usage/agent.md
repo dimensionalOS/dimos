@@ -70,15 +70,16 @@ For example, creating **Piper snack sorter** writes these files:
 profiles/piper-snack-sorter/
 ├── SKILL.md
 ├── references/
-│   ├── deployment.md
-│   └── evaluation.md
+│   └── deployment.md
 └── modules/
     └── piper_snack_sorter.py
 ```
 
 The Markdown body is the role. YAML frontmatter holds the skill name and description, with the stable profile ID, display name, expected blueprints and skill selections under `dimos`. A blank description defaults to the display name. Renaming a profile in the menu preserves its directory.
 
-For a new profile, the role you supply becomes the opening of `SKILL.md`. Two Markdown links follow. During setup, the agent reads and updates `references/deployment.md` with startup steps, calibration evidence, and unresolved checks. When evaluating an outcome or improving a policy, it reads `references/evaluation.md` for scoring criteria and comparisons. The entire profile directory is a persistent workspace for the agent. It can edit any file, create additional guides, scripts, or other resources, and link them where a future session will look for them.
+The role you supply opens `SKILL.md`. During setup, the agent records startup steps, calibration evidence, and unresolved checks in `references/deployment.md`. It can add guides, scripts, and other resources to the profile and link them from `SKILL.md`.
+
+If your installation includes `/skill:autoresearch`, use it to compare candidate instructions or programs against a repeatable evaluator. After exporting a winner as a user skill, select it under **Available skills** or **Always loaded skills** for future conversations.
 
 Keep task instructions in `SKILL.md` and reusable Python behavior in `modules/`. The starter file and its Python class take their names from the profile, for example `piper_snack_sorter.py` and `PiperSnackSorter`. Each new conversation receives the profile instructions and paths of the Python modules present at creation, including while disconnected. Before repeating an inline script, the agent checks inventory for an existing RPC. If it needs a new operation, it can write a parameterized RPC in a profile module and deploy it for the next attempt. Restart the module after editing its source to run the changes. Each module is deployed as a single file and can import installed packages.
 

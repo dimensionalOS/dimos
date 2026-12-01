@@ -214,14 +214,11 @@ test("profile skill edits and new module files are picked up only by new convers
   assert.match(scaffold, /class PiperSnackSorter\(AgentModule\):/);
   const skill = await readFile(skillPath, "utf8");
   assert.ok(skill.endsWith(`${profile.role}\n`));
-  const guidePaths = ["references/deployment.md", "references/evaluation.md"];
-  for (const path of guidePaths) {
-    assert.ok(skill.includes(`](${path})`));
-    const body = (await readFile(join(dirname(skillPath), path), "utf8")).trim();
-    assert.ok(body.length > 0);
-    assert.ok(!skill.includes(body));
-  }
-  const guide = join(dirname(skillPath), "references/evaluation.md");
+  const guideLink = "](references/deployment.md)";
+  const guide = join(dirname(skillPath), "references/deployment.md");
+  const body = (await readFile(guide, "utf8")).trim();
+  assert.ok(skill.includes(guideLink));
+  assert.ok(body.length > 0 && !skill.includes(body));
   assert.deepEqual(original.skills, [
     {
       name: "piper-snack-sorter",
@@ -263,7 +260,7 @@ test("profile skill edits and new module files are picked up only by new convers
       const [loaded, input] = request.messages.filter((message) => message.role === "user");
       assert.match(JSON.stringify(loaded.content), /Loaded skill piper-snack-sorter/);
       assert.match(JSON.stringify(loaded.content), /custom: keep-me/);
-      for (const path of guidePaths) assert.ok(JSON.stringify(loaded.content).includes(`](${path})`));
+      assert.ok(JSON.stringify(loaded.content).includes(guideLink));
       assert.ok(!prompt.includes("deployment's measured acceptance criteria"));
       assert.match(JSON.stringify(input.content), /What is my setup/);
       return fauxAssistantMessage("Ready.");

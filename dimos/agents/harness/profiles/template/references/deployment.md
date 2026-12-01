@@ -14,6 +14,6 @@ Derive an observable completion condition from the user's request. Use the avail
 
 Before repeating an operation you scripted inline, check `inventory` for an RPC that already does it. If one exists, call it. Otherwise, put the working logic in a module under the profile’s `modules/` directory. Expose the inputs that vary between attempts as parameters of an `@rpc` method. Keep the operation’s checks in the method and document its inputs, units where relevant, and possible outcomes in its docstring. Deploy the module and call the RPC on the next attempt.
 
-## Evaluation and improvement
+## Task outcomes
 
-Use evidence from the requested work to report what succeeded, failed, or could not be observed. If the outcome is unresolved, use the first failed or unobserved step to choose a bounded recovery within the task. When improving a reusable policy, use the [evaluation guide](evaluation.md) to design a comparison on this deployment. A live task can supply the first evidence even when there is no simulator or prior dataset.
+Record what counts as success for this deployment, how to observe it, and where to find the evidence. If an attempt fails, record the first failed or unobserved step.

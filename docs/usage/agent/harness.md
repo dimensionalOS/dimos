@@ -32,11 +32,7 @@ as a commit. One `Harness` owns the store, and the `Agent` exposes it as `harnes
 
 ## Profile steering
 
-Profile catalog and filesystem operations, conversation binding, and scaffold templates live in [harness/profiles/](/dimos/agents/harness/profiles/). The always-loaded profile gives the agent its task and direct links to the two guides. Each link says when to open it. The links are defined in the [SKILL.md template](/dimos/agents/harness/profiles/template/SKILL.md).
-
-- A fixed evaluator and a comparable experiment budget make a candidate's result interpretable. Keep the deployed policy revision, the candidate, and a record of discarded or inconclusive trials. On hardware the relevant budget can be attempts, interventions, or operating time. [Karpathy's autoresearch protocol](https://github.com/karpathy/autoresearch/blob/master/program.md)
-- A score tells the agent which run to investigate. Observations around the first failed step give it a reason to change a particular instruction or module. ASPIRE uses execution traces to repair robot programs and tests those repairs on held-out conditions. This motivates recording the evidence for a fix and its range of validity before making it a profile default. [ASPIRE](https://research.nvidia.com/labs/gear/aspire/)
-- An automated physical trial needs a reliable outcome check and, when repeating the trial, a valid reset. ENPIRE builds both into its real-world experiments. RoboArena compares policies on paired tasks across different physical settings. The profile can start with one verified outcome, then compare candidates on matched operating conditions if further trials are feasible. [ENPIRE](https://enpire-research.github.io/) · [RoboArena](https://proceedings.mlr.press/v305/atreya25a.html)
+The [profile scaffold](/dimos/agents/harness/profiles/template/SKILL.md) points the agent to its deployment guide for setup and verification. For comparisons between candidate policies, it directs the agent to the `autoresearch` skill when available. Skills exported by autoresearch appear in the profile editor's skill picker.
 
 ## Quickstart
 
