@@ -73,7 +73,8 @@ def _verify_sdk() -> str:
 
 def _verify_connection_import() -> str:
     try:
-        connection = importlib.import_module("dimos.robot.manipulators.a1z.connection")
+        # Imported here so a missing SDK fails this check, not the CLI.
+        from dimos.robot.manipulators.a1z import connection
     except Exception as exc:
         raise RuntimeError(
             f"A1Z connection unavailable: {exc}. Install DimOS manipulation dependencies as "
@@ -97,7 +98,8 @@ def _macos_usb_modules() -> tuple[Any, Any, Any]:
         usb_backend = importlib.import_module("usb.backend.libusb1")
         usb_core = importlib.import_module("usb.core")
         importlib.import_module("gs_usb.gs_usb")
-        gs_usb_module = importlib.import_module("dimos.robot.manipulators.a1z.gs_usb_bus")
+        # Imported here so missing USB-CAN packages fail this check, not the CLI.
+        from dimos.robot.manipulators.a1z import gs_usb_bus as gs_usb_module
     except Exception as exc:
         raise RuntimeError(
             f"macOS USB-CAN dependencies unavailable: {exc}. Install pyusb and gs-usb as "
