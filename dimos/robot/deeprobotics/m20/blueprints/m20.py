@@ -48,6 +48,8 @@ from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264Camer
 from dimos.hardware.sensors.imu.yesense.module import YesenseImu
 from dimos.hardware.sensors.lidar.robosense.module import Airy
 from dimos.mapping.dim_slam.dim_slam import (
+    BodyMaskConfig,
+    DeskewConfig,
     DimSlam,
     ImuConfig,
     InitialStds,
@@ -207,9 +209,14 @@ def m20_dim_slam(
         initial_gravity_estimate=9.81,
         outlier_rejection_allowed_variance=-1.0,
         max_position_m=0.0,
+        # each sweep deskewed into its own lidar's frame (the ray tracer traces from that origin), the body cut after
+        deskew=DeskewConfig(enabled=True, frame="lidar"),
+        body_mask=BodyMaskConfig(enabled=True),
         cpus=list(cpus),
         **overrides,
-    ).remappings([(DimSlam, "odometry", "slam_odom")])
+    ).remappings(
+        [(DimSlam, "odometry", "slam_odom"), (DimSlam, "joint_state", "coordinator_joint_state")]
+    )
 
 
 # The `dimos host` tags of the boards: AOS has the IMU, cameras and motor bus wired to it, NOS the lidars' network.
