@@ -258,7 +258,9 @@ fn solve_from(
     let closure_dof = if config.planar { 6 - OUT_OF_PLANE.len() } else { 6 };
     let threshold = landmarks::chi2_inverse(config.gnc_inlier_probability, closure_dof);
     // use the seed only where it already fits what GNC would weigh; otherwise start from the odometry
-    let seeded = config.seed_start.len() == rotations.len() && unary.is_empty() && sightings.is_empty() && {
+    // EXPERIMENT: GSC_EXP_ALWAYS_SEED=1 starts from the seed even when a closure does not fit it
+    let always_seed = std::env::var("GSC_EXP_ALWAYS_SEED").is_ok_and(|v| v == "1");
+    let seeded = config.seed_start.len() == rotations.len() && unary.is_empty() && sightings.is_empty() && (always_seed || {
         let (rotation, position) = config.seed_start.iter().copied().unzip();
         let probe = State {
             rotation,
@@ -270,7 +272,7 @@ fn solve_from(
             .iter()
             .zip(&seeded_out)
             .all(|(e, &out)| out || whitened_squared(e, &probe) <= threshold)
-    };
+    });
     let seed: (Vec<Mat3>, Vec<Vec3>) = if seeded {
         config.seed_start.iter().copied().unzip()
     } else {
@@ -474,7 +476,8 @@ fn solve_from(
                 gnc_stop = "converged";
                 break;
             }
-            mu *= MU_GROWTH;
+            // EXPERIMENT: GSC_EXP_MU_GROWTH overrides the growth (GTSAM / Yang et al.: 1.4)
+            mu *= std::env::var("GSC_EXP_MU_GROWTH").ok().and_then(|v| v.parse().ok()).unwrap_or(MU_GROWTH);
         }
     } else if seeded_out.iter().any(|&out| out) {
         // no GNC: a closure that started out comes back in once the solve puts it under the cutoff
