@@ -56,6 +56,9 @@ pub struct SolveConfig {
     pub gnc_inlier_probability: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
     pub gnc_bent_state: GncBentState,
+    /// GNC with the Geman-McClure loss instead of truncated least squares (Yang et al. 2020): a closure past the cutoff keeps
+    /// a weight (c̄² / (r² + c̄²))² that falls with its residual instead of dropping to 0 (`closure_gnc_geman_mcclure`).
+    pub gnc_geman_mcclure: bool,
     /// The noise evidence reads only the kept closures' PCM core (`odometry_error_estimate_evidence_core`).
     pub evidence_core: bool,
     /// Compute that evidence (a polishing solve plus Hutchinson traces); it only feeds the logged learned estimate.
@@ -390,15 +393,24 @@ fn solve_from(
         let start = |worst: f64, threshold: f64| {
             (worst > threshold).then(|| threshold / (2.0 * worst - threshold))
         };
-        let mut mu = [
-            start(worst, threshold),
-            start(unary_worst, unary_threshold),
-            start(sighting_worst, 1.0),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(f64::INFINITY, f64::min)
-        .max(GTSAM_LEAST_START_MU);
+        let gm = config.gnc_geman_mcclure;
+        // Geman-McClure (GTSAM's GncLossType::GM) starts convex at μ = 2 r²max / c̄² and shrinks to 1
+        let mut mu = if gm {
+            [(worst, threshold), (unary_worst, unary_threshold), (sighting_worst, 1.0)]
+                .into_iter()
+                .map(|(worst, threshold)| 2.0 * worst / threshold)
+                .fold(1.0, f64::max)
+        } else {
+            [
+                start(worst, threshold),
+                start(unary_worst, unary_threshold),
+                start(sighting_worst, 1.0),
+            ]
+            .into_iter()
+            .flatten()
+            .fold(f64::INFINITY, f64::min)
+            .max(GTSAM_LEAST_START_MU)
+        };
         // the μ from which residual r's TLS weight is 0 or 1: r <= μ/(μ+1) c̄² or r >= (μ+1)/μ c̄² (never, at r = c̄²)
         let settles_at = |r: f64, threshold: f64| {
             if r < threshold {
@@ -410,6 +422,9 @@ fn solve_from(
             }
         };
         let tls = |r: f64, threshold: f64, mu: f64| {
+            if gm {
+                return (mu * threshold / (r + mu * threshold)).powi(2);
+            }
             if mu >= settles_at(r, threshold) {
                 if r < threshold { 1.0 } else { 0.0 }
             } else {
@@ -466,13 +481,19 @@ fn solve_from(
                 .chain(&sighting_weights)
                 .all(|&w| w == 0.0 || w == 1.0);
             let round_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
+            // Geman-McClure ends with its round at μ = 1 (GTSAM's checkMuConvergence)
+            if gm && mu <= 1.0 {
+                gnc_stop = "converged";
+                break;
+            }
+            let settled = settled && !gm;
             // (GTSAM floors the previous cost at 1e-7)
             if settled || (round_cost - previous_cost).abs() / previous_cost.max(1e-7) < GTSAM_RELATIVE_COST_TOL {
                 gnc_stop = if settled { "converged" } else { "cost_converged" };
                 break;
             }
             previous_cost = round_cost;
-            mu *= MU_GROWTH;
+            mu = if gm { (mu / MU_GROWTH).max(1.0) } else { mu * MU_GROWTH };
         }
     } else if seeded_out.iter().any(|&out| out) {
         // no GNC: a closure that started out comes back in once the solve puts it under the cutoff
@@ -502,7 +523,18 @@ fn solve_from(
     // after GNC, TLS's own verdict (its μ -> ∞ limit) at GNC's final state: in iff within the cutoff; without GNC, the
     // weights (1, or 0 for a seeded-out closure not readmitted)
     let verdict = |residuals: &[f64], threshold: f64| -> Vec<f64> {
-        residuals.iter().map(|&r| if r <= threshold { 1.0 } else { 0.0 }).collect()
+        residuals
+            .iter()
+            .map(|&r| {
+                if config.gnc_geman_mcclure {
+                    (threshold / (r + threshold)).powi(2)
+                } else if r <= threshold {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
+            .collect()
     };
     let (kept, unary_kept, sighting_kept) = if gnc_ran {
         (
@@ -540,7 +572,11 @@ fn solve_from(
             let (mut moved, mut huber_cost) = (false, 0.0);
             for (h, (e, &k)) in huber.iter_mut().zip(closures.iter().zip(&kept)) {
                 let r = whitened_squared(e, &state).sqrt();
-                let (weight, rho) = if r > huber_k {
+                // Geman-McClure's own IRLS (ρ = c̄² r² / (c̄² + r²), w = (c̄² / (c̄² + r²))²) on every closure GNC judged
+                let (weight, rho) = if config.gnc_geman_mcclure && gnc_iterations > 0 {
+                    let c = huber_k * huber_k;
+                    ((c / (c + r * r)).powi(2), c * r * r / (c + r * r))
+                } else if r > huber_k {
                     (k * huber_k / r, k * (2.0 * huber_k * r - huber_k * huber_k))
                 } else {
                     (k, k * r * r)

@@ -61,6 +61,7 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
         &SolveConfig {
             gnc_inlier_probability: 0.95,
             gnc_bent_state: handling,
+            gnc_geman_mcclure: false,
             evidence_core: false,
             learned_evidence: false,
             seed_closure_weights: Vec::new(),

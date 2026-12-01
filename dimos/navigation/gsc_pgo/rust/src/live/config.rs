@@ -87,6 +87,7 @@ config! {
     gnc_bent_state_handling: dimos_gsc_pgo::solve::GncBentState,
     closure_icp_max_iterations: u64,
     closure_gnc_inlier_probability: f64,
+    closure_gnc_geman_mcclure: bool,
     closure_uninformative_gate: bool,
     odometry_error_estimate_from_lidar_range: bool,
     robot_calibration: dimos_gsc_pgo::gsc_pgo::RobotCalibration,

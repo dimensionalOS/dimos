@@ -341,6 +341,9 @@ pub struct Config {
     /// also sets the polish's Huber threshold, PCM's and the same-place test's cutoffs). 0.95 is 0.0.6's; GTSAM's default
     /// is 0.99.
     pub closure_gnc_inlier_probability: f64,
+    /// GNC with the Geman-McClure loss (Yang et al. 2020; GTSAM's GncLossType::GM) instead of truncated least squares: a
+    /// closure past the cutoff keeps a weight that falls with its residual instead of being dropped (false = TLS).
+    pub closure_gnc_geman_mcclure: bool,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
     pub closure_uninformative_gate: bool,
     /// Everything robot- and sensor-specific (`RobotCalibration`).
@@ -552,6 +555,7 @@ impl Default for Config {
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
+            closure_gnc_geman_mcclure: false,
             closure_uninformative_gate: true,
             robot_calibration: RobotCalibration::default(),
             odometry_error_estimate_from_lidar_range: true,
