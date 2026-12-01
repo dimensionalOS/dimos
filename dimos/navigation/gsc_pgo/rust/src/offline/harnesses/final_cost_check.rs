@@ -18,7 +18,7 @@
 //! of it. Prints a JSON line per solve: GNC's verdicts, final cost, the farthest keyframe from the raw odometry chain
 //! (an all-rejected solve's optimum is that chain), time, and whether it matches the run's logged solve (verdicts,
 //! costs, GNC iterations and μ, bit for bit); then a summary line.
-//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K] [--drop s:t,...] [--closure-scale F]
+//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K] [--drop s:t,...] [--closure-scale F] [--odometry-variance-scale F]
 
 use dimos_gsc_pgo::gsc_pgo::Config;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
@@ -81,6 +81,8 @@ fn main() {
         .collect() };
     // `--closure-scale F`: every closure's covariance x F (its whitening / sqrt F), to test a closure-noise size
     let closure_scale: f64 = option("--closure-scale").map_or(1.0, |v| v.parse().unwrap());
+    // `--odometry-variance-scale F`: every stated odometry error term's variance times F (to test an odometry estimate offline)
+    let odometry_sd_scale: f64 = option("--odometry-variance-scale").map_or(1.0, |v| v.parse::<f64>().unwrap().sqrt());
     let closures: Vec<Edge> = json["committed_closure_edges"]
         .as_array()
         .unwrap()
@@ -204,6 +206,7 @@ fn main() {
         let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
         // the stated odometry error estimate at dispatch (it follows the lidar range)
         let stated: [[f64; 2]; 4] = serde_json::from_value(row["odometry_error_estimate"].clone()).unwrap();
+        let stated = stated.map(|terms| terms.map(|v| v * odometry_sd_scale));
         [config.robot_calibration.odometry_error_estimate.xy_per_sqrt_m, config.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad] = stated[0];
         [config.robot_calibration.odometry_error_estimate.z_per_sqrt_m, config.robot_calibration.odometry_error_estimate.z_per_sqrt_rad] = stated[1];
         [config.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m, config.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad] = stated[2];
