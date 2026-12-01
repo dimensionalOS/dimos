@@ -23,7 +23,6 @@ use std::sync::Arc;
 use ciborium::Value;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use sha1::{Digest, Sha1};
 use tokio::sync::{mpsc, oneshot, Notify};
 use tracing::error;
 
@@ -33,8 +32,6 @@ use crate::transport::Transport;
 const RPC_WIRE_VERSION: u64 = 1;
 /// `TAG_TUPLE` in `dimos/protocol/encode/cbor.py`, which wraps every python tuple.
 const TAG_TUPLE: u64 = 4040;
-/// `LCM_MAX_CHANNEL_NAME_LENGTH` in `dimos/constants.py`.
-const LCM_MAX_CHANNEL_NAME_LENGTH: usize = 63;
 
 /// What a handler answers: the CBOR-encoded result, or the error python raises.
 pub type RpcReply = Result<Vec<u8>, RpcError>;
@@ -259,16 +256,31 @@ fn untag(value: Value) -> Result<Value, RpcError> {
     })
 }
 
-/// The rpc that runs the module's `start` hook, called by the python wrapper's `start()`.
-pub const LIFECYCLE_START: &str = "_native_start";
-/// The rpc that runs the module's `stop` hook and ends the module, called by the wrapper's `stop()`.
-pub const LIFECYCLE_STOP: &str = "_native_stop";
+/// Where python serves one rpc (`call_address` in dimos/protocol/rpc), sent on the launch line.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct RpcAddress {
+    /// The full rpc name, which pubsub requests carry.
+    pub name: String,
+    #[serde(flatten)]
+    pub wire: RpcWire,
+}
 
-/// The launch line's `rpc` section: where to serve, and whether the wrapper drives start/stop.
+/// The transport-specific part of an [`RpcAddress`].
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(untagged)]
+pub enum RpcWire {
+    /// Requests on one topic, replies on another.
+    PubSub { request: String, response: String },
+    /// One key that answers queries.
+    Query { key: String },
+}
+
+/// The launch line's `rpc` section: where to serve each rpc, and the start/stop calls when the wrapper drives them.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RpcWiring {
-    pub(crate) name: String,
-    pub(crate) lifecycle: bool,
+    pub(crate) calls: std::collections::HashMap<String, RpcAddress>,
+    /// The start and stop calls, present when the wrapper drives start/stop.
+    pub(crate) lifecycle: Option<(RpcAddress, RpcAddress)>,
     /// The channel the module registers on once its rpcs are served.
     pub(crate) register: String,
 }
@@ -295,34 +307,44 @@ pub(crate) fn rpc_wiring_from_launch(
     register: Option<String>,
     methods: &[&str],
 ) -> io::Result<Option<RpcWiring>> {
-    let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
-    let rpc = launch.get("rpc").filter(|v| !v.is_null());
-    if rpc.is_none() && !methods.is_empty() {
-        return Err(invalid(format!(
-            "the module serves #[rpc_methods] {methods:?}, but its launch line has no rpc section \
-             (a baked host does not serve rpcs yet)"
-        )));
+    #[derive(serde::Deserialize)]
+    struct Section {
+        #[serde(default)]
+        calls: std::collections::HashMap<String, RpcAddress>,
+        start: Option<RpcAddress>,
+        stop: Option<RpcAddress>,
     }
-    let lifecycle = rpc
-        .and_then(|rpc| rpc.get("lifecycle"))
-        .and_then(|l| l.as_bool())
-        .unwrap_or(false);
-    if methods.is_empty() && !lifecycle {
+    let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
+    let Some(rpc) = launch.get("rpc").filter(|v| !v.is_null()) else {
+        if !methods.is_empty() {
+            return Err(invalid(format!(
+                "the module serves #[rpc_methods] {methods:?}, but its launch line has no rpc section \
+                 (a baked host does not serve rpcs yet)"
+            )));
+        }
+        return Ok(None);
+    };
+    let section: Section = serde_json::from_value(rpc.clone())
+        .map_err(|e| invalid(format!("the launch line's rpc section is malformed: {e}")))?;
+    let lifecycle = match (section.start, section.stop) {
+        (Some(start), Some(stop)) => Some((start, stop)),
+        (None, None) => None,
+        _ => {
+            return Err(invalid(
+                "the launch line's rpc section has only one of start and stop".into(),
+            ))
+        }
+    };
+    if methods.is_empty() && lifecycle.is_none() {
         return Ok(None);
     }
-    let name = rpc
-        .and_then(|rpc| rpc.get("name"))
-        .and_then(|n| n.as_str())
-        .ok_or_else(|| {
-            invalid("launch config has no rpc.name to serve the module's rpcs at".into())
-        })?;
     let register = register.ok_or_else(|| {
         invalid(format!(
             "launch config has no topics.{MODULE_REGISTER} to register on"
         ))
     })?;
     Ok(Some(RpcWiring {
-        name: name.to_string(),
+        calls: section.calls,
         lifecycle,
         register,
     }))
@@ -365,33 +387,6 @@ const fn str_eq(a: &str, b: &str) -> bool {
         i += 1;
     }
     true
-}
-
-/// `LCMRPC.topicgen`: `/rpc/<name>/req|res`, hashing a name too long for LCM.
-pub(crate) fn lcm_rpc_topic(name: &str, response: bool) -> String {
-    let suffix = if response { "res" } else { "req" };
-    let topic = format!("/rpc/{name}/{suffix}");
-    if topic.len() > LCM_MAX_CHANNEL_NAME_LENGTH {
-        format!("/rpc/{}/{suffix}", short_id(name))
-    } else {
-        topic
-    }
-}
-
-/// `dimos.utils.generic.short_id`: the first 16 bytes of the sha1, in base62, first 18 digits.
-fn short_id(from: &str) -> String {
-    const ALPHABET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    const MIN_CHARS: usize = 18;
-    let digest = Sha1::digest(from.as_bytes());
-    let mut num = u128::from_be_bytes(digest[..16].try_into().expect("sha1 is 20 bytes"));
-    let mut chars = Vec::new();
-    while num > 0 || chars.len() < MIN_CHARS {
-        chars.push(ALPHABET[(num % 62) as usize]);
-        num /= 62;
-    }
-    chars.reverse();
-    chars.truncate(MIN_CHARS);
-    String::from_utf8(chars).expect("base62 is ascii")
 }
 
 fn text(s: &str) -> Value {
@@ -511,13 +506,25 @@ pub(crate) fn admit(
 /// `PubSubRPCMixin.serve_rpc` over a plain pubsub transport.
 pub(crate) async fn serve_over_pubsub<T: Transport>(
     transport: Arc<T>,
-    name: String,
+    address: RpcAddress,
     method: String,
     inbox: mpsc::UnboundedSender<RpcCall>,
 ) -> io::Result<()> {
+    let RpcWire::PubSub {
+        request: request_topic,
+        response: response_topic,
+    } = address.wire
+    else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "rpc {} has no request and response topics to serve on",
+                address.name
+            ),
+        ));
+    };
+    let name = address.name;
     let runtime = tokio::runtime::Handle::current();
-    let response_topic = lcm_rpc_topic(&name, true);
-    let request_topic = lcm_rpc_topic(&name, false);
     let publisher = Arc::clone(&transport);
     let on_request = move |data: &[u8]| {
         let Some((id, body)) = parse_request(data, &name) else {
@@ -661,31 +668,6 @@ mod tests {
     }
 
     #[test]
-    fn short_names_keep_their_topic() {
-        assert_eq!(
-            lcm_rpc_topic("gain/set_gain", false),
-            "/rpc/gain/set_gain/req"
-        );
-        assert_eq!(
-            lcm_rpc_topic("gain/set_gain", true),
-            "/rpc/gain/set_gain/res"
-        );
-    }
-
-    #[test]
-    fn long_names_hash_like_python() {
-        // python -c "from dimos.utils.generic import short_id; print(short_id('a'*70))"
-        let name = "a".repeat(70);
-        assert_eq!(
-            lcm_rpc_topic(&name, false),
-            format!("/rpc/{}/req", short_id(&name))
-        );
-        assert_eq!(short_id(&name), PYTHON_SHORT_ID_OF_70_AS);
-    }
-
-    const PYTHON_SHORT_ID_OF_70_AS: &str = "7e0J31ZHx45BHT4BU2";
-
-    #[test]
     fn parses_a_python_request_and_answers_with_its_id() {
         let req = cbor(Value::Map(vec![
             (text("v"), Value::Integer(1.into())),
@@ -719,18 +701,25 @@ mod tests {
         assert_eq!(parse_request(&req, "gain/set_gain"), None);
     }
 
+    fn address(name: &str) -> serde_json::Value {
+        serde_json::json!({"name": name, "request": format!("/rpc/{name}/req"), "response": format!("/rpc/{name}/res")})
+    }
+
     #[test]
     fn served_rpcs_need_an_rpc_section_and_a_register_channel() {
-        let launch = serde_json::json!({"rpc": {"name": "gain"}});
+        let launch = serde_json::json!({"rpc": {"calls": {"set_gain": address("gain/set_gain")}}});
         let register = || Some("_module_register/gain".to_string());
+        let wiring = rpc_wiring_from_launch(&launch, register(), &["set_gain"])
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            rpc_wiring_from_launch(&launch, register(), &["set_gain"]).unwrap(),
-            Some(RpcWiring {
-                name: "gain".into(),
-                lifecycle: false,
-                register: "_module_register/gain".into(),
-            })
+            wiring.calls["set_gain"].wire,
+            RpcWire::PubSub {
+                request: "/rpc/gain/set_gain/req".into(),
+                response: "/rpc/gain/set_gain/res".into(),
+            }
         );
+        assert_eq!(wiring.lifecycle, None);
         assert!(rpc_wiring_from_launch(&launch, None, &["set_gain"]).is_err());
         assert!(rpc_wiring_from_launch(&serde_json::json!({}), register(), &["set_gain"]).is_err());
         assert_eq!(
@@ -740,19 +729,24 @@ mod tests {
     }
 
     #[test]
-    fn a_lifecycle_alone_still_needs_an_address() {
-        let launch = serde_json::json!({"rpc": {"name": "gain", "lifecycle": true}});
+    fn a_lifecycle_needs_both_its_calls() {
         let register = || Some("_module_register/gain".to_string());
+        let zenoh =
+            |name: &str| serde_json::json!({"name": name, "key": format!("dimos/rpc/{name}")});
+        let launch = serde_json::json!({"rpc": {"start": zenoh("gain/_native_start"), "stop": zenoh("gain/_native_stop")}});
+        let (start, _) = rpc_wiring_from_launch(&launch, register(), &[])
+            .unwrap()
+            .unwrap()
+            .lifecycle
+            .unwrap();
         assert_eq!(
-            rpc_wiring_from_launch(&launch, register(), &[]).unwrap(),
-            Some(RpcWiring {
-                name: "gain".into(),
-                lifecycle: true,
-                register: "_module_register/gain".into(),
-            })
+            start.wire,
+            RpcWire::Query {
+                key: "dimos/rpc/gain/_native_start".into()
+            }
         );
-        let nameless = serde_json::json!({"rpc": {"lifecycle": true}});
-        assert!(rpc_wiring_from_launch(&nameless, register(), &[]).is_err());
+        let half = serde_json::json!({"rpc": {"start": zenoh("gain/_native_start")}});
+        assert!(rpc_wiring_from_launch(&half, register(), &[]).is_err());
     }
 
     #[test]

@@ -353,16 +353,22 @@ impl Transport for ZenohTransport {
         let _ = self.qos.set(parse_channel_qos(qos));
     }
 
-    /// `ZenohRPC.serve_rpc`: a queryable on `dimos/rpc/<name>`.
+    /// `ZenohRPC.serve_rpc`: a queryable on the address's key.
     async fn serve_rpc(
         self: Arc<Self>,
-        name: String,
+        address: crate::rpc::RpcAddress,
         method: String,
         inbox: tokio::sync::mpsc::UnboundedSender<RpcCall>,
     ) -> io::Result<()> {
+        let crate::rpc::RpcWire::Query { key } = address.wire else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("rpc {} has no zenoh key to serve on", address.name),
+            ));
+        };
         let runtime = tokio::runtime::Handle::current();
         self.session
-            .declare_queryable(format!("dimos/rpc/{name}"))
+            .declare_queryable(key)
             .complete(true)
             .callback(move |query| {
                 // python's call_nowait marks its query with an attachment.

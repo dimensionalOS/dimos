@@ -417,15 +417,25 @@ class NativeModule(Module):
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
-            "rpc": {
-                "name": self._rpc_address,
-                "lifecycle": self.native_lifecycle,
-            },
+            "rpc": self._rpc_section(),
         }
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
+
+    def _rpc_section(self) -> dict[str, Any]:
+        """Where the process serves each rpc, so it never has to know how Python names them."""
+
+        def address(method: str) -> dict[str, str]:
+            name = f"{self._rpc_address}/{method}"
+            return {"name": name, **self.rpc.call_address(name)}
+
+        section: dict[str, Any] = {"calls": {m: address(m) for m in self.native_rpc_names()}}
+        if self.native_lifecycle:
+            section["start"] = address(NATIVE_START)
+            section["stop"] = address(NATIVE_STOP)
+        return section
 
     @rpc
     def start(self) -> None:

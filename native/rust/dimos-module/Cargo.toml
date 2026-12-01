@@ -20,7 +20,6 @@ serde = { version = "1", features = ["derive"] }
 # Without preserve_order a Value::Object is a BTreeMap, so parsing the stdin line
 # alphabetises every key before the config struct ever sees it.
 serde_json = { version = "1", features = ["preserve_order"] }
-sha1 = "0.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 url = "2"

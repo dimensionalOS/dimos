@@ -108,6 +108,10 @@ class RPCClient(Protocol):
 class RPCServer(Protocol):
     def serve_rpc(self, f: Callable, name: str) -> Callable[[], None]: ...  # type: ignore[type-arg]
 
+    def call_address(self, name: str) -> dict[str, str]:
+        """Where rpc ``name`` is served on the wire, for a process that serves it without this class."""
+        raise NotImplementedError
+
     def serve_module_rpc(self, module: RPCInspectable, name: str | None = None) -> None:
         for fname, fn in module.rpcs.items():
             # A native module's own process serves these at the same address.

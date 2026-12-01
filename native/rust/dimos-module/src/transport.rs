@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use crate::rpc::RpcCall;
+use crate::rpc::{RpcAddress, RpcCall};
 
 /// Per-channel delivery handed to a transport on `subscribe`. The transport
 /// calls it with each message's raw payload. Decode and routing happen inside.
@@ -71,17 +71,17 @@ pub trait Transport: Send + Sync + 'static {
     /// without per-topic QoS ignore it.
     fn set_publisher_qos(&self, _qos: &serde_json::Value) {}
 
-    /// Queue calls to rpc `name` on `inbox`; the default speaks python's pubsub rpc envelope.
+    /// Queue calls to the rpc at `address` on `inbox`; the default speaks python's pubsub rpc envelope.
     fn serve_rpc(
         self: Arc<Self>,
-        name: String,
+        address: RpcAddress,
         method: String,
         inbox: mpsc::UnboundedSender<RpcCall>,
     ) -> impl Future<Output = io::Result<()>> + Send
     where
         Self: Sized,
     {
-        crate::rpc::serve_over_pubsub(self, name, method, inbox)
+        crate::rpc::serve_over_pubsub(self, address, method, inbox)
     }
 }
 
@@ -105,7 +105,7 @@ pub(crate) trait DynTransport: Send + Sync + 'static {
     fn set_publisher_qos_dyn(&self, qos: &serde_json::Value);
     fn serve_rpc_dyn(
         self: Arc<Self>,
-        name: String,
+        address: RpcAddress,
         method: String,
         inbox: mpsc::UnboundedSender<RpcCall>,
     ) -> BoxFuture<'static, io::Result<()>>;
@@ -138,11 +138,11 @@ impl<T: Transport> DynTransport for T {
 
     fn serve_rpc_dyn(
         self: Arc<Self>,
-        name: String,
+        address: RpcAddress,
         method: String,
         inbox: mpsc::UnboundedSender<RpcCall>,
     ) -> BoxFuture<'static, io::Result<()>> {
-        Box::pin(self.serve_rpc(name, method, inbox))
+        Box::pin(self.serve_rpc(address, method, inbox))
     }
 }
 
@@ -177,10 +177,12 @@ impl Transport for SharedTransport {
 
     async fn serve_rpc(
         self: Arc<Self>,
-        name: String,
+        address: RpcAddress,
         method: String,
         inbox: mpsc::UnboundedSender<RpcCall>,
     ) -> io::Result<()> {
-        Arc::clone(&self.0).serve_rpc_dyn(name, method, inbox).await
+        Arc::clone(&self.0)
+            .serve_rpc_dyn(address, method, inbox)
+            .await
     }
 }

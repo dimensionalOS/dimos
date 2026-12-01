@@ -586,14 +586,13 @@ where
     subscribe_routes(transport.as_ref(), builder.routes).await?;
     let lifecycle = match &rpc {
         Some(rpc) => {
-            serve_rpcs::<M, T>(&transport, &rpc.name, builder.rpc_inbox).await?;
-            match rpc.lifecycle {
-                true => Some((
-                    serve_lifecycle_call(&transport, &rpc.name, crate::rpc::LIFECYCLE_START)
-                        .await?,
-                    serve_lifecycle_call(&transport, &rpc.name, crate::rpc::LIFECYCLE_STOP).await?,
+            serve_rpcs::<M, T>(&transport, &rpc.calls, builder.rpc_inbox).await?;
+            match &rpc.lifecycle {
+                Some((start, stop)) => Some((
+                    serve_lifecycle_call(&transport, start.clone(), "start").await?,
+                    serve_lifecycle_call(&transport, stop.clone(), "stop").await?,
                 )),
-                false => None,
+                None => None,
             }
         }
         None => None,
@@ -604,7 +603,7 @@ where
     module.setup().await;
     if let Some(rpc) = &rpc {
         let (transport, channel) = (Arc::clone(&transport), rpc.register.clone());
-        let registration = crate::rpc::registration(M::rpc_names(), rpc.lifecycle);
+        let registration = crate::rpc::registration(M::rpc_names(), rpc.lifecycle.is_some());
         tokio::spawn(async move {
             if let Err(e) = transport.publish_once_heard(&channel, registration).await {
                 error!(channel = %channel, error = %e, "failed to register with the wrapper");
@@ -690,19 +689,19 @@ where
 /// Serve the wrapper's start or stop call on a queue of its own.
 async fn serve_lifecycle_call<T: Transport>(
     transport: &Arc<T>,
-    rpc_name: &str,
-    method: &str,
+    address: crate::rpc::RpcAddress,
+    hook: &str,
 ) -> io::Result<mpsc::UnboundedReceiver<crate::rpc::RpcCall>> {
     let (tx, rx) = mpsc::unbounded_channel();
     Arc::clone(transport)
-        .serve_rpc(format!("{rpc_name}/{method}"), method.to_string(), tx)
+        .serve_rpc(address, hook.to_string(), tx)
         .await?;
     Ok(rx)
 }
 
 async fn serve_rpcs<M: Module, T: Transport>(
     transport: &Arc<T>,
-    rpc_name: &str,
+    calls: &HashMap<String, crate::rpc::RpcAddress>,
     inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
 ) -> io::Result<()> {
     if M::rpc_names().is_empty() {
@@ -715,12 +714,16 @@ async fn serve_rpcs<M: Module, T: Transport>(
         )
     })?;
     for method in M::rpc_names() {
+        // The wrapper reports the mismatch once the module registers its rpcs.
+        let Some(address) = calls.get(*method) else {
+            error!(
+                rpc = method,
+                "the python wrapper has no @native_rpc stub for this rpc"
+            );
+            continue;
+        };
         Arc::clone(transport)
-            .serve_rpc(
-                format!("{rpc_name}/{method}"),
-                method.to_string(),
-                inbox.clone(),
-            )
+            .serve_rpc(address.clone(), method.to_string(), inbox.clone())
             .await?;
     }
     Ok(())

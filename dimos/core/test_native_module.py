@@ -432,9 +432,22 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
     assert session["connect"] == ["tcp/192.0.2.10:7447"]
 
 
-def test_the_launch_line_names_the_rpc_address(monkeypatch) -> None:
+def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
-    assert rpc == {"name": "gain", "lifecycle": False}
+    assert rpc == {
+        "calls": {
+            "set_gain": {
+                "name": "gain/set_gain",
+                "request": "/rpc/gain/set_gain/req",
+                "response": "/rpc/gain/set_gain/res",
+            }
+        }
+    }
+
+
+def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "zenoh", StubRpcModule, instance_name="gain")["rpc"]
+    assert rpc["calls"]["set_gain"] == {"name": "gain/set_gain", "key": "dimos/rpc/gain/set_gain"}
 
 
 class StubLifecycleModule(NativeModule):
@@ -442,7 +455,9 @@ class StubLifecycleModule(NativeModule):
 
 
 def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
-    assert _launch(monkeypatch, "lcm", StubLifecycleModule)["rpc"]["lifecycle"] is True
+    rpc = _launch(monkeypatch, "lcm", StubLifecycleModule, instance_name="gain")["rpc"]
+    assert rpc["start"]["name"] == "gain/_native_start"
+    assert rpc["stop"]["name"] == "gain/_native_stop"
 
 
 def test_native_rpcs_need_the_stdin_line() -> None:

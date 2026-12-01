@@ -33,7 +33,7 @@ pub use dimos_module_macros::{native_config, rpc_methods, Module};
 pub use host::{host_main, HostSpec, ModuleEntry};
 pub use lcm::LcmTransport;
 pub use module::{run, Builder, Input, Io, Module, ModuleConfig, NativeConfig, NoConfig, Output};
-pub use rpc::{RpcError, RpcInbox};
+pub use rpc::{RpcAddress, RpcError, RpcInbox, RpcWire};
 pub use tf::{Lookup, Tf, Transform};
 pub use transport::{SharedTransport, Transport};
 pub use workers::worker_pool;
