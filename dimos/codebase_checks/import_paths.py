@@ -12,7 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import ast
 from pathlib import Path
+
+
+def is_type_checking(test: ast.expr) -> bool:
+    """True for the guard of `if TYPE_CHECKING:` or `if typing.TYPE_CHECKING:`."""
+    if isinstance(test, ast.Name):
+        return test.id == "TYPE_CHECKING"
+    return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
 
 
 def module_name(relative_path: Path) -> str:

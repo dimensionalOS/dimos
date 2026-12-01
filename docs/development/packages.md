@@ -15,7 +15,8 @@ the planned distributions. The boundary test applies the map to the current chec
 5. Packages plug into core through two folders that every package contributes to.
    Blueprints go in `dimos/registry/` and commands in `dimos/cli/plugins/`. Core lists
    the folders. Core never imports a package by name. Packages from outside the repository
-   keep the `dimos.blueprints` entry points.
+   keep the `dimos.blueprints` entry points. The two folders do not exist yet. Until they
+   do, add blueprints and commands the way you do today.
 6. `@skill` is part of core, so any package can offer skills without the agent. The general
    skill containers in `dimos/agents/skills/` stay in `dimos-agents` and use the capabilities
    they wrap as optional siblings.
@@ -71,7 +72,8 @@ uv run python -m dimos.codebase_checks.package_boundaries mapping
 uv run python -m dimos.codebase_checks.package_boundaries mapping --files
 ```
 
-The check reads tracked Python files under `dimos/` and `experimental/gateway/`.
+The check reads the Python files under `dimos/` and `experimental/gateway/` that git
+does not ignore.
 It counts runtime imports, including imports inside functions, and skips imports
 guarded by `TYPE_CHECKING`. A package can
 import any sibling it requires directly or transitively. Every other crossing
