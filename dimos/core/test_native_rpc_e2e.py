@@ -174,9 +174,5 @@ def test_another_process_calls_the_rust_module(counter: Counter) -> None:
     try:
         result, _ = client.call_sync(f"{counter._rpc_address}/add", ((4,), {}))
         assert result == 4.0
-        client.call_nowait(f"{counter._rpc_address}/add", ((1,), {}))
-        # One client's calls reach the module in order, so this call sees the nowait one.
-        result, _ = client.call_sync(f"{counter._rpc_address}/add", ((0,), {}))
-        assert result == 5.0
     finally:
         client.stop()

@@ -278,7 +278,7 @@ class NativeModuleConfig(ModuleConfig):
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
-# The rpcs the Rust SDK serves for its start and stop hooks; see `LIFECYCLE_START` in native/rust/dimos-module/src/rpc.rs.
+# The rpcs the Rust SDK serves for its start and stop hooks, at the addresses `_rpc_section` sends it.
 NATIVE_START = "_native_start"
 NATIVE_STOP = "_native_stop"
 # The `topics` key of the channel the process registers on once it serves its rpcs; see `MODULE_REGISTER` in rpc.rs.
