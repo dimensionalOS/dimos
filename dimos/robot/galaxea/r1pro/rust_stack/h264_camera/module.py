@@ -71,6 +71,9 @@ class R1ProH264CameraConfig(NativeModuleConfig):
     capture_buffers: int = Field(default=4, ge=2, le=32)
     frame_timeout_s: float = Field(default=2.0, gt=0)
     retry_s: float = Field(default=3.0, ge=0.1, le=60.0)
+    # Stamps further than this from dequeue are on another clock (Tegra VI head nodes run ~14.5 s off); raise it if a
+    # loaded system dequeues real frames later than this.
+    max_stamp_offset_s: float = Field(default=1.0, gt=0)
     stats_every_frames: int = Field(default=300, ge=1)
 
 

@@ -58,6 +58,9 @@ pub struct Config {
     /// Seconds between attempts to open a camera or encoder that is absent or busy.
     #[validate(range(min = 0.1, max = 60.0))]
     retry_s: f64,
+    /// A frame stamp further than this from its dequeue time is on another clock and is re-dated at dequeue.
+    #[validate(range(exclusive_min = 0.0))]
+    max_stamp_offset_s: f64,
     /// Frames between stats log lines.
     #[validate(range(min = 1))]
     stats_every_frames: i64,
@@ -184,21 +187,22 @@ fn stream(
         })?;
         let encoded = encoded?;
         // The wrist UVC driver stamps CLOCK_MONOTONIC; the Tegra VI head nodes stamp a clock ~14.5 s off it (seen on
-        // R36.3), which would date every frame in the future. A stamp over 1 s from now is taken as that: the frame is
-        // dated when it was dequeued instead.
-        let captured = if (dequeued.as_secs_f64() - stamped.as_secs_f64()).abs() > 1.0 {
-            if !off_clock_warned {
-                warn!(
-                    device = %config.device,
-                    offset_s = stamped.as_secs_f64() - dequeued.as_secs_f64(),
-                    "frame timestamps are not on CLOCK_MONOTONIC; stamping frames when dequeued"
-                );
-                off_clock_warned = true;
-            }
-            dequeued
-        } else {
-            stamped
-        };
+        // R36.3), which would date every frame in the future. A stamp over max_stamp_offset_s from now is taken as that:
+        // the frame is dated when it was dequeued instead.
+        let captured =
+            if (dequeued.as_secs_f64() - stamped.as_secs_f64()).abs() > config.max_stamp_offset_s {
+                if !off_clock_warned {
+                    warn!(
+                        device = %config.device,
+                        offset_s = stamped.as_secs_f64() - dequeued.as_secs_f64(),
+                        "frame timestamps are not on CLOCK_MONOTONIC; stamping frames when dequeued"
+                    );
+                    off_clock_warned = true;
+                }
+                dequeued
+            } else {
+                stamped
+            };
         frames += 1;
         if access_unit.is_empty() {
             dropped += 1;
