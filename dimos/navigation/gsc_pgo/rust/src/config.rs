@@ -264,10 +264,6 @@ pub struct Config {
     /// predicted standard deviations. Rule: 1 when the graph's and the closure's covariances are as stated; k > 1 widens
     /// both by k for covariances believed too small.
     pub closure_yank_gate_width: f64,
-    /// The yank gate weighs a closure's jump against the odometry chain's uncertainty alone, not the solved graph's: the
-    /// solved graph already trusts closures that no later closure has confirmed, so a first wrong one would veto the
-    /// right ones after it (false = the solved graph's).
-    pub closure_yank_gate_odometry_only: bool,
     /// Higher means more loops get past the yank gate: how many times the stated odometry error estimate the true drift
     /// may be, for the gate only (`yank_gate::yank_evidence`, the yank priced under a drift scale log-uniform in [1, this]);
     /// 1 = trust it, a yank costs z²/2. Rule: 1; a too-small odometry error estimate is fixed in robot_calibration.
@@ -523,7 +519,6 @@ impl Default for Config {
             submap_resolution: 0.1,
             closure_min_occupancy: 80,
             closure_yank_gate_width: 1.0,
-            closure_yank_gate_odometry_only: false,
             yank_slack: 1.0,
             closure_extension_skip_unreachable: true,
             closure_agreement_ruler_m: 0.15_f64.sqrt(),

@@ -154,8 +154,6 @@ class PGOConfig(NativeModuleConfig):
 
     # k (> 0) in the yank gate: confidence must clear 1 - exp(-z^2/2k^2), z = yank in predicted std devs (1 = covariances as stated)
     closure_yank_gate_width: float = 1.0
-    # weigh a closure's jump against the odometry chain alone, not the solved graph that trusts unconfirmed closures
-    closure_yank_gate_odometry_only: bool = False
     # higher means more loops get past the yank gate (how many times the stated odometry error the drift may be; 1 = trust it)
     yank_slack: float = 1.0
     # skip an extension candidate a full stack of scans could not carry

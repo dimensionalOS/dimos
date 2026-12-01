@@ -63,7 +63,6 @@ config! {
     submap_resolution: f64,
     closure_min_occupancy: i32,
     closure_yank_gate_width: f64,
-    closure_yank_gate_odometry_only: bool,
     yank_slack: f64,
     closure_extension_skip_unreachable: bool,
     closure_agreement_ruler_m: f64,

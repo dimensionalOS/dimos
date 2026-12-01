@@ -210,16 +210,12 @@ impl ClosureSearch {
         diag.target_overlap = model
             .as_ref()
             .map_or(0.0, |model| model.overlap(target_idx).0);
-        // the graph's covariance of the source's offset from this target, at the odometry error estimate in use
-        if let Some(model) = &model {
+        // the covariance of the source's offset from this target along the odometry chain alone, at the odometry error
+        // estimate in use: the solved graph already trusts closures no later closure has confirmed, so a first wrong one
+        // would veto the right ones after it (huge_l1: a wrong 77 m closure kept, the real 59 m start closure then at 250 sd)
+        let odometry_only = crate::loop_overlap::OverlapInputs { solved_relative_covariance: None, ..inputs };
+        if let Some(model) = odometry_only.overlap_model(source_id) {
             diag.innovation_covariance = model.relative(target_idx);
-        }
-        // the odometry chain's alone, not leaning on solved closures (`closure_yank_gate_odometry_only`)
-        if self.config.closure_yank_gate_odometry_only {
-            let odometry_only = crate::loop_overlap::OverlapInputs { solved_relative_covariance: None, ..inputs };
-            if let Some(model) = odometry_only.overlap_model(source_id) {
-                diag.innovation_covariance = model.relative(target_idx);
-            }
         }
     }
     /// The graph's covariance of the source's offset from each keyframe in `places` (`OverlapModel::relative`, as
