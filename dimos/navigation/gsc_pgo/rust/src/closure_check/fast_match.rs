@@ -175,6 +175,12 @@ impl ClosureSearch {
         }
         diag.icp_converged = icp.converged;
         diag.icp_iterations = icp.iterations;
+        // the fit's iterations are its cost (a promising fit runs them all, a bad one stops early): charged now that they
+        // are known, so the dispatch estimate covers the typical fast match, not the slowest
+        let per_iteration_point = self.config.deterministic_config.fast_match_scans_per_icp_iteration_point;
+        if let (Some(progress), true) = (&self.progress, per_iteration_point > 0.0) {
+            progress.round_started(per_iteration_point * icp.iterations as f64 * diag.dispatch_source_points as f64);
+        }
         diag.icp_stop = icp.stop.name();
         // where each puts the source keyframe
         let source_position = &self.key_poses.position(cur_idx);

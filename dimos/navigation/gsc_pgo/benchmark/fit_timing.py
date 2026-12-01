@@ -57,6 +57,7 @@ from scipy.optimize import nnls
 
 GROUPS = {
     "fast_match": [
+        "fast_match_scans_per_icp_iteration_point",
         "fast_match_scans_fixed_overhead",
         "fast_match_scans_per_keyframe",
         "fast_match_scans_per_point",
@@ -181,10 +182,26 @@ def main() -> None:
          old["solve_rounds_power"]), *_ = np.linalg.lstsq(X, np.log([r["measured_scans"] for r in solves]), rcond=None)
         old["solve_scans_scale"] = math.exp(ln_scale)
 
+    # the fast match's shape: fixed, per lookup keyframe, per point, per source point, per ICP iteration per source point
+    # (that last charged once the fit has run), non-negative least squares over every fast match with those inputs
+    FAST = ["fast_match_scans_fixed_overhead", "fast_match_scans_per_keyframe", "fast_match_scans_per_point",
+            "fast_match_scans_per_source_point", "fast_match_scans_per_icp_iteration_point"]
+    def fast_row(i: dict) -> list[float]:
+        src, tgt = i["source_points"], i["target_points"]
+        return [1.0, i["map_keyframes"], src + tgt, src, i["icp_iterations"] * src]
+    fasts = [r for r in every if r["job"] == "fast_match" and "icp_iterations" in r["inputs"]]
+    fast_rows = np.array([fast_row(r["inputs"]) for r in fasts], float).reshape(-1, len(FAST))
+    fast_fit = len(fasts) > len(FAST) and np.linalg.matrix_rank(fast_rows) == len(FAST)
+    if fast_fit:
+        coefficients, _ = nnls(fast_rows, np.array([r["measured_scans"] for r in fasts]))
+        old.update(zip(FAST, coefficients))
+
     def ratio(r: dict) -> float:
         i = r["inputs"]
         if r["job"] == COUNT:
             charge = per_candidate * i["scored"] + per_check * i["place_checks"]
+        elif r["job"] == "fast_match" and fast_fit and "icp_iterations" in i:
+            charge = sum(old[f] * x for f, x in zip(FAST, fast_row(i)))
         elif r["job"] == "solve" and i.get("closures") and "keyframes" in i:
             charge = solve_estimate(old, i)
         else:
@@ -223,6 +240,9 @@ def main() -> None:
         )
     if not shape_fit and solves:
         print(f"solve shape kept from {used.name}: {len(solves)} solves cannot determine its 5 parameters")
+    if fast_fit:
+        print("fast match shape (scans): " + ", ".join(f"{f.removeprefix('fast_match_scans_')} {old[f]:.3e}" for f in FAST)
+              + f", from {len(fasts)} fast matches (before the scale below)")
     print(f"look-alike count shape (scans): {per_candidate:.3e} per candidate, {per_check:.3e} per check, from {len(counts)} counts")
     print()
     print("| LET | runs | jobs | median ratio | largest | scale (fit-run overshoots) |")

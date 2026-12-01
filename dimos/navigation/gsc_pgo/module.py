@@ -64,6 +64,7 @@ class PGOConfig(NativeModuleConfig):
             "fast_match_scans_per_keyframe": 1.448251991030438e-07,
             "fast_match_scans_per_point": 7.970467536600849e-05,
             "fast_match_scans_per_source_point": 0.00019838511484150277,
+            "fast_match_scans_per_icp_iteration_point": 0.0,
             "parallel_fit_width": 1.0,
             "look_alike_count_scans_per_candidate": 0.0,
             "look_alike_count_scans_per_place_check": 0.0,

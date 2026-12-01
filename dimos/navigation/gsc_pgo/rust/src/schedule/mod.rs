@@ -198,6 +198,7 @@ impl GscPgo {
                     "fast_match_scans_per_keyframe" => &mut suggested.fast_match_scans_per_keyframe,
                     "fast_match_scans_per_point" => &mut suggested.fast_match_scans_per_point,
                     "fast_match_scans_per_source_point" => &mut suggested.fast_match_scans_per_source_point,
+                    "fast_match_scans_per_icp_iteration_point" => &mut suggested.fast_match_scans_per_icp_iteration_point,
                     "look_alike_count_scans_per_candidate" => &mut suggested.look_alike_count_scans_per_candidate,
                     "look_alike_count_scans_per_place_check" => &mut suggested.look_alike_count_scans_per_place_check,
                     "verification_scans_fixed_overhead" => &mut suggested.verification_scans_fixed_overhead,
@@ -235,6 +236,7 @@ impl GscPgo {
                 ("fast_match_scans_per_keyframe", c.deterministic_config.fast_match_scans_per_keyframe),
                 ("fast_match_scans_per_point", c.deterministic_config.fast_match_scans_per_point),
                 ("fast_match_scans_per_source_point", c.deterministic_config.fast_match_scans_per_source_point),
+                ("fast_match_scans_per_icp_iteration_point", c.deterministic_config.fast_match_scans_per_icp_iteration_point),
             ]),
             ("look_alike_count", vec![
                 ("look_alike_count_scans_per_candidate", c.deterministic_config.look_alike_count_scans_per_candidate),
