@@ -19,6 +19,7 @@ from __future__ import annotations
 from enum import IntEnum
 import json
 import threading
+import time
 from typing import Any
 
 from pydantic import Field
@@ -53,6 +54,7 @@ class G1ConnectionConfig(ModuleConfig):
     motion_mode: str = "ai"  # the motion-switcher service the locomotion client needs
     command_ttl_s: float = Field(default=0.3, gt=0.0)  # the robot stops this long after a command
     state_poll_hz: float = Field(default=5.0, gt=0.0)
+    state_max_age_s: float = Field(default=0.5, gt=0.0)  # older state closes the velocity gate
     transition_timeout_s: float = Field(default=10.0, gt=0.0)
     joint_state_hz: float = Field(default=50.0, gt=0.0)
 
@@ -77,6 +79,7 @@ class G1Connection(Module):
         self._loco: Any = None
         self._sdk_lock = threading.Lock()
         self._state: int | None = None
+        self._state_at = -float("inf")
         self._state_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._lowstate: Any = None
@@ -85,6 +88,21 @@ class G1Connection(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        self._stop_event.clear()
+        switcher, self._loco, self._lowstate = self._connect()
+        self._ensure_motion_mode(switcher)
+        logger.info(f"G1 locomotion controller is in {self.get_state()}")
+
+        self._threads = [
+            threading.Thread(target=self._state_loop, name="g1-loco-state", daemon=True),
+            threading.Thread(target=self._lowstate_loop, name="g1-lowstate", daemon=True),
+        ]
+        for thread in self._threads:
+            thread.start()
+        self.register_disposable(Disposable(self.cmd_vel.subscribe(self._on_cmd_vel)))
+
+    def _connect(self) -> tuple[Any, Any, Any]:
+        """The motion switcher, locomotion client and low-state subscriber."""
         # Lazy SDK imports - file must import cleanly outside the [unitree-dds] extra.
         from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import (  # type: ignore[import-not-found]
             MotionSwitcherClient,
@@ -103,26 +121,15 @@ class G1Connection(Module):
         ChannelFactoryInitialize(0, self.config.network_interface)
         switcher = MotionSwitcherClient()
         switcher.Init()
-        self._ensure_motion_mode(switcher)
-
-        self._loco = LocoClient()
-        self._loco.Init()
-        logger.info(f"G1 locomotion controller is in {self.get_state()}")
-
-        self._lowstate = ChannelSubscriber("rt/lowstate", LowState_)
-        self._lowstate.Init(None, 0)
-
-        self._stop_event.clear()
-        self._threads = [
-            threading.Thread(target=self._state_loop, name="g1-loco-state", daemon=True),
-            threading.Thread(target=self._lowstate_loop, name="g1-lowstate", daemon=True),
-        ]
-        for thread in self._threads:
-            thread.start()
-        self.register_disposable(Disposable(self.cmd_vel.subscribe(self._on_cmd_vel)))
+        loco = LocoClient()
+        loco.Init()
+        lowstate = ChannelSubscriber("rt/lowstate", LowState_)
+        lowstate.Init(None, 0)
+        return switcher, loco, lowstate
 
     @rpc
     def stop(self) -> None:
+        # Commands check the event under the SDK lock, so none follows this zero.
         self._stop_event.set()
         if self._loco is not None:
             self.stop_movement()
@@ -162,12 +169,17 @@ class G1Connection(Module):
 
     def _on_cmd_vel(self, twist: Twist) -> None:
         with self._state_lock:
-            walking = self._state == LocoState.WALKING
+            walking = (
+                self._state == LocoState.WALKING
+                and time.monotonic() - self._state_at <= self.config.state_max_age_s
+            )
         if walking:
-            self._set_velocity(twist.linear.x, twist.linear.y, twist.angular.z)
+            self._set_velocity(twist.linear.x, twist.linear.y, twist.angular.z, moving=True)
 
-    def _set_velocity(self, vx: float, vy: float, wz: float) -> None:
+    def _set_velocity(self, vx: float, vy: float, wz: float, moving: bool = False) -> None:
         with self._sdk_lock:
+            if moving and self._stop_event.is_set():
+                return
             code = self._loco.SetVelocity(vx, vy, wz, self.config.command_ttl_s)
         if code != 0:
             logger.warning(f"G1 SetVelocity returned {code}")
@@ -199,16 +211,20 @@ class G1Connection(Module):
         return False
 
     def _read_state(self) -> int | None:
-        with self._sdk_lock:
-            code, data = self._loco._Call(_API_GET_FSM_ID, "{}")
         state: int | None = None
-        if code == 0 and data:
-            state = int(json.loads(data)["data"])
-        else:
-            logger.warning(f"G1 state query failed: code={code}")
+        try:
+            with self._sdk_lock:
+                code, data = self._loco._Call(_API_GET_FSM_ID, "{}")
+            if code == 0 and data:
+                state = int(json.loads(data)["data"])
+            else:
+                logger.warning(f"G1 state query failed: code={code}")
+        except Exception as e:
+            logger.warning(f"G1 state query failed: {e}")
         with self._state_lock:
             changed = state != self._state
             self._state = state
+            self._state_at = time.monotonic()
         if changed and state is not None:
             self.loco_state.publish(Int32(state))
         return state
@@ -222,17 +238,20 @@ class G1Connection(Module):
         period = 1.0 / self.config.joint_state_hz
         count = len(G1_JOINT_NAMES)
         while not self._stop_event.is_set():
-            sample = self._lowstate.Read(period)
-            if sample is not None:
-                motors = sample.motor_state
-                self.joint_state.publish(
-                    JointState(
-                        name=G1_JOINT_NAMES,
-                        position=[float(motors[i].q) for i in range(count)],
-                        velocity=[float(motors[i].dq) for i in range(count)],
-                        effort=[float(motors[i].tau_est) for i in range(count)],
+            try:
+                sample = self._lowstate.Read(period)
+                if sample is not None:
+                    motors = sample.motor_state
+                    self.joint_state.publish(
+                        JointState(
+                            name=G1_JOINT_NAMES,
+                            position=[float(motors[i].q) for i in range(count)],
+                            velocity=[float(motors[i].dq) for i in range(count)],
+                            effort=[float(motors[i].tau_est) for i in range(count)],
+                        )
                     )
-                )
+            except Exception as e:
+                logger.warning(f"G1 low state read failed: {e}")
             self._stop_event.wait(period)
 
     def _ensure_motion_mode(self, switcher: Any) -> None:
