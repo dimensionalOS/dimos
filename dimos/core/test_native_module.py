@@ -473,7 +473,8 @@ def test_start_raises_when_the_process_exits_before_serving_its_rpcs() -> None:
 
 
 def test_start_raises_when_the_process_never_serves_its_rpcs() -> None:
-    module = StubLifecycleEchoModule(stdin_config=True, rpc_timeouts={"start": 0.5})
+    # The stub never says it is ready, so even a zero wait times out; nothing depends on machine speed.
+    module = StubLifecycleEchoModule(stdin_config=True, rpc_timeouts={"start": 0})
     try:
         with pytest.raises(TimeoutError, match="did not serve its rpcs"):
             module.start()
