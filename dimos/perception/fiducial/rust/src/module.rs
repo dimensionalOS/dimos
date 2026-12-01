@@ -491,3 +491,87 @@ impl<T> Latest<T> {
         self.dropped.swap(0, Ordering::Relaxed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detect::tests::{pinhole, render, settings, tilted_tag, HEIGHT, TAG_SIZE_M, WIDTH};
+    use lcm_msgs::builtin_interfaces::Time as VideoTime;
+    use rusty_h264_common::YuvFrame;
+    use rusty_h264_encoder::{Encoder, EncoderConfig};
+
+    #[test]
+    fn h264_packets_and_raw_images_both_come_out_as_tag_detections() {
+        let info = pinhole();
+        let truth = tilted_tag();
+        let luma = render(&info, &truth);
+        // no lookahead, so each frame comes out of the encoder as it goes in, as from a camera
+        let mut config = EncoderConfig::new(WIDTH, HEIGHT);
+        config.lookahead = 0;
+        let mut encoder = Encoder::new(config).unwrap();
+        let picture = YuvFrame {
+            width: WIDTH,
+            height: HEIGHT,
+            y: luma.clone(),
+            u: vec![128; WIDTH * HEIGHT / 4],
+            v: vec![128; WIDTH * HEIGHT / 4],
+        };
+        let mut decoder = VideoDecoder::new();
+        let mut frames = Vec::new();
+        for i in 0..3 {
+            let packet = CompressedVideo {
+                timestamp: VideoTime {
+                    sec: 100,
+                    nanosec: i * 33_000_000,
+                },
+                frame_id: "front_camera_optical".into(),
+                data: encoder.encode(&picture),
+                format: "h264".into(),
+            };
+            frames.push(
+                decoder
+                    .decode(&packet)
+                    .unwrap()
+                    .expect("one picture per packet"),
+            );
+        }
+        let image = Image {
+            header: Header {
+                seq: 0,
+                stamp: Time { sec: 100, nsec: 0 },
+                frame_id: "front_camera_optical".into(),
+            },
+            height: HEIGHT as i32,
+            width: WIDTH as i32,
+            encoding: "rgb8".into(),
+            is_bigendian: 0,
+            step: (WIDTH * 3) as i32,
+            data: luma.iter().flat_map(|v| [*v, *v, *v]).collect(),
+        };
+        frames.push(from_image(&image).unwrap());
+
+        let intrinsics = intrinsics(&info).unwrap();
+        let mut detector = TagDetector::new(settings());
+        for frame in frames {
+            let (observations, _) = detector
+                .detect(
+                    &frame.pixels,
+                    frame.width,
+                    frame.height,
+                    frame.width,
+                    &intrinsics,
+                )
+                .unwrap();
+            let msg = detections_message(&observations, &frame.frame_id, frame.stamp, TAG_SIZE_M);
+            assert_eq!(msg.header.frame_id, "front_camera_optical");
+            assert_eq!(msg.header.stamp.sec, 100);
+            assert_eq!(msg.detections.len(), 1);
+            let tag = &msg.detections[0];
+            assert_eq!(tag.id, "7");
+            let p = &tag.bbox.center.position;
+            let error = (nalgebra::Vector3::new(p.x, p.y, p.z) - truth.translation.vector).norm();
+            assert!(error < 0.01, "{error} m");
+            assert_eq!(tag.results[0].pose.pose, tag.bbox.center);
+        }
+    }
+}

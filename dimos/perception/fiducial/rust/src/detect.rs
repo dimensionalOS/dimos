@@ -173,7 +173,7 @@ fn camera_covariance(rotation: &Matrix3<f64>, body: &[[f64; 6]; 6]) -> [[f64; 6]
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::camera::intrinsics;
     use lcm_msgs::sensor_msgs::CameraInfo;
@@ -189,9 +189,9 @@ mod tests {
         [0, 0, 0, 1, 0, 0, 0, 0],
         [0, 0, 0, 0, 0, 0, 0, 0],
     ];
-    const WIDTH: usize = 1280;
-    const HEIGHT: usize = 720;
-    const TAG_SIZE_M: f64 = 0.16;
+    pub(crate) const WIDTH: usize = 1280;
+    pub(crate) const HEIGHT: usize = 720;
+    pub(crate) const TAG_SIZE_M: f64 = 0.16;
 
     /// Where a camera-frame point lands, by the CameraInfo's own model.
     fn project(info: &CameraInfo, point: &Vector3<f64>) -> [f64; 2] {
@@ -212,7 +212,7 @@ mod tests {
     }
 
     /// The tag with a one-cell white margin on a gray background, splatted from dense samples of its plane.
-    fn render(info: &CameraInfo, camera_from_tag: &Isometry3<f64>) -> Vec<u8> {
+    pub(crate) fn render(info: &CameraInfo, camera_from_tag: &Isometry3<f64>) -> Vec<u8> {
         let cell = TAG_SIZE_M / 8.0;
         let samples_per_cell = 60;
         let mut sum = vec![0u32; WIDTH * HEIGHT];
@@ -247,36 +247,48 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn finds_a_tilted_tag_and_its_pose_through_pinhole_and_fisheye_lenses() {
-        let pinhole = CameraInfo {
+    pub(crate) fn pinhole() -> CameraInfo {
+        CameraInfo {
             width: WIDTH as i32,
             height: HEIGHT as i32,
             distortion_model: "plumb_bob".into(),
             D: vec![0.0; 5],
             K: [607.0, 0.0, 640.0, 0.0, 607.0, 360.0, 0.0, 0.0, 1.0],
             ..Default::default()
-        };
-        let fisheye = CameraInfo {
-            distortion_model: "equidistant".into(),
-            D: vec![0.03, -0.005, 0.001, 0.0],
-            K: [486.0, 0.0, 641.0, 0.0, 486.0, 358.0, 0.0, 0.0, 1.0],
-            ..pinhole.clone()
-        };
-        // facing the camera (z toward it, y up), turned 30 degrees about the camera's y axis
-        let truth = Isometry3::from_parts(
+        }
+    }
+
+    /// Facing the camera (z toward it, y up), turned 30 degrees about the camera's y axis.
+    pub(crate) fn tilted_tag() -> Isometry3<f64> {
+        Isometry3::from_parts(
             Translation3::new(0.25, -0.1, 1.2),
             UnitQuaternion::from_axis_angle(&Vector3::y_axis(), 30f64.to_radians())
                 * flip_y_and_z(),
-        );
-        let mut detector = TagDetector::new(Settings {
+        )
+    }
+
+    pub(crate) fn settings() -> Settings {
+        Settings {
             tag_size_m: TAG_SIZE_M,
             decimation: 1,
             threads: 1,
             max_hamming: 0,
             min_side_px: 10.0,
             max_reprojection_px: 1.0,
-        });
+        }
+    }
+
+    #[test]
+    fn finds_a_tilted_tag_and_its_pose_through_pinhole_and_fisheye_lenses() {
+        let pinhole = pinhole();
+        let fisheye = CameraInfo {
+            distortion_model: "equidistant".into(),
+            D: vec![0.03, -0.005, 0.001, 0.0],
+            K: [486.0, 0.0, 641.0, 0.0, 486.0, 358.0, 0.0, 0.0, 1.0],
+            ..pinhole.clone()
+        };
+        let truth = tilted_tag();
+        let mut detector = TagDetector::new(settings());
         for info in [pinhole, fisheye] {
             let image = render(&info, &truth);
             let (observations, rejected) = detector
