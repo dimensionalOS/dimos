@@ -16,16 +16,14 @@
 """The M20: one blueprint for the real robot and its simulation, picked with ``--choice M20Mode=...``.
 
 ``real`` (default) runs on the robot on its own Rust drivers with dimSLAM, the voxel map, MLS planning, local planner,
-follower and continuous relocalization, with its own choices (M20Joints, M20Walker, M20BodyImu, M20Cameras,
-M20Slam). ``sim`` drives the simulated walking M20 with the same navigation stack to a clicked goal.
+follower and continuous relocalization, with its own choices (M20Joints, M20Walker, M20BodyImu, M20Cameras). ``sim`` drives the simulated walking M20 with the same navigation stack to a clicked goal.
 ``sim-bench`` is ``sim`` with one nav-bench case driven against it (``dimos nav-bench`` runs it).
 
 Real mode runs the M20 on its own Rust drivers, with no vendor DrDDS stack: dimSLAM in place of the vendor LIO.
 
 AOS (a ``dimos host`` tagged ``board=aos``) runs the body IMU, the cameras and, with ``--choice M20Joints=controller``, the
 motor-bus joint state and batteries (the M20 controller; needs rl_deploy with the ecan shim). NOS (``board=nos``) takes the Airys' multicast
-on its own lidar NIC and runs one driver per Airy, dimSLAM and the dock detector beside them (``--choice M20Slam=gos``
-runs dimSLAM on GOS instead). Everything else runs on the machine that starts the run (GOS): the ray tracer, planners
+on its own lidar NIC and runs one driver per Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the ray tracer, planners
 and relocalization.
 
 Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto ``lidar_imu``), each in its own frame
@@ -70,7 +68,6 @@ from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.body_imu_sniff.module import M20BodyImuSniff
 from dimos.robot.deeprobotics.m20.cmd_vel.module import M20CmdVel
 from dimos.robot.deeprobotics.m20.constants import (
-    GOS_SLAM_CPUS,
     MAP_FRAME,
     NOS_SLAM_CPUS,
     PLANNER_VIZ_HZ,
@@ -399,17 +396,8 @@ _m20_real = autoconnect(
             "off": autoconnect(),
         },
     ),
-    # nos: dimSLAM beside the lidar drivers on NOS; gos: on GOS. Either reads the raw sweeps on lidar / lidar_imu
-    ChoiceAtom(
-        name="M20Slam",
-        default="nos",
-        choices={
-            "nos": m20_dim_slam(cpus=NOS_SLAM_CPUS)
-            .remappings([(DimSlam, "imu", "lidar_imu")])
-            .hosted(tags=NOS),
-            "gos": m20_dim_slam(cpus=GOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]),
-        },
-    ),
+    # dimSLAM beside the lidar drivers on NOS (their NIC, its free A76 cores), reading the raw sweeps on lidar / lidar_imu
+    m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # the robot's links on tf and its model for viewers, from whichever joint state the run has, as m20
     UrdfManager.blueprint(model=M20_MODEL),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map every 2nd cloud keeps m20's one per sweep

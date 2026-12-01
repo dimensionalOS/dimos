@@ -43,7 +43,7 @@ from dimos.robot.deeprobotics.m20.blueprints.m20 import (
     m20_relocalization,
 )
 from dimos.robot.deeprobotics.m20.connection import M20Connection
-from dimos.robot.deeprobotics.m20.constants import GOS_SLAM_CPUS, NOS_SLAM_CPUS
+from dimos.robot.deeprobotics.m20.constants import NOS_SLAM_CPUS
 from dimos.robot.deeprobotics.m20.rerun import m20_nav_overrides, m20_nav_static
 from dimos.simulation.m20_sim.world import SIM_M20, STEP_LIMIT
 from dimos.spec.utils import Spec
@@ -133,19 +133,16 @@ def test_the_dock_detector_reads_the_lidars_raw_sweeps() -> None:
         assert atoms[name].kwargs["fused_multiply_add"] is True
 
 
-@pytest.mark.parametrize("slam", ["nos", "gos"])
-def test_dimslam_reads_the_raw_sweeps_and_the_map_reads_its_deskewed_cloud(slam: str) -> None:
-    blueprint = _solid(M20Slam=slam)
+def test_dimslam_runs_on_nos_reads_the_raw_sweeps_and_the_map_reads_its_deskewed_cloud() -> None:
+    blueprint = _solid()
     placement = _placement(blueprint)
-    assert placement["dimslam"] == slam
+    assert placement["dimslam"] == "nos"
     assert _readers(blueprint, "lidar") == {"dimslam"}
     assert _readers(blueprint, "lidar_imu") == {"dimslam"}
     assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "premapmodule"}
     assert _topic(blueprint, "dimslam", "odometry") == "slam_odom"
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
-    assert atoms["dimslam"].kwargs["cpus"] == list(
-        NOS_SLAM_CPUS if slam == "nos" else GOS_SLAM_CPUS
-    )
+    assert atoms["dimslam"].kwargs["cpus"] == list(NOS_SLAM_CPUS)
 
 
 @pytest.mark.parametrize("joints", ["standing", "controller"])
@@ -232,7 +229,6 @@ def test_dimslam_runs_on_nos_a76_cores() -> None:
     "choices",
     [
         {},
-        {"M20Slam": "gos"},
         {"M20Joints": "controller"},
         {"M20Walker": "rl_deploy"},
         {"M20Walker": "controller"},
