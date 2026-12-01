@@ -82,7 +82,7 @@ For a new profile, the role you supply becomes the opening of `SKILL.md`. Two Ma
 
 Keep task instructions in `SKILL.md` and reusable Python behavior in `modules/`. The starter file and its Python class take their names from the profile, for example `piper_snack_sorter.py` and `PiperSnackSorter`. Each new conversation receives the profile instructions and paths of the Python modules present at creation, including while disconnected. Before repeating an inline script, the agent checks inventory for an existing RPC. If it needs a new operation, it can write a parameterized RPC in a profile module and deploy it for the next attempt. Restart the module after editing its source to run the changes. Each module is deployed as a single file and can import installed packages.
 
-The starter is idle until you uncomment its delivery example. On a blueprint with the Go2 planner, call `watch_next_delivery("packing bench")` before sending a navigation goal. The module listens to `goal_reached`, `odom`, and `color_image`. Arrival clears the watch. If navigation ends early, it publishes the last known robot pose on `missed_delivery_at` so a map or dispatch module can mark where the delivery stopped. It also calls `notify()` to wake the conversation that deployed it with the destination, last known location, and latest available camera frame. The agent can inspect the scene and decide whether to retry or request help. The harness shows class and RPC docstrings in its inventory.
+The starter is an idle `AgentModule`. Add the RPCs and stream handlers your deployment needs. The [runtime guide](/docs/usage/agent/runtime.md) includes a working RPC that notifies the conversation.
 
 Up and Down move between form fields. Within the role text, the arrows move between lines, including wrapped lines. At the first or last line, they move to the previous or next field. Tab and Shift+Tab also move between controls.
 
@@ -142,6 +142,20 @@ Jobs shows every job as a lane over the last and next 12 hours, with a mark per 
 | Up | With an empty editor, bring your queued messages back for editing |
 | Ctrl-C | Clear the editor. With an empty editor, detach; the conversation keeps running |
 
+## Use a skill
+
+Type `/skill:NAME [REQUEST]` to load a skill before the agent starts your request. For example:
+
+```text
+/skill:dimensional build a perception blueprint
+```
+
+Slash completion lists available skills alongside terminal commands. The harness reads the full `SKILL.md` and supplies its instructions and base directory with your request before calling the model. Your message keeps the slash text in the conversation history, followed by one loaded-skill entry. Click that entry or use `/expand` to see its contents. Unknown or unreadable skills report an error without starting a model turn.
+
+Bundled skills live in `dimos/agents/harness/skills/`. Add your own at `~/.local/share/dimos/agent/skills/NAME/SKILL.md`, with `name` and `description` in YAML frontmatter. A skill directory can also contain `scripts/`, `references/`, and `assets/`; the agent resolves their relative paths from that directory. When `XDG_DATA_HOME` is set, the user skills directory is `$XDG_DATA_HOME/dimos/agent/skills/`. Your skill replaces a bundled skill with the same name.
+
+The gateway watches both skill directories. When you add, remove, or rename a skill, or edit its description, slash completion updates in connected terminals and the next model call uses the refreshed list. Each explicit invocation reads the current skill instructions.
+
 ## Run the gateway as a service
 
 On a robot, run the gateway as the systemd user service `dimos-agent.service`, so it starts without a terminal and restarts when it fails:
@@ -150,7 +164,7 @@ On a robot, run the gateway as the systemd user service `dimos-agent.service`, s
 dimos agent service install
 ```
 
-`install` writes `~/.config/systemd/user/dimos-agent.service`, stops a gateway that `dimos agent` started, and enables and starts the service. The unit runs `dimos agent gateway` from this checkout's `.venv`, with the checkout as its working directory. It keeps the `PATH` of the shell that ran `install`, so the service finds the same Node. It also keeps that shell's `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` when they are set, so the service and your terminals use the same directories.
+`install` writes `~/.config/systemd/user/dimos-agent.service`, stops a gateway that `dimos agent` started, and enables and starts the service. The unit runs `dimos agent gateway` from this checkout's `.venv`, with the checkout as its working directory. It keeps the `PATH` of the shell that ran `install`, so the service finds the same Node. It also keeps that shell's `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` when they are set, so the service and your terminals use the same directories.
 
 systemd runs a user service only while you are logged in, unless lingering is on for your user. `install` prints a note when lingering is off. To start the gateway at boot, turn lingering on:
 
@@ -188,7 +202,7 @@ A running gateway keeps the build it started with. After a rebuild, `dimos agent
 |---|---|---|
 | `~/.config/dimos/agent/` | gateway | `auth.json` and `config.json`, copied once from `~/.dimcode` when it exists |
 | `~/.config/dimos/agent/models.json` | you | Optional provider overrides in pi's `models.json` format, such as a base URL |
-| `~/.config/dimos/agent/skills/` | you | Your own skills, one `NAME/SKILL.md` each. The agent lists them after the bundled ones in `dimos/agents/harness/skills/`. |
+| `~/.local/share/dimos/agent/skills/` | you | Your own skills, one `NAME/SKILL.md` each. The agent lists them after the bundled ones in `dimos/agents/harness/skills/`. |
 | `~/.config/dimos/agent/profiles/` | you | Custom profile skill directories, including their Python modules |
 | `~/.config/systemd/user/dimos-agent.service` | `dimos agent service install` | The service unit |
 | `~/.local/state/dimos/agent/agent.sqlite` | gateway | Conversations, entries, tasks, submissions and documents, including jobs and the event and trajectory positions |

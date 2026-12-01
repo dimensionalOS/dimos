@@ -30,6 +30,7 @@ import importlib.util
 import json
 import marshal
 from pathlib import Path
+import re
 import shutil
 import sys
 import threading
@@ -146,21 +147,14 @@ def _is_profile_module(path: Path) -> bool:
     """Recognize a profile skill in any configured root, including an SDK caller's root."""
     if path.suffix != ".py" or path.parent.name != "modules":
         return False
-    skill = path.parent.parent / "SKILL.md"
     try:
-        with skill.open(encoding="utf-8") as stream:
-            if stream.readline().rstrip() != "---":
-                return False
-            lines: list[str] = []
-            for line in stream:
-                if line.rstrip() == "---":
-                    header = yaml.safe_load("".join(lines))
-                    metadata = header.get("dimos") if isinstance(header, dict) else None
-                    return isinstance(metadata, dict) and isinstance(metadata.get("id"), str)
-                lines.append(line)
+        text = (path.parent.parent / "SKILL.md").read_text(encoding="utf-8")
+        match = re.match(r"^---[ \t]*\n(.*?)^---[ \t]*(?:\n|$)", text, re.MULTILINE | re.DOTALL)
+        header = yaml.safe_load(match[1]) if match else None
     except (FileNotFoundError, yaml.YAMLError):
-        pass
-    return False
+        return False
+    metadata = header.get("dimos") if isinstance(header, dict) else None
+    return isinstance(metadata, dict) and isinstance(metadata.get("id"), str)
 
 
 def _revision(name: str, module: str) -> int | None:

@@ -30,9 +30,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+import shlex
 from typing import TYPE_CHECKING, Any, cast
 
 import typer
+
+from dimos.memory.utils.time_window import RecordingWindow
+from dimos.utils.data import generated_sibling, resolve_named_path, writable_data_path
 
 # Heavy dimos imports are deferred (TYPE_CHECKING / inside functions) so that
 # `dimos map --help` stays fast. See test_cli_startup.py.
@@ -105,7 +109,7 @@ def pose_fill_db(
     """
     from dimos.memory.store.sqlite import SqliteStore
 
-    dest_p = Path(dest_path)
+    dest_p = writable_data_path(dest_path)
     if dest_p.exists():
         raise FileExistsError(
             f"{dest_p} already exists — refusing to append into it (stale rows would "
@@ -113,7 +117,7 @@ def pose_fill_db(
         )
 
     written: dict[str, int] = {}
-    with SqliteStore(path=str(src_path), must_exist=True) as src:
+    with SqliteStore(path=str(src_path), read_only=True) as src:
         available = src.list_streams()
         names = streams if streams is not None else available
         if target not in names:
@@ -124,6 +128,7 @@ def pose_fill_db(
         if missing:
             raise ValueError(f"streams not found in source dataset: {missing}")
 
+        window = RecordingWindow.from_store(src, seek, duration)
         # Validate the full selection before creating a destination that would block retries.
         with SqliteStore(path=str(dest_path)) as dest:
             for name in names:
@@ -136,15 +141,12 @@ def pose_fill_db(
                 # the source blob still resolves); plain metadata for everything else.
                 if name == target:
                     rows: Iterable[Observation[Any]] = pose_fill(
-                        src.stream(name).from_time(seek or None).to_time(duration).order_by("ts"),
-                        src.stream(pose_source)
-                        .from_time(seek or None)
-                        .to_time(duration)
-                        .order_by("ts"),
+                        window.apply(src.stream(name)).order_by("ts"),
+                        window.apply(src.stream(pose_source)).order_by("ts"),
                         tolerance=tolerance,
                     )
                 else:
-                    rows = src.stream(name).from_time(seek or None).to_time(duration).order_by("ts")
+                    rows = window.apply(src.stream(name)).order_by("ts")
 
                 scalar = src_b.data_type in (int, float)
                 n = 0
@@ -186,10 +188,8 @@ def main(
     ),
 ) -> None:
     """Copy a recording, baking nearest pose_source poses into the target stream."""
-    from dimos.utils.data import resolve_named_path
-
     src = resolve_named_path(dataset, ".db")
-    dest = Path(out) if out else src.with_name(f"{src.stem}_posed.db")
+    dest = Path(out) if out else generated_sibling(src.with_name(f"{src.stem}_posed.db"))
     names = [s.strip() for s in streams.split(",")] if streams else None
     print(f"pose-filling {src.name}: {target!r} <- nearest {pose_source!r} (±{tolerance}s)")
     written = pose_fill_db(
@@ -205,7 +205,8 @@ def main(
     for name, n in written.items():
         print(f"  {name}: {n}")
     print(f"wrote {dest}")
-    print(f"now run: dimos map global {dest.stem} --pgo")
+    command = shlex.join(["dimos", "mem", "summary", str(dest.resolve())])
+    print(f"now run: {command}")
 
 
 if __name__ == "__main__":

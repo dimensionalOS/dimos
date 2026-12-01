@@ -74,7 +74,6 @@ results/
 /assets/model-cache/
 /assets/agent/memory.txt
 /assets/teleop_certs/
-/misc/fresh-ubuntu-tests/cache
 
 # Default output of `dimos apriltag`
 /apriltags.pdf
@@ -83,6 +82,16 @@ results/
 
 # Memory autorecord
 recording*.db
+
+# Generated premaps, point-cloud exports, and timestamped premap backups
+*.map.db
+*.map.*.db
+*_map.db
+# Atomic premap saves and SQLite sidecars
+*.map.db.tmp
+*.map.db-*
+*.map.db.tmp-*
+*_map.db-*
 
 # Rerun recordings
 *.rrd

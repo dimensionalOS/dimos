@@ -4,7 +4,7 @@ import type { Facts } from "#dimos/agents/shared/protocol/runtime/context.ts";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { RuntimeClient } from "#dimos/agents/harness/dimos/client.ts";
 import type { Profiles } from "#dimos/agents/harness/profiles/catalog.ts";
-import { bindProfile } from "#dimos/agents/harness/profiles/context.ts";
+import { BoundProfileDoc } from "#dimos/agents/harness/profiles/context.ts";
 import { defineDoc } from "@earendil-works/pi-durable";
 import { writeBaseline } from "#dimos/agents/harness/context/baseline.ts";
 
@@ -77,7 +77,7 @@ export class Conversations {
           ownership: { kind: "ownerless" },
           agent: { model, thinkingLevel, cwd: cwd ?? workspace },
           init: async (tx, id) => {
-            await bindProfile(tx, id, bound);
+            Object.assign(await tx.doc(BoundProfileDoc, id), bound);
             await writeBaseline(tx, id, { ...system, ...gateway });
             const doc = await tx.doc(CreatedDoc);
             doc.created[request] = id;

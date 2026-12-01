@@ -26,12 +26,12 @@ lands.
 from __future__ import annotations
 
 from pathlib import Path
-import subprocess
 from typing import TYPE_CHECKING, Any
 
 import typer
 
-from dimos.utils.executable import find_executable
+from dimos.memory.utils.time_window import RecordingWindow
+from dimos.utils.executable import find_executable, spawn_detached
 
 if TYPE_CHECKING:
     from dimos.memory.stream import Stream
@@ -79,7 +79,7 @@ def main(
     from dimos.robot.unitree.go2.connection import _camera_info_static
 
     db_path = resolve_dataset(dataset)
-    store = open_store(db_path)
+    store = open_store(db_path, read_only=True)
     if out is None:
         out = Path.cwd() / f"{db_path.stem}.rrd"
     cam_info = _camera_info_static()
@@ -93,9 +93,9 @@ def main(
     assert not isinstance(pinhole, list)
     rr.log("world/camera", pinhole, static=True)
 
-    with store:
-        color_image = store.stream("color_image", Image).from_time(seek or None).to_time(duration)
-        lidar = store.stream("lidar", PointCloud2).from_time(seek or None).to_time(duration)
+    def log_streams() -> None:
+        window = RecordingWindow.from_store(store, seek, duration)
+        lidar = window.apply(store.stream("lidar", PointCloud2)) if "lidar" in store.streams else ()
 
         # Pass 1: robot base pose over time (from lidar.pose).
         for lidar_obs in lidar:
@@ -110,7 +110,11 @@ def main(
                 ),
             )
 
+        if "color_image" not in store.streams:
+            return
+
         # Pass 2: camera pose + image per color_image frame.
+        color_image = window.apply(store.stream("color_image", Image))
         n_img = color_image.count()
         for i, img_obs in enumerate(color_image):
             rr.set_time(TIMELINE, timestamp=img_obs.ts)
@@ -147,8 +151,9 @@ def main(
         # Each 3D detection gets its own entity path so it persists from its
         # ts onward — earlier detections stay visible as new ones appear.
         # Color by ts (turbo) across the recording's full image-time range.
-        ts_min = color_image.first().ts
-        ts_max = color_image.last().ts
+        # The shared window can end before the camera's first frame.
+        ts_min = color_image.first().ts if n_img else 0.0
+        ts_max = color_image.last().ts if n_img else 0.0
         ts_span = ts_max - ts_min if ts_max > ts_min else 1.0
         n_det = 0
         for det_obs in pipeline.transform(xf):
@@ -240,12 +245,14 @@ def main(
                 n_updates += 1
             print(f"tracks: {len(seen_tracks)} unique, {n_updates} updates")
 
+    with store:
+        log_streams()
     rr.rerun_shutdown()  # flush + close the .rrd before opening it
     print(f"wrote {out}")
     if no_gui:
         print(f"open with: rerun {out}")
     else:
-        subprocess.Popen([find_executable("rerun") or "rerun", str(out)])
+        spawn_detached([find_executable("rerun") or "rerun", str(out)])
 
 
 if __name__ == "__main__":

@@ -1,85 +1,92 @@
-import type { TUI } from "@earendil-works/pi-tui";
-import { CURSOR_MARKER, Editor, Input, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import {
+  CURSOR_MARKER,
+  Editor,
+  Input,
+  matchesKey,
+  truncateToWidth,
+  wrapTextWithAnsi,
+  type TUI,
+} from "@earendil-works/pi-tui";
 import { wordWrapLine } from "@earendil-works/pi-tui/dist/components/editor.js";
 import { getSelectListTheme } from "@earendil-works/pi-coding-agent";
-import type { Profile, ProfileDraft, ProfileOptions } from "#dimos/agents/shared/protocol/profiles.ts";
+import {
+  GENERAL_PROFILE,
+  profileSelections,
+  type Profile,
+  type ProfileDraft,
+  type ProfileOptions,
+} from "#dimos/agents/shared/protocol/profiles.ts";
 import { ProfileChoices } from "#dimos/agents/frontends/tui/menu/lib/profile-choices.ts";
 import { accent, muted, red } from "#dimos/agents/frontends/tui/style.ts";
 import { clean, cleanMultiline } from "#dimos/agents/shared/view-models/text.ts";
 
-type ChoiceField = "blueprints" | "availableSkills" | "alwaysLoadedSkills";
-const FOCUS = [
-  "name",
-  "description",
-  "role",
-  "blueprints",
-  "availableSkills",
-  "alwaysLoadedSkills",
-  "cancel",
-  "save",
-] as const;
-const LABELS = {
+import { menuPanel } from "#dimos/agents/frontends/tui/menu/lib/layout.ts";
+type ChoiceField = (typeof profileSelections)[number];
+const formFields = ["name", "description", "role", ...profileSelections] as const;
+const fields = [...formFields, "cancel", "save"] as const;
+const labels = {
+  name: "Name *",
+  description: "Description",
+  role: "Role",
   blueprints: "Blueprints",
   availableSkills: "Available skills",
   alwaysLoadedSkills: "Always loaded skills",
 };
-type ChoicesState = { kind: "loading" } | { kind: "ready"; value: ProfileOptions } | { kind: "failed"; error: string };
+const placeholders = { name: "Give this profile a name", description: "A short description" };
+type EditorOptions = {
+  tui: TUI;
+  profile: Profile | null;
+  save(profile: ProfileDraft, confirmed?: Profile): void;
+  cancel(): void;
+};
+
+function input(placeholder: string, value: string): Input {
+  const field = new Input({ prompt: "  ", placeholder, placeholderStyle: muted });
+  field.setValue(value);
+  field.handleInput("\x05");
+  return field;
+}
+
+const otherMode = {
+  blueprints: null,
+  availableSkills: "alwaysLoadedSkills",
+  alwaysLoadedSkills: "availableSkills",
+} as const;
 
 export class ProfileEditor {
-  private readonly options: {
-    tui: TUI;
-    profile: Profile | null;
-    save: (profile: ProfileDraft, confirmed?: Profile) => void;
-    cancel: () => void;
-  };
-  private readonly name = new Input({ prompt: "  ", placeholder: "Give this profile a name", placeholderStyle: muted });
-  private readonly description = new Input({
-    prompt: "  ",
-    placeholder: "A short description",
-    placeholderStyle: muted,
-  });
+  private readonly options: EditorOptions;
+  private readonly draft: ProfileDraft;
+  private readonly inputs: Record<"name" | "description", Input>;
   private readonly role: Editor;
-  private readonly selections: Pick<ProfileDraft, ChoiceField>;
-  private choices: ChoicesState = { kind: "loading" };
-  private picker: { field: ChoiceField; view: ProfileChoices } | null = null;
-  private focused = 0;
-  private scroll = 0;
+  private catalog?: ProfileOptions;
+  private notice = "Loading choices…";
+  private picker?: ProfileChoices;
+  private focus = 0;
   private roleWidth = 58;
-  private nameError = "";
+  private missingName = false;
   private error = "";
   private saving = false;
-  private conflict: Profile | null = null;
+  private conflict?: Profile;
 
-  constructor(options: ProfileEditor["options"]) {
+  constructor(options: EditorOptions) {
     this.options = options;
-    const profile = options.profile;
-    this.name.setValue(profile?.name ?? "");
-    this.name.handleInput("\x05");
-    this.description.setValue(profile?.description ?? "");
-    this.description.handleInput("\x05");
-    this.name.onSubmit = () => {
-      this.focused = 1;
-    };
-    this.description.onSubmit = () => {
-      this.focused = 2;
+    const { id: _id, ...defaults } = GENERAL_PROFILE;
+    this.draft = structuredClone(options.profile ?? { ...defaults, name: "", description: "" });
+    this.inputs = {
+      name: input(placeholders.name, this.draft.name),
+      description: input(placeholders.description, this.draft.description),
     };
     this.role = new Editor(options.tui, { borderColor: muted, selectList: getSelectListTheme() }, { paddingX: 1 });
-    this.role.setText(profile?.role ?? "");
-    this.selections = {
-      blueprints: [...(profile?.blueprints ?? [])],
-      availableSkills: [...(profile?.availableSkills ?? [])],
-      alwaysLoadedSkills: [...(profile?.alwaysLoadedSkills ?? [])],
-    };
+    this.role.setText(this.draft.role);
   }
 
   setOptions(options: ProfileOptions): void {
-    this.choices = { kind: "ready", value: options };
-    this.refreshPicker();
+    this.catalog = options;
+    this.notice = "";
   }
 
   setOptionsError(error: string): void {
-    this.choices = { kind: "failed", error };
-    this.refreshPicker();
+    this.notice = error && `Choices unavailable. ${error}`;
   }
 
   setError(error: string): void {
@@ -93,240 +100,148 @@ export class ProfileEditor {
   }
 
   handleInput(data: string): void {
-    if (this.conflict !== null) {
-      if (matchesKey(data, "y") || matchesKey(data, "shift+y")) {
-        const confirmed = this.conflict;
-        this.conflict = null;
-        this.submit(confirmed);
-      } else if (matchesKey(data, "n") || matchesKey(data, "shift+n") || matchesKey(data, "escape")) {
-        this.conflict = null;
-      }
+    const key = (name: Parameters<typeof matchesKey>[1]) => matchesKey(data, name);
+    if (this.conflict) {
+      const current = this.conflict;
+      if (key("y") || key("shift+y")) {
+        this.conflict = undefined;
+        this.submit(current);
+      } else if (key("n") || key("shift+n") || key("escape")) this.conflict = undefined;
       return;
     }
-    if (this.picker !== null) {
-      this.picker.view.handleInput(data);
-      return;
-    }
-    if (matchesKey(data, "escape")) {
-      this.options.cancel();
-      return;
-    }
+    if (this.picker) return this.picker.handleInput(data);
+    if (key("escape")) return this.options.cancel();
     if (this.saving) return;
-    if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
-      this.focused = (this.focused + (matchesKey(data, "tab") ? 1 : -1) + FOCUS.length) % FOCUS.length;
-      return;
+    if (key("ctrl+s")) return this.submit();
+    const field = fields[this.focus]!;
+    if (key("tab") || key("shift+tab")) {
+      this.focus = (this.focus + (key("tab") ? 1 : -1) + fields.length) % fields.length;
+    } else if (key("up") || key("down")) {
+      if (field === "role" && this.canMoveInRole(key("up"))) return this.role.handleInput(data);
+      this.focus = Math.max(0, Math.min(fields.length - 1, this.focus + (key("up") ? -1 : 1)));
+    } else if (field === "role") this.role.handleInput(key("enter") ? "\n" : data);
+    else if (field === "name" || field === "description") {
+      if (key("enter")) this.focus++;
+      else this.inputs[field].handleInput(data);
+    } else if (key("enter") || data === " ") {
+      if (field === "save") this.submit();
+      else if (field === "cancel") this.options.cancel();
+      else this.openPicker(field);
     }
-    if (matchesKey(data, "up") || matchesKey(data, "down")) {
-      if (FOCUS[this.focused] === "role") {
-        const { line, col } = this.role.getCursor();
-        const lines = this.role.getLines();
-        const chunks = wordWrapLine(lines[line] ?? "", Math.max(1, this.roleWidth - 2 * this.role.getPaddingX()));
-        const atBoundary = matchesKey(data, "up")
-          ? line === 0 && col < (chunks[1]?.startIndex ?? Infinity)
-          : line === lines.length - 1 && col >= (chunks.at(-1)?.startIndex ?? 0);
-        if (!atBoundary) {
-          this.role.handleInput(data);
-          return;
-        }
-      }
-      this.focused = Math.max(0, Math.min(FOCUS.length - 1, this.focused + (matchesKey(data, "down") ? 1 : -1)));
-      return;
-    }
-    if (matchesKey(data, "ctrl+s")) {
-      this.submit();
-      return;
-    }
-    const focused = FOCUS[this.focused];
-    switch (focused) {
-      case "name":
-        this.name.handleInput(data);
-        if (this.name.getValue().trim()) this.nameError = "";
-        break;
-      case "description":
-        this.description.handleInput(data);
-        break;
-      case "role":
-        this.role.handleInput(matchesKey(data, "enter") ? "\n" : data);
-        break;
-      case "blueprints":
-      case "availableSkills":
-      case "alwaysLoadedSkills":
-        if (matchesKey(data, "enter") || data === " ") this.openPicker(focused);
-        break;
-      case "cancel":
-        if (matchesKey(data, "enter") || data === " ") this.options.cancel();
-        break;
-      case "save":
-        if (matchesKey(data, "enter") || data === " ") this.submit();
-        break;
-    }
+  }
+
+  private canMoveInRole(up: boolean): boolean {
+    const { line, col } = this.role.getCursor();
+    const lines = this.role.getLines();
+    if (up ? line > 0 : line < lines.length - 1) return true;
+    const chunks = wordWrapLine(lines[line] ?? "", Math.max(1, this.roleWidth - 2 * this.role.getPaddingX()));
+    return up ? col >= (chunks[1]?.startIndex ?? Infinity) : col < (chunks.at(-1)?.startIndex ?? 0);
   }
 
   render(width: number, height: number): string[] {
-    if (this.conflict !== null)
+    if (this.conflict)
       return [
         ...wrapTextWithAnsi(accent("Changes were made to fields you edited. Overwrite those changes?"), width),
-        "",
         ...wrapTextWithAnsi("Y overwrite · N or Esc keep editing", width),
       ].slice(0, height);
-    if (this.picker !== null) return this.picker.view.render(width, height);
-    const focused = FOCUS[this.focused];
-    const label = (key: typeof focused, text: string) => (key === focused ? accent(`› ${text}`) : `  ${text}`);
-    this.name.focused = focused === "name";
-    this.description.focused = focused === "description";
-    this.role.focused = focused === "role";
-    this.role.borderColor = this.role.focused ? accent : muted;
-    const roleWidth = Math.max(3, width - 2);
-    this.roleWidth = roleWidth;
-    const roleRows = height >= 30 ? 5 : 3;
-    const roleLines = this.role.focused
-      ? this.role.render(roleWidth).slice(1, -1)
-      : wrapTextWithAnsi(
-          cleanMultiline(this.role.getExpandedText()) || muted("Describe this agent's role and instructions."),
-          roleWidth - 2,
-        ).map((line) => ` ${line}`);
-    const cursor = roleLines.findIndex((line) => line.includes(CURSOR_MARKER));
-    const roleStart = Math.max(0, cursor - roleRows + 1);
-    const roleVisible = roleLines.slice(roleStart, roleStart + roleRows);
-    while (roleVisible.length < roleRows) roleVisible.push("");
-    const border = (more: boolean, direction: string) =>
-      this.role.borderColor(
-        more ? `${direction} more ${"─".repeat(Math.max(0, roleWidth - 7))}` : "─".repeat(roleWidth),
-      );
-    const sections = [
-      [
-        label("name", "Name *"),
-        ...(this.name.focused
-          ? this.name.render(width)
-          : [`  ${clean(this.name.getValue()) || muted("Give this profile a name")}`]),
-        ...(this.nameError ? [`  ${red(this.nameError)}`] : []),
-      ],
-      [
-        label("description", "Description"),
-        ...(this.description.focused
-          ? this.description.render(width)
-          : [`  ${clean(this.description.getValue()) || muted("A short description")}`]),
-      ],
-      [
-        label("role", "Role"),
-        ...[border(roleStart > 0, "↑"), ...roleVisible, border(roleStart + roleRows < roleLines.length, "↓")].map(
-          (line) => `  ${line}`,
-        ),
-      ],
-      ...(["blueprints", "availableSkills", "alwaysLoadedSkills"] as const).map((field) => [
-        label(field, LABELS[field]),
-        `  ${focused === field ? accent("[ Choose… ]") : muted("[ Choose… ]")} ${this.selectionText(field)}`,
-      ]),
-    ];
-    const title = this.options.profile === null ? "Create profile" : "Edit profile";
-    const button = this.saving ? "Saving…" : this.options.profile === null ? "Create profile" : "Save changes";
-    const header = [accent(title), muted("Name is required. All other fields are optional."), ""];
+    if (this.picker) return this.picker.render(width, height);
+    const focused = fields[this.focus];
+    const title = this.options.profile ? "Edit profile" : "Create profile";
+    const sections = formFields.map((field) => {
+      const active = field === focused;
+      const label = active ? accent(`› ${labels[field]}`) : `  ${labels[field]}`;
+      if (field === "name" || field === "description") {
+        const box = this.inputs[field];
+        box.focused = active;
+        const value = active ? box.render(width)[0] : `  ${clean(box.getValue()) || muted(placeholders[field])}`;
+        return [
+          label,
+          value ?? "",
+          ...(field === "name" && this.missingName && !box.getValue().trim() ? [red("  Enter a name.")] : []),
+        ];
+      }
+      if (field === "role") {
+        this.role.focused = active;
+        this.roleWidth = Math.max(3, width - 2);
+        const rows = active
+          ? this.role.render(this.roleWidth).slice(1, -1)
+          : wrapTextWithAnsi(
+              cleanMultiline(this.role.getExpandedText()) || muted("Describe this agent's role and instructions."),
+              this.roleWidth,
+            );
+        const limit = height >= 30 ? 5 : 3;
+        const cursor = rows.findIndex((row) => row.includes(CURSOR_MARKER));
+        const start = Math.max(0, cursor - limit + 1);
+        return [label, ...rows.slice(start, start + limit).map((row) => `  ${row}`)];
+      }
+      const values = this.draft[field];
+      return [
+        label,
+        `  [ Choose… ] ${values.length ? clean(`${values.length} selected · ${values.join(", ")}`) : muted("None selected")}`,
+      ];
+    });
+    const button = (field: typeof focused, text: string) => (field === focused ? accent : muted)(`[ ${text} ]`);
     const footer = [
-      ...wrapTextWithAnsi(this.error ? red(clean(this.error)) : "", width).slice(0, 2),
-      `  ${focused === "cancel" ? accent("[ Cancel ]") : muted("[ Cancel ]")}  ${focused === "save" ? accent(`[ ${button} ]`) : muted(`[ ${button} ]`)}`,
+      ...wrapTextWithAnsi(red(clean(this.error)), width).slice(0, 2),
+      `  ${button("cancel", "Cancel")}  ${button("save", this.saving ? "Saving…" : this.options.profile ? "Save changes" : title)}`,
       muted("↑/↓ fields · Tab / Shift+Tab · Ctrl+S save · Esc cancel"),
-      muted(
-        focused === "role"
-          ? "↑/↓ text lines, then fields at ends · Enter newline"
-          : focused === "name" || focused === "description"
-            ? "Enter next field"
-            : "Enter opens choices or activates a button",
-      ),
     ];
-    const body = sections.flat();
-    const available = Math.max(1, height - header.length - footer.length);
-    const selectedSection = Math.min(this.focused, sections.length - 1);
-    const start = sections.slice(0, selectedSection).flat().length;
-    const end = start + (sections[selectedSection]?.length ?? 0);
-    this.scroll = Math.min(this.scroll, Math.max(0, body.length - available));
-    if (start < this.scroll) this.scroll = start;
-    if (end > this.scroll + available) this.scroll = Math.max(0, end - available);
-    return [...header, ...body.slice(this.scroll, this.scroll + available), ...footer]
-      .slice(0, height)
-      .map((line) => truncateToWidth(line, width));
-  }
-
-  private selectionText(field: ChoiceField): string {
-    const values = this.selections[field];
-    return values.length === 0 ? muted("None selected") : clean(`${values.length} selected · ${values.join(", ")}`);
+    const focusLine = sections.slice(0, this.focus + 1).flat().length;
+    if (height < 1) return [];
+    return [
+      truncateToWidth(accent(title), width),
+      ...menuPanel(width, height - 1, sections.flat(), footer, focusLine - 1),
+    ];
   }
 
   private pickerData(field: ChoiceField) {
-    const options = this.choices.kind === "ready" ? this.choices.value : null;
+    const other = otherMode[field];
     const catalog =
       field === "blueprints"
-        ? (options?.blueprints ?? []).map((name) => ({ name, description: "" }))
-        : (options?.skills ?? []);
-    const choices = new Map(catalog.map((choice) => [choice.name, { ...choice }]));
-    const saved =
-      field === "blueprints"
-        ? this.selections.blueprints
-        : [...this.selections.availableSkills, ...this.selections.alwaysLoadedSkills];
-    for (const name of saved)
-      if (!choices.has(name)) choices.set(name, { name, description: "Saved selection · not in current catalog" });
-    const other = field === "availableSkills" ? "alwaysLoadedSkills" : "availableSkills";
-    if (field !== "blueprints")
-      for (const name of this.selections[other]) {
-        const choice = choices.get(name);
-        if (choice) choice.description = `${LABELS[other]} · choosing moves it here. ${choice.description}`;
-      }
-    const notice =
-      this.choices.kind === "loading"
-        ? "Loading choices…"
-        : this.choices.kind === "failed"
-          ? `Choices unavailable. ${this.choices.error}`
-          : field === "blueprints" && options?.blueprintsError
-            ? `Blueprints unavailable. ${options.blueprintsError}`
-            : "";
-    return { choices: [...choices.values()], notice };
-  }
-
-  private refreshPicker(): void {
-    if (this.picker !== null) this.picker.view.setChoices(this.pickerData(this.picker.field));
-  }
-
-  private openPicker(field: ChoiceField): void {
-    this.picker = {
-      field,
-      view: new ProfileChoices({
-        title: LABELS[field],
-        ...this.pickerData(field),
-        selected: this.selections[field],
-        hint:
-          field === "blueprints"
-            ? "Choose the blueprints this profile expects."
-            : field === "availableSkills"
-              ? "Available when needed. Selecting moves skills out of always loaded."
-              : "Loaded before the first response. Selecting moves skills out of available.",
-        done: (selected) => {
-          this.selections[field] = selected;
-          if (field !== "blueprints") {
-            const other = field === "availableSkills" ? "alwaysLoadedSkills" : "availableSkills";
-            this.selections[other] = this.selections[other].filter((name) => !selected.includes(name));
-          }
-          this.picker = null;
-        },
-      }),
+        ? this.catalog?.blueprints.map((name) => ({ name, description: "" }))
+        : this.catalog?.skills;
+    const items = new Map(catalog?.map(({ name, description }) => [name, description]));
+    for (const name of [...this.draft[field], ...(other ? this.draft[other] : [])]) {
+      if (!items.has(name)) items.set(name, "Saved selection · not in current catalog");
+    }
+    if (other)
+      for (const name of this.draft[other])
+        items.set(name, `${labels[other]} · choosing moves it here. ${items.get(name)}`);
+    return {
+      choices: Array.from(items, ([name, description]) => ({ name, description })),
+      notice:
+        this.notice ||
+        (field === "blueprints" && this.catalog?.blueprintsError
+          ? `Blueprints unavailable. ${this.catalog.blueprintsError}`
+          : ""),
     };
   }
 
+  private openPicker(field: ChoiceField): void {
+    this.picker = new ProfileChoices({
+      catalog: () => this.pickerData(field),
+      title: labels[field],
+      selected: this.draft[field],
+      done: (selected) => {
+        this.draft[field] = selected;
+        const other = otherMode[field];
+        if (other) this.draft[other] = this.draft[other].filter((name) => !selected.includes(name));
+        this.picker = undefined;
+      },
+    });
+  }
+
   private submit(confirmed?: Profile): void {
-    const name = this.name.getValue();
+    const name = this.inputs.name.getValue();
     if (!name.trim()) {
-      this.nameError = "Enter a name.";
-      this.focused = 0;
+      this.missingName = true;
+      this.focus = 0;
       return;
     }
-    this.error = "";
     this.saving = true;
+    this.error = "";
     this.options.save(
-      {
-        ...(this.options.profile === null ? {} : { id: this.options.profile.id }),
-        name,
-        description: this.description.getValue(),
-        role: this.role.getExpandedText(),
-        ...this.selections,
-      },
+      { ...this.draft, name, description: this.inputs.description.getValue(), role: this.role.getExpandedText() },
       confirmed,
     );
   }

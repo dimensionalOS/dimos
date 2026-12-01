@@ -1,121 +1,80 @@
-import { Input, SelectList, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { getSelectListTheme } from "@earendil-works/pi-coding-agent";
+import { Input, matchesKey, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { accent, amber, muted } from "#dimos/agents/frontends/tui/style.ts";
 import { clean } from "#dimos/agents/shared/view-models/text.ts";
+import { columns, menuList, menuPanel } from "#dimos/agents/frontends/tui/menu/lib/layout.ts";
 
-type Choice = { name: string; description: string };
+import type { SkillSummary as Choice } from "#dimos/agents/shared/protocol/skills.ts";
 type Catalog = { choices: readonly Choice[]; notice: string };
 
 export class ProfileChoices {
-  private readonly options: Catalog & {
-    title: string;
-    hint: string;
-    selected: readonly string[];
-    done: (selected: string[]) => void;
-  };
-  private catalog: Catalog;
+  private readonly options: { title: string; catalog(): Catalog; done(selected: string[]): void };
   private readonly selected: Set<string>;
   private readonly search = new Input({ prompt: "Search: ", placeholder: "Type to filter", placeholderStyle: muted });
+  private cursor?: string;
   private doneFocused = false;
-  private list: SelectList;
-  private rows = 8;
 
-  constructor(options: ProfileChoices["options"]) {
+  constructor(options: ProfileChoices["options"] & { selected: readonly string[] }) {
     this.options = options;
-    this.catalog = options;
     this.selected = new Set(options.selected);
-    this.list = new SelectList([], this.rows, getSelectListTheme());
-    this.rebuild();
   }
 
-  setChoices(catalog: Catalog): void {
-    this.catalog = catalog;
-    this.rebuild();
+  private filtered(choices: readonly Choice[]) {
+    const query = this.search.getValue().toLowerCase();
+    const matches = choices.filter(({ name, description }) => `${name} ${description}`.toLowerCase().includes(query));
+    const index = Math.max(
+      0,
+      matches.findIndex(({ name }) => name === this.cursor),
+    );
+    return { matches, index };
   }
 
   handleInput(data: string): void {
-    if (matchesKey(data, "escape")) {
-      this.options.done([...this.selected]);
-      return;
-    }
-    if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
+    const key = (name: Parameters<typeof matchesKey>[1]) => matchesKey(data, name);
+    if (key("escape") || (this.doneFocused && (key("enter") || data === " ")))
+      return this.options.done([...this.selected]);
+    if (key("tab") || key("shift+tab")) {
       this.doneFocused = !this.doneFocused;
       return;
     }
-    if (matchesKey(data, "enter") || data === " ") {
-      if (this.doneFocused) this.options.done([...this.selected]);
-      else this.toggle();
-    } else if (matchesKey(data, "up") || matchesKey(data, "down")) {
-      this.doneFocused = false;
-      this.list.handleInput(data);
+    this.doneFocused = false;
+    const { matches, index } = this.filtered(this.options.catalog().choices);
+    if (key("up") || key("down")) {
+      if (matches.length) this.cursor = matches[(index + (key("up") ? -1 : 1) + matches.length) % matches.length]?.name;
+    } else if (key("enter") || data === " ") {
+      const choice = matches[index];
+      if (!choice) return;
+      if (this.selected.has(choice.name)) this.selected.delete(choice.name);
+      else this.selected.add(choice.name);
     } else {
-      this.doneFocused = false;
       this.search.handleInput(data);
-      this.rebuild(false);
+      this.cursor = undefined;
     }
   }
 
   render(width: number, height: number): string[] {
     this.search.focused = !this.doneFocused;
-    const header = [
-      accent(this.options.title),
-      ...wrapTextWithAnsi(muted(this.options.hint), width),
-      "",
-      ...this.search.render(width),
-      muted(`${this.selected.size} selected`),
-      ...wrapTextWithAnsi(this.catalog.notice ? amber(clean(this.catalog.notice)) : "", width).slice(0, 2),
-    ];
-    const item = this.list.getSelectedItem();
-    const description = item?.description ?? "";
+    const { choices, notice } = this.options.catalog();
+    const { matches, index } = this.filtered(choices);
+    const header = [accent(this.options.title), ...this.search.render(width), muted(`${this.selected.size} selected`)];
+    if (notice) header.push(...wrapTextWithAnsi(amber(clean(notice)), width).slice(0, 2));
     const footer = [
-      ...wrapTextWithAnsi(muted(clean(description)), width).slice(0, 2),
-      "",
-      this.doneFocused ? accent("[ Done ]") : muted("[ Done ]"),
+      ...wrapTextWithAnsi(muted(clean(matches[index]?.description ?? "")), width).slice(0, 2),
+      (this.doneFocused ? accent : muted)("[ Done ]"),
       muted("Enter / Space toggle · Esc back with selections"),
       muted("Type to filter · ↑/↓ move · Tab Done"),
     ];
-    const rows = Math.max(1, height - header.length - footer.length - 1);
-    if (rows !== this.rows) {
-      this.rows = rows;
-      this.rebuild();
-    }
-    const list =
-      item === null
-        ? [muted(this.catalog.choices.length === 0 ? "  No choices available" : "  No matching choices")]
-        : this.list.render(width);
-    const body = [...list];
-    while (body.length < this.rows + 1) body.push("");
-    return [...header, ...body, ...footer].slice(0, height).map((line) => truncateToWidth(line, width));
-  }
-
-  private filtered(): readonly Choice[] {
-    const query = this.search.getValue().toLowerCase();
-    return this.catalog.choices.filter((choice) =>
-      `${choice.name} ${choice.description}`.toLowerCase().includes(query),
+    const body = menuList(
+      matches,
+      index,
+      Math.max(1, height - header.length - footer.length),
+      ({ name, description }) => {
+        const label = `${this.selected.has(name) ? "[x]" : "[ ]"} ${clean(name)}`;
+        return width >= 50 && description
+          ? columns(label, muted(clean(description)), Math.min(32, Math.floor(width / 2)))
+          : label;
+      },
     );
-  }
-
-  private toggle(): void {
-    const item = this.list.getSelectedItem();
-    if (item === null) return;
-    if (this.selected.has(item.value)) this.selected.delete(item.value);
-    else this.selected.add(item.value);
-    this.rebuild();
-  }
-
-  private rebuild(preserve = true): void {
-    const current = preserve ? this.list.getSelectedItem()?.value : undefined;
-    const items = this.filtered().map((choice) => ({
-      value: choice.name,
-      label: `${this.selected.has(choice.name) ? "[x]" : "[ ]"} ${clean(choice.name)}`,
-      description: clean(choice.description),
-    }));
-    this.list = new SelectList(items, this.rows, getSelectListTheme());
-    this.list.setSelectedIndex(
-      Math.max(
-        0,
-        items.findIndex((item) => item.value === current),
-      ),
-    );
+    if (!body.length) body.push(muted(choices.length ? "  No matching choices" : "  No choices available"));
+    return menuPanel(width, height, [...header, ...body], footer);
   }
 }

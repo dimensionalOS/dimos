@@ -6,6 +6,7 @@ import { agentPaths } from "#dimos/agents/gateway/config/paths.ts";
 import type { Command, CommandContext } from "#dimos/agents/cli/commands/base.ts";
 import { runConversations } from "#dimos/agents/cli/commands/conversations.ts";
 import { runGatewayCommand } from "#dimos/agents/cli/commands/gateway.ts";
+import { profileInputs } from "#dimos/agents/gateway/config/profile-inputs.ts";
 import { printRun } from "#dimos/agents/cli/commands/run.ts";
 import { runStatus } from "#dimos/agents/cli/commands/status.ts";
 import { runStop } from "#dimos/agents/cli/commands/stop.ts";
@@ -15,6 +16,7 @@ import { ensureGateway } from "#dimos/agents/cli/process.ts";
 
 const USAGE = `dimos agent [--profile NAME | --conversation ID] [--view] [--cwd DIR] open a terminal (a new conversation without --conversation)
 dimos agent run [--profile NAME | --conversation ID] [--cwd DIR] [--json] PROMPT submit one input and print the answer, as JSON lines with --json
+dimos agent profile-inputs DIRECTORY                              print the files needed to stage a profile in an eval
 dimos agent conversations                                         list conversations, newest first
 dimos agent gateway [--daemon]                                    run the gateway, in the background with --daemon
 dimos agent status [--json]                                       the gateway, DimOS, conversations, modules, jobs, streams
@@ -27,6 +29,13 @@ const commands: ReadonlyMap<string, Command> = new Map([
   ["version", runVersion],
   ["conversations", runConversations],
   ["run", printRun],
+  [
+    "profile-inputs",
+    async ({ args, paths, bundledSkillsDir }) => {
+      process.stdout.write(JSON.stringify(await profileInputs(args, paths, bundledSkillsDir)) + "\n");
+      return 0;
+    },
+  ],
 ]);
 
 function conversationId(value: string | undefined): ConversationId | null {

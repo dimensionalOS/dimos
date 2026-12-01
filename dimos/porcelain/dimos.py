@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import atexit
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import importlib
 import inspect
 import threading
@@ -128,6 +128,54 @@ class Dimos:
             self._source.invalidate(module_class.__name__)
             self._coordinator.restart_module(module_class, reload_source=reload_source)
 
+    def restart_instance(
+        self,
+        name: str,
+        *,
+        reload_source: bool = True,
+        config: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Restart one running module by its instance name (``robot0/go2connection`` in a
+        namespace, else the lowercase class name), e.g. so a changed config takes effect.
+
+        Args:
+            name: The instance name, as the coordinator keys it.
+            reload_source: If True (default), reload the module's source file.
+            config: Config fields (name -> value) merged over the module's config first.
+        """
+        with self._lock:
+            if self._source is None:
+                raise RuntimeError("No modules are running")
+            if self._source.is_remote:
+                assert isinstance(self._source, RemoteModuleSource)
+                self._source.restart_module_by_name(
+                    name, reload_source=reload_source, config=config
+                )
+                return
+            assert isinstance(self._source, LocalModuleSource)
+            assert self._coordinator is not None
+            self._coordinator.restart_module(name, reload_source=reload_source, config=config)
+            self._source.invalidate(name)
+
+    def unload_instance(self, name: str) -> None:
+        """Stop and remove one running module by its instance name (``robot0/go2connection`` in a namespace, else
+        the lowercase class name).
+
+        Args:
+            name: The instance name, as the coordinator keys it.
+        """
+        with self._lock:
+            if self._source is None:
+                raise RuntimeError("No modules are running")
+            if self._source.is_remote:
+                assert isinstance(self._source, RemoteModuleSource)
+                self._source.unload_module_by_name(name)
+                return
+            assert isinstance(self._source, LocalModuleSource)
+            assert self._coordinator is not None
+            self._coordinator.unload_module(name)
+            self._source.invalidate(name)
+
     def unload(self, module_class: type[ModuleBase]) -> None:
         """Stop and remove a running module.
 
@@ -200,7 +248,7 @@ class Dimos:
             matches: list[str] = []
             unavailable: list[str] = []
             for descriptor in source.list_module_descriptors():
-                deployed_name = descriptor.rpc_name or descriptor.class_name
+                deployed_name = descriptor.display_name
                 if instance_name is not None and deployed_name != instance_name:
                     continue
                 if not required.issubset(descriptor.rpc_names):
@@ -269,7 +317,7 @@ class Dimos:
         if isinstance(target, (ModuleInfo, RpcInfo)):
             return target
         if isinstance(target, RpcCall):
-            return self._find_rpc(target.remote_name, target.rpc_name)
+            return self._find_rpc(target.instance_name, target.rpc_name)
         if not isinstance(target, str):
             return self._find_module(self._module_instance_name(target))
 
@@ -310,7 +358,7 @@ class Dimos:
 
     def _module_instance_name(self, module: str | ModuleHandle) -> str:
         proxy = self.get_module(module) if isinstance(module, str) else module
-        return proxy.remote_name
+        return proxy.instance_name
 
     def _require_source(self) -> ModuleSource:
         if self._source is None:
@@ -467,7 +515,7 @@ def _load_module_class(descriptor: ModuleDescriptor) -> type[ModuleBase] | None:
 
 
 def _describe_module(descriptor: ModuleDescriptor) -> ModuleInfo:
-    instance_name = descriptor.rpc_name or descriptor.class_name
+    instance_name = descriptor.display_name
     module_class = _load_module_class(descriptor)
 
     rpc_infos: list[RpcInfo] = []

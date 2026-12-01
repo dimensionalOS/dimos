@@ -4,7 +4,7 @@ import { ProfileDraftSchema, findProfile } from "#dimos/agents/shared/protocol/p
 import { ProfileError } from "#dimos/agents/harness/profiles/files.ts";
 import { boundProfile, skillInstructions } from "#dimos/agents/harness/profiles/context.ts";
 import { Type } from "typebox";
-import { agentTool } from "#dimos/agents/harness/tools/lib/tool.ts";
+import { agentTool, textResult } from "#dimos/agents/harness/tools/lib/tool.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 
 export function profileTool(profiles: Profiles): AgentTool<"profile"> {
@@ -19,34 +19,29 @@ export function profileTool(profiles: Profiles): AgentTool<"profile"> {
     }),
     execute: async (args, api, context) => {
       try {
-        let result: unknown;
         switch (args.op) {
           case "list":
-            result = profiles.catalog();
-            break;
+            return textResult(JSON.stringify(profiles.catalog()));
           case "get": {
-            const catalog = profiles.catalog();
-            result = findProfile(catalog.profiles, args.name ?? "");
+            const result = findProfile(profiles.catalog().profiles, args.name ?? "");
             if (result === undefined) throw new ProfileError(`Unknown profile ${args.name ?? ""}.`);
-            break;
+            return textResult(JSON.stringify(result));
           }
           case "save":
             if (args.profile === undefined) throw new ProfileError("save needs a complete profile definition.");
-            result = await profiles.save(args.profile, context);
-            break;
+            return textResult(JSON.stringify(await profiles.save(args.profile, context)));
           case "read_skill": {
             const bound = await boundProfile(api, api.conversationId, context);
             // The private profile skill can share its name with a reusable skill from another root.
             const skill = bound.skills.findLast((skill) => skill.name === args.name);
             if (skill === undefined)
               throw new ProfileError(`No profile skill ${args.name ?? ""} in this conversation.`);
-            return { output: [{ type: "text", text: skillInstructions(skill) }], details: {} };
+            return textResult(skillInstructions(skill));
           }
         }
-        return { output: [{ type: "text", text: JSON.stringify(result) }], details: {} };
       } catch (error) {
         if (!(error instanceof ProfileError)) throw error;
-        return { output: [{ type: "text", text: error.message }], isError: true, details: {} };
+        return textResult(error.message, true);
       }
     },
   });

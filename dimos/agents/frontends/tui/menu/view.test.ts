@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { ProcessTerminal, TuiMainScreen, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { Status } from "#dimos/agents/shared/protocol/status.ts";
@@ -167,16 +167,32 @@ function conversation(id: number, profile = GENERAL_PROFILE): ConversationRow {
     updatedAt: epochMs(id),
   };
 }
+const { down, up, enter, escape } = keys;
+
+async function press(menu: MenuView, ...inputs: string[]): Promise<void> {
+  for (const input of inputs) menu.handleInput(input);
+  await tick();
+}
+function profileMenu(t: TestContext, ...args: Parameters<typeof fixture>) {
+  const f = fixture(...args);
+  const menu = f.open();
+  t.after(() => menu.dispose());
+  return {
+    ...f,
+    menu,
+    text: (width?: number) => text(menu, width),
+    press: (...keys: string[]) => press(menu, ...keys),
+  };
+}
 const piper = { ...GENERAL_PROFILE, id: "piper", name: "Piper", role: "Sort snacks" };
 
 for (const width of [60, 120]) {
   test(`profile opens definition and vertical actions, using arrows without Tab at width ${width}`, async (t) => {
-    const f = fixture([GENERAL_PROFILE, piper], { conversations: [conversation(2, piper), conversation(3, piper)] });
-    const menu = f.open();
-    t.after(() => menu.dispose());
-    presses(menu, keys.down, 2);
-    menu.handleInput(keys.enter);
-    const rendered = text(menu, width);
+    const f = profileMenu(t, [GENERAL_PROFILE, piper], {
+      conversations: [conversation(2, piper), conversation(3, piper)],
+    });
+    await f.press(down, down, enter);
+    const rendered = f.text(width);
     assert.match(rendered, /Profiles › Piper/);
     assert.match(rendered, /Sort snacks/);
     assert.match(
@@ -184,19 +200,13 @@ for (const width of [60, 120]) {
       /› Start new conversation\n\s+Resume latest conversation #3\n\s+Edit profile\n\s+Set as default/,
     );
     assert(!rendered.includes("Setup"));
-    menu.handleInput(keys.right);
-    assert.match(text(menu, width), /› Start new conversation/);
-    menu.handleInput(keys.down);
-    menu.handleInput(keys.enter);
-    await tick();
+    f.menu.handleInput(keys.right);
+    assert.match(f.text(width), /› Start new conversation/);
+    await f.press(down, enter);
     assert.equal(f.attached(), 3);
-    presses(menu, keys.down, 2);
-    menu.handleInput(keys.enter);
-    await tick();
+    await f.press(down, down, enter);
     assert.deepEqual(f.calls, ["default piper"]);
-    presses(menu, keys.up, 3);
-    menu.handleInput(keys.enter);
-    await tick();
+    await f.press(up, up, up, enter);
     assert.equal(f.created(), "piper");
   });
 }
@@ -206,17 +216,14 @@ test("menu filters beyond nine profiles and restores the selected list and searc
     GENERAL_PROFILE,
     ...Array.from({ length: 32 }, (_, i) => ({ ...piper, id: `robot-${i}`, name: `Robot ${i}` })),
   ];
-  const f = fixture(profiles);
-  const menu = f.open();
-  t.after(() => menu.dispose());
-  type(menu, "Robot ");
-  presses(menu, keys.down, 26);
-  const before = text(menu, 60);
+  const f = profileMenu(t, profiles);
+  type(f.menu, "Robot ");
+  presses(f.menu, keys.down, 26);
+  const before = f.text(60);
   assert.match(before, /› Robot 25/);
-  menu.handleInput(keys.enter);
-  menu.handleInput(keys.escape);
-  assert.equal(text(menu, 60), before);
-  menu.dispose();
+  await f.press(enter, escape);
+  assert.equal(f.text(60), before);
+  f.menu.dispose();
   const reopened = f.open();
   t.after(() => reopened.dispose());
   assert.equal(text(reopened, 60), before);
@@ -231,76 +238,54 @@ test("menu filters beyond nine profiles and restores the selected list and searc
 });
 
 test("terminal-encoded printable keys filter each section and preserve its query", (t) => {
-  const f = fixture([GENERAL_PROFILE, { ...piper, name: "Bench_A" }]);
-  const menu = f.open();
-  t.after(() => menu.dispose());
+  const f = profileMenu(t, [GENERAL_PROFILE, { ...piper, name: "Bench_A" }]);
   for (let section = 0; section < 4; section++) {
-    menu.handleInput("\x1b[45:95;2u");
-    menu.handleInput("\x1b[97u");
-    assert.match(text(menu), /Search: _a/);
-    if (section === 0) assert.match(text(menu), /Bench_A/);
-    menu.handleInput(keys.right);
+    f.menu.handleInput("\x1b[45:95;2u");
+    f.menu.handleInput("\x1b[97u");
+    assert.match(f.text(), /Search: _a/);
+    if (section === 0) assert.match(f.text(), /Bench_A/);
+    f.menu.handleInput(keys.right);
   }
-  assert.match(text(menu), /Search: _a/);
-  menu.handleInput("\x1b[127u");
-  assert.match(text(menu), /Search: _\n/);
-  menu.handleInput("\x1b[128295u");
-  assert.match(text(menu), /Search: _🔧/);
-  menu.handleInput("\x1b[127u");
-  assert.match(text(menu), /Search: _\n/);
+  assert.match(f.text(), /Search: _a/);
+  f.menu.handleInput("\x1b[127u");
+  assert.match(f.text(), /Search: _\n/);
+  f.menu.handleInput("\x1b[128295u");
+  assert.match(f.text(), /Search: _🔧/);
+  f.menu.handleInput("\x1b[127u");
+  assert.match(f.text(), /Search: _\n/);
 });
 
 test("Create profile is selectable with empty catalogs or a search with no matches; cancel restores the list", async (t) => {
   for (const profiles of [[], [GENERAL_PROFILE]]) {
-    const f = fixture(profiles);
-    const menu = f.open();
-    t.after(() => menu.dispose());
-    type(menu, "no such profile");
-    const before = text(menu, 60);
+    const f = profileMenu(t, profiles);
+    type(f.menu, "no such profile");
+    const before = f.text(60);
     assert.match(before, /› \+ Create profile/);
-    menu.handleInput(keys.enter);
-    await tick();
-    assert.match(stripVTControlCharacters(menu.render(60).join("\n")), /Name \*/);
-    menu.handleInput(keys.escape);
-    assert.equal(text(menu, 60), before);
+    await f.press(enter);
+    assert.match(stripVTControlCharacters(f.menu.render(60).join("\n")), /Name \*/);
+    f.menu.handleInput(keys.escape);
+    assert.equal(f.text(60), before);
     assert(!f.closed());
   }
 });
 
 test("editing returns to the same profile with updated values; create selects the saved profile", async (t) => {
-  const f = fixture([GENERAL_PROFILE, piper]);
-  const menu = f.open();
-  t.after(() => menu.dispose());
-  presses(menu, keys.down, 2);
-  menu.handleInput(keys.enter);
-  menu.handleInput(keys.down);
-  menu.handleInput(keys.enter);
-  await tick();
-  menu.handleInput("\x01");
-  type(menu, "A ");
-  menu.handleInput("\x13");
-  await tick();
-  assert.match(text(menu), /A Piper/);
-  assert.match(text(menu), /› Edit profile/);
-  menu.handleInput(keys.escape);
-  assert.match(text(menu), /› A Piper/);
-  presses(menu, keys.up, 2);
-  menu.handleInput(keys.enter);
-  await tick();
-  type(menu, "New robot");
-  menu.handleInput("\x13");
-  await tick();
-  assert.match(text(menu), /› New robot/);
-  menu.handleInput(keys.enter);
-  menu.handleInput(keys.enter);
-  await tick();
+  const f = profileMenu(t, [GENERAL_PROFILE, piper]);
+  await f.press(down, down, enter, down, enter);
+  await f.press("\x01", ..."A ", "\x13");
+  assert.match(f.text(), /A Piper/);
+  assert.match(f.text(), /› Edit profile/);
+  f.menu.handleInput(keys.escape);
+  assert.match(f.text(), /› A Piper/);
+  await f.press(up, up, enter);
+  await f.press(..."New robot", "\x13");
+  assert.match(f.text(), /› New robot/);
+  await f.press(enter, enter);
   assert.equal(f.created(), "new-profile");
 });
 
 test("a conflicting edit keeps the draft until the user confirms the overwrite", async (t) => {
-  const f = fixture([GENERAL_PROFILE, piper]);
-  const menu = f.open();
-  t.after(() => menu.dispose());
+  const f = profileMenu(t, [GENERAL_PROFILE, piper]);
   const current = { ...piper, name: "Bench", role: "Updated instructions" };
   const edits: ProfileEdit[] = [];
   f.gateway.saveProfile = async (args) => {
@@ -310,25 +295,15 @@ test("a conflicting edit keeps the draft until the user confirms the overwrite",
       ? { ok: true, value: { ...current, ...args.edit.changes } }
       : { ok: false, refusal: { code: "profile_changed", current } };
   };
-  presses(menu, keys.down, 2);
-  menu.handleInput(keys.enter);
-  menu.handleInput(keys.down);
-  menu.handleInput(keys.enter);
-  await tick();
-  type(menu, " A");
-  menu.handleInput("\x13");
-  await tick();
-  const render = () => stripVTControlCharacters(menu.render(60).join("\n"));
+  await f.press(down, down, enter, down, enter);
+  await f.press(..." A", "\x13");
+  const render = () => stripVTControlCharacters(f.menu.render(60).join("\n"));
   assert.match(render(), /Overwrite\s+those\s+changes\?/);
-  menu.handleInput(keys.enter);
-  menu.handleInput("n");
-  await tick();
+  await f.press(enter, "n");
   assert.equal(edits.length, 1);
   assert.match(render(), /Piper A/);
-  menu.handleInput("\x13");
-  await tick();
-  menu.handleInput("y");
-  await tick();
+  await f.press("\x13");
+  await f.press("y");
   assert.deepEqual(
     edits.map(({ expected, changes }) => [expected, changes]),
     [
@@ -337,11 +312,11 @@ test("a conflicting edit keeps the draft until the user confirms the overwrite",
       [{ name: "Bench" }, { name: "Piper A" }],
     ],
   );
-  assert.match(text(menu), /› Edit profile/);
+  assert.match(f.text(), /› Edit profile/);
 });
 
 test("long roles keep blueprints, both skill modes, and actions visible", (t) => {
-  const f = fixture([
+  const f = profileMenu(t, [
     GENERAL_PROFILE,
     {
       ...piper,
@@ -351,12 +326,10 @@ test("long roles keep blueprints, both skill modes, and actions visible", (t) =>
       availableSkills: ["presentation"],
     },
   ]);
-  const menu = f.open();
-  t.after(() => menu.dispose());
-  presses(menu, keys.down, 2);
-  menu.handleInput(keys.enter);
+  presses(f.menu, keys.down, 2);
+  f.menu.handleInput(keys.enter);
   for (const width of [60, 120]) {
-    const rendered = text(menu, width);
+    const rendered = f.text(width);
     assert.match(rendered, /Expected blueprints: piper-teleop/);
     assert.match(rendered, /Always-loaded skills: sorting/);
     assert.match(rendered, /Available skills: presentation/);
@@ -366,68 +339,46 @@ test("long roles keep blueprints, both skill modes, and actions visible", (t) =>
 });
 
 test("a created profile is selected when its catalog publication follows the save response", async (t) => {
-  const f = fixture([GENERAL_PROFILE]);
-  const menu = f.open();
-  t.after(() => menu.dispose());
+  const f = profileMenu(t, [GENERAL_PROFILE]);
   const saved = { ...piper, id: "new-profile", name: "New robot" };
   f.gateway.saveProfile = async () => ({ ok: true, value: saved });
-  menu.handleInput(keys.enter);
-  await tick();
-  type(menu, "New robot");
-  menu.handleInput("\x13");
-  await tick();
-  text(menu);
+  await f.press(enter);
+  await f.press(..."New robot", "\x13");
+  f.text();
   f.catalog.set({ profiles: [GENERAL_PROFILE, saved], defaultProfile: null });
-  assert.match(text(menu), /› New robot/);
+  assert.match(f.text(), /› New robot/);
 });
 
 test("profile identity survives catalog reorder and removal without acting on a different profile", async (t) => {
-  const f = fixture([GENERAL_PROFILE, piper]);
-  const menu = f.open();
-  t.after(() => menu.dispose());
-  presses(menu, keys.down, 2);
-  menu.handleInput(keys.enter);
+  const f = profileMenu(t, [GENERAL_PROFILE, piper]);
+  presses(f.menu, keys.down, 2);
+  f.menu.handleInput(keys.enter);
   f.catalog.set({ profiles: [piper, GENERAL_PROFILE], defaultProfile: null });
-  menu.handleInput(keys.enter);
-  await tick();
+  await f.press(enter);
   assert.equal(f.created(), "piper");
   f.catalog.set({ profiles: [GENERAL_PROFILE], defaultProfile: null });
-  assert.match(text(menu), /This item is gone/);
-  menu.handleInput(keys.enter);
-  await tick();
+  assert.match(f.text(), /This item is gone/);
+  await f.press(enter);
   assert.equal(f.created(), "piper");
 });
 
 test("deleting a custom profile requires confirming the selected profile", async (t) => {
-  const f = fixture([GENERAL_PROFILE, piper]);
-  const menu = f.open();
-  t.after(() => menu.dispose());
-  presses(menu, keys.down, 2);
-  menu.handleInput(keys.enter);
-  presses(menu, keys.down, 3);
-  menu.handleInput(keys.enter);
-  await tick();
-  assert.match(text(menu), /› Cancel/);
+  const f = profileMenu(t, [GENERAL_PROFILE, piper]);
+  await f.press(down, down, enter, down, down, down, enter);
+  assert.match(f.text(), /› Cancel/);
   assert.deepEqual(f.calls, []);
-  menu.handleInput(keys.down);
-  menu.handleInput(keys.enter);
-  await tick();
+  await f.press(down, enter);
   assert.deepEqual(f.calls, ["delete piper"]);
-  assert.match(text(menu), /Search:/);
+  assert.match(f.text(), /Search:/);
 });
 
 test("default action refusal is shown beside the vertical actions", async (t) => {
-  const f = fixture([GENERAL_PROFILE], { refuseDefault: true });
-  const menu = f.open();
-  t.after(() => menu.dispose());
-  menu.handleInput(keys.down);
-  menu.handleInput(keys.enter);
-  assert(!text(menu).includes("Edit profile"));
-  assert(!text(menu).includes("Delete profile"));
-  menu.handleInput(keys.down);
-  menu.handleInput(keys.enter);
-  await tick();
-  assert.match(text(menu), /Cannot set this default/);
+  const f = profileMenu(t, [GENERAL_PROFILE], { refuseDefault: true });
+  await f.press(down, enter);
+  assert(!f.text().includes("Edit profile"));
+  assert(!f.text().includes("Delete profile"));
+  await f.press(down, enter);
+  assert.match(f.text(), /Cannot set this default/);
 });
 
 test("Conversations Enter resumes immediately", async (t) => {

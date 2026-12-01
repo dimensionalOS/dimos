@@ -217,12 +217,12 @@ async function terminal(options: TerminalOptions, ui: Ui): Promise<number> {
     },
   );
   const chatScroll = new ScrollView(transcript, { follow: "end", primary: true });
-  const editor = new PromptEditor(
-    tui,
-    commands.map((command) => command.name),
-    cwd(),
-    () => ui.gateway.streams.value,
-  );
+  const commandNames = () => [
+    ...commands.map((command) => command.name),
+    ...ui.gateway.skills.value.map((skill) => `skill:${skill.name}`),
+  ];
+  const editor = new PromptEditor(tui, commandNames(), cwd(), () => ui.gateway.streams.value);
+  const refreshCompletions = () => editor.setCompletions(cwd(), commandNames());
   const login = new LoginPanel(tui, ui);
   const progressSlot = new Container();
   const inputSlot = new Container();
@@ -604,7 +604,7 @@ async function terminal(options: TerminalOptions, ui: Ui): Promise<number> {
     };
     const refusal = attachRefusal(id, role, shown.variant);
     if (refusal !== null) ui.actions.refuse(`attach #${id}`, refusal);
-    editor.setWorkspace(cwd());
+    refreshCompletions();
     const back = drafts.get(id);
     drafts.delete(id);
     if (back !== undefined) restore(id, back);
@@ -814,7 +814,8 @@ async function terminal(options: TerminalOptions, ui: Ui): Promise<number> {
         .catch(note);
       return;
     }
-    if (value.startsWith("/")) {
+    const isSkill = value.startsWith("/skill:");
+    if (value.startsWith("/") && !isSkill) {
       editor.addToHistory(value);
       editor.setValue("");
       runCommand(value);
@@ -924,6 +925,7 @@ async function terminal(options: TerminalOptions, ui: Ui): Promise<number> {
   });
 
   const stops = [
+    ui.gateway.skills.subscribe(refreshCompletions),
     ui.gateway.link.subscribe(configureFrames),
     listen(
       [

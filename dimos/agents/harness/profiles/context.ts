@@ -1,18 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { ConversationId, DocumentReader, Tx } from "@earendil-works/pi-durable";
+import type { ConversationId, DocumentReader } from "@earendil-works/pi-durable";
 import type { Profile } from "#dimos/agents/shared/protocol/profiles.ts";
 import { GENERAL_PROFILE } from "#dimos/agents/shared/protocol/profiles.ts";
 import { GenerationTask, defineDoc, defineExtension, hook, section } from "@earendil-works/pi-durable";
-import { loadSkills } from "#dimos/agents/harness/skills/catalog.ts";
+import { skillListing, type CatalogSkill, type SkillInfo } from "#dimos/agents/harness/skills/catalog.ts";
 import { dirname } from "node:path";
 
-export type BoundSkill = {
-  name: string;
-  description: string;
-  instructions: string;
-  mode: "always" | "available";
-  path: string;
-};
+export type BoundSkill = SkillInfo & { instructions: string; mode: "always" | "available" };
 export type BoundProfile = {
   profile: Profile;
   skills: BoundSkill[];
@@ -38,14 +32,6 @@ export async function boundProfile(
   return (await reader.snapshot(BoundProfileDoc, conversation, context)) ?? { profile: GENERAL_PROFILE, skills: [] };
 }
 
-export async function bindProfile(tx: Tx, conversation: ConversationId, bound: BoundProfile): Promise<void> {
-  const doc = await tx.doc(BoundProfileDoc, conversation);
-  doc.profile = bound.profile;
-  doc.skills = bound.skills;
-  if (bound.skillPath !== undefined) doc.skillPath = bound.skillPath;
-  if (bound.modules !== undefined) doc.modules = bound.modules;
-}
-
 export function skillInstructions(skill: BoundSkill): string {
   return `Skill directory: ${dirname(skill.path)}\n\n${skill.instructions}`;
 }
@@ -65,22 +51,20 @@ function loadedSkillContext(bound: BoundProfile): string {
   return blocks.join("\n\n");
 }
 
-export async function profileExtension(skillRoots: readonly string[], report: (error: unknown) => void) {
-  const generalSkills = await loadSkills(skillRoots, report);
-  const bundled = await loadSkills(skillRoots.slice(0, 1), report);
-  const baseSkills = generalSkills.filter((skill) => bundled.some((entry) => entry.name === skill.name));
+export function profileExtension(catalog: { readonly value: readonly CatalogSkill[] }) {
   return defineExtension({
     name: "dimos-profile",
     sections: [
       section("skills", async (input, context) => {
         const bound = await boundProfile(input.read, input.conversationId, context);
         const selected = bound.skills.filter((skill) => skill.path !== bound.skillPath);
-        const listed = (bound.profile.id === GENERAL_PROFILE.id ? generalSkills : baseSkills).filter(
-          (skill) => !selected.some((item) => item.name === skill.name),
+        const listed = catalog.value.filter(
+          (skill) =>
+            (bound.profile.id === GENERAL_PROFILE.id || skill.bundled) &&
+            !selected.some((item) => item.name === skill.name),
         );
         const lines = [
-          ...(listed.length ? ["Read a skill's file before a task it covers:"] : []),
-          ...listed.map((skill) => `- ${skill.name}: ${skill.description} (${skill.path})`),
+          ...skillListing(listed),
           ...selected
             .filter((skill) => skill.mode === "available")
             .map(

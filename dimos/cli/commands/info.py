@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 
+import json
+from typing import Annotated
+
 import typer
 
 from dimos.core.config_secrets import without_secret_values
@@ -28,7 +31,7 @@ def show_config() -> None:
         typer.echo(f"{field_name}: {value}")
 
 
-def list_blueprints() -> None:
+def list_blueprints(json_output: Annotated[bool, typer.Option("--json")] = False) -> None:
     """List all available blueprints."""
     from dimos.robot.all_blueprints import all_blueprints
     from dimos.robot.external_blueprints import (
@@ -37,9 +40,6 @@ def list_blueprints() -> None:
     )
 
     blueprints = [name for name in all_blueprints.keys() if not name.startswith("demo-")]
-    typer.echo("Built-in blueprints:")
-    for blueprint_name in sorted(blueprints):
-        typer.echo(f"  {blueprint_name}")
 
     try:
         external_blueprints = list_external_blueprint_names()
@@ -47,6 +47,12 @@ def list_blueprints() -> None:
         typer.echo(typer.style(str(exc), fg=typer.colors.RED), err=True)
         raise typer.Exit(1) from exc
 
+    if json_output:
+        typer.echo(json.dumps(sorted([*blueprints, *external_blueprints])))
+        return
+    typer.echo("Built-in blueprints:")
+    for blueprint_name in sorted(blueprints):
+        typer.echo(f"  {blueprint_name}")
     if external_blueprints:
         typer.echo("")
         typer.echo("External blueprints:")

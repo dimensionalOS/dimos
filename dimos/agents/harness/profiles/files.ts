@@ -1,5 +1,7 @@
+import { loadSkillFiles } from "#dimos/agents/harness/skills/catalog.ts";
+import type { BoundSkill } from "#dimos/agents/harness/profiles/context.ts";
 import type { Profile } from "#dimos/agents/shared/protocol/profiles.ts";
-import { GENERAL_PROFILE, ProfileSchema } from "#dimos/agents/shared/protocol/profiles.ts";
+import { GENERAL_PROFILE, ProfileSchema, profileSelections } from "#dimos/agents/shared/protocol/profiles.ts";
 import { Value } from "typebox/value";
 import { Document, parseDocument } from "yaml";
 import { dirname, join } from "node:path";
@@ -23,9 +25,10 @@ function template(name: string): URL {
 
 export class ProfileError extends Error {}
 
-export type ProfileFile = { profile: Profile; path: string; header: Document; instructions: string };
+export type ProfileEntry = { profile: Profile; path: string };
+export type ProfileFile = ProfileEntry & { header: Document; instructions: string };
 
-function readProfile(path: string): ProfileFile {
+export function readProfile(path: string): ProfileFile {
   const text = readFileSync(path, "utf8").replaceAll("\r\n", "\n");
   const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
   if (!match) throw new Error("Missing SKILL.md frontmatter.");
@@ -41,38 +44,44 @@ function readProfile(path: string): ProfileFile {
     availableSkills: data?.dimos?.availableSkills ?? [],
     alwaysLoadedSkills: data?.dimos?.alwaysLoadedSkills ?? [],
   };
-  if (
-    typeof data?.name !== "string" ||
-    !data.name.trim() ||
-    !Value.Check(ProfileSchema, profile) ||
-    !profile.name.trim()
-  )
-    throw new Error("Invalid profile skill. Check name, description and the dimos profile fields.");
+  if (typeof data?.name !== "string" || !data.name.trim()) throw new ProfileError("Missing skill name.");
   validateProfile(profile);
   return { path, profile, header, instructions: text };
 }
 
-export function validateProfile(profile: Profile): void {
-  if (profile.id === GENERAL_PROFILE.id || profile.name.toLowerCase() === GENERAL_PROFILE.name.toLowerCase())
+export function validateProfile(profile: unknown): asserts profile is Profile {
+  if (!Value.Check(ProfileSchema, profile) || !profile.name.trim())
+    throw new ProfileError("Invalid profile skill. Check name, description and the dimos profile fields.");
+  if (profile.id === GENERAL_PROFILE.id || profile.name.trim().toLowerCase() === GENERAL_PROFILE.name.toLowerCase())
     throw new ProfileError("General agent is built in. Create a new profile to customize it.");
   if (profile.availableSkills.some((name) => profile.alwaysLoadedSkills.includes(name)))
     throw new ProfileError("A skill must be available or always loaded, not both.");
 }
 
-export function readProfiles(root: string, report: (error: unknown) => void): ProfileFile[] {
+/** IDs and case-insensitive display names are each unique within a catalog. */
+export function checkIdentity(profile: Profile, others: readonly ProfileEntry[]): void {
+  for (const { profile: other } of others) {
+    if (other.id === profile.id) throw new ProfileError(`Duplicate profile ID ${profile.id}.`);
+    if (other.name.toLowerCase() === profile.name.toLowerCase())
+      throw new ProfileError(`A profile named ${JSON.stringify(profile.name)} already exists.`);
+  }
+}
+
+export function readProfiles(
+  root: string,
+  report: (error: unknown) => void,
+  observe?: (path: string) => void,
+): ProfileFile[] {
+  observe?.(root);
+  if (!existsSync(root)) return [];
   const files: ProfileFile[] = [];
   for (const entry of readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
     const path = join(root, entry.name, "SKILL.md");
+    observe?.(path);
     try {
       const file = readProfile(path);
-      if (
-        files.some(
-          ({ profile }) =>
-            profile.id === file.profile.id || profile.name.toLowerCase() === file.profile.name.toLowerCase(),
-        )
-      )
-        throw new Error("Duplicate profile ID or display name.");
+      checkIdentity(file.profile, files);
       files.push(file);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(new Error(`${path}: ${String(error)}`));
@@ -85,7 +94,7 @@ function manifest(profile: Profile, header: Document, previous?: Profile): strin
   if (profile.description !== previous?.description) header.set("description", profile.description);
   if (!previous) header.setIn(["dimos", "id"], profile.id);
   if (profile.name !== previous?.name) header.setIn(["dimos", "displayName"], profile.name);
-  for (const field of ["blueprints", "availableSkills", "alwaysLoadedSkills"] as const)
+  for (const field of profileSelections)
     if (!Value.Equal(profile[field], previous?.[field])) header.setIn(["dimos", field], profile[field]);
   return `---\n${header.toString()}---\n${profile.role}\n`;
 }
@@ -118,7 +127,7 @@ function starterModule(slug: string): { filename: string; source: string } {
 }
 
 /** Publish the complete scaffold in one rename. A later save only replaces SKILL.md. */
-export function createProfile(root: string, profile: Profile): Profile {
+export function createProfile(root: string, profile: Profile): ProfileEntry {
   const base =
     profile.name
       .toLowerCase()
@@ -127,6 +136,7 @@ export function createProfile(root: string, profile: Profile): Profile {
       .replace(/^-|-$/g, "") || "profile";
   let slug = base;
   for (let n = 2; existsSync(join(root, slug)); n++) slug = `${base}-${n}`;
+  mkdirSync(root, { recursive: true });
   const pending = mkdtempSync(join(root, ".new-"));
   try {
     const skill = readFileSync(template("SKILL.md"), "utf8").trimEnd();
@@ -137,7 +147,7 @@ export function createProfile(root: string, profile: Profile): Profile {
     writeFileSync(join(pending, "modules", filename), source);
     writeFileSync(join(pending, "SKILL.md"), manifest(created, new Document({ name: slug })));
     renameSync(pending, join(root, slug));
-    return created;
+    return { profile: created, path: join(root, slug, "SKILL.md") };
   } finally {
     rmSync(pending, { recursive: true, force: true });
   }
@@ -154,4 +164,21 @@ export function profileModules(skillPath: string): string[] {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
+}
+
+/** Resolve the same files for a conversation snapshot and an isolated eval workspace. */
+export async function selectedSkills(
+  profile: Profile,
+  roots: readonly string[],
+  report: (error: unknown) => void,
+): Promise<BoundSkill[]> {
+  const names = new Set([...profile.alwaysLoadedSkills, ...profile.availableSkills]);
+  if (!names.size) return [];
+  const catalog = await loadSkillFiles(roots, report);
+  return Array.from(names, (name) => {
+    const skill = catalog.find((entry) => entry.name === name);
+    if (!skill) throw new ProfileError(`Profile ${profile.id} requires missing skill ${JSON.stringify(name)}.`);
+    const { bundled: _, ...file } = skill;
+    return { ...file, mode: profile.alwaysLoadedSkills.includes(name) ? "always" : "available" };
+  });
 }

@@ -2,73 +2,9 @@
 
 from dimos.agents.harness.runtime.agent_module import AgentModule
 
-# from dimos_lcm.std_msgs import Bool
-# from dimos.core.core import rpc
-# from dimos.core.stream import In, Out
-# from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-# from dimos.msgs.sensor_msgs.Image import Image
-# from dimos.navigation.base import NavigationState
-# from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
-
 
 class {{class_name}}(AgentModule):
-    """Optional delivery watch for the {{profile_slug}} profile.
+    """Add RPCs and stream handlers for this deployment here.
 
-    The starter is idle. Enable the example below to mark interrupted deliveries
-    on the missed_delivery_at stream and send the scene to the owning conversation.
+    Use self.notify() to send observations to the owning conversation.
     """
-
-    # The harness shows the first line of each class and RPC docstring in inventory.
-    # Update those summaries as you add behavior.
-    # To watch deliveries on a blueprint with a Go2 planner, uncomment the
-    # imports above and the block below. Arm one watch before sending its goal.
-    # Each watch can produce at most one notice, even for back-to-back deliveries.
-    # notify_interval_s = 0.0
-    # _navigator: NavigationInterfaceSpec
-    # goal_reached: In[Bool]
-    # odom: In[PoseStamped]
-    # color_image: In[Image]
-    # missed_delivery_at: Out[PoseStamped]
-
-    # _destination: str | None = None
-    # _last_pose: PoseStamped | None = None
-    # _last_image: Image | None = None
-
-    # @rpc
-    # async def watch_next_delivery(self, destination: str) -> str:
-    #     """Watch the next navigation goal for a delivery, e.g. to the packing bench.
-    #
-    #     Call while idle, before sending the goal. Arrival clears the watch.
-    #     If navigation ends early, the owning conversation receives the last
-    #     camera frame and robot location available to help recover the delivery.
-    #     """
-    #     if self._destination is not None or self._navigator.get_state() != NavigationState.IDLE:
-    #         raise ValueError("Finish the current delivery or navigation goal first.")
-    #     self._destination = destination
-    #     return f"Watching the next delivery to {destination}."
-
-    # async def handle_odom(self, pose: PoseStamped) -> None:
-    #     """Keep the latest robot pose for the missed-delivery map marker."""
-    #     self._last_pose = pose
-
-    # async def handle_color_image(self, image: Image) -> None:
-    #     """Keep the latest camera frame so the agent can inspect a missed delivery."""
-    #     self._last_image = image
-
-    # async def handle_goal_reached(self, msg: Bool) -> None:
-    #     """Mark where a watched delivery ended early and wake its owning conversation."""
-    #     destination = self._destination
-    #     self._destination = None
-    #     if destination is None or msg.data:
-    #         return
-    #     pose = self._last_pose
-    #     location = None
-    #     if pose is not None:
-    #         self.missed_delivery_at.publish(pose)
-    #         location = {"frame": pose.frame_id, "ts": pose.ts, **pose.to_json()}
-    #     self.notify(
-    #         f"Delivery to {destination} ended before arrival. Check the scene before retrying.",
-    #         destination=destination,
-    #         last_known_location=location,
-    #         last_camera_frame=self._last_image,
-    #     )

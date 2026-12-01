@@ -30,8 +30,8 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 from pydantic.alias_generators import to_camel
 
+from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys
 from dimos.evals.agents.lib.pi_config import RunPaths
-from dimos.evals.agents.lib.profile import profile_inputs
 from dimos.evals.agents.pi import PiAdapter, PiAdapterConfig, read_pi_events
 from dimos.evals.environments.base import Environment
 from dimos.evals.types import RunningEnvironment
@@ -111,7 +111,7 @@ class DimosAgentAdapter(PiAdapter):
 
     # The harness's tools without DimOS; inventory and agent_module join once the gateway links.
     default_tools: ClassVar[tuple[str, ...]] = (
-        "read", "bash", "edit", "write", "stream_get", "job", "background",
+        "read", "bash", "edit", "write", "stream_get", "job", "background", "profile",
     )  # fmt: skip
     tool_names: ClassVar[tuple[str, ...] | None] = None
     robot_via_bash: ClassVar[bool] = False
@@ -141,7 +141,8 @@ class DimosAgentAdapter(PiAdapter):
     def preflight(self, environment: Environment) -> None:
         super().preflight(environment)
         if self.config.profile is not None:
-            profile_inputs(self.config.profile)
+            self._profile_inputs(self.config.profile)
+            return
         # Checks Node and builds the agent when its inputs changed, before any case starts.
         version = subprocess.run(
             [shutil.which(self.config.cli) or self.config.cli, "agent", "version"],
@@ -151,6 +152,17 @@ class DimosAgentAdapter(PiAdapter):
         if version.returncode:
             tail = "\n".join(version.stderr.strip().splitlines()[-20:])
             raise RuntimeError(f"`{self.config.cli} agent version` failed:\n{tail}")
+
+    def _profile_inputs(self, profile: str) -> tuple[str, Path, list[Path]]:
+        result = subprocess.run(
+            [self.config.cli, "agent", "profile-inputs", "--", profile],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            raise ValueError(result.stderr.strip())
+        spec = json.loads(result.stdout)
+        return spec["id"], Path(spec["directory"]), [Path(path) for path in spec["userSkills"]]
 
     def _prepare_case(self, env: RunningEnvironment, run_dir: Path) -> str:
         # The agent reaches the robot through its own tools and prompt, not an MCP tool listing.
@@ -169,12 +181,18 @@ class DimosAgentAdapter(PiAdapter):
         agent_config.mkdir(parents=True, exist_ok=True)
         self._profile_id = "general"
         if self.config.profile is not None:
-            self._profile_id, sources = profile_inputs(self.config.profile)
-            for relative, source in sources.items():
+            self._profile_id, directory, skills = self._profile_inputs(self.config.profile)
+            for source in [directory, *skills]:
+                relative = Path("profiles" if source == directory else "skills") / source.name
+                destination = (
+                    agent_config
+                    if source == directory
+                    else paths.workspace / "agent-data/dimos/agent"
+                )
                 # The agent can edit its working profile. Keep the starting files with the trial.
                 snapshot = paths.workspace / "profile-input" / relative
                 shutil.copytree(source, snapshot)
-                shutil.copytree(snapshot, agent_config / relative)
+                shutil.copytree(snapshot, destination / relative)
         (agent_config / "config.json").write_text(
             json.dumps(
                 {
@@ -195,15 +213,22 @@ class DimosAgentAdapter(PiAdapter):
         ]  # fmt: skip
 
     def _build_process_env(self, paths: RunPaths) -> dict[str, str]:
-        return {
-            **super()._build_process_env(paths),
+        inherited = super()._build_process_env(paths)
+        overrides = {
             **self._mcp_env,
             "XDG_CONFIG_HOME": str(paths.config),
+            "XDG_DATA_HOME": str(paths.workspace / "agent-data"),
             "XDG_STATE_HOME": str(paths.workspace / "agent-state"),
             "XDG_CACHE_HOME": str(paths.cache),
             # `dimos agent` drops variables whose value it loaded from .env, the provider key included.
             "DIMOS_EVAL_API_KEY": os.environ[self._key_env],
         }
+        # This adapter builds a fresh environment. Preserve the origin of inherited
+        # settings so the child CLI can filter them before starting the gateway.
+        loaded = dotenv_keys().intersection(inherited).difference(overrides)
+        if loaded:
+            inherited[DOTENV_KEYS_ENV] = json.dumps(sorted(loaded))
+        return inherited | overrides
 
     def _process_events(
         self, proc: subprocess.Popen[bytes], paths: RunPaths, deadline: float

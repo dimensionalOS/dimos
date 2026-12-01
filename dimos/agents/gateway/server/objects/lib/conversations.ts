@@ -1,6 +1,7 @@
 import type {
   AgentState,
   CommitPublication,
+  CommonDocDefinition,
   ConversationId,
   ConversationRecord,
   Cursor,
@@ -8,6 +9,7 @@ import type {
   EntryRecord,
   Harness,
   InboxState,
+  JsonObject,
   LiveState,
   Tx,
   UsageState,
@@ -20,7 +22,7 @@ import type { Cell, Ctx, Self } from "@earendil-works/chord";
 import type { Principal } from "#dimos/agents/gateway/auth/principal.ts";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { GatewayState } from "#dimos/agents/shared/protocol/gateway/contract.ts";
-import { commitEvents, valueOf } from "#dimos/agents/gateway/server/objects/lib/commits.ts";
+import { commitEvents } from "#dimos/agents/gateway/server/objects/lib/commits.ts";
 import { AgentDoc, InboxDoc, LiveDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { DimosInputEntry } from "#dimos/agents/harness/inputs/source.ts";
 import { SEEN_DOC_KIND } from "#dimos/agents/harness/conversations.ts";
@@ -133,6 +135,11 @@ function withEntry(row: ConversationRow, entry: EntryRecord, seen: Seen, now: Ep
   const notice = noticeOf(entry);
   if (notice !== null && unseen(seen.get(row.id), notice)) next = { ...next, unread: row.unread + 1 };
   return next;
+}
+
+/** A conversation document's value as its token types it. */
+function valueOf<T extends JsonObject>(value: JsonObject, _token: { readonly definition: CommonDocDefinition<T> }): T {
+  return value as T;
 }
 
 /**

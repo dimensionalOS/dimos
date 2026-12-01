@@ -45,9 +45,8 @@ from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 T = TypeVar("T")
 
 
-# Shared SqliteStore per .db path — ReplayConnection opens three adapters
-# (lidar, odom, color_image) for the same dataset, so sharing a connection
-# avoids redundant opens.
+# Shared SqliteStore per .db path: several adapters often open the same
+# dataset, so sharing a connection avoids redundant opens.
 _stores: dict[str, SqliteStore] = {}
 
 
@@ -68,7 +67,7 @@ def _get_store(dataset: str) -> SqliteStore:
     key = str(db_path)
     store = _stores.get(key)
     if store is None:
-        store = SqliteStore(path=key, must_exist=True)
+        store = SqliteStore(path=key, read_only=True)
         store.start()
         _stores[key] = store
     return store

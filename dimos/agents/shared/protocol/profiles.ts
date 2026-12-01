@@ -1,14 +1,17 @@
+import type { SkillSummary } from "#dimos/agents/shared/protocol/skills.ts";
 import type { Static } from "typebox";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 
+export const profileSelections = ["blueprints", "availableSkills", "alwaysLoadedSkills"] as const;
+const names = Type.Array(Type.String({ minLength: 1 }));
 const fields = {
   name: Type.String({ minLength: 1 }),
   description: Type.String(),
   role: Type.String(),
-  blueprints: Type.Array(Type.String({ minLength: 1 })),
-  availableSkills: Type.Array(Type.String({ minLength: 1 })),
-  alwaysLoadedSkills: Type.Array(Type.String({ minLength: 1 })),
+  blueprints: names,
+  availableSkills: names,
+  alwaysLoadedSkills: names,
 };
 
 export const ProfileSchema = Type.Object(
@@ -46,13 +49,9 @@ export type ProfileCatalog = {
 };
 export type ProfileOptions = {
   readonly blueprints: readonly string[];
-  readonly skills: readonly { readonly name: string; readonly description: string }[];
+  readonly skills: readonly SkillSummary[];
   readonly blueprintsError: string | null;
 };
-
-export function parseProfileDraft(value: unknown): ProfileDraft | null {
-  return Value.Check(ProfileDraftSchema, value) && value.name.trim() !== "" ? value : null;
-}
 
 /** A confirmation changes which saved values may be overwritten, never which fields the user edited. */
 export function profileEdit(original: Profile, draft: ProfileDraft, expected = original): ProfileEdit {

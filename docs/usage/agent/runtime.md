@@ -80,8 +80,7 @@ finally:
 
 `Dimos.stop()` closes the attached client while the coordinator stays up. An MCP listener receives
 `dimos/harness_event`. Modules created through the CLI have no conversation owner, so their notices carry
-`conversation: null`. The [profile starter](/docs/usage/agent.md#use-agent-profiles) shows a camera frame and a
-location sent to the owning conversation when a delivery ends early.
+`conversation: null`.
 
 ### Edit, restart, and remove a module
 
