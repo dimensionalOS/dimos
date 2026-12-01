@@ -17,7 +17,7 @@ path = "src/bin/r1pro_head_depth.rs"
 
 [dependencies]
 dimos-depth2depth-cloud = { path = "../../../../../perception/depth2depth_cloud/rust" }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "12f5e9610bbcb977b43e03d5376ea618d963b22e" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "dfed4d89029c32e8f49471a17ca07894fc5edcff" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
