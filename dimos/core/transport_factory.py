@@ -103,8 +103,8 @@ def make_transport(
     name: str,
     msg_type: type | None = None,
     *,
-    qos: ZenohQoS | None = None,
     g: GlobalConfig = global_config,
+    qos: ZenohQoS | None = None,
 ) -> PubSubTransport[Any]:
     """Construct the active-backend pub/sub transport for a logical channel.
 
