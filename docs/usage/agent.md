@@ -52,6 +52,52 @@ dimos agent --conversation 3
 
 In the terminal, `/help` lists the commands, such as `/model` to change the conversation's model and `/logout` to remove a credential, and the keys below.
 
+## Use agent profiles
+
+Profiles contain six fields: name, description, role, blueprints, available skills, and always-loaded skills. Open `/menu` and select **Profiles** to create or edit one, preview it, start a conversation, resume its latest conversation, or set the default.
+
+Startup opens a conversation directly. New conversations use the saved default, or **General agent** when no default is set. To select a saved profile for one new conversation, use its name:
+
+```sh skip
+dimos agent --profile "Piper snack sorter"
+```
+
+Create that profile first in the menu, or ask the agent to save your setup as a profile. Both create a skill under `~/.config/dimos/agent/profiles/`. The preview shows the path. Saving and editing the file directly both update the catalog. The form shows all six fields, with a multiline role editor. Choose blueprints and skills from searchable checklists. A skill can be available on demand or always loaded.
+
+For example, creating **Piper snack sorter** writes these files:
+
+```text
+profiles/piper-snack-sorter/
+├── SKILL.md
+├── references/
+│   ├── deployment.md
+│   └── evaluation.md
+└── modules/
+    └── piper_snack_sorter.py
+```
+
+The Markdown body is the role. YAML frontmatter holds the skill name and description, with the stable profile ID, display name, expected blueprints and skill selections under `dimos`. A blank description defaults to the display name. Renaming a profile in the menu preserves its directory.
+
+For a new profile, the role you supply becomes the opening of `SKILL.md`. Two Markdown links follow. During setup, the agent reads and updates `references/deployment.md` with startup steps, calibration evidence, and unresolved checks. When evaluating an outcome or improving a policy, it reads `references/evaluation.md` for scoring criteria and comparisons. The entire profile directory is a persistent workspace for the agent. It can edit any file, create additional guides, scripts, or other resources, and link them where a future session will look for them.
+
+Keep task instructions in `SKILL.md` and reusable Python behavior in `modules/`. The starter file and its Python class take their names from the profile, for example `piper_snack_sorter.py` and `PiperSnackSorter`. Each new conversation receives the profile instructions and paths of the Python modules present at creation, including while disconnected. Before repeating an inline script, the agent checks inventory for an existing RPC. If it needs a new operation, it can write a parameterized RPC in a profile module and deploy it for the next attempt. Restart the module after editing its source to run the changes. Each module is deployed as a single file and can import installed packages.
+
+The starter is an idle `AgentModule`. Add the RPCs and stream handlers your deployment needs. The [runtime guide](/docs/usage/agent/runtime.md) includes a working RPC that notifies the conversation.
+
+Up and Down move between form fields. Within the role text, the arrows move between lines, including wrapped lines. At the first or last line, they move to the previous or next field. Tab and Shift+Tab also move between controls.
+
+In a checklist, type to filter, use the arrows to move, and press Enter or Space to toggle a choice. Escape returns to the form with your selections. You can also Tab to **Done** and press Enter. Use **Create profile** or **Save changes** in the form to save the profile.
+
+Saving an edit updates only the fields you changed. If someone else or the agent changed one of those fields while the form was open, the menu asks before overwriting it. Press **Y** to overwrite or **N** or **Esc** to keep editing your draft.
+
+To delete a custom profile, open it under **Profiles**, choose **Delete profile**, and confirm. Deletion removes `SKILL.md`. The module files stay in their directory, and existing conversations keep their saved profile. Deleting the default makes **General agent** the default for new conversations.
+
+The chat header and conversation listings identify the loaded profile. A CLI override leaves the saved default unchanged. `--profile` cannot be combined with `--conversation`: resuming preserves the conversation's setup. Forks and summaries preserve it too. Profile edits and default changes affect future conversations.
+
+Selecting a custom profile automatically loads its `SKILL.md` as a skill. Its instructions and the other always-loaded skills arrive together in conversation context before the first response. Available skills supply a name and description; the agent reads their instructions with its `profile` tool when needed. Profile skill instructions are captured when the conversation starts and survive later skill-file edits. Skill names come from `SKILL.md` frontmatter in the bundled or user skill directories.
+
+Profiles record the expected blueprints. Start them with the existing `dimos run` commands. Loading, browsing, saving, or setting a default profile does not start dimOS. The preview shows the profile's definition. Disconnected conversations can still help with planning and setup. All conversations share the robot runtime, and module notices continue to reach the conversation that owns the module.
+
 ## The terminal
 
 The chat shows the conversation's inputs, answers and tool calls. A message sent while the agent is busy shows as `queued` under the chat, in order, until the agent takes it. With an empty editor, Up brings every queued message of yours back into the editor; Enter queues the edited text again. When the agent reaches the next boundary it takes all queued messages in one turn.
@@ -78,7 +124,7 @@ A long-running tool call that allows it, such as `bash`, shows `Ctrl+B or /backg
 
 While calls run in the background, one line under the editor shows the newest with its command, how long it has run and its newest output line, and how many more there are. With an empty editor, Down opens the list there and selects a call. Enter shows its output full screen as it grows, `x` stops it, and Esc returns to the editor. A stopped call's output so far comes back as a notice. The agent can also start a call in the background itself, with the call's `run_in_background` argument, and list, read and stop these calls with its `background` tool.
 
-`/menu` opens three sections: Conversations, Agent modules, and Jobs. Left and Right switch sections from a list. Up and Down select entries, and typing filters the list. Enter on a conversation resumes it immediately. Enter on a module or job opens its actions. Use Up and Down to choose an action and Enter to run it. Job actions include a scrolling history view. Escape returns one level and restores the list selection and search; from a list it returns to chat.
+`/menu` opens four sections: Profiles, Conversations, Agent modules, and Jobs. Left and Right switch sections from a list. Up and Down select entries, and typing filters the list. Enter opens a profile definition and its vertical action menu, module actions, or job actions. Use Up and Down to choose an action and Enter to run it. Enter on a conversation resumes it immediately. Job actions include a scrolling history view. Escape returns one level and restores the list selection and search; from a list it returns to chat. The Profiles list always starts with **+ Create profile**, including when the search has no matches. Wide terminals also show a read-only profile preview beside the list.
 
 Jobs shows every job as a lane over the last and next 12 hours, with a mark per run by outcome and a circle per upcoming due time. Use its focused actions to inspect runs, run a job now, or delete it.
 
@@ -136,8 +182,8 @@ loginctl enable-linger "$USER"
 
 | Command | What it does |
 |---|---|
-| `dimos agent [--conversation ID] [--view] [--cwd DIR]` | Opens a terminal. Without `--conversation`, it starts a new conversation. It starts the gateway if none runs. |
-| `dimos agent run [--conversation ID] [--cwd DIR] [--json] PROMPT` | Sends `PROMPT` to a new conversation, or to conversation `ID`, and prints the answer. With `--json`, it prints the new transcript items and then the outcome as JSON lines. |
+| `dimos agent [--profile NAME \| --conversation ID] [--view] [--cwd DIR]` | Opens a terminal. Without `--conversation`, it starts a new conversation using the selected or default profile. It starts the gateway if none runs. |
+| `dimos agent run [--profile NAME \| --conversation ID] [--cwd DIR] [--json] PROMPT` | Sends `PROMPT` to a new conversation, or to conversation `ID`, and prints the answer. With `--json`, it prints the new transcript items and then the outcome as JSON lines. |
 | `dimos agent conversations` | Lists the conversations, newest first. |
 | `dimos agent gateway` | Runs the gateway in the foreground. The service runs this command. |
 | `dimos agent status` | Shows whether the gateway runs. A socket file that nothing answers is reported as stale. |
@@ -157,6 +203,7 @@ A running gateway keeps the build it started with. After a rebuild, `dimos agent
 | `~/.config/dimos/agent/` | gateway | `auth.json` and `config.json`, copied once from `~/.dimcode` when it exists |
 | `~/.config/dimos/agent/models.json` | you | Optional provider overrides in pi's `models.json` format, such as a base URL |
 | `~/.local/share/dimos/agent/skills/` | you | Your own skills, one `NAME/SKILL.md` each. The agent lists them after the bundled ones in `dimos/agents/harness/skills/`. |
+| `~/.config/dimos/agent/profiles/` | you | Custom profile skill directories, including their Python modules |
 | `~/.config/systemd/user/dimos-agent.service` | `dimos agent service install` | The service unit |
 | `~/.local/state/dimos/agent/agent.sqlite` | gateway | Conversations, entries, tasks, submissions and documents, including jobs and the event and trajectory positions |
 | `~/.local/state/dimos/agent/tool-results/` | gateway | Full text of cut tool results and inputs |
@@ -172,7 +219,7 @@ Without `XDG_RUNTIME_DIR`, the socket is `~/.local/state/dimos/agent/dimos-agent
 
 ## How agent modules and events work
 
-The agent does one-off work by writing a Python script that uses `Dimos.connect()` and running it with `bash`. Work that has to continue after the turn, such as a watcher, a follower or a control loop, is an agent module. HarnessRuntime's `agent_module` tool runs each module from one source file, `~/.local/state/dimos/modules/dimos_agent/NAME.py`. The agent writes the file and creates the module, then edits the file and restarts the module. A restart compiles the file into a new revision, `NAME_rN.pyc`, and runs it inside dimOS on its own worker. A file that does not compile or import leaves the old revision running. An agent module subclasses `AgentModule`, which is a `Module`. Its `In` and `Out` ports join running streams with the same name and type, and an attribute typed with a module's Spec calls that module's RPCs.
+The agent does one-off work by writing a Python script that uses `Dimos.connect()` and running it with `bash`. Work that has to continue after the turn, such as a watcher, a follower or a control loop, is an agent module. HarnessRuntime's `agent_module` tool runs each module from one source file, either in the profile's `modules/` directory or at `~/.local/state/dimos/modules/dimos_agent/NAME.py`. The agent writes the file and creates the module, then edits the file and restarts the module. A restart compiles the file into a new revision, `NAME_rN.pyc`, and runs it inside dimOS on its own worker. A file that does not compile or import leaves the old revision running. An agent module subclasses `AgentModule`, which is a `Module`. Its `In` and `Out` ports join running streams with the same name and type, and an attribute typed with a module's Spec calls that module's RPCs.
 
 An agent module reports back with `notify(text, **data)`. One notice takes this route:
 

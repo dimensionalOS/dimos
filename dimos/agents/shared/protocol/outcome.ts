@@ -1,6 +1,7 @@
 import type { AgentModuleName } from "#dimos/agents/shared/protocol/runtime/event.ts";
 import type { ConversationId, EntryId } from "@earendil-works/pi-durable";
 import type { EpochMs } from "#dimos/agents/shared/protocol/time.ts";
+import type { Profile } from "#dimos/agents/shared/protocol/profiles.ts";
 
 /**
  * Why an action did not happen, as data. Executors on the gateway and the client's transport layer both produce these;
@@ -32,6 +33,7 @@ export type Refusal =
     }
   /** An argument the executor rejected: a bad cron expression, an unknown time zone, a job that already exists. */
   | { readonly code: "invalid"; readonly field: string; readonly problem: string }
+  | { readonly code: "profile_changed"; readonly current: Profile }
   /** The message left the active range (a compaction or reset moved on), or a summary head pi-durable settled `stale`. */
   | { readonly code: "stale"; readonly conversation: ConversationId }
   /** Background asked for a call that already finished, or one that cannot be adopted (it was not started yet). */

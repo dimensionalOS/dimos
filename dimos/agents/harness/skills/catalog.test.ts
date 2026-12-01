@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import type { SkillInfo } from "#dimos/agents/harness/skills/catalog.ts";
+import type { CatalogSkill } from "#dimos/agents/harness/skills/catalog.ts";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { loadSkills, resolveSkill, watchSkills } from "#dimos/agents/harness/skills/catalog.ts";
+import { loadSkillFiles, resolveSkill, watchSkills } from "#dimos/agents/harness/skills/catalog.ts";
 
 test("explicit references use the resolved catalog, including user overrides and disabled skills", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "dimos-skills-"));
@@ -22,8 +22,11 @@ test("explicit references use the resolved catalog, including user overrides and
     await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: A guide\n${extra}---\nInstructions.`);
   }
   const reports: unknown[] = [];
-  const skills = await loadSkills([bundled, user], (error) => reports.push(error));
-  assert.deepEqual(skills, [{ name: "guide", description: "A guide", path: join(user, "guide", "SKILL.md") }]);
+  const skills = await loadSkillFiles([bundled, user], (error) => reports.push(error));
+  assert.deepEqual(
+    skills.map(({ instructions, ...info }) => info),
+    [{ bundled: true, name: "guide", description: "A guide", path: join(user, "guide", "SKILL.md") }],
+  );
   for (const text of ["/skill:guide", "/skill:guide request", "/skill:guide\nmultiline request"]) {
     assert.deepEqual(await resolveSkill(text, skills), {
       kind: "loaded",
@@ -62,17 +65,17 @@ test("live discovery follows new roots, metadata edits, atomic replacements and 
   assert.deepEqual(catalog.skills.value, []);
   const write = (destination: string, description: string) =>
     writeFile(destination, `---\nname: guide\ndescription: ${description}\n---\nInstructions.`);
-  const expectSkills = (expected: readonly SkillInfo[]) =>
+  const expectSkills = (expected: readonly CatalogSkill[]) =>
     t.waitFor(() => assert.deepEqual(catalog.skills.value, expected), { timeout: 5_000 });
 
   await mkdir(dir, { recursive: true });
   await write(path, "First");
-  await expectSkills([{ name: "guide", description: "First", path }]);
+  await expectSkills([{ name: "guide", description: "First", bundled: true, path }]);
   await write(path, "Edited");
-  await expectSkills([{ name: "guide", description: "Edited", path }]);
+  await expectSkills([{ name: "guide", description: "Edited", bundled: true, path }]);
   await write(join(dir, "draft"), "Replaced");
   await rename(join(dir, "draft"), path);
-  await expectSkills([{ name: "guide", description: "Replaced", path }]);
+  await expectSkills([{ name: "guide", description: "Replaced", bundled: true, path }]);
   await rm(user, { recursive: true });
   await expectSkills([]);
   assert.deepEqual(reports, []);

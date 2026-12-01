@@ -140,6 +140,8 @@ def test_run_records_tool_results_and_reports_unanswered_cases(
         "agent",
         "run",
         "--json",
+        "--profile",
+        "general",
         "--cwd",
         str(tmp_path),
         (tmp_path / "system-prompt.txt").read_text() + "\n\nRead facts.txt",
@@ -187,3 +189,36 @@ def test_its_own_mcp_server_gives_the_agent_dimos_md_not_a_tool_list(tmp_path, m
     assert f"- robot: {run_dir / 'DIMOS.md'}" in prompt
     assert "dimos mcp call" not in prompt
     listing.assert_not_called()
+
+
+def test_custom_profile_uses_a_working_copy_and_keeps_its_starting_inputs(tmp_path, mocker):
+    source = tmp_path / "config/agent/profiles/my-sorter"
+    source.mkdir(parents=True)
+    manifest = "Starting instructions."
+    (source / "SKILL.md").write_text(manifest)
+    skill = tmp_path / "data/agent/skills/colors"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: wrapper-colors\ndescription: Colors\n---\n")
+    (skill / "helper.py").write_text("colors = []\n")
+    paths = RunPaths.for_run(tmp_path / "case")
+    env = RunningEnvironment(mcp_url="", streams=(), artifacts={})
+
+    spec = {"id": "stable-sorter-id", "directory": str(source), "userSkills": [str(skill)]}
+    resolve = mocker.patch(
+        "subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(spec))
+    )
+    agent = DimosAgentAdapter(profile="my-sorter")
+    agent._configure(env, paths, "http://trace.test")
+    command = agent._build_pi_command("sort", "", paths)
+    working = paths.config / "dimos/agent"
+    (working / "profiles/my-sorter/SKILL.md").write_text("trial edits")
+
+    assert command[command.index("--profile") + 1] == "stable-sorter-id"
+    assert (source / "SKILL.md").read_text() == manifest
+    assert (paths.workspace / "profile-input/profiles/my-sorter/SKILL.md").read_text() == manifest
+    assert (
+        paths.workspace / "agent-data/dimos/agent/skills/colors/helper.py"
+    ).read_text() == "colors = []\n"
+    resolve.assert_called_once_with(
+        ["dimos", "agent", "profile-inputs", "--", "my-sorter"], capture_output=True, text=True
+    )

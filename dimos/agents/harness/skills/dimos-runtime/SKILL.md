@@ -15,6 +15,8 @@ Discovery goes from summary to detail. Read only what the task needs:
 
 `inventory` with no arguments describes the whole system, its agent modules, and `environment.relay`, which is null or `{url, robot}`. Discovery is live on every call.
 
+If inventory lacks a capability, check `all_modules` in `$DIMOS_ROOT/dimos/robot/all_blueprints.py` for built-in modules that provide it. Search the corresponding source under `$DIMOS_ROOT/dimos` and read it directly to avoid loading module dependencies during discovery. Consult the module's vendor SDK if the source leaves a command, unit or argument unclear. When the task needs the module, use `app.run(key)` on a connected `Dimos` client and check inventory for its RPCs and streams.
+
 An RPC is a module's Python API, and a `@skill` is an RPC too. A `Dimos.connect()` client calls it as `app.get_module(MODULE).RPC(...)`, and a module calls it through an attribute typed with that module's Spec. A stream is read once with `stream_get`, or continuously by a module with an `In` port of the same name and type.
 
 `stream_get op=list` lists the relay manifest's readable channels and encodings. Read one with `stream_get op=read channel=ID`, using the exact returned ID. Authored channels can have arbitrary names. Newly discovered outputs use `module.port`. Native topics from `inventory` are for Python ports, not relay subscriptions. `mode=latest` returns the SDK's current value or waits if none is available. `mode=next` waits for a value newer than the one present when the read starts. `timeout_s` defaults to 5. A timeout or unavailable channel is an error, not a new observation.
@@ -34,13 +36,13 @@ Work that continues without you, such as a watcher, a follower or a control loop
 
 Keep the file's top level to imports and definitions, and keep setup short. The top level, `__init__` and the part of an `async def main()` before its `yield` run while DimOS loads the module, and no other module can be loaded, restarted or unloaded until they finish. Run loops and slow work in a thread or task that `main()` starts before its `yield` and stops after it.
 
-Each module has one source file, `dimos_agent/NAME.py` in DimOS's modules directory, and every `agent_module` result names it. Write the module's code with `write`, then run `agent_module op=create name=NAME path=FILE`. To change the module, edit its source file with `edit` and run `op=restart`. Results never contain the source, so read the file when you need it.
+A profile module lives in the profile skill's `modules/` directory. Keep each module in one Python file. Other agent modules live in `dimos_agent/NAME.py` in DimOS's modules directory. Every `agent_module` result names the editable source. Write the module's code with `write`, then run `agent_module op=create name=NAME path=FILE`. To change the module, edit its source file with `edit` and run `op=restart`. Results never contain the source, so read the file when you need it.
 
 `agent_module` takes one of these values of `op`:
 
-- `create` copies `path` to the module's source file and starts the module. Without `path`, it uses the source file as it is.
+- `create` starts a profile module directly from `path` and records that path for restarts. For other modules it copies `path` into runtime state. Without `path`, it uses the source file as it is.
 - `restart` runs the source file's current code, whether or not the module is running. If the file does not compile or import, the old code keeps running.
-- `unload` stops the module, and `delete` unloads it and removes it with its source file.
+- `unload` stops the module, and `delete` removes the deployment and its managed files. Profile source files stay in the skill directory.
 - `list` lists the modules with their source files, state and last error.
 
 Each result says what runs afterwards and from which file, or gives the error and its traceback. If new code fails to start, nothing of the module runs. Use `dimos log` to investigate runtime failures. Use `notify()` for meaningful alerts that need the conversation to act.

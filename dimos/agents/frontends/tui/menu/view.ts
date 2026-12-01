@@ -1,10 +1,16 @@
-import { refusalOfFailure } from "#dimos/agents/sdk/failures.ts";
-import type { Component } from "@earendil-works/pi-tui";
+import { columns, menuList, menuPanel } from "#dimos/agents/frontends/tui/menu/lib/layout.ts";
+import { owner, refusalOfFailure } from "#dimos/agents/sdk/failures.ts";
+import type { Component, TUI } from "@earendil-works/pi-tui";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { EpochMs } from "#dimos/agents/shared/protocol/time.ts";
+import type { Profile } from "#dimos/agents/shared/protocol/profiles.ts";
+import { profilesTab } from "#dimos/agents/frontends/tui/menu/profiles.ts";
+import { profileEdit } from "#dimos/agents/shared/protocol/profiles.ts";
 import type { MenuDetail, MenuRow, MenuTab, TabContext } from "#dimos/agents/frontends/tui/menu/base.ts";
 import type { Ui } from "#dimos/agents/frontends/tui/session.ts";
+import { ProfileEditor } from "#dimos/agents/frontends/tui/menu/lib/profile-editor.ts";
 import { accent, levelColor, muted } from "#dimos/agents/frontends/tui/style.ts";
+import { refusalText } from "#dimos/agents/shared/view-models/outcome.ts";
 import { actionLine } from "#dimos/agents/shared/view-models/actions.ts";
 import { clean } from "#dimos/agents/shared/view-models/text.ts";
 import { conversationsTab } from "#dimos/agents/frontends/tui/menu/conversations.ts";
@@ -15,26 +21,28 @@ import { listen } from "#dimos/agents/sdk/state.ts";
 import { decodeKittyPrintable, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { modulesTab } from "#dimos/agents/frontends/tui/menu/modules.ts";
 
-const TABS: readonly MenuTab[] = [conversationsTab, modulesTab, jobsTab];
+const TABS: readonly MenuTab[] = [profilesTab, conversationsTab, modulesTab, jobsTab];
 const TITLES = TABS.map((tab) => tab.title);
+const WIDE = 100;
 
-type Action = { label: string; run(): void | Promise<void> };
-type Item = { kind: "module" | "job"; name: string };
-type ItemScreen = { kind: "item"; item: Item; selected: number };
+type Action = { label: string; run(): unknown };
+type ItemScreen = { kind: "item"; id: string; selected: number; confirm?: string };
 type Screen =
-  | { kind: "list" }
+  | { kind: "list"; selectId?: string }
   | ItemScreen
   | { kind: "detail"; detail: MenuDetail; parent: ItemScreen; scroll: number };
 
 export type MenuMemory = { tab: number; selections: number[]; filters: string[] };
 export function newMenuMemory(): MenuMemory {
-  return { tab: 0, selections: [0, 0, 0], filters: ["", "", ""] };
+  return { tab: 0, selections: TABS.map(() => 0), filters: TABS.map(() => "") };
 }
 
 type MenuViewOptions = {
   readonly ui: Ui;
+  readonly tui: TUI;
   readonly current: ConversationId | null;
   readonly attach: (conversation: ConversationId) => void;
+  readonly create: (profile: string) => void;
   readonly close: () => void;
   readonly requestRender: () => void;
   readonly height: () => number;
@@ -45,6 +53,7 @@ export class MenuView implements Component {
   private readonly stop: () => void;
   private readonly options: MenuViewOptions;
   private screen: Screen = { kind: "list" };
+  private editor: ProfileEditor | null = null;
 
   constructor(options: MenuViewOptions) {
     this.options = options;
@@ -55,6 +64,7 @@ export class MenuView implements Component {
         ui.gateway.load,
         ui.gateway.runs,
         ui.gateway.conversations,
+        ui.gateway.profiles,
         ui.gateway.modules,
         ui.gateway.jobs,
         ui.actions,
@@ -65,10 +75,16 @@ export class MenuView implements Component {
   }
 
   handleInput(data: string): void {
+    if (this.editor !== null) {
+      this.editor.handleInput(data);
+      this.options.requestRender();
+      return;
+    }
+    this.restoreSelection();
     const screen = this.screen;
     if (matchesKey(data, "escape")) {
       if (screen.kind === "detail") this.screen = screen.parent;
-      else if (screen.kind === "item") this.screen = { kind: "list" };
+      else if (screen.kind === "item") this.screen = { kind: "list", selectId: screen.id };
       else this.options.close();
     } else if (screen.kind === "detail") {
       if (matchesKey(data, "up")) screen.scroll = Math.max(0, screen.scroll - 1);
@@ -99,10 +115,12 @@ export class MenuView implements Component {
       else return;
       this.selected = 0;
     }
+    if (screen.kind === "list") delete screen.selectId;
     this.options.requestRender();
   }
 
   render(width: number): string[] {
+    if (this.editor !== null) return this.editor.render(width, this.options.height());
     const tabs = TITLES.map((title, index) => (index === this.tab ? accent(`[${title}]`) : muted(` ${title} `))).join(
       " ",
     );
@@ -116,16 +134,8 @@ export class MenuView implements Component {
     ];
     const statusLine = status.map((segment) => levelColor(segment.level, clean(segment.text))).join(muted(" · "));
     const lines = [tabs];
-    const withFooter = (footer: readonly string[], focusedLine?: number): string[] => {
-      const height = Math.max(0, this.options.height());
-      const footerHeight = focusedLine === undefined ? height : Math.max(0, height - 1);
-      const bottom = footer.slice(Math.max(0, footer.length - footerHeight));
-      const bodyHeight = height - bottom.length;
-      const start = Math.max(0, (focusedLine ?? 0) - bodyHeight + 1);
-      const body = lines.slice(start, start + bodyHeight);
-      while (body.length < bodyHeight) body.push("");
-      return [...body, ...bottom].map((line) => truncateToWidth(line, width));
-    };
+    const withFooter = (footer: string[], focus?: number) =>
+      menuPanel(width, this.options.height(), lines, footer, focus);
     const newest = ui.actions.value.at(-1);
     const observation = newest === undefined ? "" : clean(actionLine(newest));
     const screen = this.screen;
@@ -141,11 +151,11 @@ export class MenuView implements Component {
       return withFooter([observation, muted("↑/↓ scroll · Esc back"), statusLine]);
     }
     if (screen.kind === "item") {
-      const row = this.row(screen.item);
-      const definition = row === undefined ? ["This item is gone."] : [row.text];
-      const actions = this.actions(screen);
+      const row = this.rows().find((row) => row.id === screen.id);
+      const definition = row?.preview ?? [row?.text ?? "This item is gone."];
+      const actions = this.actions(screen, row);
       screen.selected = Math.min(screen.selected, Math.max(0, actions.length - 1));
-      const title = screen.item.name;
+      const title = row?.title ?? screen.id;
       const available = Math.max(0, this.options.height() - actions.length - 8);
       lines.push(
         "",
@@ -161,6 +171,7 @@ export class MenuView implements Component {
         actions.length ? lines.length - actions.length + screen.selected : undefined,
       );
     }
+    this.restoreSelection();
     const items = this.items();
     this.selected = Math.min(this.selected, Math.max(0, items.length - 1));
     const footer = [
@@ -172,19 +183,20 @@ export class MenuView implements Component {
       1,
       this.options.height() - lines.length - footer.length - (TABS[this.tab] === jobsTab ? 2 : 1),
     );
-    const start = Math.max(0, Math.min(this.selected - Math.floor(available / 2), items.length - available));
-    const list =
-      items.length === 0
-        ? [muted("  No matches")]
-        : items
-            .slice(start, start + available)
-            .map(
-              (item, offset) =>
-                (start + offset === this.selected ? accent("› ") : "  ") + levelColor(item.level, clean(item.text)),
-            );
+    const list = items.length
+      ? menuList(items, this.selected, available, (item) => levelColor(item.level, clean(item.text)))
+      : [muted("  No matches")];
+    const preview = items[this.selected]?.preview;
     lines.push(muted(`Search: ${this.filter || "(type to filter)"}`));
     if (TABS[this.tab] === jobsTab) lines.push(muted(jobsHeading(Date.now() as EpochMs)));
-    lines.push(...list);
+    if (width >= WIDE && preview) {
+      const left = Math.floor(width * 0.4);
+      const right = width - left - 3;
+      const details = preview.flatMap((line) => wrapTextWithAnsi(clean(line), right));
+      for (let i = 0; i < Math.min(available, Math.max(list.length, details.length)); i++) {
+        lines.push(columns(list[i] ?? "", details[i] ?? "", left));
+      }
+    } else lines.push(...list);
     return withFooter(footer);
   }
 
@@ -208,58 +220,104 @@ export class MenuView implements Component {
     this.options.memory.filters[this.tab] = value;
   }
 
-  private context(): TabContext {
-    return {
-      ui: this.options.ui,
-      now: Date.now() as EpochMs,
-      current: this.options.current,
-      attach: this.options.attach,
-    };
+  private rows(): readonly MenuRow[] {
+    const context: TabContext = { ...this.options, now: Date.now() as EpochMs, edit: (profile) => this.edit(profile) };
+    return TABS[this.tab]?.rows(context) ?? [];
   }
   private items(): readonly MenuRow[] {
-    const tab = TABS[this.tab];
-    return (tab?.rows(this.context()) ?? []).filter((row) =>
-      `${row.text} ${row.searchText ?? ""}`.toLowerCase().includes(this.filter.toLowerCase()),
+    const filter = this.filter.toLowerCase();
+    return this.rows().filter(
+      (row) => row.pinned || `${row.text} ${row.searchText ?? row.id ?? ""}`.toLowerCase().includes(filter),
     );
   }
+  private restoreSelection(): void {
+    const screen = this.screen;
+    if (screen.kind !== "list" || screen.selectId === undefined) return;
+    const index = this.items().findIndex((row) => row.id === screen.selectId);
+    if (index >= 0) this.selected = index;
+  }
   private open(): void {
-    this.selected = Math.min(this.selected, Math.max(0, this.items().length - 1));
     const row = this.items()[this.selected];
-    if (row === undefined) return;
-    if (TABS[this.tab] === conversationsTab) {
-      this.run({
-        label: "Resume conversation",
-        run: () => {
-          row.open?.();
+    if (row?.id !== undefined) this.screen = { kind: "item", id: row.id, selected: 0 };
+    else if (row?.open) this.run({ label: row.text, run: row.open });
+  }
+  private actions(screen: ItemScreen, row = this.rows().find((item) => item.id === screen.id)): Action[] {
+    if (!row) return [];
+    const confirmed = row.actions.find((action) => action.confirm && action.confirm === screen.confirm);
+    if (confirmed)
+      return [
+        {
+          label: "Cancel",
+          run: () => {
+            delete screen.confirm;
+            screen.selected = 0;
+          },
         },
-      });
-      return;
-    }
-    if (row.searchText === undefined) return;
-    const item: Item = { kind: TABS[this.tab] === modulesTab ? "module" : "job", name: row.searchText };
-    this.screen = { kind: "item", item, selected: 0 };
-  }
-  private row(item: Item): MenuRow | undefined {
-    const tab = item.kind === "module" ? modulesTab : jobsTab;
-    return tab.rows(this.context()).find((row) => row.searchText === item.name);
-  }
-  private actions(screen: ItemScreen): Action[] {
-    const row = this.row(screen.item);
-    if (row === undefined) return [];
-    const actions: Action[] = [];
-    if (screen.item.kind === "job" && row.open !== null)
-      actions.push({
+        {
+          label: confirmed.confirm!,
+          run: async () => {
+            const result = await confirmed.run();
+            if (this.screen === screen && result?.ok) this.screen = { kind: "list" };
+          },
+        },
+      ];
+    const actions: Action[] = row.actions.map((action) => ({
+      label: action.label[0]?.toUpperCase() + action.label.slice(1),
+      run: action.confirm
+        ? () => {
+            screen.confirm = action.confirm;
+            screen.selected = 0;
+          }
+        : action.run,
+    }));
+    if (row.open)
+      actions.unshift({
         label: "View history",
         run: () => {
           const detail = row.open?.();
           if (detail) this.screen = { kind: "detail", detail, parent: screen, scroll: 0 };
         },
       });
-    return [
-      ...actions,
-      ...row.actions.map((action) => ({ ...action, label: action.label[0]?.toUpperCase() + action.label.slice(1) })),
-    ];
+    return actions;
   }
+  private edit(profile: Profile | null): void {
+    const { ui, tui, requestRender } = this.options;
+    const failure = (error: unknown) => refusalText(refusalOfFailure(error, Date.now() as EpochMs));
+    const editor = new ProfileEditor({
+      tui,
+      profile,
+      cancel: () => {
+        this.editor = null;
+      },
+      save: async (value, confirmed) => {
+        const args = profile ? { edit: profileEdit(profile, value, confirmed) } : { profile: value };
+        const result = await ui.actions.observe(
+          "save profile",
+          Promise.resolve().then(() => owner(ui.gateway).saveProfile(args)),
+        );
+        if (this.editor !== editor) return;
+        if (result.ok) {
+          this.editor = null;
+          if (!profile) {
+            this.filter = "";
+            this.screen = { kind: "list", selectId: result.value.id };
+          }
+        } else if (result.refusal.code === "profile_changed") editor.confirmOverwrite(result.refusal.current);
+        else editor.setError(refusalText(result.refusal));
+        requestRender();
+      },
+    });
+    this.editor = editor;
+    void Promise.resolve()
+      .then(() => owner(ui.gateway).profileOptions({}))
+      .then((result) => {
+        if (result.ok) editor.setOptions(result.value);
+        else editor.setOptionsError(refusalText(result.refusal));
+      })
+      .catch((error) => editor.setOptionsError(failure(error)))
+      .finally(requestRender);
+  }
+
   private run(action: Action | undefined): void {
     if (action === undefined) return;
     Promise.resolve()

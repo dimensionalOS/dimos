@@ -16,6 +16,8 @@ import { Type } from "typebox";
 import { action } from "#dimos/agents/shared/protocol/actions/lib/action.ts";
 import { carried, nullable } from "#dimos/agents/shared/protocol/schema.ts";
 import { rules } from "#dimos/agents/shared/protocol/actions/standing.ts";
+import { ProfileDraftSchema, ProfileEditSchema } from "#dimos/agents/shared/protocol/profiles.ts";
+import type { Profile, ProfileOptions } from "#dimos/agents/shared/protocol/profiles.ts";
 
 const JobActionSchema = Type.Union([
   Type.Object({ kind: Type.Literal("notify"), text: Type.String({ minLength: 1 }) }),
@@ -36,10 +38,40 @@ const JobDraftSchema = Type.Object({
   action: JobActionSchema,
 });
 
+const ownerAction = { access: "owner", retry: "unknown", rule: rules.open } as const;
+
 /** Operating the system: everything that is not one conversation's input or history. */
 export const GATEWAY_ACTIONS = {
+  saveProfile: action({
+    args: Type.Union([Type.Object({ profile: ProfileDraftSchema }), Type.Object({ edit: ProfileEditSchema })]),
+    value: carried<Profile>(),
+    executor: "gateway",
+    ...ownerAction,
+  }),
+  profileOptions: action({
+    args: Type.Object({}),
+    value: carried<ProfileOptions>(),
+    executor: "gateway",
+    ...ownerAction,
+  }),
+  deleteProfile: action({
+    args: Type.Object({ profile: Type.String({ minLength: 1 }) }),
+    value: carried<null>(),
+    executor: "pi-durable",
+    ...ownerAction,
+  }),
+  setDefaultProfile: action({
+    args: Type.Object({ profile: nullable(Type.String()) }),
+    value: carried<null>(),
+    executor: "pi-durable",
+    ...ownerAction,
+  }),
   createConversation: action({
-    args: Type.Object({ request: ActionRequestIdSchema, cwd: nullable(Type.String()) }),
+    args: Type.Object({
+      request: ActionRequestIdSchema,
+      cwd: nullable(Type.String()),
+      profile: Type.Optional(nullable(Type.String())),
+    }),
     value: carried<{ readonly conversation: ConversationId }>(),
     executor: "pi-durable",
     access: "owner",
@@ -53,26 +85,20 @@ export const GATEWAY_ACTIONS = {
     }),
     value: carried<null>(),
     executor: "model-runtime",
-    access: "owner",
-    retry: "unknown",
-    rule: rules.open,
+    ...ownerAction,
   }),
   /** Answers this principal's open prompt; a dialog of another principal is `not_found`. */
   answerLogin: action({
     args: Type.Object({ dialog: Type.Unsafe<DialogId>(Type.String()), value: nullable(Type.String()) }),
     value: carried<null>(),
     executor: "model-runtime",
-    access: "owner",
-    retry: "unknown",
-    rule: rules.open,
+    ...ownerAction,
   }),
   logout: action({
     args: Type.Object({ provider: Type.String() }),
     value: carried<null>(),
     executor: "model-runtime",
-    access: "owner",
-    retry: "unknown",
-    rule: rules.open,
+    ...ownerAction,
   }),
   updateSettings: action({
     args: Type.Object({
@@ -83,9 +109,7 @@ export const GATEWAY_ACTIONS = {
     }),
     value: carried<Settings>(),
     executor: "gateway",
-    access: "owner",
-    retry: "unknown",
-    rule: rules.open,
+    ...ownerAction,
   }),
   createModule: action({
     args: Type.Object({
@@ -128,25 +152,19 @@ export const GATEWAY_ACTIONS = {
     args: JobDraftSchema,
     value: carried<JobRow>(),
     executor: "pi-durable",
-    access: "owner",
-    retry: "unknown",
-    rule: rules.open,
+    ...ownerAction,
   }),
   updateJob: action({
     args: JobDraftSchema,
     value: carried<JobRow>(),
     executor: "pi-durable",
-    access: "owner",
-    retry: "unknown",
-    rule: rules.open,
+    ...ownerAction,
   }),
   deleteJob: action({
     args: Type.Object({ name: JobNameSchema }),
     value: carried<null>(),
     executor: "pi-durable",
-    access: "owner",
-    retry: "unknown",
-    rule: rules.open,
+    ...ownerAction,
   }),
   runJob: action({
     args: Type.Object({ name: JobNameSchema, request: ActionRequestIdSchema }),
