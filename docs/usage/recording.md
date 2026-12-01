@@ -39,6 +39,8 @@ The engine automatically prepares `dimos-memory-recorder` through the shared
 [native source workflow](/docs/usage/native_modules.md#native-sources-in-pip-installations).
 This works from pip installations and editable checkouts; a cache miss builds
 from source. Sources come from the shared `get_project_root()` checkout (initially `main`).
+With `DIMOS_NATIVE_DIR` set, the engine runs the
+[prebuilt recorder](/docs/usage/native_modules.md#prebuilt-binaries-in-an-installation) and builds nothing.
 
 Selected LCM streams must use one explicit connection URL. The recorder uses
 that URL even when it differs from `LCM_DEFAULT_URL`. Conflicting URLs and
@@ -74,10 +76,11 @@ stored filename or stem, original filename or stem, timestamp-and-ID tag, or
 upload ID prefix. Downloads store only the first eight ID characters; use that
 stored ID or a shorter unique prefix, not the full upload ID.
 
-Lookup checks cwd and the project root, then data/LFS, before searching the
-default recording and download directories. An installed package may need to
-clone the data repository before finding an existing local recording, and a
-network failure can prevent that fallback. If recording or download aliases
+Lookup checks cwd and the checkout (`~/.local/state/dimos/` for an installed
+package), then data/LFS, before searching the default recording and download
+directories. An installed package may need to clone the data repository before
+finding an existing local recording, and a network failure can prevent that
+fallback. If recording or download aliases
 match multiple files, the error lists every candidate; use an explicit path to
 choose one. Recordings or downloads saved under a custom root require a path.
 

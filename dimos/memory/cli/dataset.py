@@ -136,7 +136,7 @@ def resolve_dataset(dataset: str | Path, *, suffix: str | None = None) -> Path:
     if matches:
         return matches[0]
     raise FileNotFoundError(
-        f"Dataset {name!r} not found. Searched {Path.cwd()}, {constants.DIMOS_PROJECT_ROOT}, "
+        f"Dataset {name!r} not found. Searched {Path.cwd()}, {constants.WRITE_ROOT}, "
         f"{data.get_data_dir()} (including LFS), {constants.RECORDINGS_DIR}, "
         f"and {constants.DOWNLOADS_DIR}."
     )
@@ -156,3 +156,8 @@ def stream_payload_types(store: Store) -> dict[str, type]:
         except (ImportError, AttributeError) as e:
             print(f"  skip {name}: payload type unavailable ({e})")
     return out
+
+
+def resolve_db_path(dataset: str | Path) -> Path:
+    """Resolve a recording, trying the exact input before appending ``.db``."""
+    return resolve_dataset(dataset, suffix=".db")
