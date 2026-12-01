@@ -21,7 +21,7 @@ python = "dimos.hardware.sensors.camera.v4l2.module:V4L2Camera"
 jpeg_out = "sensor_msgs.CompressedImage"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "ea263cdbe770d620eb405ff809d4a1f0cae56e5e" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e50ff15c6582e095cd0c4132329f16eda8fa05a3" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }

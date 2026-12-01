@@ -9,7 +9,7 @@ license = "Apache-2.0"
 anyhow = "1"
 crossbeam-channel = "0.5"
 crossbeam-utils = "0.8"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "ea263cdbe770d620eb405ff809d4a1f0cae56e5e" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "e50ff15c6582e095cd0c4132329f16eda8fa05a3" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 lz4_flex = "0.14.0"
 mcap = { version = "0.25.0", default-features = false, features = ["zstd"] }

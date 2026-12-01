@@ -559,7 +559,7 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=ea263cdbe770d620eb405ff809d4a1f0cae56e5e#ea263cdbe770d620eb405ff809d4a1f0cae56e5e"
+source = "git+https://github.com/dimensionalOS/dimos?rev=e50ff15c6582e095cd0c4132329f16eda8fa05a3#e50ff15c6582e095cd0c4132329f16eda8fa05a3"
 dependencies = [
  "async-channel",
  "ciborium",
@@ -570,7 +570,6 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "sha1",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -582,7 +581,7 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=ea263cdbe770d620eb405ff809d4a1f0cae56e5e#ea263cdbe770d620eb405ff809d4a1f0cae56e5e"
+source = "git+https://github.com/dimensionalOS/dimos?rev=e50ff15c6582e095cd0c4132329f16eda8fa05a3#e50ff15c6582e095cd0c4132329f16eda8fa05a3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2323,17 +2322,6 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
-]
-
-[[package]]
-name = "sha1"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
-dependencies = [
- "cfg-if",
- "cpufeatures",
- "digest",
 ]
 
 [[package]]
