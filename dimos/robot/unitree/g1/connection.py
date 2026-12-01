@@ -267,7 +267,9 @@ class G1Connection(ConnectionModule):
             if state == target:
                 logger.info("G1 transition done", state=target.name)
                 return True
-            if time.monotonic() - sent_at >= _FSM_RESEND_S:
+            # Never against a mode change made elsewhere, such as damp on the remote.
+            still_allowed = allowed_from is None or state in allowed_from
+            if still_allowed and time.monotonic() - sent_at >= _FSM_RESEND_S:
                 self._loco.SetFsmId(int(target))
                 sent_at = time.monotonic()
         logger.error("G1 transition timed out", target=target.name, state=_state_name(state))
