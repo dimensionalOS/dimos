@@ -18,7 +18,7 @@
 //! of it. Prints a JSON line per solve: GNC's verdicts, final cost, the farthest keyframe from the raw odometry chain
 //! (an all-rejected solve's optimum is that chain), time, and whether it matches the run's logged solve (verdicts,
 //! costs, GNC iterations and μ, bit for bit); then a summary line.
-//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K] [--drop s:t,...] [--closure-scale F] [--odometry-variance-scale F]
+//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K] [--drop s:t,...] [--closure-scale F] [--odometry-variance-scale F] [--dump-final PATH]
 
 use dimos_gsc_pgo::gsc_pgo::Config;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
@@ -255,6 +255,17 @@ fn main() {
         };
         let solution: Solution = solve(&rotations, &positions, &free, &odometry[..n - 1], &grouped, &solve_config);
         let seconds = started.elapsed().as_secs_f64();
+        // `--dump-final PATH`: each solve's keyframe poses (n x (position 3, row-major rotation 9) f64, little-endian)
+        // overwrite PATH, so it ends holding the last solve's map (to score a re-solve against GT and tags offline)
+        if let Some(path) = option("--dump-final") {
+            let bytes: Vec<u8> = solution
+                .positions
+                .iter()
+                .zip(&solution.rotations)
+                .flat_map(|(p, r)| p.iter().chain(r.iter().flatten()).flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())
+                .collect();
+            std::fs::write(path, bytes).expect("--dump-final: write");
+        }
         let trace = solution.trace.as_ref().unwrap();
         let verdicts: String = solution.closure_weights.iter().map(|&w| if w > 0.5 { '1' } else { '0' }).collect();
         // the run's verdicts after this solve (adopted lines only) and whether this re-solve matches the logged one
