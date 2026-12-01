@@ -252,7 +252,13 @@ def _airy(
             mount_xyz=mount_xyz,
             mount_rpy=mount_rpy,
             # the vendor driver's config.yaml: 0.1 to 60 m, PTP-synced lidar clock (settings may narrow the range)
-            **{"min_distance": 0.1, "max_distance": 60.0, "use_lidar_clock": True, **settings},
+            **{
+                "min_distance": 0.1,
+                "max_distance": 60.0,
+                "use_lidar_clock": True,
+                "cpus": list(constants.NOS_LIDAR_CPUS),
+                **settings,
+            },
         )
         .remappings(
             [

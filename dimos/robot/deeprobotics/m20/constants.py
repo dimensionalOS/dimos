@@ -75,6 +75,8 @@ GOS_SLAM_CPUS = (4, 5)
 # NOS cores DimSLAM runs on in m20: two of its A76s (4-7, isolcpus, the vendor's real-time cores; its LIO and
 # rslidar use ~17% of each). NOS's Host and every other fragment stay on 0-3 (onboard/install_dimos_host.sh).
 NOS_SLAM_CPUS = (4, 5)
+# NOS's last big core: the Airy drivers (the vendor's isolcpus keeps everything else off it); the router takes core 6
+NOS_LIDAR_CPUS = (7,)
 
 # The navigation stack's map voxel (m), the planner's wall clearance (m), and its viz rate (Hz) and sweep (cells).
 VOXEL_SIZE_M = 0.08

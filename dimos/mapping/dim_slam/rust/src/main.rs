@@ -427,24 +427,33 @@ impl DimSlam {
     }
 }
 
-/// Every thread this process starts from here on inherits the set (the runtime's workers too, as they spawn lazily).
+/// Pin every thread of this process (the runtime's workers and zenoh's included) to `cpus`.
 #[cfg(target_os = "linux")]
 fn pin_to(cpus: &[usize]) {
     if cpus.is_empty() {
         return;
     }
-    // SAFETY: a zeroed cpu_set_t is the empty set; CPU_SET writes within it; pid 0 is this thread.
-    let result = unsafe {
+    // SAFETY: a zeroed cpu_set_t is the empty set and CPU_SET writes within it
+    let set = unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
         for &cpu in cpus {
             libc::CPU_SET(cpu, &mut set);
         }
-        libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set)
+        set
     };
-    if result == 0 {
+    let tids = std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten();
+    let failed = tids
+        .filter_map(|t| t.file_name().to_str()?.parse::<libc::pid_t>().ok())
+        // SAFETY: set is a valid cpu_set_t of the size passed
+        .filter(|&tid| unsafe { libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &set) } != 0)
+        .count();
+    if failed == 0 {
         tracing::info!(?cpus, "pinned");
     } else {
-        tracing::warn!(?cpus, error = %std::io::Error::last_os_error(), "could not pin");
+        tracing::warn!(?cpus, failed, error = %std::io::Error::last_os_error(), "could not pin every thread");
     }
 }
 
