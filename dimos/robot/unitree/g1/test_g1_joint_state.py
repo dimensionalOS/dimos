@@ -17,6 +17,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -33,6 +34,7 @@ MID360_PITCH = 0.04014257279586953
 LIDAR_Z = 1.3
 
 
+@pytest.mark.self_hosted
 def test_low_state_and_the_lidar_pose_put_base_link_upright_under_the_lidar() -> None:
     waist_yaw = 0.4
     motors = [SimpleNamespace(q=0.0) for _ in G1_JOINT_NAMES]

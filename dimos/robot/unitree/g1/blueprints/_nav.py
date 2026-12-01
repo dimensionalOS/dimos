@@ -12,20 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The G1's navigation stack: voxel map, planners and follower over Point-LIO, plus its rerun config."""
+"""The G1's navigation stack: voxel map, planners and follower over Point-LIO."""
 
 from __future__ import annotations
-
-from typing import Any
 
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.navigation.embodiment.base import Embodiment
 from dimos.navigation.embodiment.g1 import G1
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
-from dimos.navigation.global_planner.viz import nav_static, nav_visual_override, render_path
 from dimos.navigation.local_planner.native import LocalPlannerNative
-from dimos.navigation.local_planner.viz import motion_visual_override
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 
@@ -64,19 +60,3 @@ def g1_nav_stack(embodiment: Embodiment = G1) -> MetaBlueprint:
         TrajectoryFollowerNative.blueprint(embodiment=embodiment),
         MovementManager.blueprint(),
     )
-
-
-def g1_nav_rerun_config(embodiment: Embodiment = G1) -> dict[str, Any]:
-    """The rerun bridge config for the navigation maps, paths, goal and body box."""
-    return {
-        "tf_axes": 0.5,
-        "static": nav_static(
-            embodiment.length, embodiment.width, embodiment.height, WALL_CLEARANCE_M
-        ),
-        "visual_override": {
-            "world/lidar": None,
-            "world/planner_path": render_path,
-            **nav_visual_override(PLANNER_VIZ_HZ, VOXEL_SIZE_M, WALL_CLEARANCE_M),
-            **motion_visual_override(embodiment=embodiment),
-        },
-    }
