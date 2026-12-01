@@ -157,7 +157,7 @@ impl GscPgo {
             );
         }
         self.pressure_calls.push((job.keyframes, job.closures, seconds));
-        self.record_job_ratio("pressure", seconds, job.estimate_raw_scans);
+        self.record_job_ratio("pressure", seconds, job.estimate_raw_scans, vec![]);
         if let Some(overlap) = overlap {
             self.pressure = Some((self.scans_seen, overlap));
         }

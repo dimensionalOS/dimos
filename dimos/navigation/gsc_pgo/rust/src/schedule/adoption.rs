@@ -117,7 +117,7 @@ impl GscPgo {
         if let Some(merged) = self.land_adoption_job::<Merged>(now) {
             let estimate = self.config.deterministic_config.merge_scans_per_keyframe
                 * merged.finished.keyframes as f64;
-            self.record_job_ratio("merge", merged.seconds, estimate);
+            self.record_job_ratio("merge", merged.seconds, estimate, vec![]);
             moved |= self.adopt_solution(merged.finished, Some(merged.prepared));
             if let Some(waiting) = self.merge_waiting.take() {
                 self.dispatch_merge(waiting);

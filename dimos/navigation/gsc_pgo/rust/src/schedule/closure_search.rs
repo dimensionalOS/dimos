@@ -391,12 +391,16 @@ impl GscPgo {
         // a fast match's look-alike count is its own estimate: each part's ratio against its own charge
         if job.kind == JobKind::FastMatch {
             let (count_s, count_scans) = (diag.look_alike_count_s, diag.look_alike_count_estimate_scans);
-            self.record_job_ratio("fast_match", seconds - count_s, job.estimate_raw_scans);
+            self.record_job_ratio("fast_match", seconds - count_s, job.estimate_raw_scans, vec![]);
             if count_s > 0.0 {
-                self.record_job_ratio("look_alike_count", count_s, count_scans);
+                let inputs = vec![
+                    ("scored", diag.look_alike_scored as f64),
+                    ("place_checks", diag.look_alike_place_checks as f64),
+                ];
+                self.record_job_ratio("look_alike_count", count_s, count_scans, inputs);
             }
         } else {
-            self.record_job_ratio("verification", seconds, estimate_raw_scans);
+            self.record_job_ratio("verification", seconds, estimate_raw_scans, vec![]);
         }
         // ran past the data time its hold spanned, or was still running when due
         let overshoot = self.config.deterministic()

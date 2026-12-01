@@ -92,6 +92,8 @@ pub struct GscPgo {
     pub(crate) first_advancing_time: Option<f64>,
     /// Each landed job's kind and measured / estimated scans, for `runtime_profile`; never read by a decision.
     pub(crate) job_ratios: Vec<(&'static str, f64)>,
+    /// Each landed job's timing record (`TimingRecord`), in landing order: what a timing refit reads (debug_log "timing").
+    pub(crate) timing_records: Vec<crate::schedule::TimingRecord>,
     /// Per LET kind, its jobs and overshoots (over the run and since the last warning), and the data time of that warning.
     pub(crate) overshoot_tally: std::collections::BTreeMap<&'static str, OvershootTally>,
     /// Every overshoot, where it happened and what it was sized by (`OvershootRecord`; a report only).

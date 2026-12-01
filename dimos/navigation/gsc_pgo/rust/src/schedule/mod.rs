@@ -18,6 +18,34 @@
 use crate::keyframes::PoseWithTime;
 use crate::state::GscPgo;
 
+/// One landed job's timing, as a timing refit reads it: its LET kind, wall seconds, those seconds in scans at the run's
+/// scan rate, the estimate it was held to (raw scans), and the inputs that estimate read (e.g. a solve's keyframes).
+#[derive(Clone, Debug)]
+pub struct TimingRecord {
+    /// The LET: fast_match, look_alike_count, verification, solve, merge or pressure.
+    pub kind: &'static str,
+    pub data_time: f64,
+    pub seconds: f64,
+    pub measured_scans: f64,
+    pub estimate_raw_scans: f64,
+    pub inputs: Vec<(&'static str, f64)>,
+}
+
+#[cfg(feature = "native")]
+impl TimingRecord {
+    /// As JSON: {"job", "data_time", "seconds", "measured_scans", "estimate_scans", "inputs": {...}} (debug_log "timing").
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "job": self.kind,
+            "data_time": self.data_time,
+            "seconds": self.seconds,
+            "measured_scans": self.measured_scans,
+            "estimate_scans": self.estimate_raw_scans,
+            "inputs": self.inputs.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>(),
+        })
+    }
+}
+
 pub mod adoption;
 pub mod closure_search;
 pub mod pressure;
@@ -129,8 +157,15 @@ impl GscPgo {
     pub(crate) fn newest_scan_time(&self) -> f64 {
         self.newest_advancing_time.unwrap_or(f64::NEG_INFINITY)
     }
-    /// Record measured scans (seconds x scan rate) / raw estimate for `runtime_profile`; diagnostics only.
-    pub(crate) fn record_job_ratio(&mut self, kind: &'static str, seconds: f64, estimate_raw_scans: f64) {
+    /// Record measured scans (seconds x scan rate) / raw estimate for `runtime_profile`, and the job's `TimingRecord` with
+    /// the inputs its estimate read (`inputs`); diagnostics only.
+    pub(crate) fn record_job_ratio(
+        &mut self,
+        kind: &'static str,
+        seconds: f64,
+        estimate_raw_scans: f64,
+        inputs: Vec<(&'static str, f64)>,
+    ) {
         let rate = match self.first_advancing_time {
             Some(first) if self.newest_scan_time() > first => {
                 (self.advancing_scans - 1) as f64 / (self.newest_scan_time() - first)
@@ -140,6 +175,14 @@ impl GscPgo {
         if estimate_raw_scans > 0.0 && (seconds * rate).is_finite() {
             self.job_ratios.push((kind, seconds * rate / estimate_raw_scans));
         }
+        self.timing_records.push(TimingRecord {
+            kind,
+            data_time: self.newest_scan_time(),
+            seconds,
+            measured_scans: seconds * rate,
+            estimate_raw_scans,
+            inputs,
+        });
     }
     /// `deterministic_config` with each LET's coefficients scaled by its largest measured/estimated ratio (diagnostics):
     /// the smallest scale under which every job of this run fits its hold; benchmark/fit_timing.py fits the timing files.
@@ -172,6 +215,10 @@ impl GscPgo {
             }
         }
         suggested
+    }
+    /// Every landed job's timing record, in landing order (debug_log "timing"; `benchmark/fit_timing.py` refits from them).
+    pub fn timing_records(&self) -> &[TimingRecord] {
+        &self.timing_records
     }
     /// Every landed job's (kind, measured / estimated scans), in landing order; diagnostics only.
     pub fn job_ratios(&self) -> &[(&'static str, f64)] {

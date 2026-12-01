@@ -89,6 +89,8 @@ pub(crate) struct EvalOutput {
     pub(crate) runtime_profile: Vec<RuntimeProfileRow>,
     /// Every landed job's (kind, measured / estimated scans), in landing order (`GscPgo::job_ratios`; diagnostics).
     pub(crate) job_ratios: Vec<(String, f64)>,
+    /// Every landed job's timing record (`TimingRecord::to_json`), as the live module logs them on debug_log "timing".
+    pub(crate) timing_records: Vec<serde_json::Value>,
     /// Cumulative wall seconds per GSC stage (GscPgo::stage_seconds).
     pub(crate) stage_seconds: BTreeMap<String, f64>,
     /// How much faster than real each part of the module runs (`Speed`).

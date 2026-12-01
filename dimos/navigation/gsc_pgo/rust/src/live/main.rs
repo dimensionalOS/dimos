@@ -145,7 +145,7 @@ struct GscPgoModule {
     #[output(encode = PointCloud2::encode)]
     closure_edges: Output<PointCloud2>,
 
-    // JSON lines tagged "kind" (pressure, closure, keyframe, solve, odometry_drift) and "ts"
+    // JSON lines tagged "kind" (pressure, closure, keyframe, solve, odometry_drift, timing) and "ts"
     #[output(encode = std_msgs::String::encode)]
     debug_log: Output<std_msgs::String>,
 

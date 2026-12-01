@@ -551,6 +551,7 @@ fn run() -> Result<(), String> {
         scan_thread_ms: recorder.scan_thread_ms,
         pressure_calls: pgo.pressure_calls().to_vec(),
         job_ratios: pgo.job_ratios().iter().map(|&(kind, ratio)| (kind.to_string(), ratio)).collect(),
+        timing_records: pgo.timing_records().iter().map(|r| r.to_json()).collect(),
         runtime_profile: pgo
             .runtime_profile()
             .into_iter()

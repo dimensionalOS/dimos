@@ -67,7 +67,17 @@ impl GscPgo {
             );
         }
         self.timing.solve_s += seconds;
-        self.record_job_ratio("solve", seconds, solving.schedule.estimate_raw_scans);
+        self.record_job_ratio(
+            "solve",
+            seconds,
+            solving.schedule.estimate_raw_scans,
+            vec![
+                ("keyframes", solving.keyframes as f64),
+                ("closures", solving.closures as f64),
+                ("rejected", solving.rejected as f64),
+                ("rounds", solving.previous_gnc_rounds as f64),
+            ],
+        );
         let dispatched_over = solving.keyframes;
         self.solve_records.push((
             dispatched_over,

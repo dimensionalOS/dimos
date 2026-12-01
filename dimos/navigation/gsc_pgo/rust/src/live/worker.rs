@@ -85,6 +85,7 @@ impl Worker {
         // progress already sent on debug_log / closure_edges
         let mut pressure_sent = 0usize;
         let mut closures_logged = 0usize;
+        let mut timings_logged = 0usize;
         let mut edges_sent = 0usize;
 
         while !self.stop.load(Ordering::Relaxed) {
@@ -139,6 +140,7 @@ impl Worker {
             }
             self.publish_closure_edges(&pgo, &mut edges_sent, &frame_id);
             self.log_closures(&pgo, &mut closures_logged);
+            self.log_timings(&pgo, &mut timings_logged);
             let cloud_with_pose = {
                 let mut state = self.state.lock().expect("state");
                 state.cloud_buffer.pop_front()
@@ -241,6 +243,15 @@ impl Worker {
             );
         }
         *logged = pgo.closure_diagnostics().len();
+    }
+
+    /// Log each new landed job's timing as `kind` "timing" (`TimingRecord::to_json`): `benchmark/fit_timing.py` refits
+    /// the timing json from a recording's debug_log.
+    fn log_timings(&self, pgo: &GscPgo, logged: &mut usize) {
+        for record in &pgo.timing_records()[*logged..] {
+            self.log("timing", record.data_time, record.to_json());
+        }
+        *logged = pgo.timing_records().len();
     }
 
     fn log_solve(&self, pgo: &GscPgo, ts: f64) {
