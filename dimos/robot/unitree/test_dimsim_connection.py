@@ -241,6 +241,34 @@ def test_stop_does_not_wait_for_a_start_still_installing(simulator: Any) -> None
         conn.stop()
 
 
+def test_a_start_right_after_a_stop_keeps_its_simulator(simulator: Any) -> None:
+    running = threading.Event()
+    simulator.start.side_effect = lambda cancel: running.set()
+
+    def slow_stop() -> None:
+        # The simulator takes a while to terminate.
+        time.sleep(0.5)
+        running.clear()
+
+    simulator.stop.side_effect = slow_stop
+    conn = DimSimConnection(HEADED)
+    conn.start()
+    stopping = threading.Thread(target=conn.stop)
+    stopping.start()
+    try:
+        time.sleep(0.1)
+        conn.start()
+        stopping.join(5)
+
+        # The old stop finished before the new start, so it did not end the new run.
+        assert running.is_set()
+        assert conn.move(Twist())
+    finally:
+        stopping.join(5)
+        simulator.stop.side_effect = None
+        conn.stop()
+
+
 def test_a_failed_start_can_be_retried(simulator: Any, mocker: Any) -> None:
     transports: list[Any] = []
 

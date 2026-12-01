@@ -77,11 +77,16 @@ class DimSimConnection:
         self._stopping = threading.Event()
         self._resources: ExitStack | None = None
         self._lifecycle_lock = threading.Lock()
+        # Held by stop() while it shuts things down; start() waits for it.
+        self._stop_lock = threading.Lock()
         self._command_lock = threading.Lock()
         self._command_ready = False
 
     def start(self) -> None:
         with self._lifecycle_lock:
+            # A stop still shutting down would take the new simulator down with it.
+            with self._stop_lock:
+                pass
             if self._resources is not None:
                 return
             self._first_odom.clear()
@@ -125,13 +130,14 @@ class DimSimConnection:
         That start, installing, launching or waiting, sees the stop and closes what
         it opened; a running simulator is stopped here.
         """
-        with self._command_lock:
-            self._command_ready = False
-            self._stopping.set()
-            resources, self._resources = self._resources, None
-        self._dimsim_process.stop()
-        if resources is not None:
-            resources.close()
+        with self._stop_lock:
+            with self._command_lock:
+                self._command_ready = False
+                self._stopping.set()
+                resources, self._resources = self._resources, None
+            self._dimsim_process.stop()
+            if resources is not None:
+                resources.close()
 
     def _wait_first_odom(self) -> bool:
         """True once odom arrives; False on timeout, or at once when stop() is called."""
