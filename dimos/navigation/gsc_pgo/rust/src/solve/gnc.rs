@@ -41,13 +41,9 @@ pub enum GncBentState {
     Gtsam,
 }
 
-/// GNC's μ grows by this factor per round. GNC starts at the μ whose band's outer edge, (μ+1)/μ·c̄², is twice the
-/// largest residual r: c̄²/(2r − c̄²) (Yang et al. 2020); read as each residual's start, past its cutoff its weight then
-/// reaches 0 at c̄²/(r − c̄²). That span's ratio, 1 + r/(r − c̄²), exceeds 2 for every r and tends to 2 as r grows, so
-/// 2 is the coarsest growth that solves every factor at least once between its start and the μ that drops it (Yang et
-/// al.'s 1.4 was set by experiment; jumping straight to the next settling μ skips those rounds and drops a true
-/// closure, and the peak-to-zero span of a weight, ratio > 4, is too short: 4 drops a true closure too).
-const MU_GROWTH: f64 = 2.0;
+/// GNC's μ grows by this factor per round: Yang et al. 2020's and GTSAM's GncParams lambdaStep (1.4). 2 skipped past
+/// the cheaper verdict set on huge_l1 (kept a wrong closure over four right ones, TLS objective 453 vs 404).
+const MU_GROWTH: f64 = 1.4;
 
 #[derive(Clone)]
 pub struct SolveConfig {
@@ -257,22 +253,8 @@ fn solve_from(
     // rotation too), or the in-plane ones when planar
     let closure_dof = if config.planar { 6 - OUT_OF_PLANE.len() } else { 6 };
     let threshold = landmarks::chi2_inverse(config.gnc_inlier_probability, closure_dof);
-    // use the seed only where it already fits what GNC would weigh; otherwise start from the odometry
-    // EXPERIMENT: GSC_EXP_ALWAYS_SEED=1 starts from the seed even when a closure does not fit it
-    let always_seed = std::env::var("GSC_EXP_ALWAYS_SEED").is_ok_and(|v| v == "1");
-    let seeded = config.seed_start.len() == rotations.len() && unary.is_empty() && sightings.is_empty() && (always_seed || {
-        let (rotation, position) = config.seed_start.iter().copied().unzip();
-        let probe = State {
-            rotation,
-            position,
-            landmark: Vec::new(),
-            landmark_rotation: Vec::new(),
-        };
-        closures
-            .iter()
-            .zip(&seeded_out)
-            .all(|(e, &out)| out || whitened_squared(e, &probe) <= threshold)
-    });
+    // start from the seed (the newest adopted map) when there is one: GNC judges each closure from there
+    let seeded = config.seed_start.len() == rotations.len() && unary.is_empty() && sightings.is_empty();
     let seed: (Vec<Mat3>, Vec<Vec3>) = if seeded {
         config.seed_start.iter().copied().unzip()
     } else {
@@ -476,8 +458,7 @@ fn solve_from(
                 gnc_stop = "converged";
                 break;
             }
-            // EXPERIMENT: GSC_EXP_MU_GROWTH overrides the growth (GTSAM / Yang et al.: 1.4)
-            mu *= std::env::var("GSC_EXP_MU_GROWTH").ok().and_then(|v| v.parse().ok()).unwrap_or(MU_GROWTH);
+            mu *= MU_GROWTH;
         }
     } else if seeded_out.iter().any(|&out| out) {
         // no GNC: a closure that started out comes back in once the solve puts it under the cutoff
