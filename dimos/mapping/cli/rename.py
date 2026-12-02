@@ -153,7 +153,7 @@ def main(
             print(f"  {src_name:>16s} {arrow} {dst_name}")
     print()
 
-    src = SqliteStore(path=str(src_path))
+    src = SqliteStore(path=str(src_path), read_only=True)
     with src:
         window = RecordingWindow.from_store(src, seek, duration)
         dst = SqliteStore(path=str(out))
