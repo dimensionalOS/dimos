@@ -122,6 +122,8 @@ KNUCKLE_OUT, KNUCKLE_UP, RAIL_TOP = (
     0.06,
     0.085,
 )  # gripper knuckles: reach from the TCP across, height above the tips; rail top with margin
+NUDGE = 0.025  # slide a flush bar this far from its neighbour
+MAX_NUDGES = 3
 RAISED = 0.03  # a bar whose top stands this high rests on others: tried last
 CRIMP = 0.015  # the soft crimped seal at each end of a bar
 HELD = "held_bar"  # the bar in the fingers, in the planner and the riding map filter
@@ -774,6 +776,63 @@ class Policy:
         if not planner_only:
             self.riding.drop_box(HELD)
 
+    def note_nudge(self, bar, xyz):
+        """A bar refused only because a neighbour lies flush against one long side, with
+        free counter on the other: remember it, to slide it NUDGE over to the free side."""
+        if CLUTTER_WALLS:
+            return
+        nv = np.array([-math.sin(bar["yaw"]), math.cos(bar["yaw"])])
+        ax = np.array([math.cos(bar["yaw"]), math.sin(bar["yaw"])])
+        X, Y, Z = xyz[..., 0], xyz[..., 1], xyz[..., 2]
+        ok = ~np.isnan(Z) & (Z < 0.25)
+        half_w = bar["W"] / 2 if bar["W"] < 0.05 else 0.02
+        free = []
+        for sgn in (1, -1):
+            rel = np.stack([X - bar["cx"], Y - bar["cy"]], -1)
+            a_, v_ = rel @ ax, (rel @ nv) * sgn
+            # the strip the bar slides into, and a finger's width past it
+            m = (
+                ok
+                & (np.abs(a_) < bar["L"] / 2)
+                & (v_ > half_w + 0.005)
+                & (v_ < half_w + NUDGE + 0.02)
+            )
+            free.append(m.sum() > 50 and float(np.percentile(Z[m], 95)) < bar["floor"] + 0.006)
+        if free[0] != free[1]:
+            self.nudgeable = {"bar": bar, "dir": (nv if free[0] else -nv).tolist()}
+
+    def nudge(self, n):
+        """Press closed fingertips on the bar's top and slide it over, then lift."""
+        bar, d = n["bar"], np.array(n["dir"])
+        yaw = gripper_yaw(bar["yaw"])
+        self.log(
+            step="nudge",
+            cx=round(bar["cx"], 3),
+            cy=round(bar["cy"], 3),
+            dir=[round(v, 2) for v in d],
+        )
+        if self.dry:
+            return
+        self.cut(bar)
+        self.grip(0.0, wait=1.0)
+        try:
+            self.pose((bar["cx"], bar["cy"], bar["top"] + 0.06), yaw, "nudge_above")
+            press = bar["top"] - 0.004
+            self.arm.move_linear(
+                dz=press - (bar["top"] + 0.06), check_collision=False, speed_scale=0.3
+            )
+            self.arm.move_linear(
+                dx=float(d[0]) * NUDGE,
+                dy=float(d[1]) * NUDGE,
+                check_collision=False,
+                speed_scale=0.3,
+            )
+            self.arm.move_linear(dz=0.08, check_collision=False, speed_scale=0.3)
+        finally:
+            self.box_filter.clear_box("target")
+            self.clear_ghosts()
+            self.grip(OPEN_MIN, wait=0.5)
+
     def cut(self, bar):
         self.unhold()  # left by a place that failed
         floor = bar["floor"]
@@ -998,6 +1057,7 @@ class Policy:
                 clear.append((off, c, sides))
         bar["angled"] = angled_grasps(bar, xyz, OPEN_MAX)[:ANGLED_TRIES]
         if not clear and not bar["angled"]:
+            self.note_nudge(bar, xyz)
             return (
                 None,
                 "fingers would press on a neighbour, or the rim is too near, everywhere along it (no angled grasp either)",
@@ -1410,10 +1470,12 @@ def main():
     stats = {"placed": 0, "miss": 0, "dropped": 0, "skip": 0, "empty": 0}
     empties = 0
     skips = 0
+    nudges = 0
     fresh_try = False
     for k in range(a.max):
         p.rec = {}
         t_cyc = time.time()
+        p.nudgeable = None
         try:
             res = p.cycle(k)
         except ArmStoppedError as e:
@@ -1450,6 +1512,16 @@ def main():
             p, "look_alt", False
         )  # after a cycle with no pick, look once from the other side
         skips = skips + 1 if res == "skip" else 0
+        # 12-02: two bars flush side by side: neither has room for a finger. Slide one over
+        # (user OK), at most MAX_NUDGES a run, then look again with the refusals forgotten.
+        if res == "skip" and p.nudgeable is not None and nudges < MAX_NUDGES:
+            try:
+                p.nudge(p.nudgeable)
+                nudges += 1
+                skips = 0
+                p.run_refused = []
+            except MotionError as e:
+                p.log(step="nudge_failed", err=str(e)[:200])
         if skips >= 3 and not fresh_try:
             # 12-01: by now the picker is told every bar was refused and gives up; one fresh
             # look with the refusals forgotten (other ends, other bars) before stopping
