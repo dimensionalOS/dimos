@@ -110,6 +110,7 @@ def _visualization() -> Blueprint | MetaBlueprint:
         return Blueprint(blueprints=())
     # The viewer's keyboard teleop lands on the bus cmd_vel, like the controller app's.
     return autoconnect(
+        # The viewer's recording buffer on the 32 GB Orin, as r1pro-coordinator; raise it to scroll back further.
         RerunBridgeModule.blueprint(pubsubs=[Zenoh()], memory_limit="256MB"),
         RerunWebSocketServer.blueprint(),
     ).remappings([(RerunWebSocketServer, "tele_cmd_vel", "cmd_vel")])
@@ -300,5 +301,6 @@ r1pro_rust = (
             **_CAMERA_TOPICS,
         }
     )
+    # Python worker processes for the few Python modules here (as r1pro-coordinator); raise it if one starves another.
     .global_config(transport="zenoh", n_workers=4)
 )
