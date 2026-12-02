@@ -23,7 +23,7 @@
 use std::f64::consts::FRAC_PI_2;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -399,6 +399,7 @@ impl Go2Dds {
             battery: self.battery.clone(),
             joy: self.joy.clone(),
             tf: self.tf.clone(),
+            stop: self.stop.clone(),
             handle: handle.clone(),
         };
         self.threads.push(std::thread::spawn(move || dds.run(rx)));
@@ -427,11 +428,6 @@ impl Go2Dds {
     }
 
     async fn stop(&mut self) {
-        // Lie down first; dropping the sender then ends the dds loop once it has sent this.
-        parse_verb("stand-down")
-            .expect("stand-down is a verb")
-            .into_iter()
-            .for_each(|c| self.send(c));
         self.stop.store(true, Ordering::Relaxed);
         self.cmd_tx = None;
         // Joined off the runtime: a thread may be parked in a publish this worker drains.
@@ -961,6 +957,7 @@ struct DdsLoop {
     battery: Output<BatteryState>,
     joy: Output<Joy>,
     tf: Tf,
+    stop: Arc<AtomicBool>,
     handle: Handle,
 }
 
@@ -1030,14 +1027,8 @@ impl DdsLoop {
         let deadman = Duration::from_millis(c.deadman_ms);
         let mut last_twist = Instant::now();
         let mut pending_recovery: Option<Instant> = None;
-        loop {
-            loop {
-                let cmd = match cmd_rx.try_recv() {
-                    Ok(cmd) => cmd,
-                    Err(TryRecvError::Empty) => break,
-                    // stop() drops the sender after queueing its last commands.
-                    Err(TryRecvError::Disconnected) => return,
-                };
+        while !self.stop.load(Ordering::Relaxed) {
+            while let Ok(cmd) = cmd_rx.try_recv() {
                 match cmd {
                     Cmd::Move { vx, vy, vyaw } => {
                         if !(vx.is_finite() && vy.is_finite() && vyaw.is_finite()) {
@@ -1188,6 +1179,8 @@ impl DdsLoop {
             }
             std::thread::sleep(POLL);
         }
+        // Lie down on the way out, as the Python wrapper used to on stop.
+        request(&mut sport, topics::sport::STAND_DOWN, "{}");
     }
 }
 

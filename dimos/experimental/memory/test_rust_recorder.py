@@ -20,7 +20,6 @@ from typing import Any, TypeVar
 import pytest
 
 from dimos.core.global_config import GlobalConfig
-from dimos.core.native_module import NativeModule
 from dimos.core.stream import In
 from dimos.experimental.memory import rust_recorder
 from dimos.experimental.memory.rust_recorder import (
@@ -353,10 +352,7 @@ def test_duplicate_remapped_stream_names_fail_before_launch(
         recorder._stream_specs()
 
 
-def test_replay_gives_the_process_no_streams_and_leaves_the_recording_alone(
-    tmp_path, make_recorder, mocker
-):
-    mocker.patch.object(NativeModule, "build")
+def test_replay_leaves_the_recording_alone(tmp_path, make_recorder):
     path = tmp_path / "replay.db"
     path.write_bytes(b"recorded")
     recorder = make_recorder(
@@ -366,5 +362,6 @@ def test_replay_gives_the_process_no_streams_and_leaves_the_recording_alone(
     )
     connect(recorder, color_image="/color", odometry="/odom")
     recorder.build()
-    assert recorder.config.to_config_dict()["streams"] == []
+    recorder.start()
+    recorder.stop()
     assert path.read_bytes() == b"recorded"

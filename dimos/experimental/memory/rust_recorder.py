@@ -206,6 +206,8 @@ class RustRecorder(NativeModule):
     """
 
     config: RustRecorderConfig
+    # The Rust recorder answers start and stop itself, so stop waits for it to finalize the file.
+    native_lifecycle = True
     tf: In[TFMessage]
 
     @rpc
@@ -217,10 +219,11 @@ class RustRecorder(NativeModule):
                 artifact_path=self.config.store.path,
             )
         specs = [] if self.config.g.replay else self._stream_specs()
-        super().build()
+        # Before super().build(), which launches the process that opens the store.
         if specs:
             self._prepare_store(specs)
         self.config.streams = specs
+        super().build()
 
     def _stream_specs(self) -> list[RustStreamSpec]:
         specs: list[RustStreamSpec] = []

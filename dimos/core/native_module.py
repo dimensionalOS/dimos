@@ -57,7 +57,7 @@ from typing import IO, TYPE_CHECKING, Any, ParamSpec, cast
 
 from pydantic import Field, model_validator
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTER
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
@@ -276,10 +276,6 @@ class NativeModuleConfig(ModuleConfig):
 
 
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
-
-
-# The `topics` key of the channel the process registers on once it serves its rpcs; see `MODULE_REGISTER` in rpc.rs.
-MODULE_REGISTER = "_module_register"
 
 
 def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:

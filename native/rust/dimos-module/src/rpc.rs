@@ -287,7 +287,7 @@ pub(crate) struct RpcWiring {
     pub(crate) register: String,
 }
 
-/// The `topics` key of the channel the wrapper hears the module register on; `MODULE_REGISTER` in native_module.py.
+/// The `topics` key of the channel the wrapper hears the module register on; `MODULE_REGISTER` in dimos/constants.py.
 pub const MODULE_REGISTER: &str = "_module_register";
 
 /// What the module tells the wrapper once its rpcs are served: which rpcs.

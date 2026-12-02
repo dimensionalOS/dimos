@@ -82,3 +82,6 @@ CODEC_LIBS = {
     "bz2": ("bz2", ".bz2"),
     "xz": ("lzma", ".xz"),
 }
+
+# The `topics` key of the channel a native process registers on once it serves its rpcs; `MODULE_REGISTER` in native/rust/dimos-module/src/rpc.rs.
+MODULE_REGISTER = "_module_register"
