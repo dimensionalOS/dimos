@@ -106,6 +106,9 @@ class R1ProCanFdConfig(NativeModuleConfig):
     gripper_joints: list[str] = list(GRIPPER_JOINTS)
     steer_joints: list[str] = list(STEER_JOINTS)
     wheel_joints: list[str] = list(WHEEL_JOINTS)
+    # Drive wheel radius: the vendor software works in m/s only, so this is the vendor URDF's wheel mesh
+    # (r1_pro.urdf wheel_motor_link1.STL, 0.14 m across); set it for other wheels.
+    wheel_radius_m: float = Field(default=0.07, gt=0)
     # Full-pack capacity in the BMS's units: HDAS's battery_capacity parameter on this robot.
     battery_full_capacity: float = Field(default=3500.0, gt=0)
     # Off (shadow): commands computed at the vendor's rates and only logged to frame_log. On: also sent on the bus.
@@ -116,10 +119,8 @@ class R1ProCanFdConfig(NativeModuleConfig):
     chassis_authority: str = "gatekeeper"
     # Vendor gripper startup sweep; off when joining a running vendor stack (shadow), which already ran it.
     gripper_startup: bool = True
-    # Galaxea's URDF for the arms' gravity feed-forward (differs from dimos's); empty means none, and the arms sag.
-    gravity_urdf: str = (
-        "/home/nvidia/galaxea-dimos/install/mobiman/share/mobiman/urdf/R1_PRO/urdf/r1_pro.urdf"
-    )
+    # Galaxea's URDF for the arms' gravity feed-forward (differs from dimos's); required with transmit (arms sag without).
+    gravity_urdf: str = ""
     odom_frame_id: str = "odom"
     # Point-LIO owns base_link's parent in r1pro-rust, so wheel odometry stays off tf unless asked.
     publish_odom_tf: bool = False

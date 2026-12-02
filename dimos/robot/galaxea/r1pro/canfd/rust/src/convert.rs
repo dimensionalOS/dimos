@@ -48,6 +48,8 @@ pub struct Naming {
     pub gripper_joints: Vec<String>,
     pub steer_joints: Vec<String>,
     pub wheel_joints: Vec<String>,
+    /// Drive wheel radius in metres, turning the bus's contact-patch m/s into the wheel joints' rad/s.
+    pub wheel_radius_m: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -225,7 +227,7 @@ fn gripper_message(
     })
 }
 
-/// Steer joints in rad and rad/s; wheel joints have no position (NaN) and the vendor's contact-patch m/s.
+/// Steer joints in rad and rad/s; wheel joints in rad/s, with no position (the bus carries none, so NaN).
 fn wheel_message(header: Header, status: &MotorStatus, naming: &Naming) -> JointState {
     let prefix = &naming.joint_name_prefix;
     JointState {
@@ -238,7 +240,11 @@ fn wheel_message(header: Header, status: &MotorStatus, naming: &Naming) -> Joint
         position: [status.steer_angle_rad.to_vec(), vec![f64::NAN; 3]].concat(),
         velocity: [
             status.steer_rate_rad_s.to_vec(),
-            status.wheel_speed_m_s.to_vec(),
+            status
+                .wheel_speed_m_s
+                .iter()
+                .map(|speed| speed / naming.wheel_radius_m)
+                .collect(),
         ]
         .concat(),
         effort: vec![],

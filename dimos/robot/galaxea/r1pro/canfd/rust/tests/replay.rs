@@ -37,6 +37,7 @@ fn naming() -> Naming {
         gripper_joints: vec!["left_gripper".into(), "right_gripper".into()],
         steer_joints: numbered("steer", 3),
         wheel_joints: numbered("wheel", 3),
+        wheel_radius_m: 0.07,
     }
 }
 
@@ -203,9 +204,11 @@ fn wheel_state_is_steer_then_wheel() {
         assert_eq!(msg.name, names);
         assert!(msg.position[..3].iter().all(|angle| angle.is_finite()));
         assert!(msg.position[3..].iter().all(|position| position.is_nan()));
-        // Parked.
+        // Parked: under 5 cm/s at the contact patch.
         assert!(
-            msg.velocity[3..].iter().all(|speed| speed.abs() < 0.05),
+            msg.velocity[3..]
+                .iter()
+                .all(|rad_s| (rad_s * naming.wheel_radius_m).abs() < 0.05),
             "{:?}",
             msg.velocity
         );

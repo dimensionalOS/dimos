@@ -77,6 +77,9 @@ pub struct Config {
     steer_joints: Vec<String>,
     #[validate(length(equal = 3))]
     wheel_joints: Vec<String>,
+    /// Drive wheel radius (m), for the wheel joints' rad/s.
+    #[validate(range(exclusive_min = 0.0))]
+    wheel_radius_m: f64,
     /// Also publish odom_frame_id -> frame_id on tf (off where Point-LIO owns base_link's parent).
     publish_odom_tf: bool,
 }
@@ -97,6 +100,7 @@ impl Config {
             gripper_joints: self.gripper_joints.clone(),
             steer_joints: self.steer_joints.clone(),
             wheel_joints: self.wheel_joints.clone(),
+            wheel_radius_m: self.wheel_radius_m,
         }
     }
 
@@ -112,6 +116,12 @@ impl Config {
 
     fn tracker_settings(&self) -> Result<TrackerSettings, String> {
         if self.gravity_urdf.is_empty() {
+            if self.transmit {
+                return Err(
+                    "transmit needs gravity_urdf (Galaxea's r1_pro.urdf): without it the arms sag"
+                        .into(),
+                );
+            }
             return TrackerSettings::vendor(None).map_err(|error| error.to_string());
         }
         let urdf = std::fs::read_to_string(&self.gravity_urdf)
