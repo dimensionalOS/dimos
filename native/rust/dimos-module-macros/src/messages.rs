@@ -327,7 +327,6 @@ fn parse_source(source: &str) -> Result<Vec<LcmStruct>, String> {
     Ok(structs)
 }
 
-// ── Hash ─────────────────────────────────────────────────────────────────────
 // lcm-gen's fingerprint, in signed i64 arithmetic (arithmetic right shift).
 
 const LCM_PRIMITIVES: &[&str] = &[
