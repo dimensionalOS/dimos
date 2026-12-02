@@ -493,6 +493,19 @@ mod tests {
     }
 
     #[test]
+    fn the_shm_switch_reaches_the_session_config() {
+        for shm in [true, false] {
+            let config = settings(serde_json::json!({"shm": shm}))
+                .zenoh_config()
+                .unwrap();
+            assert_eq!(
+                config.get_json("transport/shared_memory/enabled").unwrap(),
+                shm.to_string()
+            );
+        }
+    }
+
+    #[test]
     fn a_launch_without_a_session_keeps_zenohs_defaults() {
         let launch = serde_json::json!({"topics": {}, "config": null});
         assert!(SessionSettings::from_launch(&launch).unwrap().is_none());

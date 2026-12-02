@@ -202,6 +202,34 @@ def test_local_sessions_link_and_deliver_over_shared_memory(
     assert samples == [(True, payload)]
 
 
+def test_the_shm_switch_links_sessions_without_shared_memory(
+    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
+) -> None:
+    monkeypatch.setattr(zenohservice.global_config, "zenoh_shm", False)
+    endpoint = f"tcp/127.0.0.1:{unused_tcp_port}"
+    links_shm: list[bool] = []
+    linked = threading.Event()
+
+    def on_transport(event: zenoh.TransportEvent) -> None:
+        if event.kind == zenoh.SampleKind.PUT:
+            links_shm.append(event.transport.is_shm)  # type: ignore[attr-defined]
+            linked.set()
+
+    listener_config = ZenohConfig(listen=[endpoint], multicast=False, gossip=False)
+    dialer_config = ZenohConfig(connect=[endpoint], multicast=False, gossip=False)
+    assert not listener_config.shm
+    with zenoh.open(zenohservice._zenoh_config(listener_config)) as listener:
+        listener.info.declare_transport_events_listener(on_transport, history=True)
+        with zenoh.open(zenohservice._zenoh_config(dialer_config)):
+            assert linked.wait(_THREAD_TIMEOUT)
+
+    assert links_shm == [False]
+
+
+def test_shm_on_and_off_open_separate_sessions() -> None:
+    assert ZenohConfig(shm=True).session_key != ZenohConfig(shm=False).session_key
+
+
 def test_different_modes_produce_different_keys() -> None:
     peer = ZenohConfig(mode="peer")
     client = ZenohConfig(mode="client")
