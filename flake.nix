@@ -66,7 +66,7 @@
 
           ### Python + static analysis
           # interpreter + every dependency, from uv.lock; uv is only for editing the lock
-          { vals.pkg=py.editableEnv;                    flags={}; vals.pythonMinorVersion="12";}
+          { vals.pkg=py.editableEnv;                    flags={}; vals.pythonMinorVersion=pkgs.lib.versions.minor py.python.version;}
           { vals.pkg=pkgs.uv;                           flags={}; }
           { vals.pkg=pkgs.pre-commit;                   flags={}; }
 
@@ -174,7 +174,6 @@
           export CMAKE_PREFIX_PATH="${pkgs.cyclonedds}:$CMAKE_PREFIX_PATH"
           PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
           # the editable env imports dimos from this checkout
-          export REPO_ROOT="$PROJECT_ROOT"
           export DIMOS_REPO_ROOT="$PROJECT_ROOT"
           unset PYTHONPATH
           # uv may edit uv.lock, but never builds or syncs an env of its own
@@ -262,7 +261,6 @@
         ## dimos and its python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
         packages.dimos = py.env;
         ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
-        packages.dimos-tests = py.testEnv;
         apps.tests = {
           type = "app";
           # some tests shell out to these
