@@ -78,7 +78,7 @@ def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | No
 
 
 def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> Path:
-    """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches beside it."""
+    """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches under ``files/`` beside it."""
     request_topic, response_topic = hardware_file_topics(namespace)
     requests = make_transport(request_topic, String)
     responses = make_transport(response_topic, File)
