@@ -389,16 +389,6 @@ class HardwareModule(TfModule):
         if files is not None:
             self.hardware_file_response.publish(files.announcement())
 
-    @rpc
-    def get_usd(self) -> str:
-        """This hardware's USD as provided as root.usda: prims under the namespace, files relative to it."""
-        return self._hardware_files.usd
-
-    @rpc
-    def attached_to(self) -> str | None:
-        """The tf frame this hardware is mounted on, or None if nothing holds it."""
-        return self.namespace if self.config.attached_to is not None else None
-
     @cached_property
     def _base_usd(self) -> UsdModel:
         """Its USD as provided and checked: with usd_hashes declared on their prims, if any are given."""
@@ -459,14 +449,6 @@ class HardwareModule(TfModule):
             )
             for edge in self._static_edges
         ]
-
-    def moving_transforms(
-        self, positions: Mapping[str, float] | None = None, ts: float | None = None
-    ) -> list[Transform]:
-        """The USD's edges that move, at ``positions`` (the USD's own names; one not named sits at zero)."""
-        return self._usd_edges_as_namespaced_transforms(
-            self.tf_usd.moving_transforms(positions), ts
-        )
 
     def _usd_edges_as_namespaced_transforms(
         self, edges: "list[TfEdge]", ts: float | None
