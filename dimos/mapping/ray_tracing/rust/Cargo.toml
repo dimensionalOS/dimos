@@ -35,7 +35,7 @@ region_bounds = "geometry_msgs.PoseStamped"
 map_regions = "sensor_msgs.PointCloud2"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "f06315ce3de0b310a4711bba9a217231d561c0e1" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "fb2c8227ae7cc49890186ccc5878784f540cfb1e" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
