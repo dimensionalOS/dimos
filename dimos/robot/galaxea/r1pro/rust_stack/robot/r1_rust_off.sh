@@ -19,7 +19,7 @@ if [ -n "$left" ]; then
     log "still running from the staged tree: $(ps -o pid=,args= -p "$(echo $left | tr ' ' ,)" | cut -c1-120 | tr '\n' ';'); SIGTERM"
     kill -TERM $left 2>/dev/null || true
     # shellcheck disable=SC2086
-    wait_exit 5 $left || true
+    wait_exit "$TERM_WAIT_S" $left || true
     left=$(staged_procs)
     [ -n "$left" ] && { log "SIGKILL $left"; kill -KILL $left 2>/dev/null || true; }
 fi

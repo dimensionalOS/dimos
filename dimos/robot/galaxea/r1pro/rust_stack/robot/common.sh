@@ -11,6 +11,8 @@ VENDOR_SETUP=$DIMOS/dimos/robot/galaxea/r1pro/vendor_setup.sh
 VENDOR_SESSIONS=(mobiman hdas ros_discovery)
 # Seconds a vendor pane gets to exit on Ctrl-C (ros2 launch's own SIGINT -> SIGTERM escalation is 5 s + 5 s).
 VENDOR_STOP_WAIT_S=${VENDOR_STOP_WAIT_S:-15}
+# Seconds a process gets to exit on SIGTERM before the next step (SIGKILL, or abort); raise it on a loaded robot.
+TERM_WAIT_S=${TERM_WAIT_S:-5}
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
@@ -59,7 +61,7 @@ stop_vendor_session() {
         log "$session: still running after Ctrl-C: $(ps -o pid=,comm= -p "$(echo $remaining | tr ' ' ,)" | tr '\n' ';'); SIGTERM by pid"
         kill -TERM $remaining 2>/dev/null || true
         # shellcheck disable=SC2086
-        wait_exit 2 $remaining || true
+        wait_exit "$TERM_WAIT_S" $remaining || true
         remaining=$(for pane in $pids; do descendants "$pane"; done)
         [ -n "$remaining" ] && { log "$session: did not stop ($remaining), abort with the rest of the vendor up"; exit 1; }
     fi
