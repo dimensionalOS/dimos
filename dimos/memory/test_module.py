@@ -17,12 +17,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
+import threading
 
 import pytest
+from reactivex.scheduler import ThreadPoolScheduler
 
 from dimos.core.module import ModuleConfig
 from dimos.core.stream import In, Out
-from dimos.memory.module import StreamModule
+from dimos.core.transport import pLCMTransport
+from dimos.memory import module as memory_module
+from dimos.memory.module import MemoryModuleConfig, RecorderConfig, StreamModule
 from dimos.memory.stream import Stream
 from dimos.memory.transform import Transformer
 from dimos.memory.type.observation import Observation
@@ -86,3 +91,43 @@ def test_blueprint_ports(module_cls: type[StreamModule]) -> None:
     stream_names = {s.name for s in atom.streams}
     assert "numbers" in stream_names
     assert "doubled" in stream_names
+
+
+@pytest.fixture
+def pipeline_scheduler(monkeypatch):
+    scheduler = ThreadPoolScheduler(max_workers=1)
+    monkeypatch.setattr("dimos.utils.threadpool.scheduler", scheduler)
+    try:
+        yield scheduler
+    finally:
+        scheduler.executor.shutdown(wait=True)
+
+
+@pytest.mark.parametrize("module_cls", module_cases)
+def test_runtime_wiring(module_cls, pipeline_scheduler, retry_until):
+    """Each pipeline style transforms input-port data into output-port data."""
+    module = module_cls()
+    module.numbers.transport = pLCMTransport("/test/stream_module/numbers")
+    module.doubled.transport = pLCMTransport("/test/stream_module/doubled")
+    received = []
+    done = threading.Event()
+
+    with module:
+        unsubscribe = module.doubled.subscribe(lambda msg: (received.append(msg), done.set()))
+        try:
+            # The live pipeline subscribes on its scheduler. Retry until it is
+            # listening, without a fixed startup sleep or relying on replay.
+            retry_until(done, lambda: module.numbers.transport.publish(42))
+            assert set(received) == {84}
+        finally:
+            unsubscribe()
+
+
+def test_relative_db_path_is_resolved_from_the_write_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(memory_module, "WRITE_ROOT", tmp_path)
+
+    assert RecorderConfig().db_path == tmp_path / "recording.db"
+    assert MemoryModuleConfig(db_path="runs/a.db").db_path == tmp_path / "runs/a.db"
+    assert MemoryModuleConfig(db_path="/abs/a.db").db_path == Path("/abs/a.db")

@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import TYPE_CHECKING, Any, cast
@@ -37,6 +38,7 @@ from dimos.simulation.engines.robot_sim_binding import (
     RobotSimSpec,
     resolve_robot_sim_binding,
 )
+from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
 from dimos.simulation.utils.xml_parser import JointMapping, build_joint_mappings
 from dimos.utils.logging_config import setup_logger
 
@@ -174,6 +176,7 @@ class MujocoEngine(SimulationEngine):
         observer_camera: CameraConfig | None = None,
     ) -> None:
         super().__init__(config_path=config_path, headless=headless)
+        configure_mujoco_logging()
         self._on_before_step: StepHook | None = on_before_step
         self._on_after_step: StepHook | None = on_after_step
         self._should_step: StepGate | None = should_step
@@ -486,7 +489,11 @@ class MujocoEngine(SimulationEngine):
         for state in cam_renderers.values():
             if now - state.last_render_time < state.interval:
                 continue
-            state.last_render_time = now
+            # Move the schedule on by one interval rather than to now, so the
+            # sim step length does not pull the camera below its fps. When a
+            # whole interval behind, restart from now instead of catching up.
+            due = state.last_render_time + state.interval
+            state.last_render_time = due if now - due < state.interval else now
 
             state.rgb_renderer.update_scene(
                 data, camera=state.cam_id, scene_option=state.scene_option
@@ -638,6 +645,17 @@ class MujocoEngine(SimulationEngine):
         logger.info("sim loop started", cls=self.__class__.__name__)
         dt = 1.0 / self._control_frequency
         next_step = time.perf_counter()
+        headless = self._headless
+        if (
+            not headless
+            and sys.platform == "darwin"
+            and not isinstance(viewer._MJPYTHON, viewer._MjPythonBase)  # type: ignore[attr-defined]
+        ):
+            logger.warning(
+                "MuJoCo passive viewer requires mjpython on macOS; "
+                "running simulation without a MuJoCo window"
+            )
+            headless = True
 
         def _step_once(sync_viewer: bool) -> None:
             nonlocal next_step
@@ -678,7 +696,7 @@ class MujocoEngine(SimulationEngine):
             next_step = max(next_step + dt, loop_start)
             self._stop_event.wait(max(0.0, next_step - time.perf_counter()))
 
-        if self._headless:
+        if headless:
             while not self._stop_event.is_set():
                 _step_once(sync_viewer=False)
         else:

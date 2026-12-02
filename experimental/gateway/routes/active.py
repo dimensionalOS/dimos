@@ -15,14 +15,17 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel, JsonValue
 
-from experimental.gateway import launches, responses
+from experimental.gateway import catalog, launches, responses
 from experimental.gateway.launches import LaunchConfig
 from experimental.gateway.live import NothingRunningError
+from experimental.gateway.names import check_name
 from experimental.gateway.routes.history import read_log
 from experimental.gateway.state import ApiError, GatewayState, State
 
@@ -36,6 +39,12 @@ class LaunchRequest(BaseModel):
     module: str | None = None
     config: JsonValue = None
 
+    def prepared(self) -> tuple[str, LaunchConfig]:
+        if (self.blueprint is None) == (self.module is None):
+            raise ApiError(400, "give exactly one of blueprint or module")
+        name = check_name(self.module if self.blueprint is None else self.blueprint)
+        return name, launches.parse(self.config)
+
 
 class ExecRequest(BaseModel):
     args: list[str]
@@ -47,8 +56,38 @@ class CallRequest(BaseModel):
     run_id: str | None = None
 
 
+def known_names(state: State) -> set[str] | None:
+    """Names `dimos run` would accept; None (dimos decides) until a full scan of the checkout as it is now."""
+    if state.listed is None:
+        return None
+    cache = state.scanner.cache()
+    if cache is None or not cache.get("finished_at"):
+        return None
+    if cache.get("fingerprint") != state.scanner.current_fingerprint():
+        return None
+    names = {str(entry["name"]) for entry in state.listed}
+    # every registered module, including one whose import failed or timed out in the scan (a launch may still run it)
+    names.update(str(name) for name in (cache.get("names") or {}).get("modules") or [])
+    for record in catalog.modules(cache):
+        names.update((str(record["name"]), str(record["class"])))
+    return names
+
+
+def check_known(state: State, name: str) -> None:
+    """404 before anything is spawned when the checkout is known not to have `name`."""
+    names = known_names(state)
+    if names is None or name in names:
+        return
+    close = difflib.get_close_matches(name, sorted(names), n=3)
+    hint = f"; did you mean {', '.join(close)}?" if close else ""
+    raise ApiError(404, f"no blueprint or module {name}{hint}")
+
+
 async def started(state: State, name: str, config: LaunchConfig) -> dict[str, Any]:
+    await asyncio.to_thread(check_known, state, name)
     launch = await asyncio.to_thread(launches.start, state.dimos_dir, name, config)
+    # the run reads its code now, so the graph and config read it again too
+    state.cache.forget_name(name)
     state.bus.launch(launch)
     return launch
 
@@ -83,27 +122,27 @@ async def active_log(
 
 @router.post("/launch", response_model=responses.Launch)
 async def launch(state: GatewayState, request: LaunchRequest) -> dict[str, Any]:
-    if (request.blueprint is None) == (request.module is None):
-        raise ApiError(400, "give exactly one of blueprint or module")
-    name = str(request.blueprint or request.module)
-    if not name or name.startswith("-"):
-        raise ApiError(400, f"bad name: {name}")
-    launch_config = launches.parse(request.config)
-    launches.check_global(launch_config.global_)
-    return await started(state, name, launch_config)
+    return await started(state, *request.prepared())
 
 
 @router.post("/exec", response_model=responses.Launch)
 async def exec_run(state: GatewayState, request: ExecRequest) -> dict[str, Any]:
-    if not request.args or request.args[0].startswith("-"):
+    if not request.args:
         raise ApiError(400, "args must start with a blueprint or module name")
     name, *rest = request.args
-    return await started(state, name, LaunchConfig(args=rest, exact=True))
+    return await started(state, check_name(name), LaunchConfig(args=rest, exact=True))
 
 
 @router.post("/relaunch", response_model=responses.Launch)
-async def relaunch(state: GatewayState) -> dict[str, Any]:
-    launch = await asyncio.to_thread(launches.relaunch, state.dimos_dir)
+async def relaunch(state: GatewayState, request: LaunchRequest | None = None) -> dict[str, Any]:
+    launch = await asyncio.to_thread(
+        launches.relaunch,
+        state.dimos_dir,
+        partial(check_known, state),
+        request.prepared() if request is not None else None,
+    )
+    if launch.get("blueprint"):
+        state.cache.forget_name(str(launch["blueprint"]))
     state.bus.launch(launch)
     return launch
 
@@ -141,9 +180,23 @@ async def module(state: GatewayState, id: str) -> dict[str, Any]:
     return await asyncio.to_thread(state.live.module, state.scanner.cache(), id)
 
 
+@router.get("/modules/{id}/config", response_model=responses.ModuleConfig)
+async def module_config(state: GatewayState, id: str) -> dict[str, Any]:
+    return await asyncio.to_thread(state.live.config, id)
+
+
+class RestartRequest(BaseModel):
+    # config fields (name -> value) merged over the module's config before it's deployed again
+    config: dict[str, JsonValue] | None = None
+    reloadSource: bool = True
+
+
 @router.post("/modules/{id}/restart", response_model=responses.ModuleAction)
-async def restart_module(state: GatewayState, id: str) -> dict[str, Any]:
-    return await asyncio.to_thread(state.live.restart, id)
+async def restart_module(
+    state: GatewayState, id: str, request: RestartRequest | None = None
+) -> dict[str, Any]:
+    request = request or RestartRequest()
+    return await asyncio.to_thread(state.live.restart, id, request.config, request.reloadSource)
 
 
 @router.post("/modules/{id}/stop", response_model=responses.ModuleAction)

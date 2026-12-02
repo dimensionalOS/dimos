@@ -24,59 +24,27 @@ relocalizer. In Rerun, `loaded_map` appears once a fix lands, on top of
 from typing import Any
 
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
-from dimos.mapping.relocalization.lidar.module import LocalMapRelocalization
-from dimos.memory.replay import ReplayStream
-from dimos.memory.store.sqlite import SqliteStore
+from dimos.mapping.relocalization.module import PremapModule
+from dimos.memory.replay_module import ReplayModule, ReplayModuleConfig
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.utils.data import resolve_named_path
-from dimos.utils.logging_config import setup_logger
 from dimos.visualization.vis_module import vis_module
-
-logger = setup_logger()
 
 WORLD = "odom"
 
 
-class RecordingPlayerConfig(ModuleConfig):
+class RecordingPlayerConfig(ReplayModuleConfig):
     dataset: str = "go2_mid360_sf_office_outdoors_2026-05-29"  # recording stem or path; `.db`, LFS-fetched on miss
-    stream: str = "pointlio_lidar"
-    speed: float = 1.0
-    seek: float | None = None
-    duration: float | None = None
 
 
-class RecordingPlayer(Module):
+class RecordingPlayer(ReplayModule):
     """Replay a recording's lidar and tf exactly as the sensors published them."""
 
     config: RecordingPlayerConfig
-    lidar: Out[PointCloud2]
+    pointlio_lidar: Out[PointCloud2]
     tf: Out[TFMessage]
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-        path = resolve_named_path(self.config.dataset, ".db")
-        store = self.register_disposable(SqliteStore(path=str(path), must_exist=True))
-        store.start()
-        replay = store.replay(
-            speed=self.config.speed,
-            seek=self.config.seek,
-            duration=self.config.duration,
-        )
-        lidar: ReplayStream[PointCloud2] = replay.stream(self.config.stream)
-        logger.info(
-            f"Replaying {path.name}:{self.config.stream} "
-            f"({lidar.count()} frames at {self.config.speed}x)"
-        )
-        self.register_disposable(lidar.observable().subscribe(self.lidar.publish))
-
-        tf: ReplayStream[TFMessage] = replay.stream("tf")
-        self.register_disposable(tf.observable().subscribe(self.tf.publish))
 
 
 def _fine_points(cloud: Any) -> Any:
@@ -104,12 +72,12 @@ def _view() -> Any:
 
 
 relocalize_mid360 = autoconnect(
-    RecordingPlayer.blueprint(),
+    RecordingPlayer.blueprint().remappings([(RecordingPlayer, "pointlio_lidar", "lidar")]),
     RayTracingVoxelMap.blueprint(voxel_size=0.1, world_frame=WORLD, global_emit_every=5).remappings(
         [(RayTracingVoxelMap, "loaded_map", "loaded_map_unused")]
     ),
     # Scans are recorded in the sensor frame, so match the mapper's registered local map.
-    LocalMapRelocalization.blueprint(world_frame=WORLD),
+    PremapModule.blueprint(world_frame=WORLD, live_cloud="local_map"),
     vis_module(
         "rerun",
         {"visual_override": {"world/loaded_map": _fine_points}, "blueprint": _view},

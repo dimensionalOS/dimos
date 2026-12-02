@@ -26,26 +26,18 @@ Features:
 """
 
 from contextlib import suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
+import functools
 import inspect
 import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from dimos.control.components import (
-    TWIST_SUFFIX_MAP,
-    HardwareComponent,
-    HardwareId,
-    HardwareType,
-    JointName,
-    TaskName,
-    split_joint_name,
-)
-from dimos.control.hardware_interface import (
-    ConnectedHardware,
-    ConnectedTwistBase,
-    ConnectedWholeBody,
-)
+from reactivex.disposable import Disposable
+
+from dimos.control.components import HardwareId, JointName, TaskName
+from dimos.control.connection.connection_module import ConnectionConfig
+from dimos.control.connection_source import COMMAND_PORTS, READING_PORTS, ConnectionSource
 from dimos.control.routing import Routing
 from dimos.control.task import ControlTask
 from dimos.control.tasks.trajectory_task.trajectory_task import (
@@ -59,21 +51,17 @@ from dimos.control.tick_loop import TickLoop
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
-from dimos.hardware.drive_trains.spec import (
-    TwistBaseAdapter,
-)
-from dimos.hardware.manipulators.spec import ManipulatorAdapter
-from dimos.hardware.whole_body.spec import WholeBodyAdapter
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
-from dimos.simulation.engines.spec import MujocoSimSpec
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
+
+    from dimos.core.stream import Stream
 
 logger = setup_logger()
 
@@ -96,69 +84,69 @@ class ControlCoordinatorConfig(ModuleConfig):
 
     tick_rate: float = 100.0
     publish_joint_state: bool = True
-    # Transitional: goes away once every consumer reads per-robot streams.
-    publish_robot_joint_states: bool = False
     joint_state_frame_id: str = "coordinator"
     publish_frame_poses: bool = False
     frame_pose_hz: float = 30.0
     log_ticks: bool = False
-    hardware: list[HardwareComponent] = field(default_factory=lambda: [])
-    # Device addresses by hardware id (an IP, a CAN interface, a serial port),
-    # applied when the stack runs on hardware. In simulation the blueprint's
-    # simulated adapters stay, so one saved robot configuration serves both.
-    addresses: dict[str, str] = field(default_factory=dict)
     tasks: list[TaskConfig] = field(default_factory=lambda: [])
+    # The connection declarations used by blueprint assembly. Ports select
+    # transports, never capabilities; each source needs exactly one declaration.
+    connections: list[ConnectionConfig] = field(default_factory=list)
+    # How old a robot's newest reading may be, in seconds, before it is no
+    # longer commanded.
+    reading_timeout_s: float = 0.2
+    # Joints, named "<robot>/<joint>", whose connection commands zero
+    # stiffness. The connection keeps those gains; this declaration only
+    # lets tasks that require zero stiffness (hand guiding) accept the robot.
+    zero_stiffness_joints: list[str] = field(default_factory=lambda: [])
 
 
 class ControlCoordinator(Module):
     """Centralized control coordinator with per-joint arbitration.
 
-    The coordinator is normally used as a DimOS blueprint module. Hardware
-    adapters and control tasks are described declaratively in
-    ``ControlCoordinatorConfig`` and instantiated when the module starts.
+    The coordinator is normally used as a DimOS blueprint module. Robots and
+    control tasks are described declaratively in ``ControlCoordinatorConfig``
+    and set up when the module starts.
 
     Per tick, the coordinator:
-    1. Reads state from configured hardware
+    1. Reads the latest readings of every robot
     2. Runs active tasks
     3. Arbitrates conflicting commands per joint (highest priority wins)
-    4. Routes commands to the owning hardware adapter
+    4. Sends each robot its complete command
     5. Publishes the aggregated canonical joint state
+
+    Each robot sits behind a ``ConnectionModule`` and is driven through ports
+    on a coordinator subclass named ``<robot>_<kind>``, which the blueprint
+    remaps onto the connection module's ports::
+
+        class Go2Coordinator(ControlCoordinator):
+            go2_velocity_command: Out[JointState]
+            go2_joint_state: In[JointState]
+
+        autoconnect(Go2Coordinator.blueprint(connections=[declaration]),
+                    Go2Connection.blueprint(**declaration.model_dump())).remappings([
+            (Go2Connection, "velocity_command", "go2_velocity_command"),
+            (Go2Coordinator, "go2_joint_state", "joint_state"),
+        ])
+
+    The kinds are listed in ``connection_source.COMMAND_PORTS`` and
+    ``READING_PORTS``. Joints, interfaces and bounds come from the same
+    ``config.connections`` declarations supplied to the connections. Ports do
+    not grant capabilities. Velocity-only joints no task drives get zero. A robot is
+    commanded every tick once it has reported, and not while its newest
+    reading is older than ``config.reading_timeout_s``. In a fleet, each
+    connection module sets ``frame_id_prefix`` to its robot's name so
+    readings are told apart.
 
     Key design decisions:
     - Joint-centric commands (not hardware-centric)
     - Per-joint arbitration (not per-hardware)
     - Centralized time (tasks use state.t_now, never time.time())
-    - Partial commands OK (hardware holds last value)
+    - Partial commands OK (joints no task drives are held)
     - Aggregated preemption (one notification per task per tick)
-
-    Example:
-        >>> from dimos.control.components import HardwareComponent, HardwareType
-        >>> from dimos.control.components import make_joints
-        >>> from dimos.control.coordinator import ControlCoordinator
-        >>> from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory_task
-        >>>
-        >>> coordinator = ControlCoordinator.blueprint(
-        ...     tick_rate=100.0,
-        ...     hardware=[
-        ...         HardwareComponent(
-        ...             hardware_id="arm",
-        ...             hardware_type=HardwareType.MANIPULATOR,
-        ...             joints=make_joints("arm", 7),
-        ...             adapter_type="xarm",
-        ...             address="192.168.1.185",
-        ...         ),
-        ...     ],
-        ...     tasks=[
-        ...         joint_trajectory_task(make_joints("arm", 7)),
-        ...     ],
-        ... )
     """
 
     config: ControlCoordinatorConfig
-
-    # Injected when the blueprint has a MujocoSimModule: the scene that
-    # simulated manipulator adapters without one of their own attach to.
-    _mujoco_sim: MujocoSimSpec | None = None
 
     # Output: Aggregated joint state for external consumers
     coordinator_joint_state: Out[JointState]
@@ -179,11 +167,10 @@ class ControlCoordinator(Module):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
 
-        # Connected hardware (keyed by hardware_id)
-        self._hardware: dict[HardwareId, ConnectedHardware | ConnectedWholeBody] = {}
+        # Guards _connections, _command_ports, _joint_to_hardware and _estopped.
         self._hardware_lock = threading.Lock()
 
-        # Joint -> hardware mapping (built when hardware added)
+        # Joint -> robot name, filled on start.
         self._joint_to_hardware: dict[JointName, HardwareId] = {}
 
         # Registered tasks
@@ -200,6 +187,18 @@ class ControlCoordinator(Module):
         # Guarded by _task_lock; added/pruned with their task.
         self._task_commands: dict[TaskName, frozenset[str]] = {}
 
+        # Robots driven through connection modules, by name, and each one's
+        # command ports by kind. Filled on start; guarded by _hardware_lock.
+        self._connections: dict[str, ConnectionSource] = {}
+        self._command_ports: dict[str, dict[str, Out[Any]]] = {}
+        # While set, robots behind connection modules are sent nothing.
+        # Guarded by _hardware_lock.
+        self._estopped = False
+        # While set, a task added is emergency-stopped too. Guarded by _task_lock.
+        self._tasks_estopped = False
+        # Held through each set_estop, so a stop and a clear never overlap.
+        self._estop_lock = threading.Lock()
+
         # Tick loop (created on start)
         self._tick_loop: TickLoop | None = None
 
@@ -207,26 +206,13 @@ class ControlCoordinator(Module):
         self._stream_unsubs: dict[str, Callable[[], None]] = {}
         self._subscribe_lock = threading.Lock()
 
-        # Hardware-side hooks run on the raw stream callback before card
-        # dispatch. They must stay out of _dispatch: the twist mapper itself
-        # dispatches joint_command, and _task_lock is not reentrant.
-        self._stream_pre_hooks: dict[str, Callable[[Any], None]] = {
-            "twist_command": self._map_twist_to_base_joints,
-        }
-
         logger.info(f"ControlCoordinator initialized at {self.config.tick_rate}Hz")
 
     def _setup_from_config(self) -> None:
-        """Create hardware and tasks from config (called on start)."""
-        hardware_added: list[str] = []
+        """Create tasks from config (called on start)."""
         tasks_added: list[TaskName] = []
 
         try:
-            for component in self.config.hardware:
-                component = self._resolve_component(component)
-                self._setup_hardware(component)
-                hardware_added.append(component.hardware_id)
-
             for task_cfg in self.config.tasks:
                 task = self._create_task_from_config(task_cfg)
                 if self.add_task(task, task_type=task_cfg.type, stream_bind=task_cfg.stream_bind):
@@ -235,107 +221,20 @@ class ControlCoordinator(Module):
                     self.task_invoke(task.name, "start")
 
         except Exception:
-            # Roll back everything this call added, tasks first: an active task
-            # blocks removal of the hardware whose joints it claims.
             for task_name in tasks_added:
                 with suppress(Exception):
                     self.remove_task(task_name)
-            for hw_id in hardware_added:
-                with suppress(Exception):
-                    self.remove_hardware(hw_id)
             raise
-
-    def _resolve_component(self, component: HardwareComponent) -> HardwareComponent:
-        """Settle the adapter and address a component runs with.
-
-        A device address configured by hardware id applies on hardware, not in
-        simulation. A component still without an address runs its mock
-        stand-in when it has one. A simulated manipulator without a scene
-        attaches to the blueprint's MujocoSimModule.
-        """
-        address = component.address
-        if not self.config.g.simulation:
-            address = self.config.addresses.get(component.hardware_id, address)
-        if address is None and component.mock_limits is not None:
-            return replace(component, adapter_type="mock", limits=component.mock_limits)
-        if address is None and component.adapter_type == "sim_mujoco":
-            if self._mujoco_sim is None:
-                raise RuntimeError(
-                    f"Hardware {component.hardware_id!r} simulates an arm but the blueprint "
-                    "has no MujocoSimModule to attach to; add one or set the scene as its address"
-                )
-            address = str(self._mujoco_sim.scene_path())
-        return replace(component, address=address)
-
-    def _setup_hardware(self, component: HardwareComponent) -> None:
-        """Connect and add a single hardware adapter."""
-        adapter: ManipulatorAdapter | TwistBaseAdapter | WholeBodyAdapter
-        if component.hardware_type == HardwareType.WHOLE_BODY:
-            adapter = self._create_whole_body_adapter(component)
-        elif component.hardware_type == HardwareType.BASE:
-            adapter = self._create_twist_base_adapter(component)
-        else:
-            adapter = self._create_adapter(component)
-
-        if not adapter.connect():
-            raise RuntimeError(f"Failed to connect to {component.adapter_type} adapter")
-
-        try:
-            if component.auto_enable:
-                activate = getattr(adapter, "activate", None)
-                if callable(activate):
-                    if activate() is False:
-                        raise RuntimeError(f"Failed to activate hardware {component.hardware_id}")
-                elif hasattr(adapter, "write_enable"):
-                    adapter.write_enable(True)
-
-            self.add_hardware(adapter, component)
-        except Exception:
-            adapter.disconnect()
-            raise
-
-    def _create_adapter(self, component: HardwareComponent) -> ManipulatorAdapter:
-        """Create a manipulator adapter from component config."""
-        from dimos.hardware.manipulators.registry import adapter_registry
-
-        return adapter_registry.create(
-            component.adapter_type,
-            dof=len(component.joints),
-            address=component.address,
-            hardware_id=component.hardware_id,
-            **component.adapter_kwargs,
-        )
-
-    def _create_twist_base_adapter(self, component: HardwareComponent) -> TwistBaseAdapter:
-        """Create a twist base adapter from component config."""
-        from dimos.hardware.drive_trains.registry import twist_base_adapter_registry
-
-        return twist_base_adapter_registry.create(
-            component.adapter_type,
-            dof=len(component.joints),
-            address=component.address,
-            hardware_id=component.hardware_id,
-            **component.adapter_kwargs,
-        )
-
-    def _create_whole_body_adapter(self, component: HardwareComponent) -> WholeBodyAdapter:
-        """Create a whole-body adapter from component config."""
-        from dimos.hardware.whole_body.registry import whole_body_adapter_registry
-
-        return whole_body_adapter_registry.create(
-            component.adapter_type,
-            dof=len(component.joints),
-            hardware_id=component.hardware_id,
-            address=component.address,
-            domain_id=component.domain_id,
-            **component.adapter_kwargs,
-        )
 
     def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
         """Create a control task from config via the task registry."""
         from dimos.control.tasks.registry import control_task_registry
 
-        return control_task_registry.create(cfg.type, cfg, hardware=self._hardware)
+        return control_task_registry.create(
+            cfg.type,
+            cfg,
+            connections=self._connections,
+        )
 
     def _frame_pose_port(self) -> Out[TFMessage]:
         port = getattr(self, "tf", None)
@@ -346,156 +245,99 @@ class ControlCoordinator(Module):
             "add `tf: Out[TFMessage]` to your coordinator subclass"
         )
 
-    def _robot_joint_port(self, hardware_id: HardwareId) -> Out[JointState]:
-        name = f"{hardware_id}_joints"
-        port = getattr(self, name, None)
-        if isinstance(port, Out):
-            return port
-        if not name.isidentifier():
-            raise ValueError(
-                f"publish_robot_joint_states is on but hardware_id {hardware_id!r} cannot name "
-                f"an output port — rename it so `{name}` is a valid Python identifier"
-            )
-        raise ValueError(
-            f"publish_robot_joint_states is on but hardware {hardware_id!r} has no output "
-            f"port — add `{name}: Out[JointState]` to your coordinator subclass"
-        )
+    def _connect_robots(self) -> None:
+        """Set up each robot this coordinator's ports name, and listen on its reading ports.
 
-    def _publish_robot_joint_state(self, hardware_id: HardwareId, msg: JointState) -> None:
-        self._robot_joint_port(hardware_id).publish(msg)
-
-    @rpc
-    def add_hardware(
-        self,
-        adapter: ManipulatorAdapter | TwistBaseAdapter | WholeBodyAdapter,
-        component: HardwareComponent,
-    ) -> bool:
-        """Register a hardware adapter with the coordinator."""
-        is_base = component.hardware_type == HardwareType.BASE
-        is_whole_body = component.hardware_type == HardwareType.WHOLE_BODY
-
-        if is_base and not isinstance(adapter, TwistBaseAdapter):
-            raise TypeError(
-                f"Hardware type / adapter mismatch for '{component.hardware_id}': "
-                f"hardware_type={component.hardware_type.value} but got "
-                f"{type(adapter).__name__}"
-            )
-
-        if is_whole_body and not isinstance(adapter, WholeBodyAdapter):
-            raise TypeError(
-                f"Hardware type / adapter mismatch for '{component.hardware_id}': "
-                f"hardware_type={component.hardware_type.value} but got "
-                f"{type(adapter).__name__}"
-            )
-
-        if self.config.publish_robot_joint_states:
-            self._robot_joint_port(component.hardware_id)
-
-        with self._hardware_lock:
-            if component.hardware_id in self._hardware:
-                logger.warning(f"Hardware {component.hardware_id} already registered")
-                return False
-
-            if isinstance(adapter, WholeBodyAdapter):
-                connected: ConnectedHardware = ConnectedWholeBody(
-                    adapter=adapter,
-                    component=component,
-                )
-            elif isinstance(adapter, TwistBaseAdapter):
-                connected = ConnectedTwistBase(
-                    adapter=adapter,
-                    component=component,
-                )
-            else:
-                connected = ConnectedHardware(
-                    adapter=adapter,
-                    component=component,
-                )
-
-            self._hardware[component.hardware_id] = connected
-
-            for joint_name in connected.joint_names:
-                self._joint_to_hardware[joint_name] = component.hardware_id
-
-            logger.info(
-                f"Added hardware {component.hardware_id} with joints: {connected.joint_names}"
-            )
-        self._sync_stream_subscriptions()
-        return True
-
-    @rpc
-    def remove_hardware(self, hardware_id: str) -> bool:
-        """Remove a hardware interface.
-
-        Note: For safety, call this only when no tasks are actively using this
-        hardware. Consider stopping the coordinator before removing hardware.
+        Raises:
+            ValueError: If a port named ``<robot>_<kind>`` carries the wrong
+                message, or a robot cannot be driven (see ``ConnectionSource``).
         """
+        commands = _robot_ports(self.outputs, COMMAND_PORTS)
+        readings = _robot_ports(self.inputs, READING_PORTS)
+        robots = list(dict.fromkeys((*commands, *readings)))
+        if not robots:
+            if self.config.connections:
+                raise ValueError("connection declarations require matching robot ports")
+            return
+        declarations = {config.source: config for config in self.config.connections}
+        if len(declarations) != len(self.config.connections) or declarations.keys() != set(robots):
+            raise ValueError(
+                "robot ports require exactly one matching connection declaration per source"
+            )
         with self._hardware_lock:
-            if hardware_id not in self._hardware:
-                return False
+            for robot in robots:
+                source = ConnectionSource(
+                    declarations[robot],
+                    commands.get(robot, []),
+                    readings.get(robot, []),
+                    self.config.reading_timeout_s,
+                    zero_stiffness_joints=[
+                        joint
+                        for joint in self.config.zero_stiffness_joints
+                        if joint.startswith(f"{robot}/")
+                    ],
+                )
+                self._connections[robot] = source
+                self._command_ports[robot] = {
+                    kind: self.outputs[f"{robot}_{kind}"] for kind in source.command_ports
+                }
+                for joint in source.joint_names:
+                    self._joint_to_hardware[joint] = robot
+        declared = {joint for source in self._connections.values() for joint in source.joint_names}
+        unknown = set(self.config.zero_stiffness_joints) - declared
+        if unknown:
+            raise ValueError(
+                f"zero-stiffness joints belong to no robot driven here: {sorted(unknown)}"
+            )
 
-            interface = self._hardware[hardware_id]
-            hw_joints = set(interface.joint_names)
+        for robot, source in self._connections.items():
+            for kind in source.reading_ports:
+                handler = functools.partial(source.on_message, kind)
+                port = self.inputs[f"{robot}_{kind}"]
+                self.register_disposable(Disposable(port.subscribe(handler)))
+        logger.info(f"Driving robots through connection modules: {robots}")
 
-            with self._task_lock:
-                for task in self._tasks.values():
-                    if task.is_active():
-                        claimed_joints = task.claim().joints
-                        overlap = hw_joints & claimed_joints
-                        if overlap:
-                            logger.error(
-                                f"Cannot remove hardware {hardware_id}: "
-                                f"task '{task.name}' is actively using joints {overlap}"
-                            )
-                            return False
-
-            for joint_name in interface.joint_names:
-                del self._joint_to_hardware[joint_name]
-
-            interface.disconnect()
-            del self._hardware[hardware_id]
-            logger.info(f"Removed hardware {hardware_id}")
-        self._sync_stream_subscriptions()
-        return True
+    def _publish_command(self, robot: str, values: dict[str, float]) -> None:
+        """Send one robot its command for this tick. Called by the tick loop,
+        which holds ``_hardware_lock``."""
+        if self._estopped:
+            return
+        source = self._connections[robot]
+        ports = self._command_ports[robot]
+        for out in source.command_messages(values, time.time()):
+            ports[out.port].publish(out.message)
 
     @rpc
     def list_hardware(self) -> list[str]:
-        """List registered hardware IDs."""
+        """List the robots this coordinator drives, by name."""
         with self._hardware_lock:
-            return list(self._hardware.keys())
+            return list(self._connections)
 
     @rpc
     def list_joints(self) -> list[str]:
-        """List all joint names across all hardware."""
+        """List all joint names across all robots."""
         with self._hardware_lock:
             return list(self._joint_to_hardware.keys())
 
     @rpc
     def get_joint_positions(self) -> dict[str, float]:
-        """Get current joint positions for all joints."""
-        with self._hardware_lock:
-            positions: dict[str, float] = {}
-            for hw in self._hardware.values():
-                state = hw.read_state()  # {joint_name: JointState}
-                for joint_name, joint_state in state.items():
-                    positions[joint_name] = joint_state.position
-            return positions
+        """Return the latest tick's joint positions without polling hardware."""
+        return self._tick_loop.joint_positions if self._tick_loop is not None else {}
 
     @rpc
     def execute_trajectory(self, trajectory: JointTrajectory) -> TrajectoryExecutionResult:
         """Execute a trajectory through the coordinator's sole trajectory task."""
-        current_positions = self.get_joint_positions()
         with self._task_lock:
             if self._trajectory_task is None:
                 return TrajectoryExecutionResult(
                     TrajectoryExecutionStatus.NO_TRAJECTORY_TASK,
                     "Control coordinator has no trajectory task",
                 )
-            return self._trajectory_task.execute(trajectory, current_positions)
+            return self._trajectory_task.execute(trajectory, self.get_joint_positions())
 
     @rpc
     def cancel_trajectory(self) -> TrajectoryCancellationResult:
-        """Cancel the coordinator's sole trajectory task."""
+        """Cancel the trajectory under the same lock used to accept submissions."""
         with self._task_lock:
             if self._trajectory_task is None:
                 return TrajectoryCancellationResult(
@@ -527,6 +369,8 @@ class ControlCoordinator(Module):
             if task.name in self._tasks:
                 logger.warning(f"Task {task.name} already registered")
                 return False
+            if self._tasks_estopped:
+                task.set_estop(True)
             if isinstance(task, JointTrajectoryTask):
                 if self._trajectory_task is not None:
                     raise ValueError("ControlCoordinator supports exactly one JointTrajectoryTask")
@@ -627,25 +471,17 @@ class ControlCoordinator(Module):
     def _sync_stream_subscriptions(self) -> None:
         """Subscribe streams that gained consumers; drop those whose last consumer left.
 
-        A consumer is a card-declared task route, or BASE hardware for
-        ``twist_command``. The whole compute+apply runs under
-        ``_subscribe_lock`` (with ``_task_lock`` and ``_hardware_lock`` taken
-        sequentially inside it) so concurrent syncs cannot apply a stale
-        ``active`` set last. The nesting is deadlock-free: no code path
-        acquires ``_subscribe_lock`` while holding either inner lock.
+        A consumer is a card-declared task route. The whole compute+apply runs under
+        ``_subscribe_lock`` (with ``_task_lock`` taken inside it) so concurrent
+        syncs cannot apply a stale ``active`` set last. No code path acquires
+        ``_subscribe_lock`` while holding ``_task_lock``.
         """
         with self._subscribe_lock:
             if not (self._tick_loop and self._tick_loop.is_running):
                 return
             with self._task_lock:
                 active = {stream for stream, entries in self._routes.items() if entries}
-            with self._hardware_lock:
-                has_base = any(
-                    hw.component.hardware_type == HardwareType.BASE
-                    for hw in self._hardware.values()
-                )
-            if has_base:
-                active.add("twist_command")
+
             for stream in active - self._stream_unsubs.keys():
                 try:
                     unsub = getattr(self, stream).subscribe(self._make_stream_cb(stream))
@@ -666,11 +502,7 @@ class ControlCoordinator(Module):
                 )
 
     def _make_stream_cb(self, stream: str) -> "Callable[[Any], None]":
-        pre_hook = self._stream_pre_hooks.get(stream)
-
         def _on_message(msg: Any) -> None:
-            if pre_hook is not None:
-                pre_hook(msg)
             self._dispatch(stream, msg)
 
         return _on_message
@@ -722,43 +554,42 @@ class ControlCoordinator(Module):
                         stream=stream,
                     )
 
-    def _map_twist_to_base_joints(self, msg: Twist) -> None:
-        """Map Twist onto BASE virtual joints (base/vx ← linear.x, ...) via joint_command."""
-        names: list[str] = []
-        velocities: list[float] = []
-
-        with self._hardware_lock:
-            for hw in self._hardware.values():
-                if hw.component.hardware_type != HardwareType.BASE:
-                    continue
-                for joint_name in hw.joint_names:
-                    # Extract suffix (e.g., "base/vx" → "vx")
-                    _, suffix = split_joint_name(joint_name)
-                    mapping = TWIST_SUFFIX_MAP.get(suffix)
-                    if mapping is None:
-                        continue
-                    group, axis = mapping
-                    value = getattr(getattr(msg, group), axis)
-                    names.append(joint_name)
-                    velocities.append(value)
-
-        if names:
-            joint_state = JointState(name=names, velocity=velocities)
-            self._dispatch("joint_command", joint_state)
-
     @rpc
     def set_estop(self, estopped: bool) -> bool:
-        """Latch/clear E-STOP on every task exposing ``set_estop``, making them
-        inert so the tick loop stops commanding the hardware within one tick.
-        Synchronous RPC (not a stream) so E-STOP can't be dropped under load."""
-        if estopped:
-            logger.warning("E-STOP latched at coordinator")
-        with self._task_lock:
-            for task in self._tasks.values():
-                handler = getattr(task, "set_estop", None)
-                if callable(handler):
-                    handler(estopped)
+        """Emergency-stop every task and robot this coordinator drives, or clear the stop.
+
+        Stopping makes tasks inert and sends nothing more to any robot; each
+        robot is halted by its connection module's deadman within its timeout
+        once commands stop. Clearing makes tasks live and commands each robot
+        once it reports again, held where that reading has it. Calls run one at
+        a time.
+
+        Args:
+            estopped: True to stop, False to clear.
+        """
+        with self._estop_lock:
+            if estopped:
+                logger.warning("E-STOP latched at coordinator")
+                # The tick loop sends while holding this lock, so a tick
+                # already sending finishes first, and none sends after.
+                with self._hardware_lock:
+                    self._estopped = True
+                self._set_tasks_estop(True)
+            else:
+                self._set_tasks_estop(False)
+                with self._hardware_lock:
+                    for connection in self._connections.values():
+                        connection.drop_holds()
+                    self._estopped = False
+                logger.warning("E-STOP cleared at coordinator")
         return True
+
+    def _set_tasks_estop(self, estopped: bool) -> None:
+        """Call ``set_estop(estopped)`` on every task, and on tasks added later."""
+        with self._task_lock:
+            self._tasks_estopped = estopped
+            for task in self._tasks.values():
+                task.set_estop(estopped)
 
     @rpc
     def set_activated(self, engaged: bool) -> None:
@@ -924,44 +755,37 @@ class ControlCoordinator(Module):
                 "'ControlCoordinator'. Pass instance_name='ControlCoordinator' in the blueprint."
             )
 
-        if self.config.publish_robot_joint_states:
-            for component in self.config.hardware:
-                self._robot_joint_port(component.hardware_id)
-
         super().start()
 
-        # Setup hardware and tasks from config (if any)
-        if self.config.hardware or self.config.tasks:
+        self._connect_robots()
+
+        if self.config.tasks:
             self._setup_from_config()
 
         # Create and start tick loop
         publish_cb = (
             self.coordinator_joint_state.publish if self.config.publish_joint_state else None
         )
-        publish_robot_cb = (
-            self._publish_robot_joint_state if self.config.publish_robot_joint_states else None
-        )
         self._tick_loop = TickLoop(
             tick_rate=self.config.tick_rate,
-            hardware=self._hardware,
             hardware_lock=self._hardware_lock,
             tasks=self._tasks,
             task_lock=self._task_lock,
             joint_to_hardware=self._joint_to_hardware,
             publish_callback=publish_cb,
             publish_command_callback=self.coordinator_joint_command.publish,
-            publish_robot_callback=publish_robot_cb,
             publish_tf_callback=self._frame_pose_port().publish
             if self.config.publish_frame_poses
             else None,
             frame_pose_hz=self.config.frame_pose_hz,
             frame_id=self.config.joint_state_frame_id,
             log_ticks=self.config.log_ticks,
+            connections=self._connections,
+            connection_command_callback=self._publish_command,
         )
         self._tick_loop.start()
 
-        # Subscribe the streams that registered tasks' cards consume, plus
-        # twist_command when BASE hardware demands the twist mapping.
+        # Subscribe only streams that registered tasks' cards consume.
         self._sync_stream_subscriptions()
 
         # Arming + dry-run are RPC-only; no stream subscription here.
@@ -983,26 +807,6 @@ class ControlCoordinator(Module):
         if self._tick_loop:
             self._tick_loop.stop()
 
-        with self._hardware_lock:
-            for hw_id, interface in self._hardware.items():
-                deactivate = getattr(interface.adapter, "deactivate", None)
-                if not callable(deactivate):
-                    continue
-                try:
-                    if deactivate() is False:
-                        logger.error(f"Hardware {hw_id} deactivate returned False")
-                except Exception as e:
-                    logger.error(f"Error deactivating hardware {hw_id}: {e}")
-
-        # Disconnect all hardware adapters
-        with self._hardware_lock:
-            for hw_id, interface in self._hardware.items():
-                try:
-                    interface.disconnect()
-                    logger.info(f"Disconnected hardware {hw_id}")
-                except Exception as e:
-                    logger.error(f"Error disconnecting hardware {hw_id}: {e}")
-
         super().stop()
         logger.info("ControlCoordinator stopped")
 
@@ -1010,3 +814,31 @@ class ControlCoordinator(Module):
     def get_tick_count(self) -> int:
         """Get the number of ticks since start."""
         return self._tick_loop.tick_count if self._tick_loop else 0
+
+
+def _robot_ports(
+    ports: "Mapping[str, Stream[Any]]", kinds: "Mapping[str, type]"
+) -> dict[str, list[str]]:
+    """The kinds of port in ``ports`` named ``<robot>_<kind>``, by robot.
+
+    Args:
+        ports: A module's input or output ports, by name.
+        kinds: The kinds to look for, each with the message its port must carry.
+
+    Raises:
+        ValueError: If a port named for a kind carries another message.
+    """
+    found: dict[str, list[str]] = {}
+    for name, port in ports.items():
+        for kind, message in kinds.items():
+            robot = name.removesuffix(f"_{kind}")
+            if robot == name or not robot:
+                continue
+            if port.type is not message:
+                raise ValueError(
+                    f"port {name!r} is robot {robot!r}'s {kind}, so it must carry "
+                    f"{message.__name__}, not {port.type_name}"
+                )
+            found.setdefault(robot, []).append(kind)
+            break
+    return found

@@ -7,7 +7,7 @@ upper-body reference targets. No headset or teleop service is required.
 The default gait is `SLOW_WALK`. Velocity commands set direction and speed
 within that gait; they never select walking or running automatically. With a
 walking gait selected, zero input idles while preserving that selection. Use
-`set_locomotion_mode` on G1SonicPolicyModule to change modes; `None` restores
+`set_locomotion_mode` through the `sonic` coordinator task to change modes; `None` restores
 `SLOW_WALK`.
 
 For local simulation on macOS:
@@ -58,12 +58,12 @@ dimos --transport zenoh shell
 ```
 
 ```python
-c = app.G1SonicPolicyModule
-c.status()
-c.set_locomotion_mode("SLOW_WALK")
-c.list_motion_clips()
-c.play_motion_clip("macarena_001__A545")
-c.stop_motion_clip()
+c = app.G1SonicCoordinator
+c.task_invoke("sonic", "status")
+c.task_invoke("sonic", "set_locomotion_mode", {"mode": "SLOW_WALK"})
+c.task_invoke("sonic", "list_motion_clips")
+c.task_invoke("sonic", "play_motion_clip", {"name": "macarena_001__A545"})
+c.task_invoke("sonic", "stop_motion_clip")
 c.set_estop(True)
 ```
 
@@ -151,99 +151,74 @@ specific robot. An `active` service alone does not prove clocks were left locked
 After checking startup and feedback, the hardware activation RPCs are:
 
 ```python
-c = app.G1SonicPolicyModule
+c = app.G1SonicCoordinator
 c.set_dry_run(False)
-c.arm()
+c.task_invoke("sonic", "arm")
 ```
 
-This standalone wiring has not been validated on physical hardware.
+This coordinator integration still requires physical-hardware validation.
 
 Squat and kneeling request zero translation. Centered sticks stop crawling
 while retaining its posture. Face-down mode 7 is unavailable, matching NVIDIA's
 selectable motion menu. Floor transitions remain timed; crawl stability and
 the earlier hardware instability remain open validation issues.
 
-## Module interface
-
-The blueprint runs `G1SonicPolicyModule` directly, without ControlCoordinator,
-coordinator tasks or a task-compatibility wrapper. Command flow is:
+## Control path
 
 ```text
-navigation / teleop -> MovementManager -> G1SonicPolicyModule -> SonicController -> motor IO
-                      selects cmd_vel                        runs SONIC at 50 Hz
+MovementManager.cmd_vel: Twist
+    -> G1SonicCoordinator.twist_command
+    -> G1SonicWBCTask.on_twist_command()
+
+G1 connection.joint_state: JointState + .imu: Imu
+    -> coordinator ConnectionSource
+    -> CoordinatorState
+    -> G1SonicWBCTask.compute(state)                 50 Hz
+    -> JointCommandOutput(positions, all 29 names)
+    -> coordinator arbitration
+    -> g1_position_command: JointState
+    -> G1WholeBodyConnection / MujocoG1Connection
 ```
 
-`MovementManager` combines `nav_cmd_vel` and `tele_cmd_vel`, with teleoperation
-cancelling the active navigation goal. Its `cmd_vel` output feeds SONIC's
-`base_command`. Applications should use those upstream inputs instead of
-competing publishers on `cmd_vel`. There is no general task-priority scheduler
-or timed arm-trajectory API in this stack. SONIC owns all 29 motor targets;
-arm inputs condition the policy rather than independently controlling motors.
+The coordinator owns the tick, task lifecycle, arbitration and command publication.
+`G1SonicWBCTask` owns the measured-pose ramp, policy history and fault latch.
+`SonicPipeline` runs the existing planner/encoder/decoder. Connections own motor IO:
+the real connection refreshes DDS at 500 Hz; the MuJoCo connection writes the
+simulator's PD targets. Both use `SONIC_KP/KD`, zero target velocity and zero
+feedforward. There is no private SONIC loop or simulator adapter.
 
-The policy module exposes streams and RPCs and delegates to `SonicController` in
-`sonic_controller.py`. That controller owns the 50 Hz loop, pose ramp and fault
-latch; `SonicPipeline` handles model inference. `G1WholeBodyConnection` owns real
-motor IO and its independent 500 Hz publisher. MuJoCo uses the existing
-shared-memory whole-body adapter. SONIC sends no motor commands before its models load.
+SONIC claims **all 29 joints**. Arm and VR commands are policy references, not
+separate motor writers. `joint_command: In[JointState]` accepts named arm
+references on `/g1/arm_reference`. `twist_command` is remapped to `cmd_vel`;
+walking requests expire after one second while balancing continues. Measured
+`/g1/joints` and `/g1/imu` come directly from the connection, without republishing
+them through the policy.
 
-SONIC has no sim2 dependency. Migrating its simulated motor backend belongs in
-the later sim2 integration, not this policy PR. The driver's
-`controller_fault: In[String]` accepts faults from any motor controller;
-`G1SonicPolicyModule.controller_fault` supplies that signal for SONIC.
+The task card declares commands callable through
+`c.task_invoke("sonic", method, kwargs)`. `c.set_estop(True)` stops publication;
+the connection's deadman latches damping. A policy fault, stop or preemption
+also suppresses publication, including the coordinator's usual fallback holds.
+Neither new commands nor an E-stop clear can resume a latched task/connection.
+Restart the stack after investigating the fault.
 
-- `base_command: In[Twist]`: `linear.x`, `linear.y`, and `angular.z`, remapped
-  to `cmd_vel`. After one second without fresh input, SONIC commands zero
-  walking velocity while continuing to balance.
-- `position_command: In[JointState]`: named arm references, on
-  `/g1/position_command` in this blueprint. Use the arm names from measured
-  `joint_state`, for example `g1/left_shoulder_pitch`. Partial arm updates hold
-  the other reference values. Unknown names, leg targets, duplicate names,
-  missing positions and non-finite values are rejected. These are encoder
-  references, not independent joint servos.
-- `joint_state: Out[JointState]`: measured state for all 29 joints, remapped to
-  `g1_joints` (`/g1/joints`) for existing visualization.
-- `imu: Out[Imu]`: measured IMU state. Raw hardware feedback uses the separate
-  `low_level_imu` input. Odometry still comes from simulation or localization.
+`disarm` returns to measured-pose hold and stops balancing. A zero walking
+request keeps balancing. Do not mix direct `set_velocity_command` RPCs with
+MovementManager navigation or teleoperation. New requests are needed after
+disarm, reset or the activation ramp.
 
-For example, send `JointState(name=["g1/left_shoulder_pitch"], position=[0.2])`
-to `/g1/position_command`. `c.set_upper_body(positions)` sets a complete
-14-element arm reference in DDS order. The controller limits these encoder
-reference changes to 1 rad/s per joint, starting from measured arm positions.
-`c.clear_upper_body()` returns to the default arm references at the same rate.
-`set_vr_3point()` retains its existing wrist/head reference
-contract; a generic Cartesian command stream is not implemented here.
-
-Topic paths above are logical names. Typed Zenoh keys include the `dimos/`
-prefix and message-type suffix, for example `dimos/cmd_vel/geometry_msgs.Twist`.
-
-`arm()`, `disarm()`, `set_dry_run()`, `set_locomotion_mode()`, motion-clip
-commands, `reset_runtime_state()` and `status()` are direct module RPCs.
-`disarm()` returns to measured-pose hold; it does not keep the balancing policy
-running. `set_estop(True)` and `halt_robot()` latch damping. Ordinary zero
-walking commands and command expiry keep balancing and do not clear faults.
-
-`set_velocity_command(vx, vy, yaw_rate)` is also available for direct shell
-control. It bypasses `MovementManager`, so do not use it alongside active
-navigation/teleoperation. Repeat commands to sustain motion; they expire after
-the same one-second timeout. Zero velocity means stop walking and keep balancing,
-not disarm. Disarming, resetting, and completing the activation ramp clear old
-walking commands; send fresh commands after activation.
-
-Stopping the complete stack stops SONIC and latches damping. This uses the
-existing `Module` base and does not depend on the new `ConnectionModule` or
-ControlCoordinator refactor. `task_invoke`, `set_activated`, `execute_trajectory`
-and `/g1/joint_command` are not part of the SONIC interface.
+Simulation uses the existing `MujocoSimModule` + `MujocoG1Connection`; this
+stack does not depend on the separate Sim2 PRs. Hardware and simulation use the
+same coordinator/task contract.
 
 ## Focused validation
 
 ```bash
-uv run pytest dimos/robot/unitree/g1/test_sonic_policy.py \
-  dimos/robot/unitree/g1/test_wholebody_connection.py dimos/control/sonic \
-  -m 'not mujoco'
+uv run pytest dimos/control/tasks/g1_sonic_wbc_task \
+  dimos/robot/unitree/g1/test_sonic_coordinator.py \
+  dimos/robot/unitree/g1/test_wholebody_connection.py dimos/control/sonic
 ```
 
-These exercise standalone command routing, expiry, re-arm/reset, fault latching,
-motor-publisher safeguards, inference semantics and blueprint composition.
-Models and hardware IO are mocked. The blueprint tests import optional simulation
-dependencies but do not load assets or start hardware. They do not establish
+Unit tests exercise task lifecycle, coordinator routing, faults, stale feedback,
+command expiry, inference semantics and blueprint composition. Model inference
+and physical hardware are substituted in unit tests; those tests do not establish
 physical walking stability or hardware safety.

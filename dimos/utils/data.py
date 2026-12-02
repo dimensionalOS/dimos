@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -27,7 +28,7 @@ from typing import Any
 
 from filelock import FileLock
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR, WRITE_ROOT
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -80,8 +81,12 @@ def get_project_root() -> Path:
     repo_dir = data_dir / "repo"
 
     with FileLock(data_dir / "repo.lock"):
-        # Clone if not already cloned
-        if not (repo_dir / ".git").exists():
+        # Clone if not already cloned. git writes .git/index last, so a clone that was
+        # stopped part-way has none. Remove it, because git only clones into an empty directory.
+        if not (repo_dir / ".git" / "index").exists():
+            shutil.rmtree(repo_dir, ignore_errors=True)
+            logger.info("Cloning the DimOS repository for its data files", path=str(repo_dir))
+            started = time.monotonic()
             try:
                 env = os.environ.copy()
                 env["GIT_LFS_SKIP_SMUDGE"] = "1"
@@ -101,27 +106,74 @@ def get_project_root() -> Path:
                     text=True,
                     env=env,
                 )
-            except subprocess.CalledProcessError as e:
-                raise RuntimeError(
-                    f"Failed to clone dimos repository: {e.stderr}\n"
-                    f"Make sure you can access https://github.com/dimensionalOS/dimos.git"
+            except (FileNotFoundError, subprocess.CalledProcessError) as e:
+                reason = (
+                    "git is not installed" if isinstance(e, FileNotFoundError) else e.stderr.strip()
                 )
+                raise RuntimeError(
+                    "This needs the DimOS repository, and an installed package has to clone it "
+                    f"from https://github.com/dimensionalOS/dimos.git. The clone failed: {reason}\n"
+                    "Run from a source checkout, or install git and give this machine access "
+                    "to GitHub."
+                )
+            logger.info(
+                "Cloned the DimOS repository", duration=f"{time.monotonic() - started:.1f}s"
+            )
 
     return repo_dir
 
 
-@cache
+def _explicit_data_dir() -> Path | None:
+    """The directory named by DIMOS_DATA_DIR. It holds unpacked data and is only read."""
+    value = os.environ.get("DIMOS_DATA_DIR")
+    return Path(value).expanduser().resolve() if value else None
+
+
 def get_data_dir(extra_path: str | None = None) -> Path:
-    if extra_path:
-        return get_project_root() / "data" / extra_path
-    return get_project_root() / "data"
+    data_dir = _explicit_data_dir() or get_project_root() / "data"
+    return data_dir / extra_path if extra_path else data_dir
+
+
+def is_packaged_data(path: str | Path) -> bool:
+    root = _explicit_data_dir()
+    if root is None:
+        return False
+    path = Path(path)
+    return path.resolve().is_relative_to(root) or path.parent.resolve().is_relative_to(root)
+
+
+def writable_data_path(path: str | Path) -> Path:
+    """Reject an output inside the configured read-only data directory."""
+    if is_packaged_data(path):
+        raise PermissionError(f"Cannot write {path} inside DIMOS_DATA_DIR")
+    return Path(path)
+
+
+def generated_sibling(path: Path) -> Path:
+    """Redirect output normally written next to a packaged input to the state directory."""
+    root = _explicit_data_dir()
+    if root is None:
+        return path
+    parent = path.parent.resolve()
+    if parent.is_relative_to(root):
+        path = writable_data_path(STATE_DIR / parent.relative_to(root) / path.name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+    return writable_data_path(path)
+
+
+def get_generated_data_dir(extra_path: str = "") -> Path:
+    """Where to write data that DimOS generates. A directory set by DIMOS_DATA_DIR is only read."""
+    if _explicit_data_dir() is not None:
+        return writable_data_path(STATE_DIR / extra_path)
+    return get_data_dir(extra_path)
 
 
 def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = True) -> Path:
-    """A path, a stem in the working directory or project root, or an LFS name to pull.
+    """A path, a stem in the working directory or WRITE_ROOT, or an LFS name to pull.
 
     Without ``must_exist`` a name found nowhere is where it would be created: a
-    bare name in the project root, a path as given; nothing is pulled.
+    bare name in WRITE_ROOT, a path as given; nothing is pulled.
     """
     s = str(name)
     names = [s] if not suffix or s.endswith(suffix) else [s, s + suffix]
@@ -129,11 +181,11 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
         p = Path(candidate)
         if p.exists():
             return p
-        if (DIMOS_PROJECT_ROOT / p).exists():
-            return DIMOS_PROJECT_ROOT / p
+        if (WRITE_ROOT / p).exists():
+            return WRITE_ROOT / p
     p = Path(names[-1])
     if not must_exist:
-        return p if p.is_absolute() or p.parent != Path() else DIMOS_PROJECT_ROOT / p
+        return p if p.is_absolute() or p.parent != Path() else WRITE_ROOT / p
     if p.is_absolute():
         return p
     try:
@@ -145,7 +197,7 @@ def resolve_named_path(name: str | Path, suffix: str = "", must_exist: bool = Tr
 
 
 def backup_file(path: str | Path, keep_last: int = 3) -> Path | None:
-    path = Path(path)
+    path = writable_data_path(path)
     if not path.exists():
         return None
 
@@ -163,9 +215,9 @@ def backup_file(path: str | Path, keep_last: int = 3) -> Path | None:
     return backup if backup.exists() else None
 
 
-@cache
 def _get_lfs_dir() -> Path:
-    return get_data_dir() / ".lfs"
+    # The archives belong to the repository, also when DIMOS_DATA_DIR names the data directory.
+    return get_project_root() / "data" / ".lfs"
 
 
 def _initialize_git_lfs(repo_root: Path) -> None:
@@ -241,26 +293,44 @@ def _lfs_pull(file_path: Path, repo_root: Path, *, retries: int = 2) -> None:
 
 
 def _decompress_archive(filename: str | Path) -> Path:
+    """Extract ``<name>.tar.gz``, whose single top-level entry is ``<name>``.
+
+    Extracts into a staging directory and renames the entry into place, so a
+    concurrent reader sees either nothing or the complete tree.
+    """
     target_dir = get_data_dir()
     filename_path = Path(filename)
-    with tarfile.open(filename_path, "r:gz") as tar:
-        tar.extractall(target_dir)
-    return target_dir / filename_path.name.replace(".tar.gz", "")
+    name = filename_path.name.replace(".tar.gz", "")
+    staging = Path(tempfile.mkdtemp(dir=target_dir, prefix=f".{name}."))
+    try:
+        with tarfile.open(filename_path, "r:gz") as tar:
+            tar.extractall(staging, filter="data")
+        (staging / name).rename(target_dir / name)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return target_dir / name
 
 
 def _pull_lfs_archive(filename: str | Path) -> Path:
-    # Find repository root
     repo_root = get_project_root()
-
-    # Construct path to test data file
     file_path = _get_lfs_dir() / (str(filename) + ".tar.gz")
 
-    # Check if file exists
-    if not file_path.exists():
-        raise FileNotFoundError(
-            f"Test file '{filename}' not found at {file_path}. "
-            f"Make sure the file is committed to Git LFS in the tests/data directory."
+    # A wheel upgrade can request an archive added after its data checkout was cloned.
+    if not file_path.exists() and repo_root != DIMOS_PROJECT_ROOT:
+        refresh = subprocess.run(
+            ["git", "pull", "--ff-only", "origin", "main"],
+            cwd=repo_root,
+            env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"},
+            capture_output=True,
+            text=True,
         )
+        if refresh.returncode:
+            raise FileNotFoundError(
+                f"Missing archive {file_path}. Git refresh failed: {refresh.stderr.strip()}"
+            )
+
+    if not file_path.exists():
+        raise FileNotFoundError(f"Missing data archive: {file_path}")
 
     # If it's an LFS pointer file, ensure LFS is set up and pull the file
     if _is_lfs_pointer_file(file_path):
@@ -290,6 +360,10 @@ def get_data(name: str | Path) -> Path:
     Supports nested paths like "dataset/subdir/file.jpg" - will download and
     decompress "dataset" archive but return the full nested path.
 
+    When DIMOS_DATA_DIR is set, the path is looked up in that directory and
+    nothing else happens: no repository, no Git LFS, no write. A name that is
+    not there raises FileNotFoundError.
+
     Args:
         name: Name of the test file or dir, optionally with nested path
               (e.g., "lidar_sample.bin" or "dataset/frames/001.png")
@@ -315,13 +389,29 @@ def get_data(name: str | Path) -> Path:
     if file_path.exists():
         return file_path
 
+    # An explicit data directory is complete as supplied. Nothing is fetched into it.
+    if _explicit_data_dir() is not None:
+        raise FileNotFoundError(
+            f"Data '{name}' not found in {data_dir}, the directory set by DIMOS_DATA_DIR"
+        )
+
     # extract archive root (first path component) and nested path
     path_parts = Path(name).parts
     archive_name = path_parts[0]
     nested_path = Path(*path_parts[1:]) if len(path_parts) > 1 else None
 
-    # download and decompress the archive root
-    archive_path = _decompress_archive(_pull_lfs_archive(archive_name))
+    # A refresh can replace other archives while they are being read. Serialize
+    # cache fills in the managed checkout. Source checkouts only need per-archive locks.
+    repo_root = get_project_root()
+    lock_path = (
+        data_dir / f".{archive_name}.lock"
+        if repo_root == DIMOS_PROJECT_ROOT
+        else repo_root.parent / "repo.lock"
+    )
+    with FileLock(lock_path):
+        if not (data_dir / archive_name).exists():
+            _decompress_archive(_pull_lfs_archive(archive_name))
+    archive_path = data_dir / archive_name
 
     # return full path including nested components
     if nested_path:
@@ -380,7 +470,8 @@ class LfsPath(type(Path())):  # type: ignore[misc]
             return object.__getattribute__(self, name)
 
         # Copying and serializer/type introspection must inspect the lazy wrapper,
-        # not materialize the asset (including probes for absent attributes).
+        # not materialize the asset (including probes for absent attributes). The CBOR
+        # codec is not listed: it looks cbor_encode up on the class, never the instance.
         if name in (
             "_lfs_filename",
             "_lfs_resolved_cache",
@@ -396,6 +487,13 @@ class LfsPath(type(Path())):  # type: ignore[misc]
         # For all other attributes, ensure download first then delegate to resolved path
         resolved = object.__getattribute__(self, "_ensure_downloaded")()
         return getattr(resolved, name)
+
+    def cbor_encode(self) -> str:
+        return str(object.__getattribute__(self, "_lfs_filename"))
+
+    @classmethod
+    def cbor_decode(cls, filename: str) -> "LfsPath":
+        return cls(filename)
 
     def __copy__(self) -> "LfsPath":
         copied = LfsPath(self._lfs_filename)
