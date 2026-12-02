@@ -359,10 +359,6 @@ class NativeModule(Module):
         """Whether the process serves rpcs, its start and stop among them."""
         return self.native_lifecycle or bool(self.native_rpc_names())
 
-    def _launches_process(self) -> bool:
-        """Whether start() launches the process; a subclass that has nothing to run says no."""
-        return True
-
     @property
     def rpcs_served_by_process(self) -> frozenset[str]:
         """The rpcs the process serves at this module's address, so Python must not."""
@@ -454,12 +450,8 @@ class NativeModule(Module):
             timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
             self.rpc.call_sync(f"{self._rpc_address}/start", ((), {}), rpc_timeout=timeout)
             return
-        launches = self._launches_process()
-        if launches:
-            self._prepare_native()
+        self._prepare_native()
         super().start()
-        if not launches:
-            return
         if self._process is not None and self._process.poll() is None:
             logger.warning(
                 "Native process already running",

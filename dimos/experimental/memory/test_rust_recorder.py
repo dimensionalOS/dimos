@@ -20,7 +20,7 @@ from typing import Any, TypeVar
 import pytest
 
 from dimos.core.global_config import GlobalConfig
-from dimos.core.module import Module
+from dimos.core.native_module import NativeModule
 from dimos.core.stream import In
 from dimos.experimental.memory import rust_recorder
 from dimos.experimental.memory.rust_recorder import (
@@ -264,15 +264,14 @@ def test_jpeg_requires_an_image_stream(tmp_path: Path, make_recorder: Any) -> No
         recorder._stream_specs()
 
 
-def test_unconnected_recorder_does_not_spawn_or_touch_the_store(
-    tmp_path: Path, make_recorder: Any
-) -> None:
+def test_unconnected_recorder_never_touches_the_store(tmp_path: Path, make_recorder: Any) -> None:
     path = tmp_path / "recording.db"
     recorder = make_recorder(SampleRustRecorder, store=RustSqliteStoreConfig(path=str(path)))
 
+    recorder.build()
     recorder.start()
+    recorder.stop()
 
-    assert recorder._process is None
     assert not path.exists()
 
 
@@ -354,23 +353,18 @@ def test_duplicate_remapped_stream_names_fail_before_launch(
         recorder._stream_specs()
 
 
-def test_replay_never_prepares_native_sources_or_process(tmp_path, make_recorder, mocker):
-    fetch = mocker.patch(
-        "dimos.core.native_module.get_project_root", side_effect=AssertionError("fetch")
-    )
-    spawn = mocker.patch(
-        "dimos.core.native_module.subprocess.Popen", side_effect=AssertionError("spawn")
-    )
-    start = mocker.patch.object(Module, "start", autospec=True)
+def test_replay_gives_the_process_no_streams_and_leaves_the_recording_alone(
+    tmp_path, make_recorder, mocker
+):
+    mocker.patch.object(NativeModule, "build")
     path = tmp_path / "replay.db"
+    path.write_bytes(b"recorded")
     recorder = make_recorder(
         SampleRustRecorder,
         g=GlobalConfig(replay=True),
         store=RustSqliteStoreConfig(path=str(path)),
     )
+    connect(recorder, color_image="/color", odometry="/odom")
     recorder.build()
-    recorder.start()
-    fetch.assert_not_called()
-    spawn.assert_not_called()
-    start.assert_called_once_with(recorder)
-    assert not path.exists()
+    assert recorder.config.to_config_dict()["streams"] == []
+    assert path.read_bytes() == b"recorded"

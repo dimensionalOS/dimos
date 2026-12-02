@@ -430,10 +430,6 @@ def test_collection_rejects_conflicting_file_settings_before_creating_directory(
 def test_replay_does_not_prepare_collection(connected_recorder, mocker):
     recorder = connected_recorder(g=GlobalConfig(replay=True))
     mocker.patch.object(NativeModule, "build")
-    spawn = mocker.patch(
-        "dimos.core.native_module.subprocess.Popen", side_effect=AssertionError("spawn")
-    )
     recorder.build()
-    recorder.start()
-    spawn.assert_not_called()
+    assert recorder.config.to_config_dict()["streams"] == []
     assert not recorder.config.recording.exists()

@@ -24,7 +24,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from dimos.constants import WRITE_ROOT
 from dimos.core.core import rpc
-from dimos.core.module import Module
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In
 from dimos.memory.store.sqlite import SqliteStore
@@ -211,21 +210,17 @@ class RustRecorder(NativeModule):
 
     @rpc
     def build(self) -> None:
+        # In replay the process gets no streams, so it never touches the recording being replayed.
         if self.config.g.replay:
-            Module.build(self)
             logger.info(
                 "Replay mode active; native recorder disabled",
                 artifact_path=self.config.store.path,
             )
-            return
-        specs = self._stream_specs()
+        specs = [] if self.config.g.replay else self._stream_specs()
         super().build()
         if specs:
             self._prepare_store(specs)
         self.config.streams = specs
-
-    def _launches_process(self) -> bool:
-        return not self.config.g.replay and bool(self.config.streams)
 
     def _stream_specs(self) -> list[RustStreamSpec]:
         specs: list[RustStreamSpec] = []
