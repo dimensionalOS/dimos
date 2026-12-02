@@ -54,11 +54,11 @@ echo $! > "$run_dir/candump.pid"
 log "candump pid $(cat "$run_dir/candump.pid") -> can0.log"
 
 cd "$DIMOS"
-tokens=(--daemon --record mcap --record-engine rust --r1procanfd.transmit "$transmit"
+tokens=(--daemon --choice R1ProBuild=prebuilt --record mcap --record-engine rust --r1procanfd.transmit "$transmit"
     --r1procanfd.frame-log "$run_dir/canfd_frames.log" --r1procanfd.gravity-urdf "$VENDOR_URDF" --r1procanfd.gripper-startup "$($shadow && echo false || echo true)"
     "${depth_tokens[@]}" "${run_args[@]}")
-log "R1PRO_RUST_STACK_BIN=$CURRENT/bin dimos run r1pro-rust ${tokens[*]}"
-R1PRO_RUST_STACK_BIN=$CURRENT/bin .venv/bin/dimos run r1pro-rust "${tokens[@]}" > "$run_dir/dimos_run.out" 2>&1 < /dev/null \
+log "dimos run r1pro-rust ${tokens[*]}"
+.venv/bin/dimos run r1pro-rust "${tokens[@]}" > "$run_dir/dimos_run.out" 2>&1 < /dev/null \
     || { log "dimos run failed:"; tail -20 "$run_dir/dimos_run.out"; exit 1; }
 .venv/bin/dimos status | tee "$run_dir/status.txt"
 run_id=$(awk '/Run ID:/ {print $3}' "$run_dir/status.txt")

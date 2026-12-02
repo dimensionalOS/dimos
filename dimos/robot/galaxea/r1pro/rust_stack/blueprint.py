@@ -24,8 +24,8 @@
   cannot open that D405's depth (``VIDIOC_S_FMT`` EIO, shadow run 2026-11-26); ``--choice R1ProWristDepth=realsense``
   is for a run without the wrist colour modules.
 
-``R1PRO_RUST_STACK_BIN=<dir>`` runs every native module from the prebuilt executables in ``<dir>``
-(``build_prebuilt.js``; ``TEST_PLAN.md`` has the whole flow) instead of building any.
+``--choice R1ProBuild=prebuilt`` runs every native module from the executables ``build_prebuilt.js`` staged beside
+this checkout (``<stage>/bin``; ``TEST_PLAN.md`` has the whole flow) instead of building any.
 
 Usage:
     dimos run r1pro-rust
@@ -34,7 +34,6 @@ Usage:
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -82,17 +81,17 @@ from dimos.robot.galaxea.r1pro.rust_stack.h264_camera.module import (
 from dimos.visualization.rerun.bridge import RerunBridgeModule
 from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
 
-# Prebuilt executables staged by rust_stack/build_prebuilt.js; unset builds from source as usual.
-PREBUILT_BIN = os.environ.get("R1PRO_RUST_STACK_BIN", "")
+# build_prebuilt.js stages <stage>/bin next to <stage>/dimos, the checkout this file is in.
+_STAGED_BIN = Path(__file__).resolve().parents[6] / "bin"
 
 
-def native(executable: str, **config: Any) -> dict[str, Any]:
-    """``config`` plus, with ``PREBUILT_BIN`` set, the prebuilt ``executable`` in place of a source build."""
-    if not PREBUILT_BIN:
+def native(bin_dir: Path | None, executable: str, **config: Any) -> dict[str, Any]:
+    """``config`` plus, given ``bin_dir``, the prebuilt ``executable`` there in place of a source build."""
+    if bin_dir is None:
         return config
     return {
         **config,
-        "executable": str(Path(PREBUILT_BIN) / executable),
+        "executable": str(bin_dir / executable),
         "source_dir": None,
         "build_command": None,
     }
@@ -115,20 +114,21 @@ def _visualization() -> Blueprint | MetaBlueprint:
     ).remappings([(RerunWebSocketServer, "tele_cmd_vel", "cmd_vel")])
 
 
-def _lidar_odometry() -> MetaBlueprint:
+def _lidar_odometry(bin_dir: Path | None) -> MetaBlueprint:
     lidar_frame = R1ProLioConfig.model_fields["lidar_frame"].default
     return autoconnect(
         mid360_for_pointlio(
             **native(
+                bin_dir,
                 "mid360_native",
                 frame_id=lidar_frame,
                 lidar_ip=R1PRO_CHASSIS_LIDAR_IP,
                 host_ip=R1PRO_CHASSIS_LIDAR_HOST_IP,
             )
         ),
-        PointLio.blueprint(**native("pointlio_native", sensor_frame_id=lidar_frame)).remappings(
-            [(PointLio, "odometry", "pointlio_odometry")]
-        ),
+        PointLio.blueprint(
+            **native(bin_dir, "pointlio_native", sensor_frame_id=lidar_frame)
+        ).remappings([(PointLio, "odometry", "pointlio_odometry")]),
         R1ProLio.blueprint(),
     ).remappings(
         [
@@ -138,11 +138,15 @@ def _lidar_odometry() -> MetaBlueprint:
     )
 
 
-def _h264_cameras() -> MetaBlueprint:
+def _h264_cameras(bin_dir: Path | None) -> MetaBlueprint:
     heads = [
         R1ProHeadH264Camera.blueprint(
             **native(
-                "r1pro_h264_camera", instance_name=f"head_{side}", device=device, frame_id=frame
+                bin_dir,
+                "r1pro_h264_camera",
+                instance_name=f"head_{side}",
+                device=device,
+                frame_id=frame,
             )
         )
         for side, device, frame in (
@@ -153,6 +157,7 @@ def _h264_cameras() -> MetaBlueprint:
     wrists = [
         R1ProH264Camera.blueprint(
             **native(
+                bin_dir,
                 "r1pro_h264_camera",
                 instance_name=f"wrist_{side}",
                 device=device,
@@ -173,10 +178,11 @@ def _h264_cameras() -> MetaBlueprint:
     )
 
 
-def _jpeg_cameras() -> MetaBlueprint:
+def _jpeg_cameras(bin_dir: Path | None) -> MetaBlueprint:
     wrists = [
         V4L2Camera.blueprint(
             **native(
+                bin_dir,
                 "v4l2_camera",
                 instance_name=f"wrist_{side}",
                 device=device,
@@ -190,8 +196,8 @@ def _jpeg_cameras() -> MetaBlueprint:
         for side, device in R1PRO_WRIST_COLOR_V4L2.items()
     ]
     return autoconnect(
-        HeadLeftCamera.blueprint(**native("v4l2_camera")),
-        HeadRightCamera.blueprint(**native("v4l2_camera")),
+        HeadLeftCamera.blueprint(**native(bin_dir, "v4l2_camera")),
+        HeadRightCamera.blueprint(**native(bin_dir, "v4l2_camera")),
         *wrists,
     ).remappings(
         [
@@ -219,12 +225,13 @@ _REALSENSE_OUTPUTS = (
 )
 
 
-def _wrist_depth() -> MetaBlueprint:
+def _wrist_depth(bin_dir: Path | None) -> MetaBlueprint:
     """Depth only (colour comes off the V4L2 nodes); pass each D405's serial with --wrist-{left,right}-depth.serial-number."""
     return autoconnect(
         *(
             RealSenseCamera.blueprint(
                 **native(
+                    bin_dir,
                     "realsense_native",
                     instance_name=f"wrist_{side}_depth",
                     frame_id=R1PRO_WRIST_FRAMES[side],
@@ -261,27 +268,38 @@ _CAMERA_TOPICS: dict[tuple[str, type], TransportSpec] = {
     },
 }
 
-r1pro_rust = (
-    autoconnect(
-        _visualization(),
-        R1ProCanFd.blueprint(**native("r1pro_canfd")).remappings(
+
+def _devices(bin_dir: Path | None) -> MetaBlueprint:
+    return autoconnect(
+        R1ProCanFd.blueprint(**native(bin_dir, "r1pro_canfd")).remappings(
             [
                 (R1ProCanFd, "chassis_imu", "imu_chassis"),
                 (R1ProCanFd, "torso_imu", "imu_torso"),
             ]
         ),
-        _lidar_odometry(),
+        _lidar_odometry(bin_dir),
         ChoiceAtom(
             name="R1ProCameras",
             default="h264",
-            choices={"h264": _h264_cameras(), "jpeg": _jpeg_cameras()},
+            choices={"h264": _h264_cameras(bin_dir), "jpeg": _jpeg_cameras(bin_dir)},
         ),
-        HeadCameraInfo.blueprint(),
         ChoiceAtom(
             name="R1ProWristDepth",
             default="off",
-            choices={"realsense": _wrist_depth(), "off": Blueprint(blueprints=())},
+            choices={"realsense": _wrist_depth(bin_dir), "off": Blueprint(blueprints=())},
         ),
+    )
+
+
+r1pro_rust = (
+    autoconnect(
+        _visualization(),
+        ChoiceAtom(
+            name="R1ProBuild",
+            default="source",
+            choices={"source": _devices(None), "prebuilt": _devices(_STAGED_BIN)},
+        ),
+        HeadCameraInfo.blueprint(),
     )
     .remappings(
         [
