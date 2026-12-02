@@ -41,6 +41,8 @@ from dimos.core.global_config import GlobalConfig, global_config
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -624,12 +626,36 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
     if dataset_kind == "named-sqlite":
         monkeypatch.chdir(tmp_path)
         dataset = "recording"
+    odometry, tf = _replay_window(dataset)
+    # The older odom pose comes out on the odometry port.
+    assert [(value.ts, value.child_frame_id) for value in odometry] == [(13.5, "base_link")]
+    assert len(tf) == 1
+
+
+def test_go2_replay_publishes_recorded_odometry_as_is(tmp_path) -> None:
+    values = [
+        Odometry(
+            ts=ts, frame_id="world", child_frame_id="base_link", twist=Twist([0.5, 0, 0], [0, 0, 0])
+        )
+        for ts in (12.5, 13.5, 14.0)
+    ]
+    path = tmp_path / "recording.db"
+    with SqliteStore(path=str(path)) as store:
+        stream = store.stream("odometry", Odometry)
+        for value in values:
+            stream.append(value, ts=value.ts)
+    odometry, tf = _replay_window(str(path))
+    assert [value.lcm_encode() for value in odometry] == [values[1].lcm_encode()]
+    assert len(tf) == 1
+
+
+def _replay_window(dataset: str) -> tuple[list[Odometry], list[TFMessage]]:
     module = Go2Replay(g=GlobalConfig(replay=True), dataset=dataset, seek=1.0, duration=0.25)
-    odom: list[PoseStamped] = []
+    odometry: list[Odometry] = []
     tf: list[TFMessage] = []
     try:
         with (
-            Disposable(module.odom.subscribe(odom.append)),
+            Disposable(module.odometry.subscribe(odometry.append)),
             Disposable(module.tf.subscribe(tf.append)),
         ):
             module.start()
@@ -637,27 +663,26 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
             assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
     finally:
         module.stop()
-    assert [value.lcm_encode() for value in odom] == [values[1].lcm_encode()]
-    assert len(tf) == 1
+    return odometry, tf
 
 
 @pytest.mark.parametrize(
     "available, expected",
     [
-        ({"lidar", "odom", "color_image", "tf"}, ("lidar", "odom", None, "color_image", None)),
+        ({"lidar", "odom", "color_image", "tf"}, ("lidar", "odom", "color_image", None)),
         (
             {"go2_lidar", "go2_odom", "color_image", "tf"},
-            ("go2_lidar", "go2_odom", None, "color_image", None),
+            ("go2_lidar", "go2_odom", "color_image", None),
         ),
         # Recorded after the odom -> odometry rename: the pose comes from odometry.
         (
             {"lidar", "odom", "go2_odometry", "color_image"},
-            ("lidar", None, "go2_odometry", "color_image", None),
+            ("lidar", "go2_odometry", "color_image", None),
         ),
     ],
 )
 def test_go2_replay_reads_mid360_stream_names_and_derives_tf(
     available: set[str], expected: tuple[str | None, ...]
 ) -> None:
-    ports = ("lidar", "odom", "recorded_odometry", "color_image", "tf")
+    ports = ("lidar", "odometry", "color_image", "tf")
     assert tuple(Go2Replay._stream_name(None, p, available) for p in ports) == expected  # type: ignore[arg-type]

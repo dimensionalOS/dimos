@@ -465,6 +465,17 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
 
     def _publish_from_odom(self, msg: PoseStamped) -> bool:
         """joint_state, odometry and tf from one odom pose. False for an invalid pose."""
+        measured = self._odometry_from_pose(msg)
+        if measured is None:
+            return False
+        odometry, rated = measured
+        self._publish_from_odometry(odometry, rated)
+        # Every pose goes out, even one with no interval to rate a twist from.
+        self.odometry.publish(odometry)
+        return True
+
+    def _odometry_from_pose(self, msg: PoseStamped) -> tuple[Odometry, bool] | None:
+        """One odom pose as odometry, and whether its twist was measured. None for an invalid pose."""
         # The backend exposes measured poses, not native chassis rates. Estimate
         # average body rates over valid source-timestamp intervals, never commands.
         try:
@@ -474,7 +485,7 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
         except ValueError:
             with self._odom_lock:
                 self._previous_odom = None
-            return False
+            return None
         with self._odom_lock:
             previous = self._previous_odom
             self._previous_odom = copy.deepcopy(msg)
@@ -493,31 +504,33 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
             angular = Vector3(*Rotation.from_matrix(delta.to_rotation_matrix()).as_rotvec()) / dt
             if all(math.isfinite(v) for v in (*linear, *angular)):
                 twist = Twist(linear, angular)
-                self.joint_state.publish(
-                    JointState(
-                        ts=msg.ts,
-                        frame_id=_prefixed(self.config.frame_id_prefix, "base_link"),
-                        name=list(GO2_BASE_JOINTS),
-                        velocity=[linear.x, linear.y, angular.z],
-                    )
-                )
-        msg.frame_id = self.config.odom_frame_id
-        if self.config.publish_tf:
-            transforms = self._odom_to_tf(msg, prefix=self.frame_id_prefix)
-            self.tf.publish(TFMessage(*transforms))
-        # Every measured pose goes out, twist-bearing or not. The first sample
-        # after start, and the one after an odom_timeout_s gap, have no interval
-        # to rate from, and pose consumers must not lose them.
-        self.odometry.publish(
-            Odometry(
-                ts=msg.ts,
-                frame_id=self.config.odom_frame_id,
-                child_frame_id=_prefixed(self.config.frame_id_prefix, "base_link"),
-                pose=Pose(msg.position, msg.orientation),
-                twist=twist if twist is not None else Twist(),
-            )
+        odometry = Odometry(
+            ts=msg.ts,
+            frame_id=self.config.odom_frame_id,
+            child_frame_id=_prefixed(self.config.frame_id_prefix, "base_link"),
+            pose=Pose(msg.position, msg.orientation),
+            twist=twist if twist is not None else Twist(),
         )
-        return True
+        return odometry, twist is not None
+
+    def _publish_from_odometry(self, odometry: Odometry, rated: bool = True) -> None:
+        """joint_state (when the twist was measured) and tf from one odometry."""
+        if rated:
+            self.joint_state.publish(
+                JointState(
+                    ts=odometry.ts,
+                    frame_id=odometry.child_frame_id,
+                    name=list(GO2_BASE_JOINTS),
+                    velocity=[
+                        odometry.twist.linear.x,
+                        odometry.twist.linear.y,
+                        odometry.twist.angular.z,
+                    ],
+                )
+            )
+        if self.config.publish_tf:
+            transforms = self._odom_to_tf(odometry.to_pose_stamped(), prefix=self.frame_id_prefix)
+            self.tf.publish(TFMessage(*transforms))
 
     def publish_camera_info(self) -> None:
         while not self._camera_info_stop.is_set():
