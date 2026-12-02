@@ -14,7 +14,6 @@
 
 from collections.abc import Callable, Iterator
 import json
-import os
 import subprocess
 import sys
 import threading
@@ -73,7 +72,7 @@ def test_silent_process_times_out(fake_dimsim: Callable[[str], DimSimProcess]) -
         proc.wait_until_ready(timeout=0.6)
 
 
-def test_zenoh_settings_reach_only_the_child(mocker: MockerFixture) -> None:
+def test_the_simulator_gets_the_stacks_zenoh_settings(mocker: MockerFixture) -> None:
     mocker.patch.object(dimsim_process, "_check_lfs_stubs")
     mocker.patch.object(dimsim_process, "ensure_deno", return_value="deno")
     launch = mocker.patch("subprocess.Popen")
@@ -82,11 +81,10 @@ def test_zenoh_settings_reach_only_the_child(mocker: MockerFixture) -> None:
 
     proc.start()
 
-    env = launch.call_args.kwargs["env"]
-    assert env["DIMSIM_ZENOH_KEY"] == "dimos/dimsim/abc"
+    cmd = launch.call_args.args[0]
+    assert cmd[cmd.index("--zenoh-key") + 1] == "dimos/dimsim/abc"
     expected = make_zenoh_config(ZenohConfig().to_wire())
-    assert json.loads(env["DIMSIM_ZENOH_CONFIG"]) == json.loads(str(expected))
-    assert "DIMSIM_ZENOH_KEY" not in os.environ
+    assert json.loads(cmd[cmd.index("--zenoh-config") + 1]) == json.loads(str(expected))
 
 
 def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:

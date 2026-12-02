@@ -54,7 +54,7 @@ class DimSimConnection:
     def __init__(self, config: DimSimConfig) -> None:
         self.config = config
         # Keys of its own per simulator keep its topics off the public ones and off other simulators'.
-        self.zenoh_key = f"{zenoh_prefix()}dimsim/{uuid.uuid4().hex[:12]}"
+        self.zenoh_key = f"{zenoh_prefix()}dimsim/{uuid.uuid4().hex}"
         self._dimsim_process = DimSimProcess(config, zenoh_key=self.zenoh_key)
         self._cmd_transport: PubSubTransport[Twist] = ZenohTransport(
             f"{self.zenoh_key}/cmd_vel", Twist

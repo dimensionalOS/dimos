@@ -1,10 +1,4 @@
-/**
- * ZenohBus — the bridge's link to dimos, one zenoh session per channel.
- *
- * Messages keep their LCM encoding (what dimos's ZenohTransport carries) and
- * land on dimos's key layout: "/odom#geometry_msgs.PoseStamped" under base key
- * "dimos/dimsim/abc" is "dimos/dimsim/abc/odom/geometry_msgs.PoseStamped".
- */
+// The bridge's zenoh session: LCM-encoded payloads on dimos's key layout, as ZenohTransport carries them.
 
 import { Config, open, type Publisher, type Session } from "@robotics/zenoh-deno";
 

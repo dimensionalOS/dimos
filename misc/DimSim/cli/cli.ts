@@ -126,6 +126,8 @@ Dev:
   --lidar-rate <ms>              LiDAR publish interval in ms (default: 200 = 5 Hz)
   --no-depth                     Disable depth image publishing
   --camera-fov <deg>             Camera FOV in degrees (default: 80)
+  --zenoh-config <json5>         Zenoh session config (default: zenoh's own)
+  --zenoh-key <key>              Key the sim publishes under (default: dimos)
 
 Eval:
   --connect                      Connect to existing bridge (use with dimos)
@@ -145,7 +147,7 @@ const KNOWN_FLAGS = new Set([
   "help", "version",
   "scene", "port", "headless", "render", "channels", "eval", "env",
   "output", "parallel", "connect", "timeout", "workflow",
-  "camera-fov", "image-rate", "lidar-rate", "no-depth",
+  "camera-fov", "image-rate", "lidar-rate", "no-depth", "zenoh-config", "zenoh-key",
 ]);
 
 function parseArgs(args: string[]) {
@@ -267,6 +269,8 @@ async function run(browsers: BrowserLifecycle) {
       sensorRates: Object.keys(sensorRates).length > 0 ? sensorRates : undefined,
       sensorEnable: Object.keys(sensorEnable).length > 0 ? sensorEnable : undefined,
       cameraFov,
+      zenohConfig: opts["zenoh-config"] as string | undefined,
+      zenohKey: opts["zenoh-key"] as string | undefined,
     });
 
     if (headless) {

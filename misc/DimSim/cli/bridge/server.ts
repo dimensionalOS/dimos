@@ -24,15 +24,6 @@ const BROWSER_CHANNELS = new Set(["/color_image#sensor_msgs.Image", "/depth_imag
 // Magic prefix for Rapier world snapshot (ASCII "DSSN")
 const SNAPSHOT_MAGIC = 0x4453534E;
 
-// dimos sets both: its zenoh session config (JSON5) and the key this sim publishes under.
-// Standalone, the sim is a peer with zenoh's defaults on dimos's public keys.
-function envGet(name: string): string {
-  const q = Deno.permissions.querySync({ name: "env", variable: name });
-  return q.state === "granted" ? (Deno.env.get(name) ?? "") : "";
-}
-const ZENOH_CONFIG = envGet("DIMSIM_ZENOH_CONFIG");
-const ZENOH_BASE_KEY = envGet("DIMSIM_ZENOH_KEY") || "dimos";
-
 const SCENE_MIME: Record<string, string> = {
   js: "application/javascript; charset=utf-8",
   mjs: "application/javascript; charset=utf-8",
@@ -60,6 +51,10 @@ export interface BridgeServerOptions {
   sensorRates?: Record<string, number>;
   sensorEnable?: Record<string, boolean>;
   cameraFov?: number;
+  /** Zenoh session config (JSON5); dimos passes its own. Unset: zenoh's defaults. */
+  zenohConfig?: string;
+  /** Key this sim publishes under; dimos gives each sim its own. Unset: dimos's public keys. */
+  zenohKey?: string;
 }
 
 /** Per-channel state: each channel gets its own zenoh keys, physics, lidar, and WS client sets. */
@@ -81,6 +76,7 @@ export async function startBridgeServer(options: BridgeServerOptions) {
     evalOnly = false, headless = false,
     channels,
     sensorRates, sensorEnable, cameraFov,
+    zenohConfig = "", zenohKey = "dimos",
   } = options;
 
   // Scene the engine boots into.  Injected as window.__dimosScene below so
@@ -162,8 +158,8 @@ export async function startBridgeServer(options: BridgeServerOptions) {
     };
 
     if (!evalOnly) {
-      const baseKey = name ? `${ZENOH_BASE_KEY}/${name}` : ZENOH_BASE_KEY;
-      state.bus = await ZenohBus.open(ZENOH_CONFIG, baseKey);
+      const baseKey = name ? `${zenohKey}/${name}` : zenohKey;
+      state.bus = await ZenohBus.open(zenohConfig, baseKey);
       console.log(`[bridge] channel "${name || "default"}" zenoh on ${baseKey}/**`);
     }
 

@@ -86,6 +86,10 @@ class DimSimProcess:
             str(_VIDEO_RATE),
             "--lidar-rate",
             str(_LIDAR_RATE),
+            # The simulator joins the stack's zenoh network with the stack's own settings.
+            "--zenoh-config",
+            str(make_zenoh_config(ZenohConfig().to_wire())),
+            *(("--zenoh-key", self.zenoh_key) if self.zenoh_key is not None else ()),
         ]
 
         if not headless:
@@ -98,14 +102,7 @@ class DimSimProcess:
             return
         self._ready.clear()
         self._woken.clear()
-        # The simulator joins the stack's zenoh network with the stack's own settings.
-        zenoh_config = str(make_zenoh_config(ZenohConfig().to_wire()))
-        env = {**os.environ, "DIMSIM_ZENOH_CONFIG": zenoh_config}
-        if self.zenoh_key is not None:
-            env["DIMSIM_ZENOH_KEY"] = self.zenoh_key
-        self.process = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
-        )
+        self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
         self._start_log_reader()
 

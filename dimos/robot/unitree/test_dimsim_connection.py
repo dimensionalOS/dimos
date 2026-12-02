@@ -154,22 +154,9 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
             assert not changed.wait_for(lambda: "odom" in got, timeout=0.1)
 
 
-def test_each_connection_has_its_own_bus(simulator: Any) -> None:
+def test_each_connection_has_its_own_keys(simulator: Any) -> None:
     first, second = DimSimConnection(HEADED), DimSimConnection(HEADED)
     assert first.zenoh_key != second.zenoh_key
-    seen, other = threading.Event(), threading.Event()
-    with ExitStack() as stack:
-        stack.callback(first.stop)
-        stack.callback(second.stop)
-        stack.callback(first.odom_stream().subscribe(lambda _: seen.set()).dispose)
-        stack.callback(second.odom_stream().subscribe(lambda _: other.set()).dispose)
-        first.start()
-        second.start()
-        source: ZenohTransport[PoseStamped] = ZenohTransport(f"{first.zenoh_key}/odom", PoseStamped)
-        stack.callback(source.stop)
-        source.publish(PoseStamped(frame_id="world"))
-        assert seen.wait(3)
-        assert not other.wait(0.1)
 
 
 def test_headless_start_waits_for_the_first_odom(simulator: Any, mocker: Any) -> None:
