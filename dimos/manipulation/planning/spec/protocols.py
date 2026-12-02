@@ -88,6 +88,14 @@ class WorldSpec(Protocol):
         """Replace the complete obstacle identified by obstacle.name."""
         ...
 
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        """Carry an obstacle on a robot link as it is now. Returns True if attached."""
+        ...
+
+    def detach_obstacle(self, obstacle_id: str) -> bool:
+        """Leave an attached obstacle where it is. Returns True if detached."""
+        ...
+
     def update_obstacle_pose(self, obstacle_id: str, pose: PoseStamped) -> bool:
         """Update only an obstacle pose. Returns True if updated."""
         ...

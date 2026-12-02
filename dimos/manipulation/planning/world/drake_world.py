@@ -43,7 +43,7 @@ from dimos.robot.assets.model import LoadedRobotModel
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
     from numpy.typing import NDArray
 
@@ -590,6 +590,15 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             geometry_id=geometry_id,
             source_id=self._obstacle_source_id,
         )
+
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        """Not supported here: obstacles stay where they were added."""
+        logger.warning("DrakeWorld cannot attach obstacle '%s' to a link", obstacle_id)
+        return False
+
+    def detach_obstacle(self, obstacle_id: str) -> bool:
+        """Not supported here: nothing is ever attached."""
+        return False
 
     def remove_obstacle(self, obstacle_id: str) -> bool:
         """Remove an obstacle by ID."""

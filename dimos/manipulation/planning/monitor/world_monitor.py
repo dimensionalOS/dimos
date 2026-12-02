@@ -41,7 +41,7 @@ from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
     import numpy as np
     from numpy.typing import NDArray
@@ -147,6 +147,16 @@ class WorldMonitor:
                 except Exception:
                     logger.exception("Obstacle visualization remove failed for '%s'", obstacle_id)
             return removed
+
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        """Carry an obstacle on a robot link as it is now, e.g. an object in the gripper."""
+        with self._lock:
+            return self._world.attach_obstacle(obstacle_id, link, touch_links)
+
+    def detach_obstacle(self, obstacle_id: str) -> bool:
+        """Leave an attached obstacle where it is now, static again."""
+        with self._lock:
+            return self._world.detach_obstacle(obstacle_id)
 
     def update_obstacle_pose(self, obstacle_id: str, pose: PoseStamped) -> bool:
         """Update an obstacle through the authoritative planning-world mutation path."""
