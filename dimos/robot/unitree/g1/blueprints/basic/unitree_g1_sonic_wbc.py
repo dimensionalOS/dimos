@@ -15,9 +15,9 @@
 """Unitree G1 SONIC (GEAR-SONIC) whole-body-control blueprint.
 
 Unified 29-DOF policy: planner + encoder + decoder. Selectable GEAR locomotion
-modes are reachable directly on the policy module:
+modes are exposed by the coordinator task:
 
-    app.G1SonicPolicyModule.set_locomotion_mode("HAPPY_DANCE_WALK")
+    app.G1SonicCoordinator.task_invoke("sonic", "set_locomotion_mode", {"mode": "HAPPY_DANCE_WALK"})
 
 Usage:
     dimos --transport zenoh --simulation mujoco run unitree-g1-sonic-wbc
@@ -38,9 +38,11 @@ import platform
 from typing import Any, cast
 
 from dimos.control.components import make_humanoid_joints
+from dimos.control.connection.connection_module import ConnectionConfig
+from dimos.control.coordinator import TaskConfig
 from dimos.control.sonic.models import sonic_model_directory
-from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS
-from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS, SONIC_KD, SONIC_KP
+from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
 from dimos.core.global_config import global_config
 from dimos.core.module import Module
 from dimos.core.transport import ZenohTransport
@@ -48,13 +50,17 @@ from dimos.mapping.costmapper import CostMapper
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic
 from dimos.robot.unitree.g1.config import G1
 from dimos.robot.unitree.g1.control_safety import COMMAND_TIMEOUT_SECONDS
-from dimos.robot.unitree.g1.sonic_policy import G1SonicPolicyModule
+from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
+    G1WholeBodyConnection,
+    G1WholeBodyConnectionConfig,
+)
+from dimos.robot.unitree.g1.sonic_coordinator import G1SonicCoordinator
+from dimos.simulation.engines.mujoco_g1_connection import MujocoG1Connection
 from dimos.simulation.scenes.catalog import resolve_scene_package
 from dimos.utils.data import LfsPath
 
@@ -96,8 +102,14 @@ _MJCF_PATH = LfsPath("mujoco_sim/g1_gear_wbc.xml")
 g1_joints = make_humanoid_joints("g1")
 _G1_NUM_MOTORS = len(g1_joints)
 
-_simulation_address: Path | None
-_imu_remap: tuple[type[Module], str, str]
+_backend: Blueprint | MetaBlueprint
+_connection_type: type[Module]
+_declaration = G1WholeBodyConnectionConfig(kp=tuple(SONIC_KP), kd=tuple(SONIC_KD))
+_connection_kwargs = {
+    "kp": tuple(SONIC_KP),
+    "kd": tuple(SONIC_KD),
+    "deadman_timeout_s": COMMAND_TIMEOUT_SECONDS,
+}
 
 if global_config.simulation and global_config.simulation != "mujoco":
     raise ValueError("unitree-g1-sonic-wbc only supports --simulation mujoco")
@@ -159,8 +171,10 @@ if global_config.simulation == "mujoco":
         **_MUJOCO_LIDAR_KWARGS,
         **_scene_kwargs,
     )
-    _simulation_address = _MJCF_PATH
-    _imu_remap = (MujocoSimModule, "imu", "low_level_imu")
+    _backend = autoconnect(_backend, MujocoG1Connection.blueprint(**_connection_kwargs)).remappings(
+        [(MujocoSimModule, "imu", "sim_imu")]
+    )
+    _connection_type = MujocoG1Connection
     _tick_rate = 50.0
     _auto_arm = True
     _auto_dry_run = False
@@ -180,11 +194,8 @@ if global_config.simulation == "mujoco":
     )
     _nav_remap = [(VoxelGridMapper, "lidar", "pointcloud")]
 else:
-    from dimos.robot.unitree.g1.wholebody_connection import G1WholeBodyConnection
-
-    _backend = G1WholeBodyConnection.blueprint(command_timeout_seconds=COMMAND_TIMEOUT_SECONDS)
-    _simulation_address = None
-    _imu_remap = (G1WholeBodyConnection, "imu", "low_level_imu")
+    _backend = G1WholeBodyConnection.blueprint(**_connection_kwargs)
+    _connection_type = G1WholeBodyConnection
     _tick_rate = 50.0
     _auto_arm = False
     _auto_dry_run = True
@@ -196,9 +207,7 @@ else:
     from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 
     _nav_stack = autoconnect(
-        mid360_for_pointlio(
-            lidar_ip=os.environ.get("DIMOS_POINTLIO_LIDAR_IP", "192.168.123.120"),
-        ),
+        mid360_for_pointlio(),
         PointLio.blueprint(),
         RayTracingVoxelMap.blueprint(
             voxel_size=_G1_REAL_NAV_VOXEL_RESOLUTION,
@@ -239,49 +248,66 @@ def _zenoh_latest_transport(topic: str, msg_type: type) -> ZenohTransport[Any]:
 
 _remappings = [
     *_nav_remap,
-    _imu_remap,
-    (G1SonicPolicyModule, "base_command", "cmd_vel"),
-    (G1SonicPolicyModule, "joint_state", "g1_joints"),
+    (G1SonicCoordinator, "twist_command", "cmd_vel"),
+    (G1SonicCoordinator, "g1_joint_state", "g1_joints"),
+    (G1SonicCoordinator, "g1_imu", "imu"),
+    (_connection_type, "joint_state", "g1_joints"),
+    (_connection_type, "position_command", "g1_position_command"),
 ]
 
 
-def sonic_wbc_blueprint(*, webxr_enabled: bool = False) -> Blueprint:
-    """Compose the same SONIC stack with optional browser body-reference input."""
-    policy = G1SonicPolicyModule.blueprint(
-        encoder_onnx=_SONIC_RELEASE_DIR / "sonic_v1_1" / "model_encoder.onnx",
-        decoder_onnx=_SONIC_RELEASE_DIR / "sonic_v1_1" / "model_decoder.onnx",
-        planner_onnx=_SONIC_PLANNER_PATH,
-        simulation_address=_simulation_address,
-        cpu_simulation=_simulation_address is not None and platform.system() == "Darwin",
-        joint_names=g1_joints,
+def sonic_wbc_blueprint(*, webxr_enabled: bool = False) -> Blueprint | MetaBlueprint:
+    """Compose SONIC on the coordinator with optional WebXR reference input."""
+    coordinator = G1SonicCoordinator.blueprint(
+        instance_name="ControlCoordinator",
         tick_rate=_tick_rate,
-        auto_arm=_auto_arm,
-        auto_dry_run=_auto_dry_run,
-        default_ramp_seconds=_default_ramp_seconds,
-        decimation=_decimation,
-        webxr_enabled=webxr_enabled,
+        reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
+        connections=[
+            ConnectionConfig(**_declaration.model_dump(include=set(ConnectionConfig.model_fields)))
+        ],
+        tasks=[
+            TaskConfig(
+                name="sonic",
+                type="g1_sonic_wbc",
+                joint_names=g1_joints,
+                priority=50,
+                auto_start=True,
+                params={
+                    "encoder_onnx": _SONIC_RELEASE_DIR / "sonic_v1_1" / "model_encoder.onnx",
+                    "decoder_onnx": _SONIC_RELEASE_DIR / "sonic_v1_1" / "model_decoder.onnx",
+                    "planner_onnx": _SONIC_PLANNER_PATH,
+                    "simulation": global_config.simulation == "mujoco",
+                    "cpu_simulation": global_config.simulation == "mujoco"
+                    and platform.system() == "Darwin",
+                    "tick_rate": _tick_rate,
+                    "auto_arm": _auto_arm,
+                    "auto_dry_run": _auto_dry_run,
+                    "default_ramp_seconds": _default_ramp_seconds,
+                    "decimation": _decimation,
+                    "webxr_enabled": webxr_enabled,
+                },
+            )
+        ],
     )
+
     return (
         autoconnect(
             _backend,
-            policy,
+            coordinator,
             _nav_stack,
         )
         .remappings(cast("Any", _remappings))
         .transports(
             {
                 ("cmd_vel", Twist): _zenoh_latest_transport("cmd_vel", Twist),
-                ("position_command", JointState): _zenoh_latest_transport(
-                    "/g1/position_command", JointState
+                ("joint_command", JointState): _zenoh_latest_transport(
+                    "/g1/arm_reference", JointState
                 ),
                 ("g1_joints", JointState): _zenoh_latest_transport("/g1/joints", JointState),
-                ("motor_states", JointState): _zenoh_latest_transport(
-                    "/g1/motor_states", JointState
+                ("g1_position_command", JointState): _zenoh_latest_transport(
+                    "/g1/position_command", JointState
                 ),
-                ("low_level_imu", Imu): _zenoh_latest_transport("/g1/imu", Imu),
-                ("motor_command", MotorCommandArray): _zenoh_latest_transport(
-                    "/g1/motor_command", MotorCommandArray
-                ),
+                ("imu", Imu): _zenoh_latest_transport("/g1/imu", Imu),
             }
         )
         .requirements(_require_zenoh)

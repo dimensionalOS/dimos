@@ -59,8 +59,8 @@ repos:
       - id: pretty-format-json
         name: format json
         args: [ --autofix, --no-sort-keys ]
-        # misc/DimSim/public/sims/ is LFS-tracked; web/ JSON is owned by `deno fmt`
-        exclude: ^(misc/DimSim/public/sims/|web/)|crate-hashes\.json$
+        # misc/DimSim/public/sims/ is LFS-tracked; web/ JSON is owned by `deno fmt`, dimos/agents/*.json by prettier
+        exclude: ^(misc/DimSim/public/sims/|web/|dimos/agents/[^/]+\.json$)|crate-hashes\.json$
 
   - repo: https://github.com/editorconfig-checker/editorconfig-checker.python
     rev: 3.4.1
@@ -68,17 +68,6 @@ repos:
       - id: editorconfig-checker
         alias: ec
         args: [-disable-max-line-length, -disable-indentation]
-
-  # - repo: local
-  #   hooks:
-  #     - id: mypy
-  #       name: Type check
-  #       # possible to also run within the dev image
-  #       #entry: "./bin/dev mypy"
-  #       entry: "./bin/mypy"
-  #       language: python
-  #       additional_dependencies: ["mypy==1.15.0", "numpy>=1.26.4,<2.0.0"]
-  #       types: [python]
 
   - repo: local
     hooks:

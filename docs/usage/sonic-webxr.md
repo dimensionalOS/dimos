@@ -62,7 +62,7 @@ release/press.
 This tracking timeout does not change the motor-feedback, motor-command or
 latched damping-stop safeguards.
 
-`G1SonicPolicyModule.status()` includes `webxr.mode`, `webxr.reason`, buffered
+`G1SonicCoordinator.task_invoke("sonic", "status")` includes `webxr.mode`, `webxr.reason`, buffered
 frames, body age and `webxr.refilling`. Clips, three-point hints and arm targets
 cannot replace a full-body reference while WebXR owns it. Stop pose mode first.
 
@@ -75,5 +75,4 @@ host. Local synthetic-pose tests are not a headset or physical-robot acceptance
 test. Keep gantry support and a separate physical stop for the later G1 test.
 
 The original retargeting and token-transition approach comes from Tom's
-`cc/feat/pico-teleop-sonic` work (#3721), adapted here to the standalone controller
-rather than the old ControlCoordinator task.
+`cc/feat/pico-teleop-sonic` work (#3721), adapted here to the current coordinator task and connection ports.

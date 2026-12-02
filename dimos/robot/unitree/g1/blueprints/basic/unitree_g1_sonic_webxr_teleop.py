@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Enterprise Pico WebXR body tracking on the standalone SONIC stack."""
+"""Enterprise Pico WebXR body tracking on the SONIC coordinator task."""
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.transport import pZenohTransport

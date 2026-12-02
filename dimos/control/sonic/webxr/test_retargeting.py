@@ -20,8 +20,8 @@ from dimos.control.sonic.sonic_pipeline import (
     WRIST_ONNX_INDICES,
 )
 from dimos.control.sonic.streamed_motion import StreamedMotionMerger
+from dimos.control.sonic.webxr._test_helpers import body_snapshot as _snapshot
 from dimos.control.sonic.webxr.retargeting import (
-    SMPL_WEBXR_JOINTS,
     IncompleteBodyPoseError,
     PoseStreamError,
     PoseStreamGapError,
@@ -29,55 +29,7 @@ from dimos.control.sonic.webxr.retargeting import (
     WebXRSonicRetargeter,
     _interpolate_quaternion_wxyz,
 )
-from dimos.control.sonic.webxr.smpl import SMPL_PARENTS
-from dimos.teleop.webxr.body_tracking import BodyJointPose, BodyTrackingSnapshot
-
-_NVIDIA_PICO_ROTATION_OFFSET = Rotation.from_euler("y", 180.0, degrees=True)
-
-
-def _webxr_global_rotations(
-    local_rotations: dict[str, Rotation],
-) -> dict[str, Rotation]:
-    nvidia_global: list[Rotation] = []
-    result: dict[str, Rotation] = {}
-    for index, name in enumerate(SMPL_WEBXR_JOINTS[:22]):
-        local = local_rotations.get(name, Rotation.identity())
-        parent = SMPL_PARENTS[index]
-        global_rotation = local if parent == -1 else nvidia_global[parent] * local
-        nvidia_global.append(global_rotation)
-        result[name] = global_rotation * _NVIDIA_PICO_ROTATION_OFFSET.inv()
-
-    result[SMPL_WEBXR_JOINTS[22]] = nvidia_global[20] * _NVIDIA_PICO_ROTATION_OFFSET.inv()
-    result[SMPL_WEBXR_JOINTS[23]] = nvidia_global[21] * _NVIDIA_PICO_ROTATION_OFFSET.inv()
-    return result
-
-
-def _snapshot(
-    *,
-    capture_time_s: float = 10.0,
-    rotations: dict[str, Rotation] | None = None,
-    position_scale: float = 1.0,
-    omitted: frozenset[str] = frozenset(),
-) -> BodyTrackingSnapshot:
-    global_rotations = _webxr_global_rotations(rotations or {})
-    joints = {
-        name: BodyJointPose(
-            position=(
-                position_scale * float(index),
-                position_scale * float(2 * index),
-                position_scale * float(-3 * index),
-            ),
-            orientation=tuple(float(value) for value in global_rotations[name].as_quat()),
-        )
-        for index, name in enumerate(SMPL_WEBXR_JOINTS)
-        if name not in omitted
-    }
-    return BodyTrackingSnapshot(
-        type="body_tracking_snapshot",
-        capture_time_s=capture_time_s,
-        frame_id="local-floor",
-        joints=joints,
-    )
+from dimos.teleop.webxr.body_tracking import BodyJointPose
 
 
 def test_retarget_matches_nvidia_neutral_reference() -> None:

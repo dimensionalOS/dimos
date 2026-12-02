@@ -17,8 +17,6 @@
 from collections.abc import Sequence
 import math
 
-from dimos.hardware.whole_body.spec import MotorCommand
-
 # Preserve the current G1 deployment defaults; these are not certified safety limits.
 DAMPING_KD = 8.0
 JOINT_VELOCITY_LIMIT = 35.0
@@ -38,8 +36,3 @@ def check_joint_velocities(velocities: Sequence[float], limit: float) -> None:
             raise G1ControlError(
                 f"joint overspeed: motor {index}, {velocity:.3f} rad/s, limit {limit:g}"
             )
-
-
-def damping_commands(count: int) -> list[MotorCommand]:
-    """Zero stiffness/feedforward, zero desired velocity, positive damping."""
-    return [MotorCommand(q=0.0, dq=0.0, kp=0.0, kd=DAMPING_KD, tau=0.0) for _ in range(count)]
