@@ -262,7 +262,7 @@ async function run(browsers: BrowserLifecycle) {
     console.log(`[dimsim] Serving from: ${distDir}`);
 
     // The zenoh bridge is always active in dev mode (unlike eval --headless which disables it)
-    startBridgeServer({
+    await startBridgeServer({
       port, distDir, scene, headless, channels,
       sensorRates: Object.keys(sensorRates).length > 0 ? sensorRates : undefined,
       sensorEnable: Object.keys(sensorEnable).length > 0 ? sensorEnable : undefined,
@@ -395,8 +395,7 @@ async function run(browsers: BrowserLifecycle) {
       const numPages = Math.min(parallel, allWorkflows.length);
       console.log(`[dimsim] Multi-page eval — ${allWorkflows.length} workflows across ${numPages} page(s)`);
 
-      startBridgeServer({ port, distDir, scene, evalOnly: true });
-      await new Promise((r) => setTimeout(r, 500));
+      await startBridgeServer({ port, distDir, scene, evalOnly: true });
 
       const url = `http://localhost:${port}`;
       const instance = await launchMultiPage(browsers, { url, numPages, timeout, render });
@@ -421,8 +420,7 @@ async function run(browsers: BrowserLifecycle) {
 
     // -- Single worker eval (sequential) -----------------------------------
     console.log(`[dimsim] Eval mode — headless: ${headless}, port: ${port}`);
-    startBridgeServer({ port, distDir, scene, evalOnly: headless });
-    await new Promise((r) => setTimeout(r, 500));
+    await startBridgeServer({ port, distDir, scene, evalOnly: headless });
 
     const url = `http://localhost:${port}`;
     if (headless) {

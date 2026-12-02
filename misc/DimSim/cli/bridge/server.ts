@@ -71,6 +71,7 @@ interface ChannelState {
   embodiment: Record<string, any> | null;
 }
 
+/** Resolves once the bridge is listening; it then serves until the process exits. */
 export async function startBridgeServer(options: BridgeServerOptions) {
   const {
     port, distDir, scene,
@@ -455,9 +456,6 @@ export async function startBridgeServer(options: BridgeServerOptions) {
     ? ` (${channelNames.length} channels: ${channelNames.join(", ")})`
     : "";
   console.log(`[bridge] :${port}${evalOnly ? " (eval-only)" : " (zenoh bridge)"}${channelInfo}`);
-
-  // Serve until the process exits; zenoh delivers on its own threads.
-  await new Promise(() => {});
 }
 
 if (import.meta.main) {
