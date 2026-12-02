@@ -1,11 +1,8 @@
-# `dimos-sim <blueprint> [args]`: a MuJoCo sim blueprint from an installed (nix) dimos,
-# with its LFS data in the store.
-# dataNames: the data/.lfs archives to put in the store, each its own path so a lazily
-# fetched store (trynix) only downloads the ones a blueprint opens
+# `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built dimos, LFS data in the store
+# one store path per data archive, so a lazy store (trynix) fetches only what a blueprint opens
 { pkgs, env, python, src, dataNames }:
 let
-  # an LFS pointer names its object's sha256, so the fetch is pinned by the pointer itself;
-  # the object store hands out presigned URLs, so ask the LFS batch API for one
+  # pinned by the pointer's sha256; the LFS batch API hands out the presigned download URL
   lfsUrl = "https://lfs.dimensionalos.com/dimensionalOS/dimos";
   lfsArchive = name:
     let
@@ -36,13 +33,11 @@ let
 in
 pkgs.writeShellApplication {
   name = "dimos-sim";
-  # GitPython (a dimos dependency) needs a git binary at import time
-  # dimos's system configurators run prlimit, sysctl and ip (as root) to raise limits
+  # git for GitPython at import; prlimit, sysctl and ip for dimos's system configurators
   runtimeInputs = [ pkgs.coreutils pkgs.gitMinimal ]
     ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.util-linux pkgs.procps pkgs.iproute2 ];
   text = (''
-  # dimos treats a directory holding .git as its project root and keeps data/ and logs/ there,
-  # so give it a writable one whose dimos/ and data/ are the store's
+  # a writable project root (dimos looks for .git) whose dimos/ and data/ link into the store
   root="''${DIMOS_SIM_ROOT:-''${TMPDIR:-/tmp}/dimos-sim-root}"
   mkdir -p "$root/.git" "$root/data"
   ln -sfn ${env}/${python.sitePackages}/dimos "$root/dimos"
@@ -50,12 +45,10 @@ pkgs.writeShellApplication {
     ln -sfn "$entry" "$root/data/$(basename "$entry")"
   done
   export PYTHONPATH="$root''${PYTHONPATH:+:$PYTHONPATH}"
-  # pydantic's plugin lookup reads every installed package's entry_points.txt, which on a
-  # lazily fetched store (trynix) downloads every package
+  # pydantic's plugin lookup reads every package's entry points, downloading all of them on trynix
   export PYDANTIC_DISABLE_PLUGINS="''${PYDANTIC_DISABLE_PLUGINS:-__all__}"
 '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-  # the mujoco viewer: nixpkgs' glfw (it finds X11/wayland), and libglvnd, which loads the
-  # driver from /run/opengl-driver as on NixOS
+  # mujoco viewer: nixpkgs' glfw, and libglvnd to load the GPU driver from /run/opengl-driver
   export PYGLFW_LIBRARY="''${PYGLFW_LIBRARY:-${pkgs.glfw}/lib/libglfw.so}"
   export LD_LIBRARY_PATH="${pkgs.libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 '' + ''
