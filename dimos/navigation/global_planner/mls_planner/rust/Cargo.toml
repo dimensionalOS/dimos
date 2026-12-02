@@ -38,7 +38,7 @@ path = "nav_msgs.Path"
 nav_status = "actionlib_msgs.GoalStatus"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "fb2c8227ae7cc49890186ccc5878784f540cfb1e" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "779eacefee1e00bd2b856955dda85c7a4d0c7eb2" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 serde = { version = "1", features = ["derive"] }
