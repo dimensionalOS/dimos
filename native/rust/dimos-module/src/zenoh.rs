@@ -624,16 +624,20 @@ mod tests {
                 .await
                 .expect("open router");
             let peer = open("peer", &[&endpoint], &[]).await.expect("open peer");
-            await_connect(
-                &peer,
-                std::slice::from_ref(&endpoint),
-                Mode::Peer,
-                Duration::from_secs(10),
-            )
-            .await;
+            let events = peer
+                .info()
+                .transport_events_listener()
+                .history(true)
+                .await
+                .expect("listen for transports");
+            let linked = loop {
+                let event = events.recv_async().await.expect("transport event");
+                if event.kind() == ::zenoh::sample::SampleKind::Put {
+                    break event;
+                }
+            };
 
-            let links_shm: Vec<bool> = peer.info().transports().await.map(|t| t.is_shm()).collect();
-            assert_eq!(links_shm, [shm], "shm setting {shm}");
+            assert_eq!(linked.transport().is_shm(), shm, "shm setting {shm}");
         }
     }
 

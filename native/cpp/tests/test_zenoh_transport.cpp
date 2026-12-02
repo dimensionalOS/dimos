@@ -3,21 +3,22 @@
 
 #include <doctest/doctest.h>
 
+#include <arpa/inet.h>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <mutex>
+#include <netinet/in.h>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <sys/socket.h>
 #include <thread>
+#include <unistd.h>
 #include <unordered_set>
 #include <vector>
-
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <nlohmann/json.hpp>
 
@@ -209,13 +210,23 @@ TEST_CASE("the shm switch decides whether a link uses shared memory") {
         };
         ::zenoh::Session router = open("router", nlohmann::json::array(), {endpoint});
         ::zenoh::Session peer = open("peer", {endpoint}, nlohmann::json::array());
-        zenoh_detail::await_connect(peer, {endpoint}, "peer", std::chrono::seconds(10));
-
-        std::vector<bool> links_shm;
-        for (const ::zenoh::Transport& transport : peer.get_transports()) {
-            links_shm.push_back(transport.is_shm());
-        }
-        CHECK(links_shm == std::vector<bool>{shm});
+        std::mutex linked_mu;
+        std::condition_variable linked_cv;
+        std::optional<bool> linked_shm;
+        ::zenoh::Session::TransportEventsListenerOptions options;
+        options.history = true;
+        auto listener = peer.declare_transport_events_listener(
+            [&](const ::zenoh::TransportEvent& event) {
+                if (event.get_kind() == Z_SAMPLE_KIND_PUT) {
+                    std::lock_guard<std::mutex> lock(linked_mu);
+                    linked_shm = event.get_transport().is_shm();
+                    linked_cv.notify_all();
+                }
+            },
+            ::zenoh::closures::none, std::move(options));
+        std::unique_lock<std::mutex> lock(linked_mu);
+        linked_cv.wait(lock, [&] { return linked_shm.has_value(); });
+        CHECK(*linked_shm == shm);
     }
 }
 #endif

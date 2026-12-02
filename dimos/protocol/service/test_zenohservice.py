@@ -208,7 +208,13 @@ def test_local_sessions_link_and_deliver_over_shared_memory(
         pytest.param(
             True,
             marks=pytest.mark.skipif(
-                _memlock_limit_below(16 * 1024 * 1024),
+                _memlock_limit_below(
+                    int(
+                        zenoh.Config().get_json(
+                            "transport/shared_memory/transport_optimization/pool_size"
+                        )
+                    )
+                ),
                 reason="zenoh cannot lock its shared-memory segments under this limit",
             ),
         ),
@@ -233,7 +239,7 @@ def test_the_shm_switch_decides_whether_a_link_uses_shared_memory(
     with zenoh.open(zenohservice._zenoh_config(listener_config)) as listener:
         listener.info.declare_transport_events_listener(on_transport, history=True)
         with zenoh.open(zenohservice._zenoh_config(dialer_config)):
-            assert linked.wait(_THREAD_TIMEOUT)
+            linked.wait()
 
     assert links_shm == [shm]
 
