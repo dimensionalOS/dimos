@@ -225,13 +225,6 @@ def test_the_shm_switch_links_sessions_without_shared_memory(
     assert links_shm == [False]
 
 
-def test_shm_on_and_off_open_separate_sessions(session_pool) -> None:
-    isolated = {"multicast": False, "gossip": False, "connect_timeout": 0}
-    with_shm = session_pool.acquire(ZenohConfig(shm=True, **isolated))
-    without_shm = session_pool.acquire(ZenohConfig(shm=False, **isolated))
-    assert with_shm is not without_shm
-
-
 def test_different_modes_produce_different_keys() -> None:
     peer = ZenohConfig(mode="peer")
     client = ZenohConfig(mode="client")

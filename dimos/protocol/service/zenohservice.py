@@ -146,7 +146,7 @@ class ZenohConfig(SessionConfig):
     # Seconds to block in start() waiting for the connect endpoints to link.
     # Also bounds zenoh's dial retries at open. 0 skips both.
     connect_timeout: float = Field(default_factory=_default_connect_timeout, ge=0, le=86400)
-    # Shared memory for large messages. Off, a link sends every message over the network.
+    # Off when the locked-memory limit is low: shared memory then silently drops large messages.
     shm: bool = Field(default_factory=_default_shm)
     # Serve zenoh's read-only admin space (@/<zid>/...), e.g. a router's routing tables.
     # Python sessions only, native modules never see it.
