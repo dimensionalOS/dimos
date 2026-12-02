@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 from rich.console import Console
 from rich.text import Text
 
-from dimos.messages.python.vision_msgs import (
+from dimos.msgs.raw.vision_msgs import (
     BoundingBox2D,
     Detection2D as ROSDetection2D,
     ObjectHypothesis,

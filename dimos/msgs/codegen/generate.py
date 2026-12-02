@@ -12,14 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Regenerate the Python, C++ and Rust message code from the .lcm files in dimos/messages/lcm.
-
-Run from the repository root (needs nix, cargo and the repo's ruff):
-
-    python -m dimos.messages.tools.generate
-
-CI reruns this and fails when the committed code differs from what it writes.
-"""
+"""Regenerate the message code from dimos/messages; run `python -m dimos.msgs.codegen.generate` at the repo root."""
 
 from pathlib import Path
 import re
@@ -27,16 +20,16 @@ import shutil
 import subprocess
 import sys
 
-from dimos.messages.tools.lcm_rust_gen import generate_crate
+from dimos.msgs.codegen.lcm_rust_gen import generate_crate
 
 # dimensionalOS's lcm fork: its python output carries msg_name, __slots__ and typed fields.
 LCM_GEN_FLAKE = "github:dimensionalOS/lcm/25319d8e4c5a835d9a5fb103db0286afbbc1f09e#lcmgen"
 
-MESSAGES_DIR = Path(__file__).resolve().parents[1]
-LCM_DIR = MESSAGES_DIR / "lcm"
-PYTHON_DIR = MESSAGES_DIR / "python"
-CPP_DIR = MESSAGES_DIR / "cpp"
-RUST_CRATE = MESSAGES_DIR.parents[1] / "native" / "rust" / "dimos-msgs"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+LCM_DIR = REPO_ROOT / "dimos" / "messages"
+PYTHON_DIR = REPO_ROOT / "dimos" / "msgs" / "raw"
+CPP_DIR = REPO_ROOT / "native" / "cpp" / "msgs"
+RUST_CRATE = REPO_ROOT / "native" / "rust" / "dimos-msgs"
 
 
 def lcm_gen() -> Path:
@@ -106,7 +99,7 @@ def generate_rust() -> None:
 
 def main() -> None:
     generator = lcm_gen()
-    sources = sorted(LCM_DIR.glob("*.lcm"))
+    sources = sorted(LCM_DIR.glob("*/*.lcm"))
     generate_python(generator, sources)
     generate_cpp(generator, sources)
     generate_rust()

@@ -1,7 +1,7 @@
 // Copyright 2026 Dimensional Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Adapters from the generated dimos/messages/cpp message types to the SDK's encode/decode signatures.
+// Adapters from the generated native/cpp/msgs message types to the SDK's encode/decode signatures.
 
 #pragma once
 

@@ -49,8 +49,8 @@ _FINGERPRINT_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
 def _is_generated(message_type: type[Any]) -> bool:
-    """A generated class from dimos/messages/python."""
-    return message_type.__module__.startswith("dimos.messages.python.")
+    """A generated class from dimos/msgs/raw."""
+    return message_type.__module__.startswith("dimos.msgs.raw.")
 
 
 def lcm_type_name(message_type: type[Any]) -> str | None:

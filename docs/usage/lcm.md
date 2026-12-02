@@ -5,7 +5,7 @@ dimOS uses [LCM (Lightweight Communications and Marshalling)](https://github.com
 The LCM project provides pubsub clients and code generators for many languages. For us the power of LCM is its message definition format, multi-language classes that encode themselves to a compact binary format. This means LCM messages can be sent over any transport (WebSocket, SSH, shared memory, etc.) between differnt programming languages.
 
 Our messages are ported from ROS (they are structurally compatible in order to facilitate easy communication to ROS if needed)
-The message definitions live in `dimos/messages/lcm/`, and [`dimos/messages/tools/generate.py`](/dimos/messages/tools/generate.py) generates the [Python](/dimos/messages/python/), [C++](/dimos/messages/cpp/) and [Rust](/native/rust/dimos-msgs/) code from them.
+The message definitions live in `dimos/messages/`, and [`dimos/msgs/codegen/generate.py`](/dimos/msgs/codegen/generate.py) generates the [Python](/dimos/msgs/raw/), [C++](/native/cpp/msgs/) and [Rust](/native/rust/dimos-msgs/) code from them.
 
 Our LCM implementation [outperformed ROS for most payload sizes in earlier local benchmarks](/docs/usage/transports/index.md#benchmarks).
 
@@ -26,11 +26,11 @@ Given LCM is so portable, we can easily run dimos [Modules](/docs/usage/modules.
 
 ## Generated Messages
 
-`dimos.messages.python` provides base message types that mirror [ROS message definitions](https://docs.ros.org/en/melodic/api/sensor_msgs/html/index.html):
+`dimos.msgs.raw` provides base message types that mirror [ROS message definitions](https://docs.ros.org/en/melodic/api/sensor_msgs/html/index.html):
 
 ```python session=lcm_demo ansi=false
-from dimos.messages.python.geometry_msgs import Vector3 as LCMVector3
-from dimos.messages.python.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+from dimos.msgs.raw.geometry_msgs import Vector3 as LCMVector3
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 
 # LCM messages can encode to binary
 msg = LCMVector3()
@@ -163,13 +163,13 @@ Dimos provides overlays for common message types:
 | `nav_msgs` | `Odometry`, `Path`, `OccupancyGrid` |
 | `vision_msgs` | `Detection2D`, `Detection3D`, `BoundingBox2D` |
 
-Base LCM types (without Dimos extensions) are available in `dimos.messages.python.*`.
+Base LCM types (without Dimos extensions) are available in `dimos.msgs.raw.*`.
 
 ## Creating Custom Message Types
 
 To create a new message type:
 
-1. Define the LCM message in `.lcm` format in `dimos/messages/lcm/` and run `python -m dimos.messages.tools.generate` (or use an existing base type)
+1. Define the LCM message in `.lcm` format in `dimos/messages/` and run `python -m dimos.msgs.codegen.generate` (or use an existing base type)
 2. Create a Python overlay that subclasses the LCM type
 3. Add `lcm_encode()` and `lcm_decode()` methods if custom serialization is needed
 

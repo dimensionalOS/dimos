@@ -15,7 +15,7 @@
 from abc import abstractmethod
 from collections.abc import Callable
 
-from dimos.messages.python.vision_msgs import Detection2D as ROSDetection2D
+from dimos.msgs.raw.vision_msgs import Detection2D as ROSDetection2D
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.types.timestamped import Timestamped
 

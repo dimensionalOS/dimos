@@ -24,7 +24,12 @@ from typing import Any
 
 import pytest
 
-from dimos.messages.python import (
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw import (
     geometry_msgs as lcm_geometry_msgs,
     nav_msgs as lcm_nav_msgs,
     sensor_msgs as lcm_sensor_msgs,
@@ -32,11 +37,6 @@ from dimos.messages.python import (
     tf2_msgs as lcm_tf2_msgs,
     visualization_msgs as lcm_visualization_msgs,
 )
-from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.geometry_msgs.Twist import Twist
-from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
@@ -142,7 +142,7 @@ def test_import_stays_light() -> None:
     code = (
         "import sys; import dimos.web.lcm_codec; "
         "assert 'numpy' not in sys.modules; "
-        "assert not any(m.startswith('dimos.messages.python.') for m in sys.modules); "
+        "assert not any(m.startswith('dimos.msgs.raw.') for m in sys.modules); "
         "assert 'dimos.web.relay_bridge.relay_bridge_module' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True)

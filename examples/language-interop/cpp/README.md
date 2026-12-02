@@ -14,4 +14,4 @@ make
 ## Dependencies
 
 - [lcm](https://lcm-proj.github.io/) - install via package manager
-- Message headers from [`dimos/messages/cpp`](/dimos/messages/cpp/) in this repo
+- Message headers from [`native/cpp/msgs`](/native/cpp/msgs/) in this repo

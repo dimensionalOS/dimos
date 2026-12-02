@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 from typing import Any, TypeAlias
 
-from dimos.messages.python.sensor_msgs import JointState as LCMJointState
+from dimos.msgs.raw.sensor_msgs import JointState as LCMJointState
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from JointState

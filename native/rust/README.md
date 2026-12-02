@@ -4,7 +4,7 @@ Three crates:
 
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
-- **`dimos-msgs`**: the message types, generated from `dimos/messages/lcm` by `python -m dimos.messages.tools.generate`.
+- **`dimos-msgs`**: the message types, generated from `dimos/messages` by `python -m dimos.msgs.codegen.generate`.
 
 ## Writing a module
 

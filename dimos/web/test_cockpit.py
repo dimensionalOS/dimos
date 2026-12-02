@@ -24,11 +24,6 @@ import pytest
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.messages.python import (
-    geometry_msgs as lcm_geometry_msgs,
-    visualization_msgs as lcm_visualization_msgs,
-)
-from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -36,6 +31,11 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw import (
+    geometry_msgs as lcm_geometry_msgs,
+    visualization_msgs as lcm_visualization_msgs,
+)
+from dimos.msgs.raw.std_msgs import Bool
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState

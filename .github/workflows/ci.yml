@@ -480,7 +480,7 @@ jobs:
           done
 
   messages:
-    # The generated message code must be what dimos/messages/lcm generates.
+    # The generated message code must be what dimos/messages generates.
     timeout-minutes: 20
     runs-on: ubuntu-latest
     permissions:
@@ -504,7 +504,7 @@ jobs:
       - name: Install ruff
         run: uv sync --only-group autofix --frozen
       - name: Regenerate the message code
-        run: uv run --no-sync python -m dimos.messages.tools.generate
+        run: uv run --no-sync python -m dimos.msgs.codegen.generate
       - name: Committed code matches the generator
         run: |
           git status --short

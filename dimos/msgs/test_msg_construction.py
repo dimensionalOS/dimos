@@ -24,16 +24,6 @@ import time
 import numpy as np
 import pytest
 
-from dimos.messages.python.geometry_msgs import (
-    Point as LCMPoint,
-    Pose as LCMPose,
-    PoseWithCovariance as LCMPoseWithCovariance,
-    Quaternion as LCMQuaternion,
-    Twist as LCMTwist,
-    TwistWithCovariance as LCMTwistWithCovariance,
-    Vector3 as LCMVector3,
-)
-from dimos.messages.python.sensor_msgs import JointState as LCMJointState, Joy as LCMJoy
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -48,6 +38,16 @@ from dimos.msgs.geometry_msgs.TwistWithCovarianceStamped import TwistWithCovaria
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.geometry_msgs import (
+    Point as LCMPoint,
+    Pose as LCMPose,
+    PoseWithCovariance as LCMPoseWithCovariance,
+    Quaternion as LCMQuaternion,
+    Twist as LCMTwist,
+    TwistWithCovariance as LCMTwistWithCovariance,
+    Vector3 as LCMVector3,
+)
+from dimos.msgs.raw.sensor_msgs import JointState as LCMJointState, Joy as LCMJoy
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
 

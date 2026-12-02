@@ -19,7 +19,7 @@
 
 from typing import ClassVar
 
-from dimos.messages.python.std_msgs import Int8 as LCMInt8
+from dimos.msgs.raw.std_msgs import Int8 as LCMInt8
 
 
 class Int8(LCMInt8):  # type: ignore[misc]

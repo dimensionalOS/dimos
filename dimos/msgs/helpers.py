@@ -25,9 +25,7 @@ if TYPE_CHECKING:
 def lcm_msg_type(msg_name: str) -> type[Any]:
     """The generated class of a '<package>.<Type>' name; ImportError if no such message exists."""
     package, name = msg_name.split(".")
-    lcm_type: type[Any] = getattr(
-        importlib.import_module(f"dimos.messages.python.{package}.{name}"), name
-    )
+    lcm_type: type[Any] = getattr(importlib.import_module(f"dimos.msgs.raw.{package}.{name}"), name)
     return lcm_type
 
 
@@ -52,7 +50,7 @@ def resolve_msg_type(type_name: str) -> type[DimosMsg] | None:
     import_paths = [
         f"dimos.msgs.{module_name}.{class_name}",
         f"dimos.msgs.{module_name}",
-        f"dimos.messages.python.{module_name}",
+        f"dimos.msgs.raw.{module_name}",
     ]
 
     for path in import_paths:

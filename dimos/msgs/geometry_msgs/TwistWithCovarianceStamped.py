@@ -19,12 +19,12 @@ from typing import TypeAlias
 
 import numpy as np
 
-from dimos.messages.python.geometry_msgs import (
-    TwistWithCovarianceStamped as LCMTwistWithCovarianceStamped,
-)
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistWithCovariance import TwistWithCovariance
 from dimos.msgs.geometry_msgs.Vector3 import VectorConvertable
+from dimos.msgs.raw.geometry_msgs import (
+    TwistWithCovarianceStamped as LCMTwistWithCovarianceStamped,
+)
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from TwistWithCovarianceStamped

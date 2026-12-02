@@ -988,7 +988,7 @@ def gen_encoded_size_array(
 
 def generate_crate(lcm_dir: Path, out_dir: Path) -> None:
     """Parse all .lcm files and generate a complete Rust crate."""
-    lcm_files = sorted(lcm_dir.glob("*.lcm"))
+    lcm_files = sorted(lcm_dir.glob("*/*.lcm"))
     if not lcm_files:
         print(f"No .lcm files found in {lcm_dir}", file=sys.stderr)
         sys.exit(1)

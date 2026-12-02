@@ -3,8 +3,8 @@ project(robot_control)
 
 set(CMAKE_CXX_STANDARD 17)
 
-# Generated message headers, from dimos/messages/lcm
-set(DIMOS_MESSAGES_CPP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../dimos/messages/cpp)
+# Generated message headers, from dimos/messages
+set(DIMOS_MESSAGES_CPP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../native/cpp/msgs)
 
 # Find LCM via pkg-config
 find_package(PkgConfig REQUIRED)

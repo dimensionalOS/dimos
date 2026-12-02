@@ -19,7 +19,7 @@
 
 from typing import ClassVar
 
-from dimos.messages.python.std_msgs import Int32 as LCMInt32
+from dimos.msgs.raw.std_msgs import Int32 as LCMInt32
 
 
 class Int32(LCMInt32):  # type: ignore[misc]

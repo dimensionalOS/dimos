@@ -15,9 +15,9 @@
 import numpy as np
 import pytest
 
-from dimos.messages.python.geometry_msgs import PoseWithCovariance as LCMPoseWithCovariance
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
+from dimos.msgs.raw.geometry_msgs import PoseWithCovariance as LCMPoseWithCovariance
 
 
 def test_pose_with_covariance_default_init() -> None:

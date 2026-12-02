@@ -27,11 +27,11 @@ try:
     from nav_msgs.msg import OccupancyGrid as OccupancyGrid, Odometry as Odometry
     from std_msgs.msg import Header as Header
 except ImportError:
-    from dimos.messages.python.geometry_msgs import (
+    from dimos.msgs.raw.geometry_msgs import (
         Point as Point,
         Pose as Pose,
         Quaternion as Quaternion,
         Twist as Twist,
     )
-    from dimos.messages.python.nav_msgs import OccupancyGrid as OccupancyGrid, Odometry as Odometry
-    from dimos.messages.python.std_msgs import Header as Header
+    from dimos.msgs.raw.nav_msgs import OccupancyGrid as OccupancyGrid, Odometry as Odometry
+    from dimos.msgs.raw.std_msgs import Header as Header

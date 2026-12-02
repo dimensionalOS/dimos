@@ -52,7 +52,7 @@ _dimos_type_cache: dict[str, type[DimosMsg] | None] = {}
 _lcm_type_cache: dict[str, type[Any]] = {}
 
 # Field name mappings between ROS and LCM (ROS name -> LCM name)
-# This is some mixup in dimos/messages/lcm having ROS1 and ROS2 message definitions?
+# This is some mixup in dimos/messages having ROS1 and ROS2 message definitions?
 # Would be good to clarify later, but this works for now
 _ROS_TO_LCM_FIELD_MAP: dict[str, str] = {
     "nanosec": "nsec",  # ROS2 Time.nanosec -> LCM Time.nsec
@@ -92,7 +92,7 @@ def derive_lcm_type(dimos_type: type[DimosMsg]) -> type[Any]:
         dimos_type: A dimos message type (e.g., dimos.msgs.sensor_msgs.PointCloud2)
 
     Returns:
-        The corresponding LCM message type (e.g., dimos.messages.python.sensor_msgs.PointCloud2)
+        The corresponding LCM message type (e.g., dimos.msgs.raw.sensor_msgs.PointCloud2)
     """
     msg_name = dimos_type.msg_name  # e.g., "sensor_msgs.PointCloud2"
 
@@ -264,7 +264,7 @@ def _create_lcm_instance_for_ros_msg(ros_msg: Any) -> Any:
     module_name = ros_type.__module__  # e.g., "std_msgs.msg"
     class_name = ros_type.__name__  # e.g., "Header"
 
-    # std_msgs.msg.Header -> dimos.messages.python.std_msgs.Header
+    # std_msgs.msg.Header -> dimos.msgs.raw.std_msgs.Header
     package = module_name.split(".")[0]  # e.g., "std_msgs"
     return lcm_msg_type(f"{package}.{class_name}")()
 
@@ -292,7 +292,7 @@ def _create_ros_instance_for_lcm_msg(lcm_msg: Any, ros_type_hint: str) -> Any:
 
     # Fallback: try to derive from LCM type
     lcm_type = type(lcm_msg)
-    module_name = lcm_type.__module__  # e.g., "dimos.messages.python.std_msgs.Header"
+    module_name = lcm_type.__module__  # e.g., "dimos.msgs.raw.std_msgs.Header"
     class_name = lcm_type.__name__
     parts = module_name.split(".")
     if len(parts) >= 2:

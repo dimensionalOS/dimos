@@ -106,7 +106,7 @@ _LCM_PRIMITIVES = {
 def _ros_to_lcm(ros: Any, lcm_type: Any) -> Any:
     """Copy a decoded ROS 2 message into its generated LCM twin, which shares its field names."""
     out = lcm_type()
-    package = lcm_type.__module__.split(".")[-2]  # dimos.messages.python.sensor_msgs.PointCloud2
+    package = lcm_type.__module__.split(".")[-2]  # dimos.msgs.raw.sensor_msgs.PointCloud2
     for name, kind, dims in zip(
         lcm_type.__slots__, lcm_type.__typenames__, lcm_type.__dimensions__, strict=True
     ):
@@ -423,7 +423,7 @@ class McapStore(Store):
                     # never an arbitrary Python module or pickle decoder.
                     # dimos_lcm is where older recordings name the generated classes.
                     match = re.fullmatch(
-                        r"(dimos\.msgs|dimos\.messages\.python|dimos_lcm)\.([a-z][a-z0-9_]*_msgs)\.([A-Z][A-Za-z0-9]*)\.\3",
+                        r"(dimos\.msgs|dimos\.msgs\.raw|dimos_lcm)\.([a-z][a-z0-9_]*_msgs)\.([A-Z][A-Za-z0-9]*)\.\3",
                         ch.metadata.get("dimos.payload_type", ""),
                     )
                     kind = None

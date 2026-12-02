@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from dimos.messages.python.vision_msgs.Detection3D import Detection3D as LCMDetection3D
+from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D as LCMDetection3D
 from dimos.types.timestamped import to_timestamp
 
 

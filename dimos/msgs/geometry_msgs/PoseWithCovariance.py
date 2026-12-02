@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 import numpy as np
 
-from dimos.messages.python.geometry_msgs import (
+from dimos.msgs.geometry_msgs.Pose import Pose, PoseConvertable
+from dimos.msgs.raw.geometry_msgs import (
     PoseWithCovariance as LCMPoseWithCovariance,
 )
-from dimos.msgs.geometry_msgs.Pose import Pose, PoseConvertable
 
 if TYPE_CHECKING:
     from dimos.msgs.geometry_msgs.Quaternion import Quaternion

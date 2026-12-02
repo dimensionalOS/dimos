@@ -21,11 +21,11 @@ from typing import TYPE_CHECKING, Any, BinaryIO, TypeAlias, TypedDict
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype
 
-from dimos.messages.python.geometry_msgs import PoseStamped as LCMPoseStamped
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion, QuaternionConvertable
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorConvertable
+from dimos.msgs.raw.geometry_msgs import PoseStamped as LCMPoseStamped
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from Pose

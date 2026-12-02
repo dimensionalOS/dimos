@@ -30,11 +30,11 @@ import zlib
 import numpy as np
 
 from dimos.mapping.voxels.keys import KEY_OFFSET, pack_indices, unpack_keys
-from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid, block_max_reduce
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.std_msgs import Bool
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.utils.generic import finite_number

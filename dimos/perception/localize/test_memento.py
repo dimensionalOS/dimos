@@ -596,8 +596,8 @@ def test_forgotten_time_is_read_again_and_only_it(desk: Desk) -> None:
 
 def test_embed_hz_in_params_and_capped_at_camera_rate() -> None:
     from dimos.memory.store.memory import MemoryStore
-    from dimos.messages.python.sensor_msgs import CameraInfo
     from dimos.msgs.geometry_msgs.Transform import Transform
+    from dimos.msgs.raw.sensor_msgs import CameraInfo
     from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
     from dimos.perception.localize.localize import index_frames
     from dimos.perception.localize.rig import Rig, RigCamera, camera_hz

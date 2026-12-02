@@ -21,8 +21,8 @@ from pathlib import Path
 import pytest
 
 from dimos.core.introspection.module.info import extract_rpc_info
-from dimos.messages.python.actionlib_msgs import GoalID, GoalStatus
-from dimos.messages.python.std_msgs import Time
+from dimos.msgs.raw.actionlib_msgs import GoalID, GoalStatus
+from dimos.msgs.raw.std_msgs import Time
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.orchestration import engine

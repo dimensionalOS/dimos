@@ -17,7 +17,11 @@ import time
 import numpy as np
 
 from dimos.agents.typesafe.world_state import bearing_word, build_world_state, distance_word
-from dimos.messages.python.vision_msgs import (
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.vision_msgs import (
     BoundingBox2D,
     BoundingBox3D,
     Detection2D,
@@ -26,10 +30,6 @@ from dimos.messages.python.vision_msgs import (
     ObjectHypothesisWithPose,
     Pose2D,
 )
-from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.msgs.geometry_msgs.Quaternion import Quaternion
-from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Header import Header
 from dimos.msgs.vision_msgs.Detection2DArray import Detection2DArray

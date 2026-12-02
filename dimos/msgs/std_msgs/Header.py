@@ -19,7 +19,7 @@ import time
 
 from plum import dispatch
 
-from dimos.messages.python.std_msgs import Header as LCMHeader, Time as LCMTime
+from dimos.msgs.raw.std_msgs import Header as LCMHeader, Time as LCMTime
 
 
 class Header(LCMHeader):  # type: ignore[misc]

@@ -19,11 +19,11 @@ from __future__ import annotations
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
-from dimos.messages.python.actionlib_msgs import GoalStatus
-from dimos.messages.python.std_msgs import Time
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.LineSegments3D import LineSegments3D
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.actionlib_msgs import GoalStatus
+from dimos.msgs.raw.std_msgs import Time
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation import spec

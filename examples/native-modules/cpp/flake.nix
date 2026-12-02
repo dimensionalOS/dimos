@@ -13,20 +13,16 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };
-    # Generated LCM message headers, from dimos/messages/lcm.
-    dimos-messages = {
-      url = "github:dimensionalOS/dimos?dir=dimos/messages/cpp";
-      flake = false;
-    };
     # Standalone Boost.PFR, consumed by the SDK via a FetchContent source override.
     pfr = {
       url = "github:apolukhin/pfr_non_boost/2.3.2";
       flake = false;
     };
+    # The SDK, with the generated message headers in its msgs/.
     dimos-native-cpp.url = "github:dimensionalOS/dimos?dir=native/cpp";
   };
 
-  outputs = { self, nix-filter, nixpkgs, zenoh, flake-utils, lcm-extended, dimos-messages, pfr, dimos-native-cpp, ... }:
+  outputs = { self, nix-filter, nixpkgs, zenoh, flake-utils, lcm-extended, pfr, dimos-native-cpp, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
@@ -47,7 +43,6 @@
 
           cmakeFlags = [
             "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-            "-DDIMOS_MESSAGES_CPP_DIR=${dimos-messages}/dimos/messages/cpp"
             "-DFETCHCONTENT_SOURCE_DIR_PFR=${pfr}"
             # The header-only SDK lives outside this dir. A git-tree flake can
             # reach it as a path literal within the repo tree.

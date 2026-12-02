@@ -18,11 +18,11 @@ from typing import Any, TypeAlias
 
 import numpy as np
 
-from dimos.messages.python.geometry_msgs import (
-    TwistWithCovariance as LCMTwistWithCovariance,
-)
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorConvertable
+from dimos.msgs.raw.geometry_msgs import (
+    TwistWithCovariance as LCMTwistWithCovariance,
+)
 
 # Types that can be converted to/from TwistWithCovariance
 TwistWithCovarianceConvertable: TypeAlias = (

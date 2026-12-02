@@ -14,10 +14,10 @@
 
 import numpy as np
 
-from dimos.messages.python.geometry_msgs import Twist as LCMTwist
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.geometry_msgs import Twist as LCMTwist
 
 
 def test_twist_initialization() -> None:

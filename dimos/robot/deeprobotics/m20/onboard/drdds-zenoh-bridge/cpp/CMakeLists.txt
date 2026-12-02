@@ -8,7 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Generated C++ LCM message headers (sensor_msgs/, nav_msgs/, ...) from the checkout.
 # These are header-only (inline encode()/getHash()); we do NOT link liblcm — the
 # LCM library is only the udpm transport, and the carrier here is Zenoh instead.
-set(DIMOS_MESSAGES_CPP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../messages/cpp)
+set(DIMOS_MESSAGES_CPP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../../native/cpp/msgs)
 
 add_executable(m20_drdds_zenoh_bridge main.cpp)
 

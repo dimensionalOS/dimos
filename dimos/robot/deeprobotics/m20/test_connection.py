@@ -29,9 +29,9 @@ from pytest_mock import MockerFixture
 
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.stream import In, Out
-from dimos.messages.python.sensor_msgs import BatteryState as LCMBatteryState
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.sensor_msgs import BatteryState as LCMBatteryState
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.UInt32 import UInt32

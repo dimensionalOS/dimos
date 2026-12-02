@@ -81,7 +81,7 @@ sudo cp lcm-lua/lcm.so "$LUA_CPATH_DIR/"
 MSGS_DST="$SCRIPT_DIR/msgs"
 echo "Generating messages..."
 rm -rf "$MSGS_DST"
-lcmgen/lcm-gen --lua --lpath "$MSGS_DST" "$SCRIPT_DIR"/../../../dimos/messages/lcm/*.lcm
+lcmgen/lcm-gen --lua --lpath "$MSGS_DST" "$SCRIPT_DIR"/../../../dimos/messages/*/*.lcm
 echo "Messages installed to $MSGS_DST"
 
 echo ""

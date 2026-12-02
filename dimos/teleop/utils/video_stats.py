@@ -15,7 +15,7 @@
 """Operator-side video health snapshot, sampled in the browser via getStats().
 
 Rides on ``sensor_msgs.Joy`` positional ``axes[]`` (like ``Buttons`` on
-``UInt32``) to stay wire-compatible with dimos/messages/lcm without a new LCM type.
+``UInt32``) to stay wire-compatible with dimos/messages without a new LCM type.
 Teleop-only, so it lives in ``teleop/utils``, not ``dimos.msgs``.
 """
 
@@ -25,7 +25,7 @@ import math
 import time
 from typing import BinaryIO
 
-from dimos.messages.python.sensor_msgs import Joy as LCMJoy
+from dimos.msgs.raw.sensor_msgs import Joy as LCMJoy
 from dimos.types.timestamped import Timestamped
 
 

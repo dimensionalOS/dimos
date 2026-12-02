@@ -18,12 +18,12 @@ from __future__ import annotations
 
 from typing import BinaryIO
 
-from dimos.messages.python.visualization_msgs import (
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.raw.visualization_msgs import (
     InteractiveMarkerPose as LCMInteractiveMarkerPose,
     InteractiveMarkerUpdate as LCMInteractiveMarkerUpdate,
 )
-from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.std_msgs.Header import Header
 
 

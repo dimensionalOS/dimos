@@ -20,15 +20,16 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 import numpy as np
 
-# Import LCM types
-from dimos.messages.python.sensor_msgs.PointCloud2 import (
-    PointCloud2 as LCMPointCloud2,
-)
-from dimos.messages.python.sensor_msgs.PointField import PointField
-from dimos.messages.python.std_msgs.Header import Header
-from dimos.messages.python.std_msgs.Time import Time
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+
+# Import LCM types
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import (
+    PointCloud2 as LCMPointCloud2,
+)
+from dimos.msgs.raw.sensor_msgs.PointField import PointField
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.types.timestamped import Timestamped
 
 if TYPE_CHECKING:

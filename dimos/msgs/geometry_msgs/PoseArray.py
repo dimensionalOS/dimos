@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING, BinaryIO
 
 import numpy as np
 
-from dimos.messages.python.geometry_msgs import PoseArray as LCMPoseArray
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.geometry_msgs import PoseArray as LCMPoseArray
 from dimos.msgs.std_msgs.Header import Header
 
 if TYPE_CHECKING:

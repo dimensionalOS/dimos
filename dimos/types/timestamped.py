@@ -18,10 +18,10 @@ from typing import Generic, TypeVar, Union
 from reactivex import create
 from reactivex.disposable import CompositeDisposable
 
-# from dimos.messages.python.std_msgs import Time as ROSTime
+# from dimos.msgs.raw.std_msgs import Time as ROSTime
 from reactivex.observable import Observable
 
-from dimos.messages.python.builtin_interfaces import Time as ROSTime
+from dimos.msgs.raw.builtin_interfaces import Time as ROSTime
 from dimos.types.weaklist import WeakList
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.timeseries.inmemory import InMemoryStore

@@ -28,7 +28,7 @@ from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 import pytest
 import zenoh
 
-from dimos.messages.python.sensor_msgs import Image
+from dimos.msgs.raw.sensor_msgs import Image
 from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.utils.asyncio_timeout import timeout
 from dimos.utils.deno import ensure_deno

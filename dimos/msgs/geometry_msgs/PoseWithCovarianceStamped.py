@@ -19,11 +19,11 @@ from typing import TypeAlias
 
 import numpy as np
 
-from dimos.messages.python.geometry_msgs import (
-    PoseWithCovarianceStamped as LCMPoseWithCovarianceStamped,
-)
 from dimos.msgs.geometry_msgs.Pose import Pose, PoseConvertable
 from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
+from dimos.msgs.raw.geometry_msgs import (
+    PoseWithCovarianceStamped as LCMPoseWithCovarianceStamped,
+)
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from PoseWithCovarianceStamped

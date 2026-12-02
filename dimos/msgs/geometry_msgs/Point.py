@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from dimos.messages.python.geometry_msgs import Point as LCMPoint
+from dimos.msgs.raw.geometry_msgs import Point as LCMPoint
 
 
 class Point(LCMPoint):  # type: ignore[misc]

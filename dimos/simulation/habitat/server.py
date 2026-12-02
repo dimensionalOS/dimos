@@ -16,7 +16,7 @@
 """Habitat-sim native: drives a scene from Twist, publishes dimos messages on zenoh.
 
 Runs under python 3.9 in its own env, so: no dimos imports, no 3.10+ syntax
-(``test_server.py`` enforces both). The generated dimos/messages/python provides the encoders.
+(``test_server.py`` enforces both). The generated dimos/msgs/raw provides the encoders.
 
 Reads one JSON line on stdin: ``topics`` (port -> zenoh key), ``config``, ``session``.
 """
@@ -40,7 +40,7 @@ import zenoh
 
 # Loaded under their own name, since importing dimos needs python 3.10+ and this server runs 3.9.
 _messages = types.ModuleType("lcm_msgs")
-_messages.__path__ = [str(Path(__file__).resolve().parents[2] / "messages" / "python")]
+_messages.__path__ = [str(Path(__file__).resolve().parents[2] / "msgs" / "raw")]
 sys.modules["lcm_msgs"] = _messages
 
 from lcm_msgs.geometry_msgs.Pose import Pose as LCMPose

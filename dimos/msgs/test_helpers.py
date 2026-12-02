@@ -14,8 +14,8 @@
 
 import pytest
 
-from dimos.messages.python.geometry_msgs import Pose
 from dimos.msgs.helpers import lcm_msg_type
+from dimos.msgs.raw.geometry_msgs import Pose
 
 
 def test_lcm_msg_type() -> None:

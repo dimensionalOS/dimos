@@ -16,9 +16,9 @@
 
 import time
 
-from dimos.messages.python.geometry_msgs import Point as LCMPoint
 from dimos.msgs.geometry_msgs.Point import Point
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
+from dimos.msgs.raw.geometry_msgs import Point as LCMPoint
 
 
 def test_point_inherits_lcm() -> None:

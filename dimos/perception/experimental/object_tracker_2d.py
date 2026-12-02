@@ -27,7 +27,7 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 
 # Import LCM messages
-from dimos.messages.python.vision_msgs import (
+from dimos.msgs.raw.vision_msgs import (
     BoundingBox2D,
     Detection2D,
     ObjectHypothesis,

@@ -13,7 +13,7 @@
 # limitations under the License.
 from typing import TypedDict
 
-from dimos.messages.python.vision_msgs.Detection2DArray import (
+from dimos.msgs.raw.vision_msgs.Detection2DArray import (
     Detection2DArray as LCMDetection2DArray,
 )
 from dimos.types.timestamped import to_timestamp

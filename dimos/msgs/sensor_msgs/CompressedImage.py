@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
-from dimos.messages.python.sensor_msgs.CompressedImage import CompressedImage as LCMCompressedImage
-from dimos.messages.python.std_msgs.Header import Header
+from dimos.msgs.raw.sensor_msgs.CompressedImage import CompressedImage as LCMCompressedImage
+from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped, to_human_readable
 
 # cv2/turbojpeg/Image are imported lazily so this module stays cheap for

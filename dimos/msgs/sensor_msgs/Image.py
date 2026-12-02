@@ -26,8 +26,8 @@ import reactivex as rx
 from reactivex import operators as ops
 from turbojpeg import TJPF_BGR, TJPF_RGB
 
-from dimos.messages.python.sensor_msgs.Image import Image as LCMImage
-from dimos.messages.python.std_msgs.Header import Header
+from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
+from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped, TimestampedBufferCollection, to_human_readable
 from dimos.utils.reactive import quality_barrier
 from dimos.utils.turbojpeg import get_turbojpeg

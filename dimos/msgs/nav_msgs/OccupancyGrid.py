@@ -21,13 +21,13 @@ from typing import TYPE_CHECKING, BinaryIO
 
 import numpy as np
 
-from dimos.messages.python.nav_msgs import (
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
+from dimos.msgs.raw.nav_msgs import (
     MapMetaData,
     OccupancyGrid as LCMOccupancyGrid,
 )
-from dimos.messages.python.std_msgs import Time as LCMTime
-from dimos.msgs.geometry_msgs.Pose import Pose
-from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
+from dimos.msgs.raw.std_msgs import Time as LCMTime
 from dimos.types.timestamped import Timestamped
 
 

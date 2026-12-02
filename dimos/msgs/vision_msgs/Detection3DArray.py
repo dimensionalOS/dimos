@@ -13,10 +13,10 @@
 # limitations under the License.
 from typing import Any, TypedDict
 
-from dimos.messages.python.vision_msgs.Detection3DArray import (
+from dimos.msgs.geometry_msgs.PoseStamped import XyzJson
+from dimos.msgs.raw.vision_msgs.Detection3DArray import (
     Detection3DArray as LCMDetection3DArray,
 )
-from dimos.msgs.geometry_msgs.PoseStamped import XyzJson
 from dimos.types.timestamped import to_timestamp
 
 

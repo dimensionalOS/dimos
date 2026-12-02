@@ -26,8 +26,8 @@ import numpy as np
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import core_schema
 
-from dimos.messages.python.sensor_msgs import CameraInfo as LCMCameraInfo
-from dimos.messages.python.std_msgs.Header import Header
+from dimos.msgs.raw.sensor_msgs import CameraInfo as LCMCameraInfo
+from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped
 
 

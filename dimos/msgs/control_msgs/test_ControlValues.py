@@ -23,10 +23,10 @@ import time
 import pytest
 
 from dimos.core.transport import LCMTransport, ZenohTransport
-from dimos.messages.python.control_msgs import ControlValues as LCMControlValues
 from dimos.msgs.control_msgs.ControlValues import ControlValues
 from dimos.msgs.helpers import resolve_msg_type
 from dimos.msgs.protocol import DimosMsg
+from dimos.msgs.raw.control_msgs import ControlValues as LCMControlValues
 
 FIXED_FRAME = {
     "source": "xarm",

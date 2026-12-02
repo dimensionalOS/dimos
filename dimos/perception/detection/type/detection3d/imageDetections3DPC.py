@@ -20,8 +20,8 @@ from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC
 from dimos.perception.detection.type.imageDetections import ImageDetections
 
 if TYPE_CHECKING:
-    from dimos.messages.python.sensor_msgs import CameraInfo
     from dimos.msgs.geometry_msgs.Transform import Transform
+    from dimos.msgs.raw.sensor_msgs import CameraInfo
     from dimos.msgs.sensor_msgs.Image import Image
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
     from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D

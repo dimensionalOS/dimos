@@ -19,8 +19,8 @@ from pathlib import Path
 import struct
 from typing import Any
 
-from dimos.messages.python.sensor_msgs import CompressedImage, Image, PointCloud2, PointField
-from dimos.messages.python.std_msgs import Header, Time
+from dimos.msgs.raw.sensor_msgs import CompressedImage, Image, PointCloud2, PointField
+from dimos.msgs.raw.std_msgs import Header, Time
 from dimos.web.relay_bridge.topic_media import encode_media
 
 HEADER = Header(seq=9, stamp=Time(sec=123, nsec=456_000_000), frame_id="camera/β")

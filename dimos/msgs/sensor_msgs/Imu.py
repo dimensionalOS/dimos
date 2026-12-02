@@ -16,9 +16,9 @@ from __future__ import annotations
 
 import time
 
-from dimos.messages.python.sensor_msgs.Imu import Imu as LCMImu
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.sensor_msgs.Imu import Imu as LCMImu
 from dimos.types.timestamped import Timestamped
 
 

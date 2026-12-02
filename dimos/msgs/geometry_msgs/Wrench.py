@@ -19,8 +19,8 @@ from typing import Any, overload
 
 import numpy as np
 
-from dimos.messages.python.geometry_msgs import Wrench as LCMWrench
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
+from dimos.msgs.raw.geometry_msgs import Wrench as LCMWrench
 
 
 class Wrench(LCMWrench):  # type: ignore[misc]

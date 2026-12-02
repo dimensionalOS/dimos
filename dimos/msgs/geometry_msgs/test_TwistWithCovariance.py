@@ -15,10 +15,10 @@
 import numpy as np
 import pytest
 
-from dimos.messages.python.geometry_msgs import TwistWithCovariance as LCMTwistWithCovariance
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistWithCovariance import TwistWithCovariance
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.geometry_msgs import TwistWithCovariance as LCMTwistWithCovariance
 
 
 def test_twist_with_covariance_default_init() -> None:

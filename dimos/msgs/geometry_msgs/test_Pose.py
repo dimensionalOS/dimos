@@ -17,10 +17,10 @@ import pickle
 import numpy as np
 import pytest
 
-from dimos.messages.python.geometry_msgs import Pose as LCMPose
 from dimos.msgs.geometry_msgs.Pose import Pose, to_pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.geometry_msgs import Pose as LCMPose
 
 
 def test_pose_default_init() -> None:

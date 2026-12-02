@@ -16,10 +16,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, BinaryIO
 
-from dimos.messages.python.tf2_msgs import TFMessage as LCMTFMessage
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.tf2_msgs import TFMessage as LCMTFMessage
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator

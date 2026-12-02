@@ -20,7 +20,7 @@ def test_no_init_files():
     init_files = sorted(dimos_dir.rglob("__init__.py"))
     # The root dimos/__init__.py is allowed for the porcelain lazy import, and lcm-gen
     # writes one per generated message package.
-    generated = dimos_dir / "messages" / "python"
+    generated = dimos_dir / "msgs" / "raw"
     init_files = [
         f for f in init_files if f != dimos_dir / "__init__.py" and generated not in f.parents
     ]
