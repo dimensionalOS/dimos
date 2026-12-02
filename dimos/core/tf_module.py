@@ -105,7 +105,7 @@ class TfModule(Module):
 
     @staticmethod
     def blueprint_checks(atoms: "list[BlueprintAtom]") -> None:
-        """Refuse declared edges that close a loop; warn on an edge with two owners or several trees."""
+        """Refuse a frame with two parents or declared edges that close a loop; warn on an edge with two owners or several trees."""
         owners: dict[tuple[str, str], list[str]] = defaultdict(list)
         for atom in atoms:
             if not _is_checked(atom):
@@ -117,12 +117,20 @@ class TfModule(Module):
             return
 
         errors = []
+        parents: dict[str, list[str]] = defaultdict(list)
         for (parent, child), names in sorted(owners.items()):
+            parents[child].append(parent)
             if len(names) > 1:
                 logger.warning(
                     f"tf edge '{parent}' -> '{child}' is declared by several modules "
                     f"({', '.join(names)}); only one module should own an edge"
                 )
+        for child, of_child in sorted(parents.items()):
+            if len(of_child) > 1:
+                listed = ", ".join(
+                    f"{parent} (from {', '.join(owners[parent, child])})" for parent in of_child
+                )
+                errors.append(f"    - '{child}' has several parents: {listed}")
 
         # Union-find over the declared edges, undirected: an edge between two frames already joined closes a loop.
         component: dict[str, str] = {}
