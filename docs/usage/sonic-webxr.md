@@ -20,8 +20,10 @@ uv run --no-sync dimos --simulation mujoco --transport zenoh run unitree-g1-soni
 For a CUDA host, use the [SONIC installation instructions](/dimos/robot/unitree/g1/sonic.md)
 before running the same blueprint command.
 
-Use DimOS Desktop's Controller app for cameras and policy controls. This blueprint
-does not launch Rerun.
+Use Spatial Desktop for cameras and coordinator RPCs, as described in
+[SONIC in Spatial Desktop](/docs/usage/sonic-desktop.md). This blueprint does not
+launch Rerun. The separate WebXR page below supplies full-body tracking;
+Spatial Desktop's generic controller-pose input does not replace that body stream.
 
 Open `https://<simulation-host>:8443/teleop` in the enterprise Pico browser.
 Trust the host certificate using the WebXR setup instructions. The page requires
@@ -33,11 +35,11 @@ Both controllers and all 24 named body joints must be available.
 
 | Input | Result |
 | --- | --- |
-| Desktop Activate | Fresh-feedback check, pose ramp, then live balancing. Hardware starts unarmed; the sim retains its existing automatic activation. |
+| Coordinator task `activate` | Fresh-feedback check, pose ramp, then live balancing. Hardware starts unarmed; the sim retains its existing automatic activation. |
 | Left stick | Forward/back and lateral walking through MovementManager. Ignored in pose mode. |
 | Right stick | Turning while walking; reference-heading adjustment in pose mode. |
 | Release, then A+X | Toggle between walking and full-body pose tracking. Does not arm the robot. |
-| Desktop Stop motion | Cancel navigation, zero velocity, and return from pose tracking while keeping balancing active. |
+| MovementManager `stop_motion`, then coordinator task `stop_motion` | Cancel navigation, zero velocity, and return from pose tracking while keeping balancing active. |
 | A+B+X+Y | Latched software damping stop. Restart required. Not a physical power disconnect. |
 
 Pose references are retargeted using NVIDIA's canonical SMPL skeleton, resampled
@@ -69,7 +71,7 @@ cannot replace a full-body reference while WebXR owns it. Stop pose mode first.
 ## Check before hardware
 
 In simulation, verify walking, A+X entry, asymmetric arm motion, return to
-walking, headset disconnect/reconnect, recentering, Desktop stop and damping.
+walking, headset disconnect/reconnect, recentering, task stop and coordinator damping.
 Also inspect the policy and planner timing in `status()` on the intended
 host. Local synthetic-pose tests are not a headset or physical-robot acceptance
 test. Keep gantry support and a separate physical stop for the later G1 test.
