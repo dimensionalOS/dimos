@@ -1,4 +1,4 @@
-# Builds the DimOS AppImage for Ubuntu 26.04 on x86_64. See packaging/appimage/README.md.
+# Builds the DimOS AppImage for x86_64 and Jetson AGX Thor. See packaging/appimage/README.md.
 # Runs on the tag of a release when the release workflow publishes it, or started by hand.
 # It is too heavy for pull requests. The image stays a workflow artifact until there is a
 # bucket to publish it to.
@@ -19,7 +19,15 @@ jobs:
   build:
     timeout-minutes: 240
     # Ubuntu 24.04: what the build compiles itself must not need a newer glibc than the target has.
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read  # For checkout
     env:
@@ -45,10 +53,12 @@ jobs:
           INPUT_SET_AS_TRUSTED_USER: "true"
         run: bash docker/ros/install-nix.sh
       - name: Install system packages
-        # portaudio19-dev also builds pyaudio. The three libraries are copied into the image.
+        # portaudio19-dev supplies the headers for PyAudio.
         run: |
           sudo apt-get update
-          sudo apt-get install -y squashfs-tools portaudio19-dev libturbojpeg libquadmath0
+          packages=(squashfs-tools portaudio19-dev libturbojpeg)
+          if [[ "$(uname -m)" == x86_64 ]]; then packages+=(libquadmath0); fi
+          sudo apt-get install -y "${packages[@]}"
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
@@ -67,7 +77,7 @@ jobs:
       - name: Upload the image
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: dimos-appimage-x86_64
+          name: dimos-appimage-${{ matrix.arch }}
           path: ${{ env.DIMOS_APPIMAGE_OUT }}/release
           compression-level: 0  # The image is compressed already.
           retention-days: 14
