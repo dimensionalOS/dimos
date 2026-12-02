@@ -31,6 +31,8 @@ import typer
 from dimos.cloud import cli, data as cd
 from dimos.cloud.config import CloudConfig
 from dimos.cloud.data import CloudData, DataApi, MultipartBackend
+from dimos.memory.cli.dataset import open_store
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Joy import Joy
 
@@ -170,6 +172,43 @@ def test_roundtrip_with_resume_and_manifest(env: tuple[CloudData, FakeTransport,
     assert (
         hashlib.sha256(out.read_bytes()).hexdigest() == hashlib.sha256(db.read_bytes()).hexdigest()
     )
+
+
+def test_upload_includes_observations_committed_to_wal(
+    env: tuple[CloudData, FakeTransport, Path],
+) -> None:
+    cloud, _, db = env
+    source = db.parent / "samples.db"
+    with SqliteStore(path=source) as writer:
+        writer.stream("samples", int).append(11, ts=1.0)
+    with open_store(source, read_only=True) as reader:
+        with SqliteStore(path=source) as writer:
+            writer.stream("samples").append(22, ts=2.0)
+        assert reader.streams.samples.last().data == 22
+    before = source.read_bytes()
+
+    upload = cloud.upload(source)
+    downloaded = cloud.pull(upload["upload_id"], dest=db.parent / "download.db")
+    with open_store(downloaded, read_only=True) as store:
+        assert [obs.data for obs in store.streams.samples] == [11, 22]
+    assert source.read_bytes() == before
+
+
+def test_upload_rejects_packaged_database_with_outstanding_wal(
+    env: tuple[CloudData, FakeTransport, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cloud, _, db = env
+    monkeypatch.setattr(cli, "CloudData", lambda: cloud)
+    source = db.parent / "live.db"
+    with SqliteStore(path=source) as writer:
+        writer.stream("samples", int).append(11, ts=1.0)
+        monkeypatch.setenv("DIMOS_DATA_DIR", str(db.parent))
+        with pytest.raises(typer.Exit) as error:
+            cli.upload(source, None, None, None, None)
+    assert error.value.exit_code == 1
+    assert f"Checkpoint {source}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("mode", ["default", "configured", "in_tree", "symlink_root"])
