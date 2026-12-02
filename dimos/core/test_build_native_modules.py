@@ -196,14 +196,13 @@ def test_recorder_is_in_the_publish_manifest() -> None:
     assert _SCRIPT._flake_ref_of(recorder) == "path:."
 
 
-def test_a_build_chosen_at_runtime_is_published_too() -> None:
-    """V4L2CameraConfig swaps in the Jetson package from a validator; the publish still has to build it."""
-    camera = next(
-        module
-        for module in _SCRIPT.discover()
-        if module.qualname.endswith("v4l2.module.V4L2CameraConfig")
-    )
-    assert camera.alternate_builds == ("nix build -L path:.#jetson",)
+@pytest.mark.parametrize(
+    ("config", "variants"),
+    [("V4L2CameraConfig", ("jetson", "thor")), ("DimSlamConfig", ("thor",))],
+)
+def test_jetson_builds_are_published(config: str, variants: tuple[str, ...]) -> None:
+    module = next(m for m in _SCRIPT.discover() if m.qualname.endswith(f".{config}"))
+    assert module.alternate_builds == tuple(f"nix build -L path:.#{v}" for v in variants)
 
 
 @pytest.mark.parametrize("override", [None, "build_command", "source_dir"])

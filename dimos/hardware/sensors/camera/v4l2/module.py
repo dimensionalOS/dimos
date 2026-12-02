@@ -30,6 +30,7 @@ from pydantic import Field, model_validator
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
+from dimos.utils.nvidia_env import detect_hardware
 
 
 class V4L2CameraConfig(NativeModuleConfig):
@@ -38,7 +39,10 @@ class V4L2CameraConfig(NativeModuleConfig):
     # A Jetson builds path:.#jetson, the hardware JPEG path (see below).
     build_command: str | None = "nix build -L path:."
     # Read by bin/native-modules so CI publishes the Jetson build too.
-    alternate_builds: ClassVar[tuple[str, ...]] = ("nix build -L path:.#jetson",)
+    alternate_builds: ClassVar[tuple[str, ...]] = (
+        "nix build -L path:.#jetson",
+        "nix build -L path:.#thor",
+    )
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
 
@@ -64,7 +68,8 @@ class V4L2CameraConfig(NativeModuleConfig):
             and self.prebuilt_executable() is None
             and Path("/etc/nv_tegra_release").exists()
         ):
-            self.build_command = self.alternate_builds[0]
+            variant = "thor" if detect_hardware() == "thor" else "jetson"
+            self.build_command = f"nix build -L path:.#{variant}"
         return self
 
 

@@ -31,7 +31,7 @@ static struct {
     void (*mem_dest)(j_compress_ptr, unsigned char**, unsigned long*);
     void (*set_defaults)(j_compress_ptr);
     void (*set_quality)(j_compress_ptr, int, boolean);
-    void (*set_hardware)(j_compress_ptr, boolean, unsigned long, unsigned long, unsigned long);
+    void (*set_hardware)(j_compress_ptr, boolean, unsigned int, unsigned int, unsigned int);
     void (*start_compress)(j_compress_ptr, boolean);
     JDIMENSION (*write_raw_data)(j_compress_ptr, JSAMPIMAGE, JDIMENSION);
     void (*finish_compress)(j_compress_ptr);
@@ -72,7 +72,12 @@ static void fail(char* error, size_t len, const char* format, ...) {
 #ifdef DIMOS_JETSON_HW
 static int load_nvjpeg(char* error, size_t len) {
     if (nvjpeg.std_error) return 0;
-    void* lib = dlopen("/usr/lib/aarch64-linux-gnu/nvidia/libnvjpeg.so", RTLD_NOW | RTLD_LOCAL);
+#if JPEG_LIB_VERSION >= 90
+    const char* library = "/usr/lib/aarch64-linux-gnu/nvidia/libnvmm_jpeg.so";
+#else
+    const char* library = "/usr/lib/aarch64-linux-gnu/nvidia/libnvjpeg.so";
+#endif
+    void* lib = dlopen(library, RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         fail(error, len, "no hardware JPEG: %s", dlerror());
         return -1;
