@@ -17,8 +17,8 @@ from typing import Any, get_origin, get_type_hints
 
 import pytest
 
-from dimos.core.hardware_module import HardwareModule
 from dimos.core.stream import In, Out
+from dimos.hardware.hardware_module import HardwareModule
 from dimos.robot.assets.usd_utils.frames import usd_frame_names
 
 pytest.importorskip("pxr")
