@@ -22,7 +22,7 @@ readonly PY="$APPDIR/opt/python/bin/python3"
 # The patch version is pinned: uv would otherwise take the newest one it knows.
 readonly PYTHON_VERSION="3.12.13"
 # Packages provided by the target desktop or JetPack. The library check installs exactly these.
-readonly TARGET_PACKAGES="libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0"
+TARGET_PACKAGES="libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0"
 # The image must stay below this size.
 readonly MAX_IMAGE_MB=6500
 
@@ -50,9 +50,11 @@ case "$ARCH" in
     # The all extra includes scene, whose usd-core dependency has no ARM wheel.
     readonly EXTRAS="apriltag cuda drone manipulation misc unitree webrtc learning"
     readonly TARGET_UBUNTU=24.04
+    # Open3D and PortAudio use these libraries from stock JetPack.
+    TARGET_PACKAGES+=" libatomic1 libgfortran5 libjack-jackd2-0"
     readonly LDCONFIG_TAG="AArch64"
     readonly RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
-    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libturbojpeg.so.0"
+    readonly SYSLIBS="libportaudio.so.2 libturbojpeg.so.0"
     readonly SKIP_PACKAGES=""
     ;;
   *)
@@ -197,8 +199,10 @@ stage_syslibs() {
     cp -L "$path" "$APPDIR/usr/lib/$soname"
     printf '%s\t%s\n' "$soname" "$(dpkg -S "$(readlink -f "$path")" | cut -d: -f1)" >> "$OUT/system-libraries.tsv"
   done
-  # Numba loads TBB by soname. Reuse the copy shipped by the Open3D wheel.
-  ln -sr "$site/open3d/libtbb.so.12" "$APPDIR/usr/lib/libtbb.so.12"
+  # Only the x86 Numba wheel has a TBB backend. It loads TBB by soname.
+  if [[ "$ARCH" == x86_64 ]]; then
+    ln -sr "$site/open3d/libtbb.so.12" "$APPDIR/usr/lib/libtbb.so.12"
+  fi
   # sitecustomize.py makes ctypes.util.find_library see the bundled libraries.
   cp "$HERE/sitecustomize.py" "$site/"
   ls "$APPDIR/usr/lib"
@@ -335,7 +339,9 @@ stage_check() {
 FROM ubuntu:$TARGET_UBUNTU
 RUN apt-get update && apt-get install -y --no-install-recommends $TARGET_PACKAGES && rm -rf /var/lib/apt/lists/*
 EOF
-  docker run --rm --init --network none -v "$APPDIR:/app:ro" -v "$HERE:/packaging:ro" \
+  # The navigation modules use Zenoh shared-memory pools.
+  docker run --rm --init --network none --shm-size=1g --ulimit memlock=-1 \
+    -v "$APPDIR:/app:ro" -v "$HERE:/packaging:ro" \
     -v "$REPO/.github/scripts/wheel_smoke.py:/wheel_smoke.py:ro" dimos-appimage-check \
     bash /packaging/check_target.sh
 }

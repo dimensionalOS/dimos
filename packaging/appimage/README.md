@@ -1,15 +1,23 @@
 # DimOS AppImage
 
-One file that installs DimOS on Ubuntu 26.04, x86_64, with an NVIDIA GPU. Installing
-means extracting it. After that DimOS runs offline, with nothing on the machine but
-the NVIDIA driver: no apt packages, no git, no Nix, no compiler.
+DimOS ships a separate Linux AppImage for x86_64 workstations and NVIDIA Jetson
+AGX Thor. Both run offline from the extracted tree. Choose the file for your
+machine.
 
-The image is about 6 GB. The extracted tree is about 15 GB.
+| Image | Target | Inference |
+|---|---|---|
+| `dimos-<version>-x86_64.AppImage` | Ubuntu 26.04 with the NVIDIA driver | CUDA PyTorch, ONNX Runtime and dim_slam |
+| `dimos-<version>-aarch64.AppImage` | AGX Thor with JetPack 7.2 (L4T r39) | CPU PyTorch and ONNX Runtime, GPU dim_slam using JetPack CUDA |
+
+The Thor test image was 2,441 MiB compressed and 7.5 GiB extracted. The x86_64
+image is about 6 GB and extracts to about 15 GB.
 
 ## Install
 
+On either machine, pass its image to the installer. To install on Thor and start the Go2 simulation, run
+
 ```sh
-sudo sh install.sh dimos-0.0.16-x86_64.AppImage
+sudo sh install.sh dimos-0.0.16-aarch64.AppImage
 dimos --simulation run unitree-go2
 ```
 
@@ -60,24 +68,26 @@ about 1.3 s slower, and systemd kills the mount under DimOS when it stops a unit
 
 | Target | Needs |
 |---|---|
-| Ubuntu 26.04 desktop | The NVIDIA driver. |
-| Ubuntu 26.04 server or container | The driver, and `libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0`. |
+| x86_64 Ubuntu 26.04 desktop | The NVIDIA driver. |
+| x86_64 Ubuntu 26.04 server or container | The driver, and `libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0`. |
+| AGX Thor | Stock JetPack 7.2, including its CUDA and multimedia runtime libraries. |
 
-Ubuntu 24.04 and older are not supported. The RealSense, Go2 DDS and dim_slam native
-modules need glibc 2.42.
+On x86_64 the RealSense, Go2 DDS and dim_slam native modules need glibc 2.42.
+The ARM64 build targets Ubuntu 24.04 (glibc 2.39) on Thor. Orin is outside
+the supported targets.
 
 ## What is inside
 
 | Path | Content |
 |---|---|
 | `AppRun` | Sets the environment and runs `dimos`. |
-| `opt/python` | CPython from uv, the locked packages of the `all` and `learning` extras, the dimos wheel, the PyO3 extensions. |
+| `opt/python` | CPython from uv, the locked Python packages for the architecture, the dimos wheel, the PyO3 extensions. |
 | `opt/native/<name>/` | Native modules with their libraries. `DIMOS_NATIVE_DIR` |
 | `opt/data` | The archives of [`data.tsv`](data.tsv), unpacked. `DIMOS_DATA_DIR` |
 | `opt/models` | A Hugging Face cache with the models of [`models.tsv`](models.tsv). `HF_HOME` |
 | `opt/robot_assets` | The robot descriptions of [`robot_descriptions.tsv`](robot_descriptions.tsv). `DIMOS_ROBOT_ASSETS_DIR` |
 | `opt/deno-dir`, `usr/bin/deno` | Deno and its module cache, for the relay and the cockpit. |
-| `usr/lib` | PortAudio, TurboJPEG, quadmath and a link to Open3D's TBB for Numba. |
+| `usr/lib` | PortAudio and TurboJPEG. x86_64 also ships JACK, quadmath and a link to Open3D's TBB. |
 | `licences` | What the image redistributes, and under which terms. |
 
 `AppRun` sets the variables in the table, and `HF_HUB_OFFLINE=1`. A value that is
@@ -95,9 +105,16 @@ Not in the image: DimSim, Ultralytics (YOLO, YOLOE and FastSAM, which are AGPL-3
 recordings, the `dds` and `unitree-dds` extras, the `dimos agent` Node harness and the
 isolated Python modules under `native/python`.
 
-Native modules that pick a build by machine have one build here: dim_slam for
-CUDA 12, depth2depth_cloud for the CPU, the V4L2 camera without the Jetson encoder.
-dim_slam uses the CUDA libraries of the NVIDIA wheels. The image has one copy of CUDA.
+Both images ship the same data, models and robot descriptions. On x86_64 the
+build installs the `all` and `learning` extras. The ARM build omits the `scene`
+extra because USD has no ARM wheel. Drake-based manipulation planning is also
+unavailable. The ARM lock selects CPU torch 2.6.0 and `open3d-unofficial-arm`.
+Numba uses OpenMP on ARM. JetPack supplies JACK, libatomic and libgfortran.
+
+On x86_64 dim_slam uses CUDA 12 from the NVIDIA wheels and the V4L2 camera
+uses software JPEG. On Thor dim_slam uses the Thor cuVSLAM SDK and JetPack's
+CUDA, and the camera uses the r39 hardware encoder. Both images ship the CPU
+depth2depth_cloud build.
 
 ## Build
 
@@ -105,18 +122,18 @@ dim_slam uses the CUDA libraries of the NVIDIA wheels. The image has one copy of
 DIMOS_APPIMAGE_OUT=/mnt/appimage packaging/appimage/build.sh
 ```
 
-The result is `<out>/dimos-<version>-<arch>.AppImage` and its `.sha256` file. CI
-builds it with the [`appimage` workflow](/.github/workflows/appimage.yml). It runs on
+Build on Ubuntu 24.04 on the target architecture. The result is
+`<out>/dimos-<version>-<arch>.AppImage` and its `.sha256` file. CI builds it with the [`appimage` workflow](/.github/workflows/appimage.yml). It runs on
 the tag of a release when the release is published, and it can be started by hand. It
-does not run on pull requests. The workflow's artifact holds the image, the `.sha256`
+does not run on pull requests. Each architecture's artifact holds its image, the `.sha256`
 file and `install.sh`.
 Check a copy with `sha256sum -c dimos-<version>-<arch>.AppImage.sha256`.
 
 - **Run it from a clean checkout.** The wheel is built from the files that are there.
 - **Use a neutral output folder.** The path ends up in package metadata.
 - The build machine needs `uv`, `git` with LFS, `nix`, `cargo`, a C++ compiler,
-  `mksquashfs`, `curl`, `unzip` and `docker`. It needs PortAudio, TurboJPEG and
-  quadmath installed (`portaudio19-dev libturbojpeg libquadmath0` on Ubuntu 24.04).
+  `mksquashfs`, `curl`, `unzip` and `docker`. It needs PortAudio and TurboJPEG installed
+  (`portaudio19-dev libturbojpeg` on Ubuntu 24.04) and `libquadmath0` on x86_64.
   Its glibc must not be newer than the target's.
 - It needs network: Python packages, the Nix cache, LFS, Hugging Face, GitHub.
 - It needs about 50 GB of disk.
@@ -130,10 +147,10 @@ Check a copy with `sha256sum -c dimos-<version>-<arch>.AppImage.sha256`.
 | `web` | Downloads the pinned Deno, builds the SDK and the cockpit. The wheel build copies them. |
 | `python` | Copies the pinned uv-managed CPython. |
 | `wheel` | Builds the dimos wheel and the PyO3 extension wheels. |
-| `deps` | Installs the locked packages, then the wheels. Of `onnxruntime` and `onnxruntime-gpu` only the GPU one. |
+| `deps` | Installs the locked packages, then the wheels. Installs ONNX Runtime for the CPU on ARM and GPU on x86_64. |
 | `relay` | Fills the Deno module cache of the relay. |
 | `native` | Builds the native modules with Nix and copies them out of the Nix store. |
-| `syslibs` | Copies PortAudio, TurboJPEG and quadmath from the build machine. Links Open3D's TBB, so Numba finds it. |
+| `syslibs` | Copies the system libraries listed above. Links Open3D's TBB for x86_64 Numba. |
 | `data` | Pulls the LFS archives of `data.tsv`, checks the list, unpacks them. Adds a licence file where an archive has none. |
 | `models` | Downloads the models of `models.tsv` at their pinned commits. |
 | `robots` | Clones the robot descriptions of `robot_descriptions.tsv`. |
@@ -151,35 +168,34 @@ The `check` stage stops the build when:
 - a console script or a `.pth` file holds a build path,
 - two packages own `site-packages/onnxruntime`,
 - Ultralytics or one of its weight files is in the tree,
-- there is more than one `libcublasLt`,
+- the number of bundled `libcublasLt` files differs from one on x86_64 or zero on Thor,
 - a file is an LFS pointer,
 - the loader cannot resolve a native executable's libraries, a required wheel
-  library is missing, or the tested Python packages or Numba's TBB backend fail to load,
+  library is missing, or the tested Python packages or Numba's threading backend fail to load,
 - `dimos --help`, `dimos list` or the relay with the cockpit do not run there, without
   network,
 - `dimos --simulation run unitree-go2` does not start there, without a window, a GPU
   and network.
 
-The last three run in an `ubuntu:26.04` container ([`check_target.sh`](check_target.sh)).
+The last three run in an offline Ubuntu container, 26.04 on x86_64 or 24.04
+on ARM64. The ARM check also exercises the CLI lifecycle, local relay, navigation
+and agentic Go2 simulations, and loads the packaged Whisper base model. The tree
+is mounted read-only. See [check_target.sh](check_target.sh).
 
-### Stage the native modules for Thor
+On Thor, verify the extracted image with networking disconnected. Run the
+headless Go2 simulation with `MUJOCO_GL=egl`, start and stop it as a systemd
+service, and replay a stereo recording with dim_slam's `use_gpu=True`. Check
+that odometry is published and the running tracker loads CUDA from JetPack.
+The ARM CI runner exercises the CPU paths and has no JetPack hardware.
 
-On an ARM64 Linux builder, run the following from the checkout with Nix and uv
-installed. The second command writes the prebuilt modules to
-`target/thor/AppDir/opt/native` and their library inventory to
-`target/thor/native-libraries.tsv`.
+To stage just the Thor native modules on an ARM64 builder with Nix and uv, run
 
 ```sh
-bin/native-modules --build
-bash packaging/appimage/native.sh target/thor
+DIMOS_APPIMAGE_OUT="$PWD/target/thor" packaging/appimage/build.sh native
 ```
 
-The staged tree is for a Thor on L4T r39 (JetPack 7.2). It uses the Thor
-cuVSLAM SDK, the r39 V4L2 hardware JPEG encoder and the CPU build of
-depth2depth_cloud. On JetPack 7.0 and 7.1 (r38) the camera encodes on the CPU,
-because their JPEG library has a different ABI. JetPack supplies CUDA and the
-multimedia libraries on the device. Set `DIMOS_NATIVE_DIR` to the staged
-`opt/native` directory to run the modules.
+The binaries are in `target/thor/AppDir/opt/native`, with their library
+inventory in `target/thor/native-libraries.tsv`.
 
 ## The lists
 
