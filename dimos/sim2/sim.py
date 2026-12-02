@@ -43,9 +43,9 @@ from dimos.core.coordination.blueprints import (
     MetaBlueprint,
 )
 from dimos.core.core import rpc
-from dimos.core.hardware_module import HardwareModule, HardwareModuleConfig, HardwareSpec, Mount
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, HardwareSpec, Mount
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.lfs import pull_model_assets
 from dimos.spec.utils import Spec, get_protocol_method_signatures

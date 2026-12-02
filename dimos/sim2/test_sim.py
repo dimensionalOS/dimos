@@ -25,7 +25,7 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
-from dimos.core.hardware_module import HardwareSpec, Mount
+from dimos.hardware.hardware_module import HardwareSpec, Mount
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.scene import LOGISTICS, TOY, Logistics
