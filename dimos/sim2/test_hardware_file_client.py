@@ -90,8 +90,9 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
         (usd,) = result
         assert usd.read_text() == files.usd
 
-        from pxr import Usd
+        from pxr import Usd, UsdUtils
 
+        assert UsdUtils.ComputeAllDependencies(str(usd))[2] == [], "every reference resolves"
         stage = Usd.Stage.Open(str(usd))
         # Provided under the namespace, so the prim path is the tf frame.
         forearm = stage.GetPrimAtPath(f"/{namespace}/robot/arm/forearm")
@@ -110,7 +111,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
             unsubscribe()
             listening.stop()
     # Each mesh is kept by the sha256 in its assetInfo; the part layer declares none, so it comes again.
-    assert sorted(fetched) == ["parts/arm.usda", HARDWARE_USD]
+    assert sorted(fetched) == ["files/parts/arm.usda", HARDWARE_USD]
 
 
 def test_a_client_fetches_a_binary_layer_the_robot_references(tmp_path: Path) -> None:
