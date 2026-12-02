@@ -389,6 +389,7 @@ all_modules = {
     "r1-pro-connection": "dimos.robot.galaxea.r1pro.connection.R1ProConnection",
     "r1-pro-coordinator": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_coordinator.R1ProCoordinator",
     "r1-pro-head-depth": "dimos.robot.galaxea.r1pro.head_depth.R1ProHeadDepth",
+    "r1-pro-joint-coordinator": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_coordinator.R1ProJointCoordinator",
     "r1-pro-lio": "dimos.robot.galaxea.r1pro.lio.R1ProLio",
     "r1-pro-point-lio": "dimos.robot.galaxea.r1pro.lio.R1ProPointLio",
     "raw-robot-bridge": "dimos.robot.raw_robot_bridge.RawRobotBridge",
