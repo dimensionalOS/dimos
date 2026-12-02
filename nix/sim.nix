@@ -1,5 +1,4 @@
-# `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built dimos, LFS data in the store
-# one store path per data archive, so a lazy store (trynix) fetches only what a blueprint opens
+# `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built dimos; each LFS archive is its own store path
 { pkgs, env, python, src, dataNames }:
 let
   # pinned by the pointer's sha256; the LFS batch API hands out the presigned download URL
