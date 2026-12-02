@@ -32,6 +32,3 @@ tracing-test = "0.2"
 
 [[example]]
 name = "transport_bench"
-
-[[example]]
-name = "rpc_counter"
