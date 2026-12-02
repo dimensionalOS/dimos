@@ -291,6 +291,10 @@ struct DimSlam {
     /// A body has been handed to the filter; until then deskewed scans are not published (they'd hold the body).
     body_placed: bool,
     unmasked_scans_dropped: u64,
+    /// Per lidar frame: its newest sweep's stamp (ns) and the time between its sweeps (s), to tell when it's behind.
+    sweep_clock: std::collections::HashMap<String, (i64, f64)>,
+    /// Sweeps skipped because a newer one of the same lidar was already out (the filter had fallen behind).
+    stale_sweeps_skipped: u64,
 }
 
 impl DimSlam {
@@ -470,6 +474,10 @@ impl DimSlam {
     }
 
     async fn handle_lidar(&mut self, msg: PointCloud2) {
+        let stamp_ns = msg.header.stamp.sec as i64 * 1_000_000_000 + msg.header.stamp.nsec as i64;
+        if self.behind_on(&msg.header.frame_id, stamp_ns) {
+            return;
+        }
         let Some(scan) = to_lidar_scan(&msg) else {
             tracing::warn!(frame = %msg.header.frame_id, "cloud dropped: no little-endian float32 x/y/z");
             return;
@@ -495,6 +503,39 @@ impl DimSlam {
             self.log_stats();
         }
         self.publish().await;
+    }
+
+    /// Skips (warning) a sweep whose lidar's next sweep is already out: keeping up beats queueing; IMU is never skipped.
+    fn behind_on(&mut self, frame_id: &str, stamp_ns: i64) -> bool {
+        let previous = self.sweep_clock.get(frame_id).copied();
+        let period_s = match previous {
+            Some((last_ns, period_s)) if stamp_ns > last_ns => {
+                let gap_s = (stamp_ns - last_ns) as f64 / 1e9;
+                if period_s > 0.0 {
+                    period_s.min(gap_s)
+                } else {
+                    gap_s
+                }
+            }
+            Some((_, period_s)) => period_s,
+            None => 0.0,
+        };
+        self.sweep_clock
+            .insert(frame_id.to_string(), (stamp_ns, period_s));
+        let age = age_s(stamp_ns);
+        // one sweep to collect this one, one more and the next is out already
+        if period_s <= 0.0 || age <= 2.0 * period_s {
+            return false;
+        }
+        self.stale_sweeps_skipped += 1;
+        dim_slam::warn_throttled!(
+            frame = %frame_id,
+            age_s = age,
+            sweep_s = period_s,
+            skipped = self.stale_sweeps_skipped,
+            "dim_slam is behind: sweep skipped, a newer one of this lidar is already out",
+        );
+        true
     }
 
     async fn handle_imu(&mut self, msg: Imu) {
@@ -597,6 +638,9 @@ impl DimSlam {
                     points_in = mask.points_in,
                     points_on_body = mask.points_on_body,
                     dropped_before_body = self.unmasked_scans_dropped,
+                    filter_points_cut = mask.filter_points_cut,
+                    filter_scans_unposed = mask.filter_scans_unposed,
+                    stale_sweeps_skipped = self.stale_sweeps_skipped,
                     waiting = ?self.body_usds.as_ref().map(|body| body.usds.waiting()),
                     unplaced = self.unplaced_body.is_some(),
                     "body mask stats"
