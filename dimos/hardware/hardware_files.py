@@ -55,6 +55,12 @@ class HardwareFiles:
                     f"{layer.realPath} names a file by absolute path, so it cannot be provided as is"
                 )
         pull_lfs_files(Path(path) for path in paths)
+        # An empty reply means a file cannot be provided, so no provided file may be empty.
+        empty = sorted(path for path in paths if os.path.getsize(path) == 0)
+        if empty:
+            raise ValueError(
+                f"this hardware's USD names empty files, which cannot be provided: {empty}"
+            )
         # Named by path under the folder they share, so the layers that name each other relatively need no rewriting.
         folder = os.path.commonpath([os.path.dirname(path) for path in paths]) if paths else ""
         # One folder up while a file there is itself called hardware.usda, the root's own name.
@@ -67,11 +73,6 @@ class HardwareFiles:
             root, lambda name: os.path.relpath(name, folder) if os.path.isabs(name) else name
         )
         self._usd = str(root.ExportToString()).encode()
-
-    @property
-    def usd(self) -> str:
-        """``hardware.usda`` as provided."""
-        return self._usd.decode()
 
     def announcement(self) -> File:
         """``hardware.usda`` whole, published once the module can answer requests."""

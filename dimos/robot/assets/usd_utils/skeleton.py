@@ -34,14 +34,6 @@ if TYPE_CHECKING:
 
 logger = setup_logger()
 
-_PHYSICS_APIS = frozenset({"PhysicsRigidBodyAPI", "PhysicsArticulationRootAPI"})
-# Prim types besides the point-based ones (Mesh, Points, curves, ...) whose array data a skeleton layer may not hold itself.
-HEAVY_TYPES = frozenset({"GeomSubset", "PointInstancer", "BlendShape"})
-# Attributes a skeleton layer may not hold on any prim.
-HEAVY_ATTRIBUTES = frozenset({"primvars:skel:jointWeights", "primvars:skel:jointIndices"})
-# Array roles a skeleton layer may not hold on any prim (uvs and normals).
-HEAVY_ROLES = frozenset({"TextureCoordinate", "Normal"})
-
 
 @dataclass
 class _Walk:
@@ -216,6 +208,10 @@ def _physics_prims(specs: Iterable[tuple[str, Spec]]) -> list[str]:
     """The prims these specs make a joint, rigid body or articulation root."""
     pxr = load_pxr()
     joint = pxr.Tf.Type.FindByName("UsdPhysicsJoint")
+    physics_apis = {
+        pxr.Usd.SchemaRegistry.GetSchemaTypeName(api)
+        for api in (pxr.UsdPhysics.RigidBodyAPI, pxr.UsdPhysics.ArticulationRootAPI)
+    }
     found = set()
     for _, spec in specs:
         schemas = (
@@ -224,7 +220,7 @@ def _physics_prims(specs: Iterable[tuple[str, Spec]]) -> list[str]:
         is_joint = bool(spec.typeName) and pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(
             spec.typeName
         ).IsA(joint)
-        if is_joint or _PHYSICS_APIS.intersection(schemas):
+        if is_joint or physics_apis.intersection(schemas):
             found.add(str(spec.path))
     return sorted(found)
 
@@ -233,11 +229,23 @@ def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec
     """The heavy data a skeleton layer holds itself (geometry arrays, uv and normal primvars, skinning weights), each as what to move out."""
     light = set(pxr.UsdGeom.Gprim.GetSchemaAttributeNames(True))
     point_based = pxr.Tf.Type.FindByName("UsdGeomPointBased")
+    # Prim types besides the point-based ones (Mesh, Points, curves, ...) whose array data a skeleton layer may not hold itself.
+    heavy_types = {
+        pxr.Usd.SchemaRegistry.GetSchemaTypeName(schema)
+        for schema in (pxr.UsdGeom.Subset, pxr.UsdGeom.PointInstancer, pxr.UsdSkel.BlendShape)
+    }
+    # Attributes a skeleton layer may not hold on any prim.
+    heavy_attributes = {
+        pxr.UsdSkel.Tokens.primvarsSkelJointWeights,
+        pxr.UsdSkel.Tokens.primvarsSkelJointIndices,
+    }
+    # Array roles a skeleton layer may not hold on any prim (uvs and normals).
+    heavy_roles = {pxr.Sdf.ValueRoleNames.TextureCoordinate, pxr.Sdf.ValueRoleNames.Normal}
     problems = []
     # A layer composed into several prims holds each spec once.
     for where, spec in {str(spec.path): spec for _, spec in specs}.items():
         geometry: set[str] = set()
-        if spec.typeName in HEAVY_TYPES or (
+        if spec.typeName in heavy_types or (
             bool(spec.typeName)
             and pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(spec.typeName).IsA(point_based)
         ):
@@ -253,8 +261,8 @@ def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec
             attribute.name
             for attribute in spec.attributes
             if attribute.name in geometry
-            or attribute.name in HEAVY_ATTRIBUTES
-            or (attribute.typeName.isArray and attribute.typeName.role in HEAVY_ROLES)
+            or attribute.name in heavy_attributes
+            or (attribute.typeName.isArray and attribute.typeName.role in heavy_roles)
         )
         if heavy:
             problems.append(
