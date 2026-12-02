@@ -277,3 +277,82 @@ def test_the_usd_itself_is_named_by_its_file_or_as_inline(tmp_path: Path) -> Non
         "the inline USD is a skeleton layer"
         in usd_skeleton_problems(UsdModel.from_layer(model.usd))[0]
     )
+
+
+_POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n"
+
+
+def _as_lfs_pointers(monkeypatch: pytest.MonkeyPatch, files: dict[Path, bytes]) -> list[Path]:
+    """``files`` left as Git LFS pointers, which a pull (faked here) turns back into their content; the paths pulled."""
+    from dimos.robot.assets.usd_utils import lfs
+
+    for path, content in files.items():
+        path.write_text(_POINTER.format(asset_hash(content).partition(":")[2], len(content)))
+    pulled: list[Path] = []
+
+    def pull(paths: object) -> None:
+        for path in paths:  # type: ignore[attr-defined]
+            if Path(path) in files and lfs._is_lfs_pointer_file(Path(path)):
+                Path(path).write_bytes(files[Path(path)])
+                pulled.append(Path(path))
+
+    monkeypatch.setattr(lfs, "pull_lfs_files", pull)
+    return pulled
+
+
+def test_a_nested_layer_left_an_lfs_pointer_is_pulled_before_the_stage_opens_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _robot(tmp_path, _versioned(_BODY, "hull", asset_hash(_MESH.encode())))
+    # materials.usda is reached only through mesh.usda, itself a pointer until pulled.
+    nested = {
+        tmp_path / "mesh.usda": _MESH.encode(),
+        tmp_path / "materials.usda": _MATERIALS.encode(),
+    }
+    pulled = _as_lfs_pointers(monkeypatch, nested)
+
+    assert usd_skeleton_problems(model) == []
+    assert sorted(pulled) == sorted(nested)
+
+
+def test_an_untyped_over_inlining_a_mesh_s_arrays_is_refused(tmp_path: Path) -> None:
+    legs = """#usda 1.0
+(
+    defaultPrim = "leg"
+)
+
+def Xform "leg" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+)
+{
+    over "shell"
+    {
+        point3f[] points = [(0, 0, 0)]
+        int[] faceVertexIndices = [0]
+    }
+}
+"""
+    body = _BODY.replace(
+        '    def Mesh "hull" (',
+        '    def Xform "legs" (\n        prepend references = @legs.usda@\n    )\n    {\n'
+        '        def Mesh "shell"\n        {\n        }\n    }\n\n    def Mesh "hull" (',
+    )
+    problems = usd_skeleton_problems(_robot(tmp_path, body, legs=legs))
+    assert any("faceVertexIndices, points on /leg/shell" in problem for problem in problems)
+
+
+def test_with_hashes_given_relative_to_a_relative_usd_are_applied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _robot(tmp_path, _BODY)
+    monkeypatch.chdir(tmp_path)
+    given = asset_hash(b"what the generator thought the mesh was")
+    assert given in UsdModel.from_file("robot.usda").with_hashes({"mesh.usda": given}).usd
+
+
+def test_enforce_completes_its_future_even_when_on_fail_raises(tmp_path: Path) -> None:
+    def on_fail(report: str) -> None:
+        raise RuntimeError("on_fail broke")
+
+    failing = enforce_usd_is_skeleton(_robot(tmp_path, _BODY), on_fail)
+    assert len(failing.result(timeout=30)) == 1
