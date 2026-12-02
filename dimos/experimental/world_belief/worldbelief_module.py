@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import re
 import sqlite3
@@ -49,6 +49,8 @@ from dimos.perception.experimental.object import Object
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
+
     from dimos.experimental.world_belief.scene_scan import SceneScanner
 
 _STATE_DIR = STATE_DIR / "worldbelief"
@@ -207,6 +209,8 @@ class WorldBeliefModule(Module):
         )
 
         try:
+            if "color_image" not in read_store.streams:
+                return
             source_end = float(read_store.stream("color_image", Image).last().ts)
             model_id = self.config.clip_model_name
             cursor = hist_store.stream(index_cursor_stream_name(model_id), float)
@@ -333,8 +337,6 @@ class WorldBeliefModule(Module):
 
         Detector-confirmed hits include ``where_object``.
         """
-        from contextlib import nullcontext
-
         from dimos.experimental.world_belief.recall import recall as _recall
         from dimos.memory.store.sqlite import SqliteStore
 
@@ -349,20 +351,25 @@ class WorldBeliefModule(Module):
             SqliteStore(path=rec_path, read_only=True) as read_store,
             SqliteStore(path=str(self.config.history_path)) as hist_store,
         ):
+
+            def open_recording(path: str) -> AbstractContextManager[SqliteStore] | None:
+                if Path(path).resolve() == Path(rec_path).resolve():
+                    return nullcontext(read_store)
+                try:
+                    return SqliteStore(path=path, read_only=True)
+                except (OSError, sqlite3.Error) as exc:
+                    logger.warning("recall skipped recording %s: %s", path, exc)
+                    return None
+
             with self._engine() as (scanner, _belief):
                 clip = self._get_recall_clip()
                 # Index each immutable session incrementally. Historical localization uses
                 # a throwaway belief so it cannot mutate the live fold.
-                current_path = Path(rec_path).resolve()
                 for recording in self._recording_paths(rec_path):
-                    if Path(recording).resolve() == current_path:
-                        self._index_recall_frames(read_store, hist_store, rec_path)
-                        continue
-                    try:
-                        with SqliteStore(path=recording, read_only=True) as old_store:
-                            self._index_recall_frames(old_store, hist_store, recording)
-                    except (OSError, sqlite3.Error) as exc:
-                        logger.warning("recall skipped recording %s: %s", recording, exc)
+                    source = open_recording(recording)
+                    if source is not None:
+                        with source as store:
+                            self._index_recall_frames(store, hist_store, recording)
                 hit, obj_center = _recall(
                     hist_store,
                     text,
@@ -371,13 +378,7 @@ class WorldBeliefModule(Module):
                     k=k,
                     detector=scanner.detector,
                     visual_embedder=scanner.visual_embedder,
-                    open_recording=lambda rec: (
-                        nullcontext(read_store)
-                        if rec == rec_path
-                        else SqliteStore(path=rec, read_only=True)
-                        if Path(rec).exists()
-                        else None
-                    ),
+                    open_recording=open_recording,
                 )
         if hit is None:
             return None

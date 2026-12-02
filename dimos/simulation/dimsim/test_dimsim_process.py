@@ -13,11 +13,16 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+import os
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
+from pytest_mock import MockerFixture
 
+from dimos.simulation.dimsim import dimsim_process
 from dimos.simulation.dimsim.config import DimSimConfig
 from dimos.simulation.dimsim.dimsim_process import DimSimProcess
 
@@ -63,3 +68,70 @@ def test_silent_process_times_out(fake_dimsim: Callable[[str], DimSimProcess]) -
     proc = fake_dimsim("import time\nprint('[headless] Launching: render=cpu')\ntime.sleep(30)\n")
     with pytest.raises(TimeoutError, match="did not report ready"):
         proc.wait_until_ready(timeout=0.6)
+
+
+def test_lcm_url_reaches_only_the_child(
+    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LCM_DEFAULT_URL", "udpm://239.255.76.67:7667?ttl=0")
+    mocker.patch.object(dimsim_process, "_check_lfs_stubs")
+    mocker.patch.object(dimsim_process, "ensure_deno", return_value="deno")
+    launch = mocker.patch("subprocess.Popen")
+    mocker.patch.object(DimSimProcess, "_start_log_reader")
+    wire_url = "udpm://239.200.1.2:8090?ttl=0"
+    proc = DimSimProcess(DimSimConfig(headless=False), lcm_url=wire_url)
+
+    proc.start()
+
+    assert launch.call_args.kwargs["env"]["LCM_DEFAULT_URL"] == wire_url
+    assert os.environ["LCM_DEFAULT_URL"] == "udpm://239.255.76.67:7667?ttl=0"
+
+
+def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:
+    mocker.patch.object(dimsim_process, "_check_lfs_stubs")
+    mocker.patch.object(dimsim_process, "ensure_deno", return_value="deno")
+    mocker.patch.object(dimsim_process, "ensure_playwright_chromium")
+    launch = mocker.patch("subprocess.Popen")
+    cancel = threading.Event()
+    cancel.set()
+
+    DimSimProcess(DimSimConfig()).start(cancel)
+
+    launch.assert_not_called()
+
+
+def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
+    proc = fake_dimsim("import time\ntime.sleep(30)\n")
+    cancel = threading.Event()
+    timer = threading.Timer(0.2, cancel.set)
+    timer.start()
+    began = time.monotonic()
+    try:
+        proc.wait_until_ready(timeout=10.0, cancel=cancel)
+    finally:
+        timer.join()
+
+    assert time.monotonic() - began < 2
+
+
+def test_two_stops_at_once_stop_the_child_once(
+    fake_dimsim: Callable[[str], DimSimProcess],
+) -> None:
+    proc = fake_dimsim("import time\ntime.sleep(30)\n")
+    errors: list[BaseException] = []
+
+    def stop() -> None:
+        try:
+            proc.stop()
+        except BaseException as error:
+            errors.append(error)
+
+    stops = [threading.Thread(target=stop) for _ in range(2)]
+    for thread in stops:
+        thread.start()
+    for thread in stops:
+        thread.join(10)
+
+    assert not any(thread.is_alive() for thread in stops)
+    assert errors == []
+    assert proc.process is None
