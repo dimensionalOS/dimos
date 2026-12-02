@@ -1,7 +1,8 @@
 # Python + every dependency, built by nix from uv.lock (uv2nix); extras: sim + cpu for the mujoco sims, gpu ones for CUDA
 { pkgs, lib, uv2nix, pyproject-nix, pyproject-build-systems, workspaceRoot, extras ? [ "sim" "cpu" ] }:
 let
-  python = pkgs.python312;
+  # the version in .python-version, the one uv uses
+  python = pkgs."python${lib.replaceStrings [ "." ] [ "" ] (lib.trim (builtins.readFile (workspaceRoot + "/.python-version")))}";
 
   workspace = uv2nix.lib.workspace.loadWorkspace { inherit workspaceRoot; };
 
