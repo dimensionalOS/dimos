@@ -1,16 +1,25 @@
 # dimOS Rust module SDK
 
-Three crates:
+Two crates:
 
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
-- **`dimos-msgs`**: the message types, generated from `dimos/messages` by `python -m dimos.msgs.codegen.generate`.
+
+Message types come from `dimos_module::messages!`, which generates the types a crate names (and everything they include) from `dimos/messages/<pkg>/<Type>.lcm` at compile time. Call it once at the crate root; each package lands as `crate::<pkg>`. Types dimos-module's own APIs take (tf, point clouds, stamps) are re-exported from `dimos_module::msgs`.
+
+```rust
+dimos_module::messages!(geometry_msgs::Twist, nav_msgs::Odometry);
+
+use crate::geometry_msgs::Twist;
+```
 
 ## Writing a module
 
 ```rust
+dimos_module::messages!(geometry_msgs::Twist);
+
+use crate::geometry_msgs::Twist;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use dimos_msgs::geometry_msgs::Twist;
 
 #[native_config]
 struct MyConfig {

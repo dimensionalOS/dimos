@@ -5,7 +5,7 @@ dimOS uses [LCM (Lightweight Communications and Marshalling)](https://github.com
 The LCM project provides pubsub clients and code generators for many languages. For us the power of LCM is its message definition format, multi-language classes that encode themselves to a compact binary format. This means LCM messages can be sent over any transport (WebSocket, SSH, shared memory, etc.) between differnt programming languages.
 
 Our messages are ported from ROS (they are structurally compatible in order to facilitate easy communication to ROS if needed)
-The message definitions live in `dimos/messages/`, and [`dimos/msgs/codegen/generate.py`](/dimos/msgs/codegen/generate.py) generates the [Python](/dimos/msgs/raw/), [C++](/native/cpp/msgs/) and [Rust](/native/rust/dimos-msgs/) code from them.
+The message definitions live in `dimos/messages/`, and [`dimos/msgs/codegen/generate.py`](/dimos/msgs/codegen/generate.py) generates the [Python](/dimos/msgs/raw/) and [C++](/native/cpp/msgs/) code from them. Rust modules generate only the types they use, at compile time: `dimos_module::messages!(geometry_msgs::PoseStamped, nav_msgs::Odometry);` at the crate root gives `crate::geometry_msgs::PoseStamped` and so on (see [native/rust](/native/rust/README.md)).
 
 Our LCM implementation [outperformed ROS for most payload sizes in earlier local benchmarks](/docs/usage/transports/index.md#benchmarks).
 

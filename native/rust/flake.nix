@@ -14,13 +14,18 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
-        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
+        # dimos-module-macros embeds dimos/messages/*.lcm (its build.rs reads ../../../dimos/messages).
+        src = nix-filter.lib {
+          root = ../..;
+          include = [ (nix-filter.lib.inDirectory "native/rust") (nix-filter.lib.inDirectory "dimos/messages") ];
+          exclude = [ "native/rust/target" "native/rust/build" "native/rust/result" ];
+        };
 
         crateOf = name:
           let
             generated = crate2nix.tools.${system}.generatedCargoNix {
               inherit name src;
-              cargoToml = "${name}/Cargo.toml";
+              cargoToml = "native/rust/${name}/Cargo.toml";
             };
             callWith = mode: import generated {
               inherit pkgs;
@@ -53,10 +58,9 @@
 
         module = crateOf "dimos-module";
         macros = crateOf "dimos-module-macros";
-        msgs = crateOf "dimos-msgs";
       in {
-        packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" [ module.lint macros.lint msgs.lint ];
-        packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" [ module.tests macros.tests msgs.tests ];
+        packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" [ module.lint macros.lint ];
+        packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" [ module.tests macros.tests ];
         checks.lint = self.packages.${system}.lint;
         checks.tests = self.packages.${system}.tests;
 

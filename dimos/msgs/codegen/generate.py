@@ -20,8 +20,6 @@ import shutil
 import subprocess
 import sys
 
-from dimos.msgs.codegen.lcm_rust_gen import generate_crate
-
 # dimensionalOS's lcm fork: its python output carries msg_name, __slots__ and typed fields.
 LCM_GEN_FLAKE = "github:dimensionalOS/lcm/25319d8e4c5a835d9a5fb103db0286afbbc1f09e#lcmgen"
 
@@ -29,7 +27,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 LCM_DIR = REPO_ROOT / "dimos" / "messages"
 PYTHON_DIR = REPO_ROOT / "dimos" / "msgs" / "raw"
 CPP_DIR = REPO_ROOT / "native" / "cpp" / "msgs"
-RUST_CRATE = REPO_ROOT / "native" / "rust" / "dimos-msgs"
 
 
 def lcm_gen() -> Path:
@@ -90,19 +87,11 @@ def generate_cpp(generator: Path, sources: list[Path]) -> None:
     )
 
 
-def generate_rust() -> None:
-    # tests/ and Cargo.lock are hand-written; the generator owns src/ and Cargo.toml.
-    shutil.rmtree(RUST_CRATE / "src", ignore_errors=True)
-    generate_crate(LCM_DIR, RUST_CRATE)
-    subprocess.run(["cargo", "fmt", "--manifest-path", RUST_CRATE / "Cargo.toml"], check=True)
-
-
 def main() -> None:
     generator = lcm_gen()
     sources = sorted(LCM_DIR.glob("*/*.lcm"))
     generate_python(generator, sources)
     generate_cpp(generator, sources)
-    generate_rust()
 
 
 if __name__ == "__main__":
