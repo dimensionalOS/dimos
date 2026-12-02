@@ -162,6 +162,19 @@ fn process_fragment(
 
     let key = (sender, seqno);
 
+    // The message size is the one the first-seen fragment declared.
+    let message_size = reassembly.get(&key).map_or(total_size, |e| e.data.len());
+    let fits = fragment_offset
+        .checked_add(payload.len())
+        .is_some_and(|end| end <= message_size);
+    if !fits {
+        tracing::warn!(
+            %sender, seqno, fragment_offset, len = payload.len(), message_size,
+            "dropping LCM fragment that runs past its message"
+        );
+        return None;
+    }
+
     let entry = reassembly.entry(key).or_insert_with(|| FragmentBuffer {
         channel: channel.clone().unwrap_or_default(),
         num_fragments,
@@ -174,8 +187,7 @@ fn process_fragment(
         entry.channel = ch;
     }
 
-    let end = (fragment_offset + payload.len()).min(total_size);
-    entry.data[fragment_offset..end].copy_from_slice(&payload[..end - fragment_offset]);
+    entry.data[fragment_offset..fragment_offset + payload.len()].copy_from_slice(payload);
     entry.received += 1;
 
     if entry.received == entry.num_fragments {
@@ -445,6 +457,37 @@ mod tests {
         for fragment in &fragments {
             assert!(process_fragment(&mut reassembly, sender(), fragment).is_none());
         }
+    }
+
+    #[tracing_test::traced_test]
+    #[test]
+    fn fragment_past_its_message_is_dropped() {
+        let data = vec![0x2Au8; 200_000];
+        let fragments = fragments_of(b"/test_channel", &data, 9);
+        let mut reassembly = HashMap::new();
+        assert!(process_fragment(&mut reassembly, sender(), &fragments[0]).is_none());
+
+        let mut bad_offset = fragments[1].clone();
+        BigEndian::write_u32(&mut bad_offset[12..16], u32::MAX);
+        assert!(process_fragment(&mut reassembly, sender(), &bad_offset).is_none());
+
+        let mut too_long = fragments[1].clone();
+        BigEndian::write_u32(&mut too_long[12..16], (data.len() - 10) as u32);
+        assert!(process_fragment(&mut reassembly, sender(), &too_long).is_none());
+
+        let mut first_too_long = fragments[0].clone();
+        BigEndian::write_u32(&mut first_too_long[4..8], 10);
+        BigEndian::write_u32(&mut first_too_long[8..12], 100);
+        assert!(process_fragment(&mut reassembly, sender(), &first_too_long).is_none());
+        assert!(!reassembly.contains_key(&(sender(), 10)));
+        assert!(logs_contain("dropping LCM fragment"));
+
+        // The real fragments still complete the message.
+        let mut done = None;
+        for fragment in &fragments[1..] {
+            done = process_fragment(&mut reassembly, sender(), fragment);
+        }
+        assert_eq!(done.unwrap().data, data);
     }
 
     #[test]
