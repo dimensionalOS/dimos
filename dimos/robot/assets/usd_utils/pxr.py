@@ -49,7 +49,7 @@ def load_pxr() -> Pxr:
             except ImportError:
                 pass
             try:
-                from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdUtils, Vt
+                from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdSkel, UsdUtils, Vt
             except ImportError as exc:  # pragma: no cover - only where the extra is absent
                 raise ImportError(_NO_USD) from exc
             _PXR = Pxr(
@@ -59,6 +59,7 @@ def load_pxr() -> Pxr:
                 Usd=Usd,
                 UsdGeom=UsdGeom,
                 UsdPhysics=UsdPhysics,
+                UsdSkel=UsdSkel,
                 UsdUtils=UsdUtils,
                 Vt=Vt,
             )
@@ -80,6 +81,7 @@ class Pxr:
     Usd: ModuleType
     UsdGeom: ModuleType
     UsdPhysics: ModuleType
+    UsdSkel: ModuleType
     UsdUtils: ModuleType
     Vt: ModuleType
 
