@@ -356,7 +356,7 @@ def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> N
         .solidify()
         .active_blueprints
     ]
-    with pytest.raises(ValueError, match="form a cycle"):
+    with pytest.raises(ValueError, match="'left/arm/base/forearm' has several parents"):
         TfModule.blueprint_checks(atoms)
 
 
