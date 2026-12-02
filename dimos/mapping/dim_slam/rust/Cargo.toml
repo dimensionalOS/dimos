@@ -15,7 +15,7 @@ dim_slam = { git = "https://github.com/dimensionalOS/dimSLAM", tag = "v0.4.1" }
 # Unused directly, but cargo hands DEP_CUVSLAM_LIB_DIR only to immediate dependents
 # and build.rs needs it for the rpath.
 cu_vslam_rs = "0.2.0"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "ed21f113738786128a6231eadac9979c6afa22bd" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "ca0b9474eebac85cb2877824fc4f2bbbe32f1356" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tracing = "0.1"
