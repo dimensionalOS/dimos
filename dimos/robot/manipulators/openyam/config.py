@@ -53,7 +53,7 @@ OPENYAM_KD = [3.0, 4.5, 4.5, 0.7, 0.2, 0.2]
 OPENYAM_MAX_JOINT_SPEEDS = [*[math.radians(216.0)] * 3, *[math.radians(720.0)] * 3]
 OPENYAM_DESCRIPTION_SOURCE = RobotDescriptionSource(
     url="https://github.com/dimensionalOS/dim_description",
-    ref="ad77755595e4396f869929eb4c53a907bcd8ed0b",
+    ref="f396bbbe4b3c321f22ef3b22f0ee344125373c2c",
 )
 OPENYAM_PACKAGE = OPENYAM_DESCRIPTION_SOURCE / "openyam_single"
 OPENYAM_MODEL_PATH = OPENYAM_PACKAGE / "openyam_single.urdf"
