@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import hashlib
 from pathlib import Path
 import posixpath
@@ -226,17 +226,6 @@ def files_version(file_hashes: Mapping[str, str]) -> str:
     return f"{_HASH_ALGORITHM}:" + ":".join(
         file_hashes[path].partition(":")[2] for path in sorted(file_hashes)
     )
-
-
-def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | None:
-    """Each of ``paths`` (resolved, as files_version orders them) -> its sha256 from a prim's version, or None when the version does not list exactly them."""
-    algorithm, _, digests = str(version).partition(":")
-    hexes = digests.split(":") if algorithm == _HASH_ALGORITHM else []
-    ordered = sorted(set(paths))
-    hashes = [f"{_HASH_ALGORITHM}:{hex}" for hex in hexes]
-    if not ordered or len(hashes) != len(ordered) or not all(map(is_asset_hash, hashes)):
-        return None
-    return dict(zip(ordered, hashes, strict=True))
 
 
 def hash_of_file(path: str, base_dir: Path | None = None) -> str | None:
