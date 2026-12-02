@@ -77,12 +77,6 @@ _EXECUTABLE = Path(
 _MCAP_AVAILABLE = importlib.util.find_spec("mcap") is not None
 
 
-# The longest connect wait ZenohConfig allows, so publishers wait for the recorder; pytest's timeout ends a hang.
-_WAIT_FOR_RECORDER = next(
-    m.le for m in ZenohConfig.model_fields["connect_timeout"].metadata if hasattr(m, "le")
-)
-
-
 class InteropRustRecorder(RustRecorder):
     # These tests spawn the recorder by hand, so it starts without waiting for a start call.
     native_lifecycle = False
@@ -290,7 +284,6 @@ def _capture_native_artifact(
         connect=[endpoint],
         multicast=False,
         gossip=False,
-        connect_timeout=_WAIT_FOR_RECORDER,
     )
     image_publisher: ZenohTransport[Image] = ZenohTransport(
         ZenohTopic(f"dimos/rr_image_{channel_suffix}", Image),
@@ -299,7 +292,6 @@ def _capture_native_artifact(
         connect=[endpoint],
         multicast=False,
         gossip=False,
-        connect_timeout=_WAIT_FOR_RECORDER,
     )
     status_publisher: ZenohTransport[String] = ZenohTransport(
         ZenohTopic(f"dimos/rr_status_{channel_suffix}", String),
@@ -308,7 +300,6 @@ def _capture_native_artifact(
         connect=[endpoint],
         multicast=False,
         gossip=False,
-        connect_timeout=_WAIT_FOR_RECORDER,
     )
     recorder.status.transport = FakeTransport(status_publisher.channel)
     imu_topic = publisher.channel
@@ -548,7 +539,6 @@ def test_tf_records_over_zenoh_and_replays_through_python(
         connect=[endpoint],
         multicast=False,
         gossip=False,
-        connect_timeout=_WAIT_FOR_RECORDER,
     )
     recorder.tf.transport = FakeTransport(publisher.channel)  # type: ignore[assignment]
     specs = recorder._stream_specs()

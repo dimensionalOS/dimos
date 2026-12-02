@@ -321,6 +321,8 @@ class NativeModule(Module):
     _process: subprocess.Popen[bytes] | None = None
     _registrations: queue.Queue[dict[str, Any] | None] | None = None
     _registered: bool = False
+    # The channel the process registers on, set just before a launch that waits for it.
+    _register_channel: str | None = None
     _watchdog: threading.Thread | None = None
     _stopping: bool = False
     _stop_lock: threading.Lock
@@ -409,7 +411,7 @@ class NativeModule(Module):
         cmd.extend(self.config.extra_args)
         return cmd
 
-    def _stdin_blob(self, topics: dict[str, str], register: str | None = None) -> bytes:
+    def _stdin_blob(self, topics: dict[str, str]) -> bytes:
         """The JSON line the native process reads its launch from."""
         config_dict = self.config.to_config_dict()
         if "frame_id_prefix" in self.config.base_fields:
@@ -419,14 +421,14 @@ class NativeModule(Module):
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
-            "rpc": self._rpc_section(register),
+            "rpc": self._rpc_section(),
         }
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
 
-    def _rpc_section(self, register: str | None) -> dict[str, Any]:
+    def _rpc_section(self) -> dict[str, Any]:
         """Where the process serves each rpc and registers, so it never has to know how Python names them."""
 
         def address(method: str) -> dict[str, str]:
@@ -437,7 +439,7 @@ class NativeModule(Module):
         if self._serves_rpcs:
             section["start"] = address("start")
             section["stop"] = address("stop")
-            section["register"] = register
+            section["register"] = self._register_channel
         return section
 
     @rpc
@@ -483,7 +485,8 @@ class NativeModule(Module):
         self._registered = False
         unsubscribe = register.subscribe(registrations.put)
         try:
-            stdin_blob = self._stdin_blob(topics, register=register.channel)
+            self._register_channel = register.channel
+            stdin_blob = self._stdin_blob(topics)
             self._launch(self._argv(topics), stdin_blob)
             self._await_registration(registrations)
         finally:
