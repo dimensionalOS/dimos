@@ -291,7 +291,6 @@ struct DimSlam {
     /// A body has been handed to the filter; until then deskewed scans are not published (they'd hold the body).
     body_placed: bool,
     unmasked_scans_dropped: u64,
-    last_joint_state: Option<(i64, Vec<(String, f64)>)>,
 }
 
 impl DimSlam {
@@ -312,6 +311,8 @@ impl DimSlam {
             Ok(usds) => {
                 tracing::info!(namespace = %mask.namespace, key_prefix = %mask.key_prefix, "body mask: fetching the robot's USDs");
                 self.body_usds = Some(usds);
+                // its session's threads were spawned from this one, on the filter's core
+                pin_to(&self.config.cpus);
             }
             Err(error) => {
                 tracing::error!(%error, "body mask: cannot fetch the robot's USDs; deskewed scans are not published")
@@ -351,8 +352,6 @@ impl DimSlam {
                 );
                 self.label_names = body.label_names().to_vec();
                 self.unplaced_body = Some(body);
-                self.early_joint_states
-                    .extend(self.last_joint_state.clone());
                 self.place_body();
             }
             Err(error) => {
@@ -399,7 +398,6 @@ impl DimSlam {
     async fn handle_joint_state(&mut self, msg: JointState) {
         let stamp_ns = msg.header.stamp.sec as i64 * 1_000_000_000 + msg.header.stamp.nsec as i64;
         let positions: Vec<(String, f64)> = msg.name.into_iter().zip(msg.position).collect();
-        self.last_joint_state = Some((stamp_ns, positions.clone()));
         self.refresh_body();
         if self.unplaced_body.is_some() {
             self.early_joint_states.push((stamp_ns, positions));
@@ -615,31 +613,50 @@ impl DimSlam {
     }
 }
 
-/// Pin every thread of this process (the runtime's workers and zenoh's included) to `cpus`.
+/// Pin the main thread (the filter's) alone to `cpus[0]`, every other thread (runtime, zenoh) to the rest.
 #[cfg(target_os = "linux")]
 fn pin_to(cpus: &[usize]) {
     if cpus.is_empty() {
         return;
     }
-    // SAFETY: a zeroed cpu_set_t is the empty set and CPU_SET writes within it
-    let set = unsafe {
-        let mut set: libc::cpu_set_t = std::mem::zeroed();
-        for &cpu in cpus {
-            libc::CPU_SET(cpu, &mut set);
-        }
-        set
+    // isolated cores are never balanced, so a shared set leaves every thread on one core
+    let (filter_cpus, other_cpus) = match cpus.split_first() {
+        Some((first, rest)) if !rest.is_empty() => (std::slice::from_ref(first), rest),
+        _ => (cpus, cpus),
     };
+    let cpu_set = |cpus: &[usize]| {
+        // SAFETY: a zeroed cpu_set_t is the empty set and CPU_SET writes within it
+        unsafe {
+            let mut set: libc::cpu_set_t = std::mem::zeroed();
+            for &cpu in cpus {
+                libc::CPU_SET(cpu, &mut set);
+            }
+            set
+        }
+    };
+    let (filter_set, other_set) = (cpu_set(filter_cpus), cpu_set(other_cpus));
+    // SAFETY: getpid has no preconditions
+    let main_tid = unsafe { libc::getpid() };
     let tids = std::fs::read_dir("/proc/self/task")
         .into_iter()
         .flatten()
         .flatten();
     let failed = tids
         .filter_map(|t| t.file_name().to_str()?.parse::<libc::pid_t>().ok())
-        // SAFETY: set is a valid cpu_set_t of the size passed
-        .filter(|&tid| unsafe { libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &set) } != 0)
+        .filter(|&tid| {
+            let set = if tid == main_tid {
+                &filter_set
+            } else {
+                &other_set
+            };
+            // SAFETY: set is a valid cpu_set_t of the size passed
+            unsafe {
+                libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), set) != 0
+            }
+        })
         .count();
     if failed == 0 {
-        tracing::info!(?cpus, "pinned");
+        tracing::info!(?filter_cpus, ?other_cpus, "pinned");
     } else {
         tracing::warn!(?cpus, failed, error = %std::io::Error::last_os_error(), "could not pin every thread");
     }
