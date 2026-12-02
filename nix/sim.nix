@@ -2,7 +2,7 @@
 { pkgs, env, python, src, dataNames }:
 let
   # pinned by the pointer's sha256; the LFS batch API hands out the presigned download URL
-  lfsUrl = "https://lfs.dimensionalos.com/dimensionalOS/dimos";
+  lfsUrl = builtins.head (builtins.match ".*url = ([^\n]+).*" (builtins.readFile (src + "/.lfsconfig")));
   lfsArchive = name:
     let
       pointer = builtins.readFile (src + "/data/.lfs/${name}.tar.gz");
