@@ -79,6 +79,10 @@ class SubscriberBase(Module):
         return self.odom.transport.active_subscribers
 
     @rpc
+    def wait_for_no_subscribers(self, timeout: float = 10) -> bool:
+        return self.odom.transport.wait_for_active_subscribers(0, timeout)
+
+    @rpc
     def sub1_msgs_len(self) -> int:
         return len(self.sub1_msgs)
 
@@ -157,19 +161,28 @@ class SpyLCMTransport(LCMTransport):
     def __init__(self, topic: str, type: type, **kwargs) -> None:
         super().__init__(topic, type, **kwargs)
         self._subscriber_map = {}  # Maps unsubscribe functions to track active subs
+        self._count_changed = threading.Condition()
+
+    def wait_for_active_subscribers(self, count: int, timeout: float) -> bool:
+        with self._count_changed:
+            return self._count_changed.wait_for(lambda: self.active_subscribers == count, timeout)
 
     def subscribe(self, selfstream: In, callback: Callable) -> Callable[[], None]:
         # Call parent subscribe to get the unsubscribe function
         unsubscribe_fn = super().subscribe(selfstream, callback)
 
         # Increment counter
-        self.active_subscribers += 1
+        with self._count_changed:
+            self.active_subscribers += 1
+            self._count_changed.notify_all()
 
         def wrapped_unsubscribe() -> None:
             # Create wrapper that decrements counter when called
-            if wrapped_unsubscribe in self._subscriber_map:
-                self.active_subscribers -= 1
-                del self._subscriber_map[wrapped_unsubscribe]
+            with self._count_changed:
+                if wrapped_unsubscribe in self._subscriber_map:
+                    self.active_subscribers -= 1
+                    del self._subscriber_map[wrapped_unsubscribe]
+                self._count_changed.notify_all()
             unsubscribe_fn()
 
         # Track this subscription
@@ -265,21 +278,18 @@ def test_hot_getter(dimos) -> None:
 
     robot.start()
 
-    # we are robust to multiple calls
+    # we are robust to multiple calls; start_hot_getter blocks until the first value
     subscriber.start_hot_getter()
-    time.sleep(0.2)
     odom = subscriber.get_hot()
     subscriber.stop_hot_getter()
 
     assert isinstance(odom, Odometry)
-    time.sleep(0.3)
 
     # there are no subs
-    assert subscriber.active_subscribers() == 0
+    assert subscriber.wait_for_no_subscribers(), "hot getter kept its subscription"
 
     # we can restart though
     subscriber.start_hot_getter()
-    time.sleep(0.3)
 
     next_odom = subscriber.get_hot()
     assert isinstance(next_odom, Odometry)
