@@ -13,6 +13,30 @@ dimos_module::messages!(geometry_msgs::Twist, nav_msgs::Odometry);
 use crate::geometry_msgs::Twist;
 ```
 
+### Your own messages
+
+A module outside this repo can define its own messages in .lcm files next to its crate and list their paths (relative to the crate's `Cargo.toml`) in the same call. They may use any package name and any dimos message as a field type; files listed together can use each other's types.
+
+```lcm
+// msgs/Waypoint.lcm
+package my_robot_msgs;
+
+struct Waypoint
+{
+    std_msgs.Header header;
+    geometry_msgs.Pose pose;
+    double tolerance;
+}
+```
+
+```rust
+dimos_module::messages!(geometry_msgs::Twist, "msgs/Waypoint.lcm");
+
+use crate::my_robot_msgs::Waypoint;
+```
+
+A type with the same `package.Name` as a dimos message is a compile error.
+
 ## Writing a module
 
 ```rust

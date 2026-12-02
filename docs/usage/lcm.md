@@ -7,6 +7,8 @@ The LCM project provides pubsub clients and code generators for many languages. 
 Our messages are ported from ROS (they are structurally compatible in order to facilitate easy communication to ROS if needed)
 The message definitions live in `dimos/messages/`, and [`dimos/msgs/codegen/generate.py`](/dimos/msgs/codegen/generate.py) generates the [Python](/dimos/msgs/raw/) and [C++](/native/cpp/msgs/) code from them. Rust modules generate only the types they use, at compile time: `dimos_module::messages!(geometry_msgs::PoseStamped, nav_msgs::Odometry);` at the crate root gives `crate::geometry_msgs::PoseStamped` and so on (see [native/rust](/native/rust/README.md)).
 
+A Rust module outside this repo can define its own messages too: put e.g. `package my_robot_msgs; struct Waypoint { std_msgs.Header header; double tolerance; }` in `msgs/Waypoint.lcm` next to its crate, and list the file in the same call, `dimos_module::messages!(geometry_msgs::Twist, "msgs/Waypoint.lcm");`, which gives `crate::my_robot_msgs::Waypoint`. Paths are relative to the crate's `Cargo.toml`, and its fields can use any dimos message (see [native/rust](/native/rust/README.md#your-own-messages)).
+
 Our LCM implementation [outperformed ROS for most payload sizes in earlier local benchmarks](/docs/usage/transports/index.md#benchmarks).
 
 ## Supported languages

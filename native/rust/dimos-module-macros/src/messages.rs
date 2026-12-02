@@ -16,9 +16,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use proc_macro2::{Span, TokenStream as TokenStream2};
-use syn::parse::Parser;
+use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 
 /// dimos-module generates these (and what they include); everyone else re-exports them so they fit its APIs.
@@ -39,32 +40,71 @@ fn lcm_source(package: &str, name: &str) -> Option<&'static str> {
         .map(|i| LCM_FILES[i].1)
 }
 
+/// One `messages!` argument: a dimos type name, or a path to one of the calling crate's own .lcm files.
+enum Request {
+    Name(syn::Path),
+    File(syn::LitStr),
+}
+
+impl Parse for Request {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        if input.peek(syn::LitStr) {
+            Ok(Request::File(input.parse()?))
+        } else {
+            Ok(Request::Name(input.parse()?))
+        }
+    }
+}
+
 /// `messages!` for a module crate, or dimos-module's own call (which generates everything).
 pub fn expand(input: TokenStream2, dimos_module_itself: bool) -> syn::Result<TokenStream2> {
-    let paths = Punctuated::<syn::Path, syn::Token![,]>::parse_terminated.parse2(input)?;
+    let requests = Punctuated::<Request, syn::Token![,]>::parse_terminated.parse2(input)?;
     let mut requested = Vec::new();
-    for path in &paths {
-        let segments: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-        if segments.len() != 2 || path.leading_colon.is_some() {
-            return Err(syn::Error::new_spanned(
-                path,
-                "expected `package::Type`, e.g. `geometry_msgs::PoseStamped`",
-            ));
+    let mut registry = Registry::new();
+    let mut local_paths = Vec::new();
+    for request in &requests {
+        match request {
+            Request::Name(path) => {
+                let segments: Vec<String> =
+                    path.segments.iter().map(|s| s.ident.to_string()).collect();
+                if segments.len() != 2 || path.leading_colon.is_some() {
+                    return Err(syn::Error::new_spanned(
+                        path,
+                        "expected `package::Type` or a \"path/to/File.lcm\", e.g. `geometry_msgs::PoseStamped`",
+                    ));
+                }
+                requested.push((format!("{}.{}", segments[0], segments[1]), path));
+            }
+            Request::File(lit) => {
+                let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| {
+                    syn::Error::new_spanned(lit, "CARGO_MANIFEST_DIR is not set, so a relative .lcm path has nothing to be relative to")
+                })?;
+                let path = resolve_local_path(Path::new(&manifest_dir), &lit.value());
+                let structs =
+                    read_local_file(&path).map_err(|e| syn::Error::new_spanned(lit, e))?;
+                for s in structs {
+                    registry
+                        .add_local(s, &path)
+                        .map_err(|e| syn::Error::new_spanned(lit, e))?;
+                }
+                local_paths.push(path);
+            }
         }
-        requested.push((format!("{}.{}", segments[0], segments[1]), path));
     }
 
-    let mut registry = Registry::new();
     for (full_name, path) in &requested {
         registry
             .load(full_name)
             .map_err(|e| syn::Error::new_spanned(path, e))?;
     }
+    registry
+        .load_locals()
+        .map_err(|e| syn::Error::new(Span::call_site(), e))?;
 
     let shared: BTreeSet<String> = if dimos_module_itself {
         let mut asked: Vec<&str> = requested.iter().map(|(n, _)| n.as_str()).collect();
         asked.sort();
-        if asked != DIMOS_MODULE_MESSAGES {
+        if asked != DIMOS_MODULE_MESSAGES || !local_paths.is_empty() {
             return Err(syn::Error::new(
                 Span::call_site(),
                 format!(
@@ -83,7 +123,42 @@ pub fn expand(input: TokenStream2, dimos_module_itself: bool) -> syn::Result<Tok
         shared_registry.structs.into_keys().collect()
     };
 
-    Ok(registry.generate(&shared))
+    // Rebuild when a local .lcm changes.
+    let mut out = String::new();
+    for path in &local_paths {
+        let _ = writeln!(
+            out,
+            "const _: &[u8] = include_bytes!({:?});",
+            path.display().to_string()
+        );
+    }
+    let mut tokens: TokenStream2 = out.parse().expect("include_bytes! line does not tokenize");
+    tokens.extend(registry.generate(&shared));
+    Ok(tokens)
+}
+
+/// A `messages!` file path: relative to the calling crate's manifest dir, or absolute.
+fn resolve_local_path(manifest_dir: &Path, path: &str) -> PathBuf {
+    let joined = manifest_dir.join(path);
+    joined.canonicalize().unwrap_or(joined)
+}
+
+/// Every struct a local .lcm file defines; errors name the file (and line).
+fn read_local_file(path: &Path) -> Result<Vec<LcmStruct>, String> {
+    let source = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read message file {}: {e}", path.display()))?;
+    let structs = parse_source(&source).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(s) = structs.iter().find(|s| s.package.is_empty()) {
+        return Err(format!(
+            "{}: struct {} has no package; add e.g. `package my_robot_msgs;`",
+            path.display(),
+            s.name
+        ));
+    }
+    if structs.is_empty() {
+        return Err(format!("{} defines no struct", path.display()));
+    }
+    Ok(structs)
 }
 
 // ── AST ──────────────────────────────────────────────────────────────────────
@@ -125,13 +200,19 @@ impl LcmStruct {
 
 // ── Tokenizer ────────────────────────────────────────────────────────────────
 
-fn tokenize(source: &str) -> Result<Vec<String>, String> {
+/// Tokens, each with its 1-based line.
+fn tokenize(source: &str) -> Result<Vec<(String, usize)>, String> {
     let chars: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();
     let mut i = 0;
+    let mut line = 1;
     while i < chars.len() {
         let c = chars[i];
-        if c.is_whitespace() {
+        let start_line = line;
+        if c == '\n' {
+            line += 1;
+            i += 1;
+        } else if c.is_whitespace() {
             i += 1;
         } else if c == '/' && chars.get(i + 1) == Some(&'/') {
             while i < chars.len() && chars[i] != '\n' {
@@ -140,6 +221,9 @@ fn tokenize(source: &str) -> Result<Vec<String>, String> {
         } else if c == '/' && chars.get(i + 1) == Some(&'*') {
             i += 2;
             while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                if chars[i] == '\n' {
+                    line += 1;
+                }
                 i += 1;
             }
             i += 2;
@@ -148,14 +232,14 @@ fn tokenize(source: &str) -> Result<Vec<String>, String> {
             while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
                 i += 1;
             }
-            tokens.push(chars[start..i].iter().collect());
+            tokens.push((chars[start..i].iter().collect(), start_line));
         } else if c == '0' && matches!(chars.get(i + 1), Some('x') | Some('X')) {
             let start = i;
             i += 2;
             while i < chars.len() && chars[i].is_ascii_hexdigit() {
                 i += 1;
             }
-            tokens.push(chars[start..i].iter().collect());
+            tokens.push((chars[start..i].iter().collect(), start_line));
         } else if c.is_ascii_digit() {
             let start = i;
             while i < chars.len() && chars[i].is_ascii_digit() {
@@ -179,35 +263,44 @@ fn tokenize(source: &str) -> Result<Vec<String>, String> {
                     }
                 }
             }
-            tokens.push(chars[start..i].iter().collect());
+            tokens.push((chars[start..i].iter().collect(), start_line));
         } else if "{}[];,=.-".contains(c) {
-            tokens.push(c.to_string());
+            tokens.push((c.to_string(), start_line));
             i += 1;
         } else {
-            return Err(format!("unexpected character {c:?}"));
+            return Err(format!("line {line}: unexpected character {c:?}"));
         }
     }
     Ok(tokens)
 }
 
 struct Tokens {
-    tokens: Vec<String>,
+    tokens: Vec<(String, usize)>,
     pos: usize,
 }
 
 impl Tokens {
     fn peek(&self) -> Option<&str> {
-        self.tokens.get(self.pos).map(String::as_str)
+        self.tokens.get(self.pos).map(|(t, _)| t.as_str())
     }
 
     fn next(&mut self) -> Result<String, String> {
-        let tok = self
+        let (tok, _) = self
             .tokens
             .get(self.pos)
             .cloned()
             .ok_or_else(|| "unexpected end of file".to_string())?;
         self.pos += 1;
         Ok(tok)
+    }
+
+    /// Line of the token just read, where a parse error is.
+    fn line(&self) -> usize {
+        let i = self
+            .pos
+            .saturating_sub(1)
+            .min(self.tokens.len().saturating_sub(1));
+        self.tokens.get(i).map_or(1, |(_, line)| *line)
     }
 
     fn expect(&mut self, expected: &str) -> Result<(), String> {
@@ -307,6 +400,10 @@ fn parse_source(source: &str) -> Result<Vec<LcmStruct>, String> {
         tokens: tokenize(source)?,
         pos: 0,
     };
+    parse_items(&mut tok).map_err(|e| format!("line {}: {e}", tok.line()))
+}
+
+fn parse_items(tok: &mut Tokens) -> Result<Vec<LcmStruct>, String> {
     let mut package = String::new();
     let mut structs = Vec::new();
     while tok.peek().is_some() {
@@ -316,10 +413,10 @@ fn parse_source(source: &str) -> Result<Vec<LcmStruct>, String> {
                 package = tok.next()?;
                 tok.expect(";")?;
             }
-            "struct" => structs.push(parse_struct(&mut tok, &package)?),
+            "struct" => structs.push(parse_struct(tok, &package)?),
             // No enums in the current .lcm files; skip one like lcm_rust_gen.py did.
             "enum" => {
-                parse_struct(&mut tok, &package)?;
+                parse_struct(tok, &package)?;
             }
             other => return Err(format!("unexpected token: {other}")),
         }
@@ -369,16 +466,50 @@ fn compute_struct_hash(s: &LcmStruct) -> u64 {
 
 struct Registry {
     structs: BTreeMap<String, LcmStruct>,
+    /// Structs from the calling crate's own .lcm files, with the file each came from.
+    local: BTreeMap<String, (LcmStruct, PathBuf)>,
 }
 
 impl Registry {
     fn new() -> Self {
         Self {
             structs: BTreeMap::new(),
+            local: BTreeMap::new(),
         }
     }
 
-    /// Load `pkg.Name` and every type it includes.
+    /// Register a struct from a local file; it may not shadow a dimos message or another local one.
+    fn add_local(&mut self, s: LcmStruct, path: &Path) -> Result<(), String> {
+        let full_name = s.full_name();
+        if lcm_source(&s.package, &s.name).is_some() {
+            return Err(format!(
+                "{} defines {full_name}, which dimos already defines in {MESSAGES_DIR}/{}/{}.lcm; rename it or use another package",
+                path.display(),
+                s.package,
+                s.name
+            ));
+        }
+        if let Some((_, other)) = self.local.get(&full_name) {
+            return Err(format!(
+                "{full_name} is defined in both {} and {}",
+                other.display(),
+                path.display()
+            ));
+        }
+        self.local.insert(full_name, (s, path.to_path_buf()));
+        Ok(())
+    }
+
+    /// Load every local struct and what it includes.
+    fn load_locals(&mut self) -> Result<(), String> {
+        let names: Vec<String> = self.local.keys().cloned().collect();
+        for name in names {
+            self.load(&name)?;
+        }
+        Ok(())
+    }
+
+    /// Load `pkg.Name` (a local struct, else a dimos message) and every type it includes.
     fn load(&mut self, full_name: &str) -> Result<(), String> {
         if self.structs.contains_key(full_name) {
             return Ok(());
@@ -386,23 +517,37 @@ impl Registry {
         let (package, name) = full_name
             .split_once('.')
             .ok_or_else(|| format!("message type `{full_name}` has no package"))?;
-        let path = format!("{MESSAGES_DIR}/{package}/{name}.lcm");
-        let source = lcm_source(package, name)
-            .ok_or_else(|| format!("no message `{package}::{name}`: {path} does not exist"))?;
-        let parsed = parse_source(source).map_err(|e| format!("{path}: {e}"))?;
-        let found = parsed
-            .into_iter()
-            .find(|s| s.package == package && s.name == name)
-            .ok_or_else(|| format!("{path} does not define struct {name} in package {package}"))?;
+        let found = if let Some((s, _)) = self.local.get(full_name) {
+            s.clone()
+        } else {
+            let path = format!("{MESSAGES_DIR}/{package}/{name}.lcm");
+            let source = lcm_source(package, name).ok_or_else(|| {
+                format!("no message `{package}::{name}`: not in the listed .lcm files, and {path} does not exist")
+            })?;
+            let parsed = parse_source(source).map_err(|e| format!("{path}: {e}"))?;
+            parsed
+                .into_iter()
+                .find(|s| s.package == package && s.name == name)
+                .ok_or_else(|| {
+                    format!("{path} does not define struct {name} in package {package}")
+                })?
+        };
         let deps: Vec<String> = found
             .members
             .iter()
             .filter(|m| !is_primitive(&m.ty))
             .map(|m| qualified(&m.ty, package))
             .collect();
+        let source_file = self
+            .local
+            .get(full_name)
+            .map(|(_, p)| p.display().to_string());
         self.structs.insert(full_name.to_string(), found);
         for dep in deps {
-            self.load(&dep)?;
+            self.load(&dep).map_err(|e| match &source_file {
+                Some(file) => format!("{file}: {full_name} uses {dep}: {e}"),
+                None => e,
+            })?;
         }
         Ok(())
     }
@@ -1095,5 +1240,111 @@ mod tests {
         .is_ok());
         assert!(expand(quote!(PoseStamped), false).is_err());
         assert!(expand(quote!(geometry_msgs::Missing), false).is_err());
+    }
+
+    /// A fresh dir under the system temp dir with `files` written into it.
+    fn temp_dir_with(test_name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dimos_messages_macro_{test_name}_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn local_paths_resolve_against_the_manifest_dir() {
+        let dir = temp_dir_with("resolve", &[("A.lcm", "package p; struct A { int8_t x; }")]);
+        let canonical = dir.canonicalize().unwrap();
+        assert_eq!(resolve_local_path(&dir, "A.lcm"), canonical.join("A.lcm"));
+        let absolute = canonical.join("A.lcm");
+        assert_eq!(
+            resolve_local_path(Path::new("/elsewhere"), absolute.to_str().unwrap()),
+            absolute
+        );
+    }
+
+    #[test]
+    fn a_missing_local_file_names_its_absolute_path() {
+        let path = resolve_local_path(Path::new("/no/such/crate"), "msgs/Missing.lcm");
+        let err = read_local_file(&path).unwrap_err();
+        assert!(err.contains("/no/such/crate/msgs/Missing.lcm"), "{err}");
+    }
+
+    #[test]
+    fn a_local_parse_error_names_file_and_line() {
+        let dir = temp_dir_with(
+            "parse_error",
+            &[("Bad.lcm", "package p;\n\nstruct Bad {\n    int32_t x\n}\n")],
+        );
+        let err = read_local_file(&dir.join("Bad.lcm")).unwrap_err();
+        assert!(err.contains("Bad.lcm: line 5:"), "{err}");
+    }
+
+    #[test]
+    fn local_files_reference_each_other_and_dimos_types() {
+        let dir = temp_dir_with(
+            "cross_refs",
+            &[
+                ("Leg.lcm", "package my_robot_msgs;\nstruct Leg { std_msgs.Header header; double angle; }"),
+                ("Body.lcm", "package my_robot_msgs;\nstruct Body { int32_t n; Leg legs[n]; geometry_msgs.Pose pose; }"),
+            ],
+        );
+        let mut registry = Registry::new();
+        for name in ["Body.lcm", "Leg.lcm"] {
+            let path = dir.join(name);
+            for s in read_local_file(&path).unwrap() {
+                registry.add_local(s, &path).unwrap();
+            }
+        }
+        registry.load_locals().unwrap();
+        for name in [
+            "my_robot_msgs.Body",
+            "my_robot_msgs.Leg",
+            "std_msgs.Header",
+            "geometry_msgs.Pose",
+        ] {
+            assert!(registry.structs.contains_key(name), "{name} not loaded");
+        }
+        syn::parse2::<syn::File>(registry.generate(&BTreeSet::new())).unwrap();
+    }
+
+    #[test]
+    fn a_local_type_may_not_shadow_a_dimos_type() {
+        let dir = temp_dir_with(
+            "collision",
+            &[(
+                "Header.lcm",
+                "package std_msgs;\nstruct Header { int32_t seq; }",
+            )],
+        );
+        let path = dir.join("Header.lcm");
+        let mut registry = Registry::new();
+        let s = read_local_file(&path).unwrap().remove(0);
+        let err = registry.add_local(s, &path).unwrap_err();
+        assert!(
+            err.contains("Header.lcm defines std_msgs.Header")
+                && err.contains("std_msgs/Header.lcm"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_reference_in_a_local_file_names_the_file() {
+        let dir = temp_dir_with(
+            "unknown_ref",
+            &[("A.lcm", "package p;\nstruct A { Nope b; }")],
+        );
+        let path = dir.join("A.lcm");
+        let mut registry = Registry::new();
+        registry
+            .add_local(read_local_file(&path).unwrap().remove(0), &path)
+            .unwrap();
+        let err = registry.load_locals().unwrap_err();
+        assert!(err.contains("A.lcm: p.A uses p.Nope"), "{err}");
     }
 }
