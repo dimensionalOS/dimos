@@ -35,10 +35,10 @@ from dimos.core.coordination.blueprints import (
     config_defaults,
 )
 from dimos.core.coordination.module_coordinator import BlueprintStoppedError, ModuleCoordinator
-from dimos.core.hardware_files import HARDWARE_USD
 from dimos.core.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.core.stream import IO
 from dimos.core.tf_module import TfModule, TfModuleConfig
+from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.std_msgs.String import String
