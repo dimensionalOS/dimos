@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use dimos_msgs::control_msgs::ControlValues;
+dimos_module::messages!(control_msgs::ControlValues);
+
+use crate::control_msgs::ControlValues;
 
 #[test]
 fn control_values_matches_python_wire_fixture() {

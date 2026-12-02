@@ -14,9 +14,15 @@
 
 //! Round-trip encode/decode tests for generated LCM types.
 
-use dimos_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
-use dimos_msgs::sensor_msgs::Imu;
-use dimos_msgs::std_msgs::Header;
+dimos_module::messages!(
+    geometry_msgs::PoseWithCovariance,
+    sensor_msgs::Imu,
+    std_msgs::Header
+);
+
+use crate::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
+use crate::sensor_msgs::Imu;
+use crate::std_msgs::Header;
 
 #[test]
 fn vector3_round_trip() {
@@ -54,7 +60,7 @@ fn pose_round_trip() {
 fn header_with_string_round_trip() {
     let original = Header {
         seq: 42,
-        stamp: dimos_msgs::std_msgs::Time {
+        stamp: crate::std_msgs::Time {
             sec: 1234,
             nsec: 5678,
         },
@@ -130,4 +136,16 @@ fn hash_mismatch_returns_error() {
     // Try to decode as Pose (different hash) — should fail
     let result = Pose::decode(&encoded);
     assert!(result.is_err());
+}
+
+#[test]
+fn types_dimos_module_takes_are_shared_not_copied() {
+    // Header is one of dimos-module's own types, so messages! re-exports it.
+    let header: dimos_module::msgs::std_msgs::Header = Header::default();
+    let original = PoseWithCovariance::default();
+    assert_eq!(header, Header::default());
+    assert_eq!(
+        PoseWithCovariance::decode(&original.encode()).unwrap(),
+        original
+    );
 }

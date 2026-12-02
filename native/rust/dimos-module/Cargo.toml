@@ -11,7 +11,6 @@ license = "Apache-2.0"
 async-channel = "2"
 byteorder = "1"
 dimos-module-macros = { version = "=0.1.0", path = "../dimos-module-macros" }
-dimos-msgs = { version = "=0.1.0", path = "../dimos-msgs" }
 nalgebra = "0.35.0"
 rayon = "1"
 socket2 = { version = "0.5", features = ["all"] }

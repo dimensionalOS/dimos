@@ -17,6 +17,27 @@ use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{parse_macro_input, Data, DeriveInput, Field, Fields, Ident, Path, Type};
 
+mod messages;
+
+/// `messages!(geometry_msgs::PoseStamped, ...)`: one `pub mod <pkg>` per package with those types and all they include, generated from dimos/messages; call it once per crate.
+#[proc_macro]
+pub fn messages(input: TokenStream) -> TokenStream {
+    match messages::expand(input.into(), false) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
+/// dimos-module's own `messages!`: generates its types instead of re-exporting them.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __dimos_module_messages(input: TokenStream) -> TokenStream {
+    match messages::expand(input.into(), true) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
 #[proc_macro_derive(Module, attributes(input, output, io, config, tf, module))]
 pub fn derive_module(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

@@ -1,0 +1,1100 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `messages!`: Rust types for dimos/messages/*.lcm, byte-compatible with lcm-gen (and so Python).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use proc_macro2::{Span, TokenStream as TokenStream2};
+use syn::parse::Parser;
+use syn::punctuated::Punctuated;
+
+/// dimos-module generates these (and what they include); everyone else re-exports them so they fit its APIs.
+const DIMOS_MODULE_MESSAGES: &[&str] = &[
+    "sensor_msgs.PointCloud2",
+    "std_msgs.Time",
+    "tf2_msgs.TFMessage",
+];
+
+// MESSAGES_DIR and LCM_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
+include!(concat!(env!("OUT_DIR"), "/lcm_files.rs"));
+
+fn lcm_source(package: &str, name: &str) -> Option<&'static str> {
+    let key = format!("{package}/{name}");
+    LCM_FILES
+        .binary_search_by(|(k, _)| k.cmp(&key.as_str()))
+        .ok()
+        .map(|i| LCM_FILES[i].1)
+}
+
+/// `messages!` for a module crate, or dimos-module's own call (which generates everything).
+pub fn expand(input: TokenStream2, dimos_module_itself: bool) -> syn::Result<TokenStream2> {
+    let paths = Punctuated::<syn::Path, syn::Token![,]>::parse_terminated.parse2(input)?;
+    let mut requested = Vec::new();
+    for path in &paths {
+        let segments: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        if segments.len() != 2 || path.leading_colon.is_some() {
+            return Err(syn::Error::new_spanned(
+                path,
+                "expected `package::Type`, e.g. `geometry_msgs::PoseStamped`",
+            ));
+        }
+        requested.push((format!("{}.{}", segments[0], segments[1]), path));
+    }
+
+    let mut registry = Registry::new();
+    for (full_name, path) in &requested {
+        registry
+            .load(full_name)
+            .map_err(|e| syn::Error::new_spanned(path, e))?;
+    }
+
+    let shared: BTreeSet<String> = if dimos_module_itself {
+        let mut asked: Vec<&str> = requested.iter().map(|(n, _)| n.as_str()).collect();
+        asked.sort();
+        if asked != DIMOS_MODULE_MESSAGES {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                format!(
+                    "dimos-module's messages must match DIMOS_MODULE_MESSAGES in dimos-module-macros: {DIMOS_MODULE_MESSAGES:?}"
+                ),
+            ));
+        }
+        BTreeSet::new()
+    } else {
+        let mut shared_registry = Registry::new();
+        for name in DIMOS_MODULE_MESSAGES {
+            shared_registry
+                .load(name)
+                .map_err(|e| syn::Error::new(Span::call_site(), e))?;
+        }
+        shared_registry.structs.into_keys().collect()
+    };
+
+    Ok(registry.generate(&shared))
+}
+
+// ── AST ──────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct LcmDimension {
+    size: String,
+    is_constant: bool,
+}
+
+#[derive(Debug, Clone)]
+struct LcmMember {
+    ty: String,
+    name: String,
+    dimensions: Vec<LcmDimension>,
+}
+
+#[derive(Debug, Clone)]
+struct LcmConstant {
+    ty: String,
+    name: String,
+    value: String,
+}
+
+#[derive(Debug, Clone)]
+struct LcmStruct {
+    package: String,
+    name: String,
+    members: Vec<LcmMember>,
+    constants: Vec<LcmConstant>,
+    hash: u64,
+}
+
+impl LcmStruct {
+    fn full_name(&self) -> String {
+        format!("{}.{}", self.package, self.name)
+    }
+}
+
+// ── Tokenizer ────────────────────────────────────────────────────────────────
+
+fn tokenize(source: &str) -> Result<Vec<String>, String> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i += 2;
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            tokens.push(chars[start..i].iter().collect());
+        } else if c == '0' && matches!(chars.get(i + 1), Some('x') | Some('X')) {
+            let start = i;
+            i += 2;
+            while i < chars.len() && chars[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            tokens.push(chars[start..i].iter().collect());
+        } else if c.is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            if chars.get(i) == Some(&'.') {
+                i += 1;
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if matches!(chars.get(i), Some('e') | Some('E')) {
+                let mut j = i + 1;
+                if matches!(chars.get(j), Some('+') | Some('-')) {
+                    j += 1;
+                }
+                if chars.get(j).is_some_and(|d| d.is_ascii_digit()) {
+                    i = j;
+                    while i < chars.len() && chars[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
+            }
+            tokens.push(chars[start..i].iter().collect());
+        } else if "{}[];,=.-".contains(c) {
+            tokens.push(c.to_string());
+            i += 1;
+        } else {
+            return Err(format!("unexpected character {c:?}"));
+        }
+    }
+    Ok(tokens)
+}
+
+struct Tokens {
+    tokens: Vec<String>,
+    pos: usize,
+}
+
+impl Tokens {
+    fn peek(&self) -> Option<&str> {
+        self.tokens.get(self.pos).map(String::as_str)
+    }
+
+    fn next(&mut self) -> Result<String, String> {
+        let tok = self
+            .tokens
+            .get(self.pos)
+            .cloned()
+            .ok_or_else(|| "unexpected end of file".to_string())?;
+        self.pos += 1;
+        Ok(tok)
+    }
+
+    fn expect(&mut self, expected: &str) -> Result<(), String> {
+        let tok = self.next()?;
+        if tok != expected {
+            return Err(format!("expected '{expected}', got '{tok}'"));
+        }
+        Ok(())
+    }
+}
+
+// ── Parser ───────────────────────────────────────────────────────────────────
+
+fn parse_qualified_name(tok: &mut Tokens) -> Result<String, String> {
+    let mut name = tok.next()?;
+    while tok.peek() == Some(".") {
+        tok.next()?;
+        name += ".";
+        name += &tok.next()?;
+    }
+    Ok(name)
+}
+
+fn parse_member(tok: &mut Tokens) -> Result<LcmMember, String> {
+    let ty = parse_qualified_name(tok)?;
+    let name = tok.next()?;
+    let mut dimensions = Vec::new();
+    while tok.peek() == Some("[") {
+        tok.next()?;
+        let size = tok.next()?;
+        tok.expect("]")?;
+        let is_constant = !size.is_empty() && size.chars().all(|c| c.is_ascii_digit());
+        dimensions.push(LcmDimension { size, is_constant });
+    }
+    tok.expect(";")?;
+    Ok(LcmMember {
+        ty,
+        name,
+        dimensions,
+    })
+}
+
+fn parse_constants(tok: &mut Tokens) -> Result<Vec<LcmConstant>, String> {
+    let ty = tok.next()?;
+    let mut constants = Vec::new();
+    loop {
+        let name = tok.next()?;
+        tok.expect("=")?;
+        let mut value = tok.next()?;
+        if value == "-" {
+            value = format!("-{}", tok.next()?);
+        }
+        constants.push(LcmConstant {
+            ty: ty.clone(),
+            name,
+            value,
+        });
+        if tok.peek() != Some(",") {
+            break;
+        }
+        tok.next()?;
+    }
+    tok.expect(";")?;
+    Ok(constants)
+}
+
+fn parse_struct(tok: &mut Tokens, package: &str) -> Result<LcmStruct, String> {
+    let name = tok.next()?;
+    tok.expect("{")?;
+    let mut members = Vec::new();
+    let mut constants = Vec::new();
+    while tok.peek() != Some("}") {
+        if tok.peek().is_none() {
+            return Err(format!("struct {name} is missing its closing '}}'"));
+        }
+        if tok.peek() == Some("const") {
+            tok.next()?;
+            constants.extend(parse_constants(tok)?);
+        } else {
+            members.push(parse_member(tok)?);
+        }
+    }
+    tok.expect("}")?;
+    let mut s = LcmStruct {
+        package: package.to_string(),
+        name,
+        members,
+        constants,
+        hash: 0,
+    };
+    s.hash = compute_struct_hash(&s);
+    Ok(s)
+}
+
+fn parse_source(source: &str) -> Result<Vec<LcmStruct>, String> {
+    let mut tok = Tokens {
+        tokens: tokenize(source)?,
+        pos: 0,
+    };
+    let mut package = String::new();
+    let mut structs = Vec::new();
+    while tok.peek().is_some() {
+        let token = tok.next()?;
+        match token.as_str() {
+            "package" => {
+                package = tok.next()?;
+                tok.expect(";")?;
+            }
+            "struct" => structs.push(parse_struct(&mut tok, &package)?),
+            // No enums in the current .lcm files; skip one like lcm_rust_gen.py did.
+            "enum" => {
+                parse_struct(&mut tok, &package)?;
+            }
+            other => return Err(format!("unexpected token: {other}")),
+        }
+    }
+    Ok(structs)
+}
+
+// ── Hash ─────────────────────────────────────────────────────────────────────
+// lcm-gen's fingerprint, in signed i64 arithmetic (arithmetic right shift).
+
+const LCM_PRIMITIVES: &[&str] = &[
+    "int8_t", "int16_t", "int32_t", "int64_t", "float", "double", "string", "boolean", "byte",
+];
+
+fn is_primitive(t: &str) -> bool {
+    LCM_PRIMITIVES.contains(&t)
+}
+
+fn hash_update(v: i64, c: i64) -> i64 {
+    ((v << 8) ^ (v >> 55)).wrapping_add(c)
+}
+
+fn hash_string_update(mut v: i64, s: &str) -> i64 {
+    v = hash_update(v, s.len() as i64);
+    for ch in s.chars() {
+        v = hash_update(v, ch as i64);
+    }
+    v
+}
+
+fn compute_struct_hash(s: &LcmStruct) -> u64 {
+    let mut v: i64 = 0x12345678;
+    for member in &s.members {
+        v = hash_string_update(v, &member.name);
+        if is_primitive(&member.ty) {
+            v = hash_string_update(v, &member.ty);
+        }
+        v = hash_update(v, member.dimensions.len() as i64);
+        for dim in &member.dimensions {
+            v = hash_update(v, if dim.is_constant { 0 } else { 1 });
+            v = hash_string_update(v, &dim.size);
+        }
+    }
+    v as u64
+}
+
+// ── Loading ──────────────────────────────────────────────────────────────────
+
+struct Registry {
+    structs: BTreeMap<String, LcmStruct>,
+}
+
+impl Registry {
+    fn new() -> Self {
+        Self {
+            structs: BTreeMap::new(),
+        }
+    }
+
+    /// Load `pkg.Name` and every type it includes.
+    fn load(&mut self, full_name: &str) -> Result<(), String> {
+        if self.structs.contains_key(full_name) {
+            return Ok(());
+        }
+        let (package, name) = full_name
+            .split_once('.')
+            .ok_or_else(|| format!("message type `{full_name}` has no package"))?;
+        let path = format!("{MESSAGES_DIR}/{package}/{name}.lcm");
+        let source = lcm_source(package, name)
+            .ok_or_else(|| format!("no message `{package}::{name}`: {path} does not exist"))?;
+        let parsed = parse_source(source).map_err(|e| format!("{path}: {e}"))?;
+        let found = parsed
+            .into_iter()
+            .find(|s| s.package == package && s.name == name)
+            .ok_or_else(|| format!("{path} does not define struct {name} in package {package}"))?;
+        let deps: Vec<String> = found
+            .members
+            .iter()
+            .filter(|m| !is_primitive(&m.ty))
+            .map(|m| qualified(&m.ty, package))
+            .collect();
+        self.structs.insert(full_name.to_string(), found);
+        for dep in deps {
+            self.load(&dep)?;
+        }
+        Ok(())
+    }
+
+    /// `pub mod <pkg>` per loaded package; `shared` types are re-exported from `::dimos_module::msgs`.
+    fn generate(&self, shared: &BTreeSet<String>) -> TokenStream2 {
+        let mut packages: BTreeMap<&str, Vec<&LcmStruct>> = BTreeMap::new();
+        for s in self.structs.values() {
+            packages.entry(s.package.as_str()).or_default().push(s);
+        }
+        let mut out = String::new();
+        for (package, structs) in &packages {
+            let _ = writeln!(
+                out,
+                "#[allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, unused_imports, clippy::all)]\npub mod {package} {{"
+            );
+            for s in structs {
+                if shared.contains(&s.full_name()) {
+                    let _ = writeln!(out, "pub use ::dimos_module::msgs::{package}::{};", s.name);
+                    continue;
+                }
+                let snake = to_snake_case(&s.name);
+                let _ = writeln!(out, "mod {snake} {{\n{}\n}}", gen_struct(s));
+                let _ = writeln!(out, "pub use self::{snake}::{};", s.name);
+            }
+            out.push_str("}\n");
+        }
+        out.parse()
+            .expect("dimos_module::messages! generated code that does not tokenize")
+    }
+}
+
+/// `pkg.Name` for a member type, which may name a type in its own package without one.
+fn qualified(member_type: &str, current_pkg: &str) -> String {
+    if member_type.contains('.') {
+        member_type.to_string()
+    } else {
+        format!("{current_pkg}.{member_type}")
+    }
+}
+
+// ── Rust code generation (the structs lcm_rust_gen.py used to emit) ─────────
+
+const RUST_KEYWORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
+    "unsafe", "use", "where", "while", "yield", "box",
+];
+
+fn rust_field_name(name: &str) -> String {
+    if RUST_KEYWORDS.contains(&name) {
+        format!("r#{name}")
+    } else {
+        name.to_string()
+    }
+}
+
+fn to_snake_case(name: &str) -> String {
+    // ([A-Z]+)([A-Z][a-z]) -> \1_\2, then ([a-z0-9])([A-Z]) -> \1_\2, then lowercase.
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() {
+            let prev = chars[i - 1];
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
+            if prev.is_ascii_lowercase()
+                || prev.is_ascii_digit()
+                || (prev.is_ascii_uppercase() && next_lower)
+            {
+                out.push('_');
+            }
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+fn rust_type(lcm_type: &str) -> &str {
+    match lcm_type {
+        "int8_t" => "i8",
+        "int16_t" => "i16",
+        "int32_t" => "i32",
+        "int64_t" => "i64",
+        "float" => "f32",
+        "double" => "f64",
+        "string" => "::std::string::String",
+        "boolean" => "bool",
+        "byte" => "u8",
+        other => other,
+    }
+}
+
+fn primitive_size(lcm_type: &str) -> usize {
+    match lcm_type {
+        "int8_t" | "byte" | "boolean" => 1,
+        "int16_t" => 2,
+        "int32_t" | "float" => 4,
+        "int64_t" | "double" => 8,
+        _ => 0,
+    }
+}
+
+/// Path to a struct type from inside its generated `mod <snake>` (two levels below the caller).
+fn struct_ref_type(member_type: &str, current_pkg: &str) -> String {
+    let full = qualified(member_type, current_pkg);
+    let (pkg, name) = full.rsplit_once('.').unwrap();
+    format!("super::super::{pkg}::{name}")
+}
+
+fn member_rust_type(member: &LcmMember, pkg: &str) -> String {
+    let mut result = if is_primitive(&member.ty) {
+        rust_type(&member.ty).to_string()
+    } else {
+        struct_ref_type(&member.ty, pkg)
+    };
+    for dim in member.dimensions.iter().rev() {
+        result = if dim.is_constant {
+            format!("[{result}; {}]", dim.size)
+        } else {
+            format!("::std::vec::Vec<{result}>")
+        };
+    }
+    result
+}
+
+fn find_length_fields(s: &LcmStruct) -> BTreeSet<String> {
+    s.members
+        .iter()
+        .flat_map(|m| m.dimensions.iter())
+        .filter(|d| !d.is_constant)
+        .map(|d| d.size.clone())
+        .collect()
+}
+
+/// `[T; N]` only derives Default up to N = 32.
+fn needs_manual_default(s: &LcmStruct, length_fields: &BTreeSet<String>) -> bool {
+    s.members.iter().any(|m| {
+        !length_fields.contains(&m.name)
+            && m.dimensions
+                .iter()
+                .any(|d| d.is_constant && d.size.parse::<usize>().unwrap_or(0) > 32)
+    })
+}
+
+fn gen_struct(s: &LcmStruct) -> String {
+    let mut l: Vec<String> = Vec::new();
+    let length_fields = find_length_fields(s);
+    let manual_default = needs_manual_default(s, &length_fields);
+
+    l.push(
+        "use ::dimos_module::__private::byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};"
+            .into(),
+    );
+    l.push("use ::std::io::{self, Read, Write, Cursor};".into());
+    l.push("use ::std::sync::OnceLock;".into());
+    l.push(if manual_default {
+        "#[derive(Debug, Clone, PartialEq)]".into()
+    } else {
+        "#[derive(Debug, Clone, Default, PartialEq)]".into()
+    });
+    l.push(format!("pub struct {} {{", s.name));
+    for m in &s.members {
+        if length_fields.contains(&m.name) {
+            continue;
+        }
+        l.push(format!(
+            "    pub {}: {},",
+            rust_field_name(&m.name),
+            member_rust_type(m, &s.package)
+        ));
+    }
+    l.push("}".into());
+
+    if manual_default {
+        l.push(format!("impl Default for {} {{", s.name));
+        l.push("    fn default() -> Self {".into());
+        l.push("        Self {".into());
+        for m in &s.members {
+            if length_fields.contains(&m.name) {
+                continue;
+            }
+            l.push(format!(
+                "            {}: {},",
+                rust_field_name(&m.name),
+                gen_default_value(m, &s.package)
+            ));
+        }
+        l.push("        }".into());
+        l.push("    }".into());
+        l.push("}".into());
+    }
+
+    l.push(format!("impl {} {{", s.name));
+    l.push(format!(
+        "    pub const HASH: i64 = 0x{:016X}u64 as i64;",
+        s.hash
+    ));
+    l.push(format!("    pub const NAME: &str = \"{}\";", s.full_name()));
+    for c in &s.constants {
+        l.push(format!(
+            "    pub const {}: {} = {};",
+            c.name,
+            rust_type(&c.ty),
+            c.value
+        ));
+    }
+    l.push("    fn packed_fingerprint() -> u64 {".into());
+    l.push("        static CACHE: OnceLock<u64> = OnceLock::new();".into());
+    l.push(
+        "        *CACHE.get_or_init(|| Self::hash_recursive(&mut ::std::vec::Vec::new()))".into(),
+    );
+    l.push("    }".into());
+    gen_hash_recursive(&mut l, s, &length_fields);
+    gen_encode(&mut l);
+    gen_decode(&mut l);
+    gen_encode_one(&mut l, s, &length_fields);
+    gen_decode_one(&mut l, s, &length_fields);
+    gen_encoded_size(&mut l, s, &length_fields);
+    l.push("}".into());
+    l.join("\n")
+}
+
+fn primitive_zero(lcm_type: &str) -> &'static str {
+    match lcm_type {
+        "int8_t" => "0i8",
+        "int16_t" => "0i16",
+        "int32_t" => "0i32",
+        "int64_t" => "0i64",
+        "float" => "0.0f32",
+        "double" => "0.0f64",
+        "byte" => "0u8",
+        "boolean" => "false",
+        "string" => "::std::string::String::new()",
+        _ => "Default::default()",
+    }
+}
+
+fn gen_default_value(m: &LcmMember, pkg: &str) -> String {
+    if m.dimensions.iter().any(|d| !d.is_constant) {
+        return "::std::vec::Vec::new()".into();
+    }
+    let mut result = if is_primitive(&m.ty) {
+        primitive_zero(&m.ty).to_string()
+    } else {
+        format!("<{}>::default()", struct_ref_type(&m.ty, pkg))
+    };
+    for dim in m.dimensions.iter().rev() {
+        result = format!("[{result}; {}]", dim.size);
+    }
+    result
+}
+
+fn gen_hash_recursive(l: &mut Vec<String>, s: &LcmStruct, length_fields: &BTreeSet<String>) {
+    let nested: Vec<String> = s
+        .members
+        .iter()
+        .filter(|m| !length_fields.contains(&m.name) && !is_primitive(&m.ty))
+        .map(|m| struct_ref_type(&m.ty, &s.package))
+        .collect();
+    l.push("    #[doc(hidden)]".into());
+    l.push("    pub fn hash_recursive(parents: &mut ::std::vec::Vec<u64>) -> u64 {".into());
+    l.push("        let self_hash = Self::HASH as u64;".into());
+    l.push("        if parents.contains(&self_hash) {".into());
+    l.push("            return 0;".into());
+    l.push("        }".into());
+    l.push("        parents.push(self_hash);".into());
+    if nested.is_empty() {
+        l.push("        let tmphash = self_hash;".into());
+    } else {
+        l.push("        let mut tmphash = self_hash;".into());
+        for nt in nested {
+            l.push(format!(
+                "        tmphash = tmphash.wrapping_add({nt}::hash_recursive(parents));"
+            ));
+        }
+    }
+    l.push("        parents.pop();".into());
+    l.push("        tmphash.rotate_left(1)".into());
+    l.push("    }".into());
+}
+
+fn gen_encode(l: &mut Vec<String>) {
+    l.push("    pub fn encode(&self) -> ::std::vec::Vec<u8> {".into());
+    l.push("        let mut buf = ::std::vec::Vec::with_capacity(8 + self.encoded_size());".into());
+    l.push("        buf.write_u64::<BigEndian>(Self::packed_fingerprint()).unwrap();".into());
+    l.push("        self.encode_one(&mut buf).unwrap();".into());
+    l.push("        buf".into());
+    l.push("    }".into());
+}
+
+fn gen_decode(l: &mut Vec<String>) {
+    l.push("    pub fn decode(data: &[u8]) -> io::Result<Self> {".into());
+    l.push("        let mut cursor = Cursor::new(data);".into());
+    l.push("        let hash = cursor.read_u64::<BigEndian>()?;".into());
+    l.push("        let expected = Self::packed_fingerprint();".into());
+    l.push("        if hash != expected {".into());
+    l.push("            return Err(io::Error::new(io::ErrorKind::InvalidData,".into());
+    l.push("                format!(\"Hash mismatch: expected {:016x}, got {:016x}\", expected, hash)));".into());
+    l.push("        }".into());
+    l.push("        Self::decode_one(&mut cursor)".into());
+    l.push("    }".into());
+}
+
+fn gen_encode_one(l: &mut Vec<String>, s: &LcmStruct, length_fields: &BTreeSet<String>) {
+    let buf_name = if s.members.is_empty() { "_buf" } else { "buf" };
+    l.push(format!(
+        "    pub fn encode_one<W: Write>(&self, {buf_name}: &mut W) -> io::Result<()> {{"
+    ));
+    for m in &s.members {
+        if length_fields.contains(&m.name) {
+            let vec_member = s.members.iter().find(|v| {
+                v.dimensions
+                    .iter()
+                    .any(|d| !d.is_constant && d.size == m.name)
+            });
+            if let Some(v) = vec_member {
+                l.push(format!(
+                    "        buf.write_i32::<BigEndian>(self.{}.len() as i32)?;",
+                    rust_field_name(&v.name)
+                ));
+            }
+            continue;
+        }
+        let accessor = format!("self.{}", rust_field_name(&m.name));
+        if m.dimensions.is_empty() {
+            gen_encode_primitive(l, &m.ty, &accessor, 2);
+        } else {
+            gen_encode_array(l, m, &accessor, 2, 0);
+        }
+    }
+    l.push("        Ok(())".into());
+    l.push("    }".into());
+}
+
+fn gen_encode_primitive(l: &mut Vec<String>, lcm_type: &str, source: &str, indent: usize) {
+    let ind = "    ".repeat(indent);
+    match lcm_type {
+        "int8_t" => l.push(format!("{ind}buf.write_i8({source})?;")),
+        "byte" => l.push(format!("{ind}buf.write_u8({source})?;")),
+        "boolean" => l.push(format!(
+            "{ind}buf.write_i8(if {source} {{ 1 }} else {{ 0 }})?;"
+        )),
+        "int16_t" => l.push(format!("{ind}buf.write_i16::<BigEndian>({source})?;")),
+        "int32_t" => l.push(format!("{ind}buf.write_i32::<BigEndian>({source})?;")),
+        "int64_t" => l.push(format!("{ind}buf.write_i64::<BigEndian>({source})?;")),
+        "float" => l.push(format!("{ind}buf.write_f32::<BigEndian>({source})?;")),
+        "double" => l.push(format!("{ind}buf.write_f64::<BigEndian>({source})?;")),
+        "string" => {
+            l.push(format!("{ind}{{"));
+            l.push(format!("{ind}    let bytes = {source}.as_bytes();"));
+            l.push(format!(
+                "{ind}    buf.write_u32::<BigEndian>((bytes.len() + 1) as u32)?;"
+            ));
+            l.push(format!("{ind}    buf.write_all(bytes)?;"));
+            l.push(format!("{ind}    buf.write_u8(0)?;"));
+            l.push(format!("{ind}}}"));
+        }
+        _ => l.push(format!("{ind}{source}.encode_one(buf)?;")),
+    }
+}
+
+fn gen_encode_array(
+    l: &mut Vec<String>,
+    m: &LcmMember,
+    source: &str,
+    indent: usize,
+    dim_idx: usize,
+) {
+    let ind = "    ".repeat(indent);
+    let is_last = dim_idx == m.dimensions.len() - 1;
+    let loop_var = format!("v{dim_idx}");
+    if m.ty == "byte" && is_last {
+        l.push(format!("{ind}buf.write_all(&{source}[..])?;"));
+        return;
+    }
+    l.push(format!("{ind}for {loop_var} in {source}.iter() {{"));
+    if is_last {
+        if is_primitive(&m.ty) && m.ty != "string" {
+            gen_encode_primitive(l, &m.ty, &format!("*{loop_var}"), indent + 1);
+        } else {
+            gen_encode_primitive(l, &m.ty, &loop_var, indent + 1);
+        }
+    } else {
+        gen_encode_array(l, m, &loop_var, indent + 1, dim_idx + 1);
+    }
+    l.push(format!("{ind}}}"));
+}
+
+fn gen_decode_one(l: &mut Vec<String>, s: &LcmStruct, length_fields: &BTreeSet<String>) {
+    let buf_name = if s.members.is_empty() { "_buf" } else { "buf" };
+    l.push(format!(
+        "    pub fn decode_one<R: Read>({buf_name}: &mut R) -> io::Result<Self> {{"
+    ));
+    for m in &s.members {
+        if length_fields.contains(&m.name) {
+            l.push(format!(
+                "        let {} = buf.read_i32::<BigEndian>()? as usize;",
+                m.name
+            ));
+        } else {
+            let var = rust_field_name(&m.name);
+            if m.dimensions.is_empty() {
+                gen_decode_primitive(l, &m.ty, &var, &s.package, 2);
+            } else {
+                gen_decode_array(l, m, &s.package, &var, 2, 0);
+            }
+        }
+    }
+    l.push("        Ok(Self {".into());
+    for m in &s.members {
+        if !length_fields.contains(&m.name) {
+            l.push(format!("            {},", rust_field_name(&m.name)));
+        }
+    }
+    l.push("        })".into());
+    l.push("    }".into());
+}
+
+fn gen_decode_primitive(l: &mut Vec<String>, lcm_type: &str, var: &str, pkg: &str, indent: usize) {
+    let ind = "    ".repeat(indent);
+    match lcm_type {
+        "int8_t" => l.push(format!("{ind}let {var} = buf.read_i8()?;")),
+        "byte" => l.push(format!("{ind}let {var} = buf.read_u8()?;")),
+        "boolean" => l.push(format!("{ind}let {var} = buf.read_i8()? != 0;")),
+        "int16_t" => l.push(format!("{ind}let {var} = buf.read_i16::<BigEndian>()?;")),
+        "int32_t" => l.push(format!("{ind}let {var} = buf.read_i32::<BigEndian>()?;")),
+        "int64_t" => l.push(format!("{ind}let {var} = buf.read_i64::<BigEndian>()?;")),
+        "float" => l.push(format!("{ind}let {var} = buf.read_f32::<BigEndian>()?;")),
+        "double" => l.push(format!("{ind}let {var} = buf.read_f64::<BigEndian>()?;")),
+        "string" => {
+            l.push(format!("{ind}let {var} = {{"));
+            l.push(format!(
+                "{ind}    let len = buf.read_u32::<BigEndian>()? as usize;"
+            ));
+            l.push(format!("{ind}    let mut bytes = ::std::vec![0u8; len];"));
+            l.push(format!("{ind}    buf.read_exact(&mut bytes)?;"));
+            l.push(format!(
+                "{ind}    ::std::string::String::from_utf8(bytes[..len - 1].to_vec())"
+            ));
+            l.push(format!(
+                "{ind}        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?"
+            ));
+            l.push(format!("{ind}}};"));
+        }
+        other => l.push(format!(
+            "{ind}let {var} = {}::decode_one(buf)?;",
+            struct_ref_type(other, pkg)
+        )),
+    }
+}
+
+fn gen_decode_array(
+    l: &mut Vec<String>,
+    m: &LcmMember,
+    pkg: &str,
+    var: &str,
+    indent: usize,
+    dim_idx: usize,
+) {
+    let ind = "    ".repeat(indent);
+    let dim = &m.dimensions[dim_idx];
+    let is_last = dim_idx == m.dimensions.len() - 1;
+    // A constant size, or the local holding the length field.
+    let size = &dim.size;
+
+    if m.ty == "byte" && is_last {
+        l.push(format!("{ind}let {var} = {{"));
+        if dim.is_constant {
+            l.push(format!("{ind}    let mut arr = [0u8; {size}];"));
+            l.push(format!("{ind}    buf.read_exact(&mut arr)?;"));
+            l.push(format!("{ind}    arr"));
+        } else {
+            l.push(format!("{ind}    let mut v = ::std::vec![0u8; {size}];"));
+            l.push(format!("{ind}    buf.read_exact(&mut v)?;"));
+            l.push(format!("{ind}    v"));
+        }
+        l.push(format!("{ind}}};"));
+        return;
+    }
+
+    let elem_var = format!("_elem_{dim_idx}");
+    if dim.is_constant {
+        let inner = format!("_arr_{dim_idx}");
+        l.push(format!("{ind}let {var} = {{"));
+        if is_last && is_primitive(&m.ty) && m.ty != "string" {
+            l.push(format!(
+                "{ind}    let mut {inner} = [{}; {size}];",
+                primitive_zero(&m.ty)
+            ));
+            l.push(format!("{ind}    for elem in {inner}.iter_mut() {{"));
+            gen_decode_primitive_assign(l, &m.ty, "elem", indent + 2);
+            l.push(format!("{ind}    }}"));
+            l.push(format!("{ind}    {inner}"));
+        } else {
+            l.push(format!(
+                "{ind}    let mut {inner} = ::std::vec::Vec::with_capacity({size});"
+            ));
+            l.push(format!("{ind}    for _ in 0..{size} {{"));
+            if is_last {
+                gen_decode_primitive(l, &m.ty, &elem_var, pkg, indent + 2);
+            } else {
+                gen_decode_array(l, m, pkg, &elem_var, indent + 2, dim_idx + 1);
+            }
+            l.push(format!("{ind}        {inner}.push({elem_var});"));
+            l.push(format!("{ind}    }}"));
+            l.push(format!(
+                "{ind}    <[_; {size}]>::try_from({inner}).unwrap()"
+            ));
+        }
+        l.push(format!("{ind}}};"));
+    } else {
+        l.push(format!("{ind}let {var} = {{"));
+        l.push(format!(
+            "{ind}    let mut v = ::std::vec::Vec::with_capacity({size});"
+        ));
+        l.push(format!("{ind}    for _ in 0..{size} {{"));
+        if is_last {
+            gen_decode_primitive(l, &m.ty, &elem_var, pkg, indent + 2);
+        } else {
+            gen_decode_array(l, m, pkg, &elem_var, indent + 2, dim_idx + 1);
+        }
+        l.push(format!("{ind}        v.push({elem_var});"));
+        l.push(format!("{ind}    }}"));
+        l.push(format!("{ind}    v"));
+        l.push(format!("{ind}}};"));
+    }
+}
+
+fn gen_decode_primitive_assign(l: &mut Vec<String>, lcm_type: &str, target: &str, indent: usize) {
+    let ind = "    ".repeat(indent);
+    let read = match lcm_type {
+        "int8_t" => "buf.read_i8()?",
+        "byte" => "buf.read_u8()?",
+        "boolean" => "buf.read_i8()? != 0",
+        "int16_t" => "buf.read_i16::<BigEndian>()?",
+        "int32_t" => "buf.read_i32::<BigEndian>()?",
+        "int64_t" => "buf.read_i64::<BigEndian>()?",
+        "float" => "buf.read_f32::<BigEndian>()?",
+        "double" => "buf.read_f64::<BigEndian>()?",
+        _ => return,
+    };
+    l.push(format!("{ind}*{target} = {read};"));
+}
+
+fn gen_encoded_size(l: &mut Vec<String>, s: &LcmStruct, length_fields: &BTreeSet<String>) {
+    l.push("    pub fn encoded_size(&self) -> usize {".into());
+    if s.members.is_empty() {
+        l.push("        0".into());
+        l.push("    }".into());
+        return;
+    }
+    l.push("        let mut size = 0usize;".into());
+    for m in &s.members {
+        if length_fields.contains(&m.name) {
+            l.push("        size += 4;".into());
+            continue;
+        }
+        let accessor = format!("self.{}", rust_field_name(&m.name));
+        if !m.dimensions.is_empty() {
+            gen_encoded_size_array(l, m, &accessor, 2, 0);
+        } else if m.ty == "string" {
+            l.push(format!("        size += 4 + {accessor}.len() + 1;"));
+        } else if is_primitive(&m.ty) {
+            l.push(format!("        size += {};", primitive_size(&m.ty)));
+        } else {
+            l.push(format!("        size += {accessor}.encoded_size();"));
+        }
+    }
+    l.push("        size".into());
+    l.push("    }".into());
+}
+
+fn gen_encoded_size_array(
+    l: &mut Vec<String>,
+    m: &LcmMember,
+    source: &str,
+    indent: usize,
+    dim_idx: usize,
+) {
+    let ind = "    ".repeat(indent);
+    let is_last = dim_idx == m.dimensions.len() - 1;
+    if is_last && m.ty == "string" {
+        let s = format!("s{dim_idx}");
+        l.push(format!("{ind}for {s} in {source}.iter() {{"));
+        l.push(format!("{ind}    size += 4 + {s}.len() + 1;"));
+        l.push(format!("{ind}}}"));
+    } else if is_last && m.ty == "byte" {
+        l.push(format!("{ind}size += {source}.len();"));
+    } else if is_last && is_primitive(&m.ty) {
+        l.push(format!(
+            "{ind}size += {source}.len() * {};",
+            primitive_size(&m.ty)
+        ));
+    } else if is_last {
+        let v = format!("v{dim_idx}");
+        l.push(format!("{ind}for {v} in {source}.iter() {{"));
+        l.push(format!("{ind}    size += {v}.encoded_size();"));
+        l.push(format!("{ind}}}"));
+    } else {
+        let v = format!("v{dim_idx}");
+        l.push(format!("{ind}for {v} in {source}.iter() {{"));
+        gen_encoded_size_array(l, m, &v, indent + 1, dim_idx + 1);
+        l.push(format!("{ind}}}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quote::quote;
+
+    fn load(name: &str) -> LcmStruct {
+        let mut registry = Registry::new();
+        registry.load(name).unwrap();
+        registry.structs[name].clone()
+    }
+
+    #[test]
+    fn fingerprints_match_lcm_gen() {
+        // HASH constants lcm_rust_gen.py emitted, which match lcm-gen's.
+        assert_eq!(load("std_msgs.Header").hash, 0xDBB33F5B4C19B8EA);
+        assert_eq!(load("geometry_msgs.PoseStamped").hash, 0xE10FEEBEC5C97663);
+        assert_eq!(load("control_msgs.ControlValues").hash, 0x98D9F64B18D5A4CF);
+        assert_eq!(load("sensor_msgs.CameraInfo").hash, 0xB4EA6258BC6D0702);
+        assert_eq!(load("std_msgs.String").hash, 0x90DF9B84CDCEAF0A);
+    }
+
+    #[test]
+    fn loads_included_types() {
+        let mut registry = Registry::new();
+        registry.load("geometry_msgs.PoseStamped").unwrap();
+        let names: Vec<&str> = registry.structs.keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            [
+                "geometry_msgs.Point",
+                "geometry_msgs.Pose",
+                "geometry_msgs.PoseStamped",
+                "geometry_msgs.Quaternion",
+                "std_msgs.Header",
+                "std_msgs.Time",
+            ]
+        );
+    }
+
+    #[test]
+    fn negative_constants_keep_their_sign() {
+        let s = load("sensor_msgs.NavSatStatus");
+        let no_fix = s
+            .constants
+            .iter()
+            .find(|c| c.name == "STATUS_NO_FIX")
+            .unwrap();
+        assert_eq!(no_fix.value, "-1");
+    }
+
+    #[test]
+    fn a_missing_type_names_its_path() {
+        let mut registry = Registry::new();
+        let err = registry.load("geometry_msgs.NoSuchType").unwrap_err();
+        assert!(err.contains("NoSuchType.lcm"), "{err}");
+    }
+
+    #[test]
+    fn snake_case_matches_the_python_generator() {
+        assert_eq!(to_snake_case("PoseStamped"), "pose_stamped");
+        assert_eq!(to_snake_case("TFMessage"), "tf_message");
+        assert_eq!(to_snake_case("UInt8MultiArray"), "u_int8_multi_array");
+        assert_eq!(to_snake_case("PointCloud2"), "point_cloud2");
+        assert_eq!(to_snake_case("CANopenState"), "ca_nopen_state");
+    }
+
+    #[test]
+    fn every_message_generates_tokens() {
+        let mut registry = Registry::new();
+        for (key, _) in LCM_FILES {
+            registry.load(&key.replace('/', ".")).unwrap();
+        }
+        assert!(registry.structs.len() > 200);
+        syn::parse2::<syn::File>(registry.generate(&BTreeSet::new())).unwrap();
+    }
+
+    #[test]
+    fn requests_parse_as_package_and_type() {
+        assert!(expand(
+            quote!(geometry_msgs::PoseStamped, nav_msgs::Odometry),
+            false
+        )
+        .is_ok());
+        assert!(expand(quote!(PoseStamped), false).is_err());
+        assert!(expand(quote!(geometry_msgs::Missing), false).is_err());
+    }
+}

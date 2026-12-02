@@ -493,7 +493,6 @@ dependencies = [
  "async-channel",
  "byteorder",
  "dimos-module-macros",
- "dimos-msgs",
  "nalgebra",
  "rayon",
  "serde",
@@ -515,13 +514,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.5",
-]
-
-[[package]]
-name = "dimos-msgs"
-version = "0.1.0"
-dependencies = [
- "byteorder",
 ]
 
 [[package]]
