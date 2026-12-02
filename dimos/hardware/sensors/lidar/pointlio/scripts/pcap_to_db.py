@@ -239,7 +239,7 @@ def _write_rrd(db_path: Path, odom_stream: str, lidar_stream: str, voxel: float)
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
     from dimos.visualization.rerun.init import rerun_init
 
-    store = SqliteStore(path=str(db_path), must_exist=True)
+    store = SqliteStore(path=str(db_path), read_only=True)
     try:
         odom = list(store.stream(odom_stream, Odometry).order_by("ts"))
         if not odom:

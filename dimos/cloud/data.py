@@ -146,22 +146,28 @@ class MultipartBackend:
                 path = Path(tmp) / f"{name}.tar"
                 with tarfile.open(path, "w") as tar:
                     tar.add(root, arcname=name)
-            manifest = _manifest(path)
+            source = path
+            if root is None and path.suffix != ".mcap" and _sqlite_streams(path) is not None:
+                source = Path(tmp) / "snapshot.db"
+                _snapshot_recording(path, source)
+            manifest = _manifest(source)
+            is_recording = path.suffix == ".mcap" or manifest is not None
             if bp := _blueprint(path):
                 manifest = dict(manifest or {}, blueprint=bp)
             # A file already carrying the codec's suffix uploads as-is; it must not be
             # stamped, or pull would decompress bytes we never compressed.
             compress = bool(self.codec_id) and path.suffix != codecs.suffix(self.codec_id)
+            filename = path.name + (codecs.suffix(self.codec_id) if compress else "")
             if compress:
-                _require_space(Path(tmp), path.stat().st_size)
-                artifact = Path(tmp) / (path.name + codecs.suffix(self.codec_id))
+                _require_space(Path(tmp), source.stat().st_size)
+                artifact = Path(tmp) / filename
                 tick("compress", 0, 0)
-                codecs.compress(self.codec_id, path, artifact)
+                codecs.compress(self.codec_id, source, artifact)
             else:
-                artifact = path
+                artifact = source
             size = artifact.stat().st_size
             spec = dict(
-                filename=artifact.name,
+                filename=filename,
                 size=size,
                 sha256=_sha256(artifact),
                 kind=kind,
@@ -177,8 +183,8 @@ class MultipartBackend:
                 return {
                     **create,
                     "skipped": True,
-                    "preview": self._preview(create["upload_id"], path, Path(tmp))
-                    if kind_of(path) == "recording"
+                    "preview": self._preview(create["upload_id"], source, Path(tmp))
+                    if is_recording
                     else None,
                 }
             uid = create["upload_id"]
@@ -219,23 +225,15 @@ class MultipartBackend:
                 **done,
                 "upload_id": uid,
                 "skipped": False,
-                "preview": self._preview(uid, path, Path(tmp))
-                if kind_of(path) == "recording"
-                else None,
+                "preview": self._preview(uid, source, Path(tmp)) if is_recording else None,
             }
 
     def _preview(self, upload_id: str, path: Path, tmp: Path) -> str:
-        """The console's spatial preview, built here while the recording is at hand.
-        A .db is built from a copy: the store opens read-write (WAL), and the user's
-        recording must stay byte-identical to what was uploaded; an .mcap opens
-        read-only. Best effort: the upload stands without it."""
+        """Build the console preview from the recording used for the upload."""
         try:
-            source, clip = path, tmp / "timelapse.mp4"
-            if path.suffix != ".mcap":
-                source = tmp / "preview.db"
-                shutil.copyfile(path, source)
+            clip = tmp / "timelapse.mp4"
             note = ""
-            with open_store(source) as store:
+            with open_store(path, read_only=True) as store:
                 doc = preview.build(store)
                 try:  # the preview stands without its clip
                     video = preview.timelapse(store, clip) if doc is not None else None
@@ -452,9 +450,24 @@ def _is_sidecar(path: Path) -> bool:
     return path.name.endswith(("-shm", "-wal", "-journal"))  # SQLite's own suffixes
 
 
+def _snapshot_recording(path: Path, dest: Path) -> None:
+    with contextlib.closing(sqlite3.connect(read_only_sqlite_uri(path), uri=True)) as conn:
+        conn.execute("BEGIN")
+        pages = conn.execute("PRAGMA page_count").fetchone()[0]
+        _require_space(dest.parent, pages * conn.execute("PRAGMA page_size").fetchone()[0])
+        wal = Path(f"{path.resolve()}-wal")
+        if wal.exists() and wal.stat().st_size:
+            with contextlib.closing(sqlite3.connect(dest)) as snapshot:
+                conn.backup(snapshot)
+        else:
+            # The read transaction pins these pages. Preserve the bytes of a standalone file.
+            shutil.copyfile(path, dest)
+
+
 def _sqlite_streams(db: Path) -> list[dict[str, Any]] | None:
+    uri = read_only_sqlite_uri(db)
     try:
-        with contextlib.closing(sqlite3.connect(read_only_sqlite_uri(db), uri=True)) as conn:
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
             rows = conn.execute("SELECT name, config FROM _streams").fetchall()
     except sqlite3.Error:
         return None
@@ -464,7 +477,7 @@ def _sqlite_streams(db: Path) -> list[dict[str, Any]] | None:
 def _store_streams(recording: Path) -> list[dict[str, Any]] | None:
     """What a recording that isn't a dimos sqlite database holds, asked of the store itself."""
     try:
-        with open_store(recording) as store:
+        with open_store(recording, read_only=True) as store:
             streams = []
             for name in store.list_streams():
                 try:

@@ -45,11 +45,13 @@ def rerun(
     The detached viewer stays open after this command exits.
     Close the viewer window separately; Ctrl+C and dimos stop will not close it.
     """
-    from dimos.memory.cli.dataset import AmbiguousDatasetError, open_dataset
+    # Load memory dependencies only when running the command.
+    from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
     from dimos.memory.cli.render import render_store
+    from dimos.memory.registry import InvalidRecordingError
 
     try:
-        store = open_dataset(path)
-    except (FileNotFoundError, AmbiguousDatasetError) as exc:
+        store = open_store(resolve_dataset(path), read_only=True)
+    except (FileNotFoundError, AmbiguousDatasetError, InvalidRecordingError) as exc:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
     render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)

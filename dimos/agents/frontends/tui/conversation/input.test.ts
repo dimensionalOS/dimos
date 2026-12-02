@@ -113,7 +113,7 @@ test("@ selection inserts ordinary paths and follows the conversation workspace"
     await complete();
     assert.equal(editor.getValue(), literal);
   }
-  editor.setWorkspace(join(root, "other"));
+  editor.setCompletions(join(root, "other"), ["help"]);
   editor.setValue("@an");
   await complete();
   assert.equal(editor.getValue(), "another.txt ");
@@ -184,7 +184,7 @@ test("@ offers files before live streams and keeps the catalog callback across w
     await complete(query);
     assert.equal(editor.getValue(), "stream://new_channel ");
   }
-  editor.setWorkspace(join(root, "other"));
+  editor.setCompletions(join(root, "other"), ["help"]);
   await complete("@new");
   assert.equal(editor.getValue(), "stream://new_channel ");
   await complete("@other");
@@ -267,11 +267,9 @@ test("stream selections preserve exact channel IDs as passive ordinary text", as
 test("skill completion and terminal commands share the real editor without changing submitted requests", async () => {
   initTheme("dark", false);
   const commands = slashCommands();
-  const editor = new PromptEditor(
-    new TuiMainScreen(new ProcessTerminal()),
-    [...commands.map((command) => command.name), "skill:help", "skill:dimensional"],
-    process.cwd(),
-  );
+  const names = commands.map((command) => command.name);
+  const editor = new PromptEditor(new TuiMainScreen(new ProcessTerminal()), names, process.cwd());
+  editor.setCompletions(process.cwd(), [...names, "skill:help", "skill:dimensional"]);
   let submitted = "";
   editor.onSubmit = (value) => {
     submitted = value;
