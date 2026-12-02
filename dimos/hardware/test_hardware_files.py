@@ -246,3 +246,35 @@ def test_the_provided_files_laid_out_by_uri_open_with_every_reference_resolving(
     _, _, unresolved = UsdUtils.ComputeAllDependencies(root)
     assert unresolved == []
     assert Usd.Stage.Open(root).GetPrimAtPath("/robot/arm/forearm")
+
+
+def test_a_nested_layer_left_an_lfs_pointer_is_pulled_before_it_is_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dimos.robot.assets.usd_utils import lfs
+
+    robot = _robot(tmp_path / "robot")
+    arm = tmp_path / "robot" / "parts" / "arm.usda"
+    arm.write_text(
+        arm.read_text().replace(
+            'def Xform "arm"\n{\n',
+            'def Xform "arm"\n{\n    def Xform "inner" (\n        prepend references = @inner.usda@\n    )\n    {\n    }\n',
+        )
+    )
+    part = tmp_path / "robot" / "parts" / "inner.usda"
+    content = b'#usda 1.0\n(\n    defaultPrim = "inner"\n)\n\ndef Xform "inner"\n{\n}\n'
+    # Reached only through arm.usda, so the root's own names do not include it.
+    part.write_text(
+        f"version https://git-lfs.github.com/spec/v1\noid sha256:{asset_hash(content).partition(':')[2]}\nsize {len(content)}\n"
+    )
+
+    def pull(paths: object) -> None:
+        for path in paths:  # type: ignore[attr-defined]
+            if Path(path) == part and lfs._is_lfs_pointer_file(part):
+                part.write_bytes(content)
+
+    monkeypatch.setattr(lfs, "pull_lfs_files", pull)
+    from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
+
+    files = HardwareFiles(resolve_usd_assets(robot.read_text(), str(robot.parent)))
+    assert files.reply("files/parts/inner.usda").data == content
