@@ -281,7 +281,6 @@ all_modules = {
     "front-camera": "dimos.teleop.hosted.blueprints.cloudflare.FrontCamera",
     "g1-collection-recorder": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1CollectionRecorder",
     "g1-connection": "dimos.robot.unitree.g1.connection.G1Connection",
-    "g1-joint-state": "dimos.robot.unitree.g1.g1_joint_state.G1JointState",
     "g1-manipulation-module": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1ManipulationModule",
     "g1-replay": "dimos.robot.unitree.g1.g1_replay.G1Replay",
     "g1-whole-body-connection": "dimos.robot.unitree.g1.effectors.low_level.groot_wholebody.G1WholeBodyConnection",
