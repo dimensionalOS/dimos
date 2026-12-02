@@ -19,6 +19,7 @@
 
 import json
 import os
+import threading
 import time
 import unittest
 from unittest.mock import MagicMock, patch
@@ -34,6 +35,9 @@ from dimos.robot.drone.dji_video_stream import FakeDJIVideoStream
 
 # Drone class removed - use blueprints instead
 from dimos.robot.drone.mavlink_connection import FakeMavlinkConnection, MavlinkConnection
+
+# Generous bound on how long a replayed message takes to be published
+PUBLISH_WAIT_TIMEOUT = 5.0
 
 
 class TestMavlinkProcessing(unittest.TestCase):
@@ -352,10 +356,12 @@ class TestReplayMode(unittest.TestCase):
             published_odom = []
             published_video = []
             published_status = []
+            published = threading.Event()
 
             module.odometry = MagicMock(
                 publish=lambda x: (
                     published_odom.append(x),
+                    published.set(),
                     print(
                         f"[TEST] Published odom: position=({x.position.x:.2f}, {x.position.y:.2f}, {x.position.z:.2f})"
                     ),
@@ -364,6 +370,7 @@ class TestReplayMode(unittest.TestCase):
             module.video = MagicMock(
                 publish=lambda x: (
                     published_video.append(x),
+                    published.set(),
                     print(
                         f"[TEST] Published video frame with shape: {x.data.shape if hasattr(x, 'data') else 'unknown'}"
                     ),
@@ -372,6 +379,7 @@ class TestReplayMode(unittest.TestCase):
             module.status = MagicMock(
                 publish=lambda x: (
                     published_status.append(x),
+                    published.set(),
                     print(
                         f"[TEST] Published status: {x.data[:50]}..."
                         if hasattr(x, "data")
@@ -387,10 +395,7 @@ class TestReplayMode(unittest.TestCase):
                 print("\n[TEST] Starting connection module in replay mode...")
                 module.start()
 
-                # Give time for messages to process
-                import time
-
-                time.sleep(0.1)
+                published.wait(PUBLISH_WAIT_TIMEOUT)
 
                 print("\n[TEST] Module started")
                 print(f"[TEST] Total odom messages published: {len(published_odom)}")
@@ -723,7 +728,10 @@ class TestDroneStatusAndTelemetry(unittest.TestCase):
 
         # Mock publishers
         published_telemetry = []
-        module.telemetry = MagicMock(publish=lambda x: published_telemetry.append(x))
+        telemetry_published = threading.Event()
+        module.telemetry = MagicMock(
+            publish=lambda x: (published_telemetry.append(x), telemetry_published.set())
+        )
         module.status = MagicMock()
         module.odometry = MagicMock()
         module.tf = MagicMock()
@@ -733,8 +741,7 @@ class TestDroneStatusAndTelemetry(unittest.TestCase):
         # Start module
         module.start()
 
-        # Give time for processing
-        time.sleep(0.2)
+        telemetry_published.wait(PUBLISH_WAIT_TIMEOUT)
 
         # Stop module
         module.stop()
