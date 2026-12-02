@@ -18,6 +18,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 import dataclasses
+from functools import cached_property
 import importlib
 import inspect
 import shutil
@@ -26,6 +27,7 @@ import threading
 import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
+import uuid
 
 from dimos.constants import RUNTIME_MODULES_DIR
 from dimos.core.coordination.blueprint_config.fields import (
@@ -53,7 +55,7 @@ from dimos.core.transport import (
     pLCMTransport,
     pZenohTransport,
 )
-from dimos.core.transport_factory import make_transport, zenoh_prefix
+from dimos.core.transport_factory import make_transport, rpc_backend, zenoh_prefix
 from dimos.spec.utils import (
     is_spec,
     spec_annotation_compliance,
@@ -68,6 +70,7 @@ if TYPE_CHECKING:
     from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
     from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
     from dimos.core.rpc_client import ModuleProxy, ModuleProxyProtocol, RPCClient
+    from dimos.protocol.rpc.spec import RPCSpec
 
 logger = setup_logger()
 
@@ -127,6 +130,8 @@ class ModuleCoordinator(Resource):
         self._shutdown_event = threading.Event()
         # What a module that stopped the blueprint said must change, raised by loop().
         self._stop_error: str | None = None
+        # Serves stop_blueprint_rpc once a module is deployed.
+        self._stop_rpc: RPCSpec | None = None
 
     def start(self) -> None:
         # A worker gets the coordinator's sys.path when it starts, so add this first.
@@ -147,6 +152,9 @@ class ModuleCoordinator(Resource):
             if self._coordinator_rpc is not None:
                 self._coordinator_rpc.stop()
                 self._coordinator_rpc = None
+            if self._stop_rpc is not None:
+                self._stop_rpc.stop()
+                self._stop_rpc = None
 
         def _stop_manager(m: WorkerManager) -> None:
             try:
@@ -220,12 +228,14 @@ class ModuleCoordinator(Resource):
             logger.error(self._stop_error)
         self._shutdown_event.set()
 
-    @property
-    def rpc_name(self) -> str:
-        """Where its RPC service is, or will be once loop() serves it."""
-        return (
-            self._coordinator_rpc.name if self._coordinator_rpc is not None else CoordinatorRPC.NAME
-        )
+    @cached_property
+    def stop_blueprint_rpc(self) -> str:
+        """The RPC a module's stop_blueprint calls: served from first use, before any module starts, at a name only this coordinator has."""
+        self._stop_rpc = rpc_backend()()
+        self._stop_rpc.start()
+        name = f"coordinator_{uuid.uuid4().hex}/shutdown"
+        self._stop_rpc.serve_rpc(self.shutdown, name)
+        return name
 
     def list_modules(self) -> list[ModuleDescriptor]:
         with self._modules_lock:
@@ -1140,7 +1150,7 @@ def _deploy_all_modules(
         kwargs.pop("instance_name", None)
         if bp.instance_name is not None:
             kwargs["instance_name"] = bp.instance_name
-        kwargs["coordinator_rpc_name"] = module_coordinator.rpc_name
+        kwargs["stop_blueprint_rpc"] = module_coordinator.stop_blueprint_rpc
         module_specs.append((bp.module, gc, kwargs))
         deployed_atoms[bp.name] = dataclasses.replace(bp, kwargs=dict(kwargs))
 
