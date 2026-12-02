@@ -134,6 +134,7 @@ all_blueprints = {
     "orbbec-camera-vis": "dimos.hardware.sensors.camera.orbbec.blueprints:orbbec_camera_vis",
     "piper-teleop": "dimos.robot.manipulators.piper.blueprints.teleop:piper_teleop",
     "r1pro-coordinator": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_coordinator:r1pro_coordinator",
+    "r1pro-front-lidar-nav": "dimos.robot.galaxea.r1pro.blueprints.navigation.r1pro_front_lidar_nav:r1pro_front_lidar_nav",
     "r1pro-manipulation": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_manipulation:r1pro_manipulation",
     "r1pro-nav": "dimos.robot.galaxea.r1pro.blueprints.navigation.r1pro_nav:r1pro_nav",
     "r1pro-planar-preview": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_planar_preview:r1pro_planar_preview",
