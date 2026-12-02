@@ -268,13 +268,14 @@
           # some tests shell out to these
           program = "${pkgs.writeShellApplication {
             name = "dimos-tests";
-            # py.python so uv finds an interpreter outside the venv; cc for envs that build dimos from source
-            runtimeInputs = [ py.testEnv pkgs.uv pkgs.procps pkgs.git pkgs.git-lfs pkgs.deno py.python pkgs.stdenv.cc ];
+            # cc for the uv-made envs that build dimos from source
+            runtimeInputs = [ py.testEnv pkgs.uv pkgs.procps pkgs.git pkgs.git-lfs pkgs.deno pkgs.stdenv.cc ];
             # some tests set TZ to a named zone
             text = ''
               export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
               export DIMOS_REPO_ROOT="''${DIMOS_REPO_ROOT:-$PWD}"
               # uv-made envs (isolated_python) use nix's python; a downloaded one can't run here
+              export UV_PYTHON="${py.python}/bin/python"
               export UV_PYTHON_DOWNLOADS=never
             '' + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               # the system libraries pip wheels (numpy, opencv, ...) expect, same set as the dev shell
