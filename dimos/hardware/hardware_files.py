@@ -76,7 +76,7 @@ class HardwareFiles:
 
     @property
     def usd(self) -> str:
-        """``hardware.usda`` as provided."""
+        """``root.usda`` as provided."""
         return self._usd.decode()
 
     def announcement(self) -> File:
