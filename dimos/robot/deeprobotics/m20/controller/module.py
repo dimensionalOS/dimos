@@ -423,16 +423,6 @@ class M20ControllerApi(CompositeResource):
         return True
 
     @rpc
-    def stand(self) -> bool:
-        """Same as standup()."""
-        return self.standup()
-
-    @rpc
-    def lie_down(self) -> bool:
-        """Same as liedown()."""
-        return self.liedown()
-
-    @rpc
     def align_body_posture(self) -> bool:
         """basic_server's fall recovery (aligningBodyPosture): from Idle, SixAxisStand on 0xf003 gets it up, then 0x1001."""
         self._send("motion_cmd", String("align_body_posture"))
