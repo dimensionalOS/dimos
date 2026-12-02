@@ -18,10 +18,13 @@ import asyncio
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable
 import contextlib
+from dataclasses import fields as dataclass_fields, is_dataclass
 import enum
 import functools
 import importlib
+import importlib.util
 import inspect
+import io
 import json
 import os
 from pathlib import Path
@@ -47,6 +50,14 @@ class Cache:
 
     def forget(self, key: str) -> None:
         self.entries.pop(key, None)
+
+    def forget_name(self, name: str) -> None:
+        """Every introspection of one blueprint or module (its blueprint, config, source...), from any checkout."""
+        self.entries = {
+            key: entry
+            for key, entry in self.entries.items()
+            if key.split("\t")[0].split(" ")[1:2] != [name]
+        }
 
     async def get(self, key: str, ttl: float, compute: Callable[[], Awaitable[Any]]) -> Any:
         # keys include request args, so expired entries go or they pile up for days
@@ -108,16 +119,23 @@ async def run_child(
 def child_command(dimos_dir: Path) -> list[str]:
     from experimental.gateway.store import python_for
 
-    return [python_for(dimos_dir), "-m", "experimental.gateway.introspect"]
+    # the served checkout may be another one than this gateway's (Desktop runs a pinned copy of the gateway against
+    # the user's checkout), with an older gateway or none in it: this file runs in its python either way
+    return foreign_command(python_for(dimos_dir))
 
 
 def foreign_command(python: str) -> list[str]:
     # the checkout may have no gateway or an older one, so this file runs there, importing that checkout's dimos;
-    # the gateway's checkout goes last on the path, only for the experimental.gateway helpers that one lacks
+    # the gateway's checkout goes last on the path, and experimental.gateway is pinned to this gateway's helpers (a
+    # checkout's own, maybe older, experimental/gateway/ would otherwise come first)
     run = (
-        "import runpy, sys\n"
+        "import os, runpy, sys, types\n"
         "sys.argv.pop(0)\n"
-        "sys.path.append(sys.argv.pop(0))\n"
+        "root = sys.argv.pop(0)\n"
+        "sys.path.append(root)\n"
+        "helpers = types.ModuleType('experimental.gateway')\n"
+        "helpers.__path__ = [os.path.join(root, 'experimental', 'gateway')]\n"
+        "sys.modules['experimental.gateway'] = helpers\n"
         # a startup hook (a sitecustomize, a venv .pth) may have imported another checkout's dimos already
         "for name in [loaded for loaded in sys.modules if loaded == 'dimos' or loaded.startswith('dimos.')]:\n"
         "    del sys.modules[name]\n"
@@ -141,6 +159,36 @@ def type_name(kind: Any) -> str:
     module = getattr(kind, "__module__", "")
     name = getattr(kind, "__qualname__", None) or getattr(kind, "__name__", None) or repr(kind)
     return str(name) if module in ("builtins", "") else f"{module}.{name}"
+
+
+def catalog_value(value: Any) -> tuple[Any, bool]:
+    """Preview packaged paths by name. Only project containers that hold one."""
+    from pydantic import BaseModel
+
+    found = False
+
+    def preview(item: Any) -> Any:
+        nonlocal found
+        if isinstance(item, Path):
+            from dimos.utils.data import LfsPath
+
+            if isinstance(item, LfsPath):
+                found = True
+                # Instance operations resolve the file. Older served checkouts also store its name here.
+                return Path(object.__getattribute__(item, "_lfs_filename"))
+            return item
+        if isinstance(item, BaseModel):
+            item = dict(item)
+        elif is_dataclass(item) and not isinstance(item, type):
+            item = {field.name: getattr(item, field.name) for field in dataclass_fields(item)}
+        if isinstance(item, dict):
+            return {key: preview(child) for key, child in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [preview(child) for child in item]
+        return item
+
+    result = preview(value)
+    return (result if found else value), found
 
 
 def jsonable(value: Any) -> Any:
@@ -188,20 +236,24 @@ def source_of(target: Any) -> dict[str, Any]:
 
 
 def blueprint_source(name: str) -> dict[str, Any]:
+    """A blueprint's (or registered module's) file and line, found without importing it (only its parent packages)."""
     from dimos.robot.all_blueprints import all_blueprints, all_modules
 
+    if name in all_modules:
+        path, _, attribute = all_modules[name].rpartition(".")
+        line = re.compile(rf"class\s+{re.escape(attribute)}\b")
+    else:
+        path, _, attribute = all_blueprints.get(name, "").partition(":")
+        line = re.compile(rf"{re.escape(attribute)}\s*(:|=(?!=))")
     try:
-        if name in all_modules:
-            path, _, attribute = all_modules[name].rpartition(".")
-            return source_of(getattr(importlib.import_module(path), attribute))
-        path, _, attribute = all_blueprints[name].partition(":")
-        module = importlib.import_module(path)
-        lines = inspect.getsource(module).splitlines()
-    except Exception:  # importing a blueprint runs its code, which can raise anything
+        spec = importlib.util.find_spec(path) if path else None
+    except Exception:  # a parent package's __init__ can raise anything
+        spec = None
+    if spec is None or not spec.origin or not spec.origin.endswith(".py"):
         return {"file": None, "line": None}
-    assignment = re.compile(rf"{re.escape(attribute)}\s*(:|=(?!=))")
-    line = next((number for number, text in enumerate(lines, 1) if assignment.match(text)), 1)
-    return {"file": relative_to_checkout(inspect.getfile(module)), "line": line}
+    lines = Path(spec.origin).read_text("utf-8", "replace").splitlines()
+    found = next((number for number, text in enumerate(lines, 1) if line.match(text)), 1)
+    return {"file": relative_to_checkout(spec.origin), "line": found}
 
 
 def params(function: Any) -> list[dict[str, Any]]:
@@ -315,10 +367,20 @@ def blueprint_modules(blueprint: Any, registry_names: dict[str, str]) -> list[di
     ]
 
 
+def solid_blueprint(blueprint: Any) -> Any:
+    """Resolve choices in the worker, where DimOS is installed."""
+    # DimOS is optional in the gateway process.
+    from dimos.core.coordination.blueprints import autoconnect
+
+    composed = autoconnect(blueprint)
+    # Before blueprint choices, autoconnect returned the concrete blueprint directly.
+    return composed.solidify() if hasattr(composed, "solidify") else composed
+
+
 def blueprint_detail(name: str) -> dict[str, Any]:
     from dimos.robot.get_all_blueprints import get_by_name
 
-    blueprint = get_by_name(name)
+    blueprint = solid_blueprint(get_by_name(name))
     modules = []
     for atom, entry in zip(
         blueprint.active_blueprints, blueprint_modules(blueprint, {}), strict=True
@@ -374,36 +436,88 @@ def json_safe(kind: Any, value: Any) -> bool:
         return False
 
 
+# here, not in launches.py: this file runs in a served checkout's python, where launches.py's dimos imports may not exist
+def is_secret_name(path: str) -> bool:
+    return any(
+        name == "key"
+        or name.endswith("_key")
+        or any(word in name for word in ("secret", "token", "password", "passwd"))
+        for name in path.lower().replace("-", "_").split(".")
+    )
+
+
+def secret_annotation(kind: Any, ancestors: frozenset[Any] = frozenset()) -> bool:
+    """Whether a nested configuration type declares any secret field."""
+    # Introspection runs against the served checkout's dependencies.
+    from pydantic import BaseModel
+
+    if isinstance(kind, type) and issubclass(kind, BaseModel):
+        if kind in ancestors:
+            return False
+        return any(
+            is_secret_name(name) or secret_annotation(field.annotation, ancestors | {kind})
+            for name, field in kind.model_fields.items()
+        )
+    return any(secret_annotation(arg, ancestors) for arg in typing.get_args(kind))
+
+
+def secret_value(value: Any) -> bool:
+    """Whether a structured default or blueprint value contains secret keys."""
+    from pydantic import BaseModel
+
+    if isinstance(value, BaseModel):
+        value = value.model_dump()
+    if isinstance(value, dict):
+        return any(is_secret_name(str(key)) or secret_value(item) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(secret_value(item) for item in value)
+    return False
+
+
 def field_args(
     fields: dict[str, Any], base: set[str], values: dict[str, Any] | None = None
 ) -> dict[str, dict[str, Any]]:
     """Each config field's type, default, description and choices, by name; `value` is what the blueprint itself sets."""
-    from experimental.gateway.launches import is_secret_name
-
     args = {}
+    values = values or {}
     for name, field in fields.items():
         required, kind = field.is_required(), field.annotation
         try:
             default = None if required else field.get_default(call_default_factory=True)
         except Exception:  # a default factory is the module's own code
             default = None
+        default, default_assets = catalog_value(default)
+        value, value_assets = catalog_value(values.get(name))
         entry = {
             "type": type_name(kind) if isinstance(kind, type) else str(kind).replace("typing.", ""),
             "default": jsonable(default),
             "description": field.description,
             "required": required,
-            "secret": is_secret_name(name),
+            "secret": (
+                is_secret_name(name)
+                or secret_annotation(kind)
+                or secret_value(default)
+                or secret_value(value)
+            ),
             "base": name in base,
         }
         options = choices(kind)
         if options is not None:
             entry["choices"] = options
         schema = field_schema(kind)
-        entry["json_compatible"] = schema is not None and json_safe(kind, default)
+        effective, has_assets = (
+            (value, value_assets) if name in values else (default, default_assets)
+        )
+        # Reposting a collection of asset names would turn untouched lazy references into local paths.
+        entry["json_compatible"] = (
+            schema is not None
+            and (not has_assets or isinstance(effective, Path))
+            and json_safe(kind, effective if default_assets else default)
+        )
         if schema is not None:
             entry["schema"] = schema
-        if values and name in values:
-            entry["value"] = jsonable(values[name])
+        if name in values:
+            entry["value"] = jsonable(value)
         args[name] = entry
     return args
 
@@ -421,10 +535,32 @@ def settable(schema: Any, root: str) -> set[str]:
     return {target.path[0] for target in schema.targets if target.root == root}
 
 
+def target_paths(schema: Any) -> dict[str, list[str]]:
+    """Parser leaf paths by module name or `g`, preserving atomic collection fields."""
+    paths: dict[str, list[str]] = {}
+    for target in schema.targets:
+        if target.section != "transport":
+            paths.setdefault(target.root, []).append(".".join(target.path))
+    return paths
+
+
+def targets(name: str, global_values: dict[str, Any] | None = None) -> dict[str, Any]:
+    from dimos.core.global_config import global_config
+    from dimos.robot.get_all_blueprints import get_by_name
+
+    # Match pre-command CLI flags before imports choose simulation/replay modules.
+    global_config.update(
+        **{key: value for key, value in (global_values or {}).items() if value is not None}
+    )
+    return target_paths(parser_schema(solid_blueprint(get_by_name(name))))
+
+
 def module_args(module: Any, values: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    from dimos.core.coordination.blueprints import Blueprint
     from dimos.core.module import ModuleConfig
 
-    schema = parser_schema(module.blueprint())
+    # Blueprint.create, not module.blueprint(): an override may require arguments (CollectionModule's input_types)
+    schema = parser_schema(Blueprint.create(module))
     (only,) = schema.modules
     fields = only.config_cls.model_fields
     keep = settable(schema, only.atom.name)
@@ -441,7 +577,7 @@ def config(name: str) -> dict[str, Any]:
     from dimos.core.module import ModuleConfig
     from dimos.robot.get_all_blueprints import get_by_name
 
-    schema = parser_schema(get_by_name(name))
+    schema = parser_schema(solid_blueprint(get_by_name(name)))
     modules: dict[str, Any] = {}
     for module in schema.modules:
         atom = module.atom
@@ -571,7 +707,9 @@ def scan(request: Any) -> dict[str, Any]:
             "builtin": ref is not None,
         }
         try:
-            blueprint = load_blueprint(name) if ref is not None else get_by_name(name)
+            blueprint = solid_blueprint(
+                load_blueprint(name) if ref is not None else get_by_name(name)
+            )
             file = ref.split(":")[0] if ref else None
             doc = first_line(importlib.import_module(file)) if file and per_file[file] == 1 else ""
             modules = blueprint_modules(blueprint, registry_names)
@@ -639,11 +777,45 @@ def packages() -> dict[str, Any]:
     }
 
 
+class _ValidatedError(Exception):
+    """Raised where `dimos run` has checked the whole command and would start the run."""
+
+
+def validate_launch(request: dict[str, Any]) -> dict[str, Any]:
+    """Run the checkout's own `dimos run` on a launch's argv up to the start; `rejected` is its refusal."""
+    # this child serves one request, so the launch environment can go in before the CLI loads .env
+    os.environ.update(request["env"])
+    from dimos.cli.dimos import main, normalize_argv
+    from dimos.core import run_registry
+
+    def validated() -> int:
+        raise _ValidatedError
+
+    # run() calls cleanup_stale once every check has passed, before it registers or spawns anything
+    run_registry.cleanup_stale = validated
+    output = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            main(normalize_argv(["dimos", *request["argv"]])[1:], prog_name="dimos")
+    except _ValidatedError:
+        return {}
+    except SystemExit as exit_:
+        if not exit_.code:
+            return {"rejected": "dimos run finished without reaching its start"}
+        lines = [line for line in output.getvalue().splitlines() if line.strip()]
+        error = next((line for line in reversed(lines) if line.startswith("Error")), None)
+        return {"rejected": error or (lines[-1] if lines else f"dimos run exited {exit_.code}")}
+    return {"rejected": "dimos run finished without reaching its start"}
+
+
 def main(argv: list[str]) -> None:
     request = json.loads(sys.stdin.read() or "null")
     commands: dict[str, Callable[..., dict[str, Any]]] = {
         "blueprint": blueprint_detail,
+        "source": lambda name: {"name": name, **blueprint_source(name)},
         "config": config,
+        "targets": targets,
+        "validate_launch": validate_launch,
         "module": module,
         "module_config": module_config,
         "list": blueprint_list,
@@ -652,7 +824,11 @@ def main(argv: list[str]) -> None:
     }
     try:
         command = commands[argv[0]]
-        result = command(*argv[1:], request) if argv[0] == "scan" else command(*argv[1:])
+        result = (
+            command(*argv[1:], request)
+            if argv[0] in {"scan", "targets", "validate_launch"}
+            else command(*argv[1:])
+        )
     except Exception as error:
         result = {"error": f"{type(error).__name__}: {error}"}
     emit(result)

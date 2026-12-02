@@ -13,9 +13,25 @@
 # limitations under the License.
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.navigation.go2.replanning_a_star.position_tracker import PositionTracker
+
+
+def test_positions_older_than_the_time_window_are_ignored(mocker: MockerFixture) -> None:
+    # A present-day epoch, which float32 can only hold to the nearest 128 s.
+    start = 1_795_000_064.0
+    clock = mocker.patch("time.time", return_value=start)
+    tracker = PositionTracker(time_window=8.0, threshold=1.0)
+
+    # Driving in from 5 m away, then sitting still for the whole window.
+    tracker.add_position(PoseStamped(position=[0.0, 0.0, 0.0]))
+    for elapsed in (12.0, 16.0, 20.0):
+        clock.return_value = start + elapsed
+        tracker.add_position(PoseStamped(position=[5.0, 0.0, 0.0]))
+
+    assert tracker.is_stuck()
 
 
 def test_sub_millisecond_window_still_records_a_position() -> None:
