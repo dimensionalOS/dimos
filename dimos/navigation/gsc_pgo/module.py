@@ -217,6 +217,9 @@ class PGOConfig(NativeModuleConfig):
 
     # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
     closure_gnc_inlier_probability: float = 0.95
+    # graph change heat: a solve reaches the map only while (published-pose jump m) x heat < limit; heat decays per scan
+    graph_change_heat_limit_m2: float = 100.0
+    graph_change_heat_decay_per_scan: float = 0.99
     # GNC's bent state: "rc4" = rounds warm-start, the final solve also runs from the solve's start and the lower cost wins;
     # "gtsam" = every GNC round starts from the solve's start (GTSAM's GncOptimizer), one final solve from it
     gnc_bent_state_handling: str = "rc4"
