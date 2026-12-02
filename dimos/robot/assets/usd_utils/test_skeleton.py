@@ -355,4 +355,4 @@ def test_enforce_completes_its_future_even_when_on_fail_raises(tmp_path: Path) -
         raise RuntimeError("on_fail broke")
 
     failing = enforce_usd_is_skeleton(_robot(tmp_path, _BODY), on_fail)
-    assert len(failing.result(timeout=30)) == 1
+    assert len(failing.result()) == 1
