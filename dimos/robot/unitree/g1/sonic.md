@@ -222,3 +222,8 @@ Unit tests exercise task lifecycle, coordinator routing, faults, stale feedback,
 command expiry, inference semantics and blueprint composition. Model inference
 and physical hardware are substituted in unit tests; those tests do not establish
 physical walking stability or hardware safety.
+
+SONIC's decoder produces PD equilibrium targets that can exceed physical joint travel.
+The task bounds those targets to the connection model's joint limits before submission;
+the coordinator and connection retain their normal command validation. This changes
+out-of-range policy outputs and must be included in hardware qualification.
