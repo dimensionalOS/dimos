@@ -38,6 +38,10 @@ export interface MultiPageOptions {
 
 // ── Chrome flags per render mode ──────────────────────────────────────────
 
+function _hasDisplay(): boolean {
+  return Boolean(Deno.env.get("DISPLAY") || Deno.env.get("WAYLAND_DISPLAY"));
+}
+
 const GPU_ARGS = [
   "--headless=new",
   "--no-sandbox",
@@ -48,8 +52,8 @@ const GPU_ARGS = [
   "--ignore-gpu-blocklist",
   "--enable-gpu",
   "--use-gl=angle",
-  // Metal is macOS-only; on Linux, EGL with no window system works without an X display (ssh, services).
-  ...(Deno.build.os === "darwin" ? ["--use-angle=metal"] : ["--use-angle=gl-egl", "--ozone-platform=headless"]),
+  // Metal is macOS-only. With no display (ssh, services), Linux's default GPU path crashes, so use EGL with no window system.
+  ...(Deno.build.os === "darwin" ? ["--use-angle=metal"] : _hasDisplay() ? [] : ["--use-angle=gl-egl", "--ozone-platform=headless"]),
   "--in-process-gpu",
   "--disable-gpu-sandbox",
   // Prevent Chrome from throttling timers in headless/background mode
