@@ -28,9 +28,9 @@ from pydantic import model_validator
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
-from dimos.core.hardware_files import HardwareFiles
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig, _frame_ids
+from dimos.hardware.hardware_files import HardwareFiles
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform

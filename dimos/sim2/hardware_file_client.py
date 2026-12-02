@@ -22,12 +22,12 @@ import threading
 import uuid
 
 from dimos.constants import CACHE_DIR
-from dimos.core.hardware_files import (
+from dimos.core.transport_factory import make_transport
+from dimos.hardware.hardware_files import (
     HARDWARE_USD,
     declared_hashes,
     hardware_file_topics,
 )
-from dimos.core.transport_factory import make_transport
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.usd_utils.assets import asset_hash
