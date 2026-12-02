@@ -35,9 +35,6 @@ logger = setup_logger()
 _WIDTH = 640
 _HEIGHT = 288
 _FOV_DEG = 46
-# The bridge publishes odom at 50 Hz from the moment it reports ready, so the
-# first message is a quick end-to-end check that the sim's bus reaches us.
-_FIRST_ODOM_TIMEOUT = 30.0
 
 
 class DimSimConnection:
@@ -103,7 +100,7 @@ class DimSimConnection:
                 try:
                     self._dimsim_process.start(self._stopping)
                     got_odom = not self.config.headless or self._first_odom.wait(
-                        _FIRST_ODOM_TIMEOUT
+                        self.config.first_odom_timeout
                     )
                 except Exception:
                     # A start that stop() killed may fail; that is the stop.
@@ -118,7 +115,7 @@ class DimSimConnection:
                     if not got_odom:
                         raise TimeoutError(
                             f"DimSim reported ready but no /odom arrived within "
-                            f"{_FIRST_ODOM_TIMEOUT:.0f} s on {self.zenoh_key}/odom."
+                            f"{self.config.first_odom_timeout:.0f} s on {self.zenoh_key}/odom."
                         )
                     self._resources = resources.pop_all()
                     self._command_ready = True

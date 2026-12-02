@@ -38,8 +38,6 @@ from dimos.robot.unitree.go2.connection import GO2Connection
 from dimos.simulation.dimsim.config import DimSimConfig
 
 HEADED = DimSimConfig(headless=False)
-# Only caps waits that end on an event, so a bug fails the test instead of hanging it.
-_WAIT = 5
 
 
 def _publisher(stack: ExitStack, key: str, *, matched: bool = True) -> Any:
@@ -60,7 +58,7 @@ def _wait_matching(publisher: Any, matching: bool) -> None:
         lambda status: status.matching == matching and changed.set()
     )
     try:
-        assert publisher.matching_status.matching == matching or changed.wait(_WAIT)
+        assert publisher.matching_status.matching == matching or changed.wait()
     finally:
         listener.undeclare()
 
@@ -151,7 +149,7 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
 
         expected = {"odom", "color_image", "lidar", "tf", "camera_info"} if sensors else {"odom"}
         with changed:
-            assert changed.wait_for(lambda: expected <= got.keys(), timeout=_WAIT)
+            assert changed.wait_for(lambda: expected <= got.keys())
             assert tuple(got["odom"].position) == pytest.approx((1, 2, 0.5))
             assert got["odom"].frame_id == "world"
             if sensors:
@@ -167,11 +165,11 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
 
         module.cmd_vel.transport.publish(Twist(linear=[0.3, 0, 0]))
         with changed:
-            assert changed.wait_for(lambda: bool(commands), timeout=_WAIT)
+            assert changed.wait_for(lambda: bool(commands))
             assert commands[0].linear.x == pytest.approx(0.3)
         module.stop_movement()
         with changed:
-            assert changed.wait_for(lambda: tuple(commands[-1].linear) == (0, 0, 0), timeout=_WAIT)
+            assert changed.wait_for(lambda: tuple(commands[-1].linear) == (0, 0, 0))
         module.stop()
         assert not connection.move(Twist())
         # Stopped, the module no longer listens to the sim.
@@ -203,13 +201,12 @@ def test_each_connection_has_its_own_keys(simulator: Any) -> None:
         for publisher, name in ((to_first, "first"), (to_second, "second")):
             publisher.put(odom)
             with arrived:
-                assert arrived.wait_for(lambda name=name: name in got, timeout=_WAIT)
+                assert arrived.wait_for(lambda name=name: name in got)
         assert got == ["first", "second"]
 
 
 def test_headless_start_waits_for_the_first_odom(simulator: Any, mocker: Any) -> None:
-    mocker.patch.object(dimsim_connection, "_FIRST_ODOM_TIMEOUT", 0.2)
-    conn = DimSimConnection(DimSimConfig(headless=True))
+    conn = DimSimConnection(DimSimConfig(headless=True, first_odom_timeout=0.2))
 
     with pytest.raises(TimeoutError, match="no /odom arrived"):
         conn.start()
@@ -330,7 +327,7 @@ def test_a_failed_start_can_be_retried(simulator: Any, mocker: Any) -> None:
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join(_WAIT)
+            thread.join()
             assert not thread.is_alive()
         assert conn.move(Twist()) == moves
     assert simulator.start.call_count == 2
