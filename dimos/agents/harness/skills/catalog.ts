@@ -1,9 +1,12 @@
 import type { Extension } from "@earendil-works/pi-durable";
 import { defineExtension, section } from "@earendil-works/pi-durable";
 import type { LoadedSkill, SkillSummary } from "#dimos/agents/shared/protocol/skills.ts";
+import type { Live } from "#dimos/agents/shared/protocol/status.ts";
+import { Status } from "#dimos/agents/shared/protocol/status.ts";
 import { dirname, join } from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { readFile, readdir } from "node:fs/promises";
+import { unwatchFile, watchFile } from "node:fs";
 
 export type SkillInfo = SkillSummary & {
   /** Absolute path of the SKILL.md; loaded by the harness for explicit invocations. */
@@ -18,13 +21,16 @@ export type SkillInfo = SkillSummary & {
 export async function loadSkills(
   roots: readonly string[],
   report: (error: unknown) => void,
+  observe?: (path: string) => void,
 ): Promise<readonly SkillInfo[]> {
   const skills = new Map<string, SkillInfo>();
   for (const root of roots) {
+    observe?.(root);
     const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const path = join(root, entry.name, "SKILL.md");
+      observe?.(path);
       const text = await readFile(path, "utf8").catch(() => null);
       if (text === null) continue;
       let frontmatter: Record<string, unknown>;
@@ -44,6 +50,63 @@ export async function loadSkills(
     }
   }
   return [...skills.values()];
+}
+
+/** Watch root listings and individual SKILL.md files. Stat watches also follow paths created or replaced later. */
+export async function watchSkills(
+  roots: readonly string[],
+  report: (error: unknown) => void,
+): Promise<{ skills: Live<readonly SkillInfo[]>; close(): void }> {
+  const skills = new Status<readonly SkillInfo[]>([], report);
+  const watched = new Set<string>();
+  let closed = false;
+  let refreshing = false;
+  let dirty = false;
+
+  function changed(): void {
+    refresh().catch(report);
+  }
+
+  async function refresh(): Promise<void> {
+    dirty = true;
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      while (dirty && !closed) {
+        dirty = false;
+        const seen = new Set<string>();
+        const next = await loadSkills(roots, report, (path) => {
+          seen.add(path);
+          if (closed || watched.has(path)) return;
+          watchFile(path, { interval: 500, persistent: false }, changed);
+          watched.add(path);
+        });
+        if (closed) return;
+        for (const path of watched) {
+          if (seen.has(path)) continue;
+          unwatchFile(path, changed);
+          watched.delete(path);
+        }
+        if (JSON.stringify(next) !== JSON.stringify(skills.value)) skills.set(next);
+      }
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  function close(): void {
+    closed = true;
+    for (const path of watched) unwatchFile(path, changed);
+    watched.clear();
+  }
+
+  try {
+    await refresh();
+    return { skills, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
 }
 
 export type SkillResolution =

@@ -35,6 +35,8 @@ from dimos.control.components import JointName
 from dimos.control.contract.keys import Interface
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dimos.msgs.geometry_msgs.Pose import Pose
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
@@ -150,6 +152,14 @@ class CoordinatorState:
     sensors: SensorStateSnapshot = field(default_factory=SensorStateSnapshot)
 
 
+@dataclass(frozen=True)
+class PostArbitrationAction:
+    """Tick-local publication requiring ownership of every listed joint."""
+
+    required_joints: tuple[JointName, ...]
+    publish: Callable[[], None]
+
+
 @dataclass
 class JointCommandOutput:
     """Joint-centric command output from a task.
@@ -168,6 +178,7 @@ class JointCommandOutput:
         velocities: Velocity commands (rad/s), or None
         efforts: Effort commands (Nm), or None
         mode: Control mode - must match which field is populated
+        post_arbitration: Optional publication to run only if its required joints win
     """
 
     joint_names: list[JointName]
@@ -175,6 +186,7 @@ class JointCommandOutput:
     velocities: list[float] | None = None
     efforts: list[float] | None = None
     mode: ControlMode = ControlMode.POSITION
+    post_arbitration: PostArbitrationAction | None = None
 
     def __post_init__(self) -> None:
         """Validate that lengths match and at least one value field is set."""
