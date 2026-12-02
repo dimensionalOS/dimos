@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import field
 from hashlib import sha256
 from pathlib import Path
 import threading
@@ -127,6 +128,8 @@ class Goal:
     issued_at: float
     deadline: float
     target: Vector
+    # By default the authority session is also the actor history session.
+    history_session: str | None = field(default=None, kw_only=True)
 
 
 @pydantic_dataclass(frozen=True, slots=True)
@@ -183,7 +186,7 @@ class PolicyTracker:
         self._condition = threading.Condition()
         self._pending: Goal | None = None
         self._closed = False
-        self._session: str | None = None
+        self._history_session: str | None = None
         self._history = np.empty((config.history_len, config.history_width), dtype=np.float32)
         self._previous: Vector | None = None
         self._thread = threading.Thread(target=self._run, name="policy-tracker", daemon=True)
@@ -242,7 +245,8 @@ class PolicyTracker:
         else:
             tcp, ref, mode = goal.target, (0.0,) * cfg.dof, int(isinstance(goal, PositionGoal))
         validate_pose_target(tcp)
-        if goal.session == self._session and self._previous is not None:
+        history_session = goal.history_session if goal.history_session is not None else goal.session
+        if history_session == self._history_session and self._previous is not None:
             history = self._history.copy()
             history[:-1] = self._history[1:]
             history[-1] = (*q, *dq, *self._previous, 1.0)
@@ -261,4 +265,4 @@ class PolicyTracker:
         if not bounded(q_des, cfg.joint_bounds, tolerance=cfg.q_des_limit_tolerance):
             raise ValueError(f"non-finite or out-of-range q_des: {q_des}")
         if self._submit(goal, sample, q_des):
-            self._session, self._history, self._previous = goal.session, history, q_des
+            self._history_session, self._history, self._previous = history_session, history, q_des

@@ -320,7 +320,6 @@ class OpenYamConnection(DamiaoConnection):
             self._select_policy_locked(now)
 
     def _select_policy_locked(self, now: float) -> None:
-        # A session persists only across contiguous inputs of the same mode.
         # Keep the other interface's latest fresh command for fall-through.
         if self._joint_goal is not None and now >= self._joint_goal.deadline:
             self._joint_goal = None
@@ -353,14 +352,20 @@ class OpenYamConnection(DamiaoConnection):
             self._selected = self._idle_goal
             tracker.offer(self._idle_goal)
             return
-        old = self._selected if self._idle_goal is None else None
-        self._idle_goal = None
+        old = self._selected
         session = (
             old.session
-            if type(old) is type(goal) and old is not None and now < old.deadline
+            if old is not None
+            and self._idle_goal is None
+            and type(old) is type(goal)
+            and now < old.deadline
             else uuid.uuid4().hex
         )
-        self._selected = replace(goal, session=session)
+        # In-flight authority changes on mode switches and idle exit, but the
+        # accepted command history stays continuous until measured hold/revocation.
+        history_session = old.history_session if old is not None else session
+        self._idle_goal = None
+        self._selected = replace(goal, session=session, history_session=history_session)
         tracker.offer(self._selected)
 
     def _expire_write_locked(self, now: float) -> bool:

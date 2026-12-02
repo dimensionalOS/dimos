@@ -109,6 +109,7 @@ def test_priority_and_fallback(connection, priority, preferred):
     connection._select_policy_locked(now)
     assert isinstance(connection._selected, JointGoal if priority == "ee" else PoseGoal)
     assert connection._selected.session != joint.session
+    assert connection._selected.history_session == joint.history_session
 
 
 def test_position_mode_keeps_anchor_orientation_and_rejects_stale_or_invalid_pose(connection):
@@ -198,6 +199,125 @@ def test_policy_hold_uses_only_last_submitted_goal_and_cannot_extend_watchdog(co
     assert connection._selected is None
     connection._arm.hold.assert_called_once()
     assert not connection._submit_policy(held, sample, (0.0,) * 6)
+
+
+@pytest.fixture
+def stepped_policy(connection, mocker):
+    clock = _controlled_ingress_clock(mocker, connection)
+    inputs = []
+
+    def actor(obs):
+        inputs.append(obs[0].copy())
+        return np.full((1, 6), len(inputs) / 100, dtype=np.float32)
+
+    tracker = PolicyTracker(
+        PolicyTrackerConfig(
+            6, 16, 0.020, connection._bounds, lambda _: (0, 0, 0, 1, 0, 0, 0), "unused"
+        ),
+        connection._prepare_policy,
+        connection._submit_policy,
+        connection._policy_failed,
+        actor=actor,
+    )
+    mocker.patch.object(tracker, "offer")  # Drive the real inference step deterministically.
+    connection._tracker = tracker
+
+    def step():
+        connection._sample = ArmSample(clock.mono, (0.125,) * 6, (0.0,) * 6)
+        tracker._step(connection._selected)
+
+    return clock, inputs, step
+
+
+def _assert_history(inputs, modes, valid_counts, previous):
+    np.testing.assert_array_equal([obs[-1] for obs in inputs], modes)
+    history = np.stack([obs[:-14].reshape(16, 19) for obs in inputs])
+    for rows, count, prev_q in zip(history, valid_counts, previous, strict=True):
+        np.testing.assert_array_equal(rows[:, -1], [0] * (16 - count) + [1] * count)
+        np.testing.assert_allclose(rows[-1, 12:18], [prev_q] * 6)
+
+
+def test_mode_changes_keep_actor_history(connection, stepped_policy):
+    clock, inputs, step = stepped_policy
+    connection.write(_joints())
+    step()
+    connection._on_ee_pose(_pose(ts=clock.wall))
+    step()
+    clock.mono = connection._selected.deadline
+    connection.write(_joints())
+    step()
+    clock.wall += 0.02
+    clock.mono += 0.02
+    connection._on_ee_pose(_pose(ts=clock.wall))
+    step()
+    connection.config.ee_mode = "position"
+    clock.wall += 0.02
+    clock.mono += 0.02
+    connection._on_ee_pose(_pose(ts=clock.wall))
+    step()
+    _assert_history(inputs, [2, 0, 2, 0, 1], [1, 2, 3, 4, 5], [0.125, 0.01, 0.02, 0.03, 0.04])
+
+
+@pytest.mark.parametrize("resume", ["joint", "ee"])
+def test_idle_resume_keeps_actor_history(connection, stepped_policy, resume):
+    clock, inputs, step = stepped_policy
+    connection.write(_joints())
+    step()
+    clock.mono = connection._selected.deadline
+    connection._select_policy_locked(clock.mono)
+    idle = connection._idle_goal
+    assert idle is not None
+    step()
+    assert connection._policy_write_until == idle.deadline
+    assert connection._last_submitted.target == idle.target
+    # Prepare another idle tick, then let a live reference arrive before it submits.
+    pending_sample = connection._prepare_policy(idle)
+    assert pending_sample is not None
+    last = connection._last_submitted
+    if resume == "joint":
+        connection.write(_joints(0.2))
+    else:
+        connection._on_ee_pose(_pose(ts=clock.wall))
+    assert not connection._submit_policy(idle, pending_sample, (0.3,) * 6)
+    assert connection._policy_write_until == idle.deadline
+    assert connection._last_submitted is last
+    assert connection._arm.submit_policy.call_count == 2
+    step()
+    _assert_history(inputs, [2, 2, 2 if resume == "joint" else 0], [1, 2, 3], [0.125, 0.01, 0.02])
+
+
+@pytest.mark.parametrize("stop", ["halt", "deadline", "policy_failure"])
+def test_policy_revocation_resets_actor_history(connection, stepped_policy, stop):
+    clock, inputs, step = stepped_policy
+    connection.write(_joints())
+    step()
+    connection.write(_joints())
+    step()
+    if stop == "halt":
+        connection.halt()
+    elif stop == "deadline":
+        clock.mono = connection._policy_write_until
+        assert connection._expire_write_locked(clock.mono)
+    else:
+        connection._policy_failed(connection._selected)
+    connection._arm.hold.assert_called_once()
+    connection.write(_joints())
+    step()
+    _assert_history(inputs, [2, 2, 2], [1, 2, 1], [0.125, 0.01, 0.125])
+
+
+def test_feedback_failure_revokes_policy(connection, stepped_policy):
+    _, _, step = stepped_policy
+    connection.write(_joints())
+    step()
+    selected, sample = connection._selected, connection._sample
+    connection._arm.read.side_effect = RuntimeError("feedback lost")
+    with connection._hardware_lock, pytest.raises(RuntimeError, match="feedback lost"):
+        connection._read_state()
+    assert connection._selected is None
+    assert connection._policy_write_until is None
+    assert not connection._submit_policy(selected, sample, (0.3,) * 6)
+    connection._arm.disable.assert_called_once()
 
 
 def test_policy_and_jaw_writes_are_independent_at_native_sdk_boundary(mocker):
@@ -328,7 +448,7 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
         "joint_command": LocalTransport(),
     }.items():
         coordinator.set_transport(port, transport)
-    sent = []
+    sent: list[JointState] = []
     joint.subscribe(sent.append)
     names = [f"arm/{name}" for name in OPENYAM_ARM_JOINTS]
     try:
