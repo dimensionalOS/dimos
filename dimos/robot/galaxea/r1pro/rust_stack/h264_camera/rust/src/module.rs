@@ -103,8 +103,7 @@ fn run(config: &Config, output: &Output<CompressedVideo>, runtime: &tokio::runti
         let retry = Duration::from_secs_f64(config.retry_s);
         match (failure, closed.flatten()) {
             (_, _) if !device.exists() => wait_for_path(device),
-            // Our own failed open's closes are queued already: drop them and wait for the holder's. retry_s bounds the
-            // wait in case the holder closed before the drop, which inotify can't tell from ours.
+            // Drop our own failed open's closes; retry_s bounds the wait in case the holder's close was dropped too.
             (Failure::Camera(_), Some(closed)) => {
                 closed.drain();
                 closed.wait(Some(retry));

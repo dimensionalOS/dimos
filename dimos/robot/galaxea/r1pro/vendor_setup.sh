@@ -3,8 +3,12 @@
 # ATCStandard/R1PROBody.d minus signal_camera, realsense and livox (dimos opens the head and wrist
 # cameras and the Mid-360 itself); with a vendor profile, e.g. ATCStandard/R1PROVRTeleop, it boots that
 # profile instead.
+# Where the robot's boot installs Galaxea's stack.
+VENDOR_INSTALL=${VENDOR_INSTALL:-$HOME/galaxea-dimos/install}
+# Sourced (rust_stack/robot/common.sh) for VENDOR_INSTALL only.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 set -euo pipefail
-script_dir="$HOME/galaxea-dimos/install/startup_config/share/startup_config/script"
+script_dir="$VENDOR_INSTALL/startup_config/share/startup_config/script"
 
 if tmux has-session -t =hdas 2>/dev/null && tmux has-session -t =mobiman 2>/dev/null; then
     exit 0

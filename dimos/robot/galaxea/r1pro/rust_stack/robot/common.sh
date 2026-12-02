@@ -7,8 +7,8 @@ DIMOS=$CURRENT/dimos
 RUNS=$STACK/runs
 # vendor_setup.sh starts the vendor stack the way this robot boots it.
 VENDOR_SETUP=$DIMOS/dimos/robot/galaxea/r1pro/vendor_setup.sh
-# The vendor install vendor_setup.sh starts the stack from; Galaxea's URDF in it feeds canfd's gravity feed-forward.
-VENDOR_INSTALL=${VENDOR_INSTALL:-$HOME/galaxea-dimos/install}
+source "$VENDOR_SETUP"
+# Galaxea's URDF in the vendor install, which canfd's gravity feed-forward is computed from.
 VENDOR_URDF=${VENDOR_URDF:-$VENDOR_INSTALL/mobiman/share/mobiman/urdf/R1_PRO/urdf/r1_pro.urdf}
 # vendor_setup.sh's tmux sessions, in stop order: controllers, then HDAS (the can0 owner), then discovery.
 VENDOR_SESSIONS=(mobiman hdas ros_discovery)

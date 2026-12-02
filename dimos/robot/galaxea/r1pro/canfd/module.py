@@ -106,8 +106,7 @@ class R1ProCanFdConfig(NativeModuleConfig):
     gripper_joints: list[str] = list(GRIPPER_JOINTS)
     steer_joints: list[str] = list(STEER_JOINTS)
     wheel_joints: list[str] = list(WHEEL_JOINTS)
-    # Drive wheel radius: the vendor software works in m/s only, so this is the vendor URDF's wheel mesh
-    # (r1_pro.urdf wheel_motor_link1.STL, 0.14 m across); set it for other wheels.
+    # Drive wheel radius, from the vendor URDF's wheel mesh (0.14 m across; its software has none); set for other wheels.
     wheel_radius_m: float = Field(default=0.07, gt=0)
     # Full-pack capacity in the BMS's units: HDAS's battery_capacity parameter on this robot.
     battery_full_capacity: float = Field(default=3500.0, gt=0)
