@@ -15,11 +15,11 @@
 """A simulated Go2 as GO2Connection presents one over WebRTC: cmd_vel in; odometry, its L1's voxel map and its front camera's JPEGs out, from one view of the world."""
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Mapping
 from functools import cached_property
 import math
 import time
-from typing import Any
+from typing import Any, cast
 
 from dimos_lcm.world_msgs import WorldAction
 import numpy as np
@@ -28,6 +28,7 @@ from pydantic import Field
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
+from dimos.hardware.hardware_module import HardwareModuleConfig, hardware_usd
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -132,9 +133,23 @@ class Go2WebRtcSim(ViewSensor):
             or (t.frame_id, t.child_frame_id) == mount
         ]
 
-    @cached_property
-    def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
-        return frozenset((t.frame_id, t.child_frame_id) for t in self._static_edges)
+    @classmethod
+    def hardware_edge_ids(
+        cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
+    ) -> set[tuple[str, str]]:
+        """The static edges below its body, and the mount holding its odometry frame: odometry holds the body, so nothing above it is its parent."""
+        body = frames[BODY]
+        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        static = {(frames[edge.parent], frames[edge.child]) for edge in usd.static_transforms()}
+        edges = {
+            (parent, child)
+            for parent, child in static
+            if child.startswith(f"{body}/") or parent == body
+        }
+        if config.attached_to is not None:
+            odom = cast("Go2WebRtcSimConfig", config).odom_frame
+            edges.add((namespace, f"{namespace}/{odom}" if namespace else odom))
+        return edges
 
     @rpc
     def simulated_robot(self) -> SimulatedRobot:
