@@ -14,14 +14,17 @@
 
 //! A V4L2 camera encoded to H.264 on the Orin's NVENC (jetson-h264), published as `CompressedVideo`.
 
-use std::time::Duration;
-
 use dimos_module::{native_config, Module, Output};
-use jetson_h264::v4l2::{Capture, Image, Memory};
-use jetson_h264::Encoder;
-use lcm_msgs::builtin_interfaces::Time;
 use lcm_msgs::foxglove_msgs::CompressedVideo;
-use tracing::{info, warn};
+use tracing::warn;
+#[cfg(target_os = "linux")]
+use {
+    jetson_h264::v4l2::{Capture, Image, Memory},
+    jetson_h264::Encoder,
+    lcm_msgs::builtin_interfaces::Time,
+    std::time::Duration,
+    tracing::info,
+};
 
 #[native_config]
 #[derive(Clone)]
@@ -83,89 +86,109 @@ impl R1ProH264Camera {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn run(config: &Config, output: &Output<CompressedVideo>, runtime: &tokio::runtime::Handle) {
+    let device = std::path::Path::new(&config.device);
     let mut warned = false;
     loop {
-        if let Err(error) = stream(config, output, runtime, &mut warned) {
-            if !warned {
-                warn!(device = %config.device, %error, "camera or encoder unavailable; retrying");
-                warned = true;
-            }
+        // Armed before the open, so a close by a program holding the camera after our failed try still wakes us.
+        let closed = device
+            .exists()
+            .then(|| Watch::new(device, libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE));
+        let failure = stream(config, output, runtime, &mut warned);
+        if !warned {
+            warn!(device = %config.device, error = %failure.message(), "camera or encoder unavailable; waiting");
+            warned = true;
         }
-        let device = std::path::Path::new(&config.device);
         let retry = Duration::from_secs_f64(config.retry_s);
-        if device.exists() {
-            // Present but failed, e.g. busy: woken when a program closes it, retry_s at the latest.
-            wait_inotify(device, IN_CLOSE, retry);
-        } else {
-            wait_for_path(device, retry);
+        match (failure, closed.flatten()) {
+            (_, _) if !device.exists() => wait_for_path(device),
+            // A close may be our own failed try's, which inotify can't tell from the holder's, so retry_s bounds it.
+            (Failure::Camera(_), Some(closed)) => closed.wait(Some(retry)),
+            _ => std::thread::sleep(retry),
         }
     }
 }
 
-#[cfg(target_os = "linux")]
-const IN_CLOSE: u32 = libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE;
 #[cfg(not(target_os = "linux"))]
-const IN_CLOSE: u32 = 0;
+fn run(config: &Config, _output: &Output<CompressedVideo>, _runtime: &tokio::runtime::Handle) {
+    warn!(device = %config.device, "V4L2 capture and NVENC need Linux; not streaming");
+}
+
+/// Why streaming stopped: the encoder, or the camera (absent, busy, or stopped delivering frames).
+#[cfg(target_os = "linux")]
+enum Failure {
+    Encoder(String),
+    Camera(String),
+}
+
+#[cfg(target_os = "linux")]
+impl Failure {
+    fn message(&self) -> &str {
+        match self {
+            Failure::Encoder(message) | Failure::Camera(message) => message,
+        }
+    }
+}
 
 /// Blocks until `path` exists: woken by each creation in the nearest existing directory above it.
-fn wait_for_path(path: &std::path::Path, retry: Duration) {
+#[cfg(target_os = "linux")]
+fn wait_for_path(path: &std::path::Path) {
     while !path.exists() {
         let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir()) else {
             return;
         };
-        #[cfg(target_os = "linux")]
-        let created = libc::IN_CREATE | libc::IN_MOVED_TO;
-        #[cfg(not(target_os = "linux"))]
-        let created = 0;
         // Watched before re-checking, so a creation in between isn't missed.
-        if !wait_inotify(dir, created, retry) {
+        let Some(created) = Watch::new(dir, libc::IN_CREATE | libc::IN_MOVED_TO) else {
             return;
+        };
+        if !path.exists() {
+            created.wait(None);
         }
     }
 }
 
-/// Waits for one inotify `mask` event on `path`, at most `timeout`; false if it can't watch (the caller then stops).
+/// One inotify watch on a path, removed on drop.
 #[cfg(target_os = "linux")]
-fn wait_inotify(path: &std::path::Path, mask: u32, timeout: Duration) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(path_c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: a fresh inotify fd, watched, polled and read here only, then closed.
-    unsafe {
-        let fd = libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK);
-        if fd < 0 {
-            return false;
-        }
-        let watched = libc::inotify_add_watch(fd, path_c.as_ptr(), mask) >= 0;
-        if watched {
-            let mut poll = libc::pollfd {
-                fd,
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            libc::poll(
-                &mut poll,
-                1,
-                timeout.as_millis().min(i32::MAX as u128) as i32,
-            );
-            let mut events = [0u8; 4096];
-            libc::read(fd, events.as_mut_ptr().cast(), events.len());
-        }
-        libc::close(fd);
-        watched
+struct Watch(libc::c_int);
+
+#[cfg(target_os = "linux")]
+impl Watch {
+    fn new(path: &std::path::Path, mask: u32) -> Option<Watch> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a fresh fd, owned by the Watch from here on.
+        let watch = Watch(unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) });
+        // SAFETY: a valid fd and a NUL-terminated path.
+        (watch.0 >= 0 && unsafe { libc::inotify_add_watch(watch.0, path.as_ptr(), mask) } >= 0)
+            .then_some(watch)
+    }
+
+    /// Until an event arrives, or `timeout` passes.
+    fn wait(&self, timeout: Option<Duration>) {
+        let mut poll = libc::pollfd {
+            fd: self.0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let millis = timeout.map_or(-1, |timeout| {
+            timeout.as_millis().min(i32::MAX as u128) as i32
+        });
+        // SAFETY: one pollfd on our own fd.
+        unsafe { libc::poll(&mut poll, 1, millis) };
     }
 }
 
-/// No inotify off Linux (the crate only builds there for checks): sleep `timeout` instead.
-#[cfg(not(target_os = "linux"))]
-fn wait_inotify(_path: &std::path::Path, _mask: u32, timeout: Duration) -> bool {
-    std::thread::sleep(timeout);
-    true
+#[cfg(target_os = "linux")]
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // SAFETY: our own fd, closed once.
+        unsafe { libc::close(self.0) };
+    }
 }
 
 /// `clock`'s now, in seconds.
+#[cfg(target_os = "linux")]
 fn clock_s(clock: libc::clockid_t) -> f64 {
     let mut now = libc::timespec {
         tv_sec: 0,
@@ -177,6 +200,7 @@ fn clock_s(clock: libc::clockid_t) -> f64 {
 }
 
 /// A CLOCK_MONOTONIC capture time on the wall clock.
+#[cfg(target_os = "linux")]
 fn wall_time(monotonic: Duration) -> Time {
     let wall =
         clock_s(libc::CLOCK_REALTIME) - (clock_s(libc::CLOCK_MONOTONIC) - monotonic.as_secs_f64());
@@ -187,49 +211,61 @@ fn wall_time(monotonic: Duration) -> Time {
 }
 
 /// An error with its causes (`{:#}` prints jetson-h264's whole chain).
+#[cfg(target_os = "linux")]
 fn text(error: impl std::fmt::Display) -> String {
     format!("{error:#}")
 }
 
 /// Opens the encoder and camera, then encodes and publishes until either fails.
+#[cfg(target_os = "linux")]
 fn stream(
     config: &Config,
     output: &Output<CompressedVideo>,
     runtime: &tokio::runtime::Handle,
     warned: &mut bool,
-) -> Result<(), String> {
-    let fourcc = u32::from_le_bytes(
-        config
-            .fourcc
-            .as_bytes()
-            .try_into()
-            .map_err(|_| "fourcc is 4 characters".to_string())?,
-    );
+) -> Failure {
+    // The value, or return the error as `kind`.
+    macro_rules! or_fail {
+        ($result:expr, $kind:path) => {
+            match $result {
+                Ok(value) => value,
+                Err(error) => return $kind(text(error)),
+            }
+        };
+    }
+    let fourcc = u32::from_le_bytes(or_fail!(
+        <[u8; 4]>::try_from(config.fourcc.as_bytes()).map_err(|_| "fourcc is 4 characters"),
+        Failure::Camera
+    ));
     let (width, height, fps) = (config.width as u32, config.height as u32, config.fps as u32);
-    let mut encoder = Encoder::new(jetson_h264::Config {
-        width,
-        height,
-        fps,
-        bitrate_bps: config.bitrate_bps as u32,
-        gop: ((config.fps as f64 * config.keyframe_interval_s).round() as u32).max(1),
-        ..jetson_h264::Config::default()
-    })
-    .map_err(text)?;
+    let mut encoder = or_fail!(
+        Encoder::new(jetson_h264::Config {
+            width,
+            height,
+            fps,
+            bitrate_bps: config.bitrate_bps as u32,
+            gop: ((config.fps as f64 * config.keyframe_interval_s).round() as u32).max(1),
+            ..jetson_h264::Config::default()
+        }),
+        Failure::Encoder
+    );
     let memory = if config.zero_copy {
         Memory::NvBufSurface
     } else {
         Memory::Mmap
     };
-    let mut capture = Capture::open(
-        &config.device,
-        width,
-        height,
-        fourcc,
-        fps,
-        config.capture_buffers as u32,
-        memory,
-    )
-    .map_err(text)?;
+    let mut capture = or_fail!(
+        Capture::open(
+            &config.device,
+            width,
+            height,
+            fourcc,
+            fps,
+            config.capture_buffers as u32,
+            memory,
+        ),
+        Failure::Camera
+    );
     info!(device = %config.device, platform = encoder.platform().name, zero_copy = config.zero_copy, "streaming");
     *warned = false;
     let timeout = Duration::from_secs_f64(config.frame_timeout_s);
@@ -240,8 +276,8 @@ fn stream(
     let mut off_clock_warned = false;
     let mut publish_warned = false;
     loop {
-        let (encoded, stamped, dequeued) = capture
-            .next(timeout, |frame| {
+        let (encoded, stamped, dequeued) = or_fail!(
+            capture.next(timeout, |frame| {
                 let dequeued = Duration::from_secs_f64(clock_s(libc::CLOCK_MONOTONIC));
                 let started = std::time::Instant::now();
                 let encoded = match frame.image {
@@ -257,9 +293,10 @@ fn stream(
                 };
                 encode_ms.push(started.elapsed().as_secs_f64() * 1e3);
                 (encoded, frame.timestamp, dequeued)
-            })
-            .map_err(text)?;
-        let encoded = encoded.map_err(text)?;
+            }),
+            Failure::Camera
+        );
+        let encoded = or_fail!(encoded, Failure::Encoder);
         // Head cams stamp a clock ~14.5 s off CLOCK_MONOTONIC, so a far-off stamp is replaced by the dequeue time.
         let captured =
             if (dequeued.as_secs_f64() - stamped.as_secs_f64()).abs() > config.max_stamp_offset_s {
@@ -316,6 +353,7 @@ fn stream(
 }
 
 /// The `q` quantile (nearest rank) of `values`, which it sorts; 0 when empty.
+#[cfg(target_os = "linux")]
 fn percentile(values: &mut [f64], q: f64) -> f64 {
     if values.is_empty() {
         return 0.0;
