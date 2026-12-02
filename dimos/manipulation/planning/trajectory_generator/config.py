@@ -37,6 +37,10 @@ class RoboPlanTOPPRAParametrizationConfig(BaseConfig):
     output_period: float = Field(default=0.01, gt=0.0)
     velocity_scale: float = Field(default=1.0, gt=0.0, le=1.0)
     acceleration_scale: float = Field(default=1.0, gt=0.0, le=1.0)
+    # How TOPP-RA joins path waypoints. LinearBlend with no deviation stops the
+    # joints' velocity from turning smoothly at a waypoint: the arm jolts there.
+    spline_mode: Literal["LinearBlend", "Cubic", "Hermite", "Adaptive"] = "LinearBlend"
+    max_blend_deviation: float = Field(default=0.0, ge=0.0)
 
 
 TrajectoryParametrizationConfig = Annotated[
