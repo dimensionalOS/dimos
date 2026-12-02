@@ -94,7 +94,6 @@ export class DimosBridge {
 
     // Control socket: JSON commands out, server pose + embodiment config in
     this.wsControl = new WebSocket(this.wsUrl + "?ch=control" + channelSuffix);
-    this.wsControl.binaryType = "arraybuffer";
 
     this.wsControl.onopen = () => {
       console.log("[DimosBridge] control WS connected");

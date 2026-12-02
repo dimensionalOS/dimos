@@ -206,7 +206,7 @@ def test_each_connection_has_its_own_keys(simulator: Any) -> None:
 
 
 def test_headless_start_waits_for_the_first_odom(simulator: Any, mocker: Any) -> None:
-    conn = DimSimConnection(DimSimConfig(headless=True, first_odom_timeout=0.2))
+    conn = DimSimConnection(DimSimConfig(headless=True, first_odom_timeout=0))
 
     with pytest.raises(TimeoutError, match="no /odom arrived"):
         conn.start()
