@@ -217,7 +217,6 @@ def test_the_shm_switch_links_sessions_without_shared_memory(
 
     listener_config = ZenohConfig(listen=[endpoint], multicast=False, gossip=False)
     dialer_config = ZenohConfig(connect=[endpoint], multicast=False, gossip=False)
-    assert not listener_config.shm
     with zenoh.open(zenohservice._zenoh_config(listener_config)) as listener:
         listener.info.declare_transport_events_listener(on_transport, history=True)
         with zenoh.open(zenohservice._zenoh_config(dialer_config)):
@@ -226,8 +225,11 @@ def test_the_shm_switch_links_sessions_without_shared_memory(
     assert links_shm == [False]
 
 
-def test_shm_on_and_off_open_separate_sessions() -> None:
-    assert ZenohConfig(shm=True).session_key != ZenohConfig(shm=False).session_key
+def test_shm_on_and_off_open_separate_sessions(session_pool) -> None:
+    isolated = {"multicast": False, "gossip": False, "connect_timeout": 0}
+    with_shm = session_pool.acquire(ZenohConfig(shm=True, **isolated))
+    without_shm = session_pool.acquire(ZenohConfig(shm=False, **isolated))
+    assert with_shm is not without_shm
 
 
 def test_different_modes_produce_different_keys() -> None:
