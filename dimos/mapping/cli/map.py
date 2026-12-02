@@ -463,18 +463,21 @@ def main(
     from dimos.visualization.rerun.init import rerun_init
 
     db_path = resolve_dataset(dataset)
-    store = open_store(db_path)
+    store = open_store(db_path, read_only=True)
     if out is None:
         out = Path.cwd() / f"{db_path.stem}.rrd"
     if export_cloud or full_pgo:
         pgo = True
 
     window = RecordingWindow.from_store(store, seek, duration)
-    lidar = window.apply(store.stream(lidar_stream, PointCloud2))
-
-    print(lidar.summary())
-
-    total = lidar.count()
+    lidar = None
+    total = 0
+    first_obs = None
+    if lidar_stream in store.streams:
+        lidar = window.apply(store.stream(lidar_stream, PointCloud2))
+        print(lidar.summary())
+        total = lidar.count()
+        first_obs = next(iter(lidar), None)
 
     # Register clouds into the world frame via the dataset's tf stream. Clouds
     # already stamped with the world frame pass through verbatim; sensor-frame
@@ -485,7 +488,6 @@ def main(
 
     tf_buf = StreamTF.from_store(store)
     # Streams are homogeneous: read the cloud frame from the first observation.
-    first_obs = next(iter(lidar), None)
     cloud_frame: str | None = first_obs.data.frame_id if first_obs is not None else None
 
     world = frame
@@ -548,7 +550,7 @@ def main(
     # obs.data so it stays cheap (no pointcloud loading). With pgo_tol<=0 the
     # bucketing is disabled and every positioned frame is kept (keyed by index).
     seen: dict[Any, tuple[Observation[Any], tuple[float, float, float]]] = {}
-    for i, obs in enumerate(lidar):
+    for i, obs in enumerate(lidar or ()):
         pos = _position(obs)
         if pos is None:
             continue
@@ -578,7 +580,7 @@ def main(
     pgo_map = None
     pgo_path: list[tuple[float, float, float]] = []
     graph: PoseGraph | None = None
-    if pgo and total:
+    if pgo and lidar is not None and total:
         print("running PGO twopass map...")
         with progress(total, "pgo pass 1 (optimizing)") as bar:
             # keyframe like the live mapper, so a premap and a live run are one kind of graph
@@ -603,7 +605,7 @@ def main(
             )
 
     full_pgo_map = None
-    if full_pgo and total:
+    if full_pgo and lidar is not None and total:
         assert graph is not None
         with progress(total, "full pgo (rebuilding)") as bar:
             full_pgo_map = _accumulate(
@@ -636,7 +638,7 @@ def main(
         full_pgo_map = _denoise(full_pgo_map)
 
     marker_dets: list[Observation[Any]] = []
-    if markers:
+    if markers and "color_image" in store.streams:
         # Image observations in dimos recordings are stamped with
         # frame_id="camera_optical", so obs.pose is already optical-in-world
         # (verified: matches lidar_base_pose + BASE_TO_OPTICAL to ~1mm). With
@@ -732,7 +734,8 @@ def main(
         # the live mapper over every frame, so a map built here is one the robot would build
         world_map = PGOMap(voxel_size=voxel)
         with progress(total, "pgo graph (keyframes)") as bar:
-            for cloud, pose in _world_frames(lidar.tap(bar), register):
+            lidar_frames = lidar.tap(bar) if lidar is not None else ()
+            for cloud, pose in _world_frames(lidar_frames, register):
                 world_map.add(cloud, pose)
         premap = world_map.joint_premap()
         world_map.dispose()

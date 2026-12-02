@@ -26,6 +26,35 @@ dimos --simulation run teleop-webxr-dual-openyam
 
 `openyam-connection-control` exposes trajectory and normalized-gripper control.
 
+## Single OpenYAM policy setup
+
+`OpenYamConnection` runs the learned tracker by default on a physical, non-teaching
+single OpenYAM. Dual OpenYAM, calibration, teaching, and simulation do not load
+this policy. Install the `cpu` extra for ONNX Runtime and ensure `huggingface-hub`
+is installed. On first startup the connection pulls the pinned N53@20k ONNX
+from the [dimOS checkpoints repository](https://huggingface.co/dimoshf/checkpoints)
+on Hugging Face; subsequent starts can reuse its local Hub cache.
+The default model's SHA-256 is verified before enabling
+the arm. Launch only on commissioned hardware with a clear workspace, a working
+physical stop, and no other writer on the bus. Startup can move the jaw during
+calibration. Joint-only deployments can opt out with `--use-rl-policy false`;
+custom WebXR deployments using stock position control must also configure their
+teleop task for `output_mode: ik`.
+
+To use a different artifact, pass a local path or a Hugging Face URI such as
+`hf://owner/repo@revision/weights/actor.onnx` to `--model-uri`. For Spaces and
+Datasets, use `hf://spaces/…` or `hf://datasets/…`. Downloads use the standard
+Hugging Face Hub cache. Pass `--model-sha256` to verify the artifact's digest.
+For an offline copy of the default
+artifact, pass its published digest explicitly. This command requires a local
+artifact, physical CAN hardware, and the `manipulation` and `cpu` extras:
+
+```sh skip
+dimos run teleop-webxr-openyam --can-port can0 \
+  --model-uri /path/to/policy_n53_20k.onnx \
+  --model-sha256 a1738e266b4188ea13fdffe8b9b394546e93a47345c5f6c232977bc790d69e91
+```
+
 ## CAN transport
 
 List the selectors accepted on the current host:
@@ -103,9 +132,39 @@ tasks for both command dispatch and feedback.
 
 ## Teleoperation
 
-Single YAM WebXR uses the right controller for arm pose and a separate gripper
-task. Keyboard twist control and gripper control remain independent. Manual
-control takes priority over a running planner trajectory.
+Physical single YAM WebXR sends grip-relative TCP goals from the standard
+`TeleopControlCoordinator`, without solving IK. Its trigger still controls the
+jaw separately. The `ee_pose_command` input carries a stamped `PoseStamped` in
+`base` (the URDF base link; `openyam_base` is accepted as a legacy alias),
+with the `arm_tcp` pose as target. Quest anchoring and policy joint-reference
+conditioning both use `PinocchioFK` from
+`dimos.manipulation.planning.kinematics.pinocchio_ik` with the OpenYAM URDF.
+`--ee-mode position` tracks XYZ with the grip anchor orientation used for actor
+conditioning. Simulation and `openyam-quest-collection` still use Pink IK; the
+collection profile records scalar joint actions, not Cartesian goals.
+
+The standard `position_command` input takes six named arm positions as one joint
+reference. `joint7` remains an independent jaw command and does not renew arm
+policy authority. With `--priority ee` (default), a fresh EE command wins; with
+`--priority joint`, a fresh joint reference wins, including ordinary coordinator
+joint holds. References expire after at most 100 ms. Once the preferred stream
+expires, the tracker uses the other fresh stream if present. If neither is fresh,
+only the last successfully submitted goal may be retained, and only within the
+existing arm deadman deadline. That hold cannot extend the deadline. On expiry,
+fault, or shutdown the connection uses stock measured hold or disables on hold
+failure. The coordinator E-stop stops publication; a queued or in-flight command
+is still bounded by its connection deadline, not recalled. This is a host-side
+watchdog, not a hardware power cut or independent firmware watchdog.
+
+While Quest is engaged, its direct-pose task also submits measured arm joint
+positions to coordinator arbitration. This preempts lower-priority trajectories
+and refreshes the coordinator's joint hold, so after release or input timeout
+fallback holds the latest posture sampled during teleop rather than the
+pre-teleop target. With `--priority joint`, those measured joint commands take
+precedence over the EE target. Joint ingress rejects duplicate or out-of-order
+stamps and bounds reference lifetime from the source timestamp, not receipt.
+Software completion and feedback use SDK polls, not device execution receipts.
+Keyboard twist control continues to use scalar arbitration.
 
 Dual YAM has one pose task per arm. Each controller's grip engages only its own
 arm; releasing it leaves the other arm's task independent. Each trigger controls
@@ -120,9 +179,9 @@ its matching gripper. Both arms share one connection, with one CAN bus per arm.
 | gripper | `0x08` | `0x18` | DM4310 |
 
 Each arm uses the same IDs on its own bus. Gripper opening decreases motor
-position. The connection retains the YAM MIT gains and gravity compensation.
-Commands are position-only, and invalid target messages are rejected as a
-whole. The connection holds measured positions when its command deadline expires.
+position. Policy commands use the reviewed actor’s MIT gains with zero desired
+velocity and zero gravity feedforward. The stock measured hold uses the normal
+Damiao gains and gravity compensation, including applied calibration.
 
 Support the arm before stopping because deactivation removes torque. Verify
 motor types, IDs, CAN-H/CAN-L wiring, power and termination before physical use.

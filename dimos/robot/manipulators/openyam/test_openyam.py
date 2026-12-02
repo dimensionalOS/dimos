@@ -20,9 +20,12 @@ import pytest
 from dimos.control.contract.limits import movable_joints
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.tasks.registry import control_task_registry
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint
-from dimos.core.stream import In
+from dimos.core.global_config import global_config
+from dimos.core.stream import In, Out
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.manipulators.damiao.arm import PhysicalModel
 from dimos.robot.manipulators.openyam.blueprints.basic import (
     coordinator_openyam,
@@ -31,6 +34,7 @@ from dimos.robot.manipulators.openyam.blueprints.basic import (
 from dimos.robot.manipulators.openyam.blueprints.teleop import (
     keyboard_teleop_openyam,
     keyboard_teleop_openyam_planner,
+    openyam_quest_tasks,
     teleop_webxr_openyam,
 )
 from dimos.robot.manipulators.openyam.config import (
@@ -138,14 +142,46 @@ def test_make_openyam_model_config_preserves_explicit_home() -> None:
     assert config.home_joints == configured_home
 
 
-def test_quest_teleop_matches_dual_openyam_response_tuning() -> None:
-    tasks = _coordinator_kwargs(teleop_webxr_openyam.solidify())["tasks"]
+def test_simulated_quest_keeps_pink_response_tuning(monkeypatch) -> None:
+    monkeypatch.setattr(global_config, "simulation", "mock")
+    tasks = openyam_quest_tasks()
     teleop = next(task for task in tasks if task.type == "teleop_ik")
 
     assert teleop.params["pink"].gain == 1.0
     assert teleop.params["solver_type"] is OpenYamPinkPoseTargetSolver
     assert teleop.params["max_joint_velocity_rad_s"] == max(OPENYAM_MAX_JOINT_SPEEDS)
     assert teleop.params["joint_command_filter_cutoff_hz"] == 30.0
+
+
+def test_physical_quest_routes_direct_pose_through_standard_coordinator() -> None:
+    blueprint = teleop_webxr_openyam.solidify()
+    teleop = next(
+        task for task in _coordinator_kwargs(blueprint)["tasks"] if task.type == "teleop_ik"
+    )
+    assert teleop.params["output_mode"] == "pose"
+    assert teleop.params["bindings"] == [{"hand": "right", "target_frame": "arm_tcp"}]
+    coordinator = next(
+        atom.module for atom in blueprint.blueprints if issubclass(atom.module, ControlCoordinator)
+    )
+    assert get_type_hints(coordinator)["ee_pose_command"] == Out[PoseStamped]
+    assert get_type_hints(OpenYamConnection)["ee_pose_command"] == In[PoseStamped]
+    parsed = BlueprintConfigParser(blueprint).parse(
+        [
+            "--can-port",
+            "can0",
+            "--model-uri",
+            "/models/actor.onnx",
+            "--priority",
+            "joint",
+            "--ee-mode",
+            "position",
+        ],
+        environ={},
+    )
+    settings = parsed.module_kwargs("openyamconnection")
+    assert settings["priority"] == "joint"
+    assert settings["ee_mode"] == "position"
+    assert str(settings["model_uri"]) == "/models/actor.onnx"
 
 
 def test_openyam_connection_requires_an_explicit_selector() -> None:
@@ -263,6 +299,6 @@ def test_webxr_teleop_routes_pose_and_gripper_to_separate_tasks() -> None:
     teleop = next(task for task in tasks if task.type == "teleop_ik")
     gripper = next(task for task in tasks if task.type == "gripper")
 
-    assert teleop.params["bindings"] == [{"hand": "right", "target_frame": "gripper_tip"}]
+    assert teleop.params["bindings"] == [{"hand": "right", "target_frame": "arm_tcp"}]
     assert gripper.joint_names == [_GRIPPER_JOINT]
     assert gripper.stream_bind == {"gripper_command": "right_gripper_command"}

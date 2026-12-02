@@ -44,7 +44,9 @@ from dimos.utils.testing.waiting import wait_until
 _LFS = pytest.mark.self_hosted
 
 ARMS = [
-    pytest.param(OpenYamConnection, {"can_port": "can0"}, id="openyam", marks=_LFS),
+    pytest.param(
+        OpenYamConnection, {"can_port": "can0", "use_rl_policy": False}, id="openyam", marks=_LFS
+    ),
     pytest.param(
         DualOpenYamConnection,
         {"left_can_port": "can0", "right_can_port": "can1"},

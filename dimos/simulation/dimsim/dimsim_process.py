@@ -21,7 +21,7 @@ import time
 from typing import IO
 
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.simulation.dimsim.config import DimSimConfig
+from dimos.simulation.dimsim.config import DIMSIM_DIR, DimSimConfig
 from dimos.simulation.dimsim.deno_utils import ensure_playwright_chromium
 from dimos.utils.deno import ensure_deno
 from dimos.utils.logging_config import setup_logger
@@ -30,7 +30,6 @@ logger = setup_logger()
 
 _VIDEO_RATE = 50
 _LIDAR_RATE = 100
-_DIMSIM_DIR = DIMOS_PROJECT_ROOT / "misc" / "DimSim"
 # Printed by the bridge (cli/bridge/server.ts) once the browser has delivered
 # the scene snapshot and server-side physics and lidar are running. Odom only
 # flows, and scene commands only reach a browser, from this point on.
@@ -38,17 +37,26 @@ _READY_LINE = re.compile(r"^\[bridge:[^\]]*\] ready$")
 
 
 class DimSimProcess:
-    def __init__(self, config: DimSimConfig) -> None:
+    def __init__(self, config: DimSimConfig, *, lcm_url: str | None = None) -> None:
         self.config = config
+        # The simulator's own LCM bus; None for the default one.
+        self.lcm_url = lcm_url
         self.process: subprocess.Popen[bytes] | None = None
         self._ready = threading.Event()
+        # A stop and a cancelled start's cleanup may stop it at once.
+        self._stop_lock = threading.Lock()
 
-    def start(self) -> None:
+    def start(self, cancel: threading.Event | None = None) -> None:
+        """Launch the simulator; a headless one is waited for until ready.
+
+        ``cancel`` set ends the start early: before launching, nothing is
+        launched; while waiting, the wait ends. The caller stops what was launched.
+        """
         scene = self.config.scene
         _check_lfs_stubs(scene)
 
         deno_path = ensure_deno()
-        base_cmd = _deno_cmd(deno_path, _DIMSIM_DIR)
+        base_cmd = _deno_cmd(deno_path, DIMSIM_DIR)
 
         port = self.config.port
         headless = self.config.headless
@@ -82,8 +90,16 @@ class DimSimProcess:
                 f"Open http://localhost:{port} in your browser; sensors won't publish until that tab is loaded."
             )
 
+        # Installing deno or Chromium above can take minutes.
+        if cancel is not None and cancel.is_set():
+            return
         self._ready.clear()
-        self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        env = os.environ.copy()
+        if self.lcm_url is not None:
+            env["LCM_DEFAULT_URL"] = self.lcm_url
+        self.process = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
+        )
 
         self._start_log_reader()
 
@@ -91,23 +107,27 @@ class DimSimProcess:
         # gate is headless-only.
         if headless:
             try:
-                self.wait_until_ready(self.config.ready_timeout)
+                self.wait_until_ready(self.config.ready_timeout, cancel)
             except BaseException:
                 self.stop()
                 raise
 
-    def wait_until_ready(self, timeout: float) -> None:
+    def wait_until_ready(self, timeout: float, cancel: threading.Event | None = None) -> None:
         """Block until the bridge reports server physics live, or fail fast.
 
         Anything started after this can reach the sim: teleports land, scene
         commands have a browser to run in, and odom is on the bus. Without the
         gate the blueprint reports ready while DimSim may still be building
-        its frontend or launching Chromium.
+        its frontend or launching Chromium. ``cancel`` set ends the wait at once.
         """
-        assert self.process is not None
+        # stop() from another thread clears self.process.
+        process = self.process
+        assert process is not None
         deadline = time.monotonic() + timeout
         while not self._ready.wait(0.5):
-            code = self.process.poll()
+            if cancel is not None and cancel.is_set():
+                return
+            code = process.poll()
             if code is not None:
                 raise RuntimeError(
                     f"DimSim exited with code {code} before reporting ready; "
@@ -121,21 +141,24 @@ class DimSimProcess:
                 )
 
     def stop(self) -> None:
-        if self.process:
+        with self._stop_lock:
+            process = self.process
+            if process is None:
+                return
             try:
-                self.process.terminate()
-                self.process.wait(timeout=5)
+                process.terminate()
+                process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 logger.warning("DimSim process did not stop gracefully, killing")
-                self.process.kill()
-                self.process.wait(timeout=2)
+                process.kill()
+                process.wait(timeout=2)
             except Exception as e:
                 logger.error(f"Error stopping DimSim process: {e}")
             # Close only once the child is gone: closing a pipe the log reader
             # is blocked on waits for that read to return, i.e. for the child
             # to write or exit.
-            if self.process.stderr:
-                self.process.stderr.close()
+            if process.stderr:
+                process.stderr.close()
             self.process = None
 
     def _start_log_reader(self) -> None:
@@ -171,7 +194,7 @@ def prepare() -> None:
     every job with a cold checkout.
     """
     deno_path = ensure_deno()
-    subprocess.run([*_deno_cmd(deno_path, _DIMSIM_DIR), "build"], check=True)
+    subprocess.run([*_deno_cmd(deno_path, DIMSIM_DIR), "build"], check=True)
     ensure_playwright_chromium(deno_path)
 
 
@@ -186,7 +209,7 @@ _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
 def _check_lfs_stubs(scene: str) -> None:
     """Fail fast when DimSim assets are un-fetched Git LFS pointer stubs."""
     stubs = []
-    for asset_dir in (_DIMSIM_DIR / "scenes" / scene, _DIMSIM_DIR / "public" / "embodiment"):
+    for asset_dir in (DIMSIM_DIR / "scenes" / scene, DIMSIM_DIR / "public" / "embodiment"):
         for pattern in ("*.glb", "*.gltf"):
             for path in sorted(asset_dir.rglob(pattern)):
                 with open(path, "rb") as f:

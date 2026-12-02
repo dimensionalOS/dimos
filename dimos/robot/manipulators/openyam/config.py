@@ -40,6 +40,12 @@ from dimos.robot.manipulators.openyam.joints import (
     OPENYAM_JOINTS as OPENYAM_JOINTS,
 )
 
+OPENYAM_POLICY_TCP = "arm_tcp"
+OPENYAM_POLICY_MODEL_URI = (
+    "hf://DimOSHF/checkpoints@ff7f4c99ea898476e83051dc0c92ec070317fa2f/openyam/policy_n53_20k.onnx"
+)
+OPENYAM_POLICY_MODEL_SHA256 = "a1738e266b4188ea13fdffe8b9b394546e93a47345c5f6c232977bc790d69e91"
+
 OPENYAM_HOME_JOINTS = [0.0, 1.047, 1.047, 0.0, 0.0, 0.0]
 OPENYAM_KP = [40.0, 65.0, 65.0, 25.0, 12.0, 12.0]
 OPENYAM_KD = [3.0, 4.5, 4.5, 0.7, 0.2, 0.2]
