@@ -82,6 +82,7 @@ def loopback_session(port: int) -> dict[str, object]:
         "gossip": False,
         "interface": "lo",
         "connect_timeout_ms": 0,
+        "shm": True,
     }
 
 

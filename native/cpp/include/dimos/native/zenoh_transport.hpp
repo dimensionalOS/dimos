@@ -60,6 +60,7 @@ struct SessionSettings {
     bool gossip = false;
     std::string interface;
     std::uint64_t connect_timeout_ms = 0;
+    bool shm = true;
 };
 
 template <class T>
@@ -105,10 +106,11 @@ inline std::optional<SessionSettings> settings_from_launch(const nlohmann::json&
     settings.gossip = require_field<bool>(object, "gossip");
     settings.interface = require_field<std::string>(object, "interface");
     settings.connect_timeout_ms = require_field<std::uint64_t>(object, "connect_timeout_ms");
+    settings.shm = require_field<bool>(object, "shm");
     // The rust settings deny unknown fields, so a version skew is loud here too.
     static const std::set<std::string> known = {"mode",       "connect", "listen",
                                                 "multicast",  "gossip",  "interface",
-                                                "scout_addr", "connect_timeout_ms"};
+                                                "scout_addr", "connect_timeout_ms", "shm"};
     for (const auto& entry : object.items()) {
         if (known.count(entry.key()) == 0) {
             throw std::runtime_error("zenoh session settings: unknown field '" + entry.key() +
@@ -130,6 +132,7 @@ inline ::zenoh::Config zenoh_config(const SessionSettings& settings) {
         {"scouting/multicast/enabled", nlohmann::json(settings.multicast).dump()},
         {"scouting/multicast/interface", nlohmann::json(settings.interface).dump()},
         {"scouting/gossip/enabled", nlohmann::json(settings.gossip).dump()},
+        {"transport/shared_memory/enabled", nlohmann::json(settings.shm).dump()},
     };
     // Empty means the stock group; a moved one is a private discovery bus.
     if (!settings.scout_addr.empty()) {

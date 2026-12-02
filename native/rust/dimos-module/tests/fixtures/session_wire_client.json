@@ -8,5 +8,6 @@
   "scout_addr": "",
   "gossip": false,
   "interface": "lo",
-  "connect_timeout_ms": 2000
+  "connect_timeout_ms": 2000,
+  "shm": true
 }

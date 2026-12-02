@@ -102,6 +102,10 @@ def _default_connect_timeout() -> float:
     return global_config.zenoh_connect_timeout
 
 
+def _default_shm() -> bool:
+    return global_config.zenoh_shm
+
+
 def endpoint_addresses(endpoint: str) -> set[str]:
     """Resolve a locator to the host:port forms a live link may report.
 
@@ -142,6 +146,8 @@ class ZenohConfig(SessionConfig):
     # Seconds to block in start() waiting for the connect endpoints to link.
     # Also bounds zenoh's dial retries at open. 0 skips both.
     connect_timeout: float = Field(default_factory=_default_connect_timeout, ge=0, le=86400)
+    # Shared memory for large messages. Off, a link sends every message over the network.
+    shm: bool = Field(default_factory=_default_shm)
     # Serve zenoh's read-only admin space (@/<zid>/...), e.g. a router's routing tables.
     # Python sessions only, native modules never see it.
     adminspace: bool = False
@@ -198,7 +204,7 @@ class ZenohConfig(SessionConfig):
             f"{self.mode}|{json.dumps(sorted(self.connect))}"
             f"|{json.dumps(sorted(self.listen_endpoints))}|{self.multicast_interface}"
             f"|{self.multicast}|{self.scout_addr}|{self.gossip_enabled}"
-            f"|{self.connect_timeout}|{self.adminspace}"
+            f"|{self.connect_timeout}|{self.shm}|{self.adminspace}"
             f"|{self.multicast_autoconnect}|{self.gossip_autoconnect}"
         )
 
@@ -213,6 +219,7 @@ class ZenohConfig(SessionConfig):
             "gossip": self.gossip_enabled,
             "interface": self.multicast_interface,
             "connect_timeout_ms": int(self.connect_timeout * 1000),
+            "shm": self.shm,
         }
 
 

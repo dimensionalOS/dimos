@@ -164,7 +164,8 @@ constexpr const char* ISOLATED_LAUNCH = R"({
     "scout_addr": "",
     "gossip": false,
     "interface": "lo",
-    "connect_timeout_ms": 0
+    "connect_timeout_ms": 0,
+    "shm": true
   }
 })";
 

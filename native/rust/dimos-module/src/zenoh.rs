@@ -56,6 +56,7 @@ struct SessionSettings {
     gossip: bool,
     interface: String,
     connect_timeout_ms: u64,
+    shm: bool,
 }
 
 /// A setting as the JSON text zenoh's config setter takes.
@@ -93,6 +94,7 @@ impl SessionSettings {
                 "transport/shared_memory/transport_optimization/pool_size",
                 json_text(&SHM_POOL_BYTES),
             ),
+            ("transport/shared_memory/enabled", json_text(&self.shm)),
         ];
         // Empty means the stock multicast group. A moved group is a private
         // discovery bus, which is how parallel sessions on one host stay apart.
@@ -360,6 +362,7 @@ mod tests {
             "gossip": false,
             "interface": "lo",
             "connect_timeout_ms": 1000,
+            "shm": true,
         });
         let session_map = session.as_object_mut().unwrap();
         for (key, value) in overrides.as_object().expect("an object of overrides") {
@@ -397,6 +400,7 @@ mod tests {
         assert!(!settings.gossip);
         assert_eq!(settings.interface, "lo");
         assert_eq!(settings.connect_timeout_ms, 2000);
+        assert!(settings.shm);
     }
 
     #[test]
@@ -410,6 +414,7 @@ mod tests {
         assert!(settings.gossip);
         assert_eq!(settings.interface, "auto");
         assert_eq!(settings.connect_timeout_ms, 0);
+        assert!(!settings.shm);
     }
 
     #[test]
