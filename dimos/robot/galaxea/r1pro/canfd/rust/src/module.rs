@@ -82,6 +82,7 @@ pub struct Config {
 }
 
 impl Config {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn naming(&self) -> Naming {
         Naming {
             frame_id: self.frame_id.clone(),
@@ -561,6 +562,8 @@ fn read_bus(
     _runtime: &tokio::runtime::Handle,
     _engine: &Mutex<Engine>,
 ) -> std::io::Error {
-    let _ = config.naming();
-    std::io::Error::new(std::io::ErrorKind::Unsupported, "SocketCAN needs Linux")
+    std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        format!("{}: SocketCAN needs Linux", config.interface),
+    )
 }
