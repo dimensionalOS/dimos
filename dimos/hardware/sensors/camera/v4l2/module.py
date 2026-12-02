@@ -36,9 +36,9 @@ from dimos.utils.nvidia_env import detect_hardware
 class V4L2CameraConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/camera/v4l2/rust"
     executable: str = "result/bin/v4l2_camera"
-    # A Jetson builds path:.#jetson, the hardware JPEG path (see below).
+    # The default uses software JPEG. Jetson builds use the multimedia API for their JetPack.
     build_command: str | None = "nix build -L path:."
-    # Read by bin/native-modules so CI publishes the Jetson build too.
+    # CI discovers both hardware JPEG builds from these literal commands.
     alternate_builds: ClassVar[tuple[str, ...]] = (
         "nix build -L path:.#jetson",
         "nix build -L path:.#thor",

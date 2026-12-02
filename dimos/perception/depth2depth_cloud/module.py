@@ -40,7 +40,7 @@ def supports_tensorrt_build() -> bool:
 class Depth2DepthCloudConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/perception/depth2depth_cloud/rust"
     executable: str = "result/bin/depth2depth_cloud"
-    # Builds for the CPU (Metal on a Mac); with an NVIDIA GPU it becomes path:.#tensorrt (see below).
+    # The default uses the CPU (Metal on a Mac). Supported NVIDIA hosts select TensorRT.
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
     # frame_id is also a NativeModuleConfig field; listed so it still crosses to the Rust config.
