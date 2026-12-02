@@ -60,13 +60,13 @@ def test_ready_line_unblocks(fake_dimsim: Callable[[str], DimSimProcess]) -> Non
         "print('[bridge:default] ready')\n"
         "sys.stdin.read()\n"
     )
-    proc.wait_until_ready(timeout=None)
+    proc.wait_until_ready()
 
 
 def test_exit_before_ready_fails_fast(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
     proc = fake_dimsim("import sys\nprint('[dimsim] vite build failed (exit 1).')\nsys.exit(3)\n")
     with pytest.raises(RuntimeError, match="code 3"):
-        proc.wait_until_ready(timeout=None)
+        proc.wait_until_ready()
 
 
 def test_silent_process_times_out(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
@@ -110,7 +110,7 @@ def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess])
     cancel.set()
     assert proc.process is not None
     proc.process.kill()
-    proc.wait_until_ready(timeout=None, cancel=cancel)
+    proc.wait_until_ready(cancel=cancel)
 
 
 def test_two_stops_at_once_stop_the_child_once(

@@ -117,7 +117,7 @@ class DimSimProcess:
                 raise
 
     def wait_until_ready(
-        self, timeout: float | None, cancel: threading.Event | None = None
+        self, timeout: float | None = None, cancel: threading.Event | None = None
     ) -> None:
         """Block until the bridge reports server physics live, or fail fast.
 
