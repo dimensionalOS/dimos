@@ -25,14 +25,7 @@ impl ClosureSearch {
     pub(crate) fn score_candidate(&self, diag: &mut ClosureCandidateDiag) {
         // yank = Mahalanobis innovation against graph covariance plus the closure's translation covariance
         let covariance = mat3::add_mat(&diag.innovation_covariance, &diag.closure_translation_covariance);
-        let v = diag.innovation;
-        diag.yank_stdevs = match mat3::inverse(&covariance) {
-            Some(inverse) if v.iter().all(|x| x.is_finite()) => {
-                let iv = mat3::mat_vec(&inverse, &v);
-                (v[0] * iv[0] + v[1] * iv[1] + v[2] * iv[2]).max(0.0).sqrt()
-            }
-            _ => f64::INFINITY,
-        };
+        diag.yank_stdevs = yank_stdevs(&diag.innovation, &covariance);
         // the ratio is the evidence: confidence = 1 - e^-evidence, none for a ratio that favours a misfit
         diag.confidence = 1.0 - (-diag.likelihood_ratio.max(0.0)).exp();
         diag.required_confidence = 1.0 - (-self.required_evidence(diag)).exp();
@@ -46,12 +39,7 @@ impl ClosureSearch {
     /// A place's prior cost from the graph (nats): `yank_evidence` of its yank + max(0, ln((1 - keep_rate) / keep_rate)),
     /// the prior odds against a keep at that yank (never a bonus).
     pub(crate) fn place_cost(&self, yank_stdevs: f64, keep_rate: f64) -> f64 {
-        let record = if keep_rate.is_finite() {
-            ((1.0 - keep_rate) / keep_rate).ln().max(0.0)
-        } else {
-            0.0
-        };
-        yank_evidence(yank_stdevs / self.config.closure_yank_gate_width, self.config.yank_slack) + record
+        place_cost(&self.config, yank_stdevs, keep_rate)
     }
 
     /// The solve's record on closures that pulled about as hard as `yank_stdevs`, so a gentle closure isn't charged for
@@ -81,14 +69,7 @@ impl ClosureSearch {
         let measured = self.measured_onto(place, &icp.rotation, &icp.translation).1;
         let current = self.measured_onto(place, &mat3::identity(), &[0.0; 3]).1;
         let v = mat3::mat_vec(&rotation, &mat3::sub(&measured, &current));
-        let covariance = mat3::add_mat(graph_covariance, &closure);
-        Some(match mat3::inverse(&covariance) {
-            Some(inverse) if v.iter().all(|x| x.is_finite()) => {
-                let iv = mat3::mat_vec(&inverse, &v);
-                (v[0] * iv[0] + v[1] * iv[1] + v[2] * iv[2]).max(0.0).sqrt()
-            }
-            _ => f64::INFINITY,
-        })
+        Some(yank_stdevs(&v, &mat3::add_mat(graph_covariance, &closure)))
     }
 
     /// The look-alike places besides the target's, counted to the counter's cap, each seeded as the candidate was
@@ -169,6 +150,28 @@ impl ClosureSearch {
         let cutoff = crate::loop_overlap::chi2_inverse_3dof(self.config.closure_gnc_inlier_probability);
         crate::loop_overlap::could_be_same_place(&self.key_poses, sums, a, b, self.config.closure_search_radius, cutoff)
     }
+}
+
+/// A yank in predicted stdevs: the Mahalanobis length of `innovation` (m) against `covariance` (m², the graph's plus
+/// the closure's translation covariance); infinite when either is unusable.
+pub(crate) fn yank_stdevs(innovation: &mat3::Vec3, covariance: &mat3::Mat3) -> f64 {
+    match mat3::inverse(covariance) {
+        Some(inverse) if innovation.iter().all(|x| x.is_finite()) => {
+            let iv = mat3::mat_vec(&inverse, innovation);
+            (innovation[0] * iv[0] + innovation[1] * iv[1] + innovation[2] * iv[2]).max(0.0).sqrt()
+        }
+        _ => f64::INFINITY,
+    }
+}
+
+/// A place's prior cost from the graph (nats, `ClosureSearch::place_cost`).
+pub(crate) fn place_cost(config: &crate::config::Config, yank_stdevs: f64, keep_rate: f64) -> f64 {
+    let record = if keep_rate.is_finite() {
+        ((1.0 - keep_rate) / keep_rate).ln().max(0.0)
+    } else {
+        0.0
+    };
+    yank_evidence(yank_stdevs / config.closure_yank_gate_width, config.yank_slack) + record
 }
 
 /// Evidence cost of a `z`-stdev yank with drift scale s log-uniform in [1, drift_range]: ln N(0) - ln N(z), where

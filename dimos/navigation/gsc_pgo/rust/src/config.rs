@@ -251,6 +251,13 @@ pub struct Config {
     /// single scan is not worth extending. Both ends close to 1 over the extension's rounds.
     pub barely_fail_uncertainty_range: f64,
     pub barely_pass_uncertainty_range: f64,
+    /// Medium-loop buffer (`medium_buffer`): a loop the yank gate rejects at a single-scan ratio (evidence / bar) of at
+    /// least `closure_medium_fraction` is held instead of dropped, and released to GNC once a loop that passes the gate
+    /// in its group (sources and targets each within the mean scan reach along the odometry) puts it past its bar.
+    pub closure_medium_buffer: bool,
+    /// The share of its bar a yank-rejected loop's single scan must reach to be held. A first attempt (0.5, halfway to
+    /// the bar); Jeff asked for other principled release rules later.
+    pub closure_medium_fraction: f64,
     /// How much the pressure keeps the uncertainty range wide: its narrowing is stretched by 1 / (1 - pressure)^this.
     /// Rule: 1 stretches it by 1 / (1 - pressure), the odds-like factor by which an unclosed loop being near makes a
     /// wrong verdict costlier; 0 = pressure does not matter.
@@ -411,6 +418,9 @@ impl Config {
         if !(self.closure_yank_gate_width > 0.0) {
             return Err(format!("closure_yank_gate_width must be > 0 (got {})", self.closure_yank_gate_width));
         }
+        if !(self.closure_medium_fraction >= 0.0) {
+            return Err(format!("closure_medium_fraction must be >= 0 (got {})", self.closure_medium_fraction));
+        }
         if self.closure_likelihood_width_samples == 0 {
             return Err("closure_likelihood_width_samples must be > 0".to_string());
         }
@@ -502,6 +512,8 @@ impl Default for Config {
             closure_agreement_ruler_m: 0.15_f64.sqrt(),
             barely_fail_uncertainty_range: 0.05,
             barely_pass_uncertainty_range: 3.0,
+            closure_medium_buffer: false,
+            closure_medium_fraction: 0.5,
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
             solve_seed_from_accepted: true,

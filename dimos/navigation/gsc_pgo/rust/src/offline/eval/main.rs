@@ -34,7 +34,7 @@ mod recorder;
 
 use args::{load_config, parse_args, unique_frame, BODY_FRAME};
 use inputs::{read_landmark_sightings, read_world_positions};
-use output::{CommittedClosureEdge, EvalOutput, Speed};
+use output::{CommittedClosureEdge, EvalOutput, MediumBufferStats, Speed};
 use recorder::Recorder;
 
 /// Latest odom sample at or before `ts` (as the module pairs scans); `cursor` only advances, so call in time order.
@@ -572,6 +572,10 @@ fn run() -> Result<(), String> {
         speed,
         loop_overlap: recorder.loop_overlap,
         gate_counts,
+        medium_buffer: {
+            let (held, released, still_held, seconds) = pgo.medium_buffer_stats();
+            MediumBufferStats { held, released, still_held, seconds }
+        },
         closure_diagnostics,
         graph_error,
         committed_closure_edges,
@@ -696,6 +700,16 @@ fn run() -> Result<(), String> {
         pgo.buffer_drops().1,
         pgo.closure_search_wait_s(),
     );
+    if config.pgo.closure_medium_buffer {
+        let stats = &output.medium_buffer;
+        eprintln!(
+            "pgo-eval: medium-loop buffer: {} loops held, {} released to GNC, {} still held at the end ({:.1} ms)",
+            stats.held,
+            stats.released,
+            stats.still_held,
+            1000.0 * stats.seconds,
+        );
+    }
     // the learned odometry error estimate (a.json odometry_drift)
     eprintln!(
         "pgo-eval: odometry error estimate for the next run {:?} (measured {:?})",

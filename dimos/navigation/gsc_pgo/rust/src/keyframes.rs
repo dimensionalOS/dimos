@@ -228,6 +228,15 @@ impl GscPgo {
         speeds[speeds.len() / 2]
     }
 
+    /// The keyframes' mean scan reach (m; `closure_search_radius` before any).
+    pub(crate) fn mean_reach(&self) -> f64 {
+        if self.keyframe_reach.1 > 0 {
+            self.keyframe_reach.0 / self.keyframe_reach.1 as f64
+        } else {
+            self.config.closure_search_radius
+        }
+    }
+
     /// Add a keyframe at `pose`, placed by the current correction.
     pub(crate) fn insert_keyframe(&mut self, pose: &PoseWithTime, cloud: Option<Arc<PointCloud>>) {
         self.graph_version += 1;

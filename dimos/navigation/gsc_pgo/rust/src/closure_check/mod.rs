@@ -108,6 +108,8 @@ impl SharedF64 {
 pub struct ClosureSearchResult {
     pub(crate) diag: ClosureCandidateDiag,
     pub(crate) accepted: Option<(Mat3, Vec3, f64, Noise)>,
+    /// A medium loop's measurement, in `accepted`'s form, for the medium-loop buffer to hold (`yank_rejected`).
+    pub(crate) medium: Option<(Mat3, Vec3, f64, Noise)>,
     pub(crate) timing: TimingStats,
 }
 
@@ -148,6 +150,7 @@ pub(crate) fn rejected(
     ClosureSearchResult {
         diag,
         accepted: None,
+        medium: None,
         timing,
     }
 }
@@ -359,6 +362,16 @@ impl ClosureSearch {
     pub(crate) fn agreement_support(&self, inliers: f64) -> crate::extension::AgreementSupport {
         crate::extension::AgreementSupport::landing(inliers.sqrt(), self.mean_reach, self.config.planar_pose_graph)
     }
+    /// A yank-gate rejection at single-scan `ratio` (evidence / bar); with `closure_medium_buffer` on, one at
+    /// `closure_medium_fraction` or more keeps its single fit's measurement for the medium-loop buffer.
+    pub(crate) fn yank_rejected(&self, diag: ClosureCandidateDiag, timing: TimingStats, ratio: f64, icp: &IcpResult) -> ClosureSearchResult {
+        let mut result = rejected(diag, "yank_confidence_reject", timing);
+        if self.config.closure_medium_buffer && ratio >= self.config.closure_medium_fraction {
+            let (rotation, translation) = self.measured(&icp.rotation, &icp.translation);
+            result.medium = self.measured_noise(icp).map(|noise| (rotation, translation, icp.inlier_mean_square(), noise));
+        }
+        result
+    }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
         self.measured_onto(self.target_idx, rotation, translation)
@@ -553,11 +566,7 @@ impl GscPgo {
             dump_s: Arc::new(std::sync::Mutex::new(0.0)),
             fit_structures: Arc::new(std::sync::Mutex::new(Vec::new())),
             progress: None,
-            mean_reach: if self.keyframe_reach.1 > 0 {
-                self.keyframe_reach.0 / self.keyframe_reach.1 as f64
-            } else {
-                self.config.closure_search_radius
-            },
+            mean_reach: self.mean_reach(),
             landmark_seed_covariance,
         })
     }
@@ -567,6 +576,7 @@ impl GscPgo {
         let ClosureSearchResult {
             mut diag,
             accepted,
+            medium,
             timing,
         } = result;
         diag.scan_index_finished = self.scans_seen;
@@ -574,6 +584,12 @@ impl GscPgo {
         self.timing.icp_s += timing.icp_s;
         self.timing.extended_icp_s += timing.extended_icp_s;
         self.timing.search_s += timing.search_s;
+        // the medium-loop buffer's loops this one releases (none off, or for a loop that did not pass)
+        let released = if self.config.closure_medium_buffer {
+            self.medium_buffer_admit(&mut diag, medium)
+        } else {
+            Vec::new()
+        };
         let Some((rotation_offset, translation_offset, score, noise)) = accepted else {
             self.record_search(diag);
             return;
@@ -581,5 +597,8 @@ impl GscPgo {
         let (source, target) = (diag.source_id, diag.target_id as usize);
         self.record_search(diag);
         self.commit_closure_with_noise(source, target, rotation_offset, translation_offset, score, noise);
+        for release in released {
+            self.commit_released(release);
+        }
     }
 }

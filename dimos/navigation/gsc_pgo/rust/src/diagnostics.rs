@@ -179,6 +179,11 @@ pub struct ClosureCandidateDiag {
     pub likelihood_ratio: f64,
     pub extended_likelihood_ratio: f64,
     pub likelihood_width: f64,
+    /// Medium-loop buffer (`medium_buffer`): held instead of dropped, released to GNC later, and the yank (stdevs) it
+    /// was released at; NaN unless released.
+    pub medium_held: bool,
+    pub medium_released: bool,
+    pub medium_release_yank_stdevs: f64,
 }
 /// An extension round's alignment of the source minus the original single fit's (turn, shift; `Edge` order), both fits'
 /// raw covariances there summed, and the odometry drift between their clouds; the round's keyframe and the target-pass
@@ -298,6 +303,9 @@ impl ClosureCandidateDiag {
             agreement_evidence: 0.0,
             likelihood_ratio: f64::NAN,
             extended_likelihood_ratio: f64::NAN,
+            medium_held: false,
+            medium_released: false,
+            medium_release_yank_stdevs: f64::NAN,
             likelihood_width: f64::NAN,
         }
     }

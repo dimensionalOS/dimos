@@ -164,6 +164,10 @@ class PGOConfig(NativeModuleConfig):
     # evidence / required (yank units): <= barely_fail reject, >= barely_pass accept, else extend (fail < 1 < pass)
     barely_fail_uncertainty_range: float = 0.05
     barely_pass_uncertainty_range: float = 3.0
+    # hold a yank-rejected loop whose single scan reaches this share of its bar; release it to GNC once a passing loop
+    # of its group puts it past its bar (closure_medium_fraction 0.5 is a first attempt)
+    closure_medium_buffer: bool = False
+    closure_medium_fraction: float = 0.5
     # uncertainty range narrows over extension steps, slowed by 1 / (1 - pressure)^this
     decisive_pressure_rate: float = 1.0
     # odometry distance between an extension's source clouds, as a fraction of mean scan reach

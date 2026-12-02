@@ -119,6 +119,8 @@ pub struct GscPgo {
     pub(crate) sc_dropped: usize,
     pub(crate) verification_dropped: usize,
     pub(crate) verification_overshoots: usize,
+    /// The medium-loop buffer (`closure_medium_buffer`).
+    pub(crate) medium_buffer: crate::medium_buffer::MediumBuffer,
     pub(crate) closure_search_overshoots: usize,
     pub(crate) closure_search_wait_s: f64,
     /// Scans offered to `add_key_pose`.

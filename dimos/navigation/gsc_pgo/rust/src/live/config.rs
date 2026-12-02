@@ -68,6 +68,8 @@ config! {
     closure_agreement_ruler_m: f64,
     barely_fail_uncertainty_range: f64,
     barely_pass_uncertainty_range: f64,
+    closure_medium_buffer: bool,
+    closure_medium_fraction: f64,
     decisive_pressure_rate: f64,
     extension_cloud_spacing: f64,
     solve_seed_from_accepted: bool,
