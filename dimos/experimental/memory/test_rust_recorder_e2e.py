@@ -269,6 +269,8 @@ def _capture_native_artifact(
             profile=profile, recording=tmp_path / "session", format=store_kind
         ).active_blueprints[0]
         recorder = atom.module(**atom.kwargs, **kwargs)
+        # Spawned by hand below, so it starts without waiting for a start call.
+        recorder.native_lifecycle = False
         artifact = Path(recorder.config.store.path)
     elif store_kind == "mcap":
         # Generic recording must not pick up unrelated neighboring sidecars.
