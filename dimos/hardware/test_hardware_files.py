@@ -190,3 +190,15 @@ def Xform "robot"
 }}
 """
     assert HardwareFiles(usd).reply("hull.obj").data == _HULL
+
+
+def test_an_empty_file_is_refused_since_empty_means_cannot_provide(tmp_path: Path) -> None:
+    (tmp_path / "hull.obj").write_bytes(b"")
+    usd = f"""#usda 1.0
+def Mesh "hull"
+{{
+    asset mesh = @{tmp_path / "hull.obj"}@
+}}
+"""
+    with pytest.raises(ValueError, match="empty"):
+        HardwareFiles(usd)
