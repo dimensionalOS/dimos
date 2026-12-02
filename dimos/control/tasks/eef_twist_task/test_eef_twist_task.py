@@ -130,7 +130,7 @@ def test_twist_integrates_target_and_uses_shared_persistent_command(
     assert second_target.position.x == pytest.approx(0.002)
 
 
-def test_zero_twist_reanchors_target_at_measured_pose(mocker: MockerFixture) -> None:
+def test_zero_twist_reanchors_target_and_restarts_the_solver(mocker: MockerFixture) -> None:
     task, solver = _task(mocker)
     task.on_ee_twist_command(_twist(), t_now=1.0)
     task.compute(_state(1.01))
@@ -230,6 +230,19 @@ def test_tapping_forward_and_back_does_not_move_an_arm_that_rests_off_its_comman
     assert held == pytest.approx(start, abs=np.radians(0.5))
 
 
+def test_jog_starts_at_the_measured_joints_when_only_some_are_held(
+    mocker: MockerFixture,
+) -> None:
+    task, solver = _task(mocker)
+    task.on_ee_twist_command(_twist(), t_now=1.0)
+    state = _state(1.01, measured=(0.02, -0.03), held=(0.5, 0.5))
+    del state.joints.joint_held_positions["arm/joint2"]
+
+    task.compute(state)
+
+    assert _restarted_at(solver) == pytest.approx([0.02, -0.03])
+
+
 def test_a_hold_far_from_the_arm_is_brought_within_the_tracking_limit(
     mocker: MockerFixture,
 ) -> None:
@@ -243,7 +256,7 @@ def test_a_hold_far_from_the_arm_is_brought_within_the_tracking_limit(
 
 
 def test_twist_back_soon_after_an_unreachable_push_moves_at_once(mocker: MockerFixture) -> None:
-    task, solver = _task(mocker)  # the measured pose stays at x=0
+    task, solver = _task(mocker)  # the arm's pose stays at x=0
     for tick in range(100):
         task.on_ee_twist_command(_twist(1.0), t_now=1.0 + tick * 0.01)
         task.compute(_state(1.0 + tick * 0.01))
@@ -287,7 +300,7 @@ def test_task_is_active_only_while_twists_arrive(mocker: MockerFixture) -> None:
     assert task.is_active()
     assert task.compute(_state(2.01)) is not None
     assert solver.reset.call_count == resets + 1
-    # Re-anchored at the measured pose, not the target held before idling.
+    # Re-anchored at the arm's pose, not the target it had before idling.
     assert solver.frame_poses.call_count == 2
     target = solver.step.call_args.args[0]["tool"]
     assert target.position.x == pytest.approx(0.001)
