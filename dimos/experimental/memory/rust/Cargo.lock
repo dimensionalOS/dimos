@@ -562,16 +562,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-lcm"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
- "socket2 0.5.10",
- "tokio",
-]
-
-[[package]]
 name = "dimos-memory-recorder"
 version = "0.1.0"
 dependencies = [
@@ -579,7 +569,6 @@ dependencies = [
  "crossbeam-channel",
  "crossbeam-utils",
  "dimos-module",
- "lcm-msgs",
  "lz4_flex 0.14.0",
  "mcap",
  "rayon",
@@ -596,16 +585,16 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=833a7c2aeca320fcb836f3a958963d684f4d8f5c#833a7c2aeca320fcb836f3a958963d684f4d8f5c"
+source = "git+https://github.com/dimensionalOS/dimos?rev=b7e20c7b25ca3a661b3e651236e6b63cad50c6eb#b7e20c7b25ca3a661b3e651236e6b63cad50c6eb"
 dependencies = [
  "async-channel",
- "dimos-lcm",
+ "byteorder",
  "dimos-module-macros",
- "lcm-msgs",
  "nalgebra",
  "rayon",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -617,7 +606,7 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=833a7c2aeca320fcb836f3a958963d684f4d8f5c#833a7c2aeca320fcb836f3a958963d684f4d8f5c"
+source = "git+https://github.com/dimensionalOS/dimos?rev=b7e20c7b25ca3a661b3e651236e6b63cad50c6eb#b7e20c7b25ca3a661b3e651236e6b63cad50c6eb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1399,14 +1388,6 @@ name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
-
-[[package]]
-name = "lcm-msgs"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
-]
 
 [[package]]
 name = "libc"
