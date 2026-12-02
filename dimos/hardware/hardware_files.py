@@ -21,7 +21,7 @@ import posixpath
 
 from dimos.msgs.files.File import File
 from dimos.robot.assets.usd_utils.assets import is_url
-from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
+from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_layers
 from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
 
@@ -36,9 +36,9 @@ class HardwareFiles:
     def __init__(self, usd: str) -> None:
         """``usd`` names its files by absolute path; the layers it reaches name theirs relative to themselves."""
         pxr = load_pxr()
-        # Before any layer is opened: a clone without LFS smudging has pointers, not meshes.
-        pull_usd_assets([usd])
         root = layer_from(pxr, usd, "a hardware USD", None)
+        # Before any nested layer is opened: a clone without LFS smudging has pointers, not meshes or layers.
+        pull_usd_layers(pxr, root)
         layers, _, unresolved = pxr.UsdUtils.ComputeAllDependencies(
             pxr.Sdf.AssetPath(root.identifier)
         )
