@@ -261,6 +261,9 @@ class MujocoSimModuleConfig(ModuleConfig, DepthCameraConfig):
     height: int = 480
     fps: int = 15
     base_frame_id: str = "link7"
+    # Frames of the floating-base odometry; change them to match another TF tree (e.g. "map", "pelvis").
+    odometry_frame_id: str = "world"
+    odometry_child_frame_id: str = "base_link"
     base_transform: Transform | None = Field(default_factory=_default_identity_transform)
     align_depth_to_color: bool = True
     enable_color: bool = True
@@ -806,8 +809,8 @@ class MujocoSimModule(
             self.odometry.publish(
                 Odometry(
                     ts=time.time(),
-                    frame_id="world",
-                    child_frame_id="base_link",
+                    frame_id=self.config.odometry_frame_id,
+                    child_frame_id=self.config.odometry_child_frame_id,
                     pose=Pose(
                         Vector3(float(base_pos[0]), float(base_pos[1]), float(base_pos[2])),
                         Quaternion(

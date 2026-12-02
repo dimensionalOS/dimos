@@ -50,6 +50,9 @@ class Config(ModuleConfig):
     connection_string: str = "udp:0.0.0.0:14550"
     video_port: int = 5600
     outdoor: bool = False
+    # Frames of the odometry and base TF; change them to match another TF tree (e.g. "map", "body").
+    frame_id: str = "world"
+    child_frame_id: str = "base_link"
 
 
 class DroneConnectionModule(Module):
@@ -176,8 +179,8 @@ class DroneConnectionModule(Module):
         self.odometry.publish(
             Odometry(
                 ts=msg.ts,
-                frame_id=msg.frame_id or "world",
-                child_frame_id="base_link",
+                frame_id=self.config.frame_id,
+                child_frame_id=self.config.child_frame_id,
                 pose=Pose(msg.position, msg.orientation),
             )
         )
@@ -186,8 +189,8 @@ class DroneConnectionModule(Module):
         base_link = Transform(
             translation=msg.position,
             rotation=msg.orientation,
-            frame_id="world",
-            child_frame_id="base_link",
+            frame_id=self.config.frame_id,
+            child_frame_id=self.config.child_frame_id,
             ts=msg.ts if hasattr(msg, "ts") else time.time(),
         )
 
@@ -195,7 +198,7 @@ class DroneConnectionModule(Module):
         camera_link = Transform(
             translation=Vector3(0.1, 0.0, -0.05),  # 10cm forward, 5cm down
             rotation=Quaternion(0.0, 0.0, 0.0, 1.0),  # No rotation relative to base
-            frame_id="base_link",
+            frame_id=self.config.child_frame_id,
             child_frame_id="camera_link",
             ts=time.time(),
         )
@@ -234,7 +237,7 @@ class DroneConnectionModule(Module):
                         default_pose = PoseStamped(
                             position=Vector3(0, 0, 0),
                             orientation=Quaternion(0, 0, 0, 1),
-                            frame_id="world",
+                            frame_id=self.config.frame_id,
                             ts=time.time(),
                         )
                         self._publish_tf(default_pose)
