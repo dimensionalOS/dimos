@@ -83,7 +83,7 @@ FRONT = Sensor(
     HOUSING_HALF_EXTENTS,
     lio_blind_range=LIO_BLIND_RANGE,
     lio_keep_every=LIO_KEEP_EVERY,
-    sees_base=False,
+    sees_mount=False,
 )
 REAR = Sensor(
     "rear_lidar",
@@ -93,7 +93,7 @@ REAR = Sensor(
     HOUSING_HALF_EXTENTS,
     lio_blind_range=LIO_BLIND_RANGE,
     lio_keep_every=LIO_KEEP_EVERY,
-    sees_base=False,
+    sees_mount=False,
 )
 
 SHAPE = BodyShape(
