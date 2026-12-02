@@ -128,8 +128,6 @@ class ModuleConfig(BaseConfig):
     # Optional RPC alias in a blueprint. The coordinator passes the resolved
     # wire address to the module, independently of its instance and stream names.
     rpc_name: str | None = None
-    # Set by the coordinator at deploy: the RPC that stop_blueprint calls to stop every module.
-    stop_blueprint_rpc: str | None = None
     g: GlobalConfig = global_config
 
 
@@ -234,17 +232,6 @@ class ModuleBase(Configurable, CompositeResource):
     def start(self) -> None:
         self._start_main()
         self._auto_bind_handlers()
-
-    def stop_blueprint(self, error: str) -> None:
-        """Stop every module of the blueprint, its coordinator raising ``error``."""
-        logger.error(f"{self.config.instance_name or self.name} stops the blueprint:\n{error}")
-        if self.config.stop_blueprint_rpc is None:
-            raise RuntimeError(f"{self.name} is not in a blueprint, so there is none to stop")
-        # The coordinator answers this from before any module starts, so one call reaches it.
-        self.rpc.call_sync(
-            self.config.stop_blueprint_rpc,
-            ([], {"requesting_module": self.config.rpc_name, "error": error}),
-        )
 
     @rpc
     def stop(self) -> None:
