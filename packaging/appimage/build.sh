@@ -6,7 +6,7 @@
 #   packaging/appimage/build.sh deps image   run only the named stages
 #
 # Run it from a clean checkout. DIMOS_APPIMAGE_OUT names the output folder (default:
-# target/appimage). The result is <out>/dimos-<version>-<arch>.AppImage. See README.md.
+# target/appimage). The result is <out>/dimos-<version>-<target>.AppImage. See README.md.
 
 set -euo pipefail
 
@@ -33,6 +33,7 @@ readonly ARCH
 # The image must stay below MAX_IMAGE_MB.
 case "$ARCH" in
   x86_64)
+    readonly TARGET_NAME="x86_64"
     readonly EXTRAS="all learning"
     readonly TARGET_UBUNTU=26.04
     readonly MAX_IMAGE_MB=6500
@@ -47,6 +48,8 @@ case "$ARCH" in
     readonly DIM_SLAM_CUDA="cublas/lib/libcublasLt.so.12 cublas/lib/libcublas.so.12 cusparse/lib/libcusparse.so.12 cusolver/lib/libcusolver.so.11 nvjitlink/lib/libnvJitLink.so.12 cuda_runtime/lib/libcudart.so.12"
     ;;
   aarch64)
+    # The image only runs on a Thor with JetPack 7.2, so the file is named after it.
+    readonly TARGET_NAME="thor"
     # The all extra includes scene, whose usd-core dependency has no ARM wheel.
     readonly EXTRAS="apriltag cuda drone manipulation misc unitree webrtc learning"
     readonly TARGET_UBUNTU=24.04
@@ -349,7 +352,7 @@ EOF
 stage_image() {
   log "image: squashfs + runtime"
   local runtime="$CACHE/runtime-$ARCH" image size
-  image="$OUT/dimos-$(project_version)-$ARCH.AppImage"
+  image="$OUT/dimos-$(project_version)-$TARGET_NAME.AppImage"
   download "$RUNTIME_URL/runtime-$ARCH" "$runtime"
   echo "$RUNTIME_SHA256  $runtime" | sha256sum --check --quiet
   rm -f "$OUT/dimos.squashfs"

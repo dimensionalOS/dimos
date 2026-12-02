@@ -24,9 +24,9 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-24.04
-            arch: x86_64
+            target: x86_64
           - runner: ubuntu-24.04-arm
-            arch: aarch64
+            target: thor
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read  # For checkout
@@ -81,7 +81,7 @@ jobs:
       - name: Upload the image
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: dimos-appimage-${{ matrix.arch }}
+          name: dimos-appimage-${{ matrix.target }}
           path: ${{ env.DIMOS_APPIMAGE_OUT }}/release
           compression-level: 0  # The image is compressed already.
           retention-days: 14

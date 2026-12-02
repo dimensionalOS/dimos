@@ -7,7 +7,7 @@ machine.
 | Image | Target | Inference |
 |---|---|---|
 | `dimos-<version>-x86_64.AppImage` | Ubuntu 26.04 with the NVIDIA driver | CUDA PyTorch, ONNX Runtime and dim_slam |
-| `dimos-<version>-aarch64.AppImage` | AGX Thor with JetPack 7.2 (L4T r39) | CPU PyTorch and ONNX Runtime, GPU dim_slam using JetPack CUDA |
+| `dimos-<version>-thor.AppImage` | AGX Thor with JetPack 7.2 (L4T r39) | CPU PyTorch and ONNX Runtime, GPU dim_slam using JetPack CUDA |
 
 The Thor test image was 2,441 MiB compressed and 7.5 GiB extracted. The x86_64
 image is about 6 GB and extracts to about 15 GB.
@@ -22,7 +22,7 @@ sudo sh install.sh dimos-0.0.16-x86_64.AppImage
 dimos --simulation run unitree-go2
 ```
 
-On a Thor the file is `dimos-0.0.16-aarch64.AppImage`. Add `--viewer none` when
+On a Thor the file is `dimos-0.0.16-thor.AppImage`. Add `--viewer none` when
 it has no display.
 
 [`install.sh`](install.sh) extracts the image to `/opt/dimos/<version>`, points
@@ -132,11 +132,12 @@ DIMOS_APPIMAGE_OUT=/mnt/appimage packaging/appimage/build.sh
 ```
 
 Build on Ubuntu 24.04 on the target architecture. The result is
-`<out>/dimos-<version>-<arch>.AppImage` and its `.sha256` file. CI builds it with the [`appimage` workflow](/.github/workflows/appimage.yml). It runs on
+`<out>/dimos-<version>-<target>.AppImage` and its `.sha256` file, where `<target>` is
+`x86_64` or `thor`. CI builds it with the [`appimage` workflow](/.github/workflows/appimage.yml). It runs on
 the tag of a release when the release is published, and it can be started by hand. It
-does not run on pull requests. Each architecture's artifact holds its image, the `.sha256`
+does not run on pull requests. Each target's artifact holds its image, the `.sha256`
 file and `install.sh`.
-Check a copy with `sha256sum -c dimos-<version>-<arch>.AppImage.sha256`.
+Check a copy with `sha256sum -c dimos-<version>-<target>.AppImage.sha256`.
 
 - **Run it from a clean checkout.** The wheel is built from the files that are there.
 - **Use a neutral output folder.** The path ends up in package metadata.
