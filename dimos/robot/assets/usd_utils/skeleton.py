@@ -25,7 +25,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from dimos.robot.assets.usd_utils.assets import asset_hash, files_version, is_url, spec_asset_paths
-from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
+from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_layers
 from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, Spec, Stage, layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
 
@@ -92,9 +92,12 @@ def enforce_usd_is_skeleton(usd: UsdModel, on_fail: Callable[[str], None]) -> Fu
             return
         except Exception as error:
             problems = [f"the USD could not be checked: {error!r}"]
-        if problems:
-            on_fail(skeleton_report(usd, problems))
-        checked.set_result(problems)
+        # Done whatever on_fail does, so nothing waiting on the future waits forever.
+        try:
+            if problems:
+                on_fail(skeleton_report(usd, problems))
+        finally:
+            checked.set_result(problems)
 
     threading.Thread(target=check, name="enforce_usd_is_skeleton", daemon=True).start()
     return checked
@@ -116,9 +119,9 @@ def skeleton_report(usd: UsdModel, problems: Iterable[str]) -> str:
 def _walk(usd: UsdModel) -> _Walk:
     pxr = load_pxr()
     root_dir = usd.asset_root
-    # Before any layer is opened: a clone without LFS smudging has pointers, not meshes.
-    pull_usd_assets([usd.usd], root_dir)
     root = layer_from(pxr, usd.usd, "a hardware USD", root_dir)
+    # Before the stage opens any nested layer: a clone without LFS smudging has pointers, not meshes or layers.
+    pull_usd_layers(pxr, root)
     stage = pxr.Usd.Stage.Open(root)
     walk = _Walk(stage, root)
     # Each layer's specs that the stage composes (unselected variants left out), and the prims they make.
@@ -145,7 +148,7 @@ def _walk(usd: UsdModel) -> _Walk:
         stated = specs.get(layer.identifier, [])
         # The USD itself is read from text, so its layer is named by where it came from.
         shown = str(usd.source_path or "the inline USD") if layer is root else layer.identifier
-        walk.problems += _inlined(pxr, layer, shown, stated)
+        walk.problems += _inlined(pxr, layer, shown, stated, stage)
         for where, spec in stated:
             for path in _resolved(layer, spec_asset_paths(pxr, spec)):
                 walk.prim_files.setdefault(where, set()).add(path)
@@ -225,7 +228,9 @@ def _physics_prims(specs: Iterable[tuple[str, Spec]]) -> list[str]:
     return sorted(found)
 
 
-def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]]) -> list[str]:
+def _inlined(
+    pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]], stage: Stage
+) -> list[str]:
     """The heavy data a skeleton layer holds itself (geometry arrays, uv and normal primvars, skinning weights), each as what to move out."""
     light = set(pxr.UsdGeom.Gprim.GetSchemaAttributeNames(True))
     point_based = pxr.Tf.Type.Find(pxr.UsdGeom.PointBased)
@@ -243,13 +248,16 @@ def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec
     heavy_roles = {pxr.Sdf.ValueRoleNames.TextureCoordinate, pxr.Sdf.ValueRoleNames.Normal}
     problems = []
     # A layer composed into several prims holds each spec once.
-    for where, spec in {str(spec.path): spec for _, spec in specs}.items():
+    by_spec = {str(spec.path): (composed, spec) for composed, spec in specs}
+    for where, (composed, spec) in by_spec.items():
         geometry: set[str] = set()
-        if spec.typeName in heavy_types or (
-            bool(spec.typeName)
-            and pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(spec.typeName).IsA(point_based)
+        # An untyped spec (an ``over``) holds the arrays of the type its prim composes to.
+        type_name = spec.typeName or stage.GetPrimAtPath(composed).GetTypeName()
+        if type_name in heavy_types or (
+            bool(type_name)
+            and pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(type_name).IsA(point_based)
         ):
-            definition = pxr.Usd.SchemaRegistry().FindConcretePrimDefinition(spec.typeName)
+            definition = pxr.Usd.SchemaRegistry().FindConcretePrimDefinition(type_name)
             names = definition.GetPropertyNames() if definition else []
             geometry = {
                 name
