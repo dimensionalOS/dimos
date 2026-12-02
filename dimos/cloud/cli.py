@@ -21,7 +21,10 @@ import contextlib
 from datetime import datetime, timezone
 import functools
 from pathlib import Path
+import re
+import sqlite3
 from typing import Any
+from urllib.parse import quote
 
 import typer
 
@@ -96,6 +99,11 @@ def upload(
     explicit = path is not None
     path = None if str(path) == "latest" else path
     cloud = CloudData()
+    console_url, matched = re.subn(
+        r"\Ahttps://api\.(staging\.)?dimensional\.org/?\Z",
+        r"https://console.\1dimensional.org",
+        cloud.config.url,
+    )
     targets = recordings(since_s) if since_s else [path] if path else recordings()[-1:]
     if not targets:
         raise RuntimeError("nothing to upload — pass a path")
@@ -117,7 +125,11 @@ def upload(
                 typer.echo(f"  console preview: {r['preview']}")
             if r["quota"].get("state") not in (None, "ok"):
                 typer.echo(r["quota"]["message"], err=True)
-        except (RuntimeError, OSError) as e:
+            if matched:
+                typer.echo(
+                    f"  console: {console_url}/console/data?open={quote(r['upload_id'], safe='')}"
+                )
+        except (RuntimeError, OSError, sqlite3.Error) as e:
             typer.echo(f"{t.name}: {e}", err=True)
             failed = True
     if failed:

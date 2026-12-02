@@ -32,12 +32,13 @@ their entity path (no parent transform). Entities written:
 from __future__ import annotations
 
 from pathlib import Path
-import subprocess
 from typing import TYPE_CHECKING, Any
 
 import typer
 
 from dimos.memory.utils.progress import progress
+from dimos.memory.utils.time_window import RecordingWindow
+from dimos.utils.executable import find_executable, spawn_detached
 
 if TYPE_CHECKING:
     from dimos.memory.stream import Stream
@@ -173,7 +174,11 @@ def main(
         help="Drop accumulated-map points below this Z (m) when rendering; e.g. 0 strips the floor; --map/--map-final only",
     ),
 ) -> None:
-    """Dump a recording to .rrd (lidar clouds + camera frames) and open it in rerun."""
+    """Dump a recording to .rrd (lidar clouds + camera frames) and open it in rerun.
+
+    The detached viewer stays open after this command exits.
+    Close the viewer window separately; Ctrl+C and dimos stop will not close it.
+    """
     import rerun as rr
 
     from dimos.mapping.voxels.module import VoxelMapTransformer
@@ -220,16 +225,19 @@ def main(
 
         print(store.summary())
 
-        def clipped(name: str, ptype: type[Any]) -> Stream[Any]:
-            return store.stream(name, ptype).from_time(seek or None).to_time(duration)
+        window = RecordingWindow.from_store(store, seek, duration)
 
-        lidar = clipped("lidar", PointCloud2)
-        color_image = clipped("color_image", Image)
+        def clipped(name: str, ptype: type[Any]) -> Stream[Any]:
+            return window.apply(store.stream(name, ptype))
+
         has_livox = "fastlio_lidar" in store.streams
         livox = clipped("fastlio_lidar", PointCloud2) if has_livox else None
 
         # Per-frame raw clouds.
-        _log_clouds("       lidar", lidar, "world/lidar", voxel, point_mode)
+        if "lidar" in store.streams:
+            _log_clouds(
+                "       lidar", clipped("lidar", PointCloud2), "world/lidar", voxel, point_mode
+            )
         if livox is not None:
             _log_clouds("fastlio_lidar", livox, "world/fastlio_lidar", voxel, point_mode)
 
@@ -323,29 +331,33 @@ def main(
             )
 
         # Pass 2: camera pose + image per color_image.
-        cam_pipeline = (
-            color_image.transform(throttle(1.0 / camera_hz)) if camera_hz > 0 else color_image
-        )
-        n_img = cam_pipeline.count()
-        with progress(n_img, "  color_image") as bar:
-            for img_obs in cam_pipeline:
-                bar(img_obs)
-                rr.set_time(TIMELINE, timestamp=img_obs.ts)
-                if img_obs.pose_tuple is not None:
-                    x, y, z, qx, qy, qz, qw = img_obs.pose_tuple
-                    rr.log(
-                        "world/camera",
-                        rr.Transform3D(
-                            translation=[x, y, z], quaternion=rr.Quaternion(xyzw=[qx, qy, qz, qw])
-                        ),
-                    )
-                rr.log("world/camera/image", img_obs.data.to_rerun())
+        if "color_image" in store.streams:
+            color_image = clipped("color_image", Image)
+            cam_pipeline = (
+                color_image.transform(throttle(1.0 / camera_hz)) if camera_hz > 0 else color_image
+            )
+            n_img = cam_pipeline.count()
+            with progress(n_img, "  color_image") as bar:
+                for img_obs in cam_pipeline:
+                    bar(img_obs)
+                    rr.set_time(TIMELINE, timestamp=img_obs.ts)
+                    if img_obs.pose_tuple is not None:
+                        x, y, z, qx, qy, qz, qw = img_obs.pose_tuple
+                        rr.log(
+                            "world/camera",
+                            rr.Transform3D(
+                                translation=[x, y, z],
+                                quaternion=rr.Quaternion(xyzw=[qx, qy, qz, qw]),
+                            ),
+                        )
+                    rr.log("world/camera/image", img_obs.data.to_rerun())
 
+    rr.rerun_shutdown()  # flush + close the .rrd before opening it
     print(f"wrote {out}")
     if no_gui:
         print(f"open with: rerun {out}")
     else:
-        subprocess.Popen(["rerun", str(out)])
+        spawn_detached([find_executable("rerun") or "rerun", str(out)])
 
 
 if __name__ == "__main__":

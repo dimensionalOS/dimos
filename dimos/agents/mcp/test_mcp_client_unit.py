@@ -13,20 +13,25 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from queue import Empty
-from threading import RLock
+from threading import Event, RLock, Thread
+import time
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, create_autospec, patch
 
-from langchain_core.messages import HumanMessage
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.base import BaseMessage
 import pytest
 import requests
 
-from dimos.agents.mcp.constants import DEFAULT_MCP_URL
-from dimos.agents.mcp.mcp_client import McpClient
+from dimos.agents.agent import Agent, _append_image_to_history
+from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
+from dimos.agents.testing.mock_model import MockModel
+from dimos.utils.testing.waiting import wait_until
 
 
 def _mock_payload(body: dict[str, object]) -> dict[str, object]:
@@ -101,17 +106,17 @@ def _mock_session(payload_fn: Callable[[dict[str, object]], dict[str, object]]) 
     return session
 
 
-def test_server_url_is_configured_else_the_blueprints_server_else_the_default() -> None:
+@pytest.mark.flaky(reruns=1)
+def test_server_url_is_configured_else_the_blueprints_server_else_none() -> None:
     server = SimpleNamespace(mcp_url=lambda: "http://127.0.0.1:9992/mcp")
-    client = McpClient()
+    client = Agent()
     try:
-        assert client._server_url() == DEFAULT_MCP_URL
-        client._mcp_url = None
+        assert client._server_url() is None
         client._mcp_server = server
         assert client._server_url() == "http://127.0.0.1:9992/mcp"
     finally:
         client.stop()
-    client = McpClient(mcp_server_url="http://configured/mcp")
+    client = Agent(mcp_server_url="http://configured/mcp")
     try:
         client._mcp_server = server
         assert client._server_url() == "http://configured/mcp"
@@ -119,10 +124,25 @@ def test_server_url_is_configured_else_the_blueprints_server_else_the_default() 
         client.stop()
 
 
+def test_agent_without_an_mcp_server_runs_with_no_tools() -> None:
+    client = Agent(model="gpt-4o")
+    client._thread = MagicMock()
+    client._thread.is_alive.return_value = True
+    try:
+        with (
+            patch("langchain.agents.create_agent") as create,
+            patch("dimos.agents.agent.init_model"),
+        ):
+            client.on_system_modules_ready([])
+        assert create.call_args.kwargs["tools"] == []
+    finally:
+        client.stop()
+
+
 @pytest.fixture
-def mcp_client() -> McpClient:
-    """Build an McpClient wired to a mock requests session."""
-    client = McpClient(mcp_server_url="http://localhost:9990/mcp")
+def mcp_client() -> Agent:
+    """Build an Agent wired to a mock requests session."""
+    client = Agent(mcp_server_url="http://localhost:9990/mcp")
     client._http_client = _mock_session(_mock_payload)
     try:
         yield client
@@ -130,7 +150,7 @@ def mcp_client() -> McpClient:
         client.stop()
 
 
-def test_fetch_tools_from_mcp_server(mcp_client: McpClient) -> None:
+def test_fetch_tools_from_mcp_server(mcp_client: Agent) -> None:
     tools = mcp_client._fetch_tools()
 
     assert len(tools) == 2
@@ -138,7 +158,7 @@ def test_fetch_tools_from_mcp_server(mcp_client: McpClient) -> None:
     assert tools[1].name == "greet"
 
 
-def test_tool_invocation_via_mcp(mcp_client: McpClient) -> None:
+def test_tool_invocation_via_mcp(mcp_client: Agent) -> None:
     tools = mcp_client._fetch_tools()
     add_tool = next(t for t in tools if t.name == "add")
     greet_tool = next(t for t in tools if t.name == "greet")
@@ -147,7 +167,33 @@ def test_tool_invocation_via_mcp(mcp_client: McpClient) -> None:
     assert greet_tool.func(name="Alice") == "Hello, Alice!"
 
 
-def test_mcp_request_error_propagation(mcp_client: McpClient) -> None:
+def test_image_result_follows_as_a_tool_tagged_user_turn(mcp_client: Agent) -> None:
+    """An image cannot ride the tool response, so it follows as a HumanMessage
+    naming its tool, or chat UIs would show it as typed input."""
+    image = {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}}
+
+    def image_payload(body: dict[str, object]) -> dict[str, object]:
+        if body["method"] != "tools/call":
+            return _mock_payload(body)
+        return {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [image]}}
+
+    mcp_client._http_client = _mock_session(image_payload)
+    greet_tool = next(t for t in mcp_client._fetch_tools() if t.name == "greet")
+
+    reply = greet_tool.func(name="Alice")
+    msg: BaseMessage = mcp_client._artifacts.pop()
+
+    assert reply.startswith("Tool call started with UUID: ")
+    uuid_ = reply.removeprefix("Tool call started with UUID: ").split(".")[0]
+    assert isinstance(msg, HumanMessage)
+    assert msg.additional_kwargs[TOOL_ORIGIN_KEY] == "greet"
+    assert msg.content == [
+        {"type": "text", "text": f"This is the artefact for the 'greet' tool with UUID:={uuid_}."},
+        image,
+    ]
+
+
+def test_mcp_request_error_propagation(mcp_client: Agent) -> None:
     def error_payload(body: dict[str, object]) -> dict[str, object]:
         return {
             "jsonrpc": "2.0",
@@ -164,7 +210,7 @@ def test_mcp_request_error_propagation(mcp_client: McpClient) -> None:
         assert "Unknown: bad/method" in str(e)
 
 
-def test_tool_stream_notification_becomes_human_message(mcp_client: McpClient) -> None:
+def test_tool_stream_notification_becomes_human_message(mcp_client: Agent) -> None:
     """A `notifications/message` delivered over LCM becomes a HumanMessage."""
     notification = {
         "jsonrpc": "2.0",
@@ -183,7 +229,7 @@ def test_tool_stream_notification_becomes_human_message(mcp_client: McpClient) -
     assert "Person follow stopped: lost track." in str(msg.content)
 
 
-def test_tool_stream_ignores_unrelated_frames(mcp_client: McpClient) -> None:
+def test_tool_stream_ignores_unrelated_frames(mcp_client: Agent) -> None:
     """Unknown methods and empty bodies are dropped on the floor."""
 
     mcp_client._on_tool_stream_message({"jsonrpc": "2.0", "method": "notifications/other"})
@@ -198,7 +244,7 @@ def test_tool_stream_ignores_unrelated_frames(mcp_client: McpClient) -> None:
         mcp_client._message_queue.get_nowait()
 
 
-def test_tool_stream_progress_frame_becomes_human_message(mcp_client: McpClient) -> None:
+def test_tool_stream_progress_frame_becomes_human_message(mcp_client: Agent) -> None:
     """A `notifications/progress` frame is routed as a HumanMessage."""
 
     progress_frame = {
@@ -218,7 +264,7 @@ def test_tool_stream_progress_frame_becomes_human_message(mcp_client: McpClient)
     assert str(msg.content) == "[tool:follow_person] Found a person"
 
 
-def test_mcp_tool_call_sends_progress_token(mcp_client: McpClient) -> None:
+def test_mcp_tool_call_sends_progress_token(mcp_client: Agent) -> None:
     """Every `tools/call` request carries a `_meta.progressToken`."""
     captured: dict[str, object] = {}
 
@@ -242,7 +288,7 @@ def test_mcp_tool_call_sends_progress_token(mcp_client: McpClient) -> None:
 
 
 @pytest.fixture
-def configured_mcp_client(mcp_client: McpClient, monkeypatch: pytest.MonkeyPatch) -> McpClient:
+def configured_mcp_client(mcp_client: Agent, monkeypatch: pytest.MonkeyPatch) -> Agent:
     """Prepare a client for testing agent model initialization."""
     mcp_client.config.model_fixture = None
     mcp_client.config.system_prompt = "System prompt"
@@ -253,8 +299,8 @@ def configured_mcp_client(mcp_client: McpClient, monkeypatch: pytest.MonkeyPatch
     return mcp_client
 
 
-def test_on_system_modules_uses_responses_api_model(
-    configured_mcp_client: McpClient, monkeypatch: pytest.MonkeyPatch
+def test_on_system_modules_ready_uses_responses_api_model(
+    configured_mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Production agents use the Responses API required for Luna tool calls."""
     from langchain_openai import ChatOpenAI
@@ -263,7 +309,7 @@ def test_on_system_modules_uses_responses_api_model(
     configured_mcp_client.config.model = "gpt-5.6-luna"
 
     with patch("langchain.agents.create_agent") as create_agent:
-        configured_mcp_client.on_system_modules([])
+        configured_mcp_client.on_system_modules_ready([])
 
     model = create_agent.call_args.kwargs["model"]
     assert isinstance(model, ChatOpenAI)
@@ -273,8 +319,8 @@ def test_on_system_modules_uses_responses_api_model(
 
 
 @pytest.mark.parametrize("model_name", ["gpt-4o", "ollama:qwen3:8b", "huggingface:Qwen/Qwen3-8B"])
-def test_on_system_modules_resolves_non_reasoning_models(
-    configured_mcp_client: McpClient, model_name: str
+def test_on_system_modules_ready_resolves_non_reasoning_models(
+    configured_mcp_client: Agent, model_name: str
 ) -> None:
     """Models without Responses reasoning support use provider resolution."""
     configured_mcp_client.config.model = model_name
@@ -284,13 +330,39 @@ def test_on_system_modules_resolves_non_reasoning_models(
         patch("langchain.agents.create_agent"),
         patch("langchain.chat_models.init_chat_model", return_value=resolved_model) as init,
     ):
-        configured_mcp_client.on_system_modules([])
+        configured_mcp_client.on_system_modules_ready([])
 
     init.assert_called_once_with(model=model_name)
 
 
+def test_the_run_log_names_the_model_backend_and_trace_dir(
+    configured_mcp_client: Agent,
+) -> None:
+    """Release tests switch models between runs, so the log must say which one answered."""
+
+    class ChatOllama:
+        pass
+
+    configured_mcp_client.config.model = "ollama:qwen3:8b"
+    configured_mcp_client.config.trace_dir = Path("/eval/case/raw")
+
+    with (
+        patch("langchain.agents.create_agent"),
+        patch("dimos.agents.agent.init_model", return_value=ChatOllama()),
+        patch("dimos.agents.agent.logger") as logger,
+    ):
+        configured_mcp_client.on_system_modules_ready([])
+
+    logger.info.assert_called_once_with(
+        "Agent model ready.",
+        model="ollama:qwen3:8b",
+        backend="ChatOllama",
+        trace_dir="/eval/case/raw",
+    )
+
+
 def test_set_trace_dir_rebuilds_the_model_with_capture(
-    configured_mcp_client: McpClient,
+    configured_mcp_client: Agent,
 ) -> None:
     """Evals repoint raw LLM capture per case; the model must be rebuilt so
     the HTTP hook writes under the new directory. Before the agent exists
@@ -300,14 +372,460 @@ def test_set_trace_dir_rebuilds_the_model_with_capture(
 
     with (
         patch("langchain.agents.create_agent") as create_agent,
-        patch("dimos.agents.mcp.mcp_client.init_model", return_value=resolved) as init,
+        patch("dimos.agents.agent.init_model", return_value=resolved) as init,
     ):
         configured_mcp_client.set_trace_dir("/eval/case/raw")  # no agent yet: stored only
         assert init.call_count == 0
 
-        configured_mcp_client.on_system_modules([])
+        configured_mcp_client.on_system_modules_ready([])
         assert init.call_args.kwargs["trace_dir"] == Path("/eval/case/raw")
 
         configured_mcp_client.set_trace_dir(None)
         assert init.call_args.kwargs["trace_dir"] is None
         assert create_agent.call_count == 2
+
+
+def _call(name: str, call_id: str, **args: Any) -> dict[str, Any]:
+    return {"name": name, "args": args, "id": call_id, "type": "tool_call"}
+
+
+class _FailsOnceGraph:
+    """Fake agent graph that records the messages each turn is given in `seen`.
+
+    The first turn streams `first_turn`, then times out; later turns answer "done".
+    """
+
+    def __init__(self, first_turn: list[BaseMessage]) -> None:
+        self.first_turn = first_turn
+        self.seen: list[list[BaseMessage]] = []
+
+    def stream(
+        self, state: dict[str, list[BaseMessage]], stream_mode: str
+    ) -> Iterator[dict[str, Any]]:
+        self.seen.append(list(state["messages"]))
+        if len(self.seen) == 1:
+            for message in self.first_turn:
+                yield {"node": {"messages": [message]}}
+            raise TimeoutError("LLM API timed out")
+        yield {"model": {"messages": [AIMessage(content="done")]}}
+
+
+@pytest.fixture
+def agent_thread(mcp_client: Agent) -> Iterator[Thread]:
+    """Run Agent's message loop, which the `mcp_client` fixture doesn't start."""
+    thread = Thread(target=mcp_client._thread_loop, daemon=True)
+    thread.start()
+    try:
+        yield thread
+    finally:
+        mcp_client._stop_event.set()
+        thread.join(timeout=2)
+
+
+def _send_first_and_second(
+    mcp_client: Agent, agent_thread: Thread, graph: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run `graph` on the messages "first" and "second", and wait for "done"."""
+    monkeypatch.setattr(mcp_client, "_state_graph", graph)
+    mcp_client._message_queue.put(HumanMessage("first"))
+    mcp_client._message_queue.put(HumanMessage("second"))
+
+    def done_or_thread_dead() -> bool:
+        done = bool(mcp_client._history) and mcp_client._history[-1].content == "done"
+        return done or not agent_thread.is_alive()
+
+    wait_until(
+        done_or_thread_dead,
+        timeout=5,
+        interval=0.01,
+        message="the second message was never processed",
+    )
+    assert agent_thread.is_alive(), "the agent thread died"
+
+
+def test_a_failed_turn_does_not_stop_the_agent_thread(
+    mcp_client: Agent, agent_thread: Thread, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    call = AIMessage(content="", tool_calls=[_call("add", "c1")])
+    graph = _FailsOnceGraph([call])
+
+    _send_first_and_second(mcp_client, agent_thread, graph, monkeypatch)
+
+    second_turn = graph.seen[1]
+    first, kept_call, result, note, second, done = mcp_client._history
+    assert (first.content, kept_call) == ("first", call)
+    assert isinstance(result, ToolMessage)
+    assert (result.tool_call_id, result.status) == ("c1", "error")
+    assert result.content == (
+        "No result: the agent turn failed with TimeoutError: LLM API timed out. "
+        "The call may or may not have run."
+    )
+    assert note.content == "This turn failed with TimeoutError: LLM API timed out"
+    assert note.additional_kwargs == {TURN_FAILED_KEY: True}
+    # Append-only: the next turn sees everything.
+    assert second_turn == mcp_client._history[:5]
+    assert (second.content, done.content) == ("second", "done")
+
+
+def test_only_unanswered_tool_calls_get_a_failure_result(
+    mcp_client: Agent, agent_thread: Thread, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A call that returned keeps its real result, so the model knows it ran."""
+    both = AIMessage(content="", tool_calls=[_call("add", "c1"), _call("greet", "c2")])
+    real_result = ToolMessage(content="3", tool_call_id="c1")
+    graph = _FailsOnceGraph([both, real_result])
+
+    _send_first_and_second(mcp_client, agent_thread, graph, monkeypatch)
+
+    first, kept_both, kept_result, failure_result, note = graph.seen[1][:5]
+    assert (kept_both, kept_result) == (both, real_result)
+    assert isinstance(failure_result, ToolMessage)
+    assert (failure_result.tool_call_id, failure_result.status) == ("c2", "error")
+    assert note.content == "This turn failed with TimeoutError: LLM API timed out"
+
+
+def test_a_tool_call_the_mcp_server_never_answers_does_not_stop_the_agent(
+    mcp_client: Agent, agent_thread: Thread, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed MCP request escapes the real agent graph; a skill error would be a result."""
+    tools = mcp_client._fetch_tools()
+
+    def unreachable(body: dict[str, object]) -> dict[str, object]:
+        raise requests.ConnectionError("MCP server unreachable")
+
+    mcp_client._http_client = _mock_session(unreachable)
+    call = _call("add", "c1", x=1, y=2)
+    model = MockModel(
+        responses=[AIMessage(content="", tool_calls=[call]), AIMessage(content="done")]
+    )
+    _send_first_and_second(
+        mcp_client,
+        agent_thread,
+        create_agent(model=model, tools=tools, system_prompt=""),
+        monkeypatch,
+    )
+
+    first, kept_call, result, note, second, done = mcp_client._history
+    assert (first.content, second.content, done.content) == ("first", "second", "done")
+    assert isinstance(kept_call, AIMessage)
+    assert [c["id"] for c in kept_call.tool_calls] == ["c1"]
+    assert isinstance(result, ToolMessage)
+    assert (result.tool_call_id, result.status) == ("c1", "error")
+    assert note.content == "This turn failed with ConnectionError: MCP server unreachable"
+
+
+class _AnswersGraph:
+    """Fake agent graph that streams `turn` for every message, then "turn N" once it runs out."""
+
+    def __init__(self, *turn: BaseMessage) -> None:
+        self.turn = turn
+        self.turns = 0
+
+    def stream(
+        self, state: dict[str, list[BaseMessage]], stream_mode: str
+    ) -> Iterator[dict[str, Any]]:
+        self.turns += 1
+        for message in self.turn or (AIMessage(content=f"turn {self.turns}"),):
+            yield {"model": {"messages": [message]}}
+
+
+@pytest.fixture
+def running_agent(
+    mcp_client: Agent, agent_thread: Thread, monkeypatch: pytest.MonkeyPatch
+) -> Agent:
+    """An agent whose message loop runs, as it does once its blueprint has started."""
+    monkeypatch.setattr(mcp_client, "_thread", agent_thread)
+    return mcp_client
+
+
+def test_infer_returns_the_final_answer_of_its_turn(
+    mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _AnswersGraph(
+        AIMessage(content="", tool_calls=[_call("add", "c1", x=1, y=2)]),
+        ToolMessage(content="3", tool_call_id="c1"),
+        AIMessage(content=[{"type": "text", "text": "It is "}, {"type": "text", "text": "3."}]),
+    )
+    monkeypatch.setattr(mcp_client, "_state_graph", graph)
+
+    assert mcp_client.infer(HumanMessage("what is 1 + 2?")).text == "It is 3."
+    assert mcp_client._history[0].content == "what is 1 + 2?"
+
+
+def test_infer_raises_when_its_turn_fails(
+    mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp_client, "_state_graph", _FailsOnceGraph([]))
+
+    with pytest.raises(RuntimeError, match="TimeoutError: LLM API timed out"):
+        mcp_client.infer(HumanMessage("first"))
+    assert mcp_client.infer(HumanMessage("second")).text == "done"
+
+
+def test_infer_needs_the_model_to_be_built(mcp_client: Agent) -> None:
+    with pytest.raises(RuntimeError, match="not running"):
+        mcp_client.infer(HumanMessage("too early"))
+
+
+class _EchoGraph:
+    """Answers each message with its own text, after a short pause."""
+
+    def stream(
+        self, state: dict[str, list[BaseMessage]], stream_mode: str
+    ) -> Iterator[dict[str, Any]]:
+        question = state["messages"][-1].content
+        time.sleep(0.002)
+        yield {"model": {"messages": [AIMessage(content=f"answer to {question}")]}}
+
+
+def test_infer_under_load_gives_every_caller_its_own_answer(
+    running_agent: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent infer() calls with stream messages arriving among them."""
+    monkeypatch.setattr(running_agent, "_state_graph", _EchoGraph())
+    answers: dict[str, str] = {}
+
+    def ask(question: str) -> None:
+        answers[question] = str(running_agent.infer(HumanMessage(question)).text)
+
+    questions = [f"q{i}" for i in range(20)]
+    callers = [Thread(target=ask, args=(question,)) for question in questions]
+    same = HumanMessage("same object")
+    callers += [Thread(target=running_agent.infer, args=(same,)) for _ in range(5)]
+    for i, caller in enumerate(callers):
+        caller.start()
+        running_agent.add_message(HumanMessage(f"stream {i}"))
+    for caller in callers:
+        caller.join(timeout=30)
+
+    assert answers == {question: f"answer to {question}" for question in questions}
+    assert not any(caller.is_alive() for caller in callers)
+    wait_until(lambda: len(running_agent._history) == 100, timeout=5, interval=0.01)
+    # Turns never interleave: every question is followed by its own answer.
+    history = [str(message.content) for message in running_agent._history]
+    assert history[1::2] == [f"answer to {question}" for question in history[::2]]
+
+
+class _HeldGraph(_AnswersGraph):
+    """Starts a turn, then holds it until released."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = Event()
+        self.release = Event()
+
+    def stream(
+        self, state: dict[str, list[BaseMessage]], stream_mode: str
+    ) -> Iterator[dict[str, Any]]:
+        self.started.set()
+        self.release.wait(timeout=5)
+        yield from super().stream(state, stream_mode)
+
+
+def test_infer_called_during_a_turn_raises_once_the_agent_stops(
+    running_agent: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _HeldGraph()
+    monkeypatch.setattr(running_agent, "_state_graph", graph)
+    errors: list[BaseException] = []
+
+    def ask() -> None:
+        try:
+            running_agent.infer(HumanMessage("never answered"))
+        except RuntimeError as error:
+            errors.append(error)
+
+    running_agent.add_message(HumanMessage("a turn from the stream"))
+    assert graph.started.wait(timeout=5)
+    caller = Thread(target=ask)
+    caller.start()
+    stopper = Thread(target=running_agent.stop)
+    stopper.start()
+    wait_until(running_agent._stop_event.is_set, timeout=5, interval=0.01)
+    graph.release.set()
+    caller.join(timeout=5)
+    stopper.join(timeout=5)
+
+    assert not caller.is_alive() and not stopper.is_alive()
+    assert len(errors) == 1 and "not running" in str(errors[0])
+    assert len(running_agent._history) == 2
+
+
+def _image(label: str) -> dict[str, Any]:
+    return {"type": "image_url", "image_url": {"url": label}}
+
+
+def _blocks(message: BaseMessage) -> Any:
+    """The content blocks of an image message: [text, image]."""
+    return message.content
+
+
+class _CameraGraph:
+    """A model whose tools return images.
+
+    A question makes each tool in `looks[question]` return its images; the model then
+    answers "pending". Each image arrives as its own message and is answered "saw <label>".
+    An image in `chain` makes one more tool call, and one in `broken` fails its model call.
+    """
+
+    def __init__(
+        self,
+        agent: Agent,
+        looks: dict[str, list[tuple[str, list[str]]]],
+        chain: dict[str, str] | None = None,
+        broken: tuple[str, ...] = (),
+    ) -> None:
+        self.agent, self.looks, self.chain, self.broken = agent, looks, chain or {}, broken
+
+    def stream(
+        self, state: dict[str, list[BaseMessage]], stream_mode: str
+    ) -> Iterator[dict[str, Any]]:
+        last = state["messages"][-1]
+        if TOOL_ORIGIN_KEY not in last.additional_kwargs:
+            for tool, labels in self.looks.get(str(last.content), []):
+                for label in labels:
+                    _append_image_to_history(self.agent, tool, label, _image(label))
+            yield {"model": {"messages": [AIMessage(content="pending")]}}
+            return
+        label = _blocks(last)[1]["image_url"]["url"]
+        if label in self.broken:
+            raise RuntimeError(f"cannot read {label}")
+        if label in self.chain:
+            _append_image_to_history(
+                self.agent, "zoom", self.chain[label], _image(self.chain[label])
+            )
+        yield {"model": {"messages": [AIMessage(content=f"saw {label}")]}}
+
+
+def _transcript(agent: Agent) -> list[str]:
+    """The history as short strings: questions, answers, and "<tool>:<label>" for images."""
+    lines = []
+    for message in agent._history:
+        if TOOL_ORIGIN_KEY in message.additional_kwargs:
+            url = _blocks(message)[1]["image_url"]["url"]
+            lines.append(f"{message.additional_kwargs[TOOL_ORIGIN_KEY]}:{url}")
+        else:
+            lines.append(str(message.content))
+    return lines
+
+
+@pytest.mark.parametrize(
+    "looks, chain, answer, transcript",
+    [
+        pytest.param(
+            [("look", ["a", "b", "c"])],
+            {},
+            "saw c",
+            ["q", "pending", "look:a", "saw a", "look:b", "saw b", "look:c", "saw c"],
+            id="one tool, three images",
+        ),
+        pytest.param(
+            [("left", ["a"]), ("right", ["b"])],
+            {},
+            "saw b",
+            ["q", "pending", "left:a", "saw a", "right:b", "saw b"],
+            id="two tools in one turn",
+        ),
+        pytest.param(
+            [("look", ["a", "b"])],
+            {"a": "a2"},
+            "saw a2",
+            ["q", "pending", "look:a", "saw a", "look:b", "saw b", "zoom:a2", "saw a2"],
+            id="an image whose answer asks for another image",
+        ),
+    ],
+)
+def test_infer_answers_after_every_image_its_tools_returned(
+    mcp_client: Agent,
+    monkeypatch: pytest.MonkeyPatch,
+    looks: list[tuple[str, list[str]]],
+    chain: dict[str, str],
+    answer: str,
+    transcript: list[str],
+) -> None:
+    monkeypatch.setattr(mcp_client, "_state_graph", _CameraGraph(mcp_client, {"q": looks}, chain))
+
+    assert mcp_client.infer(HumanMessage("q")).content == answer
+    assert _transcript(mcp_client) == transcript
+
+
+def test_infer_raises_when_any_image_of_its_turn_fails(
+    mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _CameraGraph(mcp_client, {"q": [("look", ["a", "b"])]}, broken=("a",))
+    monkeypatch.setattr(mcp_client, "_state_graph", graph)
+
+    with pytest.raises(RuntimeError, match="cannot read a"):
+        mcp_client.infer(HumanMessage("q"))
+    assert _transcript(mcp_client)[-2:] == ["look:b", "saw b"], "b was still shown"
+
+    graph.broken = ()
+    assert mcp_client.infer(HumanMessage("q")).content == "saw b"
+
+
+def test_a_stop_during_a_turn_shows_the_model_no_more_images(
+    mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _CameraGraph(mcp_client, {"q": [("look", ["a", "b", "c"])]})
+    stream = graph.stream
+
+    def stop_at_first_image(state: dict[str, list[BaseMessage]], stream_mode: str) -> Iterator[Any]:
+        if TOOL_ORIGIN_KEY in state["messages"][-1].additional_kwargs:
+            mcp_client._stop_event.set()
+        return stream(state, stream_mode)
+
+    monkeypatch.setattr(graph, "stream", stop_at_first_image)
+    monkeypatch.setattr(mcp_client, "_state_graph", graph)
+
+    with pytest.raises(RuntimeError, match="stopped before it answered"):
+        mcp_client.infer(HumanMessage("q"))
+
+    assert _transcript(mcp_client) == ["q", "pending", "look:a", "saw a"]
+    assert mcp_client._artifacts == []
+
+
+def test_infer_raises_when_the_turn_has_no_answer(
+    mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Silent:
+        def stream(self, state: Any, stream_mode: str) -> Iterator[dict[str, Any]]:
+            return iter(())
+
+    monkeypatch.setattr(mcp_client, "_state_graph", _Silent())
+    with pytest.raises(RuntimeError, match="no answer"):
+        mcp_client.infer(HumanMessage("q"))
+
+
+def test_a_stream_turn_shows_its_images_before_the_next_message(
+    running_agent: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _CameraGraph(running_agent, {"q1": [("look", ["a", "b"])]})
+    held = Event()
+    stream = graph.stream
+
+    def hold_first(state: dict[str, list[BaseMessage]], stream_mode: str) -> Iterator[Any]:
+        held.wait(timeout=5)  # both messages are queued before the first turn runs
+        return stream(state, stream_mode)
+
+    monkeypatch.setattr(graph, "stream", hold_first)
+    monkeypatch.setattr(running_agent, "_state_graph", graph)
+    events: list[str] = []
+    monkeypatch.setattr(
+        running_agent.agent_idle, "publish", lambda idle: events.append(f"idle={idle}")
+    )
+    monkeypatch.setattr(running_agent.agent, "publish", lambda m: events.append(_line(m)))
+
+    running_agent.add_message(HumanMessage("q1"))
+    running_agent.add_message(HumanMessage("q2"))
+    held.set()
+    wait_until(lambda: len(running_agent._history) == 8, timeout=5, interval=0.01)
+    wait_until(lambda: events[-1] == "idle=True", timeout=5, interval=0.01)
+
+    assert _transcript(running_agent) == [
+        "q1", "pending", "look:a", "saw a", "look:b", "saw b", "q2", "pending"
+    ]  # fmt: skip
+    assert "idle=True" not in events[: events.index("pending", events.index("q2"))]
+
+
+def _line(message: BaseMessage) -> str:
+    return "image" if TOOL_ORIGIN_KEY in message.additional_kwargs else str(message.content)

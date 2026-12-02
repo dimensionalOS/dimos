@@ -42,10 +42,13 @@ from dimos.core.stream import IO, In, Out
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig
+from dimos.hardware.sensors.camera.v4l2 import module as v4l2
+from dimos.mapping.dim_slam import dim_slam
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
@@ -231,17 +234,21 @@ def test_io_port_publisher_qos_reaches_the_native_process() -> None:
 
 def test_autoconnect(args_file: str) -> None:
     """autoconnect passes correct topic args to the native subprocess."""
-    blueprint = autoconnect(
-        StubNativeModule.blueprint(
-            some_param=2.5,
-            output_file=args_file,
-        ),
-        StubConsumer.blueprint(),
-        StubProducer.blueprint(),
-    ).transports(
-        {
-            ("pointcloud", PointCloud2): make_transport("/my/custom/lidar", PointCloud2),
-        },
+    blueprint = (
+        autoconnect(
+            StubNativeModule.blueprint(
+                some_param=2.5,
+                output_file=args_file,
+            ),
+            StubConsumer.blueprint(),
+            StubProducer.blueprint(),
+        )
+        .solidify()
+        .transports(
+            {
+                ("pointcloud", PointCloud2): make_transport("/my/custom/lidar", PointCloud2),
+            },
+        )
     )
 
     coordinator = ModuleCoordinator.build(blueprint.global_config(viewer="none"))
@@ -306,6 +313,80 @@ def test_existing_executable_skips_build(tmp_path: Path, mocker) -> None:
 
 def test_build_native_forces_build(tmp_path: Path, mocker) -> None:
     assert run_build(tmp_path, mocker, build_native=True).exists()
+
+
+def make_prebuilt(native_dir: Path, name: str) -> Path:
+    exe = native_dir / name / "bin" / name
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    return exe
+
+
+def test_prebuilt_binary_needs_no_checkout_and_no_build(tmp_path: Path, mocker, monkeypatch):
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    exe = make_prebuilt(tmp_path, "native")
+    sentinel = tmp_path / "build_ran"
+    mocker.patch(
+        "dimos.core.native_module.get_project_root", side_effect=AssertionError("checkout")
+    )
+    module = StubBuildModule(
+        source_dir="rust",
+        executable="result/bin/native",
+        build_command=f"touch {sentinel}",
+        g=GlobalConfig(build_native=True),
+    )
+    try:
+        module.build()
+        assert module._executable == str(exe)
+        assert module._cwd == str(exe.parent)
+    finally:
+        module.stop()
+    assert not sentinel.exists()
+
+
+def test_missing_prebuilt_binary_names_the_module(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    sentinel = tmp_path / "build_ran"
+    module = StubBuildModule(
+        source_dir="rust", executable="result/bin/native", build_command=f"touch {sentinel}"
+    )
+    try:
+        with pytest.raises(FileNotFoundError, match="'native' has no prebuilt binary"):
+            module.build()
+    finally:
+        module.stop()
+    assert not sentinel.exists()
+
+
+def test_external_binary_ignores_the_prebuilt_directory(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    config = NativeModuleConfig(executable="/provided/bin/native")
+    assert config.resolve_paths() == ("/provided/bin", "/provided/bin/native")
+
+
+def test_install_runs_the_shipped_variant_of_a_module(tmp_path: Path, monkeypatch):
+    # Each of these asks for another build on some machines. Here every machine is one of those.
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
+    monkeypatch.setattr(dim_slam, "sdk_variant", lambda: "x86_64-cuda13")
+    monkeypatch.setattr(depth2depth_cloud, "has_nvidia_gpu", lambda: True)
+    monkeypatch.setattr(v4l2, "Path", lambda _: tmp_path)
+    configs = {
+        "dim_slam": lambda: dim_slam.DimSlamConfig(camera_mode="stereo"),
+        "depth2depth_cloud": depth2depth_cloud.Depth2DepthCloudConfig,
+        "v4l2_camera": v4l2.V4L2CameraConfig,
+    }
+    assert [make().build_command for make in configs.values()] == [
+        "nix build -L path:.#x86_64-cuda13",
+        "nix build -L path:.#tensorrt",
+        "nix build -L path:.#jetson",
+    ]
+
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    for name, make in configs.items():
+        exe = make_prebuilt(tmp_path, name)
+        config = make()
+        assert config.build_command == "nix build -L path:."
+        assert config.resolve_paths() == (str(exe.parent), str(exe))
 
 
 def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> dict[str, Any]:
@@ -457,6 +538,73 @@ def test_json_mode_level_alias_is_case_insensitive() -> None:
     assert calls[0][0] == "warning"
 
 
+@pytest.fixture
+def log_module():
+    module = NativeModule(executable=_ECHO)
+    yield module
+    module.dispose()
+
+
+@pytest.mark.parametrize(
+    ("target", "message"),
+    [
+        ("dimos_module::tf", "No transform found between frames"),
+        (
+            "dimos_voxel_ray_tracing::module",
+            "No transform within tolerance of the cloud stamp, dropped a cloud.",
+        ),
+    ],
+)
+def test_native_tf_warnings_are_info_only_during_startup(log_module, mocker, target, message):
+    logger = mocker.patch.object(native_module_mod, "logger")
+    times = iter([100.0, 100.0, 109.999, 110.0])
+    mocker.patch.object(native_module_mod.time, "monotonic", side_effect=lambda: next(times, 110.0))
+    record = {
+        "level": "WARN",
+        "target": target,
+        "fields": {"message": message, "parent": "odom", "child": "base_link"},
+    }
+    with BytesIO((json.dumps(record).encode() + b"\n") * 3) as stream:
+        log_module._read_log_stream(stream, "warning", pid=123)
+
+    fields = {
+        "module": "NativeModule(native_echo.py)",
+        "pid": 123,
+        "target": target,
+        "parent": "odom",
+        "child": "base_link",
+    }
+    assert logger.method_calls == [
+        mocker.call.info(message, **fields),
+        mocker.call.info(message, **fields),
+        mocker.call.warning(message, **fields),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("target", "message", "level", "expected"),
+    [
+        ("dimos_module::tf", "Invalid transform rotation", "WARN", "warning"),
+        ("another_module", "No transform found between frames", "WARN", "warning"),
+        ("dimos_module::tf", "No transform found between frames", "ERROR", "error"),
+    ],
+)
+def test_native_startup_preserves_other_diagnostics(
+    log_module, mocker, target, message, level, expected
+):
+    logger = mocker.patch.object(native_module_mod, "logger")
+    mocker.patch.object(native_module_mod.time, "monotonic", return_value=100.0)
+    record = {"level": level, "target": target, "message": message}
+    with BytesIO(json.dumps(record).encode() + b"\n") as stream:
+        log_module._read_log_stream(stream, "warning", pid=123)
+
+    assert logger.method_calls == [
+        getattr(mocker.call, expected)(
+            message, module="NativeModule(native_echo.py)", pid=123, target=target
+        )
+    ]
+
+
 def test_json_mode_reads_tracing_subscriber_fields_message() -> None:
     calls = _capture_logs(
         LogFormat.JSON,
@@ -500,6 +648,7 @@ def test_derived_rust_log_keeps_zenoh_quiet(monkeypatch, dimos_level: str, rust_
     monkeypatch.setenv("DIMOS_LOG_LEVEL", dimos_level)
     assert _spawn_env()["RUST_LOG"] == (
         f"{rust_level},zenoh=warn,zenoh_shm::watchdog::periodic_task=error"
+        ",zenoh::net::routing::hat::peer=error"
     )
 
 
@@ -507,7 +656,10 @@ def test_rust_log_always_follows_dimos_log_level(monkeypatch) -> None:
     monkeypatch.setenv("RUST_LOG", "trace,zenoh=debug")
     monkeypatch.setenv("DIMOS_LOG_LEVEL", "WARNING")
     env = _spawn_env({"RUST_LOG": "trace"})
-    assert env["RUST_LOG"] == "warn,zenoh=warn,zenoh_shm::watchdog::periodic_task=error"
+    assert env["RUST_LOG"] == (
+        "warn,zenoh=warn,zenoh_shm::watchdog::periodic_task=error"
+        ",zenoh::net::routing::hat::peer=error"
+    )
 
 
 def test_json_mode_malformed_falls_back_to_plain_text() -> None:
@@ -565,7 +717,11 @@ def test_builtin_build_outputs_use_shared_checkout(
 ):
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     module_class = getattr(importlib.import_module(module_path), class_name)
-    options = {"setup_network": False} if class_name == "VirtualMid360" else {}
+    options = (
+        {"setup_network": False, "pcap": "capture.pcap", "host_ip": "192.168.1.5"}
+        if class_name == "VirtualMid360"
+        else {}
+    )
     module = module_class(**options)
     try:
         module.config.model_validate(module.config.model_dump())
