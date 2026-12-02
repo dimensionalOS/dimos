@@ -5,7 +5,8 @@ import { Command } from "jsr:@cliffy/command@1.0.0-rc.7"
 
 const repo = (await $`git rev-parse --show-toplevel`.cwd(import.meta.dirname).text()).trim()
 const stackDir = `${repo}/dimos/robot/galaxea/r1pro/rust_stack`
-const target = "aarch64-unknown-linux-gnu.2.31"
+// The robot's glibc, recorded by `sysroot`: binaries link against no newer symbol versions than it has.
+const targetFor = (out) => `aarch64-unknown-linux-gnu.${Deno.readTextFileSync(`${out}/sysroot/glibc_version`).trim()}`
 
 // Each binary: its crate, and the robot libraries it links against (sysroot entries below), if any.
 const binaries = [
@@ -20,16 +21,16 @@ const binaries = [
     { name: "dimos-memory-recorder", crate: "dimos/experimental/memory/rust", sysroot: ["sqlite"] },
 ]
 
-// Robot files copied into the sysroot: [robot path, sysroot path].
+// Robot files copied into the sysroot: [library name the robot's ldconfig resolves, or a directory, sysroot path].
 const sysrootFiles = {
-    realsense: [["/usr/local/lib/librealsense2.so.2.57.5", "realsense/lib/librealsense2.so"]],
+    realsense: [["librealsense2.so", "realsense/lib/librealsense2.so"]],
     jetson: [
         // A tarball: it holds both nvbufsurface.h and NvBufSurface.h, which the Mac's disk would fold into one.
         ["/usr/src/jetson_multimedia_api/include", "jetson/include.tar"],
-        ["/usr/lib/aarch64-linux-gnu/nvidia/libnvbufsurface.so.1.0.0", "jetson/lib/libnvbufsurface.so"],
-        ["/usr/lib/aarch64-linux-gnu/nvidia/libnvbufsurftransform.so.1.0.0", "jetson/lib/libnvbufsurftransform.so"],
+        ["libnvbufsurface.so", "jetson/lib/libnvbufsurface.so"],
+        ["libnvbufsurftransform.so", "jetson/lib/libnvbufsurftransform.so"],
     ],
-    sqlite: [["/usr/lib/aarch64-linux-gnu/libsqlite3.so.0.8.6", "sqlite/lib/libsqlite3.so"]],
+    sqlite: [["libsqlite3.so", "sqlite/lib/libsqlite3.so"]],
 }
 
 /** Environment a crate's build needs from a sysroot at `sysroot` on the build machine. */
@@ -49,10 +50,10 @@ const sysrootEnv = (sysroot, parts) => {
 }
 
 /** The realsense2.pc beside the robot's copy of the library, valid wherever the sysroot is copied to. */
-const writeRealsensePc = (sysroot) => {
+const writeRealsensePc = (sysroot, version) => {
     Deno.writeTextFileSync(
         `${sysroot}/realsense/realsense2.pc`,
-        "prefix=${pcfiledir}\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\n\nName: realsense2\nDescription: robot copy\nVersion: 2.57.5\nLibs: -L${libdir} -lrealsense2\nCflags: -I${includedir}\n",
+        `prefix=\${pcfiledir}\nlibdir=\${prefix}/lib\nincludedir=\${prefix}/include\n\nName: realsense2\nDescription: robot copy\nVersion: ${version}\nLibs: -L\${libdir} -lrealsense2\nCflags: -I\${includedir}\n`,
     )
 }
 
@@ -109,10 +110,20 @@ const command = new Command()
 
 command.command("sysroot", "copy the robot's link-time libraries and headers (only reads the robot)").action(
     async ({ out, host }) => {
-        for (const [robotPath, local] of Object.values(sysrootFiles).flat()) {
+        $.path(`${out}/sysroot`).mkdirSync({ recursive: true })
+        const glibc = (await $`ssh ${host} ${"getconf GNU_LIBC_VERSION"}`.text()).trim().split(" ")[1]
+        Deno.writeTextFileSync(`${out}/sysroot/glibc_version`, glibc)
+        for (const [name, local] of Object.values(sysrootFiles).flat()) {
+            // A library name becomes the real file behind it on the robot, whatever version is installed there.
+            const robotPath = name.startsWith("/") ? name : (await $`ssh ${host} ${
+                `readlink -f "$(ldconfig -p | awk 'index($1, "${name}") == 1 { print $NF; exit }')"`
+            }`.text()).trim()
             const dest = $.path(`${out}/sysroot/${local}`)
             dest.parentOrThrow().mkdirSync({ recursive: true })
             await $`rm -rf ${dest}`
+            if (name === "librealsense2.so") {
+                writeRealsensePc(`${out}/sysroot`, robotPath.replace(/.*\.so\./, ""))
+            }
             if (local.endsWith(".tar")) {
                 await $`ssh ${host} ${`tar -c -C ${robotPath} .`} > ${dest}`
             } else {
@@ -142,7 +153,7 @@ command
         const manifest = manifestPath.existsSync()
             ? manifestPath.readJsonSync()
             : { dimos_sha: sha, target, binaries: {} }
-        writeRealsensePc(`${out}/sysroot`)
+        const target = targetFor(out)
         // Where things live on the build machine.
         const root = builder ? "$HOME/.cache/r1pro_rust_stack" : out
         const src = builder ? `${root}/src/${sha}` : repo
@@ -234,7 +245,7 @@ command
                         nixTools.join(" ")
                     } -c cargo zigbuild --release --locked --target ${target} --bin ${binary.name}\n`,
                 )
-                // The newest glibc symbol version it needs (the robot has 2.35, the target floor is 2.31) and its shared libraries.
+                // The newest glibc symbol version it needs (at most the robot's) and its shared libraries.
                 const elf = (await runOn(
                     builder,
                     `command -v readelf >/dev/null || exit 0\nreadelf -W --dyn-syms "${built}" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1\nreadelf -d "${built}" | sed -n 's/.*(NEEDED).*\\[\\(.*\\)\\]/\\1/p'\n`,
