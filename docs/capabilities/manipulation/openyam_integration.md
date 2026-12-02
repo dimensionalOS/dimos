@@ -32,8 +32,8 @@ dimos --simulation run teleop-webxr-dual-openyam
 single OpenYAM. Dual OpenYAM, calibration, teaching, and simulation do not load
 this policy. Install the `cpu` extra for ONNX Runtime and ensure `huggingface-hub`
 is installed. On first startup the connection pulls the pinned N53@20k ONNX
-from the [DimOSHF/checkpoints](https://huggingface.co/DimOSHF/checkpoints)
-Hugging Face model repository; subsequent starts can reuse its local Hub cache.
+from the [dimOS checkpoints repository](https://huggingface.co/dimoshf/checkpoints)
+on Hugging Face; subsequent starts can reuse its local Hub cache.
 The default model's SHA-256 is verified before enabling
 the arm. Launch only on commissioned hardware with a clear workspace, a working
 physical stop, and no other writer on the bus. Startup can move the jaw during

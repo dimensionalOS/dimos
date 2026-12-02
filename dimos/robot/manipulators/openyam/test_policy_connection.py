@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from dimos.control import coordinator as control_coordinator, tick_loop
+from dimos.control import connection_source, coordinator as control_coordinator, tick_loop
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.policy_tracker import (
     ArmSample,
@@ -38,6 +38,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
+from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.damiao.arm import ArmReading
 from dimos.robot.manipulators.damiao.damiao_blueprint import DamiaoTeleopCoordinator
@@ -414,21 +415,15 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
 ):
     connection, arm, modes, joint, ee, feedback = started_connection
     clock = _controlled_ingress_clock(mocker, connection)
-    mocker.patch.object(pose_target_ik, "time", SimpleNamespace(time=lambda: clock.wall))
-    mocker.patch.object(
-        control_coordinator,
-        "time",
-        SimpleNamespace(time=lambda: clock.wall, perf_counter=time.perf_counter),
+    # Stream dispatch and hand-stepped ticks must agree on the input age.
+    # Feedback receipts and freshness checks must also use the same clock.
+    test_time = SimpleNamespace(
+        time=lambda: clock.wall,
+        monotonic=lambda: clock.mono,
+        perf_counter=lambda: clock.mono + clock.input_offset,
     )
-    mocker.patch.object(
-        tick_loop,
-        "time",
-        SimpleNamespace(
-            time=lambda: clock.wall,
-            monotonic=lambda: clock.mono,
-            perf_counter=lambda: time.perf_counter() + clock.input_offset,
-        ),
-    )
+    for module in (connection_source, pose_target_ik, control_coordinator, tick_loop):
+        mocker.patch.object(module, "time", test_time)
     mocker.patch.object(global_config, "simulation", "")
     mocker.patch.object(TickLoop, "_loop")  # Keep startup subscriptions, step ticks by hand.
     coordinator = DamiaoTeleopCoordinator(
@@ -463,8 +458,17 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
         clock.wall += 0.01
         clock.mono += 0.01
         coordinator.execute_trajectory(
-            JointTrajectory(joint_names=names, points=[TrajectoryPoint(positions=[-0.2] * 6)])
+            JointTrajectory(
+                joint_names=names,
+                points=[
+                    TrajectoryPoint(positions=[0.0] * 6),
+                    TrajectoryPoint(positions=[-0.2] * 6, time_from_start=1.0),
+                ],
+            )
         )
+        tick()
+        clock.wall += 0.01
+        clock.mono += 0.01
         tick()
         trajectory = coordinator._trajectory_task
         assert trajectory is not None and trajectory.is_active()
@@ -477,7 +481,7 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
         clock.mono += 0.01
         hand.publish(_pose(ts=clock.wall))
         tick()
-        assert not trajectory.is_active()
+        assert trajectory.get_state() == TrajectoryState.ABORTED
         wait_until(lambda: bool(modes) and modes[-1] == 0, timeout=1)
 
         measured = [0.05, 0.06, 0.07, 0.08, 0.09, 0.10]
@@ -504,11 +508,14 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
         clock.wall += 0.11
         clock.mono += 0.11
 
-        def joint_fallback():
-            tick()  # Continue publishing the coordinator's hold after release.
-            return isinstance(connection._selected, JointGoal) and modes[-1] == 2
-
-        wait_until(joint_fallback, timeout=1, interval=0.005)
+        submissions = arm.submit_policy.call_count
+        tick()
+        assert isinstance(connection._selected, JointGoal)
+        wait_until(
+            lambda: modes[-1] == 2 and arm.submit_policy.call_count > submissions,
+            timeout=1,
+            interval=0.005,
+        )
         assert connection._last_ee_stamp == ee_stamp
         assert connection._joint_goal.target == pytest.approx(measured)
         assert sent[-1].position[:6] == pytest.approx(measured)
