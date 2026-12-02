@@ -35,6 +35,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 import zlib
 
@@ -178,12 +179,13 @@ def test_subs_snapshot_toggles_subscriptions(bridge) -> None:
     assert wait_until(lambda: len(odometry_transport(module).subscribers) == 1)
     assert image_transport(module).subscribers == []
 
-    # A stale (already-seen n) snapshot must be ignored.
+    # A stale (already-seen n) snapshot must be ignored; the later one proves it was handled.
     push(module, clients[0], Subs(chs=[], n=1))
-    time.sleep(0.1)
-    assert len(odometry_transport(module).subscribers) == 1
+    push(module, clients[0], Subs(chs=["odometry", "color_image"], n=2))
+    assert wait_until(lambda: len(image_transport(module).subscribers) == 1)
+    assert odometry_transport(module).unsubscribed == 0
 
-    push(module, clients[0], Subs(chs=[], n=2))
+    push(module, clients[0], Subs(chs=[], n=3))
     assert wait_until(lambda: odometry_transport(module).subscribers == [])
 
 
@@ -194,9 +196,17 @@ def test_unknown_channels_in_snapshot_are_ignored(bridge) -> None:
     assert image_transport(module).subscribers == []
 
 
-def test_encode_paths_and_max_hz_gate(bridge) -> None:
+def test_encode_paths_and_max_hz_gate(bridge, monkeypatch) -> None:
     module, clients = bridge
     client = clients[0]
+    # The maxHz gate reads this clock, so the test steps time instead of sleeping.
+    clock = [time.monotonic()]
+    monkeypatch.setattr(
+        relay_bridge_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock[0], time=time.time),
+    )
+    interval = module._min_interval["odometry"]
     push(module, client, Subs(chs=["color_image", "odometry"], n=1))
     assert wait_until(
         lambda: image_transport(module).subscribers and odometry_transport(module).subscribers
@@ -219,17 +229,15 @@ def test_encode_paths_and_max_hz_gate(bridge) -> None:
     assert jpeg[:2] == b"\xff\xd8"  # JPEG magic: TurboJPEG really encoded
     assert meta == {"w": 12, "h": 8}
 
-    # maxHz gate: the first publish warmed the encode path (lazy imports cost
-    # ~250 ms), so this back-to-back pair reliably lands inside the 50 ms
-    # interval - exactly one of the two encodes.
-    time.sleep(0.06)
+    # maxHz gate: once the interval passes, a back-to-back pair encodes exactly once.
+    clock[0] += interval
     count = module.encoded["odometry"]
     odometry_transport(module).publish(pose)
     odometry_transport(module).publish(pose)
     assert module.encoded["odometry"] == count + 1
 
     # After the interval passes, encoding resumes.
-    time.sleep(0.06)
+    clock[0] += interval
     odometry_transport(module).publish(pose)
     assert wait_until(lambda: module.encoded["odometry"] == count + 2)
 
