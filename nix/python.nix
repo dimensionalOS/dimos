@@ -1,5 +1,4 @@
-# Python interpreter + every Python dependency, built by nix from uv.lock (uv2nix).
-# pyproject.toml/uv.lock stay the source of truth; nix never runs pip or creates a .venv.
+# Python + every Python dependency, built by nix from uv.lock (uv2nix); no pip, no .venv
 { pkgs, lib, uv2nix, pyproject-nix, pyproject-build-systems, workspaceRoot }:
 let
   python = pkgs.python312;
@@ -9,9 +8,7 @@ let
   # prefer the published wheels, same as `uv sync` does
   lockOverlay = workspace.mkPyprojectOverlay { sourcePreference = "wheel"; };
 
-  # fixes for wheels/sdists that need something nix does not infer from the lock
-  # sdists whose build system the lock does not record: setuptools for every package that has an
-  # sdist, used when this platform has no wheel for it
+  # the lock doesn't record sdists' build systems: setuptools for any built from an sdist
   withSdist = map (p: p.name) (builtins.filter (p: p ? sdist) lockPackages);
   buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
     dimos = { setuptools = [ ]; wheel = [ ]; pybind11 = [ ]; };
@@ -26,8 +23,7 @@ let
   lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
   lockNames = map (p: p.name) lockPackages;
 
-  # binary wheels link the libraries their python deps ship (torchvision -> torch/lib,
-  # roboplan -> pinocchio's cmeel.prefix/lib, ...), which are not in lib/ where nix looks
+  # wheels link libraries their python deps ship (e.g. torchvision -> torch/lib), outside nix's lib/
   depLibs = final: name: old: lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
     # only packages with native code get autoPatchelfHook, so only they have the function
     preFixup = (old.preFixup or "") + "if declare -F addAutoPatchelfSearchPath >/dev/null; then\n" + lib.concatMapStrings (dep: ''
@@ -41,13 +37,10 @@ let
     fi
     '';
   };
-  # native libraries wheels expect from the system
-  # source patches for things nix changes under a package: libraries it dlopens by name (ctypes),
-  # which nix's library search never sees, and files it copies out of the read-only store
   so = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
+  # patches for libraries loaded by name (ctypes), which nix can't see, and files copied out of the store
   dlopenPatches = {
-    # copies its include/ out of the (read-only) store keeping the modes, so a later rmtree of
-    # the generated output fails for a non-root user
+    # its include/ copy keeps the store's read-only modes, so a later rmtree fails
     dimos-cdrgen = ''
       substituteInPlace $out/${python.sitePackages}/dimos_cdrgen/cpp.py --replace-fail \
         'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True)' \
@@ -70,8 +63,7 @@ let
         "for lib_path in ['${pkgs.libjpeg_turbo.out}/lib/libturbojpeg${so}'] + DEFAULT_LIB_PATHS[platform.system()]:"
     '';
   };
-  # wheels whose py3-none-any build has no native library, which the wheel picker still prefers
-  # over the platform one: use this platform's manylinux/macosx wheel from the lock
+  # their py3-none-any wheel lacks the native library, so take this platform's wheel from the lock
   platformWheelPackages = [ "wasmtime" ];
   platformTag = {
     "aarch64-linux" = "manylinux2014_aarch64"; "x86_64-linux" = "manylinux1_x86_64";
@@ -91,15 +83,13 @@ let
     open3d = [ pkgs.systemdLibs ];
     nvidia-cufile-cu12 = [ pkgs.rdma-core ];
   };
-  # optional parts of a wheel that link libraries it does not depend on: open3d's torch ops
-  # (loaded only with torch), and the CUDA driver's own libraries, which come from the machine
+  # optional parts that link libraries from elsewhere: open3d's torch ops and the machine's CUDA driver
   ignoreMissingLibs = {
     torch = [ "libcuda.so.1" ];
     open3d = [ "libtorch.so" "libtorch_cpu.so" "libtorch_cuda.so" "libc10.so" "libc10_cuda.so" "libcudart.so.12" ];
   };
 
-  # every lock package, with each fix that applies to it (overlay attribute names come from the
-  # lock, since they cannot depend on the package set the overlay builds)
+  # every lock package with its fixes (names come from the lock: an overlay can't read the set it builds)
   fixups = final: prev:
     lib.genAttrs (builtins.filter (name: prev ? ${name}) lockNames) (name:
       prev.${name}.overrideAttrs (old:
@@ -135,8 +125,7 @@ let
   # the extras the mujoco sims need on top of the core deps
   extras = [ "sim" "cpu" ];
 
-  # the editable install finds the checkout through this variable at import time; DIMOS_-prefixed
-  # so it survives dimos's env scrubbing when it starts child processes
+  # DIMOS_-prefixed so the checkout path survives dimos's env scrubbing in child processes
   editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; };
   editableSet = pythonSet.overrideScope editableOverlay;
 in

@@ -269,8 +269,7 @@
           # some tests shell out to these
           program = "${pkgs.writeShellApplication {
             name = "dimos-tests";
-            # py.python after the env: uv only finds interpreters outside virtual envs; a C++
-            # compiler for the uv-made envs that build dimos from source
+            # py.python so uv finds an interpreter outside the venv; cc for envs that build dimos from source
             runtimeInputs = [ py.testEnv pkgs.uv pkgs.procps pkgs.git pkgs.git-lfs pkgs.deno py.python pkgs.stdenv.cc ];
             # some tests set TZ to a named zone
             text = ''
@@ -279,8 +278,7 @@
               # uv-made envs (isolated_python) use nix's python; a downloaded one can't run here
               export UV_PYTHON_DOWNLOADS=never
             '' + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-              # their pip wheels (numpy, opencv, ...) expect system libraries a nix-only machine lacks;
-              # the same set the dev shell provides
+              # the system libraries pip wheels (numpy, opencv, ...) expect, same set as the dev shell
               export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath ldLibraryPackages}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             '' + ''
               exec pytest "$@"
