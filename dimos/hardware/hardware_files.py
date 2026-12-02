@@ -14,12 +14,12 @@
 
 """What a HardwareModule provides: its USD as ``hardware.usda`` and every file it reaches, named by path under one folder."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 import os
 from pathlib import Path
 
 from dimos.msgs.files.File import File
-from dimos.robot.assets.usd_utils.assets import is_url, rename_assets, version_hashes
+from dimos.robot.assets.usd_utils.assets import is_url
 from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
@@ -27,38 +27,6 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 HARDWARE_USD = "hardware.usda"
-
-
-def hardware_file_topics(namespace: str) -> tuple[str, str]:
-    """The request and response topics of the HardwareModule in ``namespace``, as a blueprint names them."""
-    prefix = f"/{namespace}/" if namespace else "/"
-    return f"{prefix}hardware_file_request", f"{prefix}hardware_file_response"
-
-
-def declared_hashes(usd: str, resolve: Callable[[str], str]) -> dict[str, str | None]:
-    """Each file a layer names -> its sha256 from the version of the prim naming it (see files_version), or None; ``resolve`` gives the path a name is ordered by."""
-    pxr = load_pxr()
-    layer = layer_from(pxr, usd, "a provided layer", None)
-    by_prim: dict[str, set[str]] = {}
-
-    def record(asset: str, where: str, required: bool) -> None:
-        if required:
-            by_prim.setdefault(where, set()).add(asset)
-
-    # Every variant's files are recorded on their prim, as its version lists them.
-    rename_assets(pxr, layer, record)
-    named: dict[str, str | None] = {}
-    for where, assets in by_prim.items():
-        spec = layer.GetPrimAtPath(where) if where != "/" else None
-        version = (spec.assetInfo or {}).get("version") if spec else None
-        by_path = {resolve(asset): asset for asset in assets}
-        hashes = version_hashes(version, by_path) or {}
-        for path, asset in by_path.items():
-            if hashes.get(path) is not None:
-                named[asset] = hashes[path]
-            else:
-                named.setdefault(asset, None)
-    return named
 
 
 class HardwareFiles:
