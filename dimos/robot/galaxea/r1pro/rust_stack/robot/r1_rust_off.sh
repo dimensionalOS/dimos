@@ -6,11 +6,10 @@ run_dir=$(latest_run)
 log "=== RUST OFF (run dir ${run_dir:-none})"
 cd "$DIMOS"
 if [ -n "$(dimos_runs)" ]; then
+    runs=$(dimos_runs)
     .venv/bin/dimos stop || log "dimos stop failed"
-    for _ in $(seq "$VENDOR_STOP_WAIT_S"); do
-        [ -z "$(dimos_runs)" ] && break
-        sleep 1
-    done
+    # shellcheck disable=SC2086
+    wait_exit "$VENDOR_STOP_WAIT_S" $runs || true
     [ -z "$(dimos_runs)" ] || { log "dimos run still up ($(dimos_runs | tr '\n' ' ')), vendor NOT started, abort"; exit 1; }
     log "dimos run stopped"
 fi
@@ -19,10 +18,8 @@ left=$(staged_procs)
 if [ -n "$left" ]; then
     log "still running from the staged tree: $(ps -o pid=,args= -p "$(echo $left | tr ' ' ,)" | cut -c1-120 | tr '\n' ';'); SIGTERM"
     kill -TERM $left 2>/dev/null || true
-    for _ in 1 2 3 4 5; do
-        [ -z "$(staged_procs)" ] && break
-        sleep 1
-    done
+    # shellcheck disable=SC2086
+    wait_exit 5 $left || true
     left=$(staged_procs)
     [ -n "$left" ] && { log "SIGKILL $left"; kill -KILL $left 2>/dev/null || true; }
 fi

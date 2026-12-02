@@ -26,6 +26,13 @@ staged_procs() {
     done
 }
 
+# Waits up to $1 seconds for every pid after it to exit; fails if one is still running then.
+wait_exit() {
+    local seconds=$1
+    shift
+    [ $# -eq 0 ] || timeout "$seconds" bash -c 'for pid; do tail --pid="$pid" -f /dev/null; done' _ "$@"
+}
+
 vendor_up() { tmux has-session -t "=$1" 2>/dev/null; }
 
 # Every descendant pid of $1.
@@ -45,15 +52,14 @@ stop_vendor_session() {
     for pane in $(tmux list-panes -s -t "=$session" -F '#{session_name}:#{window_index}.#{pane_index}'); do
         tmux send-keys -t "$pane" C-c
     done
-    for _ in $(seq "$VENDOR_STOP_WAIT_S"); do
-        remaining=$(for pane in $pids; do descendants "$pane"; done)
-        [ -z "$remaining" ] && break
-        sleep 1
-    done
+    # shellcheck disable=SC2046
+    wait_exit "$VENDOR_STOP_WAIT_S" $(for pane in $pids; do descendants "$pane"; done) || true
+    remaining=$(for pane in $pids; do descendants "$pane"; done)
     if [ -n "$remaining" ]; then
         log "$session: still running after Ctrl-C: $(ps -o pid=,comm= -p "$(echo $remaining | tr ' ' ,)" | tr '\n' ';'); SIGTERM by pid"
         kill -TERM $remaining 2>/dev/null || true
-        sleep 2
+        # shellcheck disable=SC2086
+        wait_exit 2 $remaining || true
         remaining=$(for pane in $pids; do descendants "$pane"; done)
         [ -n "$remaining" ] && { log "$session: did not stop ($remaining), abort with the rest of the vendor up"; exit 1; }
     fi
