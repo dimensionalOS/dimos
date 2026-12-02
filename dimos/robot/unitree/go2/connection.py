@@ -465,8 +465,6 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
 
     @rpc
     def start(self) -> None:
-        from dimos.robot.unitree.connection import UnitreeWebRTCConnection
-
         super().start()
         self._camera_info_stop.clear()
         if not hasattr(self, "connection"):

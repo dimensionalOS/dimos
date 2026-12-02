@@ -1,9 +1,9 @@
 # R1Pro Quest VR teleop
 
-For Pim's combined OpenArm/Joy-Con, WebXR and sim2 stack, use
-`r1pro-openarm-joylo-real`, `r1pro-openarm-joylo-collect`, or
-`r1pro-openarm-joylo-sim2` on `pim/feat/r1pro-joylo-sim2`.
-See [the combined stack guide](/docs/development/r1pro-joylo.md).
+For the combined OpenArm/Joy-Con and WebXR hardware stack, use
+`r1pro-openarm-joylo-real` or `r1pro-openarm-joylo-collect` on
+`pim/feat/r1pro-teleop`. Simulation lives on its separate extension,
+`pim/feat/r1pro-joylo-sim2`. See [the hardware guide](/docs/development/r1pro-joylo.md).
 The entrypoints below are CC's separate VR test composition.
 
 ## Fake and real entrypoints

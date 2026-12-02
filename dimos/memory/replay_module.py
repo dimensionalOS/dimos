@@ -154,14 +154,11 @@ class ReplayModule(Module):
         replay.pin_anchor(min(timed_starts) if timed_starts else None)
         port: Out[DimosMsg]
         for name, port in self.outputs.items():
-            logger.info("Replaying %s -> %s", name, port)
-        # Logging and static-message decoding are setup, not replay lateness.
-        replay.pin_anchor(min(timed_starts) if timed_starts else None)
-        for name, port in self.outputs.items():
             stream = streams[name]
+            logger.info("Replaying %s -> %s", name, port)
             if name in static:
                 self.register_disposable(
-                    interval(1.0).subscribe(partial(_republish, port, static_values[name]))
+                    interval(1.0).subscribe(partial(_republish, port, stream.first()))
                 )
                 continue
             # Not a late subscriber, just behind by the setup of the streams

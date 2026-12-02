@@ -459,10 +459,6 @@ robots:
           title: G1 agent in simulation
           description: 'The G1 agent against a simulated G1: no robot needed.'
           recommended_config: []
-        unitree-g1-sim2:
-          title: G1 GR00T in sim2
-          description: A G1 beside a desk with independent sensors and a truth-registered point cloud.
-          recommended_config: []
         unitree-g1-sim:
           title: G1 perception in simulation
           description: G1 perception and memory against a simulated G1.
@@ -538,9 +534,6 @@ robots:
           title: R1 Pro VR teleop
           description: Quest teleoperation on physical hardware; requires the vendor ROS stack.
           hidden: true
-        r1pro-openarm-joylo-sim2:
-          title: R1 Pro teleop + recording (simulation)
-          description: The R1 Pro teleop stack on a simulated robot in the office, with head and wrist cameras and episode recording.
         r1pro-openarm-joylo-real:
           title: R1 Pro teleop
           description: Leader arms, Joy-Cons or a headset drive the physical R1 Pro, with its head and wrist cameras.
@@ -1248,10 +1241,6 @@ robots:
       manufacturer: null
       dirs: []
       blueprints:
-        sim2-basic:
-          title: Sim2 sensor example
-          description: A small physical scene with independent camera, lidar, IMU and joint encoders.
-          recommended_config: []
         demo-agent:
           title: Agent demo
           description: 'An AI agent with no robot: try MCP skills and the chat.'

@@ -1,5 +1,9 @@
 # R1 Pro teleoperation and collection backend
 
+Hardware/shared layer: `pim/feat/r1pro-teleop`. Simulation references below apply
+to the separate `pim/feat/r1pro-joylo-sim2` extension; its blueprints and renderers
+are not included in the hardware branch.
+
 The backend uses one coordinator motion policy for JoyLo, browser joint commands,
 Cartesian/IK tasks, and policy tasks. Clients select targets and authority; the
 coordinator arbitrates, bounds motion, and dispatches commands. Galaxea's hardware
