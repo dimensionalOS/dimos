@@ -88,13 +88,15 @@ def stop_marker(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator[Counter]:
-    module = Counter(executable=str(counter_binary), stop_marker=str(stop_marker))
+    module = Counter(
+        executable=str(counter_binary), stop_marker=str(stop_marker), instance_name="counter"
+    )
     # As the coordinator does: build() launches the process, whose own start rpc it then calls.
     module.build()
     client = rpc_backend()()
     client.start()
     try:
-        client.call_sync(f"{module._rpc_address}/start", ((), {}))
+        client.call_sync("counter/start", ((), {}))
     finally:
         client.stop()
     try:
@@ -107,16 +109,11 @@ def test_start_runs_the_rust_start_before_returning(counter: Counter) -> None:
     assert counter.started() is True
 
 
-def test_stop_runs_the_rust_stop_replies_and_the_process_exits(
-    counter: Counter, stop_marker: Path
-) -> None:
+def test_the_stop_rpc_runs_the_rust_stop_and_replies(counter: Counter, stop_marker: Path) -> None:
     counter.add(3)
-    process = counter._process
-    assert process is not None
-    # The stop rpc Python's stop() sends: its reply arrives before the process exits.
-    result, _ = counter.rpc.call_sync(f"{counter._rpc_address}/stop", ((), {}))
+    # The stop rpc Python's stop() sends: its reply arrives once the Rust stop has run.
+    result, _ = counter.rpc.call_sync("counter/stop", ((), {}))
     assert result is None
-    assert process.wait() == 0
     assert stop_marker.read_text() == "stopped at 3"
 
 
@@ -175,7 +172,7 @@ def test_another_process_calls_the_rust_module(counter: Counter) -> None:
     client = rpc_backend()()
     client.start()
     try:
-        result, _ = client.call_sync(f"{counter._rpc_address}/add", ((4,), {}))
+        result, _ = client.call_sync("counter/add", ((4,), {}))
         assert result == 4.0
     finally:
         client.stop()

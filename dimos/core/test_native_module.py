@@ -50,6 +50,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.perception.depth2depth_cloud import module as depth2depth_cloud
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
+from dimos.protocol.rpc.spec import RPCServer
 from dimos.protocol.service import zenohservice
 from dimos.protocol.service.zenohservice import ZenohConfig
 
@@ -460,12 +461,26 @@ def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
     assert rpc["stop"]["name"] == "gain/stop"
 
 
+class _RecordingServer(RPCServer):
+    """Records the rpc names a module asks to have served."""
+
+    def __init__(self) -> None:
+        self.served: list[str] = []
+
+    def serve_rpc(self, f: Any, name: str) -> Any:
+        self.served.append(name)
+        return lambda: None
+
+
 def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
     module = StubRpcModule(executable=_ECHO)
     plain = StubBuildModule(executable=_ECHO)
     try:
-        assert module.rpcs_served_by_process == {"set_gain", "start", "stop"}
-        assert plain.rpcs_served_by_process == set()
+        native, python = _RecordingServer(), _RecordingServer()
+        native.serve_module_rpc(module, name="gain")
+        python.serve_module_rpc(plain, name="plain")
+        assert not {"gain/start", "gain/stop", "gain/set_gain"} & set(native.served)
+        assert {"plain/start", "plain/stop"} <= set(python.served)
     finally:
         module.stop()
         plain.stop()
