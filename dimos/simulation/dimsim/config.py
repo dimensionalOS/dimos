@@ -26,3 +26,5 @@ class DimSimConfig(BaseConfig):
     headless: bool = True
     # Includes frontend build and browser startup on a cold checkout.
     ready_timeout: float = 300.0
+    # From ready to the first odom on the stack's side; raise it on a slow zenoh network.
+    first_odom_timeout: float = 30.0
