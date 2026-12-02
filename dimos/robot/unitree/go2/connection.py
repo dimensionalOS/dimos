@@ -54,7 +54,7 @@ from dimos.robot.assets.model import JointDescription, RobotModel
 from dimos.robot.unitree.config import connection_type, require_robot_ip
 from dimos.robot.unitree.connection import UnitreeWebRTCConnection
 from dimos.robot.unitree.type.lowstate import LowStateMsg
-from dimos.simulation.dimsim.config import DimSimConfig
+from dimos.simulation.dimsim.config import DIMSIM_DIR, DimSimConfig
 from dimos.simulation.mujoco.config import MujocoConfig
 from dimos.spec.perception import Camera, Pointcloud
 from dimos.utils.generic import classproperty
@@ -153,15 +153,18 @@ class ConnectionConfig(JointConnectionConfig):
         self.validate_ip()
         mode = connection_type(replay=self.g.replay, simulation=self.g.simulation).lower()
         # make_connection gives these offline IP aliases precedence over simulation.
-        if (
-            mode == "dimsim"
-            and self.ip not in ("fake", "mock", "replay", "mujoco")
-            and self.g.transport != "lcm"
-        ):
-            raise ValueError(
-                "DimSim publishes over LCM only; the transport is "
-                f"{self.g.transport!r}. Use --transport lcm with --simulation dimsim."
-            )
+        if mode == "dimsim" and self.ip not in ("fake", "mock", "replay", "mujoco"):
+            if not DIMSIM_DIR.is_dir():
+                raise ValueError(
+                    "--simulation dimsim needs a DimOS source checkout. An installed "
+                    f"package does not include DimSim: {DIMSIM_DIR} is missing."
+                )
+            # DimSim's lidar comes registered in the world frame.
+            if self.odom_frame_id != "world":
+                raise ValueError(
+                    f"DimSim needs odom_frame_id 'world', not {self.odom_frame_id!r}: "
+                    "its lidar is registered in the world frame."
+                )
         return self
 
     def validate_ip(self) -> None:
@@ -241,7 +244,7 @@ def make_connection(
     elif mode == "dimsim":
         from dimos.robot.unitree.dimsim_connection import DimSimConnection
 
-        return DimSimConnection(cfg.dimsim, transport=cfg.g.transport)
+        return DimSimConnection(cfg.dimsim)
     elif mode == "webrtc":
         ip = require_robot_ip(ip, _ROBOT_IP_GUIDANCE)
         return UnitreeWebRTCConnection(
@@ -356,8 +359,8 @@ class GO2Connection(ConnectionModule, Camera, Pointcloud):
                     )
 
             self.register_disposable(self.connection.lidar_stream().subscribe(on_lidar))
-            # Diagnose the physical robot. DimSim sends lidar directly over LCM,
-            # and replay/simulation timing need not match hardware startup.
+            # Diagnose the physical robot: replay and simulation timing need not
+            # match hardware startup.
             if isinstance(self.connection, UnitreeWebRTCConnection):
                 self.register_disposable(
                     timer(_LIDAR_STARTUP_TIMEOUT_S).subscribe(warn_missing_lidar)

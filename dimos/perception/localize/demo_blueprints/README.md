@@ -104,8 +104,8 @@ lifts through its window's paired scans merged into one map.
 ### Other rigs
 
 The module uses the incoming calibration and TF frame names. Select one
-colour camera, its calibration and its aligned depth. For a G1 depth rig using
-the topic names in `unitree-g1-record`, compose:
+colour camera, its calibration and its aligned depth. For a G1 depth rig whose
+RealSense publishes `realsense_depth_image` and `realsense_camera_info`, compose:
 
     from dataclasses import replace
 
