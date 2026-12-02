@@ -110,7 +110,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
             unsubscribe()
             listening.stop()
     # Each mesh is kept by the sha256 in its assetInfo; the part layer declares none, so it comes again.
-    assert sorted(fetched) == [HARDWARE_USD, "parts/arm.usda"]
+    assert sorted(fetched) == ["parts/arm.usda", HARDWARE_USD]
 
 
 def test_a_client_fetches_a_binary_layer_the_robot_references(tmp_path: Path) -> None:
@@ -146,7 +146,7 @@ def Xform "robot"
         assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/base")
 
 
-def test_a_layer_also_called_hardware_usda_is_fetched_as_itself(tmp_path: Path) -> None:
+def test_a_layer_also_called_root_usda_is_fetched_as_itself(tmp_path: Path) -> None:
     from pxr import Usd
 
     root = tmp_path / "robot"
@@ -156,7 +156,7 @@ def test_a_layer_also_called_hardware_usda_is_fetched_as_itself(tmp_path: Path) 
     )
     robot = root / "robot.usda"
     robot.write_text(
-        '#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @base/hardware.usda@\n)\n{\n}\n'
+        '#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @base/root.usda@\n)\n{\n}\n'
     )
     namespace = f"files_{uuid.uuid4().hex[:8]}"
     with _providing(robot, namespace) as (_files, announce, _):
@@ -228,7 +228,7 @@ def test_a_file_that_does_not_hash_to_its_declared_sha256_fails_the_fetch(tmp_pa
 
 
 def test_a_module_that_cannot_provide_its_usd_fails_the_fetch(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="cannot provide 'hardware.usda'"):
+    with pytest.raises(RuntimeError, match="cannot provide 'root.usda'"):
         _answering(f"files_{uuid.uuid4().hex[:8]}", {}, tmp_path / "cache")
 
 
