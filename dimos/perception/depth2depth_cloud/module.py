@@ -27,11 +27,14 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.utils.nvidia_env import detect_hardware
 
 
-def has_nvidia_gpu() -> bool:
-    """A Jetson (JetPack), or a PC with the NVIDIA driver loaded."""
-    return Path("/etc/nv_tegra_release").exists() or Path("/proc/driver/nvidia/version").exists()
+def supports_tensorrt_build() -> bool:
+    """The ARM TensorRT package targets JetPack 6. Thor runs the CPU build."""
+    if Path("/etc/nv_tegra_release").exists():
+        return detect_hardware() != "thor"
+    return Path("/proc/driver/nvidia/version").exists()
 
 
 class Depth2DepthCloudConfig(NativeModuleConfig):
@@ -97,7 +100,7 @@ class Depth2DepthCloudConfig(NativeModuleConfig):
         if (
             self.build_command == "nix build -L path:."
             and self.prebuilt_executable() is None
-            and has_nvidia_gpu()
+            and supports_tensorrt_build()
         ):
             self.build_command = "nix build -L path:.#tensorrt"
         return self

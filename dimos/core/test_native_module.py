@@ -369,7 +369,8 @@ def test_install_runs_the_shipped_variant_of_a_module(tmp_path: Path, monkeypatc
     # Each of these asks for another build on some machines. Here every machine is one of those.
     monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
     monkeypatch.setattr(dim_slam, "sdk_variant", lambda: slam)
-    monkeypatch.setattr(depth2depth_cloud, "has_nvidia_gpu", lambda: True)
+    monkeypatch.setattr(depth2depth_cloud, "Path", lambda _: tmp_path)
+    monkeypatch.setattr(depth2depth_cloud, "detect_hardware", lambda: jetson)
     monkeypatch.setattr(v4l2, "Path", lambda _: tmp_path)
     monkeypatch.setattr(v4l2, "detect_hardware", lambda: jetson)
     configs = {
@@ -379,7 +380,7 @@ def test_install_runs_the_shipped_variant_of_a_module(tmp_path: Path, monkeypatc
     }
     assert [make().build_command for make in configs.values()] == [
         f"nix build -L path:.#{slam}",
-        "nix build -L path:.#tensorrt",
+        "nix build -L path:." if jetson == "thor" else "nix build -L path:.#tensorrt",
         "nix build -L path:.#thor" if jetson == "thor" else "nix build -L path:.#jetson",
     ]
 
