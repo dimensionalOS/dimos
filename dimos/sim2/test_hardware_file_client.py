@@ -20,21 +20,23 @@ import uuid
 
 import pytest
 
-from dimos.core.hardware_file_client import fetch_hardware_files
-from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles, hardware_file_topics
-from dimos.core.test_hardware_files import _FOREARM, _HULL, _robot
 from dimos.core.transport_factory import make_transport
+from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles, hardware_file_topics
+from dimos.hardware.test_hardware_files import _FOREARM, _HULL, _robot
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.usd_utils.assets import asset_hash, resolve_usd_assets
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
+from dimos.sim2.hardware_file_client import fetch_hardware_files
 
 pytest.importorskip("pxr")
 
 
 @contextmanager
-def _providing(robot: Path, namespace: str) -> Iterator[tuple[HardwareFiles, Callable[[], None]]]:
-    """``robot`` provided as a HardwareModule in ``namespace`` would provide it, over the same two topics; and what announces it."""
+def _providing(
+    robot: Path, namespace: str
+) -> Iterator[tuple[HardwareFiles, Callable[[], None], threading.Event]]:
+    """``robot`` provided as a HardwareModule in ``namespace`` would provide it, over the same two topics; what announces it, and an event set once it is asked."""
     root = str(robot.parent)
     files = HardwareFiles(
         usd_under_namespace(resolve_usd_assets(robot.read_text(), root), namespace, root)
@@ -47,9 +49,21 @@ def _providing(robot: Path, namespace: str) -> Iterator[tuple[HardwareFiles, Cal
     requests.start()
     responses.start()
 
-    unsubscribe = requests.subscribe(lambda request: responses.publish(files.reply(request.data)))
+    asked, announced = threading.Event(), threading.Event()
+
+    # Replies are held back until the announcement, as a module that cannot answer yet would.
+    def reply(request: String) -> None:
+        asked.set()
+        announced.wait()
+        responses.publish(files.reply(request.data))
+
+    def announce() -> None:
+        announced.set()
+        responses.publish(files.announcement())
+
+    unsubscribe = requests.subscribe(reply)
     try:
-        yield files, lambda: responses.publish(files.announcement())
+        yield files, announce, asked
     finally:
         unsubscribe()
         requests.stop()
@@ -62,13 +76,14 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
     namespace = f"files_{uuid.uuid4().hex[:8]}"
     cache = tmp_path / "cache"
     fetched: list[str] = []
-    with _providing(_robot(tmp_path / "robot"), namespace) as (files, announce):
+    with _providing(_robot(tmp_path / "robot"), namespace) as (files, announce, asked):
         # Asked before the files are announced: the request is sent again when they are.
         result: list[Path] = []
         fetching = threading.Thread(
             target=lambda: result.append(fetch_hardware_files(namespace, cache))
         )
         fetching.start()
+        asked.wait()
         announce()
         fetching.join()
         (usd,) = result
@@ -124,7 +139,7 @@ def Xform "robot"
 """
     )
     namespace = f"files_{uuid.uuid4().hex[:8]}"
-    with _providing(robot, namespace) as (files, announce):
+    with _providing(robot, namespace) as (files, announce, _):
         announce()
         usd = fetch_hardware_files(namespace, tmp_path / "cache")
         assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/base")
@@ -143,7 +158,7 @@ def test_a_layer_also_called_hardware_usda_is_fetched_as_itself(tmp_path: Path) 
         '#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @base/hardware.usda@\n)\n{\n}\n'
     )
     namespace = f"files_{uuid.uuid4().hex[:8]}"
-    with _providing(robot, namespace) as (_files, announce):
+    with _providing(robot, namespace) as (_files, announce, _):
         announce()
         usd = fetch_hardware_files(namespace, tmp_path / "cache")
         assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/plate")
@@ -156,7 +171,7 @@ def test_a_relative_cache_still_links_to_its_files(
 
     namespace = f"files_{uuid.uuid4().hex[:8]}"
     monkeypatch.chdir(tmp_path)
-    with _providing(_robot(tmp_path / "robot"), namespace) as (_files, announce):
+    with _providing(_robot(tmp_path / "robot"), namespace) as (_files, announce, _):
         announce()
         usd = fetch_hardware_files(namespace, Path("cache"))
         assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/arm/forearm")
@@ -246,7 +261,7 @@ def test_each_copy_of_a_part_gets_its_own_files_even_when_declared_or_alike(
         "    {\n    }\n}\n"
     )
     namespace = f"files_{uuid.uuid4().hex[:8]}"
-    with _providing(root / "robot.usda", namespace) as (_files, announce):
+    with _providing(root / "robot.usda", namespace) as (_files, announce, _):
         announce()
         usd = fetch_hardware_files(namespace, tmp_path / "cache")
     # One mesh link per part copy, each beside the layer that names it.

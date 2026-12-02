@@ -35,20 +35,8 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 _PHYSICS_APIS = frozenset({"PhysicsRigidBodyAPI", "PhysicsArticulationRootAPI"})
-# Prim types whose array data (points, indices, ...) a skeleton layer may not hold itself.
-HEAVY_TYPES = frozenset(
-    {
-        "Mesh",
-        "GeomSubset",
-        "Points",
-        "BasisCurves",
-        "NurbsCurves",
-        "NurbsPatch",
-        "TetMesh",
-        "PointInstancer",
-        "BlendShape",
-    }
-)
+# Prim types besides the point-based ones (Mesh, Points, curves, ...) whose array data a skeleton layer may not hold itself.
+HEAVY_TYPES = frozenset({"GeomSubset", "PointInstancer", "BlendShape"})
 # Attributes a skeleton layer may not hold on any prim.
 HEAVY_ATTRIBUTES = frozenset({"primvars:skel:jointWeights", "primvars:skel:jointIndices"})
 # Array roles a skeleton layer may not hold on any prim (uvs and normals).
@@ -244,11 +232,15 @@ def _physics_prims(specs: Iterable[tuple[str, Spec]]) -> list[str]:
 def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]]) -> list[str]:
     """The heavy data a skeleton layer holds itself (geometry arrays, uv and normal primvars, skinning weights), each as what to move out."""
     light = set(pxr.UsdGeom.Gprim.GetSchemaAttributeNames(True))
+    point_based = pxr.Tf.Type.FindByName("UsdGeomPointBased")
     problems = []
     # A layer composed into several prims holds each spec once.
     for where, spec in {str(spec.path): spec for _, spec in specs}.items():
         geometry: set[str] = set()
-        if spec.typeName in HEAVY_TYPES:
+        if spec.typeName in HEAVY_TYPES or (
+            bool(spec.typeName)
+            and pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(spec.typeName).IsA(point_based)
+        ):
             definition = pxr.Usd.SchemaRegistry().FindConcretePrimDefinition(spec.typeName)
             names = definition.GetPropertyNames() if definition else []
             geometry = {
