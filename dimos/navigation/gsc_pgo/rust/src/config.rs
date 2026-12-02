@@ -512,7 +512,7 @@ impl Default for Config {
             closure_agreement_ruler_m: 0.15_f64.sqrt(),
             barely_fail_uncertainty_range: 0.05,
             barely_pass_uncertainty_range: 3.0,
-            closure_medium_buffer: false,
+            closure_medium_buffer: true,
             closure_medium_fraction: 0.5,
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
