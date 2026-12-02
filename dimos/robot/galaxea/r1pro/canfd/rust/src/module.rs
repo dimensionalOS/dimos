@@ -21,9 +21,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dimos_module::{native_config, Input, Module, Output};
 use lcm_msgs::diagnostic_msgs::DiagnosticArray;
+use lcm_msgs::geometry_msgs::Twist;
+#[cfg(target_os = "linux")]
 use lcm_msgs::geometry_msgs::{
-    Point, Pose, PoseWithCovariance, Quaternion, Transform, TransformStamped, Twist,
-    TwistWithCovariance, Vector3,
+    Point, Pose, PoseWithCovariance, Quaternion, Transform, TransformStamped, TwistWithCovariance,
+    Vector3,
 };
 use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
@@ -35,8 +37,11 @@ use r1_canfd::encode::OutgoingFrame;
 use r1_canfd::frame::{FLAG_FDF, VENDOR_HOST_FLAGS};
 use r1_canfd::joint_tracker::TrackerSettings;
 
+#[cfg(target_os = "linux")]
 use crate::convert::{header, Message, Naming};
-use crate::engine::{Command, Engine, WheelOdometry};
+#[cfg(target_os = "linux")]
+use crate::engine::WheelOdometry;
+use crate::engine::{Command, Engine};
 
 #[native_config]
 #[derive(Clone)]
@@ -85,7 +90,7 @@ pub struct Config {
 }
 
 impl Config {
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg(target_os = "linux")]
     fn naming(&self) -> Naming {
         Naming {
             frame_id: self.frame_id.clone(),
@@ -130,7 +135,7 @@ impl Config {
     }
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 #[derive(Clone)]
 struct Outputs {
     chassis_imu: Output<Imu>,
@@ -144,7 +149,7 @@ struct Outputs {
     tf: Output<TFMessage>,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 impl Outputs {
     async fn publish(&self, message: &Message) {
         let result = match message {
@@ -188,6 +193,7 @@ impl Outputs {
 }
 
 /// Planar pose and body twist of the wheel odometry (no covariance: the vendor has none to copy).
+#[cfg(target_os = "linux")]
 fn odometry_message(config: &Config, odometry: &WheelOdometry) -> Odometry {
     let half_yaw = odometry.pose.yaw_rad / 2.0;
     Odometry {
@@ -227,6 +233,8 @@ fn odometry_message(config: &Config, odometry: &WheelOdometry) -> Odometry {
     }
 }
 
+// Off Linux nothing reads the bus, so the feedback outputs are never published.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Module)]
 #[module(name = "r1pro_canfd", setup = start)]
 pub struct R1ProCanFd {
@@ -278,7 +286,7 @@ struct Sink {
     log: Option<BufWriter<File>>,
     label: String,
     /// A write error was already reported, so a dead bus logs once.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg(target_os = "linux")]
     reported: bool,
 }
 
@@ -330,6 +338,15 @@ impl R1ProCanFd {
             }
         };
         tracing::info!(transmit = config.transmit, frame_log = %config.frame_log, authority = %config.chassis_authority, "send side up");
+        #[cfg(not(target_os = "linux"))]
+        tracing::warn!(interface = %config.interface, "SocketCAN needs Linux; not reading the bus");
+        #[cfg(target_os = "linux")]
+        self.spawn_reader(config.clone(), engine.clone());
+        self.spawn_send_loops(engine, sink);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn spawn_reader(&self, config: Config, engine: Arc<Mutex<Engine>>) {
         let outputs = Outputs {
             chassis_imu: self.chassis_imu.clone(),
             torso_imu: self.torso_imu.clone(),
@@ -342,18 +359,19 @@ impl R1ProCanFd {
             tf: self.tf.clone(),
         };
         let runtime = tokio::runtime::Handle::current();
-        let reader_engine = engine.clone();
         // The socket read blocks, so it gets its own thread; the process exit ends it.
         let spawned = std::thread::Builder::new()
             .name(format!("canfd:{}", config.interface))
             .spawn(move || {
-                let error = read_bus(&config, &outputs, &runtime, &reader_engine);
+                let error = read_bus(&config, &outputs, &runtime, &engine);
                 fail(&format!("CAN bus {} closed: {error}", config.interface));
             });
         if let Err(error) = spawned {
             fail(&format!("cannot spawn the CAN reader thread: {error}"));
-            return;
         }
+    }
+
+    fn spawn_send_loops(&self, engine: Arc<Mutex<Engine>>, sink: Arc<Mutex<Sink>>) {
         // One thread per vendor loop, each at that loop's own period.
         let trackers = r1_canfd::joint_tracker::PERIODS;
         let loops: [(&str, f64, LoopStep); 6] = [
@@ -469,6 +487,7 @@ fn open_sink(config: &Config) -> std::io::Result<Sink> {
         } else {
             "shadow".into()
         },
+        #[cfg(target_os = "linux")]
         reported: false,
     })
 }
@@ -563,17 +582,4 @@ fn read_bus(
         }
     }
     std::io::Error::other("the bus iterator ended")
-}
-
-#[cfg(not(target_os = "linux"))]
-fn read_bus(
-    config: &Config,
-    _outputs: &Outputs,
-    _runtime: &tokio::runtime::Handle,
-    _engine: &Mutex<Engine>,
-) -> std::io::Error {
-    std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        format!("{}: SocketCAN needs Linux", config.interface),
-    )
 }
