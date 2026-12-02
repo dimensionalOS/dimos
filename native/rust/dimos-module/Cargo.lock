@@ -487,27 +487,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-lcm"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
- "socket2 0.5.10",
- "tokio",
-]
-
-[[package]]
 name = "dimos-module"
 version = "0.1.0"
 dependencies = [
  "async-channel",
- "dimos-lcm",
+ "byteorder",
  "dimos-module-macros",
- "lcm-msgs",
+ "dimos-msgs",
  "nalgebra",
  "rayon",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -524,6 +515,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.5",
+]
+
+[[package]]
+name = "dimos-msgs"
+version = "0.1.0"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]
@@ -1223,14 +1221,6 @@ name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
-
-[[package]]
-name = "lcm-msgs"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
-]
 
 [[package]]
 name = "libc"
