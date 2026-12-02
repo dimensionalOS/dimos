@@ -22,14 +22,14 @@ from dataclasses import dataclass
 from functools import cache, cached_property
 import threading
 import time
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, get_type_hints
+from typing import TYPE_CHECKING, Any, ClassVar, cast, get_type_hints
 
 from pydantic import model_validator
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
-from dimos.core.tf_module import TfModule, TfModuleConfig, _frame_ids
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.hardware.hardware_files import HardwareFiles
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -40,7 +40,6 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.tf.utils import check_frame_path
 from dimos.robot.assets.model import TfEdge, UsdModel
 from dimos.robot.assets.usd_utils.skeleton import enforce_usd_is_skeleton
-from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -102,7 +101,7 @@ class HardwareModuleConfig(TfModuleConfig):
     check_usd_skeleton: bool = True
     # The name of the mount this sits on (set by HardwareModule.attach); None for the hardware everything mounts to.
     attached_to: str | None = None
-    # The edges that never move go out once on tf_static at start, then on tf this often (0: never on tf), for whatever joins later.
+    # The edges that never move go out once on tf_static at start, then on tf this often (0: never on tf), for whatever joins later; lower it to save bandwidth, raise it so a late listener waits less.
     static_tf_rate_hz: float = 10.0
 
     @model_validator(mode="after")
@@ -231,7 +230,10 @@ def hardware_frame_ids(
         role: names[frame]
         for role, frame in [*(mounts.roles() if mounts is not None else {}).items(), *local.items()]
     }
-    return {**_frame_ids(names, {}, namespace), **_frame_ids(roles, {}, namespace)}
+    return {
+        key: f"{namespace}/{name}" if namespace else name
+        for key, name in {**names, **roles}.items()
+    }
 
 
 def check_attached_namespace(attached_to: str | None, namespace: str) -> None:
@@ -241,13 +243,6 @@ def check_attached_namespace(attached_to: str | None, namespace: str) -> None:
             f"attached_to is {attached_to!r} but the namespace is {namespace!r}; a mounted "
             f"HardwareModule sits under its mount's namespace (use .attach(mount))"
         )
-
-
-# needed for sims to detect hardware modules on hosted systems
-class HardwareSpec(Spec, Protocol):
-    def get_usd(self) -> str: ...
-    # possible to have a namespace without being mounted, this differentiates that
-    def attached_to(self) -> str | None: ...
 
 
 class HardwareModule(TfModule):
