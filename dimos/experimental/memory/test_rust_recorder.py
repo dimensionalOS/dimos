@@ -361,7 +361,7 @@ def test_replay_never_prepares_native_sources_or_process(tmp_path, make_recorder
     spawn = mocker.patch(
         "dimos.core.native_module.subprocess.Popen", side_effect=AssertionError("spawn")
     )
-    start = mocker.patch.object(Module, "start")
+    start = mocker.patch.object(Module, "start", autospec=True)
     path = tmp_path / "replay.db"
     recorder = make_recorder(
         SampleRustRecorder,
@@ -372,5 +372,5 @@ def test_replay_never_prepares_native_sources_or_process(tmp_path, make_recorder
     recorder.start()
     fetch.assert_not_called()
     spawn.assert_not_called()
-    start.assert_called_once()
+    start.assert_called_once_with(recorder)
     assert not path.exists()
