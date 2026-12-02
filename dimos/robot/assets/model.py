@@ -145,7 +145,8 @@ class UsdModel:
 
     def with_hashes(self, hashes: Mapping[str, str] | None = None) -> UsdModel:
         """This USD with each prim naming files declaring their sha256 (see files_version): ``hashes`` (file path, absolute or relative to the USD -> sha256) where given, else each file's own, hashed when the layer is first read."""
-        root = self.asset_root or Path.cwd()
+        # Absolute, as the skeleton check resolves the files a layer names.
+        root = (self.asset_root or Path.cwd()).absolute()
         given = {os.path.normpath(root / path): sha256 for path, sha256 in (hashes or {}).items()}
         return replace(self, _hashes=tuple(sorted({**dict(self._hashes or ()), **given}.items())))
 
