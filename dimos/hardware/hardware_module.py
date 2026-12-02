@@ -97,7 +97,7 @@ class HardwareModuleConfig(TfModuleConfig):
     usd: UsdModel
     # The sha256 of files usd names (path, absolute or relative to it -> sha256), declared on their prims as start() provides it (UsdModel.with_hashes).
     usd_hashes: dict[str, str] = {}
-    # Check in the background that usd is a skeleton USD, holding back its files until it passes and stopping the blueprint if not; off saves that compute.
+    # Check in the background that usd is a skeleton USD, holding back its files until it passes and raising if not; off saves that compute.
     check_usd_skeleton: bool = True
     # The name of the mount this sits on (set by HardwareModule.attach); None for the hardware everything mounts to.
     attached_to: str | None = None
@@ -353,14 +353,17 @@ class HardwareModule(TfModule):
         if not self.config.check_usd_skeleton:
             self._announce_hardware_files()
             return
-        checked = enforce_usd_is_skeleton(
-            self._base_usd,
-            lambda report: self.stop_blueprint(
-                f"{self.config.instance_name or self.name}'s USD must be fixed before this "
-                f"blueprint can run, since what it provides could not be trusted:\n{report}"
-            ),
-        )
+        checked = enforce_usd_is_skeleton(self._base_usd, self._refuse_usd)
         checked.add_done_callback(self._on_usd_checked)
+
+    def _refuse_usd(self, report: str) -> None:
+        error = ValueError(
+            f"{self.config.instance_name or self.name}'s USD must be fixed, since what it "
+            f"provides could not be trusted:\n{report}"
+        )
+        # Raised on the check's own thread, so logged too.
+        logger.error(str(error))
+        raise error
 
     def _on_usd_checked(self, checked: Future[list[str]]) -> None:
         # Without pxr nothing is checked or provided, which an empty reply for root.usda says.
@@ -368,11 +371,12 @@ class HardwareModule(TfModule):
             return
         try:
             self._announce_hardware_files()
-        except Exception as error:
-            # Raised on the check's thread, where nothing else would hear of it.
-            self.stop_blueprint(
-                f"{self.config.instance_name or self.name} cannot provide its files: {error}"
+        except Exception:
+            # Raised on the check's own thread, so logged too.
+            logger.error(
+                f"{self.config.instance_name or self.name} cannot provide its files", exc_info=True
             )
+            raise
 
     def _announce_hardware_files(self) -> None:
         """Build what this hardware provides, then answer requests and announce root.usda."""
