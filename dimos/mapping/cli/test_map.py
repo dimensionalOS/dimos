@@ -27,8 +27,14 @@ from dimos.mapping.cli.map import main
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.navigation.go2.loop_closure.premap import Premap
+from dimos.perception.fiducial.test_helpers import (
+    camera_info,
+    synthetic_marker_image,
+    world_T_optical,
+)
 
 
 @pytest.fixture
@@ -80,6 +86,56 @@ def test_map_pgo_finishes_when_window_contains_no_lidar(
     assert result.exit_code == 0, result.output
     assert f"wrote {output}" in result.output
     RrdReader(output).store()  # The empty recording must still be finalized.
+
+
+@pytest.mark.parametrize(
+    ("sensor", "entity"),
+    [
+        ("lidar", "/world/raw_map/pointcloud"),
+        ("color_image", "/world/raw_map/markers/fill"),
+    ],
+)
+def test_map_with_markers_from_one_sensor(
+    tmp_path: Path, map_app: typer.Typer, mocker: MockerFixture, sensor: str, entity: str
+) -> None:
+    source, output = tmp_path / "recording.db", tmp_path / "map.rrd"
+    with SqliteStore(path=source) as store:
+        if sensor == "lidar":
+            cloud = PointCloud2.from_numpy(
+                np.array([[1.0, 2.0, 3.0]]), frame_id="world", timestamp=10.0
+            )
+            store.stream(sensor, PointCloud2).append(cloud, ts=10.0, pose=world_T_optical())
+        else:
+            store.stream(sensor, Image).append(
+                synthetic_marker_image(), ts=10.0, pose=world_T_optical()
+            )
+    original = source.read_bytes()
+    mocker.patch(
+        "dimos.robot.unitree.go2.connection._camera_info_static", return_value=camera_info()
+    )
+
+    result = CliRunner().invoke(
+        map_app,
+        [
+            str(source),
+            "--out",
+            str(output),
+            "--markers",
+            "--marker-max-speed",
+            "0",
+            "--marker-smoothing",
+            "0",
+            "--device",
+            "CPU:0",
+            "--block-count",
+            "16",
+            "--no-gui",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert entity in RrdReader(output).stream().collect().schema().entity_paths()
+    assert source.read_bytes() == original
 
 
 def test_map_exports_identify_compatible_blueprints(
