@@ -17,8 +17,8 @@ from dataclasses import replace
 import pytest
 
 from dimos.core.coordination.blueprints import config_defaults
-from dimos.core.hardware_module import HardwareModule
 from dimos.core.tf_module import TfModule
+from dimos.hardware.hardware_module import HardwareModule
 
 pytest.importorskip("pxr")
 # The Go2 and office 555 USDs are Git LFS archives, over the hosted runner's pull cap.
