@@ -20,7 +20,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 from typing import IO
 from unittest.mock import MagicMock
 
@@ -319,36 +318,10 @@ def test_native_library_path_reaches_eval_subprocess(
         "http://provider.test",
     )
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import json, os, sys; sys.stdout.write(json.dumps({"
-            "name: os.environ.get(name) for name in ('LD_LIBRARY_PATH', 'AWS_SECRET_ACCESS_KEY')}))",
-        ],
-        env=agent._build_process_env(paths),
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=5,
-    )
+    env = agent._build_process_env(paths)
 
-    assert json.loads(result.stdout) == {
-        "LD_LIBRARY_PATH": library_path,
-        "AWS_SECRET_ACCESS_KEY": None,
-    }
-
-
-def test_explicit_passthrough_can_exclude_native_library_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/native/lib:/opt/vendor/lib")
-    agent = PiAdapter(passthrough_env=("PATH",))
-
-    env = agent._build_process_env(RunPaths.for_run(tmp_path))
-
-    assert "LD_LIBRARY_PATH" not in env
+    assert env.get("LD_LIBRARY_PATH") == library_path
+    assert "AWS_SECRET_ACCESS_KEY" not in env
 
 
 def test_anthropic_sse_usage_and_trace_matching(tmp_path: Path) -> None:

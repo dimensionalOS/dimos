@@ -34,11 +34,15 @@ if TYPE_CHECKING:
 
 
 def strip_dimos(env: dict[str, str]) -> dict[str, str]:
-    """A process environment with no DIMOS_* variables and no PATH entry that ships dimOS."""
+    """A process environment with no DIMOS_* variables and no PATH or library path entry that ships dimOS."""
     env = {k: v for k, v in env.items() if not k.startswith("DIMOS_")}
     env["PATH"] = os.pathsep.join(
         d for d in env.get("PATH", "").split(os.pathsep) if not _ships_dimos(d)
     )
+    if "LD_LIBRARY_PATH" in env:
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(
+            d for d in env["LD_LIBRARY_PATH"].split(os.pathsep) if not _ships_dimos(d)
+        )
     return env
 
 
