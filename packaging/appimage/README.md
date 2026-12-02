@@ -87,7 +87,7 @@ the supported targets.
 | `opt/models` | A Hugging Face cache with the models of [`models.tsv`](models.tsv). `HF_HOME` |
 | `opt/robot_assets` | The robot descriptions of [`robot_descriptions.tsv`](robot_descriptions.tsv). `DIMOS_ROBOT_ASSETS_DIR` |
 | `opt/deno-dir`, `usr/bin/deno` | Deno and its module cache, for the relay and the cockpit. |
-| `usr/lib` | PortAudio and TurboJPEG. x86_64 also ships JACK, quadmath and a link to Open3D's TBB. |
+| `usr/lib` | PortAudio, JACK and TurboJPEG. x86_64 adds quadmath and a link to Open3D's TBB. ARM64 adds libatomic and libgfortran. |
 | `licences` | What the image redistributes, and under which terms. |
 
 `AppRun` sets the variables in the table, and `HF_HUB_OFFLINE=1`. A value that is
@@ -109,7 +109,7 @@ Both images ship the same data, models and robot descriptions. On x86_64 the
 build installs the `all` and `learning` extras. The ARM build omits the `scene`
 extra because USD has no ARM wheel. Drake-based manipulation planning is also
 unavailable. The ARM lock selects CPU torch 2.6.0 and `open3d-unofficial-arm`.
-Numba uses OpenMP on ARM. JetPack supplies JACK, libatomic and libgfortran.
+Numba uses OpenMP on ARM.
 
 On x86_64 dim_slam uses CUDA 12 from the NVIDIA wheels and the V4L2 camera
 uses software JPEG. On Thor dim_slam uses the Thor cuVSLAM SDK and JetPack's
@@ -133,7 +133,8 @@ Check a copy with `sha256sum -c dimos-<version>-<arch>.AppImage.sha256`.
 - **Use a neutral output folder.** The path ends up in package metadata.
 - The build machine needs `uv`, `git` with LFS, `nix`, `cargo`, a C++ compiler,
   `mksquashfs`, `curl`, `unzip` and `docker`. It needs PortAudio and TurboJPEG installed
-  (`portaudio19-dev libturbojpeg` on Ubuntu 24.04) and `libquadmath0` on x86_64.
+  (`portaudio19-dev libturbojpeg` on Ubuntu 24.04), `libquadmath0` on x86_64 and
+  `libatomic1 libgfortran5` on ARM64.
   Its glibc must not be newer than the target's.
 - It needs network: Python packages, the Nix cache, LFS, Hugging Face, GitHub.
 - It needs about 50 GB of disk.

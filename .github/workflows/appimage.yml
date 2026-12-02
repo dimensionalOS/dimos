@@ -53,11 +53,15 @@ jobs:
           INPUT_SET_AS_TRUSTED_USER: "true"
         run: bash docker/ros/install-nix.sh
       - name: Install system packages
-        # portaudio19-dev supplies the headers for PyAudio.
+        # portaudio19-dev supplies the headers for PyAudio. The libraries are copied into the image.
         run: |
           sudo apt-get update
           packages=(squashfs-tools portaudio19-dev libturbojpeg)
-          if [[ "$(uname -m)" == x86_64 ]]; then packages+=(libquadmath0); fi
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            packages+=(libquadmath0)
+          else
+            packages+=(libatomic1 libgfortran5)
+          fi
           sudo apt-get install -y "${packages[@]}"
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master

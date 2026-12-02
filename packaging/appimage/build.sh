@@ -21,8 +21,8 @@ readonly PY="$APPDIR/opt/python/bin/python3"
 
 # The patch version is pinned: uv would otherwise take the newest one it knows.
 readonly PYTHON_VERSION="3.12.13"
-# Packages provided by the target desktop or JetPack. The library check installs exactly these.
-TARGET_PACKAGES="libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0"
+# Packages that the target must have. The library check installs exactly these.
+readonly TARGET_PACKAGES="libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0"
 # The image must stay below this size.
 readonly MAX_IMAGE_MB=6500
 
@@ -50,11 +50,10 @@ case "$ARCH" in
     # The all extra includes scene, whose usd-core dependency has no ARM wheel.
     readonly EXTRAS="apriltag cuda drone manipulation misc unitree webrtc learning"
     readonly TARGET_UBUNTU=24.04
-    # Open3D and PortAudio use these libraries from stock JetPack.
-    TARGET_PACKAGES+=" libatomic1 libgfortran5 libjack-jackd2-0"
     readonly LDCONFIG_TAG="AArch64"
     readonly RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
-    readonly SYSLIBS="libportaudio.so.2 libturbojpeg.so.0"
+    # The same for a Thor. PortAudio links libjack, Open3D loads libatomic and libgfortran.
+    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libturbojpeg.so.0 libatomic.so.1 libgfortran.so.5"
     readonly SKIP_PACKAGES=""
     ;;
   *)
