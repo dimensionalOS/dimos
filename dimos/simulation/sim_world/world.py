@@ -209,7 +209,7 @@ def build_model(scene: Scene, rig: Rig) -> mujoco.MjModel:
     """The scene's boxes, the robot and each lidar housing as a contact box, in one model."""
     spec = _with_scene(rig.spec(), scene)
     for sensor in rig.sensors:
-        housing = spec.body(rig.base_body).add_geom()
+        housing = spec.body(sensor.body or rig.base_body).add_geom()
         housing.name = sensor.name
         housing.type = mujoco.mjtGeom.mjGEOM_BOX
         housing.size = sensor.housing_half_extents
@@ -262,7 +262,12 @@ class Sim:
         self.model = build_model(scene, rig)
         self.data = mujoco.MjData(self.model)
         self.robot = body(self.model, self.data)
-        base = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, rig.base_body)
+        self._mounts = {
+            sensor.name: mujoco.mj_name2id(
+                self.model, mujoco.mjtObj.mjOBJ_BODY, sensor.body or rig.base_body
+            )
+            for sensor in rig.sensors
+        }
         self.lidar_groups = np.isin(np.arange(6), (SCENE_GROUP, rig.lidar_group)).astype(np.uint8)
         self.lidars = [
             sensor.lidar(
@@ -270,7 +275,7 @@ class Sim:
                     self.model,
                     self.data,
                     self.lidar_groups,
-                    NO_BODY_EXCLUDED if sensor.sees_base else base,
+                    NO_BODY_EXCLUDED if sensor.sees_mount else self._mounts[sensor.name],
                 ),
                 seed + i,
             )
@@ -292,13 +297,40 @@ class Sim:
 
     def reset(self, x: float, y: float, z_feet: float, yaw: float) -> None:
         self.robot.reset(x, y, z_feet, yaw)
+        self.standing_mounts = [self._base_mount(sensor) for sensor in self.rig.sensors]
         self.t = 0.0
         self._tick = 0
         self.lio.clear()
 
     def sensor_pose(self, sensor: Sensor) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        position, rotation = self.robot.base_pose()
+        position, rotation = self._mount_pose(sensor)
         return position + rotation @ sensor.mount_xyz, rotation @ sensor.mount_r
+
+    def _mount_pose(self, sensor: Sensor) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """The pose of the body the sensor is fixed to."""
+        if sensor.body is None:
+            return self.robot.base_pose()
+        body = self._mounts[sensor.name]
+        return self.data.xpos[body].copy(), self.data.xmat[body].reshape(3, 3).copy()
+
+    def _mount_velocity(self, sensor: Sensor) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Linear velocity in the world frame and angular velocity in its own frame, of the body the sensor is fixed to."""
+        if sensor.body is None:
+            return self.robot.base_velocity()
+        body = self._mounts[sensor.name]
+        velocity = np.zeros(6)
+        # at the body's frame, not its inertial one, and in the body's axes
+        frame = mujoco.mjtObj.mjOBJ_XBODY  # type: ignore[attr-defined]
+        mujoco.mj_objectVelocity(self.model, self.data, frame, body, velocity, 1)  # type: ignore[attr-defined]
+        return self.data.xmat[body].reshape(3, 3) @ velocity[3:], velocity[:3]
+
+    def _base_mount(self, sensor: Sensor) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """The sensor's pose in the base frame, as the robot is posed now."""
+        if sensor.body is None:
+            return sensor.mount_xyz, sensor.mount_r
+        base, turn = self.robot.base_pose()
+        position, rotation = self.sensor_pose(sensor)
+        return turn.T @ (position - base), turn.T @ rotation
 
     def base_pose(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         return self.robot.base_pose()
@@ -311,11 +343,11 @@ class Sim:
 
     def odom_velocity(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Linear velocity in the world frame and angular velocity in the odometry child frame, as PointLio reports."""
-        linear, angular = self.robot.base_velocity()
         if self.rig.cloud_frame == "base":
-            return linear, angular
+            return self.robot.base_velocity()
         sensor = self.rig.sensors[0]
-        _, rotation = self.robot.base_pose()
+        linear, angular = self._mount_velocity(sensor)
+        _, rotation = self._mount_pose(sensor)
         return linear + rotation @ np.cross(angular, sensor.mount_xyz), sensor.mount_r.T @ angular
 
     def contacts(self) -> list[Contact]:
@@ -456,7 +488,9 @@ class SimWorld(Module, ABC):
         """Publish the lidar returns walking the route on loaded_map, and count them."""
         sim = self._sim
         scene = sim.scene if objects else without_objects(sim.scene)
-        cloud = premap_cloud(scene, sim.rig, np.asarray(route, dtype=np.float64))
+        cloud = premap_cloud(
+            scene, sim.rig, np.asarray(route, dtype=np.float64), sim.standing_mounts
+        )
         self.loaded_map.publish(
             PointCloud2.from_numpy(cloud, frame_id=sim.rig.world_frame, timestamp=time.time())
         )

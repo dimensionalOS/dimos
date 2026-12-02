@@ -42,9 +42,9 @@ ARM_BODIES = ("shoulder", "elbow", "wrist")
 
 
 def g1_spec() -> mujoco.MjSpec:
-    """An editable spec of the policy's G1 with no ground, its feet colliding with whatever a scene adds."""
+    """An editable spec of the policy's G1 with no ground, colliding with whatever a scene adds."""
     spec = mujoco.MjSpec.from_file(str(get_data("mujoco_sim") / "unitree_g1.xml"))
-    meshes = get_data("mujoco_menagerie") / "unitree_g1" / "assets"
+    meshes = get_data("g1_urdf") / "meshes"
     for mesh in spec.meshes:
         mesh.file = str(meshes / Path(mesh.file).name)
     for light in list(spec.worldbody.lights):
@@ -61,6 +61,11 @@ def g1_spec() -> mujoco.MjSpec:
         # the foot's friction, whatever it stands on
         foot.priority = 1
         spec.delete(pair)
+    # every other link meets the scene as its mesh's hull, the feet's own links left to their soles
+    for geom in spec.geoms:
+        if geom.type == mujoco.mjtGeom.mjGEOM_MESH and "ankle" not in geom.parent.name:
+            geom.conaffinity = 1
+            geom.condim = 3
     return spec
 
 

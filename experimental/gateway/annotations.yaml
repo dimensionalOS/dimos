@@ -183,6 +183,7 @@ modules:
   rust-recorder: {abilities: [recording]}
   security-module: {abilities: [patrolling]}
   semantic-search: {abilities: [spatial-memory]}
+  sim-g1-world: {abilities: [simulation]}
   sim-go2-world: {abilities: [simulation]}
   simple-phone-teleop: {abilities: [phone-teleop]}
   spatial-memory: {abilities: [spatial-memory]}
@@ -450,6 +451,10 @@ robots:
         g1:
           title: 'G1: navigation'
           description: 'Runs on the G1: Point-LIO off the Mid-360, ray-traced voxel map, MLS planning, local planner and trajectory follower, walked by the stock controller (needs the Unitree SDK).'
+        g1-sim-nav:
+          title: 'G1 in simulation (navigation)'
+          description: 'The simulated G1 with the navigation stack: click a spot and it plans its way there. No robot needed.'
+          recommended_config: []
         unitree-g1:
           title: G1
           description: 'The default G1 stack: onboard sensors, the locomotion SDK and navigation, or GR00T whole-body control under --simulation mujoco.'
