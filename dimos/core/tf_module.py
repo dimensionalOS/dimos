@@ -14,7 +14,7 @@
 
 """A module whose tf frames are declared in its config, so a blueprint can namespace and check them."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from functools import cached_property
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
@@ -69,20 +69,8 @@ class TfModule(Module):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        if self.config.skip_tf_checks:
-            return
-        # The port stays the plain IO Module bound; only its publish is wrapped with the edge check.
-        publish = self.tf.publish
-
-        def checked_publish(msg: TFMessage) -> None:
-            for t in msg.transforms:
-                if (t.frame_id, t.child_frame_id) not in self.tf_edge_ids:
-                    raise ValueError(
-                        f"{self.config.instance_name or type(self).__name__} publishes undeclared tf edge ({t.frame_id!r}, {t.child_frame_id!r}); add it to tf_edges"
-                    )
-            publish(msg)
-
-        self.tf.publish = checked_publish  # type: ignore[method-assign]
+        if not self.config.skip_tf_checks:
+            self.tf = _DeclaredEdgesIO(TFMessage, "tf", self)
 
     @cached_property
     def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
@@ -117,52 +105,53 @@ class TfModule(Module):
 
     @staticmethod
     def blueprint_checks(atoms: "list[BlueprintAtom]") -> None:
-        """Refuse declared edges that close a loop; warn on an edge with two owners or several trees."""
-        owners: dict[tuple[str, str], list[str]] = defaultdict(list)
+        """Refuse a frame with two parents or declared edges that form a cycle; warn on an edge with two owners or several trees. Modules with skip_tf_checks are left out."""
+        publishers: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
         for atom in atoms:
             if not _is_checked(atom):
                 continue
-            for edge in cast("type[TfModule]", atom.module).edge_ids_of(atom):
-                owners[edge].append(atom.name)
-
-        if not owners:
+            for parent, child in cast("type[TfModule]", atom.module).edge_ids_of(atom):
+                publishers[child][parent].append(atom.name)
+        if not publishers:
             return
 
         errors = []
-        for (parent, child), names in sorted(owners.items()):
-            if len(names) > 1:
-                logger.warning(
-                    f"tf edge '{parent}' -> '{child}' is declared by several modules "
-                    f"({', '.join(names)}); only one module should own an edge"
+        for child, parents in sorted(publishers.items()):
+            if len(parents) > 1:
+                listed = ", ".join(
+                    f"{parent} (from {', '.join(names)})"
+                    for parent, names in sorted(parents.items())
                 )
+                errors.append(f"    - '{child}' has several parents: {listed}")
+            for parent, names in parents.items():
+                if len(names) > 1:
+                    logger.warning(
+                        f"tf edge '{parent}' -> '{child}' is declared by several modules "
+                        f"({', '.join(names)}); only one module should own an edge"
+                    )
 
-        # Union-find over the declared edges, undirected: an edge between two frames already joined closes a loop.
+        # Union-find over the declared edges: one component per tree.
         component: dict[str, str] = {}
-        neighbours: dict[str, set[str]] = defaultdict(set)
 
         def root_of(frame: str) -> str:
             while component.setdefault(frame, frame) != frame:
                 frame = component[frame]
             return frame
 
-        for parent, child in sorted(owners):
-            if root_of(parent) == root_of(child):
-                path = _path_between(neighbours, child, parent)
-                errors.append(
-                    f"    - frames {sorted(path)} form a cycle: '{parent}' -> '{child}' closes "
-                    f"the loop {' -> '.join([*path, parent])}"
-                )
-                continue
-            component[root_of(child)] = root_of(parent)
-            neighbours[parent].add(child)
-            neighbours[child].add(parent)
+        for child, parents in publishers.items():
+            for parent in parents:
+                component[root_of(child)] = root_of(parent)
         trees: dict[str, set[str]] = defaultdict(set)
         for frame in list(component):
             trees[root_of(frame)].add(frame)
+        for tree in trees.values():
+            if not tree - publishers.keys():
+                errors.append(f"    - frames {sorted(tree)} form a cycle (none of them is a root)")
 
         if len(trees) > 1:
-            children = {child for _, child in owners}
-            roots = sorted(sorted(tree - children) or sorted(tree)[:1] for tree in trees.values())
+            roots = sorted(
+                sorted(tree - publishers.keys()) or sorted(tree)[:1] for tree in trees.values()
+            )
             # Only a warning: separate robots' odometry stays disconnected until something localizes them.
             undeclared_publishers = sorted(
                 atom.name
@@ -195,28 +184,24 @@ class TfModule(Module):
         )
 
 
+class _DeclaredEdgesIO(IO[TFMessage]):
+    """A TfModule's ``tf`` port: publishing an edge outside its ``tf_edges`` raises."""
+
+    owner: TfModule
+
+    def publish(self, msg: TFMessage) -> None:
+        for t in msg.transforms:
+            if (t.frame_id, t.child_frame_id) not in self.owner.tf_edge_ids:
+                raise ValueError(
+                    f"{self.owner.config.instance_name or type(self.owner).__name__} publishes undeclared tf edge ({t.frame_id!r}, {t.child_frame_id!r}); add it to tf_edges"
+                )
+        super().publish(msg)
+
+
 def _frame_ids(local: dict[str, str], shared: dict[str, str], prefix: str) -> dict[str, str]:
     if prefix:
         local = {role: f"{prefix}/{frame}" for role, frame in local.items()}
     return {**shared, **local}
-
-
-def _path_between(neighbours: dict[str, set[str]], start: str, end: str) -> list[str]:
-    """The frames from ``start`` to ``end`` along edges already joined (a tree, so the one path)."""
-    came_from: dict[str, str | None] = {start: None}
-    queue = deque([start])
-    while queue:
-        frame = queue.popleft()
-        for neighbour in neighbours[frame]:
-            if neighbour not in came_from:
-                came_from[neighbour] = frame
-                queue.append(neighbour)
-    path: list[str] = []
-    step: str | None = end
-    while step is not None:
-        path.append(step)
-        step = came_from[step]
-    return path
 
 
 def _is_checked(atom: "BlueprintAtom") -> bool:

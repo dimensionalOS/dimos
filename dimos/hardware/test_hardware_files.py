@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import posixpath
 
 import pytest
@@ -105,7 +105,7 @@ def _uris(files: HardwareFiles) -> list[str]:
     while layers:
         layer = layers.pop()
         for name in referenced_asset_paths(files.reply(layer).data.decode()):
-            uri = posixpath.normpath(posixpath.join(posixpath.dirname(layer), name))
+            uri = posixpath.normpath(str(PurePosixPath(layer).parent / name))
             if uri not in uris:
                 uris.append(uri)
                 if uri.endswith(".usda"):
@@ -162,7 +162,7 @@ def test_no_provided_file_or_uri_holds_a_host_path_nested_layers_included(tmp_pa
     assert len(layers) == 2, "the part layer is provided rewritten too"
     for uri, content in layers.items():
         for name in referenced_asset_paths(content.decode()):
-            reached = posixpath.normpath(posixpath.join(posixpath.dirname(uri), name))
+            reached = posixpath.normpath(str(PurePosixPath(uri).parent / name))
             assert reached in provided, f"{uri} names {name}, which is not provided"
     assert sorted(content for uri, content in provided.items() if uri.endswith(".obj")) == sorted(
         [_HULL, _FOREARM]
