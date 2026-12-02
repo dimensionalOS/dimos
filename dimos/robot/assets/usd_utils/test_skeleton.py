@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Mapping
 from pathlib import Path
+import pickle
 import threading
 
 import pytest
@@ -234,18 +236,42 @@ def test_with_hashes_writes_each_version_and_given_hashes_are_still_checked(
     assert given in problem and asset_hash(_MESH.encode()) in problem
 
 
-def test_enforce_reports_on_its_own_thread_and_only_on_failure(tmp_path: Path) -> None:
-    failed: list[tuple[str, threading.Thread]] = []
+def test_with_hashes_hashes_once_per_model_pickled_or_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dimos.robot.assets.usd_utils import skeleton
+
+    hashed: list[UsdModel] = []
+    real = skeleton.usd_with_hashes
+
+    def counted(usd: UsdModel, hashes: Mapping[str, str]) -> str:
+        hashed.append(usd)
+        return real(usd, hashes)
+
+    monkeypatch.setattr(skeleton, "usd_with_hashes", counted)
+    model = _robot(tmp_path, _BODY).with_hashes()
+    assert model.usd == model.usd and model.joints == model.joints
+    copied = pickle.loads(pickle.dumps(model))
+    assert copied.usd == model.usd and copied == model
+    assert len(hashed) == 1
+
+
+def test_enforce_reports_without_waiting_on_the_report_and_only_on_failure(tmp_path: Path) -> None:
+    reported: list[str] = []
+    release = threading.Event()
 
     def on_fail(report: str) -> None:
-        failed.append((report, threading.current_thread()))
+        release.wait()
+        reported.append(report)
 
     passing = enforce_usd_is_skeleton(_robot(tmp_path / "ok", _BODY).with_hashes(), on_fail)
     failing = enforce_usd_is_skeleton(_robot(tmp_path / "bad", _BODY), on_fail)
+    # Returned while on_fail is still blocked: the check runs on a thread of its own.
+    assert not failing.done() and reported == []
+    release.set()
 
     assert passing.result() == [] and len(failing.result()) == 1
-    ((report, thread),) = failed
-    assert thread is not threading.main_thread()
+    (report,) = reported
     assert "robot.usda is not a skeleton USD (1 problem(s))" in report and "/robot/hull" in report
 
 
