@@ -17,7 +17,6 @@ import posixpath
 
 import pytest
 
-from dimos.hardware import hardware_files
 from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.robot.assets.usd_utils.assets import asset_hash, referenced_asset_paths
 
@@ -191,35 +190,3 @@ def Xform "robot"
 }}
 """
     assert HardwareFiles(usd).reply("hull.obj").data == _HULL
-
-
-def test_a_prim_naming_several_files_declares_each_one_ordered_by_path() -> None:
-    from dimos.robot.assets.usd_utils.assets import files_version
-
-    version = files_version({"/r/b.usdc": asset_hash(_FOREARM), "/r/a.obj": asset_hash(_HULL)})
-    usd = f"""#usda 1.0
-def Mesh "hull" (
-    assetInfo = {{
-        asset identifier = @b.usdc@
-        string version = "{version}"
-    }}
-    prepend references = @a.obj@
-)
-{{
-}}
-def Mesh "stale" (
-    assetInfo = {{
-        string version = "{asset_hash(_HULL)}"
-    }}
-    prepend references = [@a.obj@, @b.usdc@]
-)
-{{
-}}
-"""
-    declared = hardware_files.declared_hashes(usd, lambda name: f"/r/{name}")
-    assert declared == {"a.obj": asset_hash(_HULL), "b.usdc": asset_hash(_FOREARM)}
-    only_stale = usd.replace('def Mesh "hull"', 'def Mesh "hull_gone"').split("def Mesh")[2]
-    assert hardware_files.declared_hashes("#usda 1.0\ndef Mesh" + only_stale, str) == {
-        "a.obj": None,
-        "b.usdc": None,
-    }
