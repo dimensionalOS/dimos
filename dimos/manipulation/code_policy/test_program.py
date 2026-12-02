@@ -34,6 +34,7 @@ from dimos.manipulation.code_policy.backend import DimosBackend, MapStamps
 from dimos.manipulation.code_policy.runner import _run_candidate, run_program
 from dimos.manipulation.code_policy.scene_spec import ObjectSceneSpec
 from dimos.manipulation.manipulation_spec import PlanningGroupInfo
+from dimos.manipulation.sdk import Arm
 from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -309,6 +310,29 @@ def test_interrupted_motion_is_stopped_before_the_map_is_restored(tmp_path, cont
             caller.close()
         assert result.result(timeout=10) is None
     assert settled.is_set() and bench.cleared == {}
+
+
+def test_broker_cancels_unconfirmed_arm_motion_after_gripper_success(
+    tmp_path, control_pipe, mocker
+):
+    bench = Bench()
+    arm = mocker.Mock(spec=Arm, info=bench.info)
+    arm.move_linear.side_effect = TimeoutError("lost arm reply")
+    live = DimosBackend(arm, bench, bench, FakeBackend(), bench.maps)
+    program = tmp_path / "recover.py"
+    program.write_text(
+        "def run(robot, task):\n"
+        "    try:\n"
+        "        robot.arm.move_linear(dz=0.1)\n"
+        "    except RuntimeError:\n"
+        "        robot.gripper.open()\n"
+    )
+
+    outcome = _run_candidate(program, "recover", Robot(live, tmp_path), live, control_pipe[0])
+
+    assert outcome is not None and outcome.status == "completed"
+    arm.open_gripper.assert_called_once()
+    arm.cancel.assert_called_once_with()
 
 
 def test_candidate_os_profile_denies_opening_a_host_file(tmp_path):

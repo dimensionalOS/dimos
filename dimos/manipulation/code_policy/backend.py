@@ -244,12 +244,16 @@ class DimosBackend:
         self._observer.capture(path)
 
     def _motion(self, action: Callable[[], object]) -> None:
+        # The broker issues one call at a time. If an earlier call lost its
+        # reply, cleanup must still cancel it even when this call succeeds.
+        previous_motion_pending = self._motion_pending.is_set()
         self._motion_pending.set()
         try:
             action()
-            self._motion_pending.clear()
         except MotionError as error:
             raise RobotCallError(_status_of(error.result), str(error)) from error
+        if not previous_motion_pending:
+            self._motion_pending.clear()
 
 
 def _status_of(result: PlanResult | ExecutionResult | MoveResult | CommandResult) -> CallStatus:
