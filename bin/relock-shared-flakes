@@ -190,8 +190,8 @@ def stale_flake_inputs(lock: Path) -> list[str]:
     stale = []
     for name, node in _in_repo_inputs(json.loads(lock.read_text()).get("nodes", {})).items():
         subdir = node["locked"]["dir"]
-        # A pin from before the directory existed is stale too: the input is new.
-        if tree_at(node["locked"]["rev"], subdir) != tree_at("HEAD", subdir):
+        pinned = tree_at(node["locked"]["rev"], subdir)
+        if pinned is not None and pinned != tree_at("HEAD", subdir):
             stale.append(name)
     return stale
 
