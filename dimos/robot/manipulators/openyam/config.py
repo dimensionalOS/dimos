@@ -53,12 +53,12 @@ OPENYAM_KD = [3.0, 4.5, 4.5, 0.7, 0.2, 0.2]
 OPENYAM_MAX_JOINT_SPEEDS = [*[math.radians(216.0)] * 3, *[math.radians(720.0)] * 3]
 OPENYAM_DESCRIPTION_SOURCE = RobotDescriptionSource(
     url="https://github.com/dimensionalOS/dim_description",
-    ref="f9853344bbc9fa00aade6ff3ffb7db6532d185e1",
+    ref="ad77755595e4396f869929eb4c53a907bcd8ed0b",
 )
 OPENYAM_PACKAGE = OPENYAM_DESCRIPTION_SOURCE / "openyam_single"
 OPENYAM_MODEL_PATH = OPENYAM_PACKAGE / "openyam_single.urdf"
 OPENYAM_PACKAGE_PATHS: dict[str, Path] = {"openyam_single": OPENYAM_PACKAGE}
-OPENYAM_GRAVITY_MODEL = RobotModel.from_file(Path(__file__).parent / "openyam_gravity.urdf")
+OPENYAM_GRAVITY_MODEL = RobotModel.from_file(OPENYAM_PACKAGE / "openyam_single_gravity.urdf")
 #: Joint damping while an operator guides the arm by hand. Stiffness is zero
 #: and gravity is compensated, so the arm floats instead of holding a pose.
 OPENYAM_TEACH_DAMPING = [2.0, 2.0, 2.0, 0.5, 0.5, 0.5]

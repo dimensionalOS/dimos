@@ -50,6 +50,7 @@ def test_dual_openyam_reuses_the_single_arm_home_posture() -> None:
     assert DUAL_OPENYAM_HOME_JOINTS == [*OPENYAM_HOME_JOINTS, *OPENYAM_HOME_JOINTS]
 
 
+@pytest.mark.self_hosted
 def test_each_arm_is_compensated_like_a_single_openyam() -> None:
     single = PhysicalModel(OPENYAM.gravity_model, list(OPENYAM_ARM_JOINTS), gravity_comp=True)
     dual = PhysicalModel(

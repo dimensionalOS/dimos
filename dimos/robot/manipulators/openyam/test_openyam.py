@@ -125,6 +125,7 @@ def test_openyam_jaw_is_joint7_and_joint8_copies_it() -> None:
     assert follower.mimic == ("arm/joint7", 1.0, 0.0)
 
 
+@pytest.mark.self_hosted
 def test_openyam_gravity_torques_are_the_calibrated_v2_arms() -> None:
     arm = PhysicalModel(OPENYAM.gravity_model, list(OPENYAM_ARM_JOINTS), gravity_comp=True)
 
