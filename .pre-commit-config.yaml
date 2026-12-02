@@ -69,17 +69,6 @@ repos:
         alias: ec
         args: [-disable-max-line-length, -disable-indentation]
 
-  # - repo: local
-  #   hooks:
-  #     - id: mypy
-  #       name: Type check
-  #       # possible to also run within the dev image
-  #       #entry: "./bin/dev mypy"
-  #       entry: "./bin/mypy"
-  #       language: python
-  #       additional_dependencies: ["mypy==1.15.0", "numpy>=1.26.4,<2.0.0"]
-  #       types: [python]
-
   - repo: local
     hooks:
       - id: uv-lock-check
