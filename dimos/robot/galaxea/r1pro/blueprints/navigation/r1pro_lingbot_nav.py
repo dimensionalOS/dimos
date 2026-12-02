@@ -60,7 +60,7 @@ def r1pro_lingbot_mapping() -> MetaBlueprint:
         ).remappings([(MappingCloudRouter, "pointcloud", "body_cleared_cloud")]),
         RayTracingVoxelMap.blueprint(
             voxel_size=VOXEL_SIZE_M,
-            max_range=10.0,
+            max_range=25.0,
             max_cloud_age_s=1.0,
             global_emit_every=50,
             graze_recent_frames=round(

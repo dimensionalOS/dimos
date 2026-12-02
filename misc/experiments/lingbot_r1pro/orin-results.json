@@ -1,0 +1,289 @@
+{
+  "status": "GPU worker validated through default256-frame capacity and reset; full mapping/navigation not run",
+  "dimos_commit": "e1ea15cf58f06097fb4fbdd7155f9158b1c447a3",
+  "lingbot_commit": "e6d48aa9792c69ba7e8572c183bf8819b4fd4c1c",
+  "weights_revision": "49d6f80be737cdedfb59240b2739fdd71d1cda0a",
+  "weights_sha256": "d3ae62a09d3caaeb0947c4372f6fb23a4c0e85304867fa9702948ba030310e27",
+  "hardware": {
+    "gpu": "Jetson Orin SM87",
+    "system_ram_MiB": 30699,
+    "l4t": "R36.3.0",
+    "power_mode": "MAXN (unchanged)",
+    "system_cuda": "12.2.12 (unchanged)"
+  },
+  "environment": {
+    "dimos_python": "3.12.14",
+    "gpu_python": "3.10.12",
+    "torch_wheel_sha256": "62a1beee9f2f147076a974d2942c90060c12771c94740830327cae705b2595fc",
+    "gpu_requirements": [
+      "anyio==4.16.0",
+      "apache-tvm-ffi==0.1.16",
+      "backports-strenum==1.3.1",
+      "certifi==2026.11.20",
+      "charset-normalizer==3.5.3",
+      "click==8.5.1",
+      "cuda-bindings==13.4.4",
+      "cuda-core==1.2.2",
+      "cuda-pathfinder==1.8.3",
+      "cuda-python==13.4.4",
+      "cuda-tile==1.7.0",
+      "einops==0.8.2",
+      "exceptiongroup==1.3.2",
+      "filelock==4.1.0",
+      "flashinfer-python==0.6.15",
+      "fsspec==2026.9.0",
+      "h11==0.16.0",
+      "hf-xet==1.8.0",
+      "httpcore2==2.14.0",
+      "httpx2==2.14.0",
+      "huggingface-hub==2.5.0",
+      "idna==3.20",
+      "jinja2==3.1.6",
+      "-e file:///home/nvidia/lingbot-map-v2",
+      "markupsafe==3.0.4",
+      "mpmath==1.3.0",
+      "nccl4py==0.6.0",
+      "networkx==3.4.2",
+      "ninja==1.13.0",
+      "numpy==1.26.4",
+      "nvidia-cuda-cupti-cu12==12.6.80",
+      "nvidia-cuda-runtime-cu12==12.6.77",
+      "nvidia-cudnn-frontend==1.33.0",
+      "nvidia-cutlass-dsl==4.8.1",
+      "nvidia-cutlass-dsl-libs-base==4.8.1",
+      "nvidia-cutlass-dsl-libs-core==4.8.1",
+      "nvidia-cutlass-dsl-libs-cu12==4.8.1",
+      "nvidia-cutlass-dsl-libs-cu13==4.8.1",
+      "nvidia-ml-py==13.615.71",
+      "opencv-python==4.10.0.84",
+      "packaging==26.4",
+      "pillow==12.3.0",
+      "protobuf==7.36.2",
+      "pyyaml==6.0.4",
+      "requests==2.34.2",
+      "sympy==1.14.0",
+      "tabulate==0.10.0",
+      "tomli==2.5.0",
+      "torch @ https://pypi.jetson-ai-lab.io/jp6/cu126/+f/62a/1beee9f2f1470/torch-2.8.0-cp310-cp310-linux_aarch64.whl",
+      "tqdm==4.70.1",
+      "truststore==0.10.5",
+      "typing-extensions==4.16.0",
+      "urllib3==2.8.0"
+    ],
+    "cuda_package_repository": "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/arm64/",
+    "cuda_packages": [
+      {
+        "Package": "cuda-cccl-12-6",
+        "Version": "12.6.77-1",
+        "Filename": "./cuda-cccl-12-6_12.6.77-1_arm64.deb",
+        "SHA256": "36b16c551aac92f166f28a9f22cfa5fe4faf4ef1ec717b29fdd71bbb526f3a1c"
+      },
+      {
+        "Package": "cuda-cudart-12-6",
+        "Version": "12.6.77-1",
+        "Filename": "./cuda-cudart-12-6_12.6.77-1_arm64.deb",
+        "SHA256": "e86f78916c669e4bbf801977602f1772ffbe26499f0fd4f918ee2d1af7a7a9e0"
+      },
+      {
+        "Package": "cuda-cudart-dev-12-6",
+        "Version": "12.6.77-1",
+        "Filename": "./cuda-cudart-dev-12-6_12.6.77-1_arm64.deb",
+        "SHA256": "218f13370bd1e75a9e835fcd4d0d47502495662a8d647ce6e3498796a799e682"
+      },
+      {
+        "Package": "cuda-driver-dev-12-6",
+        "Version": "12.6.77-1",
+        "Filename": "./cuda-driver-dev-12-6_12.6.77-1_arm64.deb",
+        "SHA256": "da511a179471a320ba995f89ddfdb437c9848971231e2aaa030a2176406f4c67"
+      },
+      {
+        "Package": "cuda-crt-12-6",
+        "Version": "12.6.85-1",
+        "Filename": "./cuda-crt-12-6_12.6.85-1_arm64.deb",
+        "SHA256": "49502e250c5f20d6f0bba36527f203eb415dbb243738687ef3a09e7e18ef7be0"
+      },
+      {
+        "Package": "cuda-nvcc-12-6",
+        "Version": "12.6.85-1",
+        "Filename": "./cuda-nvcc-12-6_12.6.85-1_arm64.deb",
+        "SHA256": "8845834d2b6481195b6fe5236ee35200fb86a01d916765a6072dacc495288a37"
+      },
+      {
+        "Package": "cuda-nvvm-12-6",
+        "Version": "12.6.85-1",
+        "Filename": "./cuda-nvvm-12-6_12.6.85-1_arm64.deb",
+        "SHA256": "89569183f2bb4a55d58ec035753d046602c46f645c786794c9fc9fc3bfe3936a"
+      },
+      {
+        "Filename": "libcudnn9-cuda-12_9.3.0.75-1_arm64.deb",
+        "SHA256": "9b32928e24c93a5ea3d751aeb96381c0fdf7a81d9e680c0cf148815c4f67d164"
+      },
+      {
+        "Filename": "libcublas-12-6_12.6.4.1-1_arm64.deb",
+        "SHA256": "c06b654663ed5000c47efa0f25e8229b3c03ec643176b7800c361960047f777f"
+      },
+      {
+        "Filename": "cuda-compat-12-6_12.6.36890662-1_arm64.deb",
+        "SHA256": "cf2d18d7cf4a14c846fd324db4040bb388691d96feccab91fdc7b59376312e6d"
+      }
+    ],
+    "worker_launcher": "#!/bin/sh\nexport CUDA_HOME=/home/nvidia/.local/opt/lingbot-cuda126/usr/local/cuda-12.6\nexport MAX_JOBS=2\nexport PATH=/home/nvidia/.venvs/lingbot-map-v2-cu126/bin:$CUDA_HOME/bin:$PATH\nexport LD_LIBRARY_PATH=/home/nvidia/.local/opt/lingbot-cuda126/usr/local/cuda-12.6/compat:/home/nvidia/.venvs/lingbot-map-v2-cu126/lib/python3.10/site-packages/nvidia/cuda_cupti/lib:/home/nvidia/.venvs/lingbot-map-v2-cu126/lib/python3.10/site-packages/nvidia/cuda_runtime/lib:/home/nvidia/.local/opt/lingbot-cuda126/usr/lib/aarch64-linux-gnu:/home/nvidia/.local/opt/lingbot-cuda126/usr/local/cuda-12.6/targets/aarch64-linux/lib:/home/nvidia/.venvs/lingbot-map-v2-cu126/lib/python3.10/site-packages/nvidia/cublas/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\nexec /home/nvidia/.venvs/lingbot-map-v2-cu126/bin/python \"$@\"\n",
+    "deployment": "Temporary isolated user-prefix environment. Debian packages extracted with dpkg-deb -x; ldconfig -n only under this prefix. No system CUDA, library cache, OS packages or existing robot environments changed. Not an automated release installer."
+  },
+  "test": {
+    "source_recording": "r1-nav-front-lidar-20261128-033406/memory.mcap",
+    "camera": "head-left raw JPEG + CameraInfo",
+    "unique_images": 19,
+    "rectified_input": [
+      480,
+      384
+    ],
+    "model_output": [
+      512,
+      288
+    ],
+    "max_frames": 256,
+    "compile_model": false,
+    "backbone_bf16": true,
+    "input_mode": "Unpaced sequential requests; cyclic replay for longer tests. Performance only, not geometry quality.",
+    "measurement": "Wall time of actual LingBotClient.predict through subprocess IPC, including depth/confidence return; excludes camera capture, rectification, LiDAR calibration, TF, body filtering, voxel map, planning and control."
+  },
+  "untested": [
+    "Live capture cadence and five-second camera-gap reset interaction with eight-frame initialization",
+    "Measured LiDAR scale calibration and capture-time TF on robot",
+    "Full concurrent mapping/camera/control resource load",
+    "Metric depth/floor/obstacle accuracy",
+    "Navigation success and path oscillation"
+  ],
+  "tested_at_utc": "2026-12-01T00:36:17.797117+00:00",
+  "artifacts_on_robot": "/home/nvidia/.local/state/dimos/lingbot-r1pro-20261130",
+  "runs": {
+    "cold19": {
+      "success": true,
+      "requests": 19,
+      "returned_frames": 19,
+      "all_depth_finite": true,
+      "load_s": 23.52805729699321,
+      "prefix_batches": [
+        {
+          "input": 7,
+          "elapsed_s": 130.2407209360099,
+          "output_frames": 8
+        }
+      ],
+      "individual_output_requests": {
+        "count": 11,
+        "p50_s": 0.36100745797739364,
+        "p95_s": 0.39499334900756367,
+        "max_s": 0.4240681660012342,
+        "worker_only_ceiling_hz": 2.7540342953496717
+      }
+    },
+    "cached64": {
+      "success": true,
+      "requests": 64,
+      "returned_frames": 64,
+      "all_depth_finite": true,
+      "load_s": 23.390651033987524,
+      "prefix_batches": [
+        {
+          "input": 7,
+          "elapsed_s": 8.174896927986993,
+          "output_frames": 8
+        }
+      ],
+      "individual_output_requests": {
+        "count": 56,
+        "p50_s": 0.41420903999824077,
+        "p95_s": 0.4793605417435174,
+        "max_s": 0.4854659830161836,
+        "worker_only_ceiling_hz": 2.417285929192745
+      }
+    },
+    "capacity272": {
+      "success": true,
+      "requests": 272,
+      "returned_frames": 272,
+      "all_depth_finite": true,
+      "load_s": 23.010153756011277,
+      "prefix_batches": [
+        {
+          "input": 7,
+          "elapsed_s": 8.3207877970126,
+          "output_frames": 8
+        },
+        {
+          "input": 263,
+          "elapsed_s": 2.088095571001759,
+          "output_frames": 8
+        }
+      ],
+      "individual_output_requests": {
+        "count": 256,
+        "p50_s": 0.5127726625069045,
+        "p95_s": 0.5256583654991118,
+        "max_s": 0.531370162992971,
+        "worker_only_ceiling_hz": 2.0448923636788567
+      },
+      "reset_rpc_s": 0.0025012650003191084,
+      "latency_by_input_range": {
+        "8..31": {
+          "count": 24,
+          "p50_s": 0.37580055750731844,
+          "p95_s": 0.4105528885789681,
+          "max_s": 0.41539523997926153,
+          "worker_only_ceiling_hz": 2.6586763922951335
+        },
+        "32..63": {
+          "count": 32,
+          "p50_s": 0.4453142404963728,
+          "p95_s": 0.48723704271105817,
+          "max_s": 0.4993923160072882,
+          "worker_only_ceiling_hz": 2.2242033021945766
+        },
+        "64..127": {
+          "count": 64,
+          "p50_s": 0.5110779474925948,
+          "p95_s": 0.5190036335916375,
+          "max_s": 0.5255963329982478,
+          "worker_only_ceiling_hz": 1.9543238915946468
+        },
+        "128..191": {
+          "count": 64,
+          "p50_s": 0.5172786930052098,
+          "p95_s": 0.525814448762685,
+          "max_s": 0.5303970369859599,
+          "worker_only_ceiling_hz": 1.9353588039084022
+        },
+        "192..255": {
+          "count": 64,
+          "p50_s": 0.5182114829949569,
+          "p95_s": 0.5274299112556037,
+          "max_s": 0.531370162992971,
+          "worker_only_ceiling_hz": 1.9293230281700653
+        },
+        "264..271": {
+          "count": 8,
+          "p50_s": 0.34688089149130974,
+          "p95_s": 0.3644539597968105,
+          "max_s": 0.3673796209914144,
+          "worker_only_ceiling_hz": 2.8706946582071726
+        }
+      },
+      "whole_system_peak_ram_MiB": 17964,
+      "peak_tj_C": 44.875
+    }
+  },
+  "integration_limits": [
+    "5Hz requested cap exceeds observed~2Hz sustained worker throughput; concurrent mapping load unmeasured.",
+    "First-ever FlashInfer compilation made first prefix130.24s, beyond default120s worker timeout; test used600s and populated cache.",
+    "Cached initial prefix8.32s exceeds default5s capture-gap reset threshold. Live cadence can trigger an extra startup reset; not live-tested.",
+    "After explicit reset, next8-image batch2.09s; reset RPC itself2.5ms. Camera output/calibration gaps persist.",
+    "Blueprint still uses factoryLiDAR extrinsics, not separately calibrated Nov28frontLiDAR."
+  ],
+  "test_scripts_sha256": {
+    "demo_gpu_smoke.py": "0daef52709815c091eabcde661310bef2cc01f4f52f158f937db95a2feb80048",
+    "demo_gpu_warm64.py": "471afda5b8a2812af8f3ff0b633b1bb9248fbfc0e2f231aec25aa825a5a2fb52",
+    "demo_gpu_capacity272.py": "58390f9ee86bf861a7c0ce0de2a3d9c4fbfd1733ba3a253458f73c406fccc51d"
+  }
+}
