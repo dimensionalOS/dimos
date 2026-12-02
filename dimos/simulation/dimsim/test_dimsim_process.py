@@ -39,6 +39,8 @@ def fake_dimsim() -> Iterator[Callable[[str], DimSimProcess]]:
         proc = DimSimProcess(DimSimConfig(), zenoh_key=_KEY)
         proc.process = subprocess.Popen(
             [sys.executable, "-u", "-c", script],
+            # The child blocks on stdin to stay alive with no clock; nothing ever writes to it.
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -53,10 +55,10 @@ def fake_dimsim() -> Iterator[Callable[[str], DimSimProcess]]:
 
 def test_ready_line_unblocks(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
     proc = fake_dimsim(
-        "import time\n"
+        "import sys\n"
         "print('[bridge] :8090 (zenoh bridge)')\n"
         "print('[bridge:default] ready')\n"
-        "time.sleep(30)\n"
+        "sys.stdin.read()\n"
     )
     proc.wait_until_ready(timeout=None)
 
@@ -68,9 +70,9 @@ def test_exit_before_ready_fails_fast(fake_dimsim: Callable[[str], DimSimProcess
 
 
 def test_silent_process_times_out(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
-    proc = fake_dimsim("import time\nprint('[headless] Launching: render=cpu')\ntime.sleep(30)\n")
+    proc = fake_dimsim("import sys\nprint('[headless] Launching: render=cpu')\nsys.stdin.read()\n")
     with pytest.raises(TimeoutError, match="did not report ready"):
-        proc.wait_until_ready(timeout=0.6)
+        proc.wait_until_ready(timeout=0)
 
 
 def test_the_simulator_gets_the_stacks_zenoh_settings(mocker: MockerFixture) -> None:
@@ -102,7 +104,7 @@ def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:
 
 
 def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
-    proc = fake_dimsim("import time\ntime.sleep(30)\n")
+    proc = fake_dimsim("import sys\nsys.stdin.read()\n")
     cancel = threading.Event()
     # A cancelled start's caller sets cancel, then kills the child; the wait then returns instead of raising.
     cancel.set()
@@ -114,7 +116,7 @@ def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess])
 def test_two_stops_at_once_stop_the_child_once(
     fake_dimsim: Callable[[str], DimSimProcess],
 ) -> None:
-    proc = fake_dimsim("import time\ntime.sleep(30)\n")
+    proc = fake_dimsim("import sys\nsys.stdin.read()\n")
     errors: list[BaseException] = []
 
     def stop() -> None:

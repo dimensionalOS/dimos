@@ -1,4 +1,4 @@
-#!/usr/bin/env -S deno run --allow-net --allow-read --allow-write --allow-env=HOME,USERPROFILE,LOCALAPPDATA,XDG_CACHE_HOME,DIMSIM_PROFILE_PHYSICS,DIMSIM_SCENES_DIR --allow-ffi --allow-sys
+#!/usr/bin/env -S deno run --allow-net --allow-read --allow-write --allow-env=HOME,USERPROFILE,LOCALAPPDATA,XDG_CACHE_HOME,DIMSIM_PROFILE_PHYSICS,DIMSIM_SCENES_DIR --allow-ffi
 
 /**
  * DimSim Bridge Server
