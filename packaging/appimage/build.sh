@@ -155,7 +155,7 @@ stage_native() {
   log "native: Nix-built module binaries"
   "$REPO/bin/native-modules" --build
   (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L path:.#x86_64-cuda12)
-  uv run --no-project --with patchelf==0.19.3.0 bash "$HERE/native.sh" "$OUT"
+  bash "$HERE/native.sh" "$OUT"
   link_cuda
 }
 

@@ -171,7 +171,7 @@ installed. The second command writes the prebuilt modules to
 
 ```sh
 bin/native-modules --build
-uv run --no-project --with patchelf==0.19.3.0 bash packaging/appimage/native.sh target/thor
+bash packaging/appimage/native.sh target/thor
 ```
 
 The staged tree is for a Thor on L4T r39 (JetPack 7.2). It uses the Thor

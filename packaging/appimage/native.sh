@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Stage built result links in the DIMOS_NATIVE_DIR layout, keeping the library inventory.
 # Run after bin/native-modules --build. On x86 select the CUDA 12 dim_slam result first.
+# On aarch64 the tree is for a Jetson Thor on L4T r39 (JetPack 7.2) only: it takes the
+# Thor dim_slam and the r39 camera.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -8,6 +10,7 @@ OUT="${1:?usage: native.sh OUTPUT_DIRECTORY}"
 APPDIR="$OUT/AppDir"
 ARCH="$(uname -m)"
 die() { echo "native.sh: $*" >&2; exit 1; }
+patchelf() { uvx --quiet patchelf@0.19.3.0 "$@"; }
 
 case "$ARCH" in
   x86_64) loader=/lib64/ld-linux-x86-64.so.2 ;;
