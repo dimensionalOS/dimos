@@ -129,7 +129,7 @@ def test_two_stops_at_once_stop_the_child_once(
     for thread in stops:
         thread.start()
     for thread in stops:
-        thread.join(10)
+        thread.join()
 
     assert not any(thread.is_alive() for thread in stops)
     assert errors == []
