@@ -90,6 +90,105 @@ fn fragment_params(msg_size: usize, channel_len: usize) -> (usize, usize, usize)
     (first_payload_size, subsequent_payload_size, num_fragments)
 }
 
+/// Datagram `fragment_no` of an LC03 (fragmented) message.
+fn encode_fragment(channel_bytes: &[u8], data: &[u8], seqno: u32, fragment_no: usize) -> Vec<u8> {
+    let msg_size = data.len();
+    let (first_payload_size, subsequent_payload_size, num_fragments) =
+        fragment_params(msg_size, channel_bytes.len());
+    let is_first = fragment_no == 0;
+    let payload_offset = if is_first {
+        0
+    } else {
+        first_payload_size + (fragment_no - 1) * subsequent_payload_size
+    };
+    let channel_size = if is_first { channel_bytes.len() + 1 } else { 0 };
+    let max_payload = if is_first {
+        first_payload_size
+    } else {
+        subsequent_payload_size
+    };
+    let payload_len = (msg_size - payload_offset).min(max_payload);
+
+    let mut buf = vec![0u8; FRAGMENT_HEADER_SIZE + channel_size + payload_len];
+    BigEndian::write_u32(&mut buf[0..4], MAGIC_LONG);
+    BigEndian::write_u32(&mut buf[4..8], seqno);
+    BigEndian::write_u32(&mut buf[8..12], msg_size as u32);
+    BigEndian::write_u32(&mut buf[12..16], payload_offset as u32);
+    BigEndian::write_u16(&mut buf[16..18], fragment_no as u16);
+    BigEndian::write_u16(&mut buf[18..20], num_fragments as u16);
+
+    let mut offset = FRAGMENT_HEADER_SIZE;
+    if is_first {
+        buf[offset..offset + channel_bytes.len()].copy_from_slice(channel_bytes);
+        // null terminator already 0
+        offset += channel_bytes.len() + 1;
+    }
+    buf[offset..].copy_from_slice(&data[payload_offset..payload_offset + payload_len]);
+    buf
+}
+
+/// Add one LC03 fragment to `reassembly`; returns the message once its last fragment arrives.
+fn process_fragment(
+    reassembly: &mut HashMap<(SocketAddr, u32), FragmentBuffer>,
+    sender: SocketAddr,
+    buf: &[u8],
+) -> Option<ReceivedMessage> {
+    if buf.len() < FRAGMENT_HEADER_SIZE {
+        return None;
+    }
+
+    let seqno = BigEndian::read_u32(&buf[4..8]);
+    let total_size = BigEndian::read_u32(&buf[8..12]) as usize;
+    let fragment_offset = BigEndian::read_u32(&buf[12..16]) as usize;
+    let fragment_no = BigEndian::read_u16(&buf[16..18]);
+    let num_fragments = BigEndian::read_u16(&buf[18..20]);
+
+    let mut offset = FRAGMENT_HEADER_SIZE;
+
+    // First fragment carries the channel name
+    let channel = if fragment_no == 0 {
+        let channel_end = match buf[offset..].iter().position(|&b| b == 0) {
+            Some(pos) => offset + pos,
+            None => return None,
+        };
+        let ch = String::from_utf8_lossy(&buf[offset..channel_end]).into_owned();
+        offset = channel_end + 1;
+        Some(ch)
+    } else {
+        None
+    };
+
+    let payload = &buf[offset..];
+
+    let key = (sender, seqno);
+
+    let entry = reassembly.entry(key).or_insert_with(|| FragmentBuffer {
+        channel: channel.clone().unwrap_or_default(),
+        num_fragments,
+        received: 0,
+        data: vec![0u8; total_size],
+    });
+
+    // First fragment also sets the channel name on an existing entry
+    if let Some(ch) = channel {
+        entry.channel = ch;
+    }
+
+    let end = (fragment_offset + payload.len()).min(total_size);
+    entry.data[fragment_offset..end].copy_from_slice(&payload[..end - fragment_offset]);
+    entry.received += 1;
+
+    if entry.received == entry.num_fragments {
+        let complete = reassembly.remove(&key).unwrap();
+        return Some(ReceivedMessage {
+            channel: complete.channel,
+            data: complete.data,
+        });
+    }
+
+    None
+}
+
 /// Pure Rust LCM UDP multicast transport.
 pub struct Lcm {
     socket: UdpSocket,
@@ -158,47 +257,11 @@ impl Lcm {
         data: &[u8],
         seqno: u32,
     ) -> io::Result<()> {
-        let msg_size = data.len();
-        let (first_payload_size, subsequent_payload_size, num_fragments) =
-            fragment_params(msg_size, channel_bytes.len());
-
-        let mut payload_offset = 0;
-
+        let (_, _, num_fragments) = fragment_params(data.len(), channel_bytes.len());
         for fragment_no in 0..num_fragments {
-            let is_first = fragment_no == 0;
-            let channel_size = if is_first { channel_bytes.len() + 1 } else { 0 };
-            let max_payload = if is_first {
-                first_payload_size
-            } else {
-                subsequent_payload_size
-            };
-            let payload_len = (msg_size - payload_offset).min(max_payload);
-
-            let datagram_size = FRAGMENT_HEADER_SIZE + channel_size + payload_len;
-            let mut buf = vec![0u8; datagram_size];
-
-            BigEndian::write_u32(&mut buf[0..4], MAGIC_LONG);
-            BigEndian::write_u32(&mut buf[4..8], seqno);
-            BigEndian::write_u32(&mut buf[8..12], msg_size as u32);
-            BigEndian::write_u32(&mut buf[12..16], payload_offset as u32);
-            BigEndian::write_u16(&mut buf[16..18], fragment_no as u16);
-            BigEndian::write_u16(&mut buf[18..20], num_fragments as u16);
-
-            let mut offset = FRAGMENT_HEADER_SIZE;
-
-            if is_first {
-                buf[offset..offset + channel_bytes.len()].copy_from_slice(channel_bytes);
-                // null terminator already 0
-                offset += channel_bytes.len() + 1;
-            }
-
-            buf[offset..offset + payload_len]
-                .copy_from_slice(&data[payload_offset..payload_offset + payload_len]);
-
+            let buf = encode_fragment(channel_bytes, data, seqno, fragment_no);
             self.socket.send_to(&buf, self.multicast_addr).await?;
-            payload_offset += payload_len;
         }
-
         Ok(())
     }
 
@@ -221,74 +284,13 @@ impl Lcm {
                     return Ok(msg);
                 }
             } else if magic == MAGIC_LONG {
-                if let Some(msg) = self.process_fragment(sender, pkt)? {
+                let mut reassembly = self.reassembly.lock().unwrap();
+                if let Some(msg) = process_fragment(&mut reassembly, sender, pkt) {
                     return Ok(msg);
                 }
             }
             // Unknown magic or incomplete fragment — wait for the next datagram
         }
-    }
-
-    fn process_fragment(
-        &self,
-        sender: SocketAddr,
-        buf: &[u8],
-    ) -> io::Result<Option<ReceivedMessage>> {
-        if buf.len() < FRAGMENT_HEADER_SIZE {
-            return Ok(None);
-        }
-
-        let seqno = BigEndian::read_u32(&buf[4..8]);
-        let total_size = BigEndian::read_u32(&buf[8..12]) as usize;
-        let fragment_offset = BigEndian::read_u32(&buf[12..16]) as usize;
-        let fragment_no = BigEndian::read_u16(&buf[16..18]);
-        let num_fragments = BigEndian::read_u16(&buf[18..20]);
-
-        let mut offset = FRAGMENT_HEADER_SIZE;
-
-        // First fragment carries the channel name
-        let channel = if fragment_no == 0 {
-            let channel_end = match buf[offset..].iter().position(|&b| b == 0) {
-                Some(pos) => offset + pos,
-                None => return Ok(None),
-            };
-            let ch = String::from_utf8_lossy(&buf[offset..channel_end]).into_owned();
-            offset = channel_end + 1;
-            Some(ch)
-        } else {
-            None
-        };
-
-        let payload = &buf[offset..];
-
-        let key = (sender, seqno);
-
-        let mut reassembly = self.reassembly.lock().unwrap();
-        let entry = reassembly.entry(key).or_insert_with(|| FragmentBuffer {
-            channel: channel.clone().unwrap_or_default(),
-            num_fragments,
-            received: 0,
-            data: vec![0u8; total_size],
-        });
-
-        // First fragment also sets the channel name on an existing entry
-        if let Some(ch) = channel {
-            entry.channel = ch;
-        }
-
-        let end = (fragment_offset + payload.len()).min(total_size);
-        entry.data[fragment_offset..end].copy_from_slice(&payload[..end - fragment_offset]);
-        entry.received += 1;
-
-        if entry.received == entry.num_fragments {
-            let complete = reassembly.remove(&key).unwrap();
-            return Ok(Some(ReceivedMessage {
-                channel: complete.channel,
-                data: complete.data,
-            }));
-        }
-
-        Ok(None)
     }
 
     fn decode_small(buf: &[u8]) -> io::Result<Option<ReceivedMessage>> {
@@ -375,6 +377,74 @@ mod tests {
         // Shorter than SHORT_HEADER_SIZE
         let buf = vec![0x4C, 0x43, 0x30, 0x32, 0x00];
         assert!(Lcm::decode_small(&buf).unwrap().is_none());
+    }
+
+    fn fragments_of(channel: &[u8], data: &[u8], seqno: u32) -> Vec<Vec<u8>> {
+        let (_, _, n) = fragment_params(data.len(), channel.len());
+        (0..n)
+            .map(|i| encode_fragment(channel, data, seqno, i))
+            .collect()
+    }
+
+    fn sender() -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT))
+    }
+
+    #[test]
+    fn fragments_fit_in_a_datagram() {
+        let data: Vec<u8> = (0..1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let fragments = fragments_of(b"/test_channel", &data, 7);
+        assert_eq!(fragments.len(), 17);
+        assert!(fragments.iter().all(|f| f.len() <= MAX_DATAGRAM_SIZE));
+    }
+
+    #[test]
+    fn reassembles_one_mb_in_order() {
+        let data: Vec<u8> = (0..1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let fragments = fragments_of(b"/test_channel", &data, 7);
+        let mut reassembly = HashMap::new();
+        let (last, rest) = fragments.split_last().unwrap();
+        for fragment in rest {
+            assert!(process_fragment(&mut reassembly, sender(), fragment).is_none());
+        }
+        let msg = process_fragment(&mut reassembly, sender(), last).unwrap();
+        assert_eq!(msg.channel, "/test_channel");
+        assert_eq!(msg.data, data);
+        assert!(reassembly.is_empty());
+    }
+
+    #[test]
+    fn reassembles_out_of_order_and_interleaved() {
+        let a: Vec<u8> = (0..1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let b: Vec<u8> = (0..200_000).map(|i| (i % 13) as u8).collect();
+        let mut a_fragments = fragments_of(b"A", &a, 1);
+        let b_fragments = fragments_of(b"B", &b, 2);
+        // Channel-carrying fragment 0 arrives last for A.
+        a_fragments.rotate_left(1);
+        let mut reassembly = HashMap::new();
+        let mut done = Vec::new();
+        let mut b_iter = b_fragments.iter();
+        for fragment in &a_fragments {
+            done.extend(process_fragment(&mut reassembly, sender(), fragment));
+            if let Some(fragment) = b_iter.next() {
+                done.extend(process_fragment(&mut reassembly, sender(), fragment));
+            }
+        }
+        assert_eq!(done.len(), 2);
+        assert_eq!((done[0].channel.as_str(), &done[0].data), ("B", &b));
+        assert_eq!((done[1].channel.as_str(), &done[1].data), ("A", &a));
+        assert!(reassembly.is_empty());
+    }
+
+    #[test]
+    fn missing_fragment_never_completes() {
+        let data = vec![0x2Au8; 1024 * 1024];
+        let mut fragments = fragments_of(b"/test_channel", &data, 3);
+        fragments.remove(5);
+        let mut reassembly = HashMap::new();
+        for fragment in &fragments {
+            assert!(process_fragment(&mut reassembly, sender(), fragment).is_none());
+        }
     }
 
     #[test]
@@ -503,27 +573,5 @@ mod loopback_tests {
         })
         .await
         .expect("timed out waiting for MULTI_TEST");
-    }
-
-    #[tokio::test]
-    async fn test_publish_and_receive_large_message() {
-        let sender = Lcm::with_options(LcmOptions::default()).await.unwrap();
-        let mut receiver = Lcm::with_options(LcmOptions::default()).await.unwrap();
-
-        let large_message = vec![0x2Au8; 1024 * 1024];
-        let expected = large_message.clone();
-
-        let handle = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            sender.publish("LARGE_TEST", &large_message).await.unwrap();
-        });
-
-        tokio::time::timeout(TIMEOUT, async {
-            assert_eq!(recv_channel(&mut receiver, "LARGE_TEST").await, expected);
-        })
-        .await
-        .expect("timed out waiting for LARGE_TEST");
-
-        handle.await.unwrap();
     }
 }
