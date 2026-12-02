@@ -1466,6 +1466,26 @@ class ManipulationModule(Module):
         )
 
     @rpc
+    def attach_obstacle(
+        self, obstacle_id: str, link: str, touch_links: list[str] | None = None
+    ) -> bool:
+        """Carry an obstacle on a robot link as it is now, e.g. an object the gripper holds.
+
+        Plans then keep the object, too, clear of everything else. ``touch_links`` are
+        links that may touch it, such as the fingers holding it.
+        """
+        if self._world_monitor is None:
+            return False
+        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])
+
+    @rpc
+    def detach_obstacle(self, obstacle_id: str) -> bool:
+        """Leave an attached obstacle where it is now; remove it with ``remove_obstacle``."""
+        if self._world_monitor is None:
+            return False
+        return self._world_monitor.detach_obstacle(obstacle_id)
+
+    @rpc
     def remove_obstacle(self, obstacle_id: str) -> bool:
         """Remove an obstacle from the planning world."""
         if self._world_monitor is None:

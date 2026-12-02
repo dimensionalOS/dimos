@@ -104,6 +104,8 @@ class RoboPlanWorld:
         self._model_data: _RoboPlanRobotData | None = None
         self._planning_groups = PlanningGroupRegistry()
         self._obstacles: dict[str, Obstacle] = {}
+        # Obstacles carried by a robot link, by id: the links they may touch.
+        self._attached: dict[str, tuple[str, ...]] = {}
         self._has_authoritative_state = False
         self._finalized = False
         self._usable = True
@@ -174,8 +176,58 @@ class RoboPlanWorld:
             self._require_finalized()
             if obstacle_id not in self._obstacles:
                 return False
-            self._require_scene().removeGeometry(obstacle_id)
+            scene = self._require_scene()
+            if self._attached.pop(obstacle_id, None) is not None:
+                scene.detachObject(obstacle_id)
+            scene.removeGeometry(obstacle_id)
             del self._obstacles[obstacle_id]
+            return True
+
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        """Carry an obstacle on a robot link, as it is now, e.g. an object in the gripper.
+
+        From here it moves with ``link`` and is checked against every other obstacle
+        (static obstacles are not checked against each other); it may touch ``link``
+        and ``touch_links``, such as the fingers holding it. False if there is no such
+        obstacle or it is already attached.
+        """
+        with self._lock:
+            self._require_finalized()
+            if obstacle_id not in self._obstacles or obstacle_id in self._attached:
+                return False
+            scene = self._require_scene()
+            allowed = tuple(touch_links)
+            try:
+                scene.attachObject(obstacle_id, link, list(allowed))
+                others = [
+                    (obstacle_id, other)
+                    for other in self._obstacles
+                    if other != obstacle_id and other not in self._attached
+                ]
+                if others:
+                    scene.setCollisions(others, True)
+            except Exception:
+                self._usable = False
+                raise
+            self._attached[obstacle_id] = allowed
+            return True
+
+    def detach_obstacle(self, obstacle_id: str) -> bool:
+        """Leave an attached obstacle where it is now, a static obstacle again."""
+        with self._lock:
+            self._require_finalized()
+            if obstacle_id not in self._attached:
+                return False
+            scene = self._require_scene()
+            try:
+                scene.detachObject(obstacle_id)
+                others = [(obstacle_id, other) for other in self._obstacles if other != obstacle_id]
+                if others:
+                    scene.setCollisions(others, False)
+            except Exception:
+                self._usable = False
+                raise
+            del self._attached[obstacle_id]
             return True
 
     def update_obstacle(self, obstacle: Obstacle) -> bool:
@@ -557,7 +609,13 @@ class RoboPlanWorld:
         # Obstacles are not checked against each other: they never move, and an
         # overlap (the object and the scene at its edge) would put every robot pose
         # in collision. The robot is still checked against every obstacle.
-        pairs = [(obstacle_id, other) for other in self._obstacles if other != obstacle_id]
+        # An attached obstacle moves with the robot, so it is still checked against
+        # this one.
+        pairs = [
+            (obstacle_id, other)
+            for other in self._obstacles
+            if other != obstacle_id and other not in self._attached
+        ]
         pairs += [(obstacle_id, link) for link in obstacle.touch_links]
         if pairs:
             scene.setCollisions(pairs, False)

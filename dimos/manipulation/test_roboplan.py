@@ -205,6 +205,7 @@ class FakeScene:
         self.geometry: dict[str, np.ndarray] = {}
         self.geometry_shapes: dict[str, object] = {}
         self.collision_settings: dict[tuple[str, str], bool] = {}
+        self.attached: dict[str, tuple[str, list[str]]] = {}
         self.groups: dict[str, list[str]] = {}
         self.native_joint_names = self._read_joint_names(urdf)
         self.current_positions = np.zeros(len(self.native_joint_names), dtype=np.float64)
@@ -355,8 +356,22 @@ class FakeScene:
         del self.geometry[obstacle_id]
         self.geometry_shapes.pop(obstacle_id, None)
 
-    def setCollisions(self, body1: str, body2: str, enable: bool) -> None:
-        self.collision_settings[(body1, body2)] = enable
+    def setCollisions(self, *args: Any) -> None:
+        if len(args) == 2:
+            pairs, enable = args
+        else:
+            pairs, enable = [(args[0], args[1])], args[2]
+        for body1, body2 in pairs:
+            self.collision_settings[(body1, body2)] = enable
+
+    def attachObject(self, object_name: str, parent_frame: str, allowed: list[str]) -> None:
+        self._require_frame(parent_frame)
+        if object_name not in self.geometry:
+            raise RuntimeError(f"No geometry '{object_name}'")
+        self.attached[object_name] = (parent_frame, list(allowed))
+
+    def detachObject(self, object_name: str) -> None:
+        del self.attached[object_name]
 
     def forwardKinematics(self, q: np.ndarray, frame_name: str, base_frame: str = "") -> np.ndarray:
         mat = np.eye(4)
@@ -761,6 +776,49 @@ def test_obstacle_mutation_updates_scene_and_stored_pose(
     assert world.add_obstacle(obstacle) is None
     assert world.remove_obstacle("box")
     assert world.get_obstacles() == []
+
+
+def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tool"})
+    world = _make_world(fake_roboplan, robot_config)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    for name in ("table", "held"):
+        world.add_obstacle(
+            Obstacle(
+                name=name, obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1)
+            )
+        )
+    scene = world._scene
+    # Static obstacles are not checked against each other.
+    assert scene.collision_settings[("held", "table")] is False
+    link = "tool"
+
+    assert world.attach_obstacle("held", link, ["finger"])
+    assert scene.attached["held"] == (link, ["finger"])
+    assert scene.collision_settings[("held", "table")] is True
+    assert not world.attach_obstacle("held", link)
+    assert not world.attach_obstacle("missing", link)
+
+    # An obstacle added while it is held is checked against it.
+    world.add_obstacle(
+        Obstacle(name="map", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+    assert ("map", "held") not in scene.collision_settings
+    assert scene.collision_settings[("map", "table")] is False
+
+    assert world.detach_obstacle("held")
+    assert "held" not in scene.attached
+    assert scene.collision_settings[("held", "table")] is False
+    assert scene.collision_settings[("held", "map")] is False
+    assert not world.detach_obstacle("held")
+
+    assert world.attach_obstacle("held", link)
+    assert world.remove_obstacle("held")
+    assert "held" not in scene.attached
 
 
 def test_octree_obstacle_reaches_the_scene_as_occupied_cells(
