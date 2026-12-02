@@ -244,27 +244,40 @@ def test_stop_does_not_wait_for_a_start_still_installing(simulator: Any) -> None
 def test_a_start_right_after_a_stop_keeps_its_simulator(simulator: Any) -> None:
     running = threading.Event()
     simulator.start.side_effect = lambda cancel: running.set()
+    stopping, release = threading.Event(), threading.Event()
 
     def slow_stop() -> None:
-        # The simulator takes a while to terminate.
-        time.sleep(0.5)
+        # The simulator takes a while to terminate: until the test releases it.
+        stopping.set()
+        assert release.wait(5)
         running.clear()
 
     simulator.stop.side_effect = slow_stop
     conn = DimSimConnection(HEADED)
     conn.start()
-    stopping = threading.Thread(target=conn.stop)
-    stopping.start()
+    stop = threading.Thread(target=conn.stop)
+    restart = threading.Thread(target=conn.start)
     try:
-        time.sleep(0.1)
-        conn.start()
-        stopping.join(5)
+        stop.start()
+        assert stopping.wait(5)
+        restart.start()
+        # The restart waits for the stop instead of launching under it.
+        restart.join(0.2)
+        assert restart.is_alive()
+        assert simulator.start.call_count == 1
 
+        release.set()
+        stop.join(5)
+        restart.join(5)
+        assert not stop.is_alive() and not restart.is_alive()
         # The old stop finished before the new start, so it did not end the new run.
+        assert simulator.start.call_count == 2
         assert running.is_set()
         assert conn.move(Twist())
     finally:
-        stopping.join(5)
+        release.set()
+        stop.join(5)
+        restart.join(5)
         simulator.stop.side_effect = None
         conn.stop()
 

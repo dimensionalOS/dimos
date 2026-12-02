@@ -112,3 +112,26 @@ def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess])
         timer.join()
 
     assert time.monotonic() - began < 2
+
+
+def test_two_stops_at_once_stop_the_child_once(
+    fake_dimsim: Callable[[str], DimSimProcess],
+) -> None:
+    proc = fake_dimsim("import time\ntime.sleep(30)\n")
+    errors: list[BaseException] = []
+
+    def stop() -> None:
+        try:
+            proc.stop()
+        except BaseException as error:
+            errors.append(error)
+
+    stops = [threading.Thread(target=stop) for _ in range(2)]
+    for thread in stops:
+        thread.start()
+    for thread in stops:
+        thread.join(10)
+
+    assert not any(thread.is_alive() for thread in stops)
+    assert errors == []
+    assert proc.process is None

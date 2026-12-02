@@ -43,6 +43,8 @@ class DimSimProcess:
         self.lcm_url = lcm_url
         self.process: subprocess.Popen[bytes] | None = None
         self._ready = threading.Event()
+        # A stop and a cancelled start's cleanup may stop it at once.
+        self._stop_lock = threading.Lock()
 
     def start(self, cancel: threading.Event | None = None) -> None:
         """Launch the simulator; a headless one is waited for until ready.
@@ -139,21 +141,24 @@ class DimSimProcess:
                 )
 
     def stop(self) -> None:
-        if self.process:
+        with self._stop_lock:
+            process = self.process
+            if process is None:
+                return
             try:
-                self.process.terminate()
-                self.process.wait(timeout=5)
+                process.terminate()
+                process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 logger.warning("DimSim process did not stop gracefully, killing")
-                self.process.kill()
-                self.process.wait(timeout=2)
+                process.kill()
+                process.wait(timeout=2)
             except Exception as e:
                 logger.error(f"Error stopping DimSim process: {e}")
             # Close only once the child is gone: closing a pipe the log reader
             # is blocked on waits for that read to return, i.e. for the child
             # to write or exit.
-            if self.process.stderr:
-                self.process.stderr.close()
+            if process.stderr:
+                process.stderr.close()
             self.process = None
 
     def _start_log_reader(self) -> None:
