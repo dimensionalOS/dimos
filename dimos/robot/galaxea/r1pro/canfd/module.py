@@ -54,16 +54,6 @@ Adding it to an R1 Pro blueprint next to ``R1ProConnection``, whose ``joint_stat
             [(R1ProCanFd, "joint_state", "canfd_joint_state")]
         ),
     )
-
-Building before ``r1-canfd`` is published (cargo, from ``rust/``), against a local checkout of it::
-
-    git config url."file://$HOME/repos/r1-canfd-rust".insteadOf https://github.com/jeff-hykin/r1-canfd-rust
-    CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --release
-
-or, per command, ``GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.file://$HOME/repos/r1-canfd-rust.insteadOf
-GIT_CONFIG_VALUE_0=https://github.com/jeff-hykin/r1-canfd-rust`` in place of the ``git config``. Either way the
-local checkout must hold the pinned rev, and ``Cargo.lock`` stays as committed. ``nix build`` needs the
-pinned rev published on GitHub.
 """
 
 from __future__ import annotations
