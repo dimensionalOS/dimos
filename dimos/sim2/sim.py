@@ -636,8 +636,8 @@ def compose_world(hardware: Sequence[RunningHardware]) -> UsdModel:
 
 def fetched_usd(namespace: str) -> str:
     """The USD of the HardwareModule in ``namespace``, fetched over its hardware_file streams, its files named where this machine keeps them."""
-    from dimos.core.hardware_file_client import fetch_hardware_files
     from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
+    from dimos.sim2.hardware_file_client import fetch_hardware_files
 
     local = fetch_hardware_files(namespace)
     return resolve_usd_assets(local.read_text(), str(local.parent))

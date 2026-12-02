@@ -17,8 +17,8 @@ import posixpath
 
 import pytest
 
-from dimos.core import hardware_files
-from dimos.core.hardware_files import HARDWARE_USD, HardwareFiles
+from dimos.hardware import hardware_files
+from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.robot.assets.usd_utils.assets import asset_hash, referenced_asset_paths
 
 pytest.importorskip("pxr")
@@ -101,7 +101,17 @@ def _files(tmp_path: Path) -> HardwareFiles:
 
 
 def _uris(files: HardwareFiles) -> list[str]:
-    return [HARDWARE_USD, *sorted(files._files)]
+    """hardware.usda and every file it reaches, walked through the layers it provides."""
+    uris, layers = [HARDWARE_USD], [HARDWARE_USD]
+    while layers:
+        layer = layers.pop()
+        for name in referenced_asset_paths(files.reply(layer).data.decode()):
+            uri = posixpath.normpath(posixpath.join(posixpath.dirname(layer), name))
+            if uri not in uris:
+                uris.append(uri)
+                if uri.endswith(".usda"):
+                    layers.append(uri)
+    return uris
 
 
 def _provided(files: HardwareFiles) -> dict[str, bytes]:
@@ -164,7 +174,9 @@ def Xform "robot" (
     }}
 }}
 """
-    assert sorted(HardwareFiles(usd)._files) == ["hull.obj"]
+    files = HardwareFiles(usd)
+    assert files.reply("hull.obj").data == _HULL
+    assert files.reply("omniverse://localhost/Robots/arm.usd").data == b""
 
 
 def test_a_file_whose_prim_declares_no_sha256_is_still_provided(tmp_path: Path) -> None:
