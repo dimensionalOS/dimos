@@ -163,8 +163,8 @@ def check_declared_tf_against_usd(
         if role in frames and role != frame:
             raise ValueError(
                 f"tf_frames_local[{role!r}] would be called like a prim path on tf: the prim "
-                f"/{role} is also a frame of this USD, so rename the role {role!r} (e.g. "
-                f"{role + '_frame'!r})"
+                f"/{role} is also a frame of this USD, so rename the role {role!r} to a name "
+                f"none of its prims has"
             )
     mount_roles = mounts.roles() if mounts is not None else {}
     for name, mount in mount_roles.items():
@@ -205,10 +205,8 @@ def hardware_usd(
     return _with_named_frames(usd, frozenset({*local.values(), *(mounts or ())}))
 
 
-@cache
-def _with_named_frames(usd: UsdModel, paths: frozenset[str]) -> UsdModel:
-    # One model per USD and names, so its stage is read once however often a blueprint asks.
-    return usd.with_named_frames(paths)
+# One model per USD and names, so its stage is read once however often a blueprint asks.
+_with_named_frames = cache(UsdModel.with_named_frames)
 
 
 def hardware_frame_names(
@@ -294,16 +292,25 @@ class HardwareModule(TfModule):
     @classmethod
     def edge_ids_of(cls, atom: "BlueprintAtom") -> set[tuple[str, str]]:
         config = get_type_hints(cls)["config"].model_validate(atom.kwargs)
-        return _hardware_edge_ids(
-            config, cls.frame_ids_of(atom), atom.name.rpartition("/")[0], cls.mounts
-        )
+        return cls.hardware_edge_ids(config, cls.frame_ids_of(atom), atom.name.rpartition("/")[0])
 
     @cached_property
     def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
-        """What tf and tf_static may carry, as frame ids: the declared edges, the USD's, and the mount."""
-        return frozenset(
-            _hardware_edge_ids(self.config, self.tf_frames, self.namespace, self.mounts)
-        )
+        """What tf and tf_static may carry, as frame ids: exactly what the blueprint's tf check is told."""
+        return frozenset(self.hardware_edge_ids(self.config, self.tf_frames, self.namespace))
+
+    @classmethod
+    def hardware_edge_ids(
+        cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
+    ) -> set[tuple[str, str]]:
+        """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids; a subclass that publishes fewer narrows them here."""
+        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        edges = {
+            (frames[parent], frames[child]) for parent, child in (*config.tf_edges, *usd.tf_edges)
+        }
+        if config.attached_to is not None:
+            edges.add((namespace, frames[config.usd.top_frame]))
+        return edges
 
     @staticmethod
     def blueprint_checks(atoms: "list[BlueprintAtom]") -> None:
@@ -351,7 +358,13 @@ class HardwareModule(TfModule):
         if not self.config.check_usd_skeleton:
             self._announce_hardware_files()
             return
-        checked = enforce_usd_is_skeleton(self._base_usd, self._stop_for_usd)
+        checked = enforce_usd_is_skeleton(
+            self._base_usd,
+            lambda report: self.stop_blueprint(
+                f"{self.config.instance_name or self.name}'s USD must be fixed before this "
+                f"blueprint can run, since what it provides could not be trusted:\n{report}"
+            ),
+        )
         checked.add_done_callback(self._on_usd_checked)
 
     def _on_usd_checked(self, checked: Future[list[str]]) -> None:
@@ -365,12 +378,6 @@ class HardwareModule(TfModule):
             self.stop_blueprint(
                 f"{self.config.instance_name or self.name} cannot provide its files: {error}"
             )
-
-    def _stop_for_usd(self, report: str) -> None:
-        self.stop_blueprint(
-            f"{self.config.instance_name or self.name}'s USD must be fixed before this blueprint can run, "
-            f"since what it provides could not be trusted:\n{report}"
-        )
 
     def _announce_hardware_files(self) -> None:
         """Build what this hardware provides, then answer requests and announce root.usda."""
@@ -494,17 +501,6 @@ class HardwareModule(TfModule):
                 )
             )
         return transforms
-
-
-def _hardware_edge_ids(
-    config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str, mounts: Mounts
-) -> set[tuple[str, str]]:
-    """The declared edges, the USD's, and the mount (namespace -> top frame), as frame ids."""
-    usd = hardware_usd(config.usd, config.tf_frames_local, mounts)
-    edges = {(frames[parent], frames[child]) for parent, child in (*config.tf_edges, *usd.tf_edges)}
-    if config.attached_to is not None:
-        edges.add((namespace, frames[config.usd.top_frame]))
-    return edges
 
 
 def _check_mount_tree(hardware: "list[BlueprintAtom]") -> None:
