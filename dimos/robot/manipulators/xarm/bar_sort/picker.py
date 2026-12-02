@@ -86,7 +86,9 @@ straight down and closes across the bar's width:
   gently (up to about 20 degrees) on others is fine; one standing on its end is not;
 - both of its long edges are fully visible along their whole length, and there is free space
   (about 1 cm) beside them for the fingers: never a bar pressed side by side against another
-  bar, or with another bar's edge over it. Prefer bars that stand highest on the pile;
+  bar, or with another bar's edge over it.
+- prefer bars lying flat on the counter, apart from the pile; a bar resting across other bars
+  tips and slides out of the fingers, so list those last;
 - prefer bars away from the basket's walls.
 For each, give the pixel coordinates of the middle of its two SHORT ends (the crimped seals), as
 precisely as you can, using the grid. The line between them must stay on that one bar.

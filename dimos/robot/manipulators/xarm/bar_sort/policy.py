@@ -122,6 +122,7 @@ KNUCKLE_OUT, KNUCKLE_UP, RAIL_TOP = (
     0.06,
     0.085,
 )  # gripper knuckles: reach from the TCP across, height above the tips; rail top with margin
+RAISED = 0.03  # a bar whose top stands this high rests on others: tried last
 CRIMP = 0.015  # the soft crimped seal at each end of a bar
 HELD = "held_bar"  # the bar in the fingers, in the planner and the riding map filter
 HAND_LINKS = [
@@ -293,7 +294,9 @@ def angled_grasps(bar, xyz, opening):
                 a_ = rel @ cdir
                 p_ = rel @ perp
                 m = (np.abs(a_) < 0.007) & (np.abs(p_) < 0.011) & ~np.isnan(Z) & (Z < 0.25)
-                sides.append(float(np.percentile(Z[m], 75)) if m.sum() > 15 else 0.10)
+                sides.append(
+                    float(np.percentile(Z[m], 90)) if m.sum() > 15 else 0.10
+                )  # 12-02: 75 missed a bar edge under the inner face
             if (
                 not CLUTTER_WALLS
                 and max(sides) > bar["top"] + bar.get("slope", 0.0) * off - SIDE_GAP
@@ -305,7 +308,7 @@ def angled_grasps(bar, xyz, opening):
             # deep first; else shallow, the knuckles riding above the rail (12-01: a bar flush
             # along a rim had no grasp with the knuckles at rail height)
             for tip in (tip0, max(tip0, RAIL_TOP - KNUCKLE_UP)):
-                if bar["top"] - tip < MIN_GRIP:
+                if bar["top"] - tip < min(MIN_GRIP, 0.6 * (bar["top"] - bar["floor"])):
                     continue
                 pts = []  # finger corners, and knuckle corners when they pass at rail height
                 for sgn in (1, -1):
@@ -599,8 +602,10 @@ class Policy:
                 bar["floor"] + FLOOR_CLEAR - dz,  # each fingertip stays off the floor
                 zs - SIDE_CONTACT - dz,
             )  # and only brushes what lies on its side
+        # 12-02: a thin bar (1.3 cm) only needs 60% of its thickness in the fingers
+        need = min(MIN_GRIP, 0.6 * (top - bar["floor"]))
         if (
-            top - tip < MIN_GRIP or top - (tip + abs(h)) < MIN_GRIP / 2
+            top - tip < need or top - (tip + abs(h)) < need / 2
         ):  # too shallow: the raised finger must still reach the bar
             return None
         return tip
@@ -830,7 +835,15 @@ class Policy:
                 refused.append((cand["ends"], why))
                 self.run_refused.append((cand["ends"], why))
                 last = why
-            ok.sort(key=lambda t: (CLUTTER_WALLS and t[2]["rim_d"] < 0.07, -t[2]["exposure"]))
+            # 12-02: bars resting on others (top 3 cm or more over the floor) slipped out in
+            # 4 of 6 grasps, bars lying flat in 1 of 9: the flat ones first
+            ok.sort(
+                key=lambda t: (
+                    CLUTTER_WALLS and t[2]["rim_d"] < 0.07,
+                    t[2]["top"] - t[2]["floor"] >= RAISED,
+                    -t[2]["exposure"],
+                )
+            )
             self.log(step="ranked", order=[(j, round(b["exposure"], 3)) for j, _, b in ok])
             for j, cand, bar in ok:
                 why = self.reachable(bar)
