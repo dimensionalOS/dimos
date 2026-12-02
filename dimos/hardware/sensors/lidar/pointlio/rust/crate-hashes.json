@@ -1,6 +1,6 @@
 {
   "git+https://github.com/dimensionalOS/dimos-module-pointlio.git?rev=22a5403f827d030b248ae473c2808b5d405b3d55#pointlio-core@0.1.0": "sha256-FjUcsZVI8nTcmKw8WhdxBuHelBjOCeJmyEsyqRxDvX0=",
-  "git+https://github.com/dimensionalOS/dimos?rev=b7e20c7b25ca3a661b3e651236e6b63cad50c6eb#dimos-module-macros@0.1.0": "sha256-YuXjhNPOY4BBIiYKfXddsvT2vKR51mTvDCbTz8KbfTM=",
-  "git+https://github.com/dimensionalOS/dimos?rev=b7e20c7b25ca3a661b3e651236e6b63cad50c6eb#dimos-module@0.1.0": "sha256-YuXjhNPOY4BBIiYKfXddsvT2vKR51mTvDCbTz8KbfTM=",
+  "git+https://github.com/dimensionalOS/dimos?rev=9e881997597d56f08923c884a696722d39e94de6#dimos-module-macros@0.1.0": "sha256-94FC3068/hY7Jsv/mWAnCSweOepPAJgNW8+zwOPt17E=",
+  "git+https://github.com/dimensionalOS/dimos?rev=9e881997597d56f08923c884a696722d39e94de6#dimos-module@0.1.0": "sha256-94FC3068/hY7Jsv/mWAnCSweOepPAJgNW8+zwOPt17E=",
   "git+https://github.com/dimensionalOS/livox-wire?rev=441c4a16dbe2adb0683ece976cc800c6d7fbc790#0.1.0": "sha256-wDNVchRiqm4N9wPGwvYJ9JssmPOC33wBTE4QT6vZkGA="
 }

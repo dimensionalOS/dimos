@@ -15,7 +15,7 @@ dim_slam = { git = "https://github.com/dimensionalOS/dimSLAM", tag = "v0.4.1" }
 # Unused directly, but cargo hands DEP_CUVSLAM_LIB_DIR only to immediate dependents
 # and build.rs needs it for the rpath.
 cu_vslam_rs = "0.2.0"
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "b7e20c7b25ca3a661b3e651236e6b63cad50c6eb" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "9e881997597d56f08923c884a696722d39e94de6" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tracing = "0.1"
 # native_config expands to ::serde and ::validator derives, so both must be direct deps.
