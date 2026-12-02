@@ -74,6 +74,11 @@ class HardwareFiles:
         )
         self._usd = str(root.ExportToString()).encode()
 
+    @property
+    def usd(self) -> str:
+        """``hardware.usda`` as provided."""
+        return self._usd.decode()
+
     def announcement(self) -> File:
         """``hardware.usda`` whole, published once the module can answer requests."""
         return File(HARDWARE_USD, self._usd)
