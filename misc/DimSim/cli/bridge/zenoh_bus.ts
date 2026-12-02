@@ -50,8 +50,4 @@ export class ZenohBus {
       },
     });
   }
-
-  async close(): Promise<void> {
-    await this.session.close();
-  }
 }

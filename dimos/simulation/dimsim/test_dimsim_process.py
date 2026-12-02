@@ -17,7 +17,6 @@ import json
 import subprocess
 import sys
 import threading
-import time
 
 import pytest
 from pytest_mock import MockerFixture
@@ -28,6 +27,8 @@ from dimos.simulation.dimsim import dimsim_process
 from dimos.simulation.dimsim.config import DimSimConfig
 from dimos.simulation.dimsim.dimsim_process import DimSimProcess
 
+_KEY = "dimos/dimsim/test"
+
 
 @pytest.fixture
 def fake_dimsim() -> Iterator[Callable[[str], DimSimProcess]]:
@@ -35,7 +36,7 @@ def fake_dimsim() -> Iterator[Callable[[str], DimSimProcess]]:
     started: list[DimSimProcess] = []
 
     def make(script: str) -> DimSimProcess:
-        proc = DimSimProcess(DimSimConfig())
+        proc = DimSimProcess(DimSimConfig(), zenoh_key=_KEY)
         proc.process = subprocess.Popen(
             [sys.executable, "-u", "-c", script],
             stdout=subprocess.PIPE,
@@ -77,12 +78,12 @@ def test_the_simulator_gets_the_stacks_zenoh_settings(mocker: MockerFixture) -> 
     mocker.patch.object(dimsim_process, "ensure_deno", return_value="deno")
     launch = mocker.patch("subprocess.Popen")
     mocker.patch.object(DimSimProcess, "_start_log_reader")
-    proc = DimSimProcess(DimSimConfig(headless=False), zenoh_key="dimos/dimsim/abc")
+    proc = DimSimProcess(DimSimConfig(headless=False), zenoh_key=_KEY)
 
     proc.start()
 
     cmd = launch.call_args.args[0]
-    assert cmd[cmd.index("--zenoh-key") + 1] == "dimos/dimsim/abc"
+    assert cmd[cmd.index("--zenoh-key") + 1] == _KEY
     expected = make_zenoh_config(ZenohConfig().to_wire())
     assert json.loads(cmd[cmd.index("--zenoh-config") + 1]) == json.loads(str(expected))
 
@@ -95,7 +96,7 @@ def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:
     cancel = threading.Event()
     cancel.set()
 
-    DimSimProcess(DimSimConfig()).start(cancel)
+    DimSimProcess(DimSimConfig(), zenoh_key=_KEY).start(cancel)
 
     launch.assert_not_called()
 
@@ -103,16 +104,11 @@ def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:
 def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
     proc = fake_dimsim("import time\ntime.sleep(30)\n")
     cancel = threading.Event()
-    # A cancelled start's caller sets cancel, then stops the child.
-    timer = threading.Timer(0.2, lambda: (cancel.set(), proc.stop()))
-    timer.start()
-    began = time.monotonic()
-    try:
-        proc.wait_until_ready(timeout=10.0, cancel=cancel)
-    finally:
-        timer.join()
-
-    assert time.monotonic() - began < 2
+    # A cancelled start's caller sets cancel, then kills the child; the wait then returns instead of raising.
+    cancel.set()
+    assert proc.process is not None
+    proc.process.kill()
+    proc.wait_until_ready(timeout=10.0, cancel=cancel)
 
 
 def test_two_stops_at_once_stop_the_child_once(

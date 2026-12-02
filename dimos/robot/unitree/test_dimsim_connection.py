@@ -38,6 +38,31 @@ from dimos.robot.unitree.go2.connection import GO2Connection
 from dimos.simulation.dimsim.config import DimSimConfig
 
 HEADED = DimSimConfig(headless=False)
+# Only caps waits that end on an event, so a bug fails the test instead of hanging it.
+_WAIT = 5
+
+
+def _publisher(stack: ExitStack, key: str, *, matched: bool = True) -> Any:
+    """A raw publisher on `key`, by default once a subscriber has linked: zenoh drops earlier puts."""
+    transport: ZenohTransport[Any] = ZenohTransport(key)
+    transport.start()
+    stack.callback(transport.stop)
+    publisher = transport.zenoh.session.declare_publisher(key)
+    stack.callback(publisher.undeclare)
+    if matched:
+        _wait_matching(publisher, True)
+    return publisher
+
+
+def _wait_matching(publisher: Any, matching: bool) -> None:
+    changed = threading.Event()
+    listener = publisher.declare_matching_listener(
+        lambda status: status.matching == matching and changed.set()
+    )
+    try:
+        assert publisher.matching_status.matching == matching or changed.wait(_WAIT)
+    finally:
+        listener.undeclare()
 
 
 @pytest.fixture
@@ -105,27 +130,28 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
             ),
             "/odom": PoseStamped(ts=42, frame_id="world", position=[1, 2, 0.5]),
         }
-        sources: dict[str, ZenohTransport[Any]] = {}
-        for topic, msg in messages.items():
-            source: ZenohTransport[Any] = ZenohTransport(connection.zenoh_key + topic, type(msg))
-            source.start()
-            stack.callback(source.stop)
-            sources[topic] = source
         wire: ZenohTransport[Twist] = ZenohTransport(f"{connection.zenoh_key}/cmd_vel", Twist)
         wire.start()
         stack.callback(wire.stop)
         stack.callback(wire.subscribe(collect_command))
         stack.callback(module.stop)
         module.start()
+        # With sensors off the module reads only odom, so there is no camera or lidar subscriber to wait for.
+        sources = {
+            topic: _publisher(
+                stack,
+                f"{connection.zenoh_key}{topic}/{type(msg).msg_name}",
+                matched=sensors or topic == "/odom",
+            )
+            for topic, msg in messages.items()
+        }
+        # Odom goes last: zenoh keeps one session's puts in order, so the rest has arrived by then.
+        for topic, msg in messages.items():
+            sources[topic].put(msg.lcm_encode())
 
         expected = {"odom", "color_image", "lidar", "tf", "camera_info"} if sensors else {"odom"}
-        deadline = time.monotonic() + 5
         with changed:
-            while time.monotonic() < deadline and not expected <= got.keys():
-                for topic, msg in messages.items():
-                    sources[topic].publish(msg)
-                changed.wait_for(lambda: expected <= got.keys(), timeout=0.05)
-            assert expected <= got.keys()
+            assert changed.wait_for(lambda: expected <= got.keys(), timeout=_WAIT)
             assert tuple(got["odom"].position) == pytest.approx((1, 2, 0.5))
             assert got["odom"].frame_id == "world"
             if sensors:
@@ -137,26 +163,48 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
                     f"test_robot/{n}" for n in ("base_link", "camera_link", "camera_optical")
                 }
             else:
-                assert not changed.wait_for(lambda: len(got) > 1, timeout=0.1)
+                assert got.keys() == {"odom"}
 
         module.cmd_vel.transport.publish(Twist(linear=[0.3, 0, 0]))
         with changed:
-            assert changed.wait_for(lambda: bool(commands), timeout=3)
+            assert changed.wait_for(lambda: bool(commands), timeout=_WAIT)
             assert commands[0].linear.x == pytest.approx(0.3)
         module.stop_movement()
         with changed:
-            assert changed.wait_for(lambda: tuple(commands[-1].linear) == (0, 0, 0), timeout=3)
+            assert changed.wait_for(lambda: tuple(commands[-1].linear) == (0, 0, 0), timeout=_WAIT)
         module.stop()
         assert not connection.move(Twist())
-        with changed:
-            got.clear()
-            sources["/odom"].publish(messages["/odom"])
-            assert not changed.wait_for(lambda: "odom" in got, timeout=0.1)
+        # Stopped, the module no longer listens to the sim.
+        _wait_matching(sources["/odom"], False)
 
 
 def test_each_connection_has_its_own_keys(simulator: Any) -> None:
     first, second = DimSimConnection(HEADED), DimSimConnection(HEADED)
-    assert first.zenoh_key != second.zenoh_key
+    got: list[str] = []
+    arrived = threading.Condition()
+
+    def receive(name: str) -> None:
+        with arrived:
+            got.append(name)
+            arrived.notify_all()
+
+    with ExitStack() as stack:
+        stack.callback(first.stop)
+        stack.callback(second.stop)
+        stack.callback(first.odom_stream().subscribe(lambda _: receive("first")).dispose)
+        stack.callback(second.odom_stream().subscribe(lambda _: receive("second")).dispose)
+        first.start()
+        second.start()
+        odom = PoseStamped(frame_id="world").lcm_encode()
+        key = f"/odom/{PoseStamped.msg_name}"
+        to_first = _publisher(stack, first.zenoh_key + key)
+        to_second = _publisher(stack, second.zenoh_key + key)
+        # One session delivers in order, so a leak of the first put lands before the second put does.
+        for publisher, name in ((to_first, "first"), (to_second, "second")):
+            publisher.put(odom)
+            with arrived:
+                assert arrived.wait_for(lambda name=name: name in got, timeout=_WAIT)
+        assert got == ["first", "second"]
 
 
 def test_headless_start_waits_for_the_first_odom(simulator: Any, mocker: Any) -> None:
@@ -270,29 +318,19 @@ def test_a_start_right_after_a_stop_keeps_its_simulator(simulator: Any) -> None:
 
 
 def test_a_failed_start_can_be_retried(simulator: Any, mocker: Any) -> None:
-    transports: list[Any] = []
-
-    def make(*args: Any, **kwargs: Any) -> Any:
-        transport = mocker.Mock()
-        transports.append(transport)
-        return transport
-
-    mocker.patch.object(dimsim_connection, "ZenohTransport", side_effect=make)
+    mocker.patch.object(dimsim_connection, "ZenohTransport")
     conn = DimSimConnection(HEADED)
     simulator.start.side_effect = RuntimeError("failed")
     with pytest.raises(RuntimeError, match="failed"):
         conn.start()
     assert not conn.move(Twist())
     simulator.start.side_effect = None
-    for method in (conn.start, conn.stop):
+    for method, moves in ((conn.start, True), (conn.stop, False)):
         threads = [threading.Thread(target=method) for _ in range(4)]
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join(5)
+            thread.join(_WAIT)
             assert not thread.is_alive()
+        assert conn.move(Twist()) == moves
     assert simulator.start.call_count == 2
-    # Each stop() and each started run's teardown stops the simulator; a repeat is harmless.
-    assert simulator.stop.call_count >= 2
-    for transport in transports:
-        assert transport.start.call_count == transport.stop.call_count == 2

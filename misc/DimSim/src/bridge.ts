@@ -18,10 +18,7 @@ import {
   sensor_msgs,
   std_msgs,
 } from "https://esm.sh/jsr/@dimos/msgs@0.1.4";
-
-// -- Channels ----------------------------------------------------------------
-const CH_IMAGE = "/color_image#sensor_msgs.Image";
-const CH_DEPTH = "/depth_image#sensor_msgs.Image";
+import { CH_DEPTH, CH_IMAGE } from "./channels.ts";
 
 // -- Default publish rates (ms) ----------------------------------------------
 const DEFAULT_RATES: PublishRates = { images: 200 }; // 5 Hz images
@@ -102,6 +99,8 @@ export class DimosBridge {
     this.wsControl.onopen = () => {
       console.log("[DimosBridge] control WS connected");
       this._connected = true;
+      // The headless launcher waits on this, once the page is fully set up (engine.js).
+      if ((window as any).__dimosReady) (window as any).__dimosOnReady?.();
       this._startPublishing();
       this._flushPendingCommands();
     };

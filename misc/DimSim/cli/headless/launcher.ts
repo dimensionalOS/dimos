@@ -143,10 +143,17 @@ export class BrowserLifecycle {
 
 // ── Single-page launcher ─────────────────────────────────────────────────
 
-/** The page's engine is up, its eval harness registered, and its control socket open. */
-function _pageReady(): boolean {
-  const w = window as unknown as { __dimosReady?: boolean; __dimosBridge?: { _connected?: boolean } };
-  return w.__dimosReady === true && w.__dimosBridge?._connected === true;
+/** Call before goto; `wait()` resolves once the page calls window.__dimosOnReady (set up, control socket open). */
+async function _pageReady(page: Page, timeout: number): Promise<{ wait: () => Promise<void> }> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  await page.exposeFunction("__dimosOnReady", () => resolve());
+  return { wait: () => _withTimeout(promise, timeout, "page did not report ready") };
+}
+
+function _withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: number | undefined;
+  const expired = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} within ${ms} ms`)), ms); });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
 }
 
 export async function launchHeadless(lifecycle: BrowserLifecycle, options: LaunchOptions): Promise<HeadlessInstance> {
@@ -160,18 +167,13 @@ export async function launchHeadless(lifecycle: BrowserLifecycle, options: Launc
   const page = await context.newPage();
   hookPageConsole(page, "[browser]");
 
-  // Set default timeout so waitForFunction picks it up (its third arg is
-  // options, not the second — passing {timeout} as second silently uses
-  // Playwright's 30s default).
+  // Default timeout for Playwright calls on this page.
   context.setDefaultTimeout(timeout);
   page.setDefaultTimeout(timeout);
 
+  const ready = await _pageReady(page, timeout);
   await page.goto(url, { waitUntil: "load", timeout });
-  await page.waitForFunction(
-    _pageReady,
-    undefined,
-    { timeout },
-  );
+  await ready.wait();
 
   console.log("[headless] Engine ready.");
 
@@ -210,12 +212,9 @@ export async function launchMultiPage(lifecycle: BrowserLifecycle, options: Mult
 
     const pageUrl = `${url}?channel=${channel}`;
     console.log(`[headless] Page ${i}: loading...`);
+    const ready = await _pageReady(page, timeout);
     await page.goto(pageUrl, { waitUntil: "load", timeout });
-    await page.waitForFunction(
-      _pageReady,
-      undefined,
-      { timeout },
-    );
+    await ready.wait();
     console.log(`[headless] Page ${i}: ready`);
 
     pages.push(page);

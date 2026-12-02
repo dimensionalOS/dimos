@@ -38,9 +38,9 @@ _READY_LINE = re.compile(r"^\[bridge:[^\]]*\] ready$")
 
 
 class DimSimProcess:
-    def __init__(self, config: DimSimConfig, *, zenoh_key: str | None = None) -> None:
+    def __init__(self, config: DimSimConfig, *, zenoh_key: str) -> None:
         self.config = config
-        # The zenoh key the simulator publishes under; None for dimos's public keys.
+        # The zenoh key the simulator publishes under.
         self.zenoh_key = zenoh_key
         self.process: subprocess.Popen[bytes] | None = None
         self._ready = threading.Event()
@@ -89,7 +89,8 @@ class DimSimProcess:
             # The simulator joins the stack's zenoh network with the stack's own settings.
             "--zenoh-config",
             str(make_zenoh_config(ZenohConfig().to_wire())),
-            *(("--zenoh-key", self.zenoh_key) if self.zenoh_key is not None else ()),
+            "--zenoh-key",
+            self.zenoh_key,
         ]
 
         if not headless:

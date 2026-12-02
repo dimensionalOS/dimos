@@ -17,9 +17,10 @@ import { serveDir } from "@std/http/file-server";
 import { ServerLidar } from "./lidar.ts";
 import { ServerPhysics } from "./physics.ts";
 import { ZenohBus } from "./zenoh_bus.ts";
+import { CH_DEPTH, CH_IMAGE } from "../../src/channels.ts";
 
-// What the browser publishes (src/bridge.ts); anything else is dropped, so a client can't grow the publisher cache.
-const BROWSER_CHANNELS = new Set(["/color_image#sensor_msgs.Image", "/depth_image#sensor_msgs.Image"]);
+// Anything else from a client is dropped, so it can't grow the publisher cache.
+const BROWSER_CHANNELS = new Set([CH_IMAGE, CH_DEPTH]);
 
 // Magic prefix for Rapier world snapshot (ASCII "DSSN")
 const SNAPSHOT_MAGIC = 0x4453534E;
