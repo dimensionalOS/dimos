@@ -283,7 +283,7 @@ def test_refused_velocity_halts_and_shows_in_the_status(connect: Connect) -> Non
 def test_slow_turn_in_place_is_raised_to_the_floor(connect: Connect) -> None:
     conn, loco = connect(LocoState.WALKING)
     _drive(conn, Twist(linear=Vector3(0.0, 0.0, 0.0), angular=Vector3(0.0, 0.0, -0.3)))
-    assert loco.moving_calls() == [(0.0, 0.0, -0.9, TTL)]
+    assert loco.moving_calls() == [(0.0, 0.0, -0.5, TTL)]
 
 
 def test_remote_mode_change_closes_the_gate(connect: Connect) -> None:
