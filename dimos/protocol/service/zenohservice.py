@@ -210,7 +210,7 @@ class ZenohConfig(SessionConfig):
 
     def to_wire(self) -> dict[str, Any]:
         """This session as the JSON object a native module reads on stdin."""
-        return {
+        wire: dict[str, Any] = {
             "mode": self.mode,
             "connect": self.connect,
             "listen": self.listen_endpoints,
@@ -219,8 +219,11 @@ class ZenohConfig(SessionConfig):
             "gossip": self.gossip_enabled,
             "interface": self.multicast_interface,
             "connect_timeout_ms": int(self.connect_timeout * 1000),
-            "shm": self.shm,
         }
+        # Sent only when off, so native modules built before this setting keep starting.
+        if not self.shm:
+            wire["shm"] = False
+        return wire
 
 
 def _warn_client_single_link(config: ZenohConfig) -> None:

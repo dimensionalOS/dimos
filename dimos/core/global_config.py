@@ -75,8 +75,7 @@ class GlobalConfig(BaseSettings):
     # Seconds ZenohService.start() blocks for the configured connect endpoints to
     # link before giving up and continuing. 0 disables the wait.
     zenoh_connect_timeout: float = Field(default=1.0, ge=0, le=86400)
-    # Off sends large messages over the network instead of shared memory: shared memory
-    # silently drops them when the machine's locked-memory limit runs out.
+    # Turn off when the locked-memory limit is low: shared memory then silently drops large messages.
     zenoh_shm: bool = True
     # Off: share a zenoh bus with a stack that already owns the Coordinator name.
     serve_coordinator_rpc: bool = True

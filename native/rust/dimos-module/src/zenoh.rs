@@ -44,7 +44,7 @@ enum Mode {
 }
 
 /// The session settings python sends on the launch line. It owns every value
-/// and resolves every derived one, so no field here has a default.
+/// and resolves every derived one, so only shm has a default.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionSettings {
@@ -56,7 +56,13 @@ struct SessionSettings {
     gossip: bool,
     interface: String,
     connect_timeout_ms: u64,
+    // Sent only when off, so it defaults to on.
+    #[serde(default = "shm_on")]
     shm: bool,
+}
+
+fn shm_on() -> bool {
+    true
 }
 
 /// A setting as the JSON text zenoh's config setter takes.
