@@ -56,6 +56,7 @@ dimos/control/calibration/spec.py -> dimos.robot.manipulators.damiao.robot
 dimos/control/calibration/steps.py -> dimos.robot.manipulators.damiao.arm
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.config
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.pink_solver
+dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.kinematics.pinocchio_ik
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.config
 dimos/control/tasks/pose_target_ik.py -> dimos.manipulation.planning.spec.validation
 dimos/control/tasks/teleop_ik_task/teleop_ik_task.py -> dimos.manipulation.planning.kinematics.config
