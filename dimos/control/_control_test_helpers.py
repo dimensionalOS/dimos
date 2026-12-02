@@ -52,7 +52,7 @@ from dimos.control.task import (
     ResourceClaim,
 )
 from dimos.core.core import rpc
-from dimos.core.stream import In, Out
+from dimos.core.stream import In, Out, Transport
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -230,7 +230,7 @@ class FakeArm(ConnectionModule):
             )
 
 
-class LocalTransport:
+class LocalTransport(Transport[Any]):
     """An in-process transport: publishing calls every subscriber at once."""
 
     def __init__(self) -> None:
@@ -240,12 +240,11 @@ class LocalTransport:
         for cb in list(self.subscribers):
             cb(value)
 
-    def publish(self, value: Any) -> None:
-        self.broadcast(None, value)
-
-    def subscribe(self, cb: Callable[[Any], Any], selfstream: Any = None) -> Callable[[], None]:
-        self.subscribers.append(cb)
-        return lambda: self.subscribers.remove(cb)
+    def subscribe(
+        self, callback: Callable[[Any], Any], selfstream: Any = None
+    ) -> Callable[[], None]:
+        self.subscribers.append(callback)
+        return lambda: self.subscribers.remove(callback)
 
     def start(self) -> None:
         pass

@@ -79,7 +79,7 @@ def main(
     from dimos.robot.unitree.go2.connection import _camera_info_static
 
     db_path = resolve_dataset(dataset)
-    store = open_store(db_path)
+    store = open_store(db_path, read_only=True)
     if out is None:
         out = Path.cwd() / f"{db_path.stem}.rrd"
     cam_info = _camera_info_static()
@@ -93,10 +93,9 @@ def main(
     assert not isinstance(pinhole, list)
     rr.log("world/camera", pinhole, static=True)
 
-    with store:
+    def log_streams() -> None:
         window = RecordingWindow.from_store(store, seek, duration)
-        color_image = window.apply(store.stream("color_image", Image))
-        lidar = window.apply(store.stream("lidar", PointCloud2))
+        lidar = window.apply(store.stream("lidar", PointCloud2)) if "lidar" in store.streams else ()
 
         # Pass 1: robot base pose over time (from lidar.pose).
         for lidar_obs in lidar:
@@ -111,7 +110,11 @@ def main(
                 ),
             )
 
+        if "color_image" not in store.streams:
+            return
+
         # Pass 2: camera pose + image per color_image frame.
+        color_image = window.apply(store.stream("color_image", Image))
         n_img = color_image.count()
         for i, img_obs in enumerate(color_image):
             rr.set_time(TIMELINE, timestamp=img_obs.ts)
@@ -242,6 +245,8 @@ def main(
                 n_updates += 1
             print(f"tracks: {len(seen_tracks)} unique, {n_updates} updates")
 
+    with store:
+        log_streams()
     rr.rerun_shutdown()  # flush + close the .rrd before opening it
     print(f"wrote {out}")
     if no_gui:
