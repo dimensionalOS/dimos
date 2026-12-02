@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Mapping
 from pathlib import Path
 import pickle
 import threading
@@ -236,24 +235,14 @@ def test_with_hashes_writes_each_version_and_given_hashes_are_still_checked(
     assert given in problem and asset_hash(_MESH.encode()) in problem
 
 
-def test_with_hashes_hashes_once_per_model_pickled_or_not(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from dimos.robot.assets.usd_utils import skeleton
-
-    hashed: list[UsdModel] = []
-    real = skeleton.usd_with_hashes
-
-    def counted(usd: UsdModel, hashes: Mapping[str, str]) -> str:
-        hashed.append(usd)
-        return real(usd, hashes)
-
-    monkeypatch.setattr(skeleton, "usd_with_hashes", counted)
+def test_with_hashes_hashes_once_per_model_pickled_or_not(tmp_path: Path) -> None:
     model = _robot(tmp_path, _BODY).with_hashes()
-    assert model.usd == model.usd and model.joints == model.joints
+    original = asset_hash(_MESH.encode())
+    assert original in model.usd
+    # Changed after the layer was first read: the model keeps what it hashed then, and so does a copy.
+    (tmp_path / "mesh.usda").write_text(_MESH + "\n")
     copied = pickle.loads(pickle.dumps(model))
-    assert copied.usd == model.usd and copied == model
-    assert len(hashed) == 1
+    assert original in model.usd and original in copied.usd
 
 
 def test_enforce_reports_without_waiting_on_the_report_and_only_on_failure(tmp_path: Path) -> None:
