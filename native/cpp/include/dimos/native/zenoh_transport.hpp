@@ -50,7 +50,7 @@ namespace zenoh_detail {
 
 constexpr std::chrono::milliseconds CONNECT_POLL{50};
 
-/// Python resolves every value, so no field here has a default.
+/// Python resolves every value, so only shm has a default.
 struct SessionSettings {
     std::string mode;
     std::vector<std::string> connect;
@@ -106,7 +106,10 @@ inline std::optional<SessionSettings> settings_from_launch(const nlohmann::json&
     settings.gossip = require_field<bool>(object, "gossip");
     settings.interface = require_field<std::string>(object, "interface");
     settings.connect_timeout_ms = require_field<std::uint64_t>(object, "connect_timeout_ms");
-    settings.shm = require_field<bool>(object, "shm");
+    // Sent only when off, so it defaults to on.
+    if (object.contains("shm")) {
+        settings.shm = require_field<bool>(object, "shm");
+    }
     // The rust settings deny unknown fields, so a version skew is loud here too.
     static const std::set<std::string> known = {"mode",       "connect", "listen",
                                                 "multicast",  "gossip",  "interface",
