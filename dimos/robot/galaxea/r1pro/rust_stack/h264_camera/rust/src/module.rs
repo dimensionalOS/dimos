@@ -103,8 +103,12 @@ fn run(config: &Config, output: &Output<CompressedVideo>, runtime: &tokio::runti
         let retry = Duration::from_secs_f64(config.retry_s);
         match (failure, closed.flatten()) {
             (_, _) if !device.exists() => wait_for_path(device),
-            // A close may be our own failed try's, which inotify can't tell from the holder's, so retry_s bounds it.
-            (Failure::Camera(_), Some(closed)) => closed.wait(Some(retry)),
+            // Our own failed open's closes are queued already: drop them and wait for the holder's. retry_s bounds the
+            // wait in case the holder closed before the drop, which inotify can't tell from ours.
+            (Failure::Camera(_), Some(closed)) => {
+                closed.drain();
+                closed.wait(Some(retry));
+            }
             _ => std::thread::sleep(retry),
         }
     }
@@ -164,8 +168,8 @@ impl Watch {
             .then_some(watch)
     }
 
-    /// Until an event arrives, or `timeout` passes.
-    fn wait(&self, timeout: Option<Duration>) {
+    /// Until an event arrives (true), or `timeout` passes (false); the event stays queued.
+    fn wait(&self, timeout: Option<Duration>) -> bool {
         let mut poll = libc::pollfd {
             fd: self.0,
             events: libc::POLLIN,
@@ -175,7 +179,14 @@ impl Watch {
             timeout.as_millis().min(i32::MAX as u128) as i32
         });
         // SAFETY: one pollfd on our own fd.
-        unsafe { libc::poll(&mut poll, 1, millis) };
+        unsafe { libc::poll(&mut poll, 1, millis) > 0 }
+    }
+
+    /// Drops every queued event.
+    fn drain(&self) {
+        let mut events = [0u8; 4096];
+        // SAFETY: our own non-blocking fd into our own buffer; stops at EAGAIN.
+        while unsafe { libc::read(self.0, events.as_mut_ptr().cast(), events.len()) } > 0 {}
     }
 }
 
@@ -360,4 +371,30 @@ fn percentile(values: &mut [f64], q: f64) -> f64 {
     }
     values.sort_by(f64::total_cmp);
     values[((values.len() - 1) as f64 * q).round() as usize]
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_wait_skips_our_own_closes_and_wakes_on_the_holders() {
+        let path = std::env::temp_dir().join(format!("r1pro_h264_watch_{}", std::process::id()));
+        std::fs::write(&path, b"").unwrap();
+        let closed = Watch::new(&path, libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE).unwrap();
+        // our own failed try: opened and closed twice
+        drop(std::fs::File::open(&path).unwrap());
+        drop(std::fs::File::open(&path).unwrap());
+        assert!(closed.wait(Some(Duration::ZERO)));
+        closed.drain();
+        assert!(
+            !closed.wait(Some(Duration::ZERO)),
+            "our own closes still queued"
+        );
+        // the holder lets go
+        let holder = std::fs::File::open(&path).unwrap();
+        std::thread::spawn(move || drop(holder)).join().unwrap();
+        assert!(closed.wait(None));
+        std::fs::remove_file(&path).unwrap();
+    }
 }
