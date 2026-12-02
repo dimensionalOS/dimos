@@ -16,10 +16,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from threading import Lock
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import Field, model_validator
 from reactivex import interval
@@ -70,8 +70,13 @@ class Go2Replay(ReplayModule):
         # GO2Connection's name: its remaps and --go2connection.* flags apply to this.
         return GO2Connection.name  # type: ignore[no-any-return]
 
-    _odometry_from_pose = GO2Connection._odometry_from_pose
-    _publish_from_odometry = GO2Connection._publish_from_odometry
+    # GO2Connection's methods; `Any` self since they only touch ports and config this class shares.
+    _odometry_from_pose: ClassVar[Callable[[Any, PoseStamped], tuple[Odometry, bool] | None]] = (
+        GO2Connection._odometry_from_pose
+    )
+    _publish_from_odometry: ClassVar[Callable[[Any, Odometry], None]] = (
+        GO2Connection._publish_from_odometry
+    )
     _odom_to_tf = GO2Connection._odom_to_tf
 
     def __init__(self, **kwargs: Any) -> None:
@@ -91,7 +96,7 @@ class Go2Replay(ReplayModule):
     def _start(self) -> None:
         super()._start()
         # GO2Connection's own method: this class has the ports and config it uses.
-        self.register_disposable(Disposable(self.odometry.subscribe(self._publish_from_odometry)))  # type: ignore[misc]
+        self.register_disposable(Disposable(self.odometry.subscribe(self._publish_from_odometry)))
         if self.config.camera:
             info = GO2Connection.camera_info_static
             self.register_disposable(
@@ -110,7 +115,7 @@ class Go2Replay(ReplayModule):
                     yield ts, row_name, obs  # the reader reports the failed read
                     continue
                 # GO2Connection's own method, on the reader thread so poses convert in order.
-                measured = self._odometry_from_pose(pose)  # type: ignore[misc]
+                measured = self._odometry_from_pose(pose)
                 if measured is None:
                     continue  # an invalid pose is dropped, as live
                 obs = obs.derive(data=measured[0])
