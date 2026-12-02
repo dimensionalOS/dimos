@@ -62,9 +62,9 @@ def g1() -> Any:
 def _providing_hardware_files(module: Any) -> str:
     """Wire ``module``'s hardware_file streams to the topics a blueprint gives them and answer on them; its namespace."""
     from dimos.core.transport_factory import make_transport
-    from dimos.hardware.hardware_files import hardware_file_topics
     from dimos.msgs.files.File import File
     from dimos.msgs.std_msgs.String import String
+    from dimos.sim2.hardware_file_client import hardware_file_topics
 
     request_topic, response_topic = hardware_file_topics(module.namespace)
     module.hardware_file_request.transport = make_transport(request_topic, String)

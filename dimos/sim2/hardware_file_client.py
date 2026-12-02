@@ -14,7 +14,7 @@
 
 """Fetches a HardwareModule's files: each one its USD declares a sha256 for is kept at ``<sha256 hex>/<name>`` and asked for only when not kept, linked in as the module lays them out."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import os
 from pathlib import Path
 import posixpath
@@ -23,20 +23,58 @@ import uuid
 
 from dimos.constants import CACHE_DIR
 from dimos.core.transport_factory import make_transport
-from dimos.hardware.hardware_files import (
-    HARDWARE_USD,
-    declared_hashes,
-    hardware_file_topics,
-)
+from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
-from dimos.robot.assets.usd_utils.assets import asset_hash
-from dimos.robot.assets.usd_utils.pxr import load_pxr
+from dimos.robot.assets.usd_utils.assets import asset_hash, is_asset_hash, rename_assets
+from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 HARDWARE_FILES_CACHE = CACHE_DIR / "hardware_files"
+
+
+def hardware_file_topics(namespace: str) -> tuple[str, str]:
+    """The request and response topics of the HardwareModule in ``namespace``, as a blueprint names them."""
+    prefix = f"/{namespace}/" if namespace else "/"
+    return f"{prefix}hardware_file_request", f"{prefix}hardware_file_response"
+
+
+def declared_hashes(usd: str, resolve: Callable[[str], str]) -> dict[str, str | None]:
+    """Each file a layer names -> its sha256 from the version of the prim naming it (see files_version), or None; ``resolve`` gives the path a name is ordered by."""
+    pxr = load_pxr()
+    layer = layer_from(pxr, usd, "a provided layer", None)
+    by_prim: dict[str, set[str]] = {}
+
+    def record(asset: str, where: str, required: bool) -> None:
+        if required:
+            by_prim.setdefault(where, set()).add(asset)
+
+    # Every variant's files are recorded on their prim, as its version lists them.
+    rename_assets(pxr, layer, record)
+    named: dict[str, str | None] = {}
+    for where, assets in by_prim.items():
+        spec = layer.GetPrimAtPath(where) if where != "/" else None
+        version = (spec.assetInfo or {}).get("version") if spec else None
+        by_path = {resolve(asset): asset for asset in assets}
+        hashes = version_hashes(version, by_path) or {}
+        for path, asset in by_path.items():
+            if hashes.get(path) is not None:
+                named[asset] = hashes[path]
+            else:
+                named.setdefault(asset, None)
+    return named
+
+
+def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | None:
+    """Each of ``paths`` (resolved, as files_version orders them) -> its sha256 from a prim's version, or None when the version does not list exactly them."""
+    algorithm, _, digests = str(version).partition(":")
+    ordered = sorted(set(paths))
+    hashes = [f"{algorithm}:{hex}" for hex in digests.split(":")]
+    if not ordered or len(hashes) != len(ordered) or not all(map(is_asset_hash, hashes)):
+        return None
+    return dict(zip(ordered, hashes, strict=True))
 
 
 def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> Path:
