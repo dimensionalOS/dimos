@@ -36,7 +36,7 @@ MESSAGES_DIR = Path(__file__).resolve().parents[1]
 LCM_DIR = MESSAGES_DIR / "lcm"
 PYTHON_DIR = MESSAGES_DIR / "python"
 CPP_DIR = MESSAGES_DIR / "cpp"
-RUST_CRATE = MESSAGES_DIR.parents[1] / "native" / "rust" / "lcm-msgs"
+RUST_CRATE = MESSAGES_DIR.parents[1] / "native" / "rust" / "dimos-msgs"
 
 
 def lcm_gen() -> Path:

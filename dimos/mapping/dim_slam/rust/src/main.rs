@@ -18,8 +18,8 @@ use dim_slam::{
     CameraConfig, DimSlamCore, DimSlamCoreConfig, ImuConfig, InitialStds, SourceConfig,
 };
 use dimos_module::{native_config, run_with_transport, Input, Module, Output, Tf};
-use lcm_msgs::nav_msgs::Odometry;
-use lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2};
+use dimos_msgs::nav_msgs::Odometry;
+use dimos_msgs::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2};
 use msg_convert::{
     tf_lookup, to_camera_model, to_estimate, to_image_frame, to_imu_sample, to_odometry_msg,
     to_point_cloud2, to_transform,

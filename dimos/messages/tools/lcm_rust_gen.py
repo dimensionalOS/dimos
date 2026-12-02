@@ -1016,7 +1016,7 @@ def generate_crate(lcm_dir: Path, out_dir: Path) -> None:
     cargo_toml = out_dir / "Cargo.toml"
     cargo_toml.write_text(
         "[package]\n"
-        'name = "lcm-msgs"\n'
+        'name = "dimos-msgs"\n'
         'version = "0.1.0"\n'
         'edition = "2021"\n'
         'description = "Auto-generated LCM message types for Rust"\n'

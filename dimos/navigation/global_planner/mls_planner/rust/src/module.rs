@@ -32,11 +32,11 @@ use dimos_module::time::now;
 use dimos_module::{
     debug_throttled, error_throttled, warn_throttled, Input, Module, Output, Tf, Transform,
 };
-use lcm_msgs::actionlib_msgs::GoalStatus;
-use lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion};
-use lcm_msgs::nav_msgs::Path;
-use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
+use dimos_msgs::actionlib_msgs::GoalStatus;
+use dimos_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion};
+use dimos_msgs::nav_msgs::Path;
+use dimos_msgs::sensor_msgs::{PointCloud2, PointField};
+use dimos_msgs::std_msgs::{Header, Time};
 use tokio::sync::mpsc;
 use tokio::sync::Notify;
 use tracing::{debug, info, warn};

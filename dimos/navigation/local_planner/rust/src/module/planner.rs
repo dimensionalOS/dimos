@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 use crate::planner::{plan_explored, step_reach, Emb, Terrain, COMMIT_MARGIN};
 use crate::{clearance, stamps};
 use dimos_module::{debug_throttled, native_config, warn_throttled, Input, Module, Output, Tf};
-use lcm_msgs::nav_msgs::Path;
-use lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_msgs::nav_msgs::Path;
+use dimos_msgs::sensor_msgs::PointCloud2;
 use tracing::{debug, info, warn};
 use validator::ValidationError;
 

@@ -394,7 +394,7 @@ impl Tf {
                 buffer.receive(&t.parent, &t.child, t.ts, t.iso);
             }
         });
-        let msg = lcm_msgs::tf2_msgs::TFMessage {
+        let msg = dimos_msgs::tf2_msgs::TFMessage {
             transforms: transforms.iter().map(to_stamped).collect(),
         };
         crate::module::publish_encoded(&self.sender, msg.encode()).await
@@ -492,7 +492,7 @@ impl Lookup<'_> {
     }
 }
 
-fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
+fn to_stamped(t: &Transform) -> dimos_msgs::geometry_msgs::TransformStamped {
     let mut sec = t.ts.floor();
     let mut nsec = ((t.ts - sec) * 1e9).round();
     if nsec >= 1e9 {
@@ -501,23 +501,23 @@ fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
     }
     let p = t.iso.translation.vector;
     let q = t.iso.rotation;
-    lcm_msgs::geometry_msgs::TransformStamped {
-        header: lcm_msgs::std_msgs::Header {
+    dimos_msgs::geometry_msgs::TransformStamped {
+        header: dimos_msgs::std_msgs::Header {
             seq: 0,
-            stamp: lcm_msgs::std_msgs::Time {
+            stamp: dimos_msgs::std_msgs::Time {
                 sec: sec as i32,
                 nsec: nsec as i32,
             },
             frame_id: t.parent.clone(),
         },
         child_frame_id: t.child.clone(),
-        transform: lcm_msgs::geometry_msgs::Transform {
-            translation: lcm_msgs::geometry_msgs::Vector3 {
+        transform: dimos_msgs::geometry_msgs::Transform {
+            translation: dimos_msgs::geometry_msgs::Vector3 {
                 x: p.x,
                 y: p.y,
                 z: p.z,
             },
-            rotation: lcm_msgs::geometry_msgs::Quaternion {
+            rotation: dimos_msgs::geometry_msgs::Quaternion {
                 x: q.i,
                 y: q.j,
                 z: q.k,
@@ -536,7 +536,7 @@ struct TfRoute {
 
 impl Route for TfRoute {
     fn dispatch(&self, data: &[u8]) {
-        let msg = match lcm_msgs::tf2_msgs::TFMessage::decode(data) {
+        let msg = match dimos_msgs::tf2_msgs::TFMessage::decode(data) {
             Ok(msg) => msg,
             Err(e) => {
                 crate::error_throttled!(
@@ -881,12 +881,12 @@ mod tests {
         x: f64,
         quat: (f64, f64, f64, f64),
     ) -> Vec<u8> {
-        use lcm_msgs::geometry_msgs::{
+        use dimos_msgs::geometry_msgs::{
             Quaternion as LQuat, Transform as LTransform, TransformStamped, Vector3 as LVec3,
         };
-        use lcm_msgs::std_msgs::{Header, Time};
+        use dimos_msgs::std_msgs::{Header, Time};
         let (x_q, y_q, z_q, w_q) = quat;
-        lcm_msgs::tf2_msgs::TFMessage {
+        dimos_msgs::tf2_msgs::TFMessage {
             transforms: vec![TransformStamped {
                 header: Header {
                     seq: 0,
@@ -1068,16 +1068,16 @@ mod tests {
 
     #[test]
     fn tf_route_decodes_into_graph() {
-        use lcm_msgs::geometry_msgs::{
+        use dimos_msgs::geometry_msgs::{
             Quaternion as LQuat, Transform as LTransform, Vector3 as LVec3,
         };
-        use lcm_msgs::std_msgs::{Header, Time};
-        use lcm_msgs::tf2_msgs::TFMessage;
+        use dimos_msgs::std_msgs::{Header, Time};
+        use dimos_msgs::tf2_msgs::TFMessage;
 
         let (tx, _rx) = mpsc::channel(8);
         let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx);
         let msg = TFMessage {
-            transforms: vec![lcm_msgs::geometry_msgs::TransformStamped {
+            transforms: vec![dimos_msgs::geometry_msgs::TransformStamped {
                 header: Header {
                     seq: 0,
                     stamp: Time {

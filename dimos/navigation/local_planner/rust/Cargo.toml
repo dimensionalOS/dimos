@@ -18,7 +18,7 @@ required-features = ["module"]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "f31d362221046dddd855307486e36e5412b78e29", optional = true }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos", rev = "f31d362221046dddd855307486e36e5412b78e29", optional = true }
+dimos-msgs = { git = "https://github.com/dimensionalOS/dimos", rev = "f31d362221046dddd855307486e36e5412b78e29", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
@@ -27,7 +27,7 @@ validator = { version = "0.21", features = ["derive"], optional = true }
 [features]
 # Nothing by default: `module` is the native module that runs on the robot.
 default = []
-module = ["dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:validator"]
+module = ["dep:dimos-module", "dep:dimos-msgs", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:validator"]
 # `Emb::fixture()`, a test body for this crate and its dependants.
 test-bodies = []
 

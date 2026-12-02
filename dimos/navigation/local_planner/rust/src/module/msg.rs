@@ -18,10 +18,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dimos_module::{error_throttled, Output};
-use lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Vector3};
-use lcm_msgs::nav_msgs::Path;
-use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
+use dimos_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Vector3};
+use dimos_msgs::nav_msgs::Path;
+use dimos_msgs::sensor_msgs::{PointCloud2, PointField};
+use dimos_msgs::std_msgs::{Header, Time};
 
 /// A plan waypoint as the laws and the planner see it: `(x, y, yaw)`.
 pub type State = [f64; 3];
@@ -172,8 +172,8 @@ pub fn path_stamps(path: &Path) -> Vec<f64> {
 }
 
 /// A body-frame twist, the only shape either module publishes.
-pub fn twist(vx: f64, vy: f64, wz: f64) -> lcm_msgs::geometry_msgs::Twist {
-    lcm_msgs::geometry_msgs::Twist {
+pub fn twist(vx: f64, vy: f64, wz: f64) -> dimos_msgs::geometry_msgs::Twist {
+    dimos_msgs::geometry_msgs::Twist {
         linear: Vector3 {
             x: vx,
             y: vy,

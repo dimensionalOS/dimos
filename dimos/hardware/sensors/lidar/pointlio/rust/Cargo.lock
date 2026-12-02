@@ -531,7 +531,7 @@ dependencies = [
  "async-channel",
  "dimos-lcm",
  "dimos-module-macros",
- "lcm-msgs",
+ "dimos-msgs",
  "nalgebra",
  "rayon",
  "serde",
@@ -560,7 +560,7 @@ name = "dimos-pointlio"
 version = "0.1.0"
 dependencies = [
  "dimos-module",
- "lcm-msgs",
+ "dimos-msgs",
  "livox-wire",
  "pointlio-core",
  "serde",
@@ -1290,7 +1290,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
-name = "lcm-msgs"
+name = "dimos-msgs"
 version = "0.1.0"
 source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
 dependencies = [

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use dimos_module::{run_with_transport, Input, Module, Output};
-use lcm_msgs::geometry_msgs::{Twist, Vector3};
+use dimos_msgs::geometry_msgs::{Twist, Vector3};
 use tokio::time::{interval, Duration};
 
 #[derive(Module)]

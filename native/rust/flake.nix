@@ -53,7 +53,7 @@
 
         module = crateOf "dimos-module";
         macros = crateOf "dimos-module-macros";
-        msgs = crateOf "lcm-msgs";
+        msgs = crateOf "dimos-msgs";
       in {
         packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" [ module.lint macros.lint msgs.lint ];
         packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" [ module.tests macros.tests msgs.tests ];

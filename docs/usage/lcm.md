@@ -5,7 +5,7 @@ dimOS uses [LCM (Lightweight Communications and Marshalling)](https://github.com
 The LCM project provides pubsub clients and code generators for many languages. For us the power of LCM is its message definition format, multi-language classes that encode themselves to a compact binary format. This means LCM messages can be sent over any transport (WebSocket, SSH, shared memory, etc.) between differnt programming languages.
 
 Our messages are ported from ROS (they are structurally compatible in order to facilitate easy communication to ROS if needed)
-The message definitions live in `dimos/messages/lcm/`, and [`dimos/messages/tools/generate.py`](/dimos/messages/tools/generate.py) generates the [Python](/dimos/messages/python/), [C++](/dimos/messages/cpp/) and [Rust](/native/rust/lcm-msgs/) code from them.
+The message definitions live in `dimos/messages/lcm/`, and [`dimos/messages/tools/generate.py`](/dimos/messages/tools/generate.py) generates the [Python](/dimos/messages/python/), [C++](/dimos/messages/cpp/) and [Rust](/native/rust/dimos-msgs/) code from them.
 
 Our LCM implementation [outperformed ROS for most payload sizes in earlier local benchmarks](/docs/usage/transports/index.md#benchmarks).
 

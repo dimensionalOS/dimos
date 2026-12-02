@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Twist, Vector3};
-use lcm_msgs::std_msgs::{Header, Time};
+use dimos_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Twist, Vector3};
+use dimos_msgs::std_msgs::{Header, Time};
 
 #[test]
 fn test_vector3_encode_decode_roundtrip() {

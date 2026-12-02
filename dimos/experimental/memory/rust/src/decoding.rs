@@ -13,17 +13,17 @@
 // limitations under the License.
 
 use anyhow::{Context, Result};
-use lcm_msgs::foxglove_msgs::CompressedVideo;
-use lcm_msgs::geometry_msgs::{
+use dimos_msgs::foxglove_msgs::CompressedVideo;
+use dimos_msgs::geometry_msgs::{
     PointStamped, PoseStamped, PoseWithCovarianceStamped, TwistStamped, TwistWithCovarianceStamped,
     WrenchStamped,
 };
-use lcm_msgs::nav_msgs::{OccupancyGrid, Odometry, Path};
-use lcm_msgs::sensor_msgs::{
+use dimos_msgs::nav_msgs::{OccupancyGrid, Odometry, Path};
+use dimos_msgs::sensor_msgs::{
     CameraInfo, CompressedImage, Image, Imu, JointState, Joy, PointCloud2,
 };
-use lcm_msgs::tf2_msgs::TFMessage;
-use lcm_msgs::vision_msgs::{Detection2D, Detection2DArray, Detection3D, Detection3DArray};
+use dimos_msgs::tf2_msgs::TFMessage;
+use dimos_msgs::vision_msgs::{Detection2D, Detection2DArray, Detection3D, Detection3DArray};
 
 use crate::{Codec, StreamConfig, IMAGE_PAYLOAD_TYPE};
 
@@ -57,7 +57,7 @@ pub(crate) fn decode(
             "JSON codec requires std_msgs.String"
         );
         let message =
-            lcm_msgs::std_msgs::String::decode(data).context("invalid String envelope")?;
+            dimos_msgs::std_msgs::String::decode(data).context("invalid String envelope")?;
         let document: serde_json::Value =
             serde_json::from_str(&message.data).context("invalid JSON document")?;
         let ts = if let Some(field) = &stream.timestamp_field {
@@ -190,7 +190,7 @@ pub(crate) fn header_timestamp(sec: i32, nsec: i32, fallback: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lcm_msgs::std_msgs::String as LcmString;
+    use dimos_msgs::std_msgs::String as LcmString;
 
     fn json_stream(field: Option<&str>) -> StreamConfig {
         StreamConfig {

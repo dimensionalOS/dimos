@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use lcm_msgs::sensor_msgs::Image;
+use dimos_msgs::sensor_msgs::Image;
 use tokio::time::{sleep, Duration};
 
 #[native_config]

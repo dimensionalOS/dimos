@@ -14,9 +14,9 @@
 
 //! Round-trip encode/decode tests for generated LCM types.
 
-use lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
-use lcm_msgs::sensor_msgs::Imu;
-use lcm_msgs::std_msgs::Header;
+use dimos_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
+use dimos_msgs::sensor_msgs::Imu;
+use dimos_msgs::std_msgs::Header;
 
 #[test]
 fn vector3_round_trip() {
@@ -54,7 +54,7 @@ fn pose_round_trip() {
 fn header_with_string_round_trip() {
     let original = Header {
         seq: 42,
-        stamp: lcm_msgs::std_msgs::Time {
+        stamp: dimos_msgs::std_msgs::Time {
             sec: 1234,
             nsec: 5678,
         },

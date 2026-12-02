@@ -4,13 +4,13 @@ Three crates:
 
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
-- **`lcm-msgs`**: the message types, generated from `dimos/messages/lcm` by `python -m dimos.messages.tools.generate`.
+- **`dimos-msgs`**: the message types, generated from `dimos/messages/lcm` by `python -m dimos.messages.tools.generate`.
 
 ## Writing a module
 
 ```rust
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use lcm_msgs::geometry_msgs::Twist;
+use dimos_msgs::geometry_msgs::Twist;
 
 #[native_config]
 struct MyConfig {

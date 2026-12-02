@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use lcm_msgs::geometry_msgs::{Twist, Vector3};
+use dimos_msgs::geometry_msgs::{Twist, Vector3};
 
 #[native_config]
 struct PongConfig {

@@ -16,7 +16,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lcm_msgs::std_msgs::Time;
+use dimos_msgs::std_msgs::Time;
 
 /// The wall clock as a message stamp.
 pub fn now() -> Time {

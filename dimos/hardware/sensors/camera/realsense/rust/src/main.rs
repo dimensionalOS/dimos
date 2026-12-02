@@ -29,9 +29,9 @@ use dimos_module::nalgebra::{
     Isometry3, Matrix3, Quaternion, Rotation3, Translation3, UnitQuaternion, Vector3,
 };
 use dimos_module::{native_config, run_with_transport, Module, Output, Tf, Transform};
-use lcm_msgs::geometry_msgs::{Quaternion as QuaternionMsg, Vector3 as Vector3Msg};
-use lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2, PointField, RegionOfInterest};
-use lcm_msgs::std_msgs::{Header, Time};
+use dimos_msgs::geometry_msgs::{Quaternion as QuaternionMsg, Vector3 as Vector3Msg};
+use dimos_msgs::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2, PointField, RegionOfInterest};
+use dimos_msgs::std_msgs::{Header, Time};
 use realsense_rust::base::{Rs2Extrinsics, Rs2Intrinsics};
 use realsense_rust::config::Config as RsConfig;
 use realsense_rust::context::Context;

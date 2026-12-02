@@ -15,7 +15,7 @@
 use std::io::Write;
 
 use anyhow::{anyhow, Context, Result};
-use lcm_msgs::sensor_msgs::Image;
+use dimos_msgs::sensor_msgs::Image;
 use lz4_flex::frame::FrameEncoder;
 use turbojpeg::{PixelFormat, Subsamp};
 

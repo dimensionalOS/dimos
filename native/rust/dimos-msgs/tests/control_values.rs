@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use lcm_msgs::control_msgs::ControlValues;
+use dimos_msgs::control_msgs::ControlValues;
 
 #[test]
 fn control_values_matches_python_wire_fixture() {

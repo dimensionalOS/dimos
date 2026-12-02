@@ -16,7 +16,7 @@
 //! projection both assume straight lines stay straight.
 
 use depth2depth::Pinhole;
-use lcm_msgs::sensor_msgs::CameraInfo;
+use dimos_msgs::sensor_msgs::CameraInfo;
 use rayon::prelude::*;
 
 /// Pinhole + distortion, as it arrives in a `CameraInfo`.
