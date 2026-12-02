@@ -69,20 +69,8 @@ class TfModule(Module):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        if self.config.skip_tf_checks:
-            return
-        # The port stays the plain IO Module bound; only its publish is wrapped with the edge check.
-        publish = self.tf.publish
-
-        def checked_publish(msg: TFMessage) -> None:
-            for t in msg.transforms:
-                if (t.frame_id, t.child_frame_id) not in self.tf_edge_ids:
-                    raise ValueError(
-                        f"{self.config.instance_name or type(self).__name__} publishes undeclared tf edge ({t.frame_id!r}, {t.child_frame_id!r}); add it to tf_edges"
-                    )
-            publish(msg)
-
-        self.tf.publish = checked_publish  # type: ignore[method-assign]
+        if not self.config.skip_tf_checks:
+            self.tf = _DeclaredEdgesIO(TFMessage, "tf", self)
 
     @cached_property
     def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
@@ -193,6 +181,20 @@ class TfModule(Module):
             frames=self.tf_frames.values(),
             module_name=self.config.instance_name or type(self).__name__,
         )
+
+
+class _DeclaredEdgesIO(IO[TFMessage]):
+    """A TfModule's ``tf`` port: publishing an edge outside its ``tf_edges`` raises."""
+
+    owner: TfModule
+
+    def publish(self, msg: TFMessage) -> None:
+        for t in msg.transforms:
+            if (t.frame_id, t.child_frame_id) not in self.owner.tf_edge_ids:
+                raise ValueError(
+                    f"{self.owner.config.instance_name or type(self.owner).__name__} publishes undeclared tf edge ({t.frame_id!r}, {t.child_frame_id!r}); add it to tf_edges"
+                )
+        super().publish(msg)
 
 
 def _frame_ids(local: dict[str, str], shared: dict[str, str], prefix: str) -> dict[str, str]:
