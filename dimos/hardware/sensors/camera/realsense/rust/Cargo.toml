@@ -33,7 +33,7 @@ infrared_left_camera_info = "sensor_msgs.CameraInfo"
 infrared_right_camera_info = "sensor_msgs.CameraInfo"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "72bcb184079afb03a41abb842f787426abe169a0" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "a1d83cfd6af9ab2e65bf1b806de05fc25a278d32" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 realsense-rust = "1.3"
 realsense-sys = "2.56"
