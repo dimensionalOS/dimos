@@ -14,7 +14,7 @@
 
 use std::io::Write;
 
-use crate::sensor_msgs::Image;
+use crate::lcm_msgs::sensor_msgs::Image;
 use anyhow::{anyhow, Context, Result};
 use lz4_flex::frame::FrameEncoder;
 use turbojpeg::{PixelFormat, Subsamp};

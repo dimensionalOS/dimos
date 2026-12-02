@@ -5,12 +5,12 @@ Two crates:
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
 
-Message types come from `dimos_module::messages!`, which generates the types a crate names (and everything they include) from `dimos/messages/<pkg>/<Type>.lcm` at compile time. Call it once at the crate root; each package lands as `crate::<pkg>`. Types dimos-module's own APIs take (tf, point clouds, stamps) are re-exported from `dimos_module::msgs`.
+Message types come from `dimos_module::messages!`, which generates the types a crate names (and everything they include) from `dimos/messages/<pkg>/<Type>.lcm` at compile time. Call it once at the crate root; its packages land under `crate::lcm_msgs`, e.g. `crate::lcm_msgs::geometry_msgs`. Types dimos-module's own APIs take (tf, point clouds, stamps) are re-exported from `dimos_module::lcm_msgs`.
 
 ```rust
 dimos_module::messages!(geometry_msgs::Twist, nav_msgs::Odometry);
 
-use crate::geometry_msgs::Twist;
+use crate::lcm_msgs::geometry_msgs::Twist;
 ```
 
 ### Your own messages
@@ -32,7 +32,7 @@ struct Waypoint
 ```rust
 dimos_module::messages!(geometry_msgs::Twist, "msgs/Waypoint.lcm");
 
-use crate::my_robot_msgs::Waypoint;
+use crate::lcm_msgs::my_robot_msgs::Waypoint;
 ```
 
 A type with the same `package.Name` as a dimos message is a compile error.
@@ -42,7 +42,7 @@ A type with the same `package.Name` as a dimos message is a compile error.
 ```rust
 dimos_module::messages!(geometry_msgs::Twist);
 
-use crate::geometry_msgs::Twist;
+use crate::lcm_msgs::geometry_msgs::Twist;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 
 #[native_config]

@@ -20,9 +20,9 @@ dimos_module::messages!(
     std_msgs::Header
 );
 
-use crate::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
-use crate::sensor_msgs::Imu;
-use crate::std_msgs::Header;
+use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseWithCovariance, Quaternion, Vector3};
+use crate::lcm_msgs::sensor_msgs::Imu;
+use crate::lcm_msgs::std_msgs::Header;
 
 #[test]
 fn vector3_round_trip() {
@@ -60,7 +60,7 @@ fn pose_round_trip() {
 fn header_with_string_round_trip() {
     let original = Header {
         seq: 42,
-        stamp: crate::std_msgs::Time {
+        stamp: crate::lcm_msgs::std_msgs::Time {
             sec: 1234,
             nsec: 5678,
         },
@@ -141,7 +141,7 @@ fn hash_mismatch_returns_error() {
 #[test]
 fn types_dimos_module_takes_are_shared_not_copied() {
     // Header is one of dimos-module's own types, so messages! re-exports it.
-    let header: dimos_module::msgs::std_msgs::Header = Header::default();
+    let header: dimos_module::lcm_msgs::std_msgs::Header = Header::default();
     let original = PoseWithCovariance::default();
     assert_eq!(header, Header::default());
     assert_eq!(

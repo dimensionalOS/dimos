@@ -15,7 +15,7 @@
 //! Reading a `PointCloud2` off the wire. Every wire count is signed and untrusted, so each
 //! is range-checked before it indexes; a malformed cloud is an `ExtractError`, never a panic.
 
-use crate::msgs::sensor_msgs::{PointCloud2, PointField};
+use crate::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtractError(pub &'static str);
@@ -100,7 +100,7 @@ fn read_f32_le(buf: &[u8], off: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::msgs::std_msgs::Header;
+    use crate::lcm_msgs::std_msgs::Header;
 
     /// An xyz float32 cloud, the shape the raytracer publishes.
     fn cloud_of(points: &[[f32; 3]]) -> PointCloud2 {

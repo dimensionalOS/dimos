@@ -14,7 +14,7 @@
 
 dimos_module::messages!(sensor_msgs::Image);
 
-use crate::sensor_msgs::Image;
+use crate::lcm_msgs::sensor_msgs::Image;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use tokio::time::{sleep, Duration};
 

@@ -28,8 +28,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::sensor_msgs::{CameraInfo, CompressedImage, PointCloud2, PointField};
-use crate::std_msgs::{Header, Time};
+use crate::lcm_msgs::sensor_msgs::{CameraInfo, CompressedImage, PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use depth2depth::{
     Anchor, Calibration, CalibrationConfig, CloudOptions, Config as ModelConfig, Depth2Depth,
 };

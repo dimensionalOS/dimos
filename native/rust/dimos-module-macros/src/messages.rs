@@ -552,13 +552,13 @@ impl Registry {
         Ok(())
     }
 
-    /// `pub mod <pkg>` per loaded package; `shared` types are re-exported from `::dimos_module::msgs`.
+    /// `pub mod lcm_msgs` holding a `pub mod <pkg>` per loaded package; `shared` types are re-exported from `::dimos_module::lcm_msgs`.
     fn generate(&self, shared: &BTreeSet<String>) -> TokenStream2 {
         let mut packages: BTreeMap<&str, Vec<&LcmStruct>> = BTreeMap::new();
         for s in self.structs.values() {
             packages.entry(s.package.as_str()).or_default().push(s);
         }
-        let mut out = String::new();
+        let mut out = String::from("pub mod lcm_msgs {\n");
         for (package, structs) in &packages {
             let _ = writeln!(
                 out,
@@ -566,7 +566,11 @@ impl Registry {
             );
             for s in structs {
                 if shared.contains(&s.full_name()) {
-                    let _ = writeln!(out, "pub use ::dimos_module::msgs::{package}::{};", s.name);
+                    let _ = writeln!(
+                        out,
+                        "pub use ::dimos_module::lcm_msgs::{package}::{};",
+                        s.name
+                    );
                     continue;
                 }
                 let snake = to_snake_case(&s.name);
@@ -575,6 +579,7 @@ impl Registry {
             }
             out.push_str("}\n");
         }
+        out.push_str("}\n");
         out.parse()
             .expect("dimos_module::messages! generated code that does not tokenize")
     }
@@ -1240,6 +1245,29 @@ mod tests {
         .is_ok());
         assert!(expand(quote!(PoseStamped), false).is_err());
         assert!(expand(quote!(geometry_msgs::Missing), false).is_err());
+    }
+
+    #[test]
+    fn packages_land_under_lcm_msgs() {
+        let file =
+            syn::parse2::<syn::File>(expand(quote!(geometry_msgs::PoseStamped), false).unwrap())
+                .unwrap();
+        let [syn::Item::Mod(lcm_msgs)] = file.items.as_slice() else {
+            panic!("expected one top-level module");
+        };
+        assert_eq!(lcm_msgs.ident, "lcm_msgs");
+        let packages: Vec<String> = lcm_msgs
+            .content
+            .as_ref()
+            .unwrap()
+            .1
+            .iter()
+            .filter_map(|item| match item {
+                syn::Item::Mod(m) => Some(m.ident.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(packages, ["geometry_msgs", "std_msgs"]);
     }
 
     /// A fresh dir under the system temp dir with `files` written into it.

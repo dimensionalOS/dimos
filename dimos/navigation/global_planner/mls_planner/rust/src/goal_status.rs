@@ -17,8 +17,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::actionlib_msgs::{GoalID, GoalStatus};
-use crate::std_msgs::Time;
+use crate::lcm_msgs::actionlib_msgs::{GoalID, GoalStatus};
+use crate::lcm_msgs::std_msgs::Time;
 use crate::voxel::Xyz;
 use dimos_module::{error_throttled, Output};
 

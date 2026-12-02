@@ -17,10 +17,10 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Vector3};
-use crate::nav_msgs::Path;
-use crate::sensor_msgs::{PointCloud2, PointField};
-use crate::std_msgs::{Header, Time};
+use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Vector3};
+use crate::lcm_msgs::nav_msgs::Path;
+use crate::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::{error_throttled, Output};
 
 /// A plan waypoint as the laws and the planner see it: `(x, y, yaw)`.
@@ -172,8 +172,8 @@ pub fn path_stamps(path: &Path) -> Vec<f64> {
 }
 
 /// A body-frame twist, the only shape either module publishes.
-pub fn twist(vx: f64, vy: f64, wz: f64) -> crate::geometry_msgs::Twist {
-    crate::geometry_msgs::Twist {
+pub fn twist(vx: f64, vy: f64, wz: f64) -> crate::lcm_msgs::geometry_msgs::Twist {
+    crate::lcm_msgs::geometry_msgs::Twist {
         linear: Vector3 {
             x: vx,
             y: vy,

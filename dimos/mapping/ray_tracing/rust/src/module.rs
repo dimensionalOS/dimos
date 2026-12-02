@@ -15,11 +15,11 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use crate::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
+use crate::lcm_msgs::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
+use crate::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::mapper::{register, Mapper, Pose};
 use crate::region_viz::{pack_cell, RegionSweep};
-use crate::sensor_msgs::{PointCloud2, PointField};
-use crate::std_msgs::{Header, Time};
 use crate::voxel_ray_tracer::{
     non_premap_voxels, partition_seed, region_at, region_of, Cell, ChunkKey, Config, Cylinder,
     SeedPartition, SeedRegion, VoxelFlags, VoxelKey,

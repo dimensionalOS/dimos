@@ -14,7 +14,7 @@
 
 dimos_module::messages!(geometry_msgs::Twist, geometry_msgs::Vector3);
 
-use crate::geometry_msgs::{Twist, Vector3};
+use crate::lcm_msgs::geometry_msgs::{Twist, Vector3};
 use dimos_module::{run_with_transport, Input, Module, Output};
 use tokio::time::{interval, Duration};
 

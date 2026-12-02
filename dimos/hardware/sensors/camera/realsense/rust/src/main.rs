@@ -38,9 +38,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::geometry_msgs::{Quaternion as QuaternionMsg, Vector3 as Vector3Msg};
-use crate::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2, PointField, RegionOfInterest};
-use crate::std_msgs::{Header, Time};
+use crate::lcm_msgs::geometry_msgs::{Quaternion as QuaternionMsg, Vector3 as Vector3Msg};
+use crate::lcm_msgs::sensor_msgs::{
+    CameraInfo, Image, Imu, PointCloud2, PointField, RegionOfInterest,
+};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::nalgebra::{
     Isometry3, Matrix3, Quaternion, Rotation3, Translation3, UnitQuaternion, Vector3,
 };

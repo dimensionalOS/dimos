@@ -19,7 +19,7 @@ dimos_module::messages!(
     "tests/fixtures/my_robot_msgs/Waypoint.lcm"
 );
 
-use crate::my_robot_msgs::{Route, Waypoint};
+use crate::lcm_msgs::my_robot_msgs::{Route, Waypoint};
 
 // From lcm-gen --python on the same fixtures (with dimos/messages' Header, Time, Pose, Point, Quaternion).
 const PYTHON_WAYPOINT_FINGERPRINT: u64 = 0xd0e6035366d98aa7;
@@ -72,7 +72,7 @@ fn local_messages_round_trip() {
 
 #[test]
 fn dimos_types_they_include_land_in_their_own_packages() {
-    let header: crate::std_msgs::Header = route().waypoints[0].header.clone();
+    let header: crate::lcm_msgs::std_msgs::Header = route().waypoints[0].header.clone();
     assert_eq!(header.frame_id, "map");
-    let _pose: crate::geometry_msgs::Pose = Waypoint::default().pose;
+    let _pose: crate::lcm_msgs::geometry_msgs::Pose = Waypoint::default().pose;
 }

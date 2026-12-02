@@ -15,7 +15,7 @@
 //! A wide-angle frame resampled to a pinhole one: Depth Anything and the lidar
 //! projection both assume straight lines stay straight.
 
-use crate::sensor_msgs::CameraInfo;
+use crate::lcm_msgs::sensor_msgs::CameraInfo;
 use depth2depth::Pinhole;
 use rayon::prelude::*;
 

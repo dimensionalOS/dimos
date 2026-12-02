@@ -19,7 +19,7 @@ use syn::{parse_macro_input, Data, DeriveInput, Field, Fields, Ident, Path, Type
 
 mod messages;
 
-/// `messages!(geometry_msgs::PoseStamped, ...)`: one `pub mod <pkg>` per package with those types and all they include, generated from dimos/messages; call it once per crate.
+/// `messages!(geometry_msgs::PoseStamped, ...)`: `pub mod lcm_msgs` with one `pub mod <pkg>` per package with those types and all they include, generated from dimos/messages; call it once per crate.
 #[proc_macro]
 pub fn messages(input: TokenStream) -> TokenStream {
     match messages::expand(input.into(), false) {

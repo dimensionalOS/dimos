@@ -32,8 +32,8 @@ dimos_module::messages!(
 
 mod msg_convert;
 
-use crate::nav_msgs::Odometry;
-use crate::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2};
+use crate::lcm_msgs::nav_msgs::Odometry;
+use crate::lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2};
 use dim_slam::{
     CameraConfig, DimSlamCore, DimSlamCoreConfig, ImuConfig, InitialStds, SourceConfig,
 };

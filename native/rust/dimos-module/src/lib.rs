@@ -18,7 +18,6 @@ extern crate self as dimos_module;
 pub mod lcm;
 pub mod log;
 pub mod module;
-pub mod msgs;
 pub mod pointcloud;
 pub mod tf;
 pub mod time;
@@ -35,6 +34,13 @@ pub use workers::worker_pool;
 pub use zenoh::ZenohTransport;
 
 pub use nalgebra;
+
+// `lcm_msgs`: the messages dimos-module's APIs take (tf, point clouds, stamps); module crates re-export these.
+dimos_module_macros::__dimos_module_messages!(
+    sensor_msgs::PointCloud2,
+    std_msgs::Time,
+    tf2_msgs::TFMessage
+);
 
 /// For code `messages!` generates.
 #[doc(hidden)]

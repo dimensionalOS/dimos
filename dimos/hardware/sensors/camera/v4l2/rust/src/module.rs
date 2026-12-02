@@ -17,8 +17,8 @@
 
 use std::time::{Duration, Instant};
 
-use crate::sensor_msgs::CompressedImage;
-use crate::std_msgs::{Header, Time};
+use crate::lcm_msgs::sensor_msgs::CompressedImage;
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::{native_config, Module, Output};
 use tracing::{info, warn};
 

@@ -14,7 +14,7 @@
 
 dimos_module::messages!(control_msgs::ControlValues);
 
-use crate::control_msgs::ControlValues;
+use crate::lcm_msgs::control_msgs::ControlValues;
 
 #[test]
 fn control_values_matches_python_wire_fixture() {

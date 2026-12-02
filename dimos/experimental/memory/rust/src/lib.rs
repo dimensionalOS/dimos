@@ -485,9 +485,9 @@ fn write_ready(
 mod tests {
     use std::io::Read;
 
-    use crate::sensor_msgs::{Image, Imu};
-    use crate::std_msgs::{Header, Time};
-    use crate::tf2_msgs::TFMessage;
+    use crate::lcm_msgs::sensor_msgs::{Image, Imu};
+    use crate::lcm_msgs::std_msgs::{Header, Time};
+    use crate::lcm_msgs::tf2_msgs::TFMessage;
     use lz4_flex::frame::FrameDecoder;
     use rusqlite::Connection;
     use tempfile::NamedTempFile;
@@ -559,10 +559,10 @@ mod tests {
 
     #[test]
     fn tf_batches_become_individually_timestamped_observations() {
-        let mut first = crate::geometry_msgs::TransformStamped::default();
+        let mut first = crate::lcm_msgs::geometry_msgs::TransformStamped::default();
         first.header.stamp = Time { sec: 10, nsec: 5 };
         first.child_frame_id = "first".to_string();
-        let mut second = crate::geometry_msgs::TransformStamped::default();
+        let mut second = crate::lcm_msgs::geometry_msgs::TransformStamped::default();
         second.header.stamp = Time { sec: 20, nsec: 7 };
         second.child_frame_id = "second".to_string();
         let message = TFMessage {
@@ -844,7 +844,7 @@ mod tests {
     #[test]
     fn json_storage_is_portable_and_keeps_both_timestamps() {
         let text = r#"{"sent":12.5,"label":"拿起积木"}"#;
-        let message = crate::std_msgs::String { data: text.into() };
+        let message = crate::lcm_msgs::std_msgs::String { data: text.into() };
         let schema = serde_json::json!({"type":"object","properties":{"sent":{"type":"number"}}});
         let stream = Arc::new(StreamConfig {
             port: "events".into(),

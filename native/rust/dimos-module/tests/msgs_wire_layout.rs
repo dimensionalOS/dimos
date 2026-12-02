@@ -16,8 +16,8 @@
 
 dimos_module::messages!(geometry_msgs::PoseStamped, geometry_msgs::Twist);
 
-use crate::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Twist, Vector3};
-use crate::std_msgs::{Header, Time};
+use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Twist, Vector3};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 
 #[test]
 fn test_vector3_encode_decode_roundtrip() {

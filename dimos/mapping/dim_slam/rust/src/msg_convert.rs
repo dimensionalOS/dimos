@@ -14,10 +14,10 @@
 //
 // LCM messages in and out of the dim_slam library's plain types.
 
-use crate::geometry_msgs;
-use crate::nav_msgs::Odometry;
-use crate::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2, PointField};
-use crate::std_msgs::{Header, Time};
+use crate::lcm_msgs::geometry_msgs;
+use crate::lcm_msgs::nav_msgs::Odometry;
+use crate::lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use dim_slam::nalgebra::{Isometry3, Matrix6, Quaternion, Translation3, UnitQuaternion, Vector3};
 use dim_slam::{CameraModel, ImageFrame, ImuSample, OdometryEstimate, PointCloud, Twist};
 use dimos_module::{Tf, Transform};

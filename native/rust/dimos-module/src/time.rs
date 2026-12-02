@@ -16,7 +16,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::msgs::std_msgs::Time;
+use crate::lcm_msgs::std_msgs::Time;
 
 /// The wall clock as a message stamp.
 pub fn now() -> Time {
