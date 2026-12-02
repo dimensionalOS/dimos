@@ -17,7 +17,6 @@ from pathlib import Path
 import re
 import subprocess
 import threading
-import time
 from typing import IO
 
 from dimos.constants import DIMOS_PROJECT_ROOT
@@ -45,6 +44,8 @@ class DimSimProcess:
         self.zenoh_key = zenoh_key
         self.process: subprocess.Popen[bytes] | None = None
         self._ready = threading.Event()
+        # Set by the ready line, or by the child's stdout closing as it exits.
+        self._woken = threading.Event()
         # A stop and a cancelled start's cleanup may stop it at once.
         self._stop_lock = threading.Lock()
 
@@ -96,6 +97,7 @@ class DimSimProcess:
         if cancel is not None and cancel.is_set():
             return
         self._ready.clear()
+        self._woken.clear()
         # The simulator joins the stack's zenoh network with the stack's own settings.
         zenoh_config = str(make_zenoh_config(ZenohConfig().to_wire()))
         env = {**os.environ, "DIMSIM_ZENOH_CONFIG": zenoh_config}
@@ -127,22 +129,19 @@ class DimSimProcess:
         # stop() from another thread clears self.process.
         process = self.process
         assert process is not None
-        deadline = time.monotonic() + timeout
-        while not self._ready.wait(0.5):
-            if cancel is not None and cancel.is_set():
-                return
-            code = process.poll()
-            if code is not None:
-                raise RuntimeError(
-                    f"DimSim exited with code {code} before reporting ready; "
-                    "see the '[dimsim err]' log lines above."
-                )
-            if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    f"DimSim did not report ready within {timeout:.0f} s. A cold start builds "
-                    "the frontend and launches Chromium inside this window; run "
-                    "bin/dimsim-prepare first or raise --go2connection.dimsim.ready-timeout."
-                )
+        if not self._woken.wait(timeout):
+            raise TimeoutError(
+                f"DimSim did not report ready within {timeout:.0f} s. A cold start builds "
+                "the frontend and launches Chromium inside this window; run "
+                "bin/dimsim-prepare first or raise --go2connection.dimsim.ready-timeout."
+            )
+        # A cancelled start's stop() kills the child, which also wakes the wait.
+        if self._ready.is_set() or (cancel is not None and cancel.is_set()):
+            return
+        raise RuntimeError(
+            f"DimSim exited with code {process.wait()} before reporting ready; "
+            "see the '[dimsim err]' log lines above."
+        )
 
     def stop(self) -> None:
         with self._stop_lock:
@@ -178,9 +177,12 @@ class DimSimProcess:
                         logger.info(f"[dimsim {label}] {line}")
                         if _READY_LINE.match(line):
                             self._ready.set()
+                            self._woken.set()
             except ValueError:
                 # stop() closes the pipe from another thread.
                 pass
+            if label == "out":
+                self._woken.set()
 
         for stream, label in [
             (self.process.stdout, "out"),

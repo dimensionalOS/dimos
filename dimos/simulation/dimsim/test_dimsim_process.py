@@ -105,7 +105,8 @@ def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:
 def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
     proc = fake_dimsim("import time\ntime.sleep(30)\n")
     cancel = threading.Event()
-    timer = threading.Timer(0.2, cancel.set)
+    # A cancelled start's caller sets cancel, then stops the child.
+    timer = threading.Timer(0.2, lambda: (cancel.set(), proc.stop()))
     timer.start()
     began = time.monotonic()
     try:

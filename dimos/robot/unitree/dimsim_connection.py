@@ -14,7 +14,6 @@
 
 from contextlib import ExitStack
 import threading
-import time
 from typing import Any
 import uuid
 
@@ -69,6 +68,7 @@ class DimSimConnection:
             (ZenohTransport(f"{self.zenoh_key}/color_image", Image), self._video),
             (ZenohTransport(f"{self.zenoh_key}/lidar", PointCloud2), self._lidar),
         ]
+        # Set by the first odom, or by stop() to end a start waiting for it.
         self._first_odom = threading.Event()
         # Set by stop() to cut a start short.
         self._stopping = threading.Event()
@@ -102,7 +102,9 @@ class DimSimConnection:
                 resources.callback(self._dimsim_process.stop)
                 try:
                     self._dimsim_process.start(self._stopping)
-                    got_odom = not self.config.headless or self._wait_first_odom()
+                    got_odom = not self.config.headless or self._first_odom.wait(
+                        _FIRST_ODOM_TIMEOUT
+                    )
                 except Exception:
                     # A start that stop() killed may fail; that is the stop.
                     if self._stopping.is_set():
@@ -131,18 +133,11 @@ class DimSimConnection:
             with self._command_lock:
                 self._command_ready = False
                 self._stopping.set()
+                self._first_odom.set()
                 resources, self._resources = self._resources, None
             self._dimsim_process.stop()
             if resources is not None:
                 resources.close()
-
-    def _wait_first_odom(self) -> bool:
-        """True once odom arrives; False on timeout, or at once when stop() is called."""
-        deadline = time.monotonic() + _FIRST_ODOM_TIMEOUT
-        while not self._stopping.is_set() and time.monotonic() < deadline:
-            if self._first_odom.wait(0.1):
-                return True
-        return False
 
     def lidar_stream(self) -> Observable[PointCloud2]:
         return self._lidar

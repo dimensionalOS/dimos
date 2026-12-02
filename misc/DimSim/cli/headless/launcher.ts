@@ -144,6 +144,12 @@ export class BrowserLifecycle {
 
 // ── Single-page launcher ─────────────────────────────────────────────────
 
+/** The page's engine is up, its eval harness registered, and its control socket open. */
+function _pageReady(): boolean {
+  const w = window as unknown as { __dimosReady?: boolean; __dimosBridge?: { _connected?: boolean } };
+  return w.__dimosReady === true && w.__dimosBridge?._connected === true;
+}
+
 export async function launchHeadless(lifecycle: BrowserLifecycle, options: LaunchOptions): Promise<HeadlessInstance> {
   const { url, timeout = 30000, render = "cpu" } = options;
 
@@ -163,7 +169,7 @@ export async function launchHeadless(lifecycle: BrowserLifecycle, options: Launc
 
   await page.goto(url, { waitUntil: "load", timeout });
   await page.waitForFunction(
-    () => typeof (window as unknown as Record<string, unknown>).__dimosBridge !== "undefined",
+    _pageReady,
     undefined,
     { timeout },
   );
@@ -207,7 +213,7 @@ export async function launchMultiPage(lifecycle: BrowserLifecycle, options: Mult
     console.log(`[headless] Page ${i}: loading...`);
     await page.goto(pageUrl, { waitUntil: "load", timeout });
     await page.waitForFunction(
-      () => typeof (window as unknown as Record<string, unknown>).__dimosBridge !== "undefined",
+      _pageReady,
       undefined,
       { timeout },
     );
@@ -215,8 +221,7 @@ export async function launchMultiPage(lifecycle: BrowserLifecycle, options: Mult
 
     pages.push(page);
 
-    // Stagger launches to avoid GPU/CPU contention during scene load
-    if (i < numPages - 1) await new Promise((r) => setTimeout(r, 5000));
+    // Pages load one at a time: the next starts once this one is fully ready, avoiding GPU/CPU contention.
   }
 
   console.log(`[headless] All ${numPages} pages ready.`);

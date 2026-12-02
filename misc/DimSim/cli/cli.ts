@@ -275,7 +275,6 @@ async function run(browsers: BrowserLifecycle) {
         console.log(`[dimsim] Launching headless browser with ${numChannels} pages...`);
         const url = `http://localhost:${port}`;
         await launchMultiPage(browsers, { url, numPages: numChannels, render, timeout: 120_000 });
-        await new Promise((r) => setTimeout(r, 3000));
         console.log(`[dimsim] ${numChannels} headless pages ready. Zenoh bridge active.`);
       } else {
         console.log("[dimsim] Launching headless browser...");
@@ -286,7 +285,6 @@ async function run(browsers: BrowserLifecycle) {
           Deno.env.get("DIMSIM_HEADLESS_TIMEOUT") || "90000",
         );
         await launchHeadless(browsers, { url, timeout: headlessTimeout, render });
-        await new Promise((r) => setTimeout(r, 3000));
         console.log("[dimsim] Headless browser ready. Zenoh bridge active.");
       }
     } else {
@@ -399,7 +397,6 @@ async function run(browsers: BrowserLifecycle) {
 
       const url = `http://localhost:${port}`;
       const instance = await launchMultiPage(browsers, { url, numPages, timeout, render });
-      await new Promise((r) => setTimeout(r, 2000));
 
       const allResults = await runEvalsMultiPage({
         wsUrl, scenesRoot: SCENES_DIR,
@@ -426,7 +423,6 @@ async function run(browsers: BrowserLifecycle) {
     if (headless) {
       console.log("[dimsim] Launching headless browser…");
       const instance = await launchHeadless(browsers, { url, timeout, render });
-      await new Promise((r) => setTimeout(r, 3000));
 
       const results = await runEvals({ wsUrl, scenesRoot: SCENES_DIR, filterScene, filterWorkflow });
       if (outputFormat === "junit") console.log(toJunitXml(results));
