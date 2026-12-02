@@ -17,7 +17,6 @@ import asyncio
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from dimos_lcm.std_msgs import Bool
 from pydantic import Field
 
 from dimos.agents.annotation import skill
@@ -25,6 +24,7 @@ from dimos.agents.capabilities import CAP_MOVEMENT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.navigation.experimental.patrolling.constants import EXTRA_CLEARANCE

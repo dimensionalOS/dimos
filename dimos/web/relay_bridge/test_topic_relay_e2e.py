@@ -25,10 +25,10 @@ import threading
 from typing import Any
 
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
-from dimos_lcm.sensor_msgs import Image
 import pytest
 import zenoh
 
+from dimos.messages.python.sensor_msgs import Image
 from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.utils.asyncio_timeout import timeout
 from dimos.utils.deno import ensure_deno

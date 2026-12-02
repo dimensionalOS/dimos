@@ -21,7 +21,10 @@ that the dispatch removal had to preserve.
 
 import time
 
-from dimos_lcm.geometry_msgs import (
+import numpy as np
+import pytest
+
+from dimos.messages.python.geometry_msgs import (
     Point as LCMPoint,
     Pose as LCMPose,
     PoseWithCovariance as LCMPoseWithCovariance,
@@ -30,10 +33,7 @@ from dimos_lcm.geometry_msgs import (
     TwistWithCovariance as LCMTwistWithCovariance,
     Vector3 as LCMVector3,
 )
-from dimos_lcm.sensor_msgs import JointState as LCMJointState, Joy as LCMJoy
-import numpy as np
-import pytest
-
+from dimos.messages.python.sensor_msgs import JointState as LCMJointState, Joy as LCMJoy
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped

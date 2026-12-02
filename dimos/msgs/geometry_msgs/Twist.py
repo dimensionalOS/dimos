@@ -16,8 +16,7 @@ from __future__ import annotations
 
 from typing import Any, overload
 
-from dimos_lcm.geometry_msgs import Twist as LCMTwist
-
+from dimos.messages.python.geometry_msgs import Twist as LCMTwist
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
 

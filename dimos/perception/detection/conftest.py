@@ -17,9 +17,9 @@ import functools
 from typing import TypedDict
 from unittest import mock
 
-from dimos_lcm.visualization_msgs.MarkerArray import MarkerArray
 import pytest
 
+from dimos.messages.python.visualization_msgs.MarkerArray import MarkerArray
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image

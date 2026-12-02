@@ -19,11 +19,15 @@ from __future__ import annotations
 import time
 import uuid
 
-from dimos_lcm.vision_msgs import BoundingBox3D, ObjectHypothesis, ObjectHypothesisWithPose
 import pytest
 
 from dimos.core.transport import LCMTransport
 from dimos.core.transport_factory import make_transport
+from dimos.messages.python.vision_msgs import (
+    BoundingBox3D,
+    ObjectHypothesis,
+    ObjectHypothesisWithPose,
+)
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

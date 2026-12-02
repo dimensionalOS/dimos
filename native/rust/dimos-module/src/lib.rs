@@ -39,8 +39,7 @@ pub use zenoh::ZenohTransport;
 
 pub use nalgebra;
 
-// Re-export LcmOptions so callers don't need to depend on dimos-lcm directly.
-pub use dimos_lcm::LcmOptions;
+pub use lcm::LcmOptions;
 
 /// Run module `M` over the transport named by the `DIMOS_TRANSPORT` env var.
 ///

@@ -15,9 +15,13 @@
 from dataclasses import dataclass
 from unittest.mock import patch
 
-from dimos_lcm.vision_msgs import BoundingBox3D, ObjectHypothesis, ObjectHypothesisWithPose
 import rerun as rr
 
+from dimos.messages.python.vision_msgs import (
+    BoundingBox3D,
+    ObjectHypothesis,
+    ObjectHypothesisWithPose,
+)
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

@@ -16,7 +16,7 @@
 """Habitat-sim native: drives a scene from Twist, publishes dimos messages on zenoh.
 
 Runs under python 3.9 in its own env, so: no dimos imports, no 3.10+ syntax
-(``test_server.py`` enforces both). ``dimos_lcm`` provides the encoders.
+(``test_server.py`` enforces both). The generated dimos/messages/python provides the encoders.
 
 Reads one JSON line on stdin: ``topics`` (port -> zenoh key), ``config``, ``session``.
 """
@@ -31,29 +31,36 @@ import math
 from pathlib import Path
 import sys
 import time
+import types
 from typing import Any, NamedTuple
 
-from dimos_lcm.geometry_msgs.Pose import Pose as LCMPose
-from dimos_lcm.geometry_msgs.Quaternion import Quaternion
-from dimos_lcm.geometry_msgs.Transform import Transform
-from dimos_lcm.geometry_msgs.TransformStamped import TransformStamped
-from dimos_lcm.geometry_msgs.Twist import Twist as LCMTwist
-from dimos_lcm.geometry_msgs.Vector3 import Vector3
-from dimos_lcm.nav_msgs.Odometry import Odometry as LCMOdometry
-from dimos_lcm.sensor_msgs.CameraInfo import CameraInfo as LCMCameraInfo
-from dimos_lcm.sensor_msgs.Image import Image as LCMImage
-from dimos_lcm.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
-from dimos_lcm.sensor_msgs.PointField import PointField
-from dimos_lcm.std_msgs.Header import Header
-from dimos_lcm.tf2_msgs.TFMessage import TFMessage as LCMTFMessage
-from dimos_lcm.vision_msgs.BoundingBox3D import BoundingBox3D
-from dimos_lcm.vision_msgs.Detection3D import Detection3D
-from dimos_lcm.vision_msgs.Detection3DArray import Detection3DArray as LCMDetection3DArray
-from dimos_lcm.vision_msgs.ObjectHypothesis import ObjectHypothesis
-from dimos_lcm.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
 import numpy as np
 import numpy.typing as npt
 import zenoh
+
+# Loaded under their own name, since importing dimos needs python 3.10+ and this server runs 3.9.
+_messages = types.ModuleType("lcm_msgs")
+_messages.__path__ = [str(Path(__file__).resolve().parents[2] / "messages" / "python")]
+sys.modules["lcm_msgs"] = _messages
+
+from lcm_msgs.geometry_msgs.Pose import Pose as LCMPose
+from lcm_msgs.geometry_msgs.Quaternion import Quaternion
+from lcm_msgs.geometry_msgs.Transform import Transform
+from lcm_msgs.geometry_msgs.TransformStamped import TransformStamped
+from lcm_msgs.geometry_msgs.Twist import Twist as LCMTwist
+from lcm_msgs.geometry_msgs.Vector3 import Vector3
+from lcm_msgs.nav_msgs.Odometry import Odometry as LCMOdometry
+from lcm_msgs.sensor_msgs.CameraInfo import CameraInfo as LCMCameraInfo
+from lcm_msgs.sensor_msgs.Image import Image as LCMImage
+from lcm_msgs.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+from lcm_msgs.sensor_msgs.PointField import PointField
+from lcm_msgs.std_msgs.Header import Header
+from lcm_msgs.tf2_msgs.TFMessage import TFMessage as LCMTFMessage
+from lcm_msgs.vision_msgs.BoundingBox3D import BoundingBox3D
+from lcm_msgs.vision_msgs.Detection3D import Detection3D
+from lcm_msgs.vision_msgs.Detection3DArray import Detection3DArray as LCMDetection3DArray
+from lcm_msgs.vision_msgs.ObjectHypothesis import ObjectHypothesis
+from lcm_msgs.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
 
 _spec = importlib.util.spec_from_file_location(
     "_habitat_frames", Path(__file__).parent / "frames.py"

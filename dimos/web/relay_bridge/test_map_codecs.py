@@ -16,9 +16,9 @@
 
 import math
 
-from dimos_lcm.std_msgs import Bool
 import pytest
 
+from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.Path import Path

@@ -12,9 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.sensor_msgs import CameraInfo as DimosLcmCameraInfo
 import numpy as np
 
+from dimos.messages.python.sensor_msgs import CameraInfo as DimosLcmCameraInfo
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

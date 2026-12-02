@@ -27,10 +27,10 @@ import json
 from typing import Any
 import zlib
 
-from dimos_lcm.std_msgs import Bool
 import numpy as np
 
 from dimos.mapping.voxels.keys import KEY_OFFSET, pack_indices, unpack_keys
+from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid, block_max_reduce

@@ -15,7 +15,6 @@
 import threading
 from typing import Any
 
-from dimos_lcm.std_msgs import Bool
 from langchain_core.messages import HumanMessage
 import pytest
 
@@ -24,6 +23,7 @@ from dimos.agents.skills.navigation import NavigationSkillContainer
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import Out
+from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import make_vector3
 from dimos.msgs.sensor_msgs.Image import Image

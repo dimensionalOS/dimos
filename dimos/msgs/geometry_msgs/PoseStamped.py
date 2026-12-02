@@ -21,8 +21,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, TypeAlias, TypedDict
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype
 
-from dimos_lcm.geometry_msgs import PoseStamped as LCMPoseStamped
-
+from dimos.messages.python.geometry_msgs import PoseStamped as LCMPoseStamped
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion, QuaternionConvertable
 from dimos.msgs.geometry_msgs.Transform import Transform

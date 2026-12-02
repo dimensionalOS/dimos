@@ -23,7 +23,10 @@ if TYPE_CHECKING:
 
     from dimos.msgs.sensor_msgs.Image import Image
 
-from dimos_lcm.vision_msgs import (
+from rich.console import Console
+from rich.text import Text
+
+from dimos.messages.python.vision_msgs import (
     BoundingBox2D,
     Detection2D as ROSDetection2D,
     ObjectHypothesis,
@@ -31,9 +34,6 @@ from dimos_lcm.vision_msgs import (
     Point2D,
     Pose2D,
 )
-from rich.console import Console
-from rich.text import Text
-
 from dimos.msgs.std_msgs.Header import Header
 from dimos.perception.detection.type.detection2d.base import Detection2D
 from dimos.types.timestamped import to_timestamp

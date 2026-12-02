@@ -21,7 +21,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.std_msgs import String
 from reactivex.disposable import Disposable
 
 from dimos.agents.annotation import skill
@@ -30,6 +29,7 @@ from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.mapping.models import LatLon
+from dimos.messages.python.std_msgs import String
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform

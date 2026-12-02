@@ -32,9 +32,9 @@ import base64
 import json
 from typing import Any
 
-from dimos_lcm import sensor_msgs as lcm_sensor_msgs, std_msgs as lcm_std_msgs
 import numpy as np
 
+from dimos.messages.python import sensor_msgs as lcm_sensor_msgs, std_msgs as lcm_std_msgs
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion

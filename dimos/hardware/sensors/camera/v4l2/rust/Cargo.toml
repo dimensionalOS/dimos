@@ -22,7 +22,7 @@ jpeg_out = "sensor_msgs.CompressedImage"
 
 [dependencies]
 dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "f31d362221046dddd855307486e36e5412b78e29" }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+lcm-msgs = { git = "https://github.com/dimensionalOS/dimos", rev = "f31d362221046dddd855307486e36e5412b78e29" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"

@@ -16,8 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, BinaryIO
 
-from dimos_lcm.tf2_msgs import TFMessage as LCMTFMessage
-
+from dimos.messages.python.tf2_msgs import TFMessage as LCMTFMessage
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

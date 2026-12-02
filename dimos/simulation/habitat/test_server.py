@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The native encodes with dimos_lcm; dimos decodes. These pin that contract.
+"""The native encodes with the generated messages; dimos decodes. These pin that contract.
 
-server.py runs under python 3.9 in nix/env, but its encoders are pure dimos_lcm
-and import fine here, so the wire format is testable without habitat installed.
+server.py runs under python 3.9 in nix/env, but its encoders are pure-python generated
+messages and import fine here, so the wire format is testable without habitat installed.
 """
 
 import ast

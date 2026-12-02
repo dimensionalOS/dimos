@@ -24,7 +24,6 @@ from __future__ import annotations
 from threading import Event, RLock, Thread
 from typing import Any
 
-from dimos_lcm.std_msgs import Bool
 from pydantic import Field
 from reactivex.disposable import Disposable
 
@@ -32,6 +31,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Path import Path

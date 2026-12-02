@@ -22,7 +22,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
 
 if TYPE_CHECKING:
-    from dimos_lcm.sensor_msgs import CameraInfo
+    from dimos.messages.python.sensor_msgs import CameraInfo
 
 
 @dataclass

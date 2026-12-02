@@ -14,10 +14,10 @@
 
 from collections.abc import Generator
 
-from dimos_lcm.geometry_msgs import PointStamped
 import numpy as np
 import pytest
 
+from dimos.messages.python.geometry_msgs import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

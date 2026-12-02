@@ -19,16 +19,16 @@ import struct
 import subprocess
 import sys
 
-from dimos_lcm import (
-    geometry_msgs as lcm_geometry_msgs,
-    visualization_msgs as lcm_visualization_msgs,
-)
-from dimos_lcm.std_msgs import Bool
 from langchain_core.messages import BaseMessage
 import pytest
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.messages.python import (
+    geometry_msgs as lcm_geometry_msgs,
+    visualization_msgs as lcm_visualization_msgs,
+)
+from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -984,7 +984,7 @@ def test_lcm_schema_joins_user_params_in_the_request_only() -> None:
             r"'note': builtins\.dict is not a DimOS message",
         ),
         (Channel("traj", JointTrajectory), r"'traj': .*declares its own LCM fingerprint"),
-        (Channel("motors", MotorCommandArray), r"'motors': .*dimos_lcm.*@web_encoder"),
+        (Channel("motors", MotorCommandArray), r"'motors': .*no generated.*@web_encoder"),
         (Channel("poses", bytes), r"'poses': .*not supported by json\.v1"),
     ],
     ids=["id_type_mismatch", "lcm_id_on_dict", "foreign_fingerprint", "no_schema", "no_lcm"],

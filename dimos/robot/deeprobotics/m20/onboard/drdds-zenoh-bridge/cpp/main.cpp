@@ -167,7 +167,7 @@ static const z_loaned_publisher_t* get_pub(const std::string& key) {
     return z_loan(it->second);
 }
 
-// LCM-encode a dimos_lcm message and publish the raw bytes on the port's key.
+// LCM-encode a generated message and publish the raw bytes on the port's key.
 template <class T>
 static void publish_zenoh(Port* p, const T& msg) {
     const z_loaned_publisher_t* pub = get_pub(p->key);
@@ -237,9 +237,9 @@ static bool declare_zenoh_subscriber(InputPort* port) {
     return true;
 }
 
-// ----------------------------------------------------- drdds -> dimos_lcm conv --
+// ------------------------------------------------ drdds -> generated msgs conv --
 // (identical field-for-field copies to ../../dds/cpp/main.cpp; the drdds and
-// dimos_lcm ROS-message layouts match, so these are straight member copies.)
+// generated ROS-message layouts match, so these are straight member copies.)
 
 static std_msgs::Header to_lcm_header(const std_msgs::msg::Header& h) {
     static std::atomic<int32_t> seq{0};

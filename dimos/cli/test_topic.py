@@ -12,9 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.actionlib_msgs import GoalID, GoalStatus
-from dimos_lcm.foxglove_msgs import Grid
-from dimos_lcm.std_msgs import Float32MultiArray, Time
 import pytest
 from pytest_mock import MockerFixture
 import typer
@@ -29,6 +26,9 @@ from dimos.cli.topic import (
 )
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import make_transport
+from dimos.messages.python.actionlib_msgs import GoalID, GoalStatus
+from dimos.messages.python.foxglove_msgs import Grid
+from dimos.messages.python.std_msgs import Float32MultiArray, Time
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

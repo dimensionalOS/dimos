@@ -23,10 +23,10 @@ import threading
 import time
 from typing import Any, TypeVar
 
-from dimos_lcm.sensor_msgs import Image
 import numpy as np
 import zenoh
 
+from dimos.messages.python.sensor_msgs import Image
 from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge.protocol import Msg
 from dimos.web.relay_bridge.relay_process import RelayReadyInfo

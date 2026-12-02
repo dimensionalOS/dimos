@@ -18,12 +18,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dimos_lcm::{Lcm, LcmOptions};
 use url::Url;
 
 use crate::transport::{Dispatch, Transport};
+use multicast::Lcm;
+pub use multicast::LcmOptions;
 
-/// LCM UDP multicast transport. Wraps `dimos_lcm::Lcm`.
+mod multicast;
+
+/// LCM UDP multicast transport. Wraps `multicast::Lcm`.
 ///
 /// The multicast socket receives every channel, so `subscribe` registers a
 /// callback locally and one recv loop routes each message by channel.
@@ -175,7 +178,7 @@ impl Transport for LcmTransport {
 
 #[cfg(test)]
 mod tests {
-    use super::options_from_url;
+    use super::{options_from_url, LcmOptions};
     use std::net::Ipv4Addr;
 
     #[test]
@@ -190,12 +193,12 @@ mod tests {
     fn ttl_is_optional() {
         let options = options_from_url("udpm://239.255.76.67:7712");
         assert_eq!(options.port, 7712);
-        assert_eq!(options.ttl, dimos_lcm::LcmOptions::default().ttl);
+        assert_eq!(options.ttl, LcmOptions::default().ttl);
     }
 
     #[test]
     fn an_unusable_url_leaves_the_defaults() {
-        let defaults = dimos_lcm::LcmOptions::default();
+        let defaults = LcmOptions::default();
         for url in [
             "tcp://127.0.0.1:7667",
             "udpm://not-an-ip:7667?ttl=42",

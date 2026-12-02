@@ -16,7 +16,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.std_msgs import Bool
 from reactivex.disposable import Disposable
 
 from dimos.agents.annotation import skill
@@ -25,6 +24,7 @@ from dimos.agents.skills.visual_servoing.query import get_object_bbox_from_image
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In
+from dimos.messages.python.std_msgs import Bool
 from dimos.models.qwen.bbox import BBox
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion

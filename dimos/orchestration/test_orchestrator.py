@@ -19,7 +19,6 @@ import threading
 import time
 from unittest.mock import Mock
 
-from dimos_lcm.actionlib_msgs import GoalID, GoalStatus
 import pytest
 from pytest_mock import MockerFixture
 
@@ -29,6 +28,7 @@ from dimos.core.core import rpc
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.messages.python.actionlib_msgs import GoalID, GoalStatus
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.String import String
 from dimos.orchestration import engine

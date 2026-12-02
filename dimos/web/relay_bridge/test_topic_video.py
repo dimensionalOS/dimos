@@ -26,11 +26,11 @@ from typing import Any
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCRtpReceiver
 from aiortc.mediastreams import MediaStreamError
 import av
-from dimos_lcm.sensor_msgs import Image
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.messages.python.sensor_msgs import Image
 from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge import topic_video
 from dimos.web.relay_bridge.topic_profiles import normalize_settings

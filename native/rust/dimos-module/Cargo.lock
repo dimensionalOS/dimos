@@ -487,27 +487,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-lcm"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
- "socket2 0.5.10",
- "tokio",
-]
-
-[[package]]
 name = "dimos-module"
 version = "0.1.0"
 dependencies = [
  "async-channel",
- "dimos-lcm",
+ "byteorder",
  "dimos-module-macros",
  "lcm-msgs",
  "nalgebra",
  "rayon",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1228,7 +1219,6 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 [[package]]
 name = "lcm-msgs"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
 dependencies = [
  "byteorder",
 ]

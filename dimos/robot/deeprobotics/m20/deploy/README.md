@@ -13,8 +13,8 @@ everything is built off the robot and copied over:
 
 - `/var/opt/robot/data/dimos-m20`: the checkout, its `.venv`, and the native
   modules prebuilt for aarch64 and glibc 2.31.
-- `/var/opt/robot/data/m20-deps`: Python 3.12, `uv`, the wheelhouse, zenoh-c and
-  the `dimos-lcm` headers.
+- `/var/opt/robot/data/m20-deps`: Python 3.12, `uv`, the wheelhouse and
+  zenoh-c.
 
 A laptop on the robot hotspot reaches GOS through AOS:
 

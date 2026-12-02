@@ -46,8 +46,7 @@ if sys.version_info >= (3, 11):
 else:
     from typing_extensions import Self
 
-from dimos_lcm.std_msgs import Bool
-
+from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -175,7 +174,7 @@ class Channel:
     whose message type must match `message_type`, the generic "json.v1" for
     JSON-shaped types and dataclasses (rx) / JSON scalars, lists and dicts
     (tx decode), or `<msg_name>.lcm.v1` for rx DimOS messages with a
-    dimos_lcm schema (the frame is `lcm_encode()`, the schema rides
+    generated LCM schema (the frame is `lcm_encode()`, the schema rides
     params["lcm"]). None picks the default: `<msg_name>.lcm.v1` for rx
     DimOS messages, "json.v1" otherwise.
 

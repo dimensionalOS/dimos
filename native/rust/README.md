@@ -1,9 +1,10 @@
 # dimOS Rust module SDK
 
-Two crates:
+Three crates:
 
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
+- **`lcm-msgs`**: the message types, generated from `dimos/messages/lcm` by `python -m dimos.messages.tools.generate`.
 
 ## Writing a module
 

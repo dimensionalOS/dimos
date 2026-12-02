@@ -19,10 +19,14 @@ import time
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from dimos_lcm.geometry_msgs import Pose
-from dimos_lcm.vision_msgs import BoundingBox3D, ObjectHypothesis, ObjectHypothesisWithPose
 import numpy as np
 
+from dimos.messages.python.geometry_msgs import Pose
+from dimos.messages.python.vision_msgs import (
+    BoundingBox3D,
+    ObjectHypothesis,
+    ObjectHypothesisWithPose,
+)
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -36,8 +40,7 @@ from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
 from dimos.perception.detection.type.detection3d.base import Detection3D
 
 if TYPE_CHECKING:
-    from dimos_lcm.sensor_msgs import CameraInfo
-
+    from dimos.messages.python.sensor_msgs import CameraInfo
     from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 
 

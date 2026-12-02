@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 
 import numpy as np
-from dimos_lcm.std_msgs import String, Bool
+from dimos.messages.python.std_msgs import String, Bool
 from pydantic import Field
 from reactivex.disposable import Disposable
 

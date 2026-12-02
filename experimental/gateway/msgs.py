@@ -18,7 +18,6 @@ import asyncio
 from collections import defaultdict
 import hashlib
 import importlib
-import importlib.metadata
 import inspect
 import json
 from pathlib import Path
@@ -221,9 +220,12 @@ def bundle_js(ts_text: str) -> str:
 
 
 def sources_hash() -> str:
-    digest = hashlib.sha256(importlib.metadata.version("dimos-lcm").encode())
+    digest = hashlib.sha256()
     sources = [Path(__file__), RUNTIME_FILE, sdk_decoder(), DIMOS_DIR / "web" / "lcm_codec.py"]
-    for path in sources + sorted((DIMOS_DIR / "msgs").rglob("*.py")):
+    messages = sorted((DIMOS_DIR / "msgs").rglob("*.py")) + sorted(
+        (DIMOS_DIR / "messages" / "python").rglob("*.py")
+    )
+    for path in sources + messages:
         digest.update(f"\0{path.relative_to(DIMOS_DIR.parent)}\0".encode() + path.read_bytes())
     return digest.hexdigest()[:16]
 

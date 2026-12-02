@@ -21,13 +21,13 @@ import time
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 import warnings
 
-from dimos_lcm.sensor_msgs.Image import Image as LCMImage
-from dimos_lcm.std_msgs.Header import Header
 import numpy as np
 import reactivex as rx
 from reactivex import operators as ops
 from turbojpeg import TJPF_BGR, TJPF_RGB
 
+from dimos.messages.python.sensor_msgs.Image import Image as LCMImage
+from dimos.messages.python.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped, TimestampedBufferCollection, to_human_readable
 from dimos.utils.reactive import quality_barrier
 from dimos.utils.turbojpeg import get_turbojpeg

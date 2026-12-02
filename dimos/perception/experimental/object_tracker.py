@@ -16,12 +16,6 @@ import threading
 import time
 from typing import Any
 
-# Import LCM messages
-from dimos_lcm.vision_msgs import (
-    Detection2D,
-    Detection3D,
-    ObjectHypothesisWithPose,
-)
 import numpy as np
 from numpy.typing import NDArray
 from reactivex.disposable import Disposable
@@ -30,6 +24,13 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+
+# Import LCM messages
+from dimos.messages.python.vision_msgs import (
+    Detection2D,
+    Detection3D,
+    ObjectHypothesisWithPose,
+)
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform

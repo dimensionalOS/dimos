@@ -20,10 +20,10 @@ PR assumes the wrapper is a drop-in for the generated type on the wire.
 
 import time
 
-from dimos_lcm.control_msgs import ControlValues as LCMControlValues
 import pytest
 
 from dimos.core.transport import LCMTransport, ZenohTransport
+from dimos.messages.python.control_msgs import ControlValues as LCMControlValues
 from dimos.msgs.control_msgs.ControlValues import ControlValues
 from dimos.msgs.helpers import resolve_msg_type
 from dimos.msgs.protocol import DimosMsg

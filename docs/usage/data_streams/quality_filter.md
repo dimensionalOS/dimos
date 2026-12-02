@@ -234,7 +234,7 @@ class WebcamModule(Module):
 
 The sharpness score (0.0 to 1.0) is computed using Sobel edge detection:
 
-from [`Image.py`](/dimos/msgs/sensor_msgs/Image.py)
+from [`msgs/sensor_msgs/Image.py`](/dimos/msgs/sensor_msgs/Image.py)
 
 ```python skip session=qb
 import cv2

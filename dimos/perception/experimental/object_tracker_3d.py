@@ -14,15 +14,15 @@
 
 
 # Import LCM messages
-from dimos_lcm.sensor_msgs import CameraInfo
-from dimos_lcm.vision_msgs import (
-    Detection3D,
-    ObjectHypothesisWithPose,
-)
 import numpy as np
 
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
+from dimos.messages.python.sensor_msgs import CameraInfo
+from dimos.messages.python.vision_msgs import (
+    Detection3D,
+    ObjectHypothesisWithPose,
+)
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform

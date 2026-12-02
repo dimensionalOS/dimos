@@ -18,9 +18,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, BinaryIO
 
-from dimos_lcm.geometry_msgs import PoseArray as LCMPoseArray
 import numpy as np
 
+from dimos.messages.python.geometry_msgs import PoseArray as LCMPoseArray
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.std_msgs.Header import Header
 

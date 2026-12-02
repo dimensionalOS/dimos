@@ -22,12 +22,12 @@ if TYPE_CHECKING:
     from dimos.visualization.rerun.bridge import RerunData
 
 # Import LCM types
-from dimos_lcm.sensor_msgs import CameraInfo as LCMCameraInfo
-from dimos_lcm.std_msgs.Header import Header
 import numpy as np
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import core_schema
 
+from dimos.messages.python.sensor_msgs import CameraInfo as LCMCameraInfo
+from dimos.messages.python.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped
 
 

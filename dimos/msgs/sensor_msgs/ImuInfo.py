@@ -40,8 +40,7 @@ from __future__ import annotations
 from io import BytesIO
 import struct
 
-from dimos_lcm.std_msgs.Header import Header
-
+from dimos.messages.python.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped
 
 # lcm-gen's base hash for the struct above; the wire fingerprint mixes in

@@ -12,9 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.geometry_msgs import Pose
 import pytest
 
+from dimos.messages.python.geometry_msgs import Pose
 from dimos.msgs.helpers import lcm_msg_type
 
 

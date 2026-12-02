@@ -12,12 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.actionlib_msgs import GoalID, GoalStatus
-from dimos_lcm.nav_msgs import Path
-from dimos_lcm.sensor_msgs import Image
-from dimos_lcm.std_msgs import Time
 import pytest
 
+from dimos.messages.python.actionlib_msgs import GoalID, GoalStatus
+from dimos.messages.python.nav_msgs import Path
+from dimos.messages.python.sensor_msgs import Image
+from dimos.messages.python.std_msgs import Time
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.protocol import DimosMsg
 from dimos.orchestration.expressions import UNKNOWN, Plain, Shape

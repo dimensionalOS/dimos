@@ -22,7 +22,9 @@ import subprocess
 import sys
 from typing import Any
 
-from dimos_lcm import (
+import pytest
+
+from dimos.messages.python import (
     geometry_msgs as lcm_geometry_msgs,
     nav_msgs as lcm_nav_msgs,
     sensor_msgs as lcm_sensor_msgs,
@@ -30,8 +32,6 @@ from dimos_lcm import (
     tf2_msgs as lcm_tf2_msgs,
     visualization_msgs as lcm_visualization_msgs,
 )
-import pytest
-
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -67,8 +67,6 @@ def test_default_encoding() -> None:
     assert default_encoding(Transform, "rx") == "tf2_msgs.TFMessage.lcm.v1"
     assert default_encoding(PoseStamped, "tx") == "json.v1"
     assert default_encoding(dict, "rx") == "json.v1"
-    # A generated class is named by its module path: its msg_name may be bare.
-    assert lcm_visualization_msgs.MarkerArray.msg_name == "MarkerArray"
     assert (
         default_encoding(lcm_visualization_msgs.MarkerArray, "rx")
         == "visualization_msgs.MarkerArray.lcm.v1"
@@ -92,7 +90,7 @@ def test_schema_class_for_shapes() -> None:
     ("message_type", "match"),
     [
         (JointTrajectory, "declares its own LCM fingerprint"),
-        (MotorCommandArray, r"dimos_lcm.*@web_encoder"),
+        (MotorCommandArray, r"no generated.*@web_encoder"),
         (dict, "not a DimOS message"),
         (_Bare, r"must be '<package>\.<Type>', got 'Bare'"),
     ],
@@ -144,7 +142,7 @@ def test_import_stays_light() -> None:
     code = (
         "import sys; import dimos.web.lcm_codec; "
         "assert 'numpy' not in sys.modules; "
-        "assert 'dimos_lcm' not in sys.modules; "
+        "assert not any(m.startswith('dimos.messages.python.') for m in sys.modules); "
         "assert 'dimos.web.relay_bridge.relay_bridge_module' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True)

@@ -17,9 +17,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, overload
 
-from dimos_lcm.geometry_msgs import Wrench as LCMWrench
 import numpy as np
 
+from dimos.messages.python.geometry_msgs import Wrench as LCMWrench
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
 
 

@@ -16,12 +16,11 @@
 
 from __future__ import annotations
 
-from dimos_lcm.actionlib_msgs import GoalStatus
-from dimos_lcm.std_msgs import Time
-
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
+from dimos.messages.python.actionlib_msgs import GoalStatus
+from dimos.messages.python.std_msgs import Time
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.LineSegments3D import LineSegments3D
 from dimos.msgs.nav_msgs.Path import Path

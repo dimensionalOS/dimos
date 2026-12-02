@@ -27,9 +27,8 @@ from dimos.perception.detection.type.detection3d.imageDetections3DPC import Imag
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from dimos_lcm.sensor_msgs import CameraInfo
-
     from dimos.memory.type.observation import Observation
+    from dimos.messages.python.sensor_msgs import CameraInfo
     from dimos.msgs.sensor_msgs.Image import Image
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
     from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D

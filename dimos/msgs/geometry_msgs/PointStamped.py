@@ -22,8 +22,7 @@ if TYPE_CHECKING:
 
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 
-from dimos_lcm.geometry_msgs import PointStamped as LCMPointStamped
-
+from dimos.messages.python.geometry_msgs import PointStamped as LCMPointStamped
 from dimos.msgs.geometry_msgs.Point import Point
 from dimos.types.timestamped import Timestamped
 

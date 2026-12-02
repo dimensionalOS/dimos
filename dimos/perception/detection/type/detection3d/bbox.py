@@ -18,8 +18,11 @@ from dataclasses import dataclass, field
 import functools
 from typing import Any
 
-from dimos_lcm.vision_msgs import BoundingBox3D, ObjectHypothesis, ObjectHypothesisWithPose
-
+from dimos.messages.python.vision_msgs import (
+    BoundingBox3D,
+    ObjectHypothesis,
+    ObjectHypothesisWithPose,
+)
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion

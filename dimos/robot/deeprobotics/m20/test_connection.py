@@ -24,12 +24,12 @@ import time
 from typing import Any
 from unittest.mock import MagicMock
 
-from dimos_lcm.sensor_msgs import BatteryState as LCMBatteryState
 import pytest
 from pytest_mock import MockerFixture
 
 from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.stream import In, Out
+from dimos.messages.python.sensor_msgs import BatteryState as LCMBatteryState
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState

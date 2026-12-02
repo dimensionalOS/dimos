@@ -1,5 +1,5 @@
 // Schema-driven LCM decoder for `<msg_name>.lcm.v1` channels. The robot ships
-// each channel's schema (exported from the generated dimos_lcm class) in the
+// each channel's schema (exported from the generated dimos.messages.python class) in the
 // manifest record's params.lcm; compileLcmDecoder turns it into closures once
 // per adopted manifest, so any DimOS message decodes with no generated code.
 // Values are plain objects with the LCM fields in wire order (including the

@@ -23,11 +23,10 @@ if TYPE_CHECKING:
 
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 
-from dimos_lcm.geometry_msgs import (
+from dimos.messages.python.geometry_msgs import (
     Transform as LCMTransform,
     TransformStamped as LCMTransformStamped,
 )
-
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.std_msgs.Header import Header
@@ -273,7 +272,7 @@ class Transform(Timestamped):
     @classmethod
     def lcm_decode(cls, data: bytes | BinaryIO) -> Transform:
         """Decode from LCM TFMessage bytes."""
-        from dimos_lcm.tf2_msgs import TFMessage as LCMTFMessage
+        from dimos.messages.python.tf2_msgs import TFMessage as LCMTFMessage
 
         lcm_msg = LCMTFMessage.lcm_decode(data)
 

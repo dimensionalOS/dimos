@@ -31,8 +31,7 @@ import sys
 import time
 from typing import Any
 
-from dimos_lcm.actionlib_msgs import GoalStatus
-
+from dimos.messages.python.actionlib_msgs import GoalStatus
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.porcelain.dimos import Dimos

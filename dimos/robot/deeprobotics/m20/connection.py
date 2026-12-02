@@ -23,13 +23,13 @@ from threading import Condition, Event, RLock, Thread
 import time
 from typing import Any, Literal, TypeVar
 
-from dimos_lcm.sensor_msgs import BatteryState as LCMBatteryState
 from pydantic import Field
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.messages.python.sensor_msgs import BatteryState as LCMBatteryState
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry

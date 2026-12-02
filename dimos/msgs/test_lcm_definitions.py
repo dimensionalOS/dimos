@@ -19,7 +19,7 @@ from dimos.msgs.helpers import lcm_msg_type
 
 MSGS = Path(__file__).parent
 
-# Predate this test. Define each in dimos-lcm (or move it to a dimos-only package), then drop it.
+# Predate this test. Define each in dimos/messages/lcm (or move it to a dimos-only package), then drop it.
 KNOWN = {
     # Mustafa Bhadsorawala, https://github.com/dimensionalOS/dimos/pull/831
     "sensor_msgs.JointCommand",
@@ -39,13 +39,13 @@ KNOWN = {
 }
 
 
-def test_dimos_lcm_packages_hold_only_dimos_lcm_messages() -> None:
+def test_generated_packages_hold_only_generated_messages() -> None:
     missing = set()
     for path in MSGS.glob("*/*.py"):
         if path.name.startswith(("test_", "_")):
             continue
         package, name = path.parent.name, path.stem
-        if importlib.util.find_spec(f"dimos_lcm.{package}") is None:
+        if importlib.util.find_spec(f"dimos.messages.python.{package}") is None:
             continue  # a dimos-only package, free to add to
         try:
             lcm_msg_type(f"{package}.{name}")
@@ -54,13 +54,13 @@ def test_dimos_lcm_packages_hold_only_dimos_lcm_messages() -> None:
     new = sorted(missing - KNOWN)
     packages = sorted({m.split(".")[0] for m in new})
     assert not new, (
-        f"{new} are not defined in dimos-lcm.\n"
-        f"{packages} mirror ROS packages from dimos-lcm, which generates every language's "
+        f"{new} are not defined in dimos/messages/lcm.\n"
+        f"{packages} mirror ROS packages from dimos/messages/lcm, which generates every language's "
         "bindings from them, so nothing new goes in there.\n"
         "New messages can be added temporarily, but not in a ROS package:\n"
         "  - first look for an existing ROS message that fits, often one already does\n"
-        "  - the right way: add it to dimos-lcm, new ROS namespaces are welcome there\n"
-        "  - meanwhile, a package dimos-lcm doesn't have, e.g. dimos/msgs/<yours>_msgs/\n",
+        "  - the right way: add it to dimos/messages/lcm, new ROS namespaces are welcome there\n"
+        "  - meanwhile, a package dimos/messages/lcm doesn't have, e.g. dimos/msgs/<yours>_msgs/\n",
         "but keep in mind, this breaks native module support so a lot of the system will not work with it and it will be removed eventually.\n",
     )
     assert not KNOWN - missing, f"{sorted(KNOWN - missing)} are defined now, drop from KNOWN"

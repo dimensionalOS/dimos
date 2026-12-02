@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import cv2
-from dimos_lcm.std_msgs import String as LcmString
 import numpy as np
 import pytest
 
@@ -28,6 +27,7 @@ from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.codecs.lz4 import Lz4Codec
 from dimos.memory.store.mcap import McapStore
 from dimos.memory.type.observation import Observation
+from dimos.messages.python.std_msgs import String as LcmString
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -423,7 +423,7 @@ def test_lcm_metadata_does_not_import_payload_module(
     ("encoding", "payload_type"),
     [
         ("lcm", "dimos.msgs.sensor_msgs.Imu.Other"),
-        ("lcm", "dimos_lcm.std_msgs.Unknown.Unknown"),
+        ("lcm", "dimos.messages.python.std_msgs.Unknown.Unknown"),
         ("lcm", "dimos_lcm.untrusted_module.Payload.Payload"),
         ("lz4+lcm", "untrusted_module.Payload"),
         ("pickle", "dimos.msgs.sensor_msgs.Imu.Imu"),

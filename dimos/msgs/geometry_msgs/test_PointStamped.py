@@ -16,8 +16,7 @@
 
 import time
 
-from dimos_lcm.geometry_msgs import Point as LCMPoint
-
+from dimos.messages.python.geometry_msgs import Point as LCMPoint
 from dimos.msgs.geometry_msgs.Point import Point
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 

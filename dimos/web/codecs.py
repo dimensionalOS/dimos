@@ -37,7 +37,7 @@ Encoders take the message (plus, optionally, the channel's params mapping) and
 return `bytes`, an `EncodedPayload` when the frame needs header meta, or None
 to skip the sample. Two codecs apply without registration: json.v1 for
 JSON-shaped message types, and `<msg_name>.lcm.v1` (dimos/web/lcm_codec.py)
-for DimOS messages with a dimos_lcm schema (the frame is `msg.lcm_encode()`,
+for DimOS messages with a generated LCM schema (the frame is `msg.lcm_encode()`,
 the schema rides the channel's params["lcm"]). Anything else potentially
 large (images, arrays, bytes) needs an explicit @web_encoder.
 """

@@ -173,8 +173,8 @@ def test_lcm_per_point_timing_round_trip() -> None:
 
 def test_lcm_decode_maps_ros_time_and_ring() -> None:
     """The L1's ROS-style `time` (f32 s) and `ring` (u16) land on offset_times and lines."""
-    from dimos_lcm.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
-    from dimos_lcm.sensor_msgs.PointField import PointField
+    from dimos.messages.python.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+    from dimos.messages.python.sensor_msgs.PointField import PointField
 
     layout = np.dtype(
         {
@@ -332,7 +332,7 @@ def test_seq_round_trips_through_lcm_with_and_without_intensity_and_empty() -> N
 
 def test_flags_field_names_its_bits_and_decodes_by_name():
     """The flags field is named by its bits, so another writer's order still decodes to ours."""
-    from dimos_lcm.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+    from dimos.messages.python.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 
     cloud = PointCloud2.from_numpy(
         np.zeros((2, 3), dtype=np.float32), timestamp=0.0, flags=np.array([1, 0], dtype=np.uint32)

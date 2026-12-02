@@ -68,8 +68,8 @@ cmake .. \
     -DLUA_INCLUDE_DIR="$LUA_INCLUDE_DIR" \
     -DLUA_LIBRARY="$LUA_LIBRARY"
 
-# Build just the lua target
-make lcm-lua -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+# Build just the lua target, and lcm-gen for the messages
+make lcm-lua lcm-gen -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
 # Install the lua module
 LUA_CPATH_DIR="$LUA_CPATH_BASE/$LUA_VERSION"
@@ -77,22 +77,11 @@ echo "Installing lcm.so to $LUA_CPATH_DIR"
 sudo mkdir -p "$LUA_CPATH_DIR"
 sudo cp lcm-lua/lcm.so "$LUA_CPATH_DIR/"
 
-# Get dimos-lcm message definitions
-DIMOS_LCM_DIR="$SCRIPT_DIR/dimos-lcm"
+# Generate the Lua messages from the repo's message definitions
 MSGS_DST="$SCRIPT_DIR/msgs"
-
-echo "Getting message definitions..."
-if [ -d "$DIMOS_LCM_DIR" ]; then
-    echo "Updating dimos-lcm..."
-    cd "$DIMOS_LCM_DIR" && git pull
-else
-    echo "Cloning dimos-lcm..."
-    git clone --depth 1 https://github.com/dimensionalOS/dimos-lcm.git "$DIMOS_LCM_DIR"
-fi
-
-# Link/copy messages
+echo "Generating messages..."
 rm -rf "$MSGS_DST"
-cp -r "$DIMOS_LCM_DIR/generated/lua_lcm_msgs" "$MSGS_DST"
+lcmgen/lcm-gen --lua --lpath "$MSGS_DST" "$SCRIPT_DIR"/../../../dimos/messages/lcm/*.lcm
 echo "Messages installed to $MSGS_DST"
 
 echo ""

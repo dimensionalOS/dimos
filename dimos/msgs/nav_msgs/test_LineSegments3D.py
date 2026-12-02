@@ -12,16 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.geometry_msgs.Point import Point
-from dimos_lcm.geometry_msgs.Pose import Pose
-from dimos_lcm.geometry_msgs.PoseStamped import PoseStamped
-from dimos_lcm.geometry_msgs.Quaternion import Quaternion
-from dimos_lcm.nav_msgs.Path import Path
-from dimos_lcm.std_msgs.Header import Header
-from dimos_lcm.std_msgs.Time import Time
 import numpy as np
 import pytest
 
+from dimos.messages.python.geometry_msgs.Point import Point
+from dimos.messages.python.geometry_msgs.Pose import Pose
+from dimos.messages.python.geometry_msgs.PoseStamped import PoseStamped
+from dimos.messages.python.geometry_msgs.Quaternion import Quaternion
+from dimos.messages.python.nav_msgs.Path import Path
+from dimos.messages.python.std_msgs.Header import Header
+from dimos.messages.python.std_msgs.Time import Time
 from dimos.msgs.nav_msgs.LineSegments3D import LineSegments3D
 
 

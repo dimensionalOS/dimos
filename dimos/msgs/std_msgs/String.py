@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from dimos_lcm.std_msgs import String as LCMString
+from dimos.messages.python.std_msgs import String as LCMString
 
 if TYPE_CHECKING:
     from rerun._baseclasses import Archetype

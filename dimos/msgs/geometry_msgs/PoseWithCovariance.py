@@ -16,11 +16,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, TypeAlias
 
-from dimos_lcm.geometry_msgs import (
-    PoseWithCovariance as LCMPoseWithCovariance,
-)
 import numpy as np
 
+from dimos.messages.python.geometry_msgs import (
+    PoseWithCovariance as LCMPoseWithCovariance,
+)
 from dimos.msgs.geometry_msgs.Pose import Pose, PoseConvertable
 
 if TYPE_CHECKING:

@@ -9,12 +9,13 @@ license = "Apache-2.0"
 
 [dependencies]
 async-channel = "2"
-dimos-lcm = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+byteorder = "1"
 dimos-module-macros = { version = "=0.1.0", path = "../dimos-module-macros" }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+lcm-msgs = { version = "=0.1.0", path = "../lcm-msgs" }
 nalgebra = "0.35.0"
 rayon = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-std", "io-util"] }
+socket2 = { version = "0.5", features = ["all"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-std", "io-util", "net"] }
 serde = { version = "1", features = ["derive"] }
 # Without preserve_order a Value::Object is a BTreeMap, so parsing the stdin line
 # alphabetises every key before the config struct ever sees it.

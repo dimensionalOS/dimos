@@ -16,11 +16,11 @@ from __future__ import annotations
 
 from typing import Any, TypeAlias
 
-from dimos_lcm.geometry_msgs import (
-    TwistWithCovariance as LCMTwistWithCovariance,
-)
 import numpy as np
 
+from dimos.messages.python.geometry_msgs import (
+    TwistWithCovariance as LCMTwistWithCovariance,
+)
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorConvertable
 

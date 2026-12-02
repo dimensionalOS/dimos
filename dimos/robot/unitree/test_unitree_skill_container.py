@@ -15,11 +15,11 @@
 from collections.abc import Iterator
 from itertools import count
 
-from dimos_lcm.std_msgs import Bool
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.messages.python.std_msgs import Bool
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform

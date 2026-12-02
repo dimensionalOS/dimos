@@ -27,11 +27,11 @@ import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from dimos_lcm.foxglove_msgs import CompressedVideo as LCMCompressedVideo
 import numpy as np
 import reactivex as rx
 from reactivex.abc import DisposableBase, ObserverBase, SchedulerBase
 
+from dimos.messages.python.foxglove_msgs import CompressedVideo as LCMCompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.types.timestamped import Timestamped
 

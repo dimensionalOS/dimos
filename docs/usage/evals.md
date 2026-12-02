@@ -100,7 +100,7 @@ graders or reference data.
 `excluded_keywords` is shared `SubjectConfig`; set it with `--exclude dimos,dimensionalos` or
 `--set excluded_keywords=[...]`. Before a tool runs, the shared Pi extension matches the call's
 arguments, lowercased, against each keyword as a whole token: `import dimos`, `/opt/dimos/x`,
-`dimos_lcm` and `github.com/dimensionalOS/dimos` hit; `dimosaurus` does not. The run's own
+`dimos_viewer` and `github.com/dimensionalOS/dimos` hit; `dimosaurus` does not. The run's own
 workspace and config paths are stripped first, so a case directory under `~/.local/state/dimos`
 is not a hit. A denied call never executes; the model receives
 `Tool call denied: its arguments mention the excluded keyword "dimos"...` and continues. The

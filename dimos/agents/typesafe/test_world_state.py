@@ -14,7 +14,10 @@
 import math
 import time
 
-from dimos_lcm.vision_msgs import (
+import numpy as np
+
+from dimos.agents.typesafe.world_state import bearing_word, build_world_state, distance_word
+from dimos.messages.python.vision_msgs import (
     BoundingBox2D,
     BoundingBox3D,
     Detection2D,
@@ -23,9 +26,6 @@ from dimos_lcm.vision_msgs import (
     ObjectHypothesisWithPose,
     Pose2D,
 )
-import numpy as np
-
-from dimos.agents.typesafe.world_state import bearing_word, build_world_state, distance_word
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion

@@ -21,7 +21,7 @@ const config = JSON.parse(
 const ready = new URL("./runtime-ready.json", import.meta.url);
 /** @param {string} s */
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// Whole-token match: "dimos", "import dimos", "dimos_lcm", "/dimos/" hit; "dimosaurus" does not.
+// Whole-token match: "dimos", "import dimos", "dimos_viewer", "/dimos/" hit; "dimosaurus" does not.
 const excluded = config.excluded_keywords.map((word) => ({
   word,
   re: new RegExp(`(^|[^a-z0-9])${escape(word)}([^a-z0-9]|$)`),

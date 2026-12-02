@@ -31,7 +31,7 @@ from __future__ import annotations
 import math
 import time
 
-from dimos_lcm.control_msgs import ControlValues as LCMControlValues
+from dimos.messages.python.control_msgs import ControlValues as LCMControlValues
 
 
 class ControlValues:

@@ -519,6 +519,38 @@ jobs:
             !target/debug/incremental
           key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
 
+  messages:
+    # The generated message code must be what dimos/messages/lcm generates.
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # For checkout
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+      - name: Install Nix
+        run: bash docker/ros/install-nix.sh
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: rustfmt
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+        with:
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install ruff
+        run: uv sync --only-group autofix --frozen
+      - name: Regenerate the message code
+        run: uv run --no-sync python -m dimos.messages.tools.generate
+      - name: Committed code matches the generator
+        run: |
+          git status --short
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.
     name: ${{ matrix.check_name }}
@@ -1427,6 +1459,7 @@ jobs:
     - pr-description
     - lint
     - rust
+    - messages
     - pyo3
     - isolated-python-tests
     - md-babel

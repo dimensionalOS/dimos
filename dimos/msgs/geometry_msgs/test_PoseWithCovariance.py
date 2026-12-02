@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dimos_lcm.geometry_msgs import PoseWithCovariance as LCMPoseWithCovariance
 import numpy as np
 import pytest
 
+from dimos.messages.python.geometry_msgs import PoseWithCovariance as LCMPoseWithCovariance
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
 

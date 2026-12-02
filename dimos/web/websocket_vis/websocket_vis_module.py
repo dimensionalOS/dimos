@@ -28,9 +28,10 @@ import time
 from typing import TYPE_CHECKING, Any
 import webbrowser
 
-from dimos_lcm.std_msgs import Bool
 from pydantic import Field
 from reactivex.disposable import Disposable
+
+from dimos.messages.python.std_msgs import Bool
 
 # Path to the frontend HTML templates
 _TEMPLATES_DIR = FilePath(__file__).parent.parent / "templates"

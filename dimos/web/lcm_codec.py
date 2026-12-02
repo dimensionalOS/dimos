@@ -16,7 +16,7 @@
 
 The frame is `msg.lcm_encode()` verbatim (8-byte packed fingerprint, then the
 big-endian LCM fields) and the channel's params["lcm"] carries the message's
-schema, exported from the generated dimos_lcm class, so the browser SDK
+schema, exported from the generated class, so the browser SDK
 decodes any DimOS message from the manifest alone (web/sdk/src/decoders/lcm.ts).
 
 Import-light: codecs.py and cockpit.py import this module at module scope and
@@ -49,15 +49,14 @@ _FINGERPRINT_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
 def _is_generated(message_type: type[Any]) -> bool:
-    """A generated class from the dimos_lcm wheel (or its vendored lcm_msgs copy)."""
-    return message_type.__module__.partition(".")[0] in ("dimos_lcm", "lcm_msgs")
+    """A generated class from dimos/messages/python."""
+    return message_type.__module__.startswith("dimos.messages.python.")
 
 
 def lcm_type_name(message_type: type[Any]) -> str | None:
     """The '<package>.<Type>' whose wire format `message_type.lcm_encode()`
     writes, None for a type that is not a DimOS message. A generated class is
-    named by its module path (its own msg_name is unqualified for some types),
-    an overlay by its msg_name."""
+    named by its module path, an overlay by its msg_name."""
     if not callable(getattr(message_type, "lcm_encode", None)):
         return None
     if _is_generated(message_type):
@@ -79,11 +78,7 @@ def default_encoding(message_type: type[Any], dir: str) -> str:
 
 
 def schema_class_for(message_type: type[Any]) -> type[Any]:
-    """The generated dimos_lcm class carrying the schema `message_type.lcm_encode()`
-    writes: the class itself when it is generated, else the class its msg_name
-    names (an overlay's own fingerprint method can be inherited from another
-    message: PoseStamped carries Pose's). ValueError, with the reason, when the
-    type has no LCM schema."""
+    """The generated class whose schema `message_type.lcm_encode()` writes; ValueError if it has none."""
     name = f"{message_type.__module__}.{message_type.__qualname__}"
     if not callable(getattr(message_type, "lcm_encode", None)):
         raise ValueError(f"{name} is not a DimOS message (no lcm_encode)")
@@ -99,7 +94,7 @@ def schema_class_for(message_type: type[Any]) -> type[Any]:
             generated = lcm_msg_type(msg_name)
         except (ImportError, AttributeError) as e:
             raise ValueError(
-                f"{name} ({msg_name}) has no generated dimos_lcm.{msg_name} class: hand-written "
+                f"{name} ({msg_name}) has no generated {msg_name} class: hand-written "
                 "message types have no LCM schema; register an explicit @web_encoder"
             ) from e
     if not isinstance(generated, type) or not all(
@@ -107,7 +102,7 @@ def schema_class_for(message_type: type[Any]) -> type[Any]:
         for attr in ("__slots__", "__typenames__", "__dimensions__", "_get_packed_fingerprint")
     ):
         raise ValueError(
-            f"{name} ({type_name}) has no generated dimos_lcm.{type_name} class; "
+            f"{name} ({type_name}) has no generated {type_name} class; "
             "register an explicit @web_encoder"
         )
     if generated is not message_type and "_get_packed_fingerprint" in vars(message_type):
@@ -127,10 +122,8 @@ def _fingerprint(cls: Any) -> str:
 
 
 def canonical_name(generated: type[Any]) -> str:
-    """'<package>.<Type>' of a generated class, from its module path: the
-    generated msg_name is unqualified for some types, and nested field types
-    resolve into the wheel's vendored lcm_msgs copy of the same classes."""
-    package = generated.__module__.split(".")[1]
+    """'<package>.<Type>' of a generated class, from its module path."""
+    package = generated.__module__.split(".")[-2]
     return f"{package}.{generated.__name__}"
 
 

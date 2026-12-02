@@ -1,19 +1,20 @@
 {
   "nodes": {
-    "dimos-lcm": {
+    "dimos-messages": {
       "flake": false,
       "locked": {
-        "lastModified": 1782118008,
-        "narHash": "sha256-z88X38ZM3vr1eneG1CkJ4GAGWBW3JYWPEX/2x7aRVJI=",
+        "dir": "dimos/messages/cpp",
+        "lastModified": 1796248359,
+        "narHash": "sha256-wGJuGaZWP11eE5o/BOJriDy0xNr1z8f/Ynis5fArJN8=",
         "owner": "dimensionalOS",
-        "repo": "dimos-lcm",
-        "rev": "0a1c24710ce2f7a569e1673617102cc5254a75e2",
+        "repo": "dimos",
+        "rev": "51eed5362ecddfc9d932498b3c6a1c7db3f99c3c",
         "type": "github"
       },
       "original": {
+        "dir": "dimos/messages/cpp",
         "owner": "dimensionalOS",
-        "ref": "main",
-        "repo": "dimos-lcm",
+        "repo": "dimos",
         "type": "github"
       }
     },
@@ -190,7 +191,7 @@
     },
     "root": {
       "inputs": {
-        "dimos-lcm": "dimos-lcm",
+        "dimos-messages": "dimos-messages",
         "dimos-native-cpp": "dimos-native-cpp",
         "flake-utils": [
           "dimos-native-cpp",
