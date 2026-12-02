@@ -104,7 +104,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "matplotlib>=3.7.1", # memory plots (memory/vis) and occupancy-map images, which work without rerun
+    "matplotlib>=3.7.1", # control benchmark plots, SVG drawings (memory/vis) and occupancy-map images
     # Transport Protocols
     "dimos-lcm>=0.1.6",
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
