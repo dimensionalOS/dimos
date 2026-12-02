@@ -14,12 +14,16 @@ image is about 6 GB and extracts to about 15 GB.
 
 ## Install
 
-On either machine, pass its image to the installer. To install on Thor and start the Go2 simulation, run
+Pass the image for your machine to the installer. Then start the Go2 simulation
+to try it.
 
 ```sh
-sudo sh install.sh dimos-0.0.16-aarch64.AppImage
+sudo sh install.sh dimos-0.0.16-x86_64.AppImage
 dimos --simulation run unitree-go2
 ```
+
+On a Thor the file is `dimos-0.0.16-aarch64.AppImage`. Add `--viewer none` when
+it has no display.
 
 [`install.sh`](install.sh) extracts the image to `/opt/dimos/<version>`, points
 `/opt/dimos/current` at it and links `/usr/local/bin/dimos` to its `AppRun`. This
@@ -70,7 +74,12 @@ about 1.3 s slower, and systemd kills the mount under DimOS when it stops a unit
 |---|---|
 | x86_64 Ubuntu 26.04 desktop | The NVIDIA driver. |
 | x86_64 Ubuntu 26.04 server or container | The driver, and `libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0`. |
-| AGX Thor | Stock JetPack 7.2, including its CUDA and multimedia runtime libraries. |
+| AGX Thor | JetPack 7.2 with `nvidia-jetpack` installed. |
+
+On Thor dim_slam loads CUDA from five JetPack packages: `cuda-cudart-13-2`,
+`libcublas-13-2`, `libcusolver-13-2`, `libcusparse-13-2` and `libnvjitlink-13-2`.
+`sudo apt install nvidia-jetpack` installs them. `nvidia-jetpack-runtime` installs
+only the first. The camera uses the multimedia libraries of Jetson Linux.
 
 On x86_64 the RealSense, Go2 DDS and dim_slam native modules need glibc 2.42.
 The ARM64 build targets Ubuntu 24.04 (glibc 2.39) on Thor. Orin is outside
