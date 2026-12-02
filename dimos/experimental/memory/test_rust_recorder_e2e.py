@@ -23,7 +23,7 @@ import signal
 import socket
 import subprocess
 import time
-from typing import cast
+from typing import Any, cast
 import uuid
 
 from mcap.reader import make_reader
@@ -75,6 +75,19 @@ _EXECUTABLE = Path(
     )
 )
 _MCAP_AVAILABLE = importlib.util.find_spec("mcap") is not None
+
+
+def _publisher(topic: ZenohTopic, pool: ZenohSessionPool, endpoint: str) -> ZenohTransport[Any]:
+    """A client publisher made once the recorder listens on `endpoint`, so connecting never waits."""
+    return ZenohTransport(
+        topic,
+        session_pool=pool,
+        mode="client",
+        connect=[endpoint],
+        multicast=False,
+        gossip=False,
+        connect_timeout=0,
+    )
 
 
 class InteropRustRecorder(RustRecorder):
@@ -277,35 +290,13 @@ def _capture_native_artifact(
         (tmp_path / "schema.json").write_bytes(b"{}\n")
     session_pool = ZenohSessionPool()
     channel_suffix = uuid.uuid4().hex[:8]
-    publisher: ZenohTransport[Imu] = ZenohTransport(
-        ZenohTopic(f"dimos/rr_imu_{channel_suffix}", Imu),
-        session_pool=session_pool,
-        mode="client",
-        connect=[endpoint],
-        multicast=False,
-        gossip=False,
-    )
-    image_publisher: ZenohTransport[Image] = ZenohTransport(
-        ZenohTopic(f"dimos/rr_image_{channel_suffix}", Image),
-        session_pool=session_pool,
-        mode="client",
-        connect=[endpoint],
-        multicast=False,
-        gossip=False,
-    )
-    status_publisher: ZenohTransport[String] = ZenohTransport(
-        ZenohTopic(f"dimos/rr_status_{channel_suffix}", String),
-        session_pool=session_pool,
-        mode="client",
-        connect=[endpoint],
-        multicast=False,
-        gossip=False,
-    )
-    recorder.status.transport = FakeTransport(status_publisher.channel)
-    imu_topic = publisher.channel
-    image_topic = image_publisher.channel
-    recorder.imu.transport = FakeTransport(imu_topic)  # type: ignore[assignment]
-    recorder.color_image.transport = FakeTransport(image_topic)  # type: ignore[assignment]
+    imu_topic = ZenohTopic(f"dimos/rr_imu_{channel_suffix}", Imu)
+    image_topic = ZenohTopic(f"dimos/rr_image_{channel_suffix}", Image)
+    status_topic = ZenohTopic(f"dimos/rr_status_{channel_suffix}", String)
+    publishers: list[ZenohTransport[Any]] = []
+    recorder.status.transport = FakeTransport(status_topic.key_expr)
+    recorder.imu.transport = FakeTransport(imu_topic.key_expr)  # type: ignore[assignment]
+    recorder.color_image.transport = FakeTransport(image_topic.key_expr)  # type: ignore[assignment]
     specs = recorder._stream_specs()
     recorder._prepare_store(specs)
     recorder.config.streams = specs
@@ -326,7 +317,7 @@ def _capture_native_artifact(
     )
     try:
         if attachment_mode == "missing-file":
-            _, stderr = process.communicate(input=launch, timeout=10)
+            _, stderr = process.communicate(input=launch)
             assert process.returncode != 0
             assert b"failed to read MCAP attachment" in stderr, stderr
             assert str(tmp_path / "input-1").encode() in stderr
@@ -336,6 +327,11 @@ def _capture_native_artifact(
         process.stdin.write(launch)
         process.stdin.close()
         _wait_for_log(process, "memory recorder ready")
+        publishers.extend(
+            _publisher(topic, session_pool, endpoint)
+            for topic in (imu_topic, image_topic, status_topic)
+        )
+        publisher, image_publisher, status_publisher = publishers
 
         expected = Imu(
             ts=12.5,
@@ -370,9 +366,8 @@ def _capture_native_artifact(
         process.send_signal(signal.SIGTERM)
         assert process.wait() == 0
     finally:
-        status_publisher.stop()
-        publisher.stop()
-        image_publisher.stop()
+        for started in publishers:
+            started.stop()
         session_pool.close_all()
         if process.poll() is None:
             process.kill()
@@ -532,19 +527,11 @@ def test_tf_records_over_zenoh_and_replays_through_python(
     )
     session_pool = ZenohSessionPool()
     topic = ZenohTopic(f"dimos/rr_tf_{uuid.uuid4().hex[:8]}", TFMessage)
-    publisher: ZenohTransport[TFMessage] = ZenohTransport(
-        topic,
-        session_pool=session_pool,
-        mode="client",
-        connect=[endpoint],
-        multicast=False,
-        gossip=False,
-    )
-    recorder.tf.transport = FakeTransport(publisher.channel)  # type: ignore[assignment]
+    recorder.tf.transport = FakeTransport(topic.key_expr)  # type: ignore[assignment]
     specs = recorder._stream_specs()
     recorder._prepare_store(specs)
     recorder.config.streams = specs
-    launch = recorder._stdin_blob({"tf": publisher.channel})
+    launch = recorder._stdin_blob({"tf": topic.key_expr})
 
     env = {
         **os.environ,
@@ -573,11 +560,13 @@ def test_tf_records_over_zenoh_and_replays_through_python(
             ts=11.5,
         ),
     )
+    publisher: ZenohTransport[Any] | None = None
     try:
         assert process.stdin is not None
         process.stdin.write(launch)
         process.stdin.close()
         _wait_for_log(process, "memory recorder ready")
+        publisher = _publisher(topic, session_pool, endpoint)
 
         publisher.broadcast(None, expected)
         _wait_for_log(process, "memory recorder batch written")
@@ -585,7 +574,8 @@ def test_tf_records_over_zenoh_and_replays_through_python(
         process.send_signal(signal.SIGTERM)
         assert process.wait() == 0
     finally:
-        publisher.stop()
+        if publisher is not None:
+            publisher.stop()
         session_pool.close_all()
         if process.poll() is None:
             process.kill()
