@@ -1,0 +1,1469 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Bar sorting, code as policy, v0.
+
+Loop: look at the clutter basket, take the highest bar (nothing lies on it), grasp it
+across its width, carry it high, lay it in the next free slot of its colour's row, back.
+
+python policy.py [--dry] [--max N]
+  --dry   plan every move, execute none (no motion)
+"""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import time
+
+# Run data (rows, logs, results, the picker's API key) lives outside the repo.
+DATA = Path(os.environ.get("BAR_SORT_DATA", Path.home() / "barsort_xarm6"))
+
+import cv2
+import numpy as np
+from PIL import Image
+from scipy.spatial.transform import Rotation as R
+
+from dimos.manipulation.sdk import Arm, MotionError
+from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.porcelain.dimos import Dimos
+from dimos.robot.manipulators.xarm.bar_sort.cap import world_cloud
+from dimos.robot.manipulators.xarm.bar_sort.detect import basket_floor, clear_for_fingers
+from dimos.robot.manipulators.xarm.bar_sort.picker import (
+    ask_api,
+    ask_file,
+    bar_from_ends,
+    check_single,
+    draw_choice,
+)
+from dimos.robot.manipulators.xarm.bar_sort.scene import (
+    CLUTTER,
+    CLUTTER_WALLS,
+    SORT_FAR,
+    SORT_NEAR,
+    add_scene,
+    wire_cuts,
+)
+
+# ---- tunables (autoresearch edits these and the functions below) ----
+OBS_FAR = (
+    0.46,
+    -0.24,
+    0.42,
+)  # 5 cm lower: 0.47 is out of reach there.  # 12-02: 8 cm farther out, before calling the pick area empty
+OBS_ALT = (
+    0.30,
+    -0.24,
+    0.47,
+)  # 12-02: 8 cm toward the base: the fingers hide the tape's near strip from OBS_POSE; ghosts there blocked edge bars. Was (0.38, -0.20).    # 12-01 20:00: tape box           # 12-01: second look, 7 cm toward the near rim: the gripper's own finger hides that strip from OBS_POSE
+OBS_POSE = (
+    0.38,
+    -0.24,
+    0.47,
+)  # 12-01 20:00: sees the whole tape box; was (0.373, -0.275, 0.42)          # TCP over the clutter basket, camera centred on it
+GHOST_AREA = (
+    max(CLUTTER[0] - 0.06, 0.12),
+    CLUTTER[1] + 0.06,
+    CLUTTER[2] - 0.06,
+    min(CLUTTER[3] + 0.06, SORT_NEAR[2] - 0.01),
+)
+CLUTTER_INNER = (CLUTTER[0] + 0.01, CLUTTER[1] - 0.01, CLUTTER[2] + 0.01, CLUTTER[3] - 0.01)
+WAYPOINT_Z = 0.30  # retry height when a pose's IK collides
+TRAVEL_Z_FAR = 0.16  # carry height over the top basket (rod box above it)
+TRAVEL_Z = 0.22  # fingertips while carrying: bar bottom stays above rims
+PRE_DZ = 0.10  # above a grasp / place before the straight descent
+LIFT_SLOW = 0.3  # speed scale for the first 3 cm of the lift after a grasp
+LIFT_STEPS = (
+    0.02,
+    0.03,
+)  # slip logging (12-01): the lift after a grasp goes up in these steps, then the rest of PRE_DZ; the opening is read after each
+GRASP_DEPTH = 0.018  # fingertips below the bar's top face: bars are 1.8-2.5 cm; the floor and side limits stop it sooner. At 1.5 cm a firm 2.5 cm bar slipped out twice (11-30)
+SIDE_CONTACT = 0.010  # how far the fingers may press on what lies beside the bar. 0.015 (12-01): a finger rode a floor-lying neighbour, caught the top edge, slipped
+PINCH = 0.012  # a grip this much narrower than the bar is a pinch on its top edge
+FINGER_OPEN = 0.056  # widest opening near a bar, m: the planning model holds the gripper at 5.7 cm (drive 0.34, 12-01)
+FLOOR_CLEAR = 0.008  # lowest TCP above the floor: the tips swing 3 mm past it as they close (floor reads 0.0, a flat bar's top 2.0)
+MIN_GRIP = 0.011  # shallowest grasp tried: shallower, the tips only catch the bar's rounded top edge and close to 1.5-3 cm
+if (
+    not CLUTTER_WALLS
+):  # 12-01 evening: bars flat on the counter stand only 1.2-1.6 cm (top 0.012, counter -0.004)
+    FLOOR_CLEAR, MIN_GRIP = 0.005, 0.010
+TILTS_DEG = (
+    0,
+    12,
+    -12,
+    16,
+    -16,
+    20,
+    -20,
+    30,
+    -30,
+)  # 30: the wall-side finger rises clear of a rim          # lean about the bar's axis, so the palm clears a rim
+GHOST_MARGIN = 0.010  # map cut starts this far above what the photo sees in each cell
+GHOST_CELL = 0.04  # 12-01: 4 cm cells, 12 cm radius: ~25 cut calls, not ~90 (5-7 s per pick)
+GHOST_RADIUS = 0.12  # only cells this near the bar: the arm comes down over it (each cut is an RPC)
+END_KEEP = 0.035  # grasp at least this far in from a bar end
+KNUCKLE_OUT, KNUCKLE_UP, RAIL_TOP = (
+    0.057,
+    0.06,
+    0.085,
+)  # gripper knuckles: reach from the TCP across, height above the tips; rail top with margin
+CRIMP = 0.015  # the soft crimped seal at each end of a bar
+HELD = "held_bar"  # the bar in the fingers, in the planner and the riding map filter
+HAND_LINKS = [
+    "link_tcp",
+    "xarm_gripper_base_link",
+    "left_finger",
+    "right_finger",
+    "left_inner_knuckle",
+    "right_inner_knuckle",
+    "left_outer_knuckle",
+    "right_outer_knuckle",
+]  # may touch the held bar
+SIDE_GAP = 0.007  # counter: both sides of a straight grasp this much below the bar's top
+ANGLED_TRIES = 12  # angled grasps planned per bar, best first
+ANGLES_DEG = (
+    0,
+    15,
+    -15,
+    30,
+    -30,
+    45,
+    -45,
+    60,
+    -60,
+    70,
+    -70,
+    80,
+    -80,
+)  # angled grasps: fingers' closing line vs the bar's width
+FINGER_RIM = 0.010  # finger outer edge at least this far inside a rim
+KNUCKLE_OUT, KNUCKLE_UP, RAIL_TOP = (
+    0.060,
+    0.06,
+    0.085,
+)  # knuckles: reach across from the TCP, height above the tips; rail top with margin
+RIM_MARGIN = 0.005  # beyond the finger reach toward a rim (rim_clear)
+GRASP_OFFSETS = (
+    0.0,
+    0.015,
+    -0.015,
+    0.03,
+    -0.03,
+    0.04,
+    -0.04,
+    0.05,
+    -0.05,
+)  # out to near the ends: an end often sticks out of a pile  # along the bar from its centre, m
+OPEN_MARGIN = 0.010  # opening = bar width + this: fingers land close to the bar
+OPEN_MIN, OPEN_MAX = 0.050, 0.056  # bars are 3.6-4.6 cm wide: 5-7 mm room each side at most
+GRIPPER_MAX = 0.085  # full opening, m
+PLACE_CLEAR = 0.010  # bar bottom above the basket floor at release
+BAR_T = 0.018  # bar thickness, for the release height
+CUT_PAD = 0.05  # the target's map cut reaches this far past the bar and fingers
+CUT_WAIT = 1.5  # s for the cut to reach the planner's map (12-01: was 2.5, plus a second 1 s wait)
+REACH_BUDGET = 8.0  # s of grasp planning per candidate bar, then the next one
+WIDE_GRIP = 0.050  # fingers stopped wider than this: on top of the bar or a neighbour, not round it (11-30: 0.053-0.056 were all empty)
+if not CLUTTER_WALLS:
+    WIDE_GRIP = 0.053  # 12-02: no rail to pinch; a wide Kirkland bar held at 0.051 was let go
+EMPTY_GRIP = 0.004  # opening left after closing on nothing, m: empty reads ~0.000; a soft bar squeezed to 0.0115 was held (12-01)
+ROW_X = (
+    0.358,
+    0.228,
+    0.540,
+)  # 12-01 20:00: rows 0, 1 in the lower basket, row 2 in the top basket's near half
+ROW_BIN = (SORT_NEAR, SORT_NEAR, SORT_FAR)  # one basket per colour (user, 12-01)
+_OLD_ROW_X = (0.373, 0.243)  # near-left basket: top row, bottom row (bar centres)
+SLOT_Y = (0.125, 0.065, 0.005)  # 12-01 20:00: basket y -0.088..0.195
+_OLD_SLOT_Y = (
+    0.105,
+    0.045,
+    -0.015,
+)  # slots along each row (planner-checked reach), bars long along x
+
+
+def slot_of(n):
+    """The n-th bar of a row: its y and its layer (the first layer fills, then the second)."""
+    return SLOT_Y[n % len(SLOT_Y)], n // len(SLOT_Y)
+
+
+PLACE_TIP_MIN = 0.030  # lowest release: floor wires at z ~0.005, bar bottom ~1.5 cm above them
+LAYERS = 3  # bars per slot, stacked: the user is fine with stacking (11-30); 3rd layer releases at 7.4 cm, under the 9.5 cm sort_inside cut
+LAYER_H = 0.022  # release this much higher per layer below: a bar lies ~2 cm high
+CAP = len(SLOT_Y) * LAYERS  # bars per row
+COLOUR_MATCH = 35.0  # Lab distance for "same type"
+
+LOG = DATA / "runs" / time.strftime("%Y%m%d-%H%M%S")
+ROWS_FILE = DATA / "rows.json"  # which slots are filled, kept across runs
+MISSED_FILE = DATA / "missed.json"  # bars missed in recent runs, told to the picker
+RESULTS = DATA / "results.tsv"  # one line per cycle, across runs: what autoresearch reads
+PLACE_SEEN = 0.010  # a placed bar: slot footprint this much above the basket floor
+
+
+class ArmStoppedError(MotionError):
+    """The arm did not follow a move: stop the run, a person must look at it."""
+
+
+def down(yaw: float, tilt: float = 0.0) -> np.ndarray:
+    """Gripper pointing down, fingers closing across yaw's direction; tilt leans it about
+    its own x axis (the bar's long axis), so the palm rises on one side."""
+    return (R.from_euler("z", yaw) * R.from_euler("x", math.pi) * R.from_euler("x", tilt)).as_quat()
+
+
+def rim_clear(c, ax, opening, tip=None):
+    """The fingers stay clear of the clutter rims. Toward a rim across the bar (the way the
+    fingers open), a finger reaches opening/2 + its 1.2 cm thickness; along the bar, the finger's
+    half width, 3 cm. 12-01: one flat 6 cm rule refused bars lying alone by a wall."""
+    if not CLUTTER_WALLS:
+        return True
+    x0, x1, y0, y1 = CLUTTER
+    across = (-ax[1], ax[0])
+    for d, nrm in (
+        (c[0] - x0, (1, 0)),
+        (x1 - c[0], (1, 0)),
+        (c[1] - y0, (0, 1)),
+        (y1 - c[1], (0, 1)),
+    ):
+        a_al = abs(ax[0] * nrm[0] + ax[1] * nrm[1])
+        a_ac = abs(across[0] * nrm[0] + across[1] * nrm[1])
+        if d < a_ac * (opening / 2 + 0.012 + RIM_MARGIN) + a_al * (0.030 + RIM_MARGIN):
+            return False
+    return True
+
+
+def angled_grasps(bar, xyz, opening):
+    """Grasps with the fingers closing at an angle to the bar, near its middle or across a
+    corner (12-01: bars lying along a rim, or pressed beside a neighbour on one side, had no
+    straight grasp). Each finger must land on free space, inside the rim with a margin, and
+    so must the knuckles when they pass at rail height; the fingers squeeze a chord of the
+    bar that fits the opening. Returns [(score, gx, gy, gyaw, tip, dyaw, off)], best first."""
+    b = bar["yaw"]
+    ax = np.array([math.cos(b), math.sin(b)])
+    nv = np.array([-math.sin(b), math.cos(b)])
+    c0 = np.array([bar["cx"], bar["cy"]])
+    hL, hW = (
+        bar["L"] / 2 - (0.006 if CLUTTER_WALLS else CRIMP),
+        min(bar["W"], 0.046) / 2,
+    )  # stay off the soft crimps
+    # 12-02: on the counter, corner grasps took the crimped end and it pulled out (3 of 5
+    # misses): the fingers close on the body, as far in from the ends as a straight grasp
+    reach = bar["L"] / 2 - END_KEEP if not CLUTTER_WALLS else hL + 0.02
+    X, Y, Z = xyz[..., 0], xyz[..., 1], xyz[..., 2]
+    x0, x1, y0, y1 = CLUTTER
+    out = []
+    for dyaw_deg in ANGLES_DEG:
+        dy = math.radians(dyaw_deg)
+        cu, cv = -math.sin(dy), math.cos(dy)  # closing direction in bar coords
+        cdir = ax * cu + nv * cv
+        perp = np.array([-cdir[1], cdir[0]])
+        for off in np.arange(
+            -reach, reach + 0.0001, 0.005
+        ):  # by a rim, past the ends too: corner grasps
+            # the closing line through (off, 0) clipped to the bar's rectangle
+            lo, hi = -1.0, 1.0
+            for g, d, h in ((off, cu, hL), (0.0, cv, hW)):
+                if abs(d) < 1e-9:
+                    if abs(g) > h:
+                        lo, hi = 1.0, -1.0  # parallel and outside: the line misses the bar
+                    continue
+                t1, t2 = sorted(((-h - g) / d, (h - g) / d))
+                lo, hi = max(lo, t1), min(hi, t2)
+            chord = hi - lo
+            if chord < 0.025 or chord > opening - 0.008:
+                continue
+            mid = c0 + ax * off + cdir * (lo + hi) / 2
+            sides = []
+            for sgn in (1, -1):
+                fc = mid + sgn * cdir * (opening / 2 + 0.006)
+                rel = np.stack([X - fc[0], Y - fc[1]], -1)
+                a_ = rel @ cdir
+                p_ = rel @ perp
+                m = (np.abs(a_) < 0.007) & (np.abs(p_) < 0.011) & ~np.isnan(Z) & (Z < 0.25)
+                sides.append(float(np.percentile(Z[m], 75)) if m.sum() > 15 else 0.10)
+            if (
+                not CLUTTER_WALLS
+                and max(sides) > bar["top"] + bar.get("slope", 0.0) * off - SIDE_GAP
+            ):
+                continue  # 12-02: as for straight grasps, a finger would land on a neighbour as tall as the bar
+            tip0 = max(
+                bar["top"] - GRASP_DEPTH, bar["floor"] + FLOOR_CLEAR, max(sides) - SIDE_CONTACT
+            )
+            # deep first; else shallow, the knuckles riding above the rail (12-01: a bar flush
+            # along a rim had no grasp with the knuckles at rail height)
+            for tip in (tip0, max(tip0, RAIL_TOP - KNUCKLE_UP)):
+                if bar["top"] - tip < MIN_GRIP:
+                    continue
+                pts = []  # finger corners, and knuckle corners when they pass at rail height
+                for sgn in (1, -1):
+                    for r, w, mg in ((opening / 2 + 0.012, 0.011, FINGER_RIM),) + (
+                        ((KNUCKLE_OUT, 0.02, 0.008),) if tip + KNUCKLE_UP < RAIL_TOP else ()
+                    ):
+                        for q in (-1, 1):
+                            pts.append((mid + sgn * cdir * r + q * perp * w, mg))
+                if CLUTTER_WALLS and not all(
+                    x0 + mg < pt[0] < x1 - mg and y0 + mg < pt[1] < y1 - mg for pt, mg in pts
+                ):
+                    continue
+                score = (
+                    abs(dyaw_deg) / 15.0
+                    + abs(off) / 0.02
+                    + 0.5 * (tip - (bar["top"] - GRASP_DEPTH)) / 0.005
+                )
+                out.append(
+                    (
+                        score,
+                        float(mid[0]),
+                        float(mid[1]),
+                        gripper_yaw(b + dy),
+                        float(tip),
+                        dyaw_deg,
+                        float(off),
+                    )
+                )
+                break
+    out.sort()
+    return out
+
+
+def gripper_yaw(bar_yaw: float) -> float:
+    """Fingers close across the bar; pick the equivalent yaw nearest 0."""
+    y = (bar_yaw + math.pi / 2) % math.pi - math.pi / 2
+    return y
+
+
+def lab(rgb):
+    import cv2
+
+    return cv2.cvtColor(np.uint8([[rgb]]), cv2.COLOR_RGB2LAB)[0, 0].astype(float)
+
+
+class Policy:
+    def __init__(self, dry: bool, picker: str = "api"):
+        self.dry = dry
+        self.picker = picker
+        self.rec = {}  # this cycle's result line
+        self.app = Dimos.connect()
+        self.arm = Arm.from_app(self.app)
+        self.mm = self.app.ManipulationModule
+        self.box_filter = self.app.PointCloudBoxFilter
+        self.riding = self.app.RidingBoxFilter
+        self.rows = {}  # row index -> {"lab": ref, "n": filled}
+        if ROWS_FILE.exists():
+            for k, v in json.loads(ROWS_FILE.read_text()).items():
+                self.rows[int(k)] = {
+                    "lab": np.array(v["lab"]),
+                    "n": v["n"],
+                    "rgb": v["rgb"],
+                    "label": v.get("label", ""),
+                }
+        self.failed = []  # (x, y, r) discs to skip
+        self.holding = False
+        self.last_ends = None
+        self.run_refused = []  # (ends, why) refused this run since the last grasp: the pile is unchanged, so tell the picker
+        self.missed = []  # (ends, why) of bars missed lately: the picker is told, so it tries others
+        if MISSED_FILE.exists():
+            self.missed = [tuple(m) for m in json.loads(MISSED_FILE.read_text())][-4:]
+        LOG.mkdir(parents=True, exist_ok=True)
+        self.t0 = time.time()
+
+    def save_rows(self):
+        ROWS_FILE.write_text(
+            json.dumps(
+                {
+                    k: {
+                        "lab": np.asarray(v["lab"]).tolist(),
+                        "n": v["n"],
+                        "rgb": v["rgb"],
+                        "label": v.get("label", ""),
+                    }
+                    for k, v in self.rows.items()
+                }
+            )
+        )
+
+    # ---- logging ----
+    def log(self, **kv):
+        kv["t"] = round(time.time() - self.t0, 1)
+        print(json.dumps(kv), flush=True)
+        with open(LOG / "log.jsonl", "a") as f:
+            f.write(json.dumps(kv) + "\n")
+
+    # ---- motion: plan, then execute unless dry ----
+    def pose(self, xyz, yaw, what="pose", tilt=0.0):
+        q = down(yaw, tilt)
+        tag = f"{what} {tuple(round(v, 3) for v in xyz)} yaw={math.degrees(yaw):.0f}"
+        if self.dry:
+            r = self.mm.plan_to_poses(
+                {
+                    "manipulator": PoseStamped(
+                        frame_id="world", position=Vector3(*xyz), orientation=Quaternion(*q)
+                    )
+                }
+            )
+            if not r.succeeded:
+                raise MotionError(tag, r)
+            return
+        try:
+            self.arm.move_pose(xyz, orientation=q)
+        except MotionError as e:
+            # IK starts from the current joints; through a high waypoint it often lands elsewhere
+            try:
+                here = self.arm.pose().position
+                if here.z < WAYPOINT_Z - 0.01:
+                    self.arm.move_linear(dz=WAYPOINT_Z - here.z)
+                self.arm.move_pose((xyz[0], xyz[1], max(WAYPOINT_Z, xyz[2])), orientation=q)
+                if xyz[2] < WAYPOINT_Z:
+                    self.arm.move_pose(xyz, orientation=q)
+                self.log(step="waypoint_retry", what=what, ok=True)
+            except MotionError as e2:
+                raise MotionError(tag, e2.args[1] if len(e2.args) > 1 else e2) from e
+        self.arrived(xyz, tag)
+
+    def arrived(self, xyz, tag):
+        """The arm is where the move said: a locked or faulted arm returns from moves without moving."""
+        here = self.arm.pose().position
+        err = math.dist((here.x, here.y, here.z), xyz)
+        if err > 0.02:
+            raise ArmStoppedError(
+                tag, f"arm is {err:.3f} m from the target: locked or in an error state"
+            )
+
+    def linear(self, dz, speed=None):
+        if self.dry:
+            return
+        z0 = self.tcp_z()
+        self.arm.move_linear(dz=dz, speed_scale=speed)
+        if abs(self.tcp_z() - (z0 + dz)) > 0.02:
+            raise ArmStoppedError(
+                f"linear {dz:+.3f}", "arm did not move: locked or in an error state"
+            )
+
+    def descend(self, bar, yaw):
+        """Straight down onto the bar. If the path check refuses it (12-01: a bar by the far
+        wall, every pose fine), check the pose every 1 cm on the way down; all clear, go down
+        without the path check. Any pose refused: the grasp is skipped."""
+        try:
+            return self.linear(-PRE_DZ)
+        except ArmStoppedError:
+            raise
+        except MotionError as e:
+            why = str(e)[:100]
+        q = down(yaw, bar.get("tilt", 0.0))
+        for dz in np.arange(0.0, PRE_DZ + 1e-6, 0.01):
+            r = self.mm.plan_to_poses(
+                {
+                    "manipulator": PoseStamped(
+                        frame_id="world",
+                        position=Vector3(bar["gx"], bar["gy"], bar["tip"] + dz),
+                        orientation=Quaternion(*q),
+                    )
+                }
+            )
+            if not r.succeeded:
+                self.log(step="descend_refused", dz=round(float(dz), 3), why=why)
+                raise MotionError("descend", r)
+        self.log(step="descend_stepwise", why=why)
+        z0 = self.tcp_z()
+        self.arm.move_linear(dz=-PRE_DZ, check_collision=False)
+        if abs(self.tcp_z() - (z0 - PRE_DZ)) > 0.02:
+            raise ArmStoppedError("descend", "arm did not move")
+
+    def retrace(self, dz, speed=None):
+        """Straight back up the path the fingers just came down. If the planner refuses it
+        (what it now sees beside the fingers), go up unchecked: that path was clear a moment ago."""
+        if self.dry:
+            return
+        try:
+            self.linear(dz, speed)
+        except ArmStoppedError:
+            raise
+        except MotionError as e:
+            self.log(step="retrace_unchecked", why=str(e)[:120])
+            z0 = self.tcp_z()
+            self.arm.move_linear(dz=dz, check_collision=False, speed_scale=speed)
+            if abs(self.tcp_z() - (z0 + dz)) > 0.02:
+                raise ArmStoppedError(f"retrace {dz:+.3f}", "arm did not move")
+
+    def lift_traced(self, dz, k, watch):
+        """Slip logging (12-01): when holding, retrace dz in steps and read the opening after
+        each, with a photo before the lift and one after the first step. Logging only: the
+        grasp, path and speeds are unchanged (the arm just stops between steps)."""
+        if self.dry or not watch:
+            return self.retrace(dz)
+        self.snap(f"closed_{k:02d}")
+        trace = [(0.0, round(self.opening(), 4))]
+        steps = [s for s in LIFT_STEPS if s < dz]
+        steps.append(dz - sum(steps))
+        up = 0.0
+        try:
+            for i, s in enumerate(steps):
+                # 12-01: a bar pressed against a neighbour slid out between 2 and 5 cm; the
+                # first part goes slowly so the neighbour lets go instead of pulling it out
+                self.retrace(s, LIFT_SLOW if up < 0.03 else None)
+                up += s
+                trace.append((round(up, 3), round(self.opening(), 4)))
+                if i == 0:
+                    self.snap(f"lift_{k:02d}")
+        finally:
+            self.log(step="lift_trace", trace=trace)
+
+    def snap(self, tag):
+        rgb, _ = world_cloud(self.app, settle=0.3)
+        Image.fromarray(rgb).save(LOG / f"{tag}.jpg")
+
+    def grip(self, opening_m, wait=1.5):
+        if self.dry:
+            return
+        self.arm.set_gripper_position(float(np.clip(opening_m / GRIPPER_MAX, 0, 1)))
+        time.sleep(wait)
+
+    def opening(self):
+        return float(self.arm.state().gripper_position or 0.0) * GRIPPER_MAX
+
+    def tcp_z(self):
+        return float(self.arm.pose().position.z)
+
+    # ---- perception ----
+    def to_look(self, obs=None):
+        """Straight up to the look height, then straight across (12-01: the planner's
+        joint-space path from a slot to here swung toward a wall; the user stopped it)."""
+        obs = obs or OBS_POSE
+        if self.dry:
+            return self.pose(obs, 0.0, "look")
+        try:
+            p = self.arm.pose().position
+            if obs[2] - p.z > 0.01:
+                self.arm.move_linear(dz=obs[2] - p.z, speed_scale=0.5)
+            p = self.arm.pose().position
+            if math.hypot(obs[0] - p.x, obs[1] - p.y) > 0.01:
+                self.arm.move_linear(dx=obs[0] - p.x, dy=obs[1] - p.y, speed_scale=0.5)
+            self.arrived(obs, "look")
+            if (
+                abs(
+                    gripper_yaw(
+                        R.from_quat([*self.arm.pose().orientation.to_tuple()]).as_euler("zyx")[0]
+                    )
+                )
+                > 0.05
+            ):
+                self.pose(obs, 0.0, "look")  # wrong wrist yaw for the photo: fix it in place
+        except ArmStoppedError:
+            raise
+        except MotionError as e:
+            self.log(step="to_look_planned", why=str(e)[:100])
+            self.pose(obs, 0.0, "look")
+
+    def look(self, tag):
+        alt = getattr(self, "look_alt", False)
+        far = getattr(self, "look_far", False)
+        self.to_look(OBS_FAR if far else OBS_ALT if alt else OBS_POSE)
+        self.rec["look_alt"] = alt
+        rgb, xyz = world_cloud(self.app, settle=0.5)
+        Image.fromarray(rgb).save(LOG / f"{tag}.jpg")
+        np.save(LOG / f"{tag}_xyz.npy", xyz.astype(np.float32))
+        return rgb, xyz
+
+    @staticmethod
+    def top_at(bar, off):
+        """The bar's top where the grasp is: a leaning bar is higher at one end."""
+        return bar["top"] + bar.get("slope", 0.0) * off
+
+    def tilted_tip(self, bar, tilt, side, off=0.0):
+        """TCP height for a tilted grasp: the lower fingertip stays off the floor and only
+        presses SIDE_CONTACT on what lies beside the bar. None if that cannot hold."""
+        top = self.top_at(bar, off)
+        sides = side if isinstance(side, (list, tuple)) else (side, side)
+        h = (
+            bar["open"] / 2 * math.sin(tilt)
+        )  # tilt > 0 raises the +v finger by h, lowers the -v one
+        if math.cos(gripper_yaw(bar["yaw"]) - bar["yaw"]) < 0:
+            h = -h  # the gripper faces the other way along the bar
+        tip = top - GRASP_DEPTH
+        for zs, dz in zip(sides, (h, -h), strict=False):
+            tip = max(
+                tip,
+                bar["floor"] + FLOOR_CLEAR - dz,  # each fingertip stays off the floor
+                zs - SIDE_CONTACT - dz,
+            )  # and only brushes what lies on its side
+        if (
+            top - tip < MIN_GRIP or top - (tip + abs(h)) < MIN_GRIP / 2
+        ):  # too shallow: the raised finger must still reach the bar
+            return None
+        return tip
+
+    def reachable(self, bar):
+        """Plan only, with the target cut out of the map: each clear place along the bar,
+        upright first, then leaning. Sets gx, gy, tip and tilt to the first that plans."""
+        yaw = gripper_yaw(bar["yaw"])
+        if not bar.get("angled") and not any(
+            self.tilted_tip(bar, math.radians(t), sd, off) is not None
+            for t in TILTS_DEG
+            for off, _, _, sd in bar["clear_offsets"]
+        ):
+            return "no grasp height: fingers would press too deep on a neighbour"  # no map cuts, no planning
+        # most likely first: small tilts, near the centre; a time budget per bar (12-01: a hard
+        # bar took ~28 s, up to 180 plan calls, before the next candidate was tried)
+        tries = sorted(
+            (
+                (t, off, gx, gy, sd)
+                for t in TILTS_DEG
+                for off, gx, gy, sd in bar["clear_offsets"]
+                if self.tilted_tip(bar, math.radians(t), sd, off) is not None
+            ),
+            key=lambda c: (abs(c[0]), abs(c[1])),
+        )
+        self.cut(bar)
+        msg = "no clear grasp place"
+        t0 = time.time()
+        self.rec["plan_calls"] = self.rec.get("plan_calls", 0)
+        try:
+            for tilt_deg, off, gx, gy, side in tries:
+                if time.time() - t0 > REACH_BUDGET:
+                    msg += f" (budget {REACH_BUDGET:.0f} s spent)"
+                    break
+                tilt = math.radians(tilt_deg)
+                if True:
+                    tip = self.tilted_tip(bar, tilt, side, off)
+                    # the end pose and points along the straight descent to it: the knuckles,
+                    # 6-12 cm above the tips, pass what lies beside the bar on the way down
+                    for dz in (0.0, 0.03, 0.06, PRE_DZ):
+                        r = self.mm.plan_to_poses(
+                            {
+                                "manipulator": PoseStamped(
+                                    frame_id="world",
+                                    position=Vector3(gx, gy, tip + dz),
+                                    orientation=Quaternion(*down(yaw, tilt)),
+                                )
+                            }
+                        )
+                        self.rec["plan_calls"] += 1
+                        if not r.succeeded:
+                            break
+                    if r.succeeded:
+                        bar.update(
+                            gx=gx,
+                            gy=gy,
+                            grasp_offset=off,
+                            side_max=max(side),
+                            sides=side,
+                            tip=tip,
+                            tilt=tilt,
+                            top=self.top_at(bar, off),
+                            slope=0.0,
+                        )  # from here on, the top where it is held
+                        bar["cut_live"] = (
+                            True  # the grasp keeps this map cut: no second cut and wait
+                        )
+                        return None
+                    msg = f"tilt {tilt_deg} offset {off:+.3f}: {str(r.message)[:70]}"
+            # angled and corner grasps (upright), own budget
+            t1 = time.time()
+            for score, gx, gy, gyaw, tip, dyaw, off in bar.get("angled", []):
+                if time.time() - t1 > REACH_BUDGET:
+                    break
+                for dz in (0.0, 0.03, 0.06, PRE_DZ):
+                    r = self.mm.plan_to_poses(
+                        {
+                            "manipulator": PoseStamped(
+                                frame_id="world",
+                                position=Vector3(gx, gy, tip + dz),
+                                orientation=Quaternion(*down(gyaw, 0.0)),
+                            )
+                        }
+                    )
+                    self.rec["plan_calls"] += 1
+                    if not r.succeeded:
+                        break
+                if r.succeeded:
+                    bar.update(
+                        gx=gx,
+                        gy=gy,
+                        gyaw=gyaw,
+                        dyaw=dyaw,
+                        grasp_offset=off,
+                        tip=tip,
+                        tilt=0.0,
+                        open=OPEN_MAX,
+                        top=self.top_at(bar, off),
+                        slope=0.0,
+                        cut_live=True,
+                    )
+                    self.log(
+                        step="angled_grasp", dyaw=dyaw, off=round(off, 3), score=round(score, 2)
+                    )
+                    return None
+                msg = f"angled {dyaw} deg offset {off:+.3f}: {str(r.message)[:60]}"
+            return msg
+        finally:
+            self.rec["plan_s"] = round(self.rec.get("plan_s", 0) + time.time() - t0, 1)
+            if not bar.get("cut_live"):
+                self.box_filter.clear_box("target")
+                self.clear_ghosts()
+
+    def clear_ghosts(self):
+        for n in getattr(self, "ghost_names", []):
+            self.box_filter.clear_box(n)
+        self.ghost_names = []
+
+    def hold(self, bar):
+        """The bar is in the fingers: the planner carries it on the TCP, checked against
+        everything else, and the map leaves it out wherever the hand takes it. Its planner
+        box is a little smaller than the bar, so where it lies now (on the counter, against
+        a neighbour) is not already a collision."""
+        if self.dry:
+            return
+        here = self.arm.pose()
+        p, q = here.position, here.orientation
+        world_tcp = np.eye(4)
+        world_tcp[:3, :3] = R.from_quat([q.x, q.y, q.z, q.w]).as_matrix()
+        world_tcp[:3, 3] = [p.x, p.y, p.z]
+        height = max(bar["top"] - bar["floor"], 0.012)
+        world_bar = np.eye(4)
+        world_bar[:3, :3] = R.from_euler("z", bar["yaw"]).as_matrix()
+        world_bar[:3, 3] = [bar["cx"], bar["cy"], bar["floor"] + height / 2]
+        quat = R.from_matrix(world_bar[:3, :3]).as_quat()
+        size = [max(bar["L"] - 0.02, 0.04), max(bar["W"] - 0.012, 0.02), max(height - 0.008, 0.006)]
+        centre = world_bar[:3, 3] + [0.0, 0.0, 0.002]
+        self.mm.remove_obstacle(HELD)
+        self.mm.add_obstacle(
+            HELD,
+            Pose(position=Vector3(*centre), orientation=Quaternion(*quat)),
+            "box",
+            size,
+            None,
+            HAND_LINKS,
+        )
+        if not self.mm.attach_obstacle(HELD, "link_tcp", HAND_LINKS):
+            self.log(step="hold", ok=False, why="planner would not attach the bar")
+        tcp_bar = np.linalg.inv(world_tcp) @ world_bar
+        self.riding.ride_box(
+            HELD,
+            Pose(
+                position=Vector3(*tcp_bar[:3, 3]),
+                orientation=Quaternion(*R.from_matrix(tcp_bar[:3, :3]).as_quat()),
+            ),
+            Vector3(bar["L"] + 0.03, bar["W"] + 0.03, height + 0.03),
+            "link_tcp",
+        )
+
+    def unhold(self, planner_only=False):
+        """Out of the planner (before the bar goes down into its slot, the floor and the bars
+        there would block it); with planner_only False, back into the map too."""
+        if self.dry:
+            return
+        self.mm.remove_obstacle(HELD)
+        if not planner_only:
+            self.riding.drop_box(HELD)
+
+    def cut(self, bar):
+        self.unhold()  # left by a place that failed
+        floor = bar["floor"]
+        cut = Pose(
+            position=Vector3(bar["cx"], bar["cy"], (floor + bar["top"]) / 2 + 0.05),
+            orientation=Quaternion(*R.from_euler("z", bar["yaw"]).as_quat()),
+        )
+        self.box_filter.set_box(
+            "target",
+            cut,
+            Vector3(
+                bar["L"] + CUT_PAD,
+                bar.get("open", FINGER_OPEN) + CUT_PAD,
+                bar["top"] - floor + 0.12,
+            ),
+            "world",
+        )
+        # 12-01: the map kept ghosts of bars already taken (up to 8.5 cm over a 2 cm bar);
+        # cut the basket's inside above what the fresh photo sees
+        self.ghost_names = []
+        near = [
+            c
+            for c in bar.get("ghost_cells", [])
+            if math.hypot(c[0] - bar["cx"], c[1] - bar["cy"]) < GHOST_RADIUS
+        ]
+        for i, (gx, gy, top) in enumerate(near):
+            z0 = top + GHOST_MARGIN
+            self.box_filter.set_box(
+                f"ghost_{i}",
+                Pose(position=Vector3(gx, gy, (z0 + 0.30) / 2)),
+                Vector3(GHOST_CELL, GHOST_CELL, 0.30 - z0),
+                "world",
+            )
+            self.ghost_names.append(f"ghost_{i}")
+        time.sleep(CUT_WAIT)
+
+    def choose(self, rgb, xyz, k=0):
+        """One picker call lists up to 4 bars; each is checked with depth (fast), and only one
+        that passes is planned. All refused: ask once more, telling the picker why."""
+        last = None
+        refused = []  # (ends, why): told to the picker so it picks another bar
+        picks = 0
+        for call in range(2):
+            told = self.run_refused[-8:] + [r for r in refused if r not in self.run_refused]
+            cands, why = self.ask(rgb, xyz, k * 10 + call, told)
+            if cands is None:
+                return None, why, []
+            ok = []
+            for j, cand in enumerate(
+                cands
+            ):  # depth checks on all (fast), then plan the most exposed first
+                picks += 1
+                self.rec["picks"] = picks
+                bar, why = self.check_cand(cand, rgb, xyz, f"{k * 10 + call:02d}_{j}")
+                if bar is not None:
+                    ok.append((j, cand, bar))
+                    continue
+                self.log(step="pick_refused", cand=j, why=why)
+                refused.append((cand["ends"], why))
+                self.run_refused.append((cand["ends"], why))
+                last = why
+            ok.sort(key=lambda t: (CLUTTER_WALLS and t[2]["rim_d"] < 0.07, -t[2]["exposure"]))
+            self.log(step="ranked", order=[(j, round(b["exposure"], 3)) for j, _, b in ok])
+            for j, cand, bar in ok:
+                why = self.reachable(bar)
+                if why is None:
+                    return bar, None, []
+                why = f"gripper cannot reach it: {why}"
+                self.log(step="pick_refused", cand=j, why=why)
+                refused.append((cand["ends"], why))
+                self.run_refused.append((cand["ends"], why))
+                last = why
+        return None, f"{picks} picks refused; last: {last}", ["refused"]
+
+    def ask(self, rgb, xyz, k, refused):
+        """The picker's candidate bars, best first; or (None, why)."""
+        try:
+            X, Y = xyz[..., 0], xyz[..., 1]
+            keep = (
+                (X > CLUTTER_INNER[0])
+                & (X < CLUTTER_INNER[1])
+                & (Y > CLUTTER_INNER[2])
+                & (Y < CLUTTER_INNER[3])
+            )
+            if (
+                keep.any()
+            ):  # depth holes on shiny wrappers, inside the basket's image area, stay bright
+                vs, us = np.nonzero(keep)
+                hole = np.zeros_like(keep)
+                hole[vs.min() : vs.max() + 1, us.min() : us.max() + 1] = True
+                keep |= hole & np.isnan(X)
+            room = [f"{r['label']}: {CAP - r['n']} places left" for r in self.rows.values()]
+            ans = (
+                ask_api(
+                    rgb,
+                    LOG,
+                    k,
+                    None,
+                    refused,
+                    keep,
+                    hint="Room in the sorted rows - "
+                    + "; ".join(room)
+                    + ". Any colour may be picked; a full row's colour goes in the other row.",
+                )
+                if self.picker == "api"
+                else ask_file(rgb, LOG, k)
+            )
+        except Exception as e:
+            return None, f"picker: error {type(e).__name__}: {str(e)[:120]}"
+        self.rec["api_s"] = self.rec.get("api_s", 0) + ans.get("api_s", 0)
+        if "none" in ans:
+            return None, f"picker: {ans['none']}"
+        return ans["cands"], None
+
+    def scene_cells(self, xyz):
+        """Per photo: the pile's top and, per 3 cm cell, the highest thing seen (map ghosts lie above)."""
+        if getattr(self, "_cells_for", None) is xyz:
+            return self._cells
+        X, Y = xyz[..., 0], xyz[..., 1]
+        # median-filtered (speckle); 3 cm in from the rims (wires); under 25 cm (the camera sees its own fingers)
+        Z = xyz[..., 2]
+        Zm = cv2.medianBlur(np.nan_to_num(Z, nan=-1).astype(np.float32), 5)
+        x0, x1, y0, y1 = CLUTTER
+        m = (
+            (X > x0 + 0.03)
+            & (X < x1 - 0.03)
+            & (Y > y0 + 0.03)
+            & (Y < y1 - 0.03)
+            & ~np.isnan(Z)
+            & (Z < 0.25)
+            & (Zm < 0.25)
+        )
+        pile_top = float(np.percentile(Zm[m], 99.8)) if m.sum() > 500 else 0.10
+        cells = []
+        xi, yi = (
+            GHOST_AREA[:2],
+            GHOST_AREA[2:],
+        )  # 12-02: past the tape too: a bar on its edge kept ghosts under the fingers
+        for cx0 in np.arange(xi[0], xi[1] - 1e-6, GHOST_CELL):
+            for cy0 in np.arange(yi[0], yi[1] - 1e-6, GHOST_CELL):
+                cm = (
+                    (X >= cx0)
+                    & (X < cx0 + GHOST_CELL)
+                    & (Y >= cy0)
+                    & (Y < cy0 + GHOST_CELL)
+                    & ~np.isnan(Z)
+                    & (Z < 0.25)
+                    & (Zm < 0.25)
+                )
+                top = (
+                    float(np.percentile(Zm[cm], 99)) if cm.sum() > 30 else pile_top
+                )  # unseen: the pile's top
+                cells.append((float(cx0 + GHOST_CELL / 2), float(cy0 + GHOST_CELL / 2), top))
+        self._cells_for, self._cells = xyz, (pile_top, cells, basket_floor(xyz, CLUTTER_INNER)[0])
+        return self._cells
+
+    def check_cand(self, ans, rgb, xyz, tag):
+        """Depth checks on one candidate: one bar, in the clutter basket, fingers land clear,
+        some grasp height works. (bar, None) or (None, why). No planning here."""
+        bar, err = bar_from_ends(xyz, ans["ends"])
+        if err:
+            return None, err
+        x0, x1, y0, y1 = CLUTTER_INNER
+        if not (x0 < bar["cx"] < x1 and y0 < bar["cy"] < y1):
+            return None, "that bar is outside the clutter basket (already sorted): never pick it"
+        bad = check_single(bar)
+        draw_choice(rgb, bar, LOG / f"pick_{tag}_chosen.jpg", ok=bad is None)
+        if bad:
+            return None, bad
+        bar["pile_top"], bar["ghost_cells"], bar["floor"] = self.scene_cells(xyz)
+        self.centre_across(bar, xyz)
+        (u1, v1), (u2, v2) = bar["ends_px"]
+        px = [
+            rgb[int(v1 + (v2 - v1) * t), int(u1 + (u2 - u1) * t)]
+            for t in np.linspace(0.25, 0.75, 15)
+        ]
+        bar["rgb"] = np.median(np.array(px, float), 0).round().tolist()
+        bar["label"] = str(ans.get("colour", "")).strip().lower()
+        # 12-01: W often saturates (neighbours at the same height); fully open, a finger landed on one
+        bar["open"] = float(np.clip(bar["W"] + OPEN_MARGIN, OPEN_MIN, OPEN_MAX))
+        x0, x1, y0, y1 = CLUTTER
+        if (
+            CLUTTER_WALLS
+            and min(bar["cx"] - x0, x1 - bar["cx"], bar["cy"] - y0, y1 - bar["cy"]) < 0.07
+        ):
+            bar["open"] = float(
+                np.clip(bar["W"] + 0.006, 0.042, OPEN_MIN)
+            )  # by a wall: the wall-side finger fits between bar and rail, never past it
+        tip = max(bar["top"] - GRASP_DEPTH, bar["floor"] + FLOOR_CLEAR)
+        # slide the grasp along the bar to where both fingers land clear
+        ax = np.array([math.cos(bar["yaw"]), math.sin(bar["yaw"])])
+        c0 = np.array([bar["cx"], bar["cy"]])
+        clear = []
+        x0, x1, y0, y1 = CLUTTER
+        for off in GRASP_OFFSETS:  # nearest the centre first
+            if abs(off) > bar["L"] / 2 - END_KEEP:
+                continue  # too near an end: the fingers slide off it
+            c = c0 + ax * off
+            if not rim_clear(
+                c, ax, bar["open"], max(bar["top"] - GRASP_DEPTH, bar["floor"] + FLOOR_CLEAR)
+            ):
+                continue  # 12-01: a finger took the far rim instead of the bar
+            sides = clear_for_fingers(
+                dict(bar, cx=float(c[0]), cy=float(c[1])),
+                xyz,
+                bar["open"],
+                GRASP_DEPTH,
+                per_side=True,
+            )
+            # 12-01: one side free is enough: a tilt raises the finger on the high side
+            if not CLUTTER_WALLS and max(sides) > self.top_at(bar, off) - SIDE_GAP:
+                continue  # 12-02: flat neighbours as tall as the bar: a finger lands on one (7 of 8 misses)
+            if min(sides) <= self.top_at(bar, off) - MIN_GRIP + SIDE_CONTACT:
+                clear.append((off, c, sides))
+        bar["angled"] = angled_grasps(bar, xyz, OPEN_MAX)[:ANGLED_TRIES]
+        if not clear and not bar["angled"]:
+            return (
+                None,
+                "fingers would press on a neighbour, or the rim is too near, everywhere along it (no angled grasp either)",
+            )
+        if not clear:
+            a = bar["angled"][0]
+            bar.update(
+                clear_offsets=[],
+                gx=a[1],
+                gy=a[2],
+                tip=a[4],
+                side_max=0.0,
+                exposure=bar["top"] - a[4] - GRASP_DEPTH,
+                rim_d=float(
+                    min(
+                        bar["cx"] - CLUTTER[0],
+                        CLUTTER[1] - bar["cx"],
+                        bar["cy"] - CLUTTER[2],
+                        CLUTTER[3] - bar["cy"],
+                    )
+                ),
+            )
+            return bar, None
+        bar["clear_offsets"] = [
+            (float(o), float(c[0]), float(c[1]), [float(z) for z in sd]) for o, c, sd in clear
+        ]
+        off, c, side = clear[0]
+        bar["grasp_offset"] = float(off)
+        bar["gx"], bar["gy"] = float(c[0]), float(c[1])
+        bar["tip"], bar["side_max"] = tip, max(clear[0][2])
+        if not any(
+            self.tilted_tip(bar, math.radians(t), sd, o) is not None
+            for t in TILTS_DEG
+            for o, _, _, sd in bar["clear_offsets"]
+        ):
+            if not bar["angled"]:
+                return None, "no grasp height: fingers would press too deep on a neighbour"
+            bar["clear_offsets"] = []  # only angled grasps are left
+        # how far the bar stands above what is beside it, best place along it: the most exposed goes first
+        bar["exposure"] = max(
+            (self.top_at(bar, o) - max(sd) for o, _, _, sd in bar["clear_offsets"]),
+            default=bar["top"] - bar["angled"][0][4] - GRASP_DEPTH if bar.get("angled") else -1.0,
+        )
+        x0, x1, y0, y1 = CLUTTER  # bars by a wall go last: the easy ones first (user, 12-01)
+        bar["rim_d"] = float(min(bar["cx"] - x0, x1 - bar["cx"], bar["cy"] - y0, y1 - bar["cy"]))
+        return bar, None
+
+    def centre_across(self, bar, xyz):
+        """Centre the bar across its axis on its top face in depth, and measure its width:
+        the picker's ends can be 1-2 cm off, enough to land a finger on the bar's top."""
+        c, s_ = math.cos(bar["yaw"]), math.sin(bar["yaw"])
+        rel = xyz[..., :2] - [bar["cx"], bar["cy"]]
+        u = rel[..., 0] * c + rel[..., 1] * s_
+        v = -rel[..., 0] * s_ + rel[..., 1] * c
+        Z = xyz[..., 2]
+        m = (
+            ~np.isnan(Z)
+            & (np.abs(u) < bar["L"] * 0.3)
+            & (np.abs(v) < 0.045)
+            & (Z > bar["top"] - 0.008)
+        )
+        if m.sum() < 50:
+            return
+        lo, hi = np.percentile(v[m], 5), np.percentile(v[m], 95)
+        shift = float(np.clip((lo + hi) / 2, -0.015, 0.015))
+        bar["cx"] += -s_ * shift
+        bar["cy"] += c * shift
+        bar["W"] = float(np.clip(hi - lo, 0.036, 0.054))
+        bar["centre_shift"] = round(shift, 4)
+        self.log(step="centre_across", shift=round(shift, 4), W=round(bar["W"], 3))
+
+    # ---- sorting ----
+    def slot_for(self, bar):
+        """One basket per colour: a colour keeps to the basket its first bar went in; a new
+        colour takes an empty basket. A full basket overflows into the other one."""
+        label = bar.get("label") or "?"
+        bins = {}
+        for i, row in self.rows.items():
+            bins.setdefault(ROW_BIN[i], set()).add(row.get("label"))
+        mine = [b for b, labs in bins.items() if label in labs]
+        if not mine:
+            mine = [b for b in dict.fromkeys(ROW_BIN) if b not in bins]
+        for i in range(len(ROW_X)):
+            if ROW_BIN[i] not in mine:
+                continue
+            row = self.rows.get(i)
+            if row is None:
+                self.rows[i] = {"lab": lab(bar["rgb"]), "n": 0, "rgb": bar["rgb"], "label": label}
+                return i, (ROW_X[i], SLOT_Y[0])
+            if row.get("label") == label and row["n"] < CAP:
+                return i, (ROW_X[i], slot_of(row["n"])[0])
+        # its basket is full (or a third colour): any free place, so every bar gets in
+        for i in range(len(ROW_X)):
+            if i not in self.rows:
+                self.rows[i] = {"lab": lab(bar["rgb"]), "n": 0, "rgb": bar["rgb"], "label": label}
+                self.log(step="overflow", label=label, row=i)
+                return i, (ROW_X[i], SLOT_Y[0])
+        open_rows = sorted((r["n"], i) for i, r in self.rows.items() if r["n"] < CAP)
+        if not open_rows:
+            return None
+        i = open_rows[0][1]
+        self.log(step="overflow", label=label, row=i)
+        return i, (ROW_X[i], slot_of(self.rows[i]["n"])[0])
+
+    def slot_height(self, sx, sy, k=None):
+        """Height of what lies in the slot (long along x) above the basket floor, from a photo
+        at the carry height over it; None when the slot is not in view."""
+        rgb, xyz = world_cloud(self.app, settle=0.5)
+        if k is not None:
+            Image.fromarray(rgb).save(LOG / f"placed_{k:02d}.jpg")
+        X, Y, Z = xyz[..., 0], xyz[..., 1], xyz[..., 2]
+        ok = ~np.isnan(Z)
+        foot = ok & (np.abs(X - sx) < 0.05) & (np.abs(Y - sy) < 0.012)
+        ring = (
+            ok
+            & (np.abs(X - sx) < 0.09)
+            & (np.abs(Y - sy) < 0.09)
+            & ~((np.abs(X - sx) < 0.08) & (np.abs(Y - sy) < 0.03))
+        )
+        if foot.sum() < 30 or ring.sum() < 30:
+            self.log(step="slot_height", ok=None, why="slot not in view", n_foot=int(foot.sum()))
+            return None
+        return float(np.percentile(Z[foot], 50)) - float(np.percentile(Z[ring], 10))
+
+    # ---- one pick and place ----
+    def cycle(self, k):
+        t0 = time.time()
+        rgb, xyz = self.look(f"look_{k:02d}")
+        self.rec["look_s"] = round(time.time() - t0, 1)
+        t1 = time.time()
+        bar, why, reasons = self.choose(rgb, xyz, k)
+        self.rec["choose_s"] = round(time.time() - t1, 1)
+        if why:
+            self.rec["why"] = why[:150]
+            self.log(step="choose", ok=False, why=why, tried=reasons)
+            return "empty" if why.startswith("picker: empty") else "skip"
+        yaw = bar.get("gyaw", gripper_yaw(bar["yaw"]))
+        self.log(
+            step="choose",
+            ok=True,
+            cx=round(bar["cx"], 3),
+            cy=round(bar["cy"], 3),
+            top=round(bar["top"], 3),
+            L=round(bar["L"], 3),
+            W=round(bar["W"], 3),
+            yaw_deg=round(math.degrees(yaw), 1),
+            rgb=bar["rgb"],
+            label=bar.get("label"),
+            tip=round(bar["tip"], 3),
+            side=round(bar["side_max"], 3),
+            tilt_deg=round(math.degrees(bar.get("tilt", 0.0))),
+            offset=round(bar.get("grasp_offset", 0.0), 3),
+            passed=reasons,
+        )
+        self.rec.update(
+            label=bar.get("label"),
+            tilt=round(math.degrees(bar.get("tilt", 0.0))),
+            offset=round(bar.get("grasp_offset", 0.0), 3),
+            top=round(bar["top"], 3),
+            slope=round(bar.get("slope", 0.0), 3),
+        )
+        slot = self.slot_for(bar)
+        if slot is None:
+            self.log(step="slot", ok=False, why="rows full")
+            return "full"
+        row, (sx, sy) = slot
+        # the bar's centre sits off the TCP when grasped off-centre: carry that offset to the slot
+        c_rel = R.from_euler("z", -yaw).apply([bar["cx"] - bar["gx"], bar["cy"] - bar["gy"], 0.0])
+        # place yaw 0 or 180 deg (the fingers are symmetric): the one that keeps the TCP nearer
+        # the basket's middle along x, away from the rims
+        mid_x = (ROW_BIN[row][0] + ROW_BIN[row][1]) / 2 if ROW_BIN[row] is SORT_NEAR else ROW_X[row]
+        opts = []
+        rel = bar["yaw"] - yaw  # the bar's axis in the hand (0/180, or the grasp angle)
+        for pyaw in (-rel, math.pi - rel):  # bar along x in its row
+            off = R.from_euler("z", pyaw).apply(c_rel)
+            opts.append((abs(ROW_X[row] - off[0] - mid_x), pyaw, -float(off[0]), -float(off[1])))
+        _, pyaw, dx, dy = min(opts)
+        # 12-01 20:00: over the top basket, at 22 cm the wrist (link5) meets the rod box above it
+        tz = TRAVEL_Z if ROW_BIN[row] is SORT_NEAR else TRAVEL_Z_FAR
+        self.rec["place_shift"] = [round(dx, 3), round(dy, 3), round(math.degrees(pyaw))]
+        floor = bar["floor"]
+        base_tip = max(floor + PLACE_CLEAR + BAR_T - (bar["top"] - bar["tip"]), PLACE_TIP_MIN)
+        place_tip = base_tip + slot_of(self.rows[row]["n"])[1] * LAYER_H
+        # the target bar and the finger strips leave the planner's map while we grasp it
+        self.run_refused = []  # a grasp moves the pile: earlier refusals may no longer hold
+        if not bar.pop("cut_live", False):
+            self.cut(bar)
+        try:
+            self.grip(bar["open"], wait=0.8)
+            self.pose(
+                (bar["gx"], bar["gy"], bar["tip"] + PRE_DZ), yaw, "pregrasp", bar.get("tilt", 0.0)
+            )
+            self.descend(bar, yaw)
+            self.grip(0.0, wait=1.8)
+            gap = 0.0 if self.dry else self.opening()
+            held = self.dry or gap > EMPTY_GRIP
+            pinch = (
+                not self.dry and (gap > WIDE_GRIP or gap > bar["open"] - 0.004)
+            )  # 12-01: barely closed = on a rail or a top, not round the bar   # stopped on the bar's top or a neighbour, not round it
+            self.rec["grip"] = round(gap, 4)
+            self.log(
+                step="grasp",
+                ok=held and not pinch,
+                opening=round(gap, 4),
+                bar_W=round(bar["W"], 3),
+                pinch=pinch,
+            )
+            if pinch:
+                self.grip(FINGER_OPEN, wait=0.8)
+                held = False
+            self.holding = held and not self.dry
+            if held:
+                self.hold(bar)
+            self.lift_traced(PRE_DZ, k, held)
+            if held and not self.dry and self.opening() < EMPTY_GRIP:
+                self.log(
+                    step="lift",
+                    ok=False,
+                    why="slipped out on the lift",
+                    opening=round(self.opening(), 4),
+                )
+                self.rec["why"] = "slipped on lift"
+                held = False
+                self.holding = False
+        except BaseException:
+            self.box_filter.clear_box("target")
+            self.clear_ghosts()
+            raise
+        if not held:
+            self.unhold()
+            self.box_filter.clear_box("target")
+            self.clear_ghosts()
+            self.rec.setdefault(
+                "why", "fingers stopped on top, not round it" if pinch else "no grip"
+            )
+            self.missed.append(
+                (
+                    bar["ends_px"],
+                    "the gripper missed it last time ("
+                    + (
+                        "fingers stopped on top, not round it"
+                        if pinch
+                        else "slipped out on the lift"
+                    )
+                    + ")",
+                )
+            )
+            MISSED_FILE.write_text(json.dumps(self.missed[-4:]))
+            self.grip(
+                bar["open"], wait=0.5
+            )  # never wider than the planning model's gripper (6.6 cm)
+            self.failed.append((bar["cx"], bar["cy"], 0.03))
+            return "miss"
+        # 12-02: the cuts stay until the bar is up (the held bar rides out of the map from
+        # the grasp on). Straight up is open air: if the checked lift fails, lift unchecked.
+        try:
+            try:
+                self.pose((bar["gx"], bar["gy"], TRAVEL_Z), yaw, "lift", bar.get("tilt", 0.0))
+            except MotionError as e:
+                here = self.arm.pose().position
+                self.log(step="lift_unchecked", why=str(e)[:120], z=round(here.z, 3))
+                self.arm.move_linear(dz=TRAVEL_Z - here.z, check_collision=False, speed_scale=0.3)
+        finally:
+            self.box_filter.clear_box("target")
+            self.clear_ghosts()
+        if not self.dry:  # how the bar sits in the fingers: a roll here lands it crooked
+            held_rgb, _ = world_cloud(self.app, settle=0.3)
+            Image.fromarray(held_rgb).save(LOG / f"held_{k:02d}.jpg")
+        while True:
+            e = None
+            for _, pyaw, dx, dy in sorted(opts):  # 12-01 20:00: at some slots only one yaw has IK
+                try:
+                    self.pose((sx + dx, sy + dy, tz), pyaw, "carry")
+                    h_before = self.slot_height(sx, sy)
+                    self.pose((sx + dx, sy + dy, place_tip + PRE_DZ), pyaw, "preplace")
+                    self.unhold(planner_only=True)
+                    self.linear(-PRE_DZ)
+                    e = None
+                    break
+                except MotionError as err:
+                    e = err
+                    self.log(
+                        step="place_yaw_blocked", yaw=round(math.degrees(pyaw)), err=str(err)[:120]
+                    )
+            if e is None:
+                break
+            if True:
+                self.log(step="place_blocked", row=row, slot=self.rows[row]["n"], err=str(e)[:160])
+                self.rows[row]["n"] += 1  # leave that slot empty, take the next one
+                if self.rows[row]["n"] >= CAP:
+                    # never let go above the basket: that is a drop. Stop holding it.
+                    raise MotionError("no slot in this row is reachable", e)
+                sy, layer = slot_of(self.rows[row]["n"])
+                sx, place_tip = ROW_X[row], base_tip + layer * LAYER_H
+        grip_at_place = 0.0 if self.dry else self.opening()
+        in_hand = self.dry or grip_at_place > EMPTY_GRIP
+        self.grip(min(FINGER_OPEN, bar["W"] + 0.015), wait=1.0)
+        self.linear(PRE_DZ)
+        self.unhold()
+        self.holding = False
+        self.pose((sx + dx, sy + dy, tz), pyaw, "retreat")
+        h_after = None if self.dry else self.slot_height(sx, sy, k)
+        None if self.dry or h_before is None or h_after is None else h_after - h_before
+        # in the fingers at the release, over the slot: it is in the sort basket. The height
+        # says whether it lies neatly on its layer (logged, not a failure)
+        layer = slot_of(self.rows[row]["n"])[1]
+        neat = None if h_after is None else h_after > 0.025 * (layer + 1) - 0.012
+        seen = self.dry or in_hand
+        self.rec["neat"] = neat
+        if seen:
+            self.rows[row]["n"] += 1
+            self.save_rows()
+        self.rec.update(row=row, slot=self.rows[row]["n"] - 1, place_seen=seen)
+        self.log(
+            step="place",
+            ok=seen,
+            row=row,
+            slot=self.rows[row]["n"] - 1,
+            x=sx,
+            y=sy,
+            place_tip=round(place_tip, 3),
+            grip_at_place=round(grip_at_place, 4),
+            in_hand=in_hand,
+            h_before=None if h_before is None else round(h_before, 4),
+            h_after=None if h_after is None else round(h_after, 4),
+        )
+        if not in_hand:
+            return "lost"  # it left the fingers on the way: the next look shows where
+        return "placed" if seen else "unseen"
+
+
+COLS = (
+    "run",
+    "k",
+    "result",
+    "secs",
+    "label",
+    "row",
+    "slot",
+    "picks",
+    "api_s",
+    "tilt",
+    "offset",
+    "top",
+    "slope",
+    "grip",
+    "place_seen",
+    "neat",
+    "why",
+    "look_s",
+    "choose_s",
+    "plan_s",
+    "plan_calls",
+)
+
+
+def write_result(run, k, res, secs, rec):
+    new = not RESULTS.exists()
+    with open(RESULTS, "a") as f:
+        if new:
+            f.write("\t".join(COLS) + "\n")
+        row = dict(rec, run=run, k=k, result=res, secs=round(secs))
+        f.write(
+            "\t".join(str(row.get(c, "")).replace("\t", " ").replace("\n", " ") for c in COLS)
+            + "\n"
+        )
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--max", type=int, default=1)
+    ap.add_argument("--picker", choices=("api", "file"), default="api")
+    a = ap.parse_args()
+    p = Policy(a.dry, a.picker)
+    add_scene(p.mm)
+    # Above the baskets nothing real stands higher than the rims (the bars lie flat);
+    # what the map holds there is what rode past on the arm. The rod and the wall keep
+    # their own fixed boxes.
+    for n in ["target"] + [f"ghost_{i}" for i in range(120)]:  # left by a run that was stopped
+        try:
+            p.box_filter.clear_box(n)
+        except Exception:
+            pass
+    # 12-02: the arm's own ghost, 58 cm up by the base (the planner called the arm's real pose a
+    # collision with it); it refused every grasp near the base, where the elbow goes up there
+    p.box_filter.set_box(
+        "self_ghost", Pose(position=Vector3(0.025, 0.14, 0.58)), Vector3(0.12, 0.12, 0.12), "world"
+    )
+    p.box_filter.set_box(
+        "above_baskets",
+        Pose(position=Vector3(0.45, -0.09, 0.30)),
+        Vector3(0.62, 0.64, 0.42),
+        "world",
+    )  # 12-01 20:00: both baskets
+    for name, c, size in wire_cuts():
+        p.box_filter.set_box(name, Pose(position=Vector3(*c)), Vector3(*size), "world")
+    # Inside the sort basket, below the rim, the only things are bars this policy laid
+    # there (2 cm high, under the 3 cm release) and ghosts of bars since taken out: the
+    # camera never looks back there, so the map would keep them. rows.json knows the slots.
+    for tag, (sx0, sx1, sy0, sy1) in (("sort_inside", SORT_NEAR), ("sort_inside_far", SORT_FAR)):
+        # up to 9.5 cm: it overlaps the above_baskets cut (from 9 cm), no gap for ghosts to sit in
+        p.box_filter.set_box(
+            tag,
+            Pose(position=Vector3((sx0 + sx1) / 2, (sy0 + sy1) / 2, 0.0475)),
+            Vector3(sx1 - sx0 - 0.02, sy1 - sy0 - 0.02, 0.095),
+            "world",
+        )
+    p.log(step="start", dry=a.dry, max=a.max, log=str(LOG))
+    stats = {"placed": 0, "miss": 0, "dropped": 0, "skip": 0, "empty": 0}
+    empties = 0
+    skips = 0
+    fresh_try = False
+    for k in range(a.max):
+        p.rec = {}
+        t_cyc = time.time()
+        try:
+            res = p.cycle(k)
+        except ArmStoppedError as e:
+            p.log(step="arm_stopped", err=str(e)[:300])
+            write_result(
+                LOG.name, k, "arm_stopped", time.time() - t_cyc, dict(p.rec, why=str(e)[:150])
+            )
+            break
+        except MotionError as e:
+            p.log(step="motion_error", err=str(e)[:300])
+            res = "motion_error"
+            p.rec["why"] = str(e)[:150]
+            try:
+                if not a.dry:
+                    p.box_filter.clear_box("target")
+                    if p.holding:
+                        p.log(
+                            step="holding_after_error",
+                            note="stopping with the bar in hand; not carrying it back",
+                        )
+                        break
+                    p.pose(OBS_POSE, 0.0)
+            except Exception as e2:
+                p.log(step="recover_failed", err=str(e2)[:200])
+                break
+        stats[res] = stats.get(res, 0) + 1
+        if not a.dry:
+            write_result(LOG.name, k, res, time.time() - t_cyc, p.rec)
+        empties = empties + 1 if res == "empty" else 0
+        # 12-02: a bar at the far tape edge was mostly out of view and the picker called the
+        # area empty: before stopping, look once from farther out
+        p.look_far = res == "empty" and empties == 1
+        p.look_alt = res == "skip" and not getattr(
+            p, "look_alt", False
+        )  # after a cycle with no pick, look once from the other side
+        skips = skips + 1 if res == "skip" else 0
+        if skips >= 3 and not fresh_try:
+            # 12-01: by now the picker is told every bar was refused and gives up; one fresh
+            # look with the refusals forgotten (other ends, other bars) before stopping
+            p.log(step="fresh_try", note="three empty cycles: forgetting refusals once")
+            p.run_refused = []
+            fresh_try = True
+            skips = 0
+        elif skips >= 3:
+            p.log(step="stuck", note="three cycles in a row found nothing pickable")
+            break
+        if res == "placed":
+            fresh_try = False
+        if all(r["n"] >= CAP for r in p.rows.values()) and len(p.rows) == len(ROW_X):
+            p.log(step="sort_basket_full")
+            break
+        if res == "full" or empties >= 2:
+            break
+        if a.dry:
+            break
+    mins = (time.time() - p.t0) / 60
+    p.log(
+        step="end",
+        stats=stats,
+        minutes=round(mins, 2),
+        placed_per_min=round(stats["placed"] / max(mins, 1e-6), 2),
+    )
+
+
+if __name__ == "__main__":
+    main()
