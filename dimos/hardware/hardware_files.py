@@ -12,11 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""What a HardwareModule provides: its USD as ``root.usda`` and every file it reaches, named by path under one folder."""
+"""What a HardwareModule provides: its USD as ``root.usda`` and every file it reaches as ``files/<path under the folder they share>``."""
 
 from collections.abc import Mapping
 import os
 from pathlib import Path
+import posixpath
 
 from dimos.msgs.files.File import File
 from dimos.robot.assets.usd_utils.assets import is_url
@@ -27,6 +28,8 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 HARDWARE_USD = "root.usda"
+# The folder every other provided file is named under, so none can be named root.usda.
+FILES = "files"
 
 
 class HardwareFiles:
@@ -61,16 +64,11 @@ class HardwareFiles:
             raise ValueError(
                 f"this hardware's USD names empty files, which cannot be provided: {empty}"
             )
-        # Named by path under the folder they share, so the layers that name each other relatively need no rewriting.
+        # Named by path under files/, kept as laid out in the folder they share, so the layers that name each other relatively need no rewriting.
         folder = os.path.commonpath([os.path.dirname(path) for path in paths]) if paths else ""
-        # One folder up while a file there is itself called root.usda, the root's own name.
-        while os.path.join(folder, HARDWARE_USD) in paths:
-            folder = os.path.dirname(folder)
-        self._files: Mapping[str, Path] = {
-            os.path.relpath(path, folder): Path(path) for path in paths
-        }
+        self._files: Mapping[str, Path] = {_served(path, folder): Path(path) for path in paths}
         pxr.UsdUtils.ModifyAssetPaths(
-            root, lambda name: os.path.relpath(name, folder) if os.path.isabs(name) else name
+            root, lambda name: _served(name, folder) if os.path.isabs(name) else name
         )
         self._usd = str(root.ExportToString()).encode()
 
@@ -87,7 +85,7 @@ class HardwareFiles:
         """The whole file, or one with empty data for a uri this does not provide."""
         if uri == HARDWARE_USD:
             return File(uri, self._usd)
-        path = self._files.get(uri)
+        path = self._files.get(uri) if uri.startswith(FILES + "/") else None
         if path is None:
             return File(uri, b"")
         try:
@@ -95,6 +93,11 @@ class HardwareFiles:
         except OSError as error:
             logger.warning(f"hardware_file_request for {uri!r}: {path} cannot be read: {error}")
             return File(uri, b"")
+
+
+def _served(path: str, folder: str) -> str:
+    """The uri the file at ``path`` is provided as."""
+    return posixpath.join(FILES, Path(os.path.relpath(path, folder)).as_posix())
 
 
 def _named(pxr: Pxr, layer: Layer) -> list[str]:
