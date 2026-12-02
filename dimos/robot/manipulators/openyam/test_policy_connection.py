@@ -14,12 +14,15 @@
 
 """Connection-owned policy routing without opening CAN."""
 
+from collections.abc import Iterator
 from threading import Event
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.control import connection_source, coordinator as control_coordinator, tick_loop
 from dimos.control._control_test_helpers import LocalTransport
@@ -32,10 +35,16 @@ from dimos.control.policy_tracker import (
     PositionGoal,
 )
 from dimos.control.tasks import pose_target_ik
+from dimos.control.tasks.operator_hold_task.operator_hold_task import (
+    OperatorHoldTask,
+    operator_hold_task,
+)
 from dimos.control.tick_loop import TickLoop
 from dimos.core.global_config import global_config
+from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState
@@ -64,7 +73,9 @@ def connection(mocker):
         module.stop()
 
 
-def _controlled_ingress_clock(mocker, connection):
+def _controlled_ingress_clock(
+    mocker: MockerFixture, connection: OpenYamConnection
+) -> SimpleNamespace:
     """Drive reference expiry explicitly, independently of worker scheduling."""
     clock = SimpleNamespace(wall=time.time(), mono=time.monotonic(), input_offset=0.0)
     mocker.patch(
@@ -80,7 +91,12 @@ def _joints(q=0.1):
     return {f"yam/{name}/position": q for name in OPENYAM_ARM_JOINTS}
 
 
-def _pose(*, ts=None, frame="base", orientation=(0.0, 0.0, 0.0, 1.0)):
+def _pose(
+    *,
+    ts: float | None = None,
+    frame: str = "base",
+    orientation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+) -> PoseStamped:
     return PoseStamped(
         ts=time.time() if ts is None else ts,
         frame_id=frame,
@@ -409,11 +425,11 @@ def test_default_connection_accepts_both_typed_streams(started_connection):
     assert arm.command_jaw.call_count == 1
 
 
-@pytest.mark.parametrize("end", ["release", "input_timeout"])
-def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
-    started_connection, mocker, end
-):
-    connection, arm, modes, joint, ee, feedback = started_connection
+@pytest.fixture
+def quest_control(
+    started_connection: tuple[Any, ...], mocker: MockerFixture
+) -> Iterator[SimpleNamespace]:
+    connection, _, _, joint, ee, feedback = started_connection
     clock = _controlled_ingress_clock(mocker, connection)
     # Stream dispatch and hand-stepped ticks must agree on the input age.
     # Feedback receipts and freshness checks must also use the same clock.
@@ -426,12 +442,22 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
         mocker.patch.object(module, "time", test_time)
     mocker.patch.object(global_config, "simulation", "")
     mocker.patch.object(TickLoop, "_loop")  # Keep startup subscriptions, step ticks by hand.
+    names = [f"arm/{name}" for name in OPENYAM_ARM_JOINTS]
+    tasks = openyam_quest_tasks()
+    # Use the same limits for the connection and the task's kinematic model.
+    model = connection.config.model
+    assert model is not None
+    model = model.with_renamed_joints(dict(zip(OPENYAM_ARM_JOINTS, names, strict=True)))
+    tasks[0].params["robot_model"] = RobotModelConfig(
+        model=model, joint_names=names, base_link="base"
+    )
+    tasks.append(operator_hold_task(joint_names=[names[0]]))
     coordinator = DamiaoTeleopCoordinator(
         instance_name="ControlCoordinator",
         connections=[connection.config],
-        tasks=openyam_quest_tasks(),
+        tasks=tasks,
     )
-    buttons, hand = LocalTransport(), LocalTransport()
+    buttons, hand, jaw = LocalTransport(), LocalTransport(), LocalTransport()
     for port, transport in {
         "arm_position_command": joint,
         "arm_joint_state": feedback,
@@ -439,13 +465,14 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
         "teleop_buttons": buttons,
         "right_cartesian_command": hand,
         "left_cartesian_command": LocalTransport(),
-        "right_gripper_command": LocalTransport(),
+        "right_gripper_command": jaw,
         "joint_command": LocalTransport(),
     }.items():
         coordinator.set_transport(port, transport)
     sent: list[JointState] = []
     joint.subscribe(sent.append)
-    names = [f"arm/{name}" for name in OPENYAM_ARM_JOINTS]
+    poses: list[PoseStamped] = []
+    ee.subscribe(poses.append)
     try:
         coordinator.start()
         assert coordinator._tick_loop is not None
@@ -454,74 +481,161 @@ def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
             lambda: coordinator._connections["arm"].read_joints().get_position(names[0]) == 0,
             timeout=1,
         )
-        tick()
-        clock.wall += 0.01
-        clock.mono += 0.01
-        coordinator.execute_trajectory(
-            JointTrajectory(
-                joint_names=names,
-                points=[
-                    TrajectoryPoint(positions=[0.0] * 6),
-                    TrajectoryPoint(positions=[-0.2] * 6, time_from_start=1.0),
-                ],
-            )
+        yield SimpleNamespace(
+            coordinator=coordinator,
+            tick=tick,
+            clock=clock,
+            buttons=buttons,
+            hand=hand,
+            jaw=jaw,
+            sent=sent,
+            poses=poses,
+            names=names,
         )
-        tick()
-        clock.wall += 0.01
-        clock.mono += 0.01
-        tick()
-        trajectory = coordinator._trajectory_task
-        assert trajectory is not None and trajectory.is_active()
-        before = sent[-1].position[:6]
-
-        grip = Buttons()
-        grip.right_grip = True
-        buttons.publish(grip)
-        clock.wall += 0.01
-        clock.mono += 0.01
-        hand.publish(_pose(ts=clock.wall))
-        tick()
-        assert trajectory.get_state() == TrajectoryState.ABORTED
-        wait_until(lambda: bool(modes) and modes[-1] == 0, timeout=1)
-
-        measured = [0.05, 0.06, 0.07, 0.08, 0.09, 0.10]
-        arm.read.return_value = ArmReading([*measured, 0.0], [0.0] * 7, [0.0] * 7)
-        wait_until(
-            lambda: coordinator._connections["arm"].read_joints().get_position(names[0])
-            == measured[0],
-            timeout=1,
-        )
-        clock.wall += 0.01
-        clock.mono += 0.01
-        hand.publish(_pose(ts=clock.wall))
-        tick()
-        assert isinstance(connection._selected, PoseGoal)
-        assert sent[-1].position[:6] == pytest.approx(measured)
-        assert sent[-1].position[:6] != pytest.approx(before)
-
-        ee_stamp = connection._last_ee_stamp
-        if end == "release":
-            buttons.publish(Buttons())
-        else:
-            # Expire the teleop input without waiting for a scheduler-dependent sleep.
-            clock.input_offset = 0.3
-        clock.wall += 0.11
-        clock.mono += 0.11
-
-        submissions = arm.submit_policy.call_count
-        tick()
-        assert isinstance(connection._selected, JointGoal)
-        wait_until(
-            lambda: modes[-1] == 2 and arm.submit_policy.call_count > submissions,
-            timeout=1,
-            interval=0.005,
-        )
-        assert connection._last_ee_stamp == ee_stamp
-        assert connection._joint_goal.target == pytest.approx(measured)
-        assert sent[-1].position[:6] == pytest.approx(measured)
-        assert not trajectory.is_active()
     finally:
         coordinator.stop()
+
+
+@pytest.mark.parametrize("end", ["release", "input_timeout"])
+def test_quest_fallback_holds_measured_posture_and_preempts_trajectory(
+    started_connection, quest_control, end
+):
+    connection, arm, modes, *_ = started_connection
+    coordinator, tick, clock = quest_control.coordinator, quest_control.tick, quest_control.clock
+    buttons, hand, sent, names = (
+        quest_control.buttons,
+        quest_control.hand,
+        quest_control.sent,
+        quest_control.names,
+    )
+    tick()
+    clock.wall += 0.01
+    clock.mono += 0.01
+    coordinator.execute_trajectory(
+        JointTrajectory(
+            joint_names=names,
+            points=[
+                TrajectoryPoint(positions=[0.0] * 6),
+                TrajectoryPoint(positions=[-0.2] * 6, time_from_start=1.0),
+            ],
+        )
+    )
+    tick()
+    clock.wall += 0.01
+    clock.mono += 0.01
+    tick()
+    trajectory = coordinator._trajectory_task
+    assert trajectory is not None and trajectory.is_active()
+    before = sent[-1].position[:6]
+
+    grip = Buttons()
+    grip.right_grip = True
+    buttons.publish(grip)
+    clock.wall += 0.01
+    clock.mono += 0.01
+    hand.publish(_pose(ts=clock.wall))
+    tick()
+    assert trajectory.get_state() == TrajectoryState.ABORTED
+    wait_until(lambda: bool(modes) and modes[-1] == 0, timeout=1)
+
+    measured = [0.05, 0.06, 0.07, 0.08, 0.09, 0.10]
+    arm.read.return_value = ArmReading([*measured, 0.0], [0.0] * 7, [0.0] * 7)
+    wait_until(
+        lambda: coordinator._connections["arm"].read_joints().get_position(names[0]) == measured[0],
+        timeout=1,
+    )
+    clock.wall += 0.01
+    clock.mono += 0.01
+    hand.publish(_pose(ts=clock.wall))
+    tick()
+    assert isinstance(connection._selected, PoseGoal)
+    assert sent[-1].position[:6] == pytest.approx(measured)
+    assert sent[-1].position[:6] != pytest.approx(before)
+
+    ee_stamp = connection._last_ee_stamp
+    if end == "release":
+        buttons.publish(Buttons())
+    else:
+        # Expire the teleop input without waiting for a scheduler-dependent sleep.
+        clock.input_offset = 0.3
+    clock.wall += 0.11
+    clock.mono += 0.11
+
+    submissions = arm.submit_policy.call_count
+    tick()
+    assert isinstance(connection._selected, JointGoal)
+    wait_until(
+        lambda: modes[-1] == 2 and arm.submit_policy.call_count > submissions,
+        timeout=1,
+        interval=0.005,
+    )
+    assert connection._last_ee_stamp == ee_stamp
+    assert connection._joint_goal.target == pytest.approx(measured)
+    assert sent[-1].position[:6] == pytest.approx(measured)
+    assert not trajectory.is_active()
+
+
+def test_operator_hold_preempts_direct_pose_on_any_arm_joint(
+    started_connection: tuple[Any, ...], quest_control: SimpleNamespace
+) -> None:
+    connection, *_ = started_connection
+    rig = quest_control
+    hold = rig.coordinator.get_task("operator_hold")
+    assert isinstance(hold, OperatorHoldTask)
+    grip = Buttons()
+    grip.right_grip = True
+    rig.buttons.publish(grip)
+    rig.hand.publish(_pose(ts=rig.clock.wall))
+    hold.request("manual")
+    rig.tick()
+    assert isinstance(connection._selected, JointGoal)
+    assert not rig.poses
+
+    hold.acknowledge()
+    rig.clock.wall += 0.01
+    rig.clock.mono += 0.01
+    rig.tick()
+    assert not rig.poses  # A losing result does not replay after the hold clears.
+    rig.buttons.publish(Buttons())
+    rig.buttons.publish(grip)
+    rig.hand.publish(_pose(ts=rig.clock.wall))
+    rig.tick()
+    assert len(rig.poses) == 1
+
+
+def test_direct_pose_overshoot_keeps_jaw_commands_live(
+    started_connection: tuple[Any, ...], quest_control: SimpleNamespace
+) -> None:
+    connection, arm, *_ = started_connection
+    rig = quest_control
+    measured = [1.02, -1.03, 0.3, 0.0, 0.0, 0.0]
+    arm.read.return_value = ArmReading([*measured, 0.0], [0.0] * 7, [0.0] * 7)
+    source = rig.coordinator._connections["arm"]
+    wait_until(lambda: source.read_joints().get_position(rig.names[0]) == measured[0], timeout=1)
+    grip = Buttons()
+    grip.right_grip = True
+    rig.buttons.publish(grip)
+    rig.hand.publish(_pose(ts=rig.clock.wall))
+    rig.jaw.publish(Float32(data=0.25))
+    rig.tick()
+
+    assert len(rig.poses) == 1
+    # Fixture arm rotates about Z at every joint, so the anchored pose must
+    # reflect the actual angle sum, not the clamped scalar values.
+    assert rig.poses[0].orientation.z == pytest.approx(np.sin(sum(measured) / 2))
+    assert rig.coordinator.get_joint_positions()[rig.names[0]] == measured[0]
+    assert rig.coordinator.get_joint_positions()[rig.names[1]] == measured[1]
+    assert rig.sent[-1].position == pytest.approx([1.0, -1.0, *measured[2:], 0.5])
+    assert isinstance(connection._selected, PoseGoal)
+    arm.command_jaw.assert_called_once_with(0.5)
+
+    rig.buttons.publish(Buttons())
+    rig.clock.wall += 0.11
+    rig.clock.mono += 0.11
+    rig.tick()
+    assert len(rig.poses) == 1
+    assert isinstance(connection._selected, JointGoal)
+    assert connection._selected.target == pytest.approx([1.0, -1.0, *measured[2:]])
 
 
 def test_typed_joint_ingress_uses_source_deadline_and_strict_stamp(started_connection, mocker):

@@ -420,9 +420,11 @@ def test_factory_constructs_fresh_custom_solver_for_each_task() -> None:
     assert _CustomPoseTargetSolver.instances[0].received_config == first._config
 
 
-def test_direct_pose_uses_standard_coordinator_port_and_shared_deadman(mocker):
+def test_direct_pose_uses_standard_coordinator_port_and_shared_deadman(
+    mocker: MockerFixture,
+) -> None:
     coordinator = TeleopControlCoordinator()
-    emitted = []
+    emitted: list[PoseStamped] = []
     coordinator.ee_pose_command.subscribe(emitted.append)
     mocker.patch.object(PinkPoseTargetSolver, "__init__", side_effect=AssertionError("no solver"))
     model = RobotModel.from_urdf_string("""
@@ -460,10 +462,16 @@ def test_direct_pose_uses_standard_coordinator_port_and_shared_deadman(mocker):
         assert hold.joint_names == ["robot/left", "robot/right"]
         assert hold.positions == [0.0, 0.0]
         assert hold.mode == ControlMode.SERVO_POSITION
+        assert not emitted
+        assert hold.post_arbitration is not None
+        assert hold.post_arbitration.required_joints == tuple(hold.joint_names)
+        hold.post_arbitration.publish()
         assert emitted[-1].frame_id == "robot_base"
         assert emitted[-1].position.x == pytest.approx(1.0)
         task.on_right_cartesian_command(_pose(3.25), 1.1)
-        assert task.compute(_state(1.1)) is not None
+        hold = task.compute(_state(1.1))
+        assert hold is not None and hold.post_arbitration is not None
+        hold.post_arbitration.publish()
         assert emitted[-1].position.x == pytest.approx(1.25)
         task.on_teleop_buttons(_buttons(), 1.2)
         assert task.compute(_state(1.2)) is None
@@ -477,7 +485,9 @@ def test_direct_pose_uses_standard_coordinator_port_and_shared_deadman(mocker):
         task.on_right_cartesian_command(_pose(3.0), 3.0)
         # This task is not registered for E-stop notifications; the coordinator
         # still fences its direct pose publication.
-        assert task.compute(_state(3.0)) is not None
+        hold = task.compute(_state(3.0))
+        assert hold is not None and hold.post_arbitration is not None
+        hold.post_arbitration.publish()
         assert len(emitted) == 2
     finally:
         coordinator.stop()

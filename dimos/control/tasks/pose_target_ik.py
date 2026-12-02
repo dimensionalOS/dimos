@@ -36,6 +36,7 @@ from dimos.control.task import (
     ControlMode,
     CoordinatorState,
     JointCommandOutput,
+    PostArbitrationAction,
     ResourceClaim,
 )
 from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
@@ -701,6 +702,25 @@ class PoseTargetIKTask(BaseControlTask):
             else None
         )
 
+        self._direct_hold_bounds: list[tuple[float, float]] = []
+        if self._direct_pose:
+            robot = config.robot_model.model.load()
+            for name in self._joint_names:
+                joint = robot.get_joint(name)
+                if joint is None:
+                    raise ValueError(f"Unknown direct pose joint: {name}")
+                lower = (
+                    joint.lower
+                    if joint.lower is not None and math.isfinite(joint.lower)
+                    else -math.inf
+                )
+                upper = (
+                    joint.upper
+                    if joint.upper is not None and math.isfinite(joint.upper)
+                    else math.inf
+                )
+                self._direct_hold_bounds.append((lower, upper))
+
     @property
     def direct_pose(self) -> bool:
         return self._direct_pose
@@ -720,7 +740,7 @@ class PoseTargetIKTask(BaseControlTask):
         )
 
     def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
-        """Publish a direct pose with a measured hold, or perform one Pink update."""
+        """Propose a direct pose with a bounded hold, or perform one Pink update."""
         snapshot = self._frame_target_snapshot(state)
         if snapshot is None:
             return None
@@ -736,22 +756,32 @@ class PoseTargetIKTask(BaseControlTask):
             self._reset_command_state()
             return None
         if self._direct_pose:
-            # Win scalar arbitration while EE control is active and seed the
-            # coordinator's fallback from feedback, not the pre-teleop target.
-            hold = self._position_output(measured_state.position, snapshot)
-            if hold is None:
+            # Bound only the scalar fallback; FK and the tracker still use actual feedback.
+            if not all(math.isfinite(q) for q in measured_state.position):
                 return None
-            (frame,) = self._config.target_frames
-            target = snapshot.targets[frame]
-            if self._publish_pose is not None:
-                self._publish_pose(
-                    PoseStamped(
-                        ts=time.time(),
-                        frame_id=target.frame_id,
-                        position=target.position,
-                        orientation=target.orientation,
-                    )
+            hold_positions = [
+                max(lo, min(q, hi))
+                for q, (lo, hi) in zip(
+                    measured_state.position, self._direct_hold_bounds, strict=True
                 )
+            ]
+            hold = self._position_output(hold_positions, snapshot)
+            publish = self._publish_pose
+            if hold is not None and publish is not None:
+                (frame,) = self._config.target_frames
+                target = snapshot.targets[frame]
+
+                def publish_target() -> None:
+                    publish(
+                        PoseStamped(
+                            ts=time.time(),
+                            frame_id=target.frame_id,
+                            position=target.position,
+                            orientation=target.orientation,
+                        )
+                    )
+
+                hold.post_arbitration = PostArbitrationAction(self._joint_names, publish_target)
             return hold
         assert self._solver is not None
         try:
