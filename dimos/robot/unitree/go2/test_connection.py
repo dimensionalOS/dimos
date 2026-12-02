@@ -189,16 +189,18 @@ def test_python_build_rejects_missing_ip_before_starting_resources(monkeypatch, 
 
 
 @pytest.mark.parametrize("headless", [True, False])
-def test_dimsim_rejects_zenoh_before_starting_resources(headless, monkeypatch, mocker) -> None:
+def test_dimsim_rejects_a_non_world_odom_frame_before_starting_resources(
+    headless, monkeypatch, mocker
+) -> None:
     for field, value in {"simulation": "dimsim", "replay": False, "transport": "zenoh"}.items():
         monkeypatch.setattr(global_config, field, value)
     materialize = mocker.patch("dimos.core.coordination.module_coordinator._materialize_transports")
     start = mocker.patch.object(ModuleCoordinator, "start")
 
-    with pytest.raises(
-        BlueprintConfigError, match="DimSim publishes over LCM only.*--transport lcm"
-    ):
-        ModuleCoordinator.build(GO2Connection.blueprint(dimsim={"headless": headless}))
+    with pytest.raises(BlueprintConfigError, match="DimSim needs odom_frame_id 'world'"):
+        ModuleCoordinator.build(
+            GO2Connection.blueprint(dimsim={"headless": headless}, odom_frame_id="go2_odom")
+        )
 
     materialize.assert_not_called()
     start.assert_not_called()
@@ -223,9 +225,9 @@ def test_dimsim_says_it_needs_a_checkout_before_starting_resources(
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"transport": "lcm"}, {"transport": "zenoh", "replay": True}],
+    [{"transport": "lcm"}, {"transport": "zenoh"}, {"transport": "zenoh", "replay": True}],
 )
-def test_dimsim_allows_lcm_or_replay(overrides) -> None:
+def test_dimsim_allows_any_transport(overrides) -> None:
     parsed = BlueprintConfigParser(GO2Connection.blueprint()).parse(
         environ={}, global_overrides={"simulation": "dimsim", **overrides}
     )
