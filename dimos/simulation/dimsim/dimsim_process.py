@@ -116,7 +116,9 @@ class DimSimProcess:
                 self.stop()
                 raise
 
-    def wait_until_ready(self, timeout: float, cancel: threading.Event | None = None) -> None:
+    def wait_until_ready(
+        self, timeout: float | None, cancel: threading.Event | None = None
+    ) -> None:
         """Block until the bridge reports server physics live, or fail fast.
 
         Anything started after this can reach the sim: teleports land, scene
@@ -129,7 +131,7 @@ class DimSimProcess:
         assert process is not None
         if not self._woken.wait(timeout):
             raise TimeoutError(
-                f"DimSim did not report ready within {timeout:.0f} s. A cold start builds "
+                f"DimSim did not report ready within {timeout} s. A cold start builds "
                 "the frontend and launches Chromium inside this window; run "
                 "bin/dimsim-prepare first or raise --go2connection.dimsim.ready-timeout."
             )
