@@ -104,7 +104,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "matplotlib>=3.7.1", # PointCloud2 and OccupancyGrid colormaps.
+    "matplotlib>=3.7.1", # memory plots (memory/vis) and occupancy-map images, which work without rerun
     # Transport Protocols
     "dimos-lcm>=0.1.6",
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
