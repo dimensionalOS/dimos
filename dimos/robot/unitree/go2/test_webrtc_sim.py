@@ -44,7 +44,7 @@ _SPOT = "logistics/spawns/go2"
 
 def _world() -> MujocoBackend:
     go2 = Go2WebRtcSimConfig().usd
-    # Its camera named as a frame, as the hardware.usda it provides names it.
+    # Its camera named as a frame, as the root.usda it provides names it.
     named = usd_with_frame_names(
         resolve_usd_assets(go2.usd, str(go2.asset_root)),
         _SPOT,

@@ -57,7 +57,7 @@ _TEXTURED = (
 
 def _compose(housed: bool = False) -> Path:
     head = "toy/Geometry/base/head"
-    # The toy's sensor sites named as frames, as the hardware.usda it provides names its mounts.
+    # The toy's sensor sites named as frames, as the root.usda it provides names its mounts.
     robot = usd_with_frame_names(
         UsdModel.from_file(TOY).usd,
         _DOG,
