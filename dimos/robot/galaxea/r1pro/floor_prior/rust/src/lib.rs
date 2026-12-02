@@ -20,9 +20,9 @@ use std::sync::Arc;
 
 use dimos_depth2depth_cloud::depth2depth::{Anchor, Calibration};
 use dimos_depth2depth_cloud::module::{Config as DepthConfig, FrameHooks, Pipeline};
+use dimos_depth2depth_cloud::sensor_msgs::{CameraInfo, CompressedImage, PointCloud2};
 use dimos_depth2depth_cloud::undistort::UndistortMap;
 use dimos_module::{Builder, Input, Module, NativeConfig};
-use dimos_msgs::sensor_msgs::{CameraInfo, CompressedImage, PointCloud2};
 use nalgebra::{Isometry3, Point3, Vector3};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -407,8 +407,8 @@ impl FloorPrior {
 mod tests {
     use super::*;
     use dimos_depth2depth_cloud::depth2depth::CalibrationConfig;
+    use dimos_depth2depth_cloud::sensor_msgs::CameraInfo;
     use dimos_depth2depth_cloud::undistort::{Lens, UndistortMap};
-    use dimos_msgs::sensor_msgs::CameraInfo;
     use nalgebra::Point3;
 
     /// A camera 1 m up, pitched 30 degrees down: its 160x120 pinhole map and its pose in the floor frame.

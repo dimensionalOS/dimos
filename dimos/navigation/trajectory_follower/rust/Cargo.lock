@@ -501,7 +501,6 @@ name = "dimos-local-planner"
 version = "0.1.0"
 dependencies = [
  "dimos-module",
- "lcm-msgs",
  "serde",
  "serde_json",
  "tokio",
@@ -547,7 +546,6 @@ version = "0.1.0"
 dependencies = [
  "dimos-local-planner",
  "dimos-module",
- "lcm-msgs",
  "serde",
  "serde_json",
  "tokio",

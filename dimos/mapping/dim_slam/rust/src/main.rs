@@ -12,14 +12,32 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(
+    geometry_msgs::Point,
+    geometry_msgs::Pose,
+    geometry_msgs::PoseWithCovariance,
+    geometry_msgs::Quaternion,
+    geometry_msgs::Twist,
+    geometry_msgs::TwistWithCovariance,
+    geometry_msgs::Vector3,
+    nav_msgs::Odometry,
+    sensor_msgs::CameraInfo,
+    sensor_msgs::Image,
+    sensor_msgs::Imu,
+    sensor_msgs::PointCloud2,
+    sensor_msgs::PointField,
+    std_msgs::Header,
+    std_msgs::Time
+);
+
 mod msg_convert;
 
+use crate::nav_msgs::Odometry;
+use crate::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2};
 use dim_slam::{
     CameraConfig, DimSlamCore, DimSlamCoreConfig, ImuConfig, InitialStds, SourceConfig,
 };
 use dimos_module::{native_config, run_with_transport, Input, Module, Output, Tf};
-use dimos_msgs::nav_msgs::Odometry;
-use dimos_msgs::sensor_msgs::{CameraInfo, Image, Imu, PointCloud2};
 use msg_convert::{
     tf_lookup, to_camera_model, to_estimate, to_image_frame, to_imu_sample, to_odometry_msg,
     to_point_cloud2, to_transform,

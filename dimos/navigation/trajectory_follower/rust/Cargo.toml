@@ -20,7 +20,6 @@ required-features = ["module"]
 dimos-local-planner = { path = "../../local_planner/rust", default-features = false }
 serde = { version = "1", features = ["derive"], optional = true }
 dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "833a7c2aeca320fcb836f3a958963d684f4d8f5c", optional = true }
-dimos-msgs = { git = "https://github.com/dimensionalOS/dimos", rev = "833a7c2aeca320fcb836f3a958963d684f4d8f5c", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
@@ -29,7 +28,7 @@ validator = { version = "0.21", features = ["derive"], optional = true }
 [features]
 # Nothing by default: the plain crate holds the law, and the module feature adds the native module.
 default = []
-module = ["dimos-local-planner/module", "dep:serde", "dep:dimos-module", "dep:dimos-msgs", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:validator"]
+module = ["dimos-local-planner/module", "dep:serde", "dep:dimos-module", "dep:tokio", "dep:tracing", "dep:tracing-subscriber", "dep:validator"]
 
 # `cargo test --features module` also runs the module's own tests.
 [dev-dependencies]

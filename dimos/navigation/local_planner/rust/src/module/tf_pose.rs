@@ -86,7 +86,7 @@ fn edge_of(t: Transform) -> (f64, Isometry3<f64>) {
 
 pub fn state_of(iso: &Isometry3<f64>) -> State {
     let q = iso.rotation.quaternion();
-    let yaw = yaw_of(&dimos_msgs::geometry_msgs::Quaternion {
+    let yaw = yaw_of(&crate::geometry_msgs::Quaternion {
         x: q.i,
         y: q.j,
         z: q.k,

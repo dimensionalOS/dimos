@@ -17,10 +17,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::actionlib_msgs::{GoalID, GoalStatus};
+use crate::std_msgs::Time;
 use crate::voxel::Xyz;
 use dimos_module::{error_throttled, Output};
-use dimos_msgs::actionlib_msgs::{GoalID, GoalStatus};
-use dimos_msgs::std_msgs::Time;
 
 /// The last status reported. Held across each publish, so a heartbeat can
 /// never send an older goal's status after a newer one.

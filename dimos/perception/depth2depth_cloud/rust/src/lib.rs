@@ -12,6 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(
+    sensor_msgs::CameraInfo,
+    sensor_msgs::CompressedImage,
+    sensor_msgs::PointCloud2,
+    sensor_msgs::PointField,
+    std_msgs::Header,
+    std_msgs::Time
+);
+
 pub mod module;
 pub mod undistort;
 pub use depth2depth;

@@ -12,6 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(
+    sensor_msgs::CompressedImage,
+    std_msgs::Header,
+    std_msgs::Time
+);
+
 pub mod capture;
 pub mod clock;
 pub mod jpeg;

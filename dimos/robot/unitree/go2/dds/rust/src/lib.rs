@@ -16,6 +16,32 @@
 //! topics, the sport verb table, the videohub RTP -> H.264 reassembly, and the module
 //! that puts them on the dimos graph.
 
+dimos_module::messages!(
+    builtin_interfaces::Time,
+    control_msgs::DynamicJointState,
+    control_msgs::InterfaceValue,
+    foxglove_msgs::CompressedVideo,
+    geometry_msgs::Point,
+    geometry_msgs::Pose,
+    geometry_msgs::PoseWithCovariance,
+    geometry_msgs::Quaternion,
+    geometry_msgs::Twist,
+    geometry_msgs::TwistWithCovariance,
+    geometry_msgs::Vector3,
+    nav_msgs::Odometry,
+    sensor_msgs::BatteryState,
+    sensor_msgs::CameraInfo,
+    sensor_msgs::CompressedImage,
+    sensor_msgs::Imu,
+    sensor_msgs::JointState,
+    sensor_msgs::Joy,
+    sensor_msgs::PointCloud2,
+    sensor_msgs::PointField,
+    std_msgs::Header,
+    std_msgs::String,
+    std_msgs::Time
+);
+
 pub mod clock;
 pub mod dds;
 pub mod h264;

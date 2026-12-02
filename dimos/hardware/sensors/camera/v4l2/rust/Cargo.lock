@@ -508,7 +508,6 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "dimos-module",
- "lcm-msgs",
  "libc",
  "serde",
  "tokio",

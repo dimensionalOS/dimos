@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(sensor_msgs::Image);
+
+use crate::sensor_msgs::Image;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use dimos_msgs::sensor_msgs::Image;
 use tokio::time::{sleep, Duration};
 
 #[native_config]

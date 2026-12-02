@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(geometry_msgs::Twist, geometry_msgs::Vector3);
+
+use crate::geometry_msgs::{Twist, Vector3};
 use dimos_module::{run_with_transport, Input, Module, Output};
-use dimos_msgs::geometry_msgs::{Twist, Vector3};
 use tokio::time::{interval, Duration};
 
 #[derive(Module)]

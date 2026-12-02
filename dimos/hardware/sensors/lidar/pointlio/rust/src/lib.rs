@@ -13,6 +13,22 @@
 // limitations under the License.
 
 // dimos glue around pointlio-core.
+dimos_module::messages!(
+    geometry_msgs::Point,
+    geometry_msgs::Pose,
+    geometry_msgs::PoseWithCovariance,
+    geometry_msgs::Quaternion,
+    geometry_msgs::Twist,
+    geometry_msgs::TwistWithCovariance,
+    geometry_msgs::Vector3,
+    nav_msgs::Odometry,
+    sensor_msgs::Imu,
+    sensor_msgs::PointCloud2,
+    sensor_msgs::PointField,
+    std_msgs::Header,
+    std_msgs::Time
+);
+
 pub mod module;
 
 // The Livox SDK2 wire format, shared with the other Mid-360 modules.
