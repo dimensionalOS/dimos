@@ -271,7 +271,7 @@
             # some tests set TZ to a named zone
             text = ''
               export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
-              export DIMOS_REPO_ROOT="''${DIMOS_REPO_ROOT:-$PWD}"
+              export DIMOS_REPO_ROOT="''${DIMOS_REPO_ROOT:-$(git rev-parse --show-toplevel)}"
               # uv-made envs (isolated_python) use nix's python; a downloaded one can't run here
               export UV_PYTHON="${py.python}/bin/python"
               export UV_PYTHON_DOWNLOADS=never
