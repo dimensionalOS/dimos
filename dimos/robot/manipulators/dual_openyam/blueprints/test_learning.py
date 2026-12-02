@@ -13,10 +13,13 @@
 # limitations under the License.
 
 
+from pathlib import Path
+
 import numpy as np
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.hardware.sensors.camera.module import WebcamModule
+from dimos.imitation.collection.recorder import CollectionModuleConfig
 from dimos.imitation.dataprep.core import resolve_field
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -106,6 +109,30 @@ def test_dual_collection_configures_both_cameras_and_buses_through_run(tmp_path)
     assert connection["right_can_port"] == "follower_r"
     assert parsed.module_configs["left_wrist"]["hardware"]["camera_index"] == "/dev/video2"
     assert parsed.module_configs["right_wrist"]["hardware"]["camera_index"] == "/dev/video4"
+
+
+def test_dual_collection_cli_round_trips_default_mcap_store(tmp_path: Path) -> None:
+    recording = tmp_path / "dual"
+    parsed = BlueprintConfigParser(dual_openyam_quest_collection.solidify()).parse(
+        [
+            "--left-can-port",
+            "follower_l",
+            "--right-can-port",
+            "follower_r",
+            "--left-wrist.hardware.camera-index",
+            "0",
+            "--right-wrist.hardware.camera-index",
+            "1",
+            "--task",
+            "pick_and_place",
+            "--recording",
+            str(recording),
+        ],
+        environ={},
+    )
+    config = CollectionModuleConfig(**parsed.module_kwargs("recorder"))
+    assert config.store.kind == "mcap"
+    assert config.store.path == str(recording / "recording.mcap")
 
 
 def test_collection_exposes_inherited_viser_without_changing_teleop(tmp_path, mocker):

@@ -14,10 +14,12 @@
 
 from pathlib import Path
 import sys
+from typing import Literal
 
 import pytest
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.coordination.blueprint_config.values import plain
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.global_config import GlobalConfig, global_config
@@ -402,9 +404,11 @@ def test_external_package_uses_standard_blueprint_entrypoint(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("format,payload", [("mcap", "recording.mcap"), ("sqlite", "recording.db")])
-def test_collection_config_roundtrip_keeps_derived_store(tmp_path, format, payload):
+def test_collection_config_roundtrip_keeps_derived_store(
+    tmp_path: Path, format: Literal["mcap", "sqlite"], payload: str
+) -> None:
     config = CollectionModuleConfig(recording=tmp_path / "session", format=format)
-    restored = CollectionModuleConfig.model_validate(config.model_dump())
+    restored = CollectionModuleConfig(**plain(config, exclude_unset=True))
     assert restored.store.path == str(tmp_path / "session" / payload)
     assert restored.to_config_dict() == config.to_config_dict()
 
