@@ -75,10 +75,10 @@ _LEGACY_TCP_REFERENCE_FRAME = "openyam_base"
 class OpenYamPolicyArm(DamiaoArm):
     """Stock lifecycle and measured halt, with separate active arm/jaw writes."""
 
-    def command_jaw(self, position: float) -> None:
+    def command_jaw(self, position: float, *, joint: str = _JAW) -> None:
         if not self.active:
             raise RuntimeError("Damiao robot is inactive")
-        (jaw,) = self.robot.grippers
+        jaw = next(gripper for gripper in self.robot.grippers if gripper.joint == joint)
         closed, opened = self._travel[jaw.joint]
         opening = (position - closed) / (opened - closed)
         if not 0 <= opening <= 1:
@@ -86,10 +86,10 @@ class OpenYamPolicyArm(DamiaoArm):
         self._grippers[jaw.name].set_opening(opening)
         self._targets[jaw.joint] = position
 
-    def submit_policy(self, q: Vector) -> None:
+    def submit_policy(self, q: Vector, *, bus: str = "arm") -> None:
         if not self.active:
             raise RuntimeError("Damiao robot is inactive")
-        self._arms["arm"].mit_control(np.column_stack((_KP, _KD, q, (0.0,) * 6, (0.0,) * 6)))
+        self._arms[bus].mit_control(np.column_stack((_KP, _KD, q, (0.0,) * 6, (0.0,) * 6)))
 
 
 class OpenYamConnectionConfig(DamiaoConnectionConfig):

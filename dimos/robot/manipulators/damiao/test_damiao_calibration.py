@@ -548,6 +548,7 @@ def test_files_from_the_calibration_tools_load_into_dual_openyam(
             right_can_port="can1",
             source="arm",
             model=_local_test_model(DualOpenYamConnection, tmp_path / "control.urdf"),
+            use_rl_policy=False,
         )
     states = module.get_config()
     assert list(states) == ["dual_openyam/left", "dual_openyam/right"]

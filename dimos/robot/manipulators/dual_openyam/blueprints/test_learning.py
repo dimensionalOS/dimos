@@ -25,6 +25,8 @@ from dimos.robot.manipulators.dual_openyam.blueprints.learning_collection import
     dual_openyam_quest_collection,
 )
 from dimos.robot.manipulators.dual_openyam.blueprints.teleop import teleop_webxr_dual_openyam
+from dimos.robot.manipulators.dual_openyam.connection import DualOpenYamConnectionConfig
+from dimos.robot.manipulators.openyam.config import OPENYAM_POLICY_MODEL_URI
 
 DUAL_OPENYAM_COLLECTION = next(
     atom.kwargs["recording_schema"]
@@ -93,6 +95,13 @@ def test_dual_collection_configures_both_cameras_and_buses_through_run(tmp_path)
     assert blueprint.remapping_map[("left_wrist", "color_image")] == "left_wrist_image"
     assert blueprint.remapping_map[("right_wrist", "color_image")] == "right_wrist_image"
     connection = parsed.module_kwargs("dualopenyamconnection")
+    effective = DualOpenYamConnectionConfig.model_validate(connection)
+    assert effective.use_rl_policy is True
+    assert effective.model_uri == OPENYAM_POLICY_MODEL_URI
+    coordinator = parsed.module_kwargs("ControlCoordinator")
+    teleop = [task for task in coordinator["tasks"] if task["type"] == "teleop_ik"]
+    assert len(teleop) == 2
+    assert all(not task["params"].get("direct_pose", False) for task in teleop)
     assert connection["left_can_port"] == "follower_l"
     assert connection["right_can_port"] == "follower_r"
     assert parsed.module_configs["left_wrist"]["hardware"]["camera_index"] == "/dev/video2"

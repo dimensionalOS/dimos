@@ -322,6 +322,18 @@ class DamiaoArm:
         self._targets = dict(zip(self.joint_names, self._sample().position, strict=True))
         self._send()
 
+    def hold_arm(self, name: str) -> None:
+        """Hold one bus's arm with its stock gains/gravity, without writing either jaw."""
+        if not self.active:
+            return
+        bus = next(bus for bus in self._robot.buses if bus.name == name)
+        measured = dict(zip(self.joint_names, self._sample().position, strict=True))
+        for motor in bus.arm:
+            self._floating.pop(motor.name, None)
+            self._gain_overrides.pop(motor.name, None)
+            self._targets[motor.name] = measured[motor.name]
+        self._send(only_arm=name)
+
     def read(self) -> ArmReading:
         """Sample every joint; while teaching or floating, also refresh the gravity torques."""
         reading = self._sample()
@@ -612,7 +624,7 @@ class DamiaoArm:
     def _arm_positions(self) -> NDArray[np.float64]:
         return np.concatenate([arm.positions().astype(np.float64) for arm in self._arms.values()])
 
-    def _send(self) -> None:
+    def _send(self, *, only_arm: str | None = None) -> None:
         native = self._native
         if native is None or not self._active:
             raise RuntimeError("Damiao robot is inactive")
@@ -630,7 +642,7 @@ class DamiaoArm:
             raise ValueError("position command contains non-finite values")
         openings: dict[str, float] = {}
         for gripper in self._robot.grippers:
-            if gripper.name in self._passive:
+            if only_arm is not None or gripper.name in self._passive:
                 continue
             closed, opened = self._travel[gripper.joint]
             target = self._targets[gripper.joint]
@@ -644,6 +656,9 @@ class DamiaoArm:
         offset = 0
         arm_rows: list[tuple[str, NDArray[np.float64]]] = []
         for bus in self._robot.buses:
+            if only_arm is not None and bus.name != only_arm:
+                offset += len(bus.arm)
+                continue
             values: list[list[float]] = []
             for index, motor in enumerate(bus.arm, start=offset):
                 default = (bus.kp[index - offset], bus.kd[index - offset])
@@ -668,6 +683,8 @@ class DamiaoArm:
         for name, rows in arm_rows:
             self._arms[name].mit_control(rows)
         for name, group in self._grippers.items():
+            if only_arm is not None:
+                break
             if name in self._passive:
                 group.mit_control(0.0, 0.0, float(group.motor.position), 0.0, 0.0)
             else:

@@ -120,7 +120,11 @@ def test_native_wiring_and_commands(
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.start")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.serve_module_rpc")
     # This test exercises stock MIT wiring with a synthetic URDF, not policy FK/inference.
-    options = {"use_rl_policy": False} if connection_type is OpenYamConnection else {}
+    options = (
+        {"use_rl_policy": False}
+        if connection_type in (OpenYamConnection, DualOpenYamConnection)
+        else {}
+    )
     module = connection_type(
         **ports,
         **options,
