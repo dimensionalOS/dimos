@@ -202,10 +202,23 @@ def test_local_sessions_link_and_deliver_over_shared_memory(
     assert samples == [(True, payload)]
 
 
-def test_the_shm_switch_links_sessions_without_shared_memory(
-    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
+@pytest.mark.parametrize(
+    "shm",
+    [
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                _memlock_limit_below(16 * 1024 * 1024),
+                reason="zenoh cannot lock its shared-memory segments under this limit",
+            ),
+        ),
+        False,
+    ],
+)
+def test_the_shm_switch_decides_whether_a_link_uses_shared_memory(
+    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int, shm: bool
 ) -> None:
-    monkeypatch.setattr(zenohservice.global_config, "zenoh_shm", False)
+    monkeypatch.setattr(zenohservice.global_config, "zenoh_shm", shm)
     endpoint = f"tcp/127.0.0.1:{unused_tcp_port}"
     links_shm: list[bool] = []
     linked = threading.Event()
@@ -222,7 +235,7 @@ def test_the_shm_switch_links_sessions_without_shared_memory(
         with zenoh.open(zenohservice._zenoh_config(dialer_config)):
             assert linked.wait(_THREAD_TIMEOUT)
 
-    assert links_shm == [False]
+    assert links_shm == [shm]
 
 
 def test_different_modes_produce_different_keys() -> None:

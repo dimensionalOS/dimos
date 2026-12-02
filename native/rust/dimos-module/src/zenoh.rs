@@ -499,19 +499,6 @@ mod tests {
     }
 
     #[test]
-    fn the_shm_switch_reaches_the_session_config() {
-        for shm in [true, false] {
-            let config = settings(serde_json::json!({"shm": shm}))
-                .zenoh_config()
-                .unwrap();
-            assert_eq!(
-                config.get_json("transport/shared_memory/enabled").unwrap(),
-                shm.to_string()
-            );
-        }
-    }
-
-    #[test]
     fn a_launch_without_a_session_keeps_zenohs_defaults() {
         let launch = serde_json::json!({"topics": {}, "config": null});
         assert!(SessionSettings::from_launch(&launch).unwrap().is_none());
@@ -619,6 +606,35 @@ mod tests {
 
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(peer.info().links().await.next().is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shm_switch_decides_whether_a_link_uses_shared_memory() {
+        for shm in [true, false] {
+            let endpoint = free_endpoint();
+            let open = |mode, connect: &[&str], listen: &[&str]| {
+                let mut session = topology(mode, connect, listen);
+                session["shm"] = serde_json::json!(shm);
+                let config = settings(session)
+                    .zenoh_config()
+                    .expect("valid settings apply");
+                ::zenoh::open(config)
+            };
+            let _router = open("router", &[], &[&endpoint])
+                .await
+                .expect("open router");
+            let peer = open("peer", &[&endpoint], &[]).await.expect("open peer");
+            await_connect(
+                &peer,
+                std::slice::from_ref(&endpoint),
+                Mode::Peer,
+                Duration::from_secs(10),
+            )
+            .await;
+
+            let links_shm: Vec<bool> = peer.info().transports().await.map(|t| t.is_shm()).collect();
+            assert_eq!(links_shm, [shm], "shm setting {shm}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
