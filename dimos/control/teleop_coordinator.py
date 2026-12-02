@@ -14,8 +14,10 @@
 
 """Control coordinator carrying spatial poses and keyboard end-effector twists."""
 
-from dimos.control.coordinator import ControlCoordinator
-from dimos.core.stream import In
+from dimos.control.coordinator import ControlCoordinator, TaskConfig
+from dimos.control.task import ControlTask
+from dimos.control.tasks.pose_target_ik import PoseTargetIKTask
+from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.std_msgs.Float32 import Float32
@@ -31,3 +33,17 @@ class TeleopControlCoordinator(ControlCoordinator):
     right_gripper_command: In[Float32]
     teleop_buttons: In[Buttons]
     ee_twist_command: In[TwistStamped]
+    ee_pose_command: Out[PoseStamped]
+
+    def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
+        task = super()._create_task_from_config(cfg)
+        if isinstance(task, PoseTargetIKTask) and task.direct_pose:
+            task.bind_pose_output(self._publish_ee_pose)
+        return task
+
+    def _publish_ee_pose(self, pose: PoseStamped) -> None:
+        # Same e-stop publication fence as the ordinary joint route. The
+        # connection expires any already queued command by its source stamp.
+        with self._hardware_lock:
+            if not self._estopped:
+                self.ee_pose_command.publish(pose)

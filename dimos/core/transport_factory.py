@@ -100,7 +100,7 @@ def default_zenoh_qos(name: str, msg_type: type | None = None) -> ZenohQoS | Non
 
 
 def make_transport(
-    name: str, msg_type: type | None = None, *, g: GlobalConfig = global_config
+    name: str, msg_type: type | None = None, *, g: GlobalConfig = global_config, qos: Any = None
 ) -> PubSubTransport[Any]:
     """Construct the active-backend pub/sub transport for a logical channel.
 
@@ -119,7 +119,7 @@ def make_transport(
     topic = transport_topic(name, g)
     if g.transport == "zenoh":
         ztopic = ZenohTopic(
-            topic, None if untyped else msg_type, qos=default_zenoh_qos(name, msg_type)
+            topic, None if untyped else msg_type, qos=qos or default_zenoh_qos(name, msg_type)
         )
         return pZenohTransport(ztopic) if untyped else ZenohTransport(ztopic)
     if untyped:
