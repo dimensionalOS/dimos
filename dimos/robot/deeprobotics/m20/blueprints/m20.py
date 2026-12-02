@@ -206,8 +206,8 @@ def m20_dim_slam(
         initial_gravity_estimate=9.81,
         outlier_rejection_allowed_variance=-1.0,
         max_position_m=0.0,
-        # each sweep deskewed into its own lidar's frame (the ray tracer traces from that origin), the body cut after
-        deskew=DeskewConfig(enabled=True, frame="lidar"),
+        # each sweep deskewed into its lidar's frame, body cut, one point per map voxel (full 1 MB sweeps flooded the ray tracer)
+        deskew=DeskewConfig(enabled=True, frame="lidar", voxel=VOXEL_SIZE_M),
         body_mask=BodyMaskConfig(enabled=True),
         cpus=list(cpus),
         **overrides,
