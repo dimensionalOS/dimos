@@ -17,7 +17,7 @@
 
 from pydantic import Field
 
-from dimos.core.hardware_module import Mounts
+from dimos.hardware.hardware_module import Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.body import SimBody, SimBodyConfig
 from dimos.utils.data import get_data
