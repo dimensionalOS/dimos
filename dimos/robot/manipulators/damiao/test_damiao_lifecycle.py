@@ -168,7 +168,6 @@ def test_fake_feedback_fault_disables_each_arm(connection_type, ports, boundary,
         commands.publish(
             JointState(name=[f"arm/{connection_type.robot.arm_joint_names[0]}"], position=[0.0])
         )
-        # _fault latches before the disable runs; the reader exits once that is done.
         module._reader.join(timeout=10)
         assert not module._reader.is_alive()
         assert "feedback failed" in module._fault

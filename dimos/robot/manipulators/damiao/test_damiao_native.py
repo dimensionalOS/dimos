@@ -68,7 +68,6 @@ def test_feedback_failure_disables_latches_and_blocks_commands(make_rig, boundar
 def test_nonfinite_feedback_disables(make_rig, boundary, field):
     module, _, _ = make_rig()
     getattr(boundary[0].groups["left_arm"], field)[0] = float("nan")
-    # _fault latches before the disable runs; the reader exits once that is done.
     module._reader.join(timeout=10)
     assert not module._reader.is_alive()
     assert "disable" in boundary[0].events
@@ -78,9 +77,7 @@ def test_gross_feedback_fault_disables_even_if_disable_fails(make_rig, boundary)
     module, _, _ = make_rig()
     boundary[0].disable_error = RuntimeError("unplugged")
     boundary[0].groups["left_arm"].q[0] = float("nan")
-    # _fault latches before the disable runs; the reader exits once that is done.
     module._reader.join(timeout=10)
-    # Cleared before asserting, so make_rig's stop() can still disable if an assertion fails.
     boundary[0].disable_error = None
     assert not module._reader.is_alive()
     assert not module._arm.active

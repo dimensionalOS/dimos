@@ -373,9 +373,7 @@ def test_feedback_fault_reports_a_failing_disable(make_rig, boundary):
     module, _, _ = make_rig()
     boundary[0].disable_error = RuntimeError("unplugged")
     boundary[0].refresh_error = RuntimeError("lost feedback")
-    # _fault latches before the disable is tried and reported; the reader exits after both.
     module._reader.join(timeout=10)
-    # Cleared before asserting, so make_rig's stop() can still disable if an assertion fails.
     boundary[0].disable_error = None
     boundary[0].refresh_error = None
     assert not module._reader.is_alive()
