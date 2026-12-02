@@ -22,7 +22,7 @@
 
 ## Which issue(s) does this PR close?
 
-<!-- Usage: "Fixes DIM-XXX / #XXX / URL" -->
+<!-- Required. Write "Fixes DIM-123" or "Closes DIM-123". For a GitHub issue, write "Fixes #123". -->
 
 ## Checklist
 

@@ -26,6 +26,11 @@ CLA = re.compile(
     re.IGNORECASE,
 )
 PLACEHOLDERS = {"", "n/a", "na", "none", "tbd", "todo"}
+TICKET = re.compile(
+    r"\b(?:fixes|closes)[ \t]+\[?"
+    r"(?:DIM-\d+|#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+)\b",
+    re.IGNORECASE,
+)
 
 
 def check_description(body: str) -> list[str]:
@@ -67,6 +72,11 @@ def check_description(body: str) -> list[str]:
         errors.append(
             'Remove pytest commands from "## How to manually run this". '
             "Give manual verification steps or leave the section empty."
+        )
+    if not TICKET.search("\n".join(line for lines in sections.values() for line in lines)):
+        errors.append(
+            'Link the ticket with "Fixes DIM-123" or "Closes DIM-123" '
+            '("Fixes #123" for a GitHub issue).'
         )
     if not checked_cla:
         errors.append("Check the template's CLA acknowledgment with [x].")
