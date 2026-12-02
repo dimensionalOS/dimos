@@ -21,10 +21,11 @@ uv run --no-sync dimos --transport zenoh --simulation mujoco run unitree-g1-soni
 The simulation blueprint selects ONNX CPU inference on macOS, with four threads
 per model. Hardware still requires CUDA and rejects `cpu_simulation=true`.
 On other hosts simulation uses CUDA by default; CPU-only simulation can be
-selected explicitly with `--g1sonicpolicymodule.cpu_simulation=true` after the
-blueprint name. Policy timing and motor watchdogs are unchanged.
+selected by setting `cpu_simulation=True` in the `sonic` task's `TaskConfig.params`.
+Policy timing and motor watchdogs are unchanged.
 
-Use DimOS Desktop's Controller app for visualization and operator controls.
+Use Spatial Desktop for visualization and operator controls. The coordinator's
+RPCs are available in its module panel; no separate Controller app is required.
 SONIC blueprints do not launch Rerun, its WebSocket server, or scene overlays.
 Robot state, camera, point-cloud and navigation streams remain available on Zenoh.
 
@@ -152,7 +153,7 @@ After checking startup and feedback, the hardware activation RPCs are:
 
 ```python
 c = app.G1SonicCoordinator
-c.set_dry_run(False)
+c.task_invoke("sonic", "set_dry_run", {"enabled": False})
 c.task_invoke("sonic", "arm")
 ```
 
