@@ -45,7 +45,7 @@ from dimos.core.coordination.blueprints import (
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
-from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, HardwareSpec, Mount
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.lfs import pull_model_assets
 from dimos.spec.utils import Spec, get_protocol_method_signatures
@@ -475,6 +475,14 @@ def read_actions(message: WorldAction, world: WorldWriter) -> list[Action]:
 # A simulated world is a physics backend (a ``SimWorld``, picked by the ``sim`` choice) that overlays every HardwareModule's USD onto the scene, serves that USD, steps it, publishes ``world_observations`` and applies ``world_actions``.
 
 logger = setup_logger()
+
+
+class HardwareSpec(Spec, Protocol):
+    """A running HardwareModule, as the world finds the hardware of a blueprint (hosted ones included)."""
+
+    def get_usd(self) -> str: ...
+    # A module can have a namespace without being mounted; this tells them apart.
+    def attached_to(self) -> str | None: ...
 
 
 class SimulatedWorldSpec(Spec, Protocol):
