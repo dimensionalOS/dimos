@@ -27,7 +27,7 @@ import numpy as np
 from pydantic import Field, model_validator
 
 from dimos.constants import CACHE_DIR
-from dimos.core.hardware_module import HardwareModuleConfig, Mount, Mounts
+from dimos.hardware.hardware_module import HardwareModuleConfig, Mount, Mounts
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.frames import SPAWN_API, applies_api
