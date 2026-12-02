@@ -179,6 +179,15 @@ TEST_CASE("an empty setting leaves zenoh's own default in place") {
     CHECK(config.get("connect/timeout_ms") == "null");
 }
 
+TEST_CASE("the shm switch reaches the session config") {
+    for (bool shm : {true, false}) {
+        auto launch = nlohmann::json::parse(ISOLATED_LAUNCH);
+        launch["session"]["shm"] = shm;
+        ::zenoh::Config config = zenoh_detail::zenoh_config(*settings_from_launch(launch));
+        CHECK(config.get("transport/shared_memory/enabled") == (shm ? "true" : "false"));
+    }
+}
+
 TEST_CASE("waiting on an endpoint that never links gives up at the timeout") {
     // Nothing listens there, so the wait can only end at the deadline.
     ::zenoh::Session session =
