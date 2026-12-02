@@ -19,17 +19,15 @@ from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
 from dimos.robot.unitree.g1.blueprints._nav import WORLD_FRAME, g1_nav_stack
 from dimos.robot.unitree.g1.config import G1, G1_LIDAR_FRAME, G1_TF_MODEL
-from dimos.robot.unitree.g1.effectors.high_level.dds_sdk import G1HighLevelDdsSdk
-from dimos.robot.unitree.g1.g1_joint_state import G1JointState
+from dimos.robot.unitree.g1.connection import G1Connection
 from dimos.robot.urdf_manager import UrdfManager
 
 g1 = autoconnect(
     mid360_for_pointlio(frame_id=G1_LIDAR_FRAME, host_ip=G1.lidar_host_ip, lidar_ip=G1.lidar_ip),
     PointLio.blueprint(frame_id=WORLD_FRAME, sensor_frame_id=G1_LIDAR_FRAME),
-    G1JointState.blueprint(),
+    G1Connection.blueprint().remappings([(G1Connection, "joint_state", "coordinator_joint_state")]),
     # Point-LIO places the lidar in the world, so the URDF hangs from the lidar down to base_link.
     UrdfManager.blueprint(model=G1_TF_MODEL, root_frame=G1_LIDAR_FRAME),
-    G1HighLevelDdsSdk.blueprint(),
     g1_nav_stack(),
     # One per module, so no two share a Python process (and its GIL).
 ).global_config(n_workers=9, robot_model="unitree_g1")
