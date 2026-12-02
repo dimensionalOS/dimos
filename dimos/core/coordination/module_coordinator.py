@@ -1049,7 +1049,9 @@ def _run_configurators(blueprint: Blueprint) -> None:
     from dimos.protocol.service.system_configurator.lcm_config import lcm_configurators
     from dimos.protocol.service.system_configurator.zenoh_config import zenoh_configurators
 
-    lcm_checks = lcm_configurators() if global_config.transport == "lcm" else []
+    # DimSim talks LCM on a bus of its own whatever the stack's transport.
+    dimsim = global_config.simulation == "dimsim" and not global_config.replay
+    lcm_checks = lcm_configurators() if global_config.transport == "lcm" or dimsim else []
     zenoh_checks = zenoh_configurators() if global_config.transport == "zenoh" else []
     configurators = [*lcm_checks, *zenoh_checks, *blueprint.configurator_checks]
 

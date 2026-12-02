@@ -43,9 +43,8 @@ if TYPE_CHECKING:
 def _pin_dimsim_to_lcm(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests driving DimSim run the whole stack on LCM.
 
-    Its deno bridge publishes odom and subscribes cmd_vel over LCM only, so
-    under zenoh nothing reaches the sim and nothing comes back. The env var is
-    what reaches the ``dimos`` CLI these tests spawn.
+    Their LCM spy listens to the stack's public topics, such as /odom. The env
+    var is what reaches the ``dimos`` CLI these tests spawn.
     """
     if "dim_sim" not in request.fixturenames:
         return

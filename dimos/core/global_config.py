@@ -17,6 +17,7 @@
 Module and subsystem settings belong to their owners' configuration classes.
 """
 
+import importlib.util
 import os
 from typing import Literal, TypeAlias
 
@@ -81,7 +82,8 @@ class GlobalConfig(BaseSettings):
     serve_coordinator_rpc: bool = True
     # Isolates this run's zenoh streams under dimos-domains/<name>/; a hosted run pins its run id.
     zenoh_domain: str = Field(default="", pattern=r"^[A-Za-z0-9_.-]*$")
-    viewer: ViewerBackend = "rerun"
+    # rerun is the `visualization` extra; without it there is no viewer
+    viewer: ViewerBackend = "rerun" if importlib.util.find_spec("rerun") else "none"
     n_workers: int = 2
     scene_package: str | None = None
     robot_model: str | None = None
