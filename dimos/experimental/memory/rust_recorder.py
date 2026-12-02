@@ -213,27 +213,19 @@ class RustRecorder(NativeModule):
     def build(self) -> None:
         if self.config.g.replay:
             Module.build(self)
-            return
-        super().build()
-
-    @rpc
-    def start(self) -> None:
-        if self.config.g.replay:
-            Module.start(self)
             logger.info(
                 "Replay mode active; native recorder disabled",
                 artifact_path=self.config.store.path,
             )
             return
-
         specs = self._stream_specs()
-        if not specs:
-            Module.start(self)
-            return
-
-        self._prepare_store(specs)
+        if specs:
+            self._prepare_store(specs)
         self.config.streams = specs
-        super().start()
+        super().build()
+
+    def _launches_process(self) -> bool:
+        return not self.config.g.replay and bool(self.config.streams)
 
     def _stream_specs(self) -> list[RustStreamSpec]:
         specs: list[RustStreamSpec] = []

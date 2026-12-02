@@ -428,7 +428,12 @@ impl Go2Dds {
     }
 
     async fn stop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        // Lie down before the loops end; the dds loop sends what is queued before it exits.
+        parse_verb("stand-down")
+            .expect("stand-down is a verb")
+            .into_iter()
+            .for_each(|c| self.send(c));
+        self.stop.store(true, Ordering::Release);
         self.cmd_tx = None;
         // Joined off the runtime: a thread may be parked in a publish this worker drains.
         let threads = std::mem::take(&mut self.threads);
@@ -1027,7 +1032,9 @@ impl DdsLoop {
         let deadman = Duration::from_millis(c.deadman_ms);
         let mut last_twist = Instant::now();
         let mut pending_recovery: Option<Instant> = None;
-        while !self.stop.load(Ordering::Relaxed) {
+        loop {
+            // Read before the drain, so commands queued before stop still go out.
+            let stopping = self.stop.load(Ordering::Acquire);
             while let Ok(cmd) = cmd_rx.try_recv() {
                 match cmd {
                     Cmd::Move { vx, vy, vyaw } => {
@@ -1055,6 +1062,9 @@ impl DdsLoop {
                     }
                     Cmd::Lidar(on) => set_lidar(&mut switch, on),
                 }
+            }
+            if stopping {
+                break;
             }
             if pending_recovery.is_some_and(|at| Instant::now() >= at) {
                 pending_recovery = None;

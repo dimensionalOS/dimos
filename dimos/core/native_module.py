@@ -278,9 +278,6 @@ class NativeModuleConfig(ModuleConfig):
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
-# The rpcs the Rust SDK serves for its start and stop hooks, at the addresses `_rpc_section` sends it.
-NATIVE_START = "_native_start"
-NATIVE_STOP = "_native_stop"
 # The `topics` key of the channel the process registers on once it serves its rpcs; see `MODULE_REGISTER` in rpc.rs.
 MODULE_REGISTER = "_module_register"
 
@@ -315,10 +312,10 @@ class NativeModule(Module):
     The native process should parse whichever it uses and pub/sub on the given
     topics directly. On ``stop()``, the process receives SIGTERM.
 
-    With ``@native_rpc`` methods or ``native_lifecycle`` (Rust SDK only), ``start()``
-    waits until the process registers on ``_module_register/<instance name>``, saying
-    which rpcs it serves. With ``native_lifecycle`` it then runs the process's start
-    hook, and ``stop()`` runs its stop hook first.
+    With ``@native_rpc`` methods or ``native_lifecycle`` (Rust SDK only), the process
+    serves this module's ``start`` and ``stop`` rpcs itself, which run its start and
+    stop hooks. ``build()`` launches it and waits until it registers on
+    ``_module_register/<instance name>``, saying which rpcs it serves.
     """
 
     config: NativeModuleConfig
@@ -359,13 +356,25 @@ class NativeModule(Module):
 
     @property
     def _serves_rpcs(self) -> bool:
-        """Whether the process serves rpcs, so start() must wait until it does."""
+        """Whether the process serves rpcs, its start and stop among them."""
         return self.native_lifecycle or bool(self.native_rpc_names())
+
+    def _launches_process(self) -> bool:
+        """Whether start() launches the process; a subclass that has nothing to run says no."""
+        return True
+
+    @property
+    def rpcs_served_by_process(self) -> frozenset[str]:
+        """The rpcs the process serves at this module's address, so Python must not."""
+        lifecycle = ["start", "stop"] if self._serves_rpcs else []
+        return frozenset([*self.native_rpc_names(), *lifecycle])
 
     @rpc
     def build(self) -> None:
         super().build()
         self._prepare_native(force=True)
+        if self._serves_rpcs:
+            self._launch_serving_process()
 
     def _prepare_native(self, *, force: bool = False) -> None:
         if self._prepared and not force:
@@ -432,20 +441,25 @@ class NativeModule(Module):
             return {"name": name, **self.rpc.call_address(name)}
 
         section: dict[str, Any] = {"calls": {m: address(m) for m in self.native_rpc_names()}}
-        if self.native_lifecycle:
-            section["start"] = address(NATIVE_START)
-            section["stop"] = address(NATIVE_STOP)
+        if self._serves_rpcs:
+            section["start"] = address("start")
+            section["stop"] = address("stop")
         return section
 
     @rpc
     def start(self) -> None:
-        if self._serves_rpcs and not self.config.stdin_config:
-            raise ValueError(
-                f"[{self._module_label}] has @native_rpc methods or native_lifecycle, whose "
-                "address only reaches the process on the stdin line; set stdin_config"
-            )
-        self._prepare_native()
+        # Served only when the process serves no rpcs; otherwise the process answers start.
+        if self._serves_rpcs:
+            self._launch_serving_process()
+            timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
+            self.rpc.call_sync(f"{self._rpc_address}/start", ((), {}), rpc_timeout=timeout)
+            return
+        launches = self._launches_process()
+        if launches:
+            self._prepare_native()
         super().start()
+        if not launches:
+            return
         if self._process is not None and self._process.poll() is None:
             logger.warning(
                 "Native process already running",
@@ -455,22 +469,32 @@ class NativeModule(Module):
             return
 
         topics = self._collect_topics()
-        cmd = self._argv(topics)
-
         # Built before the spawn: a config that cannot be serialized must fail
         # without leaving a child blocked on a stdin line it will never get.
-        if not self._serves_rpcs:
-            self._registrations = None
-            self._launch(cmd, self._stdin_blob(topics) if self.config.stdin_config else None)
+        stdin_blob = self._stdin_blob(topics) if self.config.stdin_config else None
+        self._registrations = None
+        self._launch(self._argv(topics), stdin_blob)
+
+    def _launch_serving_process(self) -> None:
+        """Launch the process and wait until it registers its rpcs; a running one is kept."""
+        if not self.config.stdin_config:
+            raise ValueError(
+                f"[{self._module_label}] has @native_rpc methods or native_lifecycle, whose "
+                "address only reaches the process on the stdin line; set stdin_config"
+            )
+        if self._process is not None and self._process.poll() is None:
             return
+        self._prepare_native()
+        topics = self._collect_topics()
         # Heard before the spawn, so the process cannot register before anyone listens.
         register = make_transport(f"{MODULE_REGISTER}/{self._rpc_address}")
         registrations: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._registrations = registrations
         unsubscribe = register.subscribe(registrations.put)
         try:
-            self._launch(cmd, self._stdin_blob({**topics, MODULE_REGISTER: register.channel}))
-            self._start_native(registrations)
+            stdin_blob = self._stdin_blob({**topics, MODULE_REGISTER: register.channel})
+            self._launch(self._argv(topics), stdin_blob)
+            self._await_registration(registrations)
         finally:
             unsubscribe()
             register.stop()
@@ -516,10 +540,9 @@ class NativeModule(Module):
             self._watchdog = watchdog
         watchdog.start()
 
-    def _start_native(self, registrations: queue.Queue[dict[str, Any] | None]) -> None:
-        """Wait for the process to register, check its rpcs, then run its start hook; its error raises here."""
+    def _await_registration(self, registrations: queue.Queue[dict[str, Any] | None]) -> None:
+        """Wait for the process to register, and check it serves the @native_rpc methods."""
         timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
-        deadline = time.monotonic() + timeout
         try:
             registration = registrations.get(timeout=timeout)
         except queue.Empty:
@@ -531,15 +554,6 @@ class NativeModule(Module):
             raise RuntimeError(
                 f"[{self._module_label}] serves rpcs {served}, "
                 f"but its @native_rpc methods are {self.native_rpc_names()}"
-            )
-        if registration["lifecycle"]:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(
-                    f"[{self._module_label}] registered too late to start in {timeout}s"
-                )
-            self.rpc.call_sync(
-                f"{self._rpc_address}/{NATIVE_START}", ((), {}), rpc_timeout=remaining
             )
 
     @rpc
@@ -553,11 +567,11 @@ class NativeModule(Module):
             proc = self._process
             watchdog = self._watchdog
 
-        if proc is not None and proc.poll() is None and self.native_lifecycle:
+        if proc is not None and proc.poll() is None and self._serves_rpcs:
             # The stop hook runs, then the process exits; SIGTERM below only if it does not.
             try:
                 self.rpc.call_sync(
-                    f"{self._rpc_address}/{NATIVE_STOP}",
+                    f"{self._rpc_address}/stop",
                     ((), {}),
                     rpc_timeout=self.config.shutdown_timeout,
                 )

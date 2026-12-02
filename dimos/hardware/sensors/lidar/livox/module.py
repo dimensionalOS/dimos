@@ -128,13 +128,9 @@ class Mid360(NativeModule, perception.Lidar, perception.IMU):
     imu: Out[Imu]
 
     @rpc
-    def start(self) -> None:
+    def build(self) -> None:
         self.config.host_ip = _resolved_host_ip(self.config)
-        super().start()
-
-    @rpc
-    def stop(self) -> None:
-        super().stop()
+        super().build()
 
 
 # Verify protocol port compliance (mypy will flag missing ports)

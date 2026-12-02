@@ -372,5 +372,5 @@ def test_replay_never_prepares_native_sources_or_process(tmp_path, make_recorder
     recorder.start()
     fetch.assert_not_called()
     spawn.assert_not_called()
-    start.assert_called_once_with(recorder)
+    start.assert_called_once()
     assert not path.exists()

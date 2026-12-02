@@ -434,14 +434,14 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
 
 def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubRpcModule, instance_name="gain")["rpc"]
+
+    def address(name: str) -> dict[str, str]:
+        return {"name": name, "request": f"/rpc/{name}/req", "response": f"/rpc/{name}/res"}
+
     assert rpc == {
-        "calls": {
-            "set_gain": {
-                "name": "gain/set_gain",
-                "request": "/rpc/gain/set_gain/req",
-                "response": "/rpc/gain/set_gain/res",
-            }
-        }
+        "calls": {"set_gain": address("gain/set_gain")},
+        "start": address("gain/start"),
+        "stop": address("gain/stop"),
     }
 
 
@@ -456,8 +456,19 @@ class StubLifecycleModule(NativeModule):
 
 def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubLifecycleModule, instance_name="gain")["rpc"]
-    assert rpc["start"]["name"] == "gain/_native_start"
-    assert rpc["stop"]["name"] == "gain/_native_stop"
+    assert rpc["start"]["name"] == "gain/start"
+    assert rpc["stop"]["name"] == "gain/stop"
+
+
+def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
+    module = StubRpcModule(executable=_ECHO)
+    plain = StubBuildModule(executable=_ECHO)
+    try:
+        assert module.rpcs_served_by_process == {"set_gain", "start", "stop"}
+        assert plain.rpcs_served_by_process == set()
+    finally:
+        module.stop()
+        plain.stop()
 
 
 def test_native_rpcs_need_the_stdin_line() -> None:

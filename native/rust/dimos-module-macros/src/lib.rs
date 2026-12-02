@@ -104,7 +104,7 @@ fn expand_rpc_methods(block: &syn::ItemImpl) -> syn::Result<TokenStream2> {
             continue;
         };
         let sig = &method.sig;
-        // `start` and `stop` are the hooks python's start() and stop() run, not rpcs of their own.
+        // `start` and `stop` are the hooks the module's own start and stop rpcs run.
         if sig.ident == "start" || sig.ident == "stop" {
             hooks.push(lifecycle_hook(sig)?);
             continue;

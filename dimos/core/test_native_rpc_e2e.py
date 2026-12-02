@@ -91,7 +91,14 @@ def stop_marker(tmp_path: Path) -> Path:
 @pytest.fixture
 def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator[Counter]:
     module = Counter(executable=str(counter_binary), stop_marker=str(stop_marker))
-    module.start()
+    # As the coordinator does: build() launches the process, whose own start rpc it then calls.
+    module.build()
+    client = rpc_backend()()
+    client.start()
+    try:
+        client.call_sync(f"{module._rpc_address}/start", ((), {}))
+    finally:
+        client.stop()
     try:
         yield module
     finally:

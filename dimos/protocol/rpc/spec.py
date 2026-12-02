@@ -113,9 +113,10 @@ class RPCServer(Protocol):
         raise NotImplementedError
 
     def serve_module_rpc(self, module: RPCInspectable, name: str | None = None) -> None:
-        for fname, fn in module.rpcs.items():
-            # A native module's own process serves these at the same address.
-            if getattr(fn, "__native_rpc__", False):
+        # A native module's own process serves these at the same address.
+        served_elsewhere: frozenset[str] = getattr(module, "rpcs_served_by_process", frozenset())
+        for fname in module.rpcs.keys():
+            if fname in served_elsewhere:
                 continue
             if not name:
                 name = module.__class__.__name__

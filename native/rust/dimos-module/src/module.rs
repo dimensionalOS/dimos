@@ -587,13 +587,11 @@ where
     let lifecycle = match &rpc {
         Some(rpc) => {
             serve_rpcs::<M, T>(&transport, &rpc.calls, builder.rpc_inbox).await?;
-            match &rpc.lifecycle {
-                Some((start, stop)) => Some((
-                    serve_lifecycle_call(&transport, start.clone(), "start").await?,
-                    serve_lifecycle_call(&transport, stop.clone(), "stop").await?,
-                )),
-                None => None,
-            }
+            let (start, stop) = &rpc.lifecycle;
+            Some((
+                serve_lifecycle_call(&transport, start.clone(), "start").await?,
+                serve_lifecycle_call(&transport, stop.clone(), "stop").await?,
+            ))
         }
         None => None,
     };
@@ -603,7 +601,7 @@ where
     module.setup().await;
     if let Some(rpc) = &rpc {
         let (transport, channel) = (Arc::clone(&transport), rpc.register.clone());
-        let registration = crate::rpc::registration(M::rpc_names(), rpc.lifecycle.is_some());
+        let registration = crate::rpc::registration(M::rpc_names());
         tokio::spawn(async move {
             if let Err(e) = transport.publish_once_heard(&channel, registration).await {
                 error!(channel = %channel, error = %e, "failed to register with the wrapper");
