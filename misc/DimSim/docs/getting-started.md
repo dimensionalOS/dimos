@@ -10,7 +10,7 @@ uv run dimos --simulation dimsim run unitree-go2-agentic --go2connection.dimsim.
 
 # 2. DimSim runs standalone (engine dev / scene authoring)
 cd misc/DimSim/cli
-deno run -A --unstable-net cli.ts dev --scene apartment
+deno run -A cli.ts dev --scene apartment
 ```
 
 Both end up with a Vite-built `dist/` and a bridge on port 8090. Same scenes, same browser. The difference is just who's driving the agent.
@@ -27,7 +27,7 @@ If you install the CLI globally, replace the `deno run` boilerplate with `dimsim
 
 ```bash
 cd misc/DimSim/cli
-deno install -gAf --unstable-net --name=dimsim --config=./deno.json ./cli.ts
+deno install -gAf --name=dimsim --config=./deno.json ./cli.ts
 ```
 
 ## 60-second loop: edit a scene

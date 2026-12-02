@@ -1,4 +1,4 @@
-#!/usr/bin/env -S deno run --allow-all --unstable-net
+#!/usr/bin/env -S deno run --allow-all
 
 /**
  * DimSim CLI — 3D simulation + eval runner + dev server.

@@ -6,7 +6,7 @@ import { Config, open, type Publisher, type Session } from "@robotics/zenoh-deno
 export function channelKey(baseKey: string, channel: string): string {
   const [topic, type] = channel.split("#");
   const name = topic.replace(/^\/+/, "");
-  return type ? `${baseKey}/${name}/${type}` : `${baseKey}/${name}`;
+  return `${baseKey}/${name}/${type}`;
 }
 
 export class ZenohBus {

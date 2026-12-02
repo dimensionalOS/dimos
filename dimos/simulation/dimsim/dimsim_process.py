@@ -206,7 +206,7 @@ def prepare() -> None:
 
 def _deno_cmd(deno_path: str, repo_dir: Path) -> list[str]:
     cli_ts = repo_dir / "cli" / "cli.ts"
-    return [deno_path, "run", "--allow-all", "--unstable-net", str(cli_ts)]
+    return [deno_path, "run", "--allow-all", str(cli_ts)]
 
 
 _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"

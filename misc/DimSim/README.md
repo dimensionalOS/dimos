@@ -34,7 +34,7 @@ If you want `dimsim` as a global command:
 
 ```bash
 cd misc/DimSim/cli
-deno install -gAf --unstable-net --name=dimsim --config=./deno.json ./cli.ts
+deno install -gAf --name=dimsim --config=./deno.json ./cli.ts
 ```
 
 After install:

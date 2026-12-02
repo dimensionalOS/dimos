@@ -7,7 +7,7 @@
     ".": "./cli.ts"
   },
   "tasks": {
-    "start": "deno run --allow-net --allow-read --allow-write --allow-env=HOME,USERPROFILE,LOCALAPPDATA,XDG_CACHE_HOME,DIMSIM_PROFILE_PHYSICS,DIMSIM_SCENES_DIR --allow-ffi --allow-sys --unstable-net bridge/server.ts",
+    "start": "deno run --allow-net --allow-read --allow-write --allow-env=HOME,USERPROFILE,LOCALAPPDATA,XDG_CACHE_HOME,DIMSIM_PROFILE_PHYSICS,DIMSIM_SCENES_DIR --allow-ffi --allow-sys bridge/server.ts",
     "eval": "deno run --allow-all cli.ts eval"
   },
   "imports": {
