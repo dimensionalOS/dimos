@@ -18,9 +18,9 @@ from concurrent.futures import Future
 from dataclasses import replace
 import math
 from pathlib import Path
+import re
 import threading
 from typing import Any, cast
-import uuid
 
 import numpy as np
 import pytest
@@ -34,7 +34,7 @@ from dimos.core.coordination.blueprints import (
     autoconnect,
     config_defaults,
 )
-from dimos.core.coordination.module_coordinator import BlueprintStoppedError, ModuleCoordinator
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.stream import Stream, Transport
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.hardware import hardware_module
@@ -830,16 +830,25 @@ _HEAVY_ARM_USD = _ARM_USD.replace(
 )
 
 
-def test_a_usd_that_is_not_a_skeleton_stops_the_blueprint_saying_what_to_change() -> None:
-    solid = autoconnect(Arm.blueprint(usd=UsdModel.from_layer(_HEAVY_ARM_USD))).solidify()
-    parsed = BlueprintConfigParser(solid).parse(environ={}, overrides={"g": {"viewer": "none"}})
-    coordinator = ModuleCoordinator.build(
-        solid, parsed, reserve_rpc_name=f"coordinator_{uuid.uuid4().hex}"
-    )
-    with pytest.raises(
-        BlueprintStoppedError, match=r"arm's USD must be fixed[\s\S]*points on /arm/shell"
-    ):
-        coordinator.loop()
+def test_a_usd_that_is_not_a_skeleton_raises_saying_what_to_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raised: list[BaseException | None] = []
+    done = threading.Event()
+
+    def on_thread_error(args: threading.ExceptHookArgs) -> None:
+        raised.append(args.exc_value)
+        done.set()
+
+    monkeypatch.setattr(threading, "excepthook", on_thread_error)
+    arm, _, replies = _providing(usd=UsdModel.from_layer(_HEAVY_ARM_USD))
+    try:
+        done.wait()
+        (error,) = raised
+        assert re.search(r"arm's USD must be fixed[\s\S]*points on /arm/shell", str(error))
+        assert replies == []
+    finally:
+        arm.stop()
 
 
 @pytest.fixture
@@ -855,25 +864,21 @@ def checks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Future[list[str]], Any
     return started
 
 
-def _providing(
-    monkeypatch: pytest.MonkeyPatch, **kwargs: Any
-) -> tuple[Arm, _Wire, list[File], list[str]]:
-    """An arm providing its files: its request stream, what it replies, and what it stops the blueprint for."""
+def _providing(**kwargs: Any) -> tuple[Arm, _Wire, list[File]]:
+    """An arm providing its files: its request stream, and what it replies."""
     arm = Arm(instance_name="arm", **kwargs)
     requests = _Wire()
     arm.set_transport("hardware_file_request", requests)
     replies: list[File] = []
     arm.hardware_file_response.subscribe(replies.append)
-    stops: list[str] = []
-    monkeypatch.setattr(arm, "stop_blueprint", stops.append)
     arm.provide_hardware_files()
-    return arm, requests, replies, stops
+    return arm, requests, replies
 
 
 def test_its_files_are_held_back_until_its_usd_passes_the_check(
-    checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
+    checks: list[tuple[Future[list[str]], Any]],
 ) -> None:
-    arm, requests, replies, stops = _providing(monkeypatch)
+    arm, requests, replies = _providing()
     try:
         requests.send(String(HARDWARE_USD))
         assert replies == []
@@ -883,50 +888,51 @@ def test_its_files_are_held_back_until_its_usd_passes_the_check(
         (announced,) = replies
         assert announced.uri == HARDWARE_USD and announced.data
         requests.send(String(HARDWARE_USD))
-        assert replies[-1].data == announced.data and stops == []
+        assert replies[-1].data == announced.data
     finally:
         arm.stop()
 
 
-def test_a_failed_check_stops_the_blueprint_and_nothing_is_provided(
-    checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
+def test_a_failed_check_raises_and_nothing_is_provided(
+    checks: list[tuple[Future[list[str]], Any]],
 ) -> None:
-    arm, requests, replies, stops = _providing(monkeypatch)
+    arm, requests, replies = _providing()
     try:
         ((checked, on_fail),) = checks
-        on_fail("the report")
+        with pytest.raises(ValueError, match=r"arm's USD must be fixed[\s\S]*the report$"):
+            on_fail("the report")
         checked.set_result(["a problem"])
         requests.send(String(HARDWARE_USD))
         assert replies == []
-        (stop,) = stops
-        assert "arm's USD must be fixed" in stop and stop.endswith("the report")
     finally:
         arm.stop()
 
 
-def test_files_that_cannot_be_provided_after_the_check_stop_the_blueprint(
-    checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_files_that_cannot_be_provided_after_the_check_raise(
+    checks: list[tuple[Future[list[str]], Any]],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     usd = _ARM_USD.replace(
         'def Xform "arm" {', 'def Xform "arm" (prepend references = @gone.usda@) {'
     )
-    arm, _, replies, stops = _providing(
-        monkeypatch, usd=UsdModel.from_layer(usd, tmp_path / "arm.usda")
-    )
+    arm, _, replies = _providing(usd=UsdModel.from_layer(usd, tmp_path / "arm.usda"))
     try:
         ((checked, _),) = checks
+        # The future runs its callback and logs what that raised.
         checked.set_result([])
-        (stop,) = stops
-        assert "arm cannot provide its files" in stop and "gone.usda" in stop
+        assert any(
+            record.exc_info and "gone.usda" in str(record.exc_info[1]) for record in caplog.records
+        )
         assert replies == []
     finally:
         arm.stop()
 
 
 def test_with_the_check_off_its_files_are_provided_at_once(
-    checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
+    checks: list[tuple[Future[list[str]], Any]],
 ) -> None:
-    arm, _, replies, _ = _providing(monkeypatch, check_usd_skeleton=False)
+    arm, _, replies = _providing(check_usd_skeleton=False)
     try:
         assert checks == []
         assert [reply.uri for reply in replies] == [HARDWARE_USD]
