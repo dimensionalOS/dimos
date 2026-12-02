@@ -51,7 +51,7 @@ pub struct Config {
     /// Seconds without a frame before the camera is treated as gone and reopened.
     #[validate(range(exclusive_min = 0.0))]
     frame_timeout_s: f64,
-    /// Seconds between attempts to open a camera or encoder that is absent or busy.
+    /// Seconds between attempts to open a camera that is present but busy (a missing one is waited for).
     #[validate(range(min = 0.1, max = 60.0))]
     retry_s: f64,
     /// A frame stamp further than this from its dequeue time is on another clock and is re-dated at dequeue.
@@ -93,8 +93,52 @@ fn run(config: &Config, output: &Output<CompressedVideo>, runtime: &tokio::runti
                 warned = true;
             }
         }
-        std::thread::sleep(Duration::from_secs_f64(config.retry_s));
+        let device = std::path::Path::new(&config.device);
+        if device.exists() {
+            // Present but failed (e.g. busy in another program): nothing signals when it is freed.
+            std::thread::sleep(Duration::from_secs_f64(config.retry_s));
+        } else {
+            wait_for_path(device, Duration::from_secs_f64(config.retry_s));
+        }
     }
+}
+
+/// Blocks until `path` exists, woken by inotify on the nearest existing ancestor directory.
+#[cfg(target_os = "linux")]
+fn wait_for_path(path: &std::path::Path, _retry: Duration) {
+    use std::os::unix::ffi::OsStrExt;
+    while !path.exists() {
+        let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir()) else {
+            return;
+        };
+        let Ok(dir_c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+            return;
+        };
+        // SAFETY: a fresh inotify fd, watched and read here only, closed before the next pass.
+        unsafe {
+            let fd = libc::inotify_init1(libc::IN_CLOEXEC);
+            if fd < 0 {
+                return;
+            }
+            let watched =
+                libc::inotify_add_watch(fd, dir_c.as_ptr(), libc::IN_CREATE | libc::IN_MOVED_TO);
+            // Checked after the watch is in place, so a creation in between isn't missed.
+            if watched >= 0 && !path.exists() {
+                let mut events = [0u8; 4096];
+                libc::read(fd, events.as_mut_ptr().cast(), events.len());
+            }
+            libc::close(fd);
+            if watched < 0 {
+                return;
+            }
+        }
+    }
+}
+
+/// No inotify off Linux: wait one retry instead.
+#[cfg(not(target_os = "linux"))]
+fn wait_for_path(_path: &std::path::Path, retry: Duration) {
+    std::thread::sleep(retry);
 }
 
 /// `clock`'s now, in seconds.

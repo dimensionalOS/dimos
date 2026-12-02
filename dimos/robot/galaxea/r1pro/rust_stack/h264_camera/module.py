@@ -69,10 +69,13 @@ class R1ProH264CameraConfig(NativeModuleConfig):
     zero_copy: bool = True
     # jetson-h264's harness default (examples/v4l2_to_h264.rs).
     capture_buffers: int = Field(default=4, ge=2, le=32)
+    # Seconds without a frame before the camera is reopened; raise it for a camera slower than 1 fps.
     frame_timeout_s: float = Field(default=2.0, gt=0)
+    # Seconds between tries on a busy camera (a missing one is waited for); lower it to grab a freed camera sooner.
     retry_s: float = Field(default=3.0, ge=0.1, le=60.0)
     # Stamps further than this from dequeue are on another clock (head cams run ~14.5 s off); raise if frames lag more.
     max_stamp_offset_s: float = Field(default=1.0, gt=0)
+    # Frames between encode/latency log lines (300 = every 10 s at 30 fps); lower it while debugging.
     stats_every_frames: int = Field(default=300, ge=1)
 
 
