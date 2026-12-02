@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 import typer
 
+from dimos.constants import IS_CHECKOUT
 from dimos.hosted.machine import load_host_id
 from dimos.hosted.tags import format_tags
 from dimos.utils.logging_config import setup_logger
@@ -201,14 +202,19 @@ def doctor(fix: bool = typer.Option(False, "--fix", help="Fix failing checks tha
     marks = {"ok": "✓", "fail": "✗", "warn": "!"} if tty else {}
     results = run_checks(fix=fix)
     for result in results:
-        state = "ok" if result.ok else "warn" if result.warning else "fail"
+        if result.skip_reason is not None:
+            state = "skip"
+        else:
+            state = "ok" if result.ok else "warn" if result.warning else "fail"
         line = f"{marks.get(state, state.upper()):<4}  {result.description}"
         if result.fix_note:
             line += f"  [{result.fix_note}]"
         if result.error and not result.ok:
             line += f"  ({result.error})"
+        if result.skip_reason is not None:
+            line += f"  ({result.skip_reason})"
         typer.echo(line)
-    if not all(result.ok or result.warning for result in results):
+    if not all(result.ok or result.warning or result.skip_reason is not None for result in results):
         raise typer.Exit(1)
 
 
@@ -238,7 +244,8 @@ def start(
         host_id=load_host_id(),
         revision=machine.code_revision(),
         tags=auto_tags(),
-        sync_checkout=machine.sync_checkout,
+        # An installed package has no checkout to sync. It is updated by a new install.
+        sync_checkout=machine.sync_checkout if IS_CHECKOUT else None,
     )
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -314,7 +321,7 @@ def _write_settings(settings: list[str]) -> None:
 def config_command(
     settings: list[str] = typer.Argument(None, help="key=value to set, key= to remove"),
 ) -> None:
-    """Show this Host's settings, or set them in the checkout's .env."""
+    """Show this Host's settings, or save them for the next start."""
     from dimos.hosted.config import HostConfig
 
     if settings:

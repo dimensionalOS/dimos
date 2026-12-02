@@ -15,7 +15,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
+import os
 import subprocess
+import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -23,11 +26,15 @@ import pytest
 from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
-from dimos.core import run_registry
+from dimos.core import log_viewer, run_registry
 from dimos.core.run_registry import RunEntry
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+_OLDER_RUN_ID = "20261112-100000-aaaa-test"
+_NEWER_RUN_ID = "20261112-110000-bbbb-test"
 
 
 @pytest.fixture(autouse=True)
@@ -127,6 +134,48 @@ class TestStatusCLI:
         assert "No running" in result.output
 
 
+class TestLogCLI:
+    """Tests for `dimos log` command. A run leaves the registry when it exits."""
+
+    @pytest.fixture(autouse=True)
+    def log_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        log_dir = tmp_path / "logs"
+        monkeypatch.setattr(log_viewer, "LOG_DIR", log_dir)
+        # The older run writes last, after the newer run has failed to start.
+        for run_id, event, modified_at in [
+            (_NEWER_RUN_ID, "from newer", 1_700_000_000),
+            (_OLDER_RUN_ID, "from older", 1_700_000_060),
+        ]:
+            path = log_dir / run_id / "main.jsonl"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"event": event}) + "\n")
+            os.utime(path, (modified_at, modified_at))
+        yield log_dir
+
+    def test_log_prefers_latest_started_run_over_latest_written_log(self):
+        result = CliRunner().invoke(main, ["log"])
+        assert result.exit_code == 0
+        assert "from newer" in result.output
+        assert "from older" not in result.output
+
+    def test_log_run_option_finds_stopped_run(self):
+        result = CliRunner().invoke(main, ["log", "-r", _OLDER_RUN_ID])
+        assert result.exit_code == 0
+        assert "from older" in result.output
+
+    def test_log_prefers_running_instance(self, sleeper, log_dir: Path):
+        _entry(_OLDER_RUN_ID, sleeper().pid, log_dir=str(log_dir / _OLDER_RUN_ID))
+
+        result = CliRunner().invoke(main, ["log"])
+        assert result.exit_code == 0
+        assert "from older" in result.output
+
+    def test_log_unknown_run(self):
+        result = CliRunner().invoke(main, ["log", "-r", "missing"])
+        assert result.exit_code == 1
+        assert "No log files found" in result.output
+
+
 class TestStopCLI:
     """Tests for `dimos stop` command."""
 
@@ -174,3 +223,44 @@ class TestStopCLI:
                 break
             time.sleep(0.1)
         assert proc.poll() is not None, "Process should be dead after SIGTERM"
+
+
+class TestRestartCLI:
+    """Tests for `dimos restart` command."""
+
+    @pytest.mark.parametrize("console_script", [True, False], ids=["console-script", "module"])
+    def test_restart_runs_the_stored_arguments_on_this_python(
+        self, sleeper, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, console_script: bool
+    ):
+        proc = sleeper()
+        # Started from an install that has since been replaced by one in another folder.
+        stored = ["/opt/dimos/old/bin/dimos", "--replay", "run", "test", "--daemon"]
+        _entry("restart-test", proc.pid, original_argv=stored)
+        script = tmp_path / "bin" / "dimos"
+        script.parent.mkdir()
+        script.touch()
+        monkeypatch.setattr(sys, "argv", [str(script) if console_script else "entry.py", "restart"])
+        executed: list[tuple[str, list[str]]] = []
+        monkeypatch.setattr(os, "execv", lambda path, argv: executed.append((path, argv)))
+
+        result = CliRunner().invoke(main, ["restart"])
+
+        assert result.exit_code == 0
+        launcher = [str(script)] if console_script else ["-m", "dimos.cli.entry"]
+        command = [sys.executable, *launcher, *stored[1:]]
+        assert executed == [(sys.executable, command)]
+        assert proc.wait(timeout=10) is not None
+
+    def test_restart_without_stored_arguments_leaves_the_run_alone(
+        self, sleeper, monkeypatch: pytest.MonkeyPatch
+    ):
+        proc = sleeper()
+        entry = _entry("restart-no-argv", proc.pid)
+        monkeypatch.setattr(os, "execv", lambda path, argv: pytest.fail("must not relaunch"))
+
+        result = CliRunner().invoke(main, ["restart"])
+
+        assert result.exit_code == 1
+        assert "missing original command" in result.output
+        assert proc.poll() is None
+        assert entry.registry_path.exists()

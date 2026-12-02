@@ -15,10 +15,10 @@
 """Tick loop for the ControlCoordinator.
 
 This module contains the core control loop logic:
-- Read state from all hardware
+- Read state from every robot
 - Compute outputs from all active tasks
 - Arbitrate conflicts per-joint (highest priority wins)
-- Route commands to hardware
+- Send each robot its command
 - Publish aggregated joint state
 
 Separated from coordinator.py following the DimOS pattern of
@@ -32,15 +32,15 @@ import time
 from typing import TYPE_CHECKING, NamedTuple
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
-from dimos.control.components import HardwareType
 from dimos.control.task import (
+    ControlMode,
     ControlTask,
     CoordinatorState,
     JointCommandOutput,
     JointStateSnapshot,
     ResourceClaim,
+    SensorStateSnapshot,
 )
-from dimos.hardware.manipulators.spec import ControlMode
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -49,12 +49,13 @@ from dimos.utils.logging_config import setup_logger
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from dimos.control.components import HardwareId, JointName, JointState as JointReading, TaskName
-    from dimos.control.hardware_interface import ConnectedHardware
-    from dimos.hardware.whole_body.spec import IMUState
+    from dimos.control.components import HardwareId, JointName, TaskName
+    from dimos.control.connection_source import ConnectionSource
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 
 logger = setup_logger()
+
+_POSITION_MODES = (ControlMode.POSITION, ControlMode.SERVO_POSITION)
 
 
 class JointWinner(NamedTuple):
@@ -70,55 +71,60 @@ class TickLoop:
     """Core tick loop for the control coordinator.
 
     Runs the deterministic control cycle:
-    1. READ: Collect joint state from all hardware
+    1. READ: Collect the latest readings of every robot
     2. COMPUTE: Run all active tasks
     3. ARBITRATE: Per-joint conflict resolution (highest priority wins)
     4. NOTIFY: Send preemption notifications to affected tasks
-    5. ROUTE: Convert joint-centric commands to hardware-centric
-    6. WRITE: Send commands to hardware
-    7. PUBLISH: Output aggregated JointState, plus one stream per robot
+    5. WRITE: Send a complete command to every robot that has reported
+    6. PUBLISH: Output aggregated JointState and the commanded positions
 
     Args:
         tick_rate: Control loop frequency in Hz
-        hardware: Dict of hardware_id -> ConnectedHardware
-        hardware_lock: Lock protecting hardware dict
+        hardware_lock: Lock protecting ``connections``
         tasks: Dict of task_name -> ControlTask
         task_lock: Lock protecting tasks dict
-        joint_to_hardware: Dict mapping joint_name -> hardware_id
+        joint_to_hardware: Dict mapping joint_name -> robot name
         publish_callback: Optional callback to publish the merged JointState
-        publish_command_callback: Optional callback for intended position-command updates
-        publish_robot_callback: Optional callback, called with (hardware_id, msg)
+        publish_command_callback: Optional callback for commanded positions
         publish_tf_callback: Optional callback publishing tasks' measured frame poses as TF
         frame_pose_hz: Maximum rate for publish_tf_callback
         frame_id: Frame ID for published JointState
         log_ticks: Whether to log tick information
+        connections: Robots driven through connection modules, by name.
+        connection_command_callback: Called once per tick for each robot in
+            ``connections`` that has reported, with (name, command by key)
     """
 
     def __init__(
         self,
         tick_rate: float,
-        hardware: dict[HardwareId, ConnectedHardware],
         hardware_lock: threading.Lock,
         tasks: dict[TaskName, ControlTask],
         task_lock: threading.Lock,
         joint_to_hardware: dict[JointName, HardwareId],
         publish_callback: Callable[[JointState], None] | None = None,
-        publish_robot_callback: Callable[[HardwareId, JointState], None] | None = None,
         publish_tf_callback: Callable[[TFMessage], None] | None = None,
         frame_pose_hz: float = 30.0,
         frame_id: str = "coordinator",
         log_ticks: bool = False,
         publish_command_callback: Callable[[JointState], None] | None = None,
+        connections: dict[str, ConnectionSource] | None = None,
+        connection_command_callback: Callable[[str, dict[str, float]], None] | None = None,
     ) -> None:
         self._tick_rate = tick_rate
-        self._hardware = hardware
+        self._connections: dict[str, ConnectionSource] = (
+            connections if connections is not None else {}
+        )
+        self._connection_command_callback = connection_command_callback
+        # Robots already told off for never reporting, so each is told off once.
+        self._silence_logged: set[str] = set()
+        self._started_at = time.monotonic()
         self._hardware_lock = hardware_lock
         self._tasks = tasks
         self._task_lock = task_lock
         self._joint_to_hardware = joint_to_hardware
         self._publish_callback = publish_callback
         self._publish_command_callback = publish_command_callback
-        self._publish_robot_callback = publish_robot_callback
         self._publish_tf_callback = publish_tf_callback
         self._frame_pose_period = 1.0 / frame_pose_hz if publish_tf_callback else 0.0
         self._last_frame_pose_time = float("-inf")
@@ -130,6 +136,12 @@ class TickLoop:
         self._tick_thread: threading.Thread | None = None
         self._last_tick_time: float = 0.0
         self._tick_count: int = 0
+        self._joint_positions: dict[str, float] = {}
+
+    @property
+    def joint_positions(self) -> dict[str, float]:
+        """Copy the latest tick snapshot; the stored dictionary is only replaced."""
+        return self._joint_positions.copy()
 
     @property
     def tick_count(self) -> int:
@@ -194,9 +206,13 @@ class TickLoop:
         self._last_tick_time = t_now
         self._tick_count += 1
 
-        joint_states, per_hardware = self._read_all_hardware()
-        imu_states = self._read_all_imu()
-        state = CoordinatorState(joints=joint_states, imu=imu_states, t_now=t_now, dt=dt)
+        joint_states = self._read_all_joints()
+        state = CoordinatorState(
+            joints=joint_states,
+            t_now=t_now,
+            dt=dt,
+            sensors=self._read_all_sensors(),
+        )
 
         commands = self._compute_all_tasks(state)
 
@@ -204,15 +220,10 @@ class TickLoop:
 
         self._notify_preemptions(preemptions)
 
-        hw_commands = self._route_to_hardware(joint_commands)
-
-        self._write_all_hardware(hw_commands)
+        self._write_all_connections(joint_commands)
 
         if self._publish_callback:
             self._publish_joint_state(joint_states)
-
-        if self._publish_robot_callback:
-            self._publish_robot_joint_states(per_hardware, joint_states.timestamp)
 
         if (
             self._publish_tf_callback
@@ -223,69 +234,35 @@ class TickLoop:
 
         # Optional logging
         if self._log_ticks:
-            active = len([c for c in commands if c[2] is not None])
+            active = len({task.name for task, _, output in commands if output is not None})
             logger.debug(
                 f"Tick {self._tick_count}: dt={dt:.4f}s, "
                 f"{len(joint_states.joint_positions)} joints, "
                 f"{active} active tasks"
             )
 
-    def _read_all_hardware(
-        self,
-    ) -> tuple[JointStateSnapshot, dict[HardwareId, dict[JointName, JointReading]]]:
-        """Read state from all hardware interfaces."""
-        joint_positions: dict[str, float] = {}
-        joint_velocities: dict[str, float] = {}
-        joint_efforts: dict[str, float] = {}
-        per_hardware: dict[HardwareId, dict[JointName, JointReading]] = {}
+    def _read_all_joints(self) -> JointStateSnapshot:
+        """Merge every robot's latest joint readings into one snapshot.
 
-        with self._hardware_lock:
-            for hw in self._hardware.values():
-                if not hw.ready_for_control():
-                    continue
-                try:
-                    state = hw.read_state()
-                    for joint_name, joint_state in state.items():
-                        joint_positions[joint_name] = joint_state.position
-                        joint_velocities[joint_name] = joint_state.velocity
-                        joint_efforts[joint_name] = joint_state.effort
-                    if self._publish_robot_callback:
-                        per_hardware[hw.hardware_id] = state
-                except Exception as e:
-                    logger.error(f"Failed to read {hw.hardware_id}: {e}")
-
-        snapshot = JointStateSnapshot(
-            joint_positions=joint_positions,
-            joint_velocities=joint_velocities,
-            joint_efforts=joint_efforts,
-            timestamp=time.time(),
-        )
-        return snapshot, per_hardware
-
-    def _read_all_imu(self) -> dict[str, IMUState]:
-        """Poll IMU from every whole-body hardware in the pool.
-
-        Tasks read this through ``CoordinatorState.imu[hardware_id]``
-        instead of reaching into adapters directly. Hardware without
-        IMU support is absent from the dict.
+        A robot whose readings stopped keeps its last joints in the snapshot.
         """
-        from dimos.control.hardware_interface import ConnectedWholeBody
-
-        out: dict[str, IMUState] = {}
+        snapshot = JointStateSnapshot(timestamp=time.time())
         with self._hardware_lock:
-            for hw_id, hw in self._hardware.items():
-                if not isinstance(hw, ConnectedWholeBody):
-                    continue
-                if not hw.ready_for_control():
-                    continue
-                read_imu = getattr(hw.adapter, "read_imu", None)
-                if not callable(read_imu):
-                    continue
-                try:
-                    out[hw_id] = read_imu()
-                except Exception as e:
-                    logger.error(f"Failed to read IMU from {hw_id}: {e}")
-        return out
+            for source in self._connections.values():
+                joints = source.read_joints()
+                snapshot.joint_positions.update(joints.joint_positions)
+                snapshot.joint_velocities.update(joints.joint_velocities)
+                snapshot.joint_efforts.update(joints.joint_efforts)
+                snapshot.joint_command_interfaces.update(joints.joint_command_interfaces)
+        return snapshot
+
+    def _read_all_sensors(self) -> SensorStateSnapshot:
+        """Collect the latest sensor readings from every connection."""
+        readings: dict[str, dict[str, float]] = {}
+        with self._hardware_lock:
+            for source in self._connections.values():
+                readings.update(source.read_sensors())
+        return SensorStateSnapshot(readings=readings)
 
     def _compute_all_tasks(
         self, state: CoordinatorState
@@ -294,6 +271,7 @@ class TickLoop:
         results: list[tuple[ControlTask, ResourceClaim, JointCommandOutput | None]] = []
 
         with self._task_lock:
+            self._joint_positions = state.joints.joint_positions.copy()
             for task in self._tasks.values():
                 if not task.is_active():
                     continue
@@ -301,7 +279,12 @@ class TickLoop:
                 try:
                     claim = task.claim()
                     output = task.compute(state)
-                    results.append((task, claim, output))
+                    # One task may command disjoint joint groups in different modes.
+                    # Normalize here so arbitration and preemption stay per task/joint.
+                    if isinstance(output, list):
+                        results.extend((task, claim, command) for command in output)
+                    else:
+                        results.append((task, claim, output))
                 except Exception as e:
                     logger.error(f"Task {task.name} compute error: {e}")
 
@@ -393,88 +376,99 @@ class TickLoop:
                     except Exception as e:
                         logger.error(f"Error notifying {task_name} of preemption: {e}")
 
-    def _route_to_hardware(
+    def _publish_joint_commands(self, positions: dict[str, float]) -> None:
+        """Publish the joint positions tasks commanded this tick, for recording.
+
+        Args:
+            positions: Each commanded joint's target position, in radians or
+                metres, e.g. ``{"arm/joint1": 0.3}``. Nothing is sent when empty.
+        """
+        if not positions or self._publish_command_callback is None:
+            return
+        try:
+            self._publish_command_callback(
+                JointState(
+                    ts=time.time(),
+                    frame_id=self._frame_id,
+                    name=list(positions),
+                    position=list(positions.values()),
+                    velocity=[],
+                    effort=[],
+                )
+            )
+        except Exception:
+            logger.exception("Failed to publish joint commands")
+
+    def _write_all_connections(
         self,
         joint_commands: dict[str, tuple[float, ControlMode, str]],
-    ) -> dict[str, tuple[dict[str, float], ControlMode]]:
-        """Route joint-centric commands to hardware.
-
-        Returns:
-            {hardware_id: ({joint: value}, mode)}
-        """
-        hw_commands: dict[str, tuple[dict[str, float], ControlMode]] = {}
-
-        with self._hardware_lock:
-            for joint_name, (value, mode, _) in joint_commands.items():
-                hw_id = self._joint_to_hardware.get(joint_name)
-                if hw_id is None:
-                    logger.warning(f"Unknown joint {joint_name}, cannot route")
-                    continue
-
-                if hw_id not in hw_commands:
-                    hw_commands[hw_id] = ({}, mode)
-                else:
-                    # Check for mode conflict across joints on same hardware
-                    existing_mode = hw_commands[hw_id][1]
-                    if mode != existing_mode:
-                        logger.error(
-                            f"Mode conflict for hardware {hw_id}: joint {joint_name} wants "
-                            f"{mode.name} but hardware already has {existing_mode.name}. "
-                            f"Dropping command for {joint_name}."
-                        )
-                        continue
-
-                hw_commands[hw_id][0][joint_name] = value
-
-        return hw_commands
-
-    def _write_all_hardware(
-        self,
-        hw_commands: dict[str, tuple[dict[str, float], ControlMode]],
     ) -> None:
-        """Write commands to all hardware interfaces."""
-        hardware = self._hardware
-        joint_commands: dict[str, float] = {}
+        """Send every robot behind a connection module its complete command.
+
+        Every robot that has reported gets one, every tick, whether or not a
+        task drives it, so its connection module's deadman never fires while
+        the coordinator runs. One whose readings are stale gets none.
+        """
+        publish = self._connection_command_callback
+        if publish is None:
+            return
+        now = time.monotonic()
+        positions: dict[str, float] = {}
         with self._hardware_lock:
-            for hw_id, (positions, mode) in hw_commands.items():
-                if hw_id in hardware:
-                    if not hardware[hw_id].ready_for_control():
-                        continue
-                    if (
-                        self._publish_command_callback is not None
-                        and mode in (ControlMode.POSITION, ControlMode.SERVO_POSITION)
-                        and hardware[hw_id].component.hardware_type != HardwareType.BASE
-                    ):
-                        joint_commands.update(
-                            (name, positions[name])
-                            for name in hardware[hw_id].joint_names
-                            if name in positions
-                        )
-                    try:
-                        accepted = hardware[hw_id].write_command(positions, mode)
-                        if not accepted:
-                            logger.error(
-                                f"Hardware {hw_id} rejected {mode.name} command from control task"
-                            )
-                    except Exception as e:
-                        logger.error(f"Failed to write to {hw_id}: {e}")
-        if joint_commands and self._publish_command_callback is not None:
-            try:
-                self._publish_command_callback(
-                    JointState(
-                        ts=time.time(),
-                        frame_id=self._frame_id,
-                        name=list(joint_commands),
-                        position=list(joint_commands.values()),
-                        velocity=[],
-                        effort=[],
-                    )
+            for name, source in self._connections.items():
+                if not source.ready_for_control(now):
+                    self._note_silence(name, source, now)
+                    continue
+                winners = {
+                    joint: (value, mode)
+                    for joint, (value, mode, _) in joint_commands.items()
+                    if self._joint_to_hardware.get(joint) == name
+                }
+                positions.update(
+                    (joint, winners[joint][0])
+                    for joint in source.joint_names
+                    if joint in winners and winners[joint][1] in _POSITION_MODES
                 )
-            except Exception:
-                logger.exception("Failed to publish joint commands")
+                try:
+                    publish(name, source.command(winners))
+                except Exception as e:
+                    logger.error(f"Failed to send a command to {name}: {e}")
+        self._publish_joint_commands(positions)
+
+    def _note_silence(self, name: str, source: ConnectionSource, now: float) -> None:
+        """Log once that a robot has never reported, naming its silent ports and the likely cause.
+
+        Nothing is logged until ten reading timeouts after start, nor for a
+        robot that reported and then went quiet: its connection module's
+        deadman halts it.
+        """
+        if name in self._silence_logged or now - self._started_at < 10 * source.reading_timeout_s:
+            return
+        silent = source.unreported()
+        if not silent:
+            return
+        self._silence_logged.add(name)
+        ports = ", ".join(f"{name}_{kind}" for kind in silent)
+        theirs = ", ".join(silent)
+        onto = "it" if len(silent) == 1 else "them"
+        logger.error(
+            f"robot {name!r} has not reported on {ports}; is the connection module's {theirs} "
+            f"remapped onto {onto}?"
+        )
 
     def _publish_joint_state(self, snapshot: JointStateSnapshot) -> None:
-        """Publish aggregated JointState for external consumers."""
+        """Publish an aggregate only after every connection's initial readings are complete."""
+        if any(source.unreported() for source in self._connections.values()):
+            return
+        reported = (
+            snapshot.joint_positions.keys()
+            | snapshot.joint_velocities.keys()
+            | snapshot.joint_efforts.keys()
+        )
+        if any(
+            not reported.issuperset(source.joint_names) for source in self._connections.values()
+        ):
+            return
         names = list(snapshot.joint_positions.keys())
         msg = JointState(
             ts=snapshot.timestamp,
@@ -513,27 +507,3 @@ class TickLoop:
                 )
             )
         )
-
-    def _publish_robot_joint_states(
-        self,
-        per_hardware: dict[HardwareId, dict[JointName, JointReading]],
-        timestamp: float,
-    ) -> None:
-        publish = self._publish_robot_callback
-        if publish is None:
-            return
-
-        for hw_id, state in per_hardware.items():
-            names = list(state.keys())
-            msg = JointState(
-                ts=timestamp,
-                frame_id=hw_id,
-                name=names,
-                position=[state[n].position for n in names],
-                velocity=[state[n].velocity for n in names],
-                effort=[state[n].effort for n in names],
-            )
-            try:
-                publish(hw_id, msg)
-            except Exception as e:
-                logger.error(f"Failed to publish joint state for {hw_id}: {e}")
