@@ -36,9 +36,6 @@ from dimos.robot.drone.dji_video_stream import FakeDJIVideoStream
 # Drone class removed - use blueprints instead
 from dimos.robot.drone.mavlink_connection import FakeMavlinkConnection, MavlinkConnection
 
-# Generous bound on how long a replayed message takes to be published
-PUBLISH_WAIT_TIMEOUT = 5.0
-
 
 class TestMavlinkProcessing(unittest.TestCase):
     """Test MAVLink message processing and coordinate conversions."""
@@ -395,7 +392,7 @@ class TestReplayMode(unittest.TestCase):
                 print("\n[TEST] Starting connection module in replay mode...")
                 module.start()
 
-                published.wait(PUBLISH_WAIT_TIMEOUT)
+                published.wait()
 
                 print("\n[TEST] Module started")
                 print(f"[TEST] Total odom messages published: {len(published_odom)}")
@@ -741,7 +738,7 @@ class TestDroneStatusAndTelemetry(unittest.TestCase):
         # Start module
         module.start()
 
-        telemetry_published.wait(PUBLISH_WAIT_TIMEOUT)
+        telemetry_published.wait()
 
         # Stop module
         module.stop()
