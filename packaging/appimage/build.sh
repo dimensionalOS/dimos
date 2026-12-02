@@ -23,8 +23,6 @@ readonly PY="$APPDIR/opt/python/bin/python3"
 readonly PYTHON_VERSION="3.12.13"
 # Packages that the target must have. The library check installs exactly these.
 readonly TARGET_PACKAGES="libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0"
-# The image must stay below this size.
-readonly MAX_IMAGE_MB=6500
 
 # The static runtime needs no libfuse on the target, only the fusermount3 binary.
 readonly RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/20251108"
@@ -32,10 +30,12 @@ readonly RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/downloa
 ARCH="$(uname -m)"
 readonly ARCH
 # Both builds omit dds and unitree-dds (CycloneDDS C build dependency) and yolo (AGPL).
+# The image must stay below MAX_IMAGE_MB.
 case "$ARCH" in
   x86_64)
     readonly EXTRAS="all learning"
     readonly TARGET_UBUNTU=26.04
+    readonly MAX_IMAGE_MB=6500
     readonly LDCONFIG_TAG="x86-64"
     readonly RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     # Libraries the Python packages load that a stock Ubuntu desktop does not have.
@@ -50,6 +50,7 @@ case "$ARCH" in
     # The all extra includes scene, whose usd-core dependency has no ARM wheel.
     readonly EXTRAS="apriltag cuda drone manipulation misc unitree webrtc learning"
     readonly TARGET_UBUNTU=24.04
+    readonly MAX_IMAGE_MB=2700
     readonly LDCONFIG_TAG="AArch64"
     readonly RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
     # The same for a Thor. PortAudio links libjack, Open3D loads libatomic and libgfortran.
