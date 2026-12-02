@@ -14,7 +14,7 @@ name = "voxel_ray_tracing"
 path = "src/main.rs"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "833a7c2aeca320fcb836f3a958963d684f4d8f5c" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "0adb5c2b2ee3809f7cd9062f79b56c368cedd196" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
