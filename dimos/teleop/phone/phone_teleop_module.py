@@ -33,7 +33,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.constants import WRITE_ROOT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
@@ -175,12 +175,13 @@ class PhoneTeleopModule(Module):
 
         self._web_server_thread = threading.Thread(
             target=self._web_server.run,
-            kwargs={"ssl": True, "ssl_certs_dir": DIMOS_PROJECT_ROOT / "assets" / "teleop_certs"},
+            kwargs={"ssl": True, "ssl_certs_dir": WRITE_ROOT / "assets" / "teleop_certs"},
             daemon=True,
             name="PhoneTeleopWebServer",
         )
         self._web_server_thread.start()
-        logger.info(f"Phone teleop web server started on https://0.0.0.0:{self.config.server_port}")
+        for url in self._web_server.get_urls("/teleop", ssl=True):
+            logger.info("Phone teleop web server started", url=url)
 
     def _stop_server(self) -> None:
         """Shutdown the embedded web server."""

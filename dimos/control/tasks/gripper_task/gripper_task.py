@@ -16,11 +16,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import math
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
+from dimos.control.connection_source import ConnectionSource
 from dimos.control.task import (
     BaseControlTask,
     ControlMode,
@@ -40,6 +42,8 @@ logger = setup_logger()
 _CLOSED = 0.0
 _OPEN = 1.0
 
+OpenAt = Literal["lower", "upper"]
+
 
 @dataclass
 class GripperControlTaskConfig:
@@ -49,11 +53,14 @@ class GripperControlTaskConfig:
         joint_names: Ordinary joints this task owns, in command order.
         priority: Priority for arbitration.
         hold_duration: Seconds to keep emitting a target; 0.0 holds forever.
+        open_at: Which end of each joint's position range is fully open,
+            "upper" or "lower"; the other end is fully closed.
     """
 
     joint_names: list[str]
     priority: int = 10
     hold_duration: float = 0.0
+    open_at: OpenAt = "upper"
 
 
 class GripperControlTask(BaseControlTask):
@@ -83,6 +90,10 @@ class GripperControlTask(BaseControlTask):
         self._config = config
         self._joint_names = tuple(config.joint_names)
         self._limits = list(limits)
+        # Each joint's (closed, open) positions, the ends of the 0.0-1.0 scale.
+        self._travel = [
+            (hi, lo) if config.open_at == "lower" else (lo, hi) for lo, hi in self._limits
+        ]
 
         self._lock = threading.Lock()
         self._target: list[float] | None = None
@@ -122,7 +133,7 @@ class GripperControlTask(BaseControlTask):
                 self._stamp_pending = False
             hold = self._config.hold_duration
             if hold > 0.0 and (state.t_now - self._target_set_at) > hold:
-                # Hold expired; ConnectedHardware keeps re-sending the last value.
+                # Hold expired; the coordinator keeps the joint at its last value.
                 self._target = None
                 return None
             target = list(self._target)
@@ -152,7 +163,7 @@ class GripperControlTask(BaseControlTask):
                 self._target = None
 
     def set_position(self, values: list[float], t_now: float | None = None) -> bool:
-        """Set per-joint targets in the adapter's native units."""
+        """Set per-joint targets in the connection's native units."""
         if not self._validate_values("set_position", values, self._limits):
             return False
         return self._latch(list(values), t_now)
@@ -163,7 +174,10 @@ class GripperControlTask(BaseControlTask):
             "set_normalized", values, [(_CLOSED, _OPEN)] * len(self._joint_names)
         ):
             return False
-        native = [lo + (hi - lo) * v for v, (lo, hi) in zip(values, self._limits, strict=True)]
+        native = [
+            closed + (opened - closed) * v
+            for v, (closed, opened) in zip(values, self._travel, strict=True)
+        ]
         return self._latch(native, t_now)
 
     def get_position(self) -> list[float] | None:
@@ -179,7 +193,8 @@ class GripperControlTask(BaseControlTask):
         if positions is None:
             return None
         normalized = [
-            (p - lo) / (hi - lo) for p, (lo, hi) in zip(positions, self._limits, strict=True)
+            (p - closed) / (opened - closed)
+            for p, (closed, opened) in zip(positions, self._travel, strict=True)
         ]
         for name, position, value in zip(self._joint_names, positions, normalized, strict=True):
             if not _CLOSED <= value <= _OPEN:
@@ -240,10 +255,13 @@ class GripperControlTaskParams(BaseConfig):
     """Task-specific gripper parameters."""
 
     hold_duration: float = 0.0
+    open_at: OpenAt = "upper"
 
 
-def _resolve_limits(cfg: Any, hardware: Any) -> list[tuple[float, float]]:
-    """Resolve configured joints against ordinary adapter limit arrays."""
+def _connection_limits(
+    cfg: Any, connections: Mapping[str, ConnectionSource]
+) -> list[tuple[float, float]]:
+    """Read the same per-joint position bounds that the coordinator enforces."""
     where = f"gripper task {cfg.name!r}"
     joint_names = list(cfg.joint_names)
     if not joint_names:
@@ -252,40 +270,17 @@ def _resolve_limits(cfg: Any, hardware: Any) -> list[tuple[float, float]]:
         raise ValueError(f"{where}: joint_names must not contain duplicates")
     resolved: list[tuple[float, float]] = []
     for joint_name in joint_names:
-        owners = [
-            connected
-            for connected in (hardware or {}).values()
-            if joint_name in connected.component.joints
-        ]
-        if not owners:
-            raise ValueError(f"{where}: joint {joint_name!r} is not owned by coordinator hardware")
-        if len(owners) > 1:
-            raise ValueError(
-                f"{where}: joint {joint_name!r} is owned by multiple hardware components"
-            )
-        connected = owners[0]
-        component = connected.component
-        index = component.joints.index(joint_name)
-        limits = connected.get_limits()
-        if limits is None:
-            raise ValueError(
-                f"{where}: hardware {component.hardware_id!r} does not declare joint limits"
-            )
-        arrays = (limits.position_lower, limits.position_upper, limits.velocity_max)
-        if any(len(array) != len(component.joints) for array in arrays):
-            raise ValueError(
-                f"{where}: hardware {component.hardware_id!r} limits must contain "
-                f"{len(component.joints)} entries"
-            )
-        lower = limits.position_lower[index]
-        upper = limits.position_upper[index]
-        if lower is None or upper is None:
-            raise ValueError(f"{where}: joint {joint_name!r} has no declared position limits")
-        resolved.append((float(lower), float(upper)))
+        source = connections.get(joint_name.partition("/")[0])
+        if source is None:
+            raise ValueError(f"{where}: joint {joint_name!r} has no connection source")
+        limit = source.position_limit(joint_name)
+        if limit.lo is None or limit.hi is None:
+            raise ValueError(f"{where}: joint {joint_name!r} has no bounded position range")
+        resolved.append((limit.lo, limit.hi))
     return resolved
 
 
-def create_task(cfg: Any, hardware: Any) -> GripperControlTask:
+def create_task(cfg: Any, connections: Mapping[str, ConnectionSource]) -> GripperControlTask:
     params = GripperControlTaskParams.model_validate(cfg.params)
     return GripperControlTask(
         cfg.name,
@@ -293,6 +288,7 @@ def create_task(cfg: Any, hardware: Any) -> GripperControlTask:
             joint_names=list(cfg.joint_names),
             priority=cfg.priority,
             hold_duration=params.hold_duration,
+            open_at=params.open_at,
         ),
-        limits=_resolve_limits(cfg, hardware),
+        limits=_connection_limits(cfg, connections),
     )

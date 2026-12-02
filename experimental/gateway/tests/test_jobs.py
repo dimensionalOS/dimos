@@ -91,6 +91,23 @@ def test_the_scan_survives_a_restart_and_says_when_the_checkout_changed(
     assert after.snapshot()["stale"] and catalog.modules(after.cache())[0]["name"] == "cam"
 
 
+def test_the_fingerprint_notices_a_second_edit_of_a_modified_file(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false")
+        subprocess.run(["git", "-C", str(tmp_path), *identity, *args], check=True)
+
+    git("init", "-q")
+    source = tmp_path / "blueprint.py"
+    source.write_text("x = 1\n")
+    git("add", "blueprint.py")
+    git("commit", "-q", "--no-verify", "-m", "first")
+    # git status then starts with ` M blueprint.py`, whose leading space is part of the line
+    source.write_text("x = 2\n")
+    edited = discovery.fingerprint(tmp_path)
+    source.write_text("x = 3\n")
+    assert discovery.fingerprint(tmp_path) != edited
+
+
 def test_a_child_dying_right_after_a_record_still_scans_the_rest(
     client: TestClient, scanned: State, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -102,6 +119,73 @@ def test_a_child_dying_right_after_a_record_still_scans_the_rest(
     until(lambda: client.get(f"/jobs/{job}").json()["done"])
     assert client.get(f"/jobs/{job}").json()["ok"]
     assert set(scanned.scanner.cache()["results"]) == {"dies_after", "good", "missing"}
+
+
+@pytest.mark.parametrize(
+    ("path", "program", "error"),
+    [
+        (
+            "/catalog/scan",
+            f'print({introspect.MARKER!r} + \'{{"error":"cannot read registry"}}\')',
+            "cannot read registry",
+        ),
+        (
+            "/catalog/scan/blueprints/good",
+            "raise SystemExit('checkout unavailable')",
+            "exit 1): checkout unavailable",
+        ),
+        ("/catalog/scan", "pass", "scanner exited before reporting completion (exit 0)"),
+    ],
+)
+def test_a_failed_scan_keeps_the_previous_catalog(
+    client: TestClient,
+    scanned: State,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    program: str,
+    error: str,
+) -> None:
+    scanned.listed = [{"name": "good", "kind": "builtin"}]
+    first = client.post(path).json()["job"]
+    until(lambda: client.get(f"/jobs/{first}").json()["done"])
+    assert client.get(f"/jobs/{first}").json()["ok"]
+    before = client.get("/catalog/modules").json()["modules"]
+    assert [module["name"] for module in before] == ["cam"]
+    cache_file = discovery.saved_scan_file(scanned.dimos_dir)
+    saved = cache_file.read_bytes()
+    monkeypatch.setattr(scanned.scanner, "command", [sys.executable, "-c", program])
+
+    second = client.post(path).json()["job"]
+    until(lambda: client.get(f"/jobs/{second}").json()["done"])
+
+    result = client.get(f"/jobs/{second}").json()
+    assert result["ok"] is False and error in result["error"]
+    assert client.get("/catalog/modules").json()["modules"] == before
+    assert cache_file.read_bytes() == saved
+
+
+def test_a_bad_checkout_fails_the_scan_job_and_keeps_the_catalog(
+    client: TestClient, scanned: State
+) -> None:
+    scanned.listed = [{"name": "good", "kind": "builtin"}]
+    first = client.post("/catalog/scan").json()["job"]
+    until(lambda: client.get(f"/jobs/{first}").json()["done"])
+    saved = discovery.saved_scan_file(scanned.dimos_dir).read_bytes()
+    project = scanned.dimos_dir / "pyproject.toml"
+    original = project.read_bytes()
+    project.write_text('project = ["dimos"]')
+
+    second = client.post("/catalog/scan").json()["job"]
+    until(lambda: client.get(f"/jobs/{second}").json()["done"])
+    failed = client.get(f"/jobs/{second}").json()
+    assert failed["ok"] is False and "project" in failed["error"]
+    assert client.get("/catalog/blueprints").json()["scan"]["state"] == "failed"
+    assert discovery.saved_scan_file(scanned.dimos_dir).read_bytes() == saved
+
+    project.write_bytes(original)
+    retry = client.post("/catalog/scan").json()["job"]
+    until(lambda: client.get(f"/jobs/{retry}").json()["done"])
+    assert client.get(f"/jobs/{retry}").json()["ok"]
 
 
 def test_a_scan_takes_its_per_blueprint_timeout_from_the_request(
@@ -140,7 +224,7 @@ def test_the_catalog_answers_from_its_cache_and_only_a_scan_changes_it(
     status = client.get(f"/jobs/{job}").json()
     assert status["ok"] and status["kind"] == "scan"
     assert status["progress"] == {"done": 3, "total": 3, "current": None}
-    assert any("crashed" in line for line in status["lines"])
+    assert any("exit 3" in line for line in status["lines"])
     answer = client.get("/catalog/blueprints").json()
     scan = answer["scan"]
     assert {key: scan[key] for key in ("job", "state", "scanned", "stale", "finished_at")} == {
@@ -154,7 +238,7 @@ def test_the_catalog_answers_from_its_cache_and_only_a_scan_changes_it(
     found = {blueprint["name"]: blueprint for blueprint in answer["blueprints"]}
     assert found["good"]["robot"] == "go2" and found["good"]["modules"] == ["cam"]
     assert found["good"]["scanned_at"] == status["finished_at"]
-    assert "crashed" in found["crashes"]["import_error"]
+    assert "exit 3" in found["crashes"]["import_error"]
     assert found["missing"]["suggested_extras"] == ["unitree-dds"]
     assert found["other"]["importable"] is None and found["other"]["scanned_at"] is None
     catalog = client.get("/catalog").json()
@@ -292,7 +376,7 @@ def test_a_module_answers_with_its_methods_and_config(
         assert args[1] == "x.Cam"
         if args[0] == "module_config":
             return {"name": "cam", "class": "x.Cam", "args": {}}
-        return {"rpcs": [], "skill_methods": [], "file": "x.py", "line": 1}
+        return {"rpcs": [], "file": "x.py", "line": 1}
 
     monkeypatch.setattr(scanned, "introspected", fake)
     cam = client.get("/catalog/modules/x.Cam").json()
@@ -317,6 +401,58 @@ def test_only_the_latest_finished_job_of_each_kind_is_kept() -> None:
     assert jobs.get(first.id) is None
     assert jobs.get(second.id) is second and jobs.get(other.id) is other
     assert jobs.get(running.id) is running
+
+
+def test_a_rescan_forgets_what_was_introspected(
+    client: TestClient, scanned: State, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scanned.listed = [{"name": "good", "kind": "builtin"}]
+    probes: list[list[str]] = []
+
+    async def probe(dimos_dir: Path, args: list[str], *rest: Any, **options: Any) -> Any:
+        probes.append(args)
+        return {"name": "good", "global": {}, "modules": {}}
+
+    monkeypatch.setattr(introspect, "run_child", probe)
+    config = "/catalog/blueprints/good/config"
+    assert client.get(config).status_code == 200
+    client.get(config)
+    assert len(probes) == 1
+
+    def probes_after(scan: str) -> int:
+        job = client.post(scan).json()["job"]
+        until(lambda: client.get(f"/jobs/{job}").json()["done"])
+        client.get(config)
+        return len(probes)
+
+    assert probes_after("/catalog/scan/blueprints/good") == 2
+    assert probes_after("/catalog/scan") == 3
+
+
+def test_a_changed_checkout_forgets_what_was_introspected(
+    client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subprocess.run(["git", "init", "-q", str(state.dimos_dir)], check=True)
+    source = state.dimos_dir / "blueprint.py"
+    source.write_text("x = 1\n")
+    state.listed = [{"name": "good", "kind": "builtin"}]
+    # every read looks at the checkout again
+    monkeypatch.setattr(constants, "FINGERPRINT_CACHE_S", 0.0)
+    probes: list[list[str]] = []
+
+    async def probe(dimos_dir: Path, args: list[str], *rest: Any, **options: Any) -> Any:
+        probes.append(args)
+        return {"name": "good", "global": {}, "modules": {}}
+
+    monkeypatch.setattr(introspect, "run_child", probe)
+    config = "/catalog/blueprints/good/config"
+    assert client.get(config).status_code == 200
+    client.get(config)
+    assert len(probes) == 1
+    source.write_text("x = 2\n")
+    client.get(config)
+    client.get(config)
+    assert len(probes) == 2
 
 
 def test_an_extras_install_forgets_the_cached_package_probe(
