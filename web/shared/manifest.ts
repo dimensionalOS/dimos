@@ -193,8 +193,7 @@ function checkMapPanel(
   }
 }
 
-// PoseStamped and Odometry carry the same marker payload under different
-// encoding ids; a pose slot takes either.
+// PoseStamped and Odometry carry the same marker payload; a pose slot takes either.
 export const POSE_ENCODINGS = ["pose.json.v1", "odometry.json.v1"];
 
 function dirOf(spec: RawChannelSpec): Dir {

@@ -804,8 +804,7 @@ class MujocoSimModule(
             base_quat = data.qpos[
                 self._root_base_qpos_adr + 3 : self._root_base_qpos_adr + 7
             ]  # (w, x, y, z) per MuJoCo convention
-            # The twist stays zero: only the root qpos address is tracked here,
-            # so there is no qvel slice to read the base velocity from.
+            # Twist stays zero: only the root qpos address is tracked, not its qvel slice.
             self.odometry.publish(
                 Odometry(
                     ts=time.time(),

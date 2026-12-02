@@ -1015,8 +1015,7 @@ def test_user_registered_lcm_v1_encoding_wins() -> None:
 def test_lcm_channels_fit_the_control_payload_cap() -> None:
     # Every LCM channel adds its schema (150 B to 1.5 KB) to the hello frame.
     channels = [
-        # Distinct from the map panel's odometry.json.v1 marker channel: one
-        # stream name carries one encoding.
+        # Not "odometry": that name is the map panel's odometry.json.v1 marker channel.
         Channel("raw_odometry", Odometry),
         Channel("lidar", PointCloud2, max_hz=5.0),
         Channel("tf", TFMessage),

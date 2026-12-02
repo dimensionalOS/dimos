@@ -174,8 +174,7 @@ class DroneConnectionModule(Module):
         """Publish odometry and TF transforms."""
         self._odom = msg
 
-        # Publish odometry. The flight controller reports pose only, so the
-        # twist stays zero rather than being integrated from consecutive poses.
+        # The flight controller reports pose only, so twist stays zero.
         self.odometry.publish(
             Odometry(
                 ts=msg.ts,

@@ -89,9 +89,7 @@ def encode_pose(msg: PoseStamped) -> bytes:
     return _pose_payload(msg)
 
 
-# One encoding carries one message type, so nav_msgs.Odometry needs its own id
-# even though the bytes are identical to pose.json.v1 — the viewer decodes both
-# with the generic *.json.vN decoder.
+# Same bytes as pose.json.v1, but one encoding id carries one message type.
 @web_encoder("odometry.json.v1")
 def encode_odometry(msg: Odometry) -> bytes:
     return _pose_payload(msg)

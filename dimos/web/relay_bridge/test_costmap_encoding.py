@@ -44,8 +44,7 @@ def test_encoder_reproduces_golden_vector(vec: dict[str, Any]) -> None:
     the actual wire contract."""
     meta = vec["meta"]
     cells = np.frombuffer(base64.b64decode(vec["grid_b64"]), dtype=np.uint8)
-    # Same bytes, signed: the fixture stores unknown as 255, which is -1 as
-    # int8. numpy 2 rejects np.where(..., -1, <uint8 array>) outright.
+    # The fixture stores unknown as 255, which is -1 viewed as int8.
     rows = cells.view(np.int8).reshape(meta["h"], meta["w"])
     ox, oy, yaw = meta["origin"]
     msg = grid_msg(rows.tolist(), meta["res"], ox, oy, yaw)

@@ -187,8 +187,7 @@ def _validate_layout_node(node: Any, panel_ids: set[str], seen: set[str]) -> Any
 # The map panels: channels[0] is the map (latest rx in the kind's encoding),
 # channels[1] (optional) the rx pose marker (pose.json.v1 or odometry.json.v1).
 _MAP_ENCODINGS = {"map2d": "costmap.zlib.v1", "map3d": "voxels.zlib.v1"}
-# geometry_msgs.PoseStamped and nav_msgs.Odometry carry the same marker
-# payload under different ids; a pose slot takes either.
+# PoseStamped and Odometry carry the same marker payload; a pose slot takes either.
 POSE_ENCODINGS = ("pose.json.v1", "odometry.json.v1")
 
 
