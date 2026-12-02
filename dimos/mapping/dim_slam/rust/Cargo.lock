@@ -523,21 +523,24 @@ dependencies = [
  "lcm-msgs",
  "libc",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
+ "usd-hardware-compose",
  "validator",
+ "zenoh",
 ]
 
 [[package]]
 name = "dim_slam"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#bc6cd51a573275e0e091b1436102a01042943627"
+source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#80de6a6d533e532415c9076fbefa428eeae9280f"
 dependencies = [
  "cu_vslam_rs",
  "nalgebra",
  "serde",
  "tracing",
- "urdf-body-filter",
+ "usd-point-mask",
 ]
 
 [[package]]
@@ -645,7 +648,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2187,15 +2190,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "roxmltree"
-version = "0.21.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9da7f59328b09405b181fee1018925fad50f157afb43c0c0f5c522c256dd5907"
-dependencies = [
- "memchr",
-]
-
-[[package]]
 name = "rustc-hash"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3084,16 +3078,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "urdf-body-filter"
-version = "0.3.0"
-source = "git+https://github.com/jeff-hykin/urdf-body-filter-rust?rev=e0e9b0580ebd188e87a8401c1929f0936959e6ef#e0e9b0580ebd188e87a8401c1929f0936959e6ef"
-dependencies = [
- "openusd",
- "openusd-schemas",
- "roxmltree",
-]
-
-[[package]]
 name = "url"
 version = "2.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3103,6 +3087,25 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+]
+
+[[package]]
+name = "usd-hardware-compose"
+version = "0.1.0"
+source = "git+https://github.com/jeff-hykin/usd-hardware-compose-rust?rev=32a9e572c72d88a03f738ed4fa50a37d9d49f122#32a9e572c72d88a03f738ed4fa50a37d9d49f122"
+dependencies = [
+ "openusd",
+ "tokio",
+ "zenoh",
+]
+
+[[package]]
+name = "usd-point-mask"
+version = "0.1.0"
+source = "git+https://github.com/jeff-hykin/usd-point-mask-rust?rev=39b8614909899dab0c33462f4cd2a1a0381efa51#39b8614909899dab0c33462f4cd2a1a0381efa51"
+dependencies = [
+ "openusd",
+ "openusd-schemas",
 ]
 
 [[package]]

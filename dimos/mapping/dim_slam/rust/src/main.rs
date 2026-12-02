@@ -12,9 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+mod body_usd;
 mod msg_convert;
 
-use dim_slam::urdf_body_filter::{Body, BodyMask, Options, Transform};
+use body_usd::{BodyUsds, SessionSettings};
+use dim_slam::usd_point_mask::{Body, BodyMask, Mode as MaskMode, Options, Transform};
 use dim_slam::{
     CameraConfig, DeskewConfig, DimSlamCore, DimSlamCoreConfig, ImuConfig, InitialStds,
     LidarConfig, ProcessNoise, SourceConfig, SourceKind,
@@ -24,7 +26,7 @@ use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::{CameraInfo, Image, Imu, JointState, PointCloud2};
 use msg_convert::{
     tf_lookup, to_camera_model, to_deskewed_cloud_msg, to_estimate, to_image_frame, to_imu_sample,
-    to_lidar_scan, to_odometry_msg, to_point_cloud2, to_transform,
+    to_lidar_scan, to_odometry_msg, to_point_cloud2, to_transform, with_label_field,
 };
 use serde::{Deserialize, Serialize};
 
@@ -88,11 +90,25 @@ impl MapConfig {
 }
 
 /// The robot's body, cut from each deskewed scan where the joint states pose it at the scan's end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BodyMaskMode {
+    /// The body's points are dropped from deskewed_cloud.
+    #[default]
+    Filter,
+    /// Every point is kept, with a label field: 0 off the body, k on the k-th link of `["enum",[...]]`.
+    Label,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct BodyMaskConfig {
-    /// The robot's USD (hardware.usda, fetched from its hardware module before launch); empty cuts nothing.
-    usd: String,
+    enabled: bool,
+    mode: BodyMaskMode,
+    /// Where python says to fetch the robot's USDs: zenoh session, key prefix, and the namespace modules are asked at/below.
+    session: SessionSettings,
+    key_prefix: String,
+    namespace: String,
     /// m added around every collision shape.
     padding_m: f64,
     /// Links to cut; empty cuts every link with collision geometry.
@@ -268,6 +284,14 @@ struct DimSlam {
     /// The body, until tf places output_frame_id in its root link, and the joint states that came meanwhile.
     unplaced_body: Option<Body>,
     early_joint_states: Vec<(i64, Vec<(String, f64)>)>,
+    /// The robot's composed USD as it is fetched, the generation the body was built from, and its label names.
+    body_usds: Option<BodyUsds>,
+    body_generation: u64,
+    label_names: Vec<String>,
+    /// A body has been handed to the filter; until then deskewed scans are not published (they'd hold the body).
+    body_placed: bool,
+    unmasked_scans_dropped: u64,
+    last_joint_state: Option<(i64, Vec<(String, f64)>)>,
 }
 
 impl DimSlam {
@@ -281,12 +305,36 @@ impl DimSlam {
             }
         }
         let mask = &self.config.body_mask;
-        if mask.usd.is_empty() {
+        if !mask.enabled {
             return;
         }
+        match BodyUsds::start(&mask.session, &mask.key_prefix, &mask.namespace).await {
+            Ok(usds) => {
+                tracing::info!(namespace = %mask.namespace, key_prefix = %mask.key_prefix, "body mask: fetching the robot's USDs");
+                self.body_usds = Some(usds);
+            }
+            Err(error) => {
+                tracing::error!(%error, "body mask: cannot fetch the robot's USDs; deskewed scans are not published")
+            }
+        }
+    }
+
+    /// Rebuilds the body when a newer composed USD arrived (a part joined), then places it.
+    fn refresh_body(&mut self) {
+        let Some(usds) = self.body_usds.as_ref().map(|body| &body.usds) else {
+            return;
+        };
+        if usds.generation() == self.body_generation {
+            return;
+        }
+        let Some(composed) = usds.composed() else {
+            return;
+        };
+        self.body_generation = composed.generation;
+        let mask = &self.config.body_mask;
         let links = (!mask.links.is_empty()).then(|| mask.links.clone());
         match Body::from_usd(
-            &mask.usd,
+            &composed.usda,
             &Options {
                 padding_m: mask.padding_m,
                 links,
@@ -295,13 +343,21 @@ impl DimSlam {
             Ok(body) => {
                 tracing::info!(
                     shapes = body.shape_count(),
+                    links = body.label_names().len(),
                     root = body.root_link(),
-                    "body mask loaded"
+                    generation = composed.generation,
+                    mounted = composed.mounted.len(),
+                    "body mask loaded from the composed USD"
                 );
+                self.label_names = body.label_names().to_vec();
                 self.unplaced_body = Some(body);
+                self.early_joint_states
+                    .extend(self.last_joint_state.clone());
                 self.place_body();
             }
-            Err(error) => tracing::error!(%error, "body mask refused; scans are not cut"),
+            Err(error) => {
+                tracing::error!(%error, generation = composed.generation, "body mask refused this composed USD")
+            }
         }
     }
 
@@ -326,11 +382,15 @@ impl DimSlam {
         let Some(body) = self.unplaced_body.take() else {
             return;
         };
-        slam.set_body_mask(BodyMask::new(
-            body,
-            root_from_output,
-            self.config.body_mask.keep_s,
-        ));
+        let mode = match self.config.body_mask.mode {
+            BodyMaskMode::Filter => MaskMode::Filter,
+            BodyMaskMode::Label => MaskMode::Label,
+        };
+        slam.set_body_mask(
+            BodyMask::new(body, root_from_output, self.config.body_mask.keep_s),
+            mode,
+        );
+        self.body_placed = true;
         for (stamp_ns, positions) in self.early_joint_states.drain(..) {
             slam.push_joint_state(stamp_ns, positions);
         }
@@ -339,6 +399,8 @@ impl DimSlam {
     async fn handle_joint_state(&mut self, msg: JointState) {
         let stamp_ns = msg.header.stamp.sec as i64 * 1_000_000_000 + msg.header.stamp.nsec as i64;
         let positions: Vec<(String, f64)> = msg.name.into_iter().zip(msg.position).collect();
+        self.last_joint_state = Some((stamp_ns, positions.clone()));
+        self.refresh_body();
         if self.unplaced_body.is_some() {
             self.early_joint_states.push((stamp_ns, positions));
             self.place_body();
@@ -415,6 +477,7 @@ impl DimSlam {
             return;
         };
         let (start, age) = (std::time::Instant::now(), age_s(scan.timestamp_ns));
+        self.refresh_body();
         if self.unplaced_body.is_some() {
             self.place_body();
         }
@@ -463,11 +526,25 @@ impl DimSlam {
         let Some(slam) = self.slam.as_mut() else {
             return;
         };
+        let masking = self.config.body_mask.enabled;
         for deskewed in slam.take_deskewed() {
-            self.deskewed_cloud
-                .publish(&to_deskewed_cloud_msg(&deskewed))
-                .await
-                .ok();
+            if masking && !self.body_placed {
+                self.unmasked_scans_dropped += 1;
+                continue;
+            }
+            let msg = to_deskewed_cloud_msg(&deskewed);
+            let msg = if deskewed.labels.is_empty() {
+                msg
+            } else {
+                match with_label_field(msg, &self.label_names, &deskewed.labels) {
+                    Ok(labeled) => labeled,
+                    Err(error) => {
+                        dim_slam::warn_throttled!(%error, "deskewed cloud not published: its body labels did not fit");
+                        continue;
+                    }
+                }
+            };
+            self.deskewed_cloud.publish(&msg).await.ok();
         }
         let Some(estimate) = slam.maybe_publish() else {
             return;
@@ -512,12 +589,17 @@ impl DimSlam {
         );
         if let Some(slam) = &self.slam {
             let mask = slam.body_mask_stats();
-            if mask.scans + mask.unposed > 0 || self.unplaced_body.is_some() {
+            if mask.scans + mask.unposed > 0
+                || self.unplaced_body.is_some()
+                || self.unmasked_scans_dropped > 0
+            {
                 tracing::info!(
                     cut_scans = mask.scans,
                     dropped_unposed_scans = mask.unposed,
                     points_in = mask.points_in,
-                    points_cut = mask.points_removed,
+                    points_on_body = mask.points_on_body,
+                    dropped_before_body = self.unmasked_scans_dropped,
+                    waiting = ?self.body_usds.as_ref().map(|body| body.usds.waiting()),
                     unplaced = self.unplaced_body.is_some(),
                     "body mask stats"
                 );

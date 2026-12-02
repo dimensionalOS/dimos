@@ -28,9 +28,9 @@ place each sensor's frame relative to ``output_frame_id`` (the body being tracke
 
 Outputs: ``odometry`` (and ``odom_frame_id`` -> ``output_frame_id`` on tf unless ``publish_tf`` is off),
 ``depth_cloud`` from depth images, and with ``deskew.enabled`` each lidar scan motion-corrected on
-``deskewed_cloud``. With ``body_mask.enabled`` the robot's body is cut from each deskewed scan: the URDF is
-requested on ``hardware_file_request`` at start (the robot's hardware module answers on ``hardware_file_response``) and ``joint_state`` poses it at
-each scan's end. ``publish_every`` thins the odometry (a pose per lidar scan, IMU sample or measurement).
+``deskewed_cloud``. With ``body_mask.enabled`` the robot's body is cut from (or labeled in) each deskewed scan: the
+native process fetches every hardware module's USD at or below its own namespace over zenoh (``usd-hardware-compose``,
+namespaces read off tf's frames), composes them as sim2 does, and ``joint_state`` poses the body at each scan's end. ``publish_every`` thins the odometry (a pose per lidar scan, IMU sample or measurement).
 
 Example, two lidars and one IMU::
 
@@ -46,22 +46,21 @@ Example, two lidars and one IMU::
 from __future__ import annotations
 
 import math
-import threading
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer, model_validator
 
 from dimos.core.core import rpc
+from dimos.core.global_config import global_config
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
-from dimos.msgs.files.File import File
+from dimos.core.transport_factory import zenoh_prefix
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.nvidia_env import driver_env, sdk_variant
@@ -233,13 +232,11 @@ class DeskewConfig(_Strict):
 
 
 class BodyMaskConfig(_Strict):
-    """The robot's body (its USD's collision shapes, posed by joint_state at each scan's end) cut from deskewed scans."""
+    """The robot's body (its composed USD's collision shapes, posed by joint_state at each scan's end) in deskewed scans."""
 
     enabled: bool = False
-    # asked for on hardware_file_request at start; the hardware module answers with its USD
-    usd_request: str = "hardware.usda"
-    # s to wait for the USD before start fails
-    usd_timeout_s: float = Field(default=30.0, gt=0)
+    # filter drops the body's points; label keeps them with a field `["enum",[link prim paths]]` (0 = off the body)
+    mode: Literal["filter", "label"] = "filter"
     # m added around every collision shape
     padding_m: float = Field(default=0.05, ge=0)
     # links to cut; empty cuts every link with collision geometry
@@ -385,8 +382,8 @@ class DimSlamConfig(NativeModuleConfig):
                 )
         return self
 
-    # the USD's text, fetched at start; sent to the native process in place of body_mask's request settings
-    _usd_text: str = PrivateAttr(default="")
+    # where the native process fetches the robot's USDs (set at start): the zenoh session, key prefix and namespace
+    _body_mask_fetch: dict[str, Any] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
     def _body_mask_needs_deskew(self) -> DimSlamConfig:
@@ -396,9 +393,10 @@ class DimSlamConfig(NativeModuleConfig):
 
     @field_serializer("body_mask")
     def _body_mask_as_the_module_reads_it(self, body_mask: BodyMaskConfig) -> dict[str, Any]:
-        # an empty usd cuts nothing
         return {
-            "usd": self._usd_text if body_mask.enabled else "",
+            "enabled": body_mask.enabled,
+            "mode": body_mask.mode,
+            **self._body_mask_fetch,
             "padding_m": body_mask.padding_m,
             "links": body_mask.links,
             "keep_s": body_mask.keep_s,
@@ -434,9 +432,6 @@ class DimSlam(NativeModule):
     odom_sources: In[Odometry]
     # poses the body mask (body_mask.enabled); any rate, interpolated to each scan's end
     joint_state: In[JointState]
-    # body_mask.enabled: the USD is requested once at start and read here (not by the native process)
-    hardware_file_request: Out[String]
-    hardware_file_response: In[File]
 
     odometry: Out[Odometry]
     # range-gated depth points, in the depth frame
@@ -448,40 +443,15 @@ class DimSlam(NativeModule):
     @rpc
     def start(self) -> None:
         if self.config.body_mask.enabled:
-            self.config._usd_text = self._fetch_usd()
+            session = self._session()
+            if global_config.transport != "zenoh":
+                raise ValueError(
+                    "DimSlam body_mask fetches the robot's USDs over zenoh, but the transport is "
+                    f"{global_config.transport}; run with --transport zenoh or turn body_mask off"
+                )
+            self.config._body_mask_fetch = {
+                "session": session.to_wire(),
+                "key_prefix": zenoh_prefix(global_config),
+                "namespace": self.namespace,
+            }
         super().start()
-
-    def _fetch_usd(self) -> str:
-        """The robot's USD from its hardware module, asked for again each second until it answers."""
-        name = self.config.body_mask.usd_request
-        got: dict[str, str] = {}
-        answered = threading.Event()
-
-        def on_file(file: File) -> None:
-            if file.uri == name and not answered.is_set():
-                got["usd"] = file.data.decode()
-                answered.set()
-
-        unsubscribe = self.hardware_file_response.subscribe(on_file)
-        try:
-            waited = 0.0
-            while not answered.is_set() and waited < self.config.body_mask.usd_timeout_s:
-                self.hardware_file_request.publish(String(name))
-                answered.wait(1.0)
-                waited += 1.0
-        finally:
-            unsubscribe()
-        if not answered.is_set():
-            raise RuntimeError(
-                f"DimSlam body_mask: no answer to {name!r} on hardware_file_response within "
-                f"{self.config.body_mask.usd_timeout_s} s; is the robot's hardware module wired to hardware_file_request/hardware_file_response?"
-            )
-        logger.info("DimSlam body mask USD fetched", request=name, bytes=len(got["usd"]))
-        return got["usd"]
-
-    def _collect_topics(self) -> dict[str, str]:
-        # the USD exchange is this Python side's; the native process never sees those ports
-        topics = super()._collect_topics()
-        topics.pop("hardware_file_request", None)
-        topics.pop("hardware_file_response", None)
-        return topics

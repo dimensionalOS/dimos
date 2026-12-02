@@ -15,6 +15,7 @@
 // LCM messages in and out of the dim_slam library's plain types.
 
 use dim_slam::nalgebra::{Isometry3, Matrix6, Quaternion, Translation3, UnitQuaternion, Vector3};
+use dim_slam::usd_point_mask;
 use dim_slam::{
     CameraModel, DeskewedCloud, ImageFrame, ImuSample, LidarScan, OdometryEstimate, PointCloud,
     Twist,
@@ -277,6 +278,59 @@ pub fn to_deskewed_cloud_msg(deskewed: &DeskewedCloud) -> PointCloud2 {
     }
 }
 
+/// `msg` with the body label field appended (usd_point_mask's label layout), one label per point.
+pub fn with_label_field(
+    msg: PointCloud2,
+    label_names: &[String],
+    labels: &[u32],
+) -> Result<PointCloud2, usd_point_mask::Error> {
+    let cloud = usd_point_mask::PointCloud {
+        height: msg.height.max(0) as u32,
+        width: msg.width.max(0) as u32,
+        fields: msg
+            .fields
+            .iter()
+            .map(|field| usd_point_mask::PointField {
+                name: field.name.clone(),
+                offset: field.offset.max(0) as u32,
+                datatype: field.datatype,
+                count: field.count.max(0) as u32,
+            })
+            .collect(),
+        is_bigendian: msg.is_bigendian,
+        point_step: msg.point_step.max(0) as u32,
+        row_step: msg.row_step.max(0) as u32,
+        data: msg.data,
+        is_dense: msg.is_dense,
+    };
+    let labeled = usd_point_mask::mask_cloud_with_labels(
+        label_names,
+        &cloud,
+        labels,
+        usd_point_mask::Mode::Label,
+    )?;
+    Ok(PointCloud2 {
+        header: msg.header,
+        height: labeled.height as i32,
+        width: labeled.width as i32,
+        fields: labeled
+            .fields
+            .into_iter()
+            .map(|field| PointField {
+                name: field.name,
+                offset: field.offset as i32,
+                datatype: field.datatype,
+                count: field.count as i32,
+            })
+            .collect(),
+        is_bigendian: labeled.is_bigendian,
+        point_step: labeled.point_step as i32,
+        row_step: labeled.row_step as i32,
+        data: labeled.data,
+        is_dense: labeled.is_dense,
+    })
+}
+
 fn xyz_field(name: &str, offset: i32) -> PointField {
     PointField {
         name: name.to_string(),
@@ -380,6 +434,50 @@ mod tests {
         assert_eq!(scan.offsets_ns, vec![0, 1000]);
         assert!(scan.tags.is_empty());
         assert_eq!(scan.intensities, vec![0.5, 0.5]);
+    }
+
+    #[test]
+    fn a_labeled_deskewed_cloud_keeps_its_fields_and_appends_the_label() {
+        let deskewed = DeskewedCloud {
+            cloud: PointCloud {
+                timestamp_ns: 5,
+                frame_id: "front_lidar".into(),
+                points: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+            },
+            intensities: vec![10.0, 20.0],
+            lidar: 1,
+            lidar_frame_id: "front_lidar".into(),
+            labels: vec![0, 2],
+        };
+        let plain = to_deskewed_cloud_msg(&deskewed);
+        let names = vec!["/m20/base_link".to_string(), "/m20/fl_knee".to_string()];
+        let labeled = with_label_field(plain.clone(), &names, &deskewed.labels).unwrap();
+        let field_names: Vec<&str> = labeled.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            field_names,
+            [
+                "x",
+                "y",
+                "z",
+                "intensity",
+                "lidar",
+                r#"["enum",["/m20/base_link","/m20/fl_knee"]]"#
+            ]
+        );
+        assert_eq!(labeled.fields[5].offset, plain.point_step);
+        assert_eq!(labeled.fields[5].datatype, PointField::UINT8 as u8);
+        assert_eq!(labeled.point_step, plain.point_step + 1);
+        assert_eq!(labeled.width, 2);
+        let step = labeled.point_step as usize;
+        // each point's bytes as before, then its label
+        for (i, label) in [0u8, 2].into_iter().enumerate() {
+            let old =
+                &plain.data[i * plain.point_step as usize..(i + 1) * plain.point_step as usize];
+            assert_eq!(&labeled.data[i * step..i * step + old.len()], old);
+            assert_eq!(labeled.data[(i + 1) * step - 1], label);
+        }
+        assert_eq!(labeled.header.frame_id, "front_lidar");
+        assert!(with_label_field(plain, &names, &[0]).is_err());
     }
 
     #[test]
