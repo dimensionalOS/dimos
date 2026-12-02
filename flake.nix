@@ -261,7 +261,6 @@
 
         ## dimos and its python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
         packages.dimos = py.env;
-        packages.dimos-core = py.coreEnv;
         ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
         packages.dimos-tests = py.testEnv;
         apps.tests = {
@@ -286,16 +285,15 @@
           }}/bin/dimos-tests";
         };
         ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
-        packages.sim = import ./nix/sim.nix {
+        packages.sim = pkgs.lib.makeOverridable (import ./nix/sim.nix) {
           inherit pkgs; env = py.env; python = py.python; src = ./.;
-          # the data/.lfs archives the sim blueprints open
+          # the data/.lfs archives in the store; for another sim, `.override { dataNames = [ ... ]; }`
           dataNames = [ "go2_sim" ];
         };
         apps.sim = { type = "app"; program = "${self.packages.${system}.sim}/bin/dimos-sim"; };
         ## `nix run . -- <blueprint>`
         packages.default = self.packages.${system}.sim;
         apps.default = self.apps.${system}.sim;
-        apps.dimos = { type = "app"; program = "${py.env}/bin/dimos"; };
 
         ## Layered docker image with DockerTools
         packages.devcontainer = pkgs.dockerTools.buildLayeredImage {

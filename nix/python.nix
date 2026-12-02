@@ -1,5 +1,6 @@
 # Python + every Python dependency, built by nix from uv.lock (uv2nix); no pip, no .venv
-{ pkgs, lib, uv2nix, pyproject-nix, pyproject-build-systems, workspaceRoot }:
+# extras: the dimos extras every env gets (the mujoco sims need sim + cpu; a CUDA machine would pass gpu ones)
+{ pkgs, lib, uv2nix, pyproject-nix, pyproject-build-systems, workspaceRoot, extras ? [ "sim" "cpu" ] }:
 let
   python = pkgs.python312;
 
@@ -65,16 +66,17 @@ let
   };
   # their py3-none-any wheel lacks the native library, so take this platform's wheel from the lock
   platformWheelPackages = [ "wasmtime" ];
-  platformTag = {
-    "aarch64-linux" = "manylinux2014_aarch64"; "x86_64-linux" = "manylinux1_x86_64";
-    "aarch64-darwin" = "macosx_11_0_arm64"; "x86_64-darwin" = "macosx_10_13_x86_64";
+  platformPattern = {
+    "aarch64-linux" = ".*-manylinux[^-]*_aarch64[.]whl"; "x86_64-linux" = ".*-manylinux[^-]*_x86_64[.]whl";
+    "aarch64-darwin" = ".*-macosx_[^-]*_arm64[.]whl"; "x86_64-darwin" = ".*-macosx_[^-]*_x86_64[.]whl";
   }.${pkgs.stdenv.hostPlatform.system};
   platformWheel = name:
     let
       wheels = (lib.findFirst (p: p.name == name) null lockPackages).wheels;
-      wheel = lib.findFirst (w: lib.hasInfix platformTag w.url) null wheels;
+      wheel = lib.findFirst (w: builtins.match platformPattern w.url != null) null wheels;
     in
-    pkgs.fetchurl { inherit (wheel) url; hash = wheel.hash; name = baseNameOf wheel.url; };
+    if wheel == null then throw "uv.lock has no ${pkgs.stdenv.hostPlatform.system} wheel for ${name}"
+    else pkgs.fetchurl { inherit (wheel) url; hash = wheel.hash; name = baseNameOf wheel.url; };
   systemLibs = {
     open3d-unofficial-arm = [ pkgs.gfortran.cc.lib pkgs.zstd ];
     pyaudio = [ pkgs.portaudio ];
@@ -122,9 +124,6 @@ let
     ]
   );
 
-  # the extras the mujoco sims need on top of the core deps
-  extras = [ "sim" "cpu" ];
-
   # DIMOS_-prefixed so the checkout path survives dimos's env scrubbing in child processes
   editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; };
   editableSet = pythonSet.overrideScope editableOverlay;
@@ -132,11 +131,10 @@ in
 {
   inherit python pythonSet workspace;
 
-  # dimos installed into a nix-built environment
-  env = pythonSet.mkVirtualEnv "dimos-env" { dimos = extras; };
-
-  # dimos and only its core deps (no extras)
-  coreEnv = pythonSet.mkVirtualEnv "dimos-core-env" { dimos = [ ]; };
+  # dimos installed into a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
+  env = (pythonSet.mkVirtualEnv "dimos-env" { dimos = extras; }).overrideAttrs (old: {
+    meta = (old.meta or { }) // { mainProgram = "dimos"; };
+  });
 
   # same deps, but dimos itself is imported from the checkout so edits apply without a rebuild
   editableEnv = editableSet.mkVirtualEnv "dimos-dev-env" { dimos = extras; };
