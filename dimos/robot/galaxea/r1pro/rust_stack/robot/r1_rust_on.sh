@@ -12,6 +12,13 @@ while [ $# -gt 0 ]; do
     shift
 done
 $shadow && transmit=false
+depth_tokens=()
+if [[ " ${run_args[*]} " == *"R1ProWristDepth=realsense"* ]]; then
+    # The wrist D405s' librealsense serials ("left right", from `rs-enumerate-devices`; TEST_PLAN.md 3.4 has robot 0219's).
+    read -r left_serial right_serial <<< "${WRIST_REALSENSE_SERIALS:-}"
+    [ -n "${right_serial:-}" ] || { echo "R1ProWristDepth=realsense needs WRIST_REALSENSE_SERIALS=\"<left> <right>\", abort"; exit 2; }
+    depth_tokens=(--wrist-left-depth.serial-number "$left_serial" --wrist-right-depth.serial-number "$right_serial")
+fi
 
 run_dir=$RUNS/$(date +%Y%m%d-%H%M%S)$($shadow && echo _shadow || true)
 mkdir -p "$run_dir"
@@ -46,16 +53,10 @@ setsid candump -L can0 > "$run_dir/can0.log" 2> "$run_dir/candump.err" < /dev/nu
 echo $! > "$run_dir/candump.pid"
 log "candump pid $(cat "$run_dir/candump.pid") -> can0.log"
 
-# This robot's wrist D405s by librealsense serial (`rs-enumerate-devices`), for --choice R1ProWristDepth=realsense.
-WRIST_REALSENSE_SERIALS=${WRIST_REALSENSE_SERIALS:-"260422274422 260422275085"}
-read -r left_serial right_serial <<< "$WRIST_REALSENSE_SERIALS"
-
 cd "$DIMOS"
 tokens=(--daemon --record mcap --record-engine rust --r1procanfd.transmit "$transmit"
     --r1procanfd.frame-log "$run_dir/canfd_frames.log" --r1procanfd.gripper-startup "$($shadow && echo false || echo true)"
-    "${run_args[@]}")
-[[ " ${run_args[*]} " == *"R1ProWristDepth=realsense"* ]] && tokens+=(
-    --wrist-left-depth.serial-number "$left_serial" --wrist-right-depth.serial-number "$right_serial")
+    "${depth_tokens[@]}" "${run_args[@]}")
 log "R1PRO_RUST_STACK_BIN=$CURRENT/bin dimos run r1pro-rust ${tokens[*]}"
 R1PRO_RUST_STACK_BIN=$CURRENT/bin .venv/bin/dimos run r1pro-rust "${tokens[@]}" > "$run_dir/dimos_run.out" 2>&1 < /dev/null \
     || { log "dimos run failed:"; tail -20 "$run_dir/dimos_run.out"; exit 1; }

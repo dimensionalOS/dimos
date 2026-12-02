@@ -53,7 +53,7 @@ bring-up may ask for sudo). Each run writes `~/.dimos/rust_stack/runs/<time>/`: 
 | 3.1 | head left / right H.264 | `head_left_video`, `head_right_video` in the controller app; module log `h264 stats` | 1920x1536 ~30 fps, an IDR each second, `dropped 0`, ~4.5 Mbit/s |
 | 3.2 | wrist left / right H.264 | `wrist_left_video`, `wrist_right_video` | 640x480 30 fps |
 | 3.3 | camera fallback | `-- --choice R1ProCameras=jpeg` | `*_color` | JPEG at the same rates |
-| 3.4 | RealSense depth | `wrist_left_depth_image`, `wrist_right_depth_image` | 640x480 30 fps while 3.2 still streams. 2026-11-26: it cannot (librealsense `VIDIOC_S_FMT` EIO on a D405 whose colour V4L2 node streams), so `R1ProWristDepth` defaults to `off`; `--choice R1ProWristDepth=realsense` only without the wrist colour modules. `r1_rust_on.sh` passes this robot's D405 serials (`WRIST_REALSENSE_SERIALS`, from `rs-enumerate-devices`) |
+| 3.4 | RealSense depth | `wrist_left_depth_image`, `wrist_right_depth_image` | 640x480 30 fps while 3.2 still streams. 2026-11-26: it cannot (librealsense `VIDIOC_S_FMT` EIO on a D405 whose colour V4L2 node streams), so `R1ProWristDepth` defaults to `off`; `--choice R1ProWristDepth=realsense` only without the wrist colour modules. run with `WRIST_REALSENSE_SERIALS="260422274422 260422275085"` (robot 0219's left and right, from `rs-enumerate-devices`) |
 | 3.5 | Mid-360 + Point-LIO | `lidar`, `pointlio_odometry`, `chassis_odom`; push the robot 1 m by hand (rust mode cannot drive) | ~10 Hz cloud; pose moves ~1 m |
 | 3.6 | chassis IMU | `r1pro/imu`; tilt test not possible, watch at rest | gravity ~9.8 on z, gyro ~0 |
 | 3.7 | torso IMU | `imu_torso` | same |
