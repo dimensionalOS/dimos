@@ -4,8 +4,8 @@ import type { Provider } from "@earendil-works/pi-ai";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { ConfigStore } from "#dimos/agents/gateway/config/store.ts";
 import { GatewayServer } from "#dimos/agents/gateway/server/host.ts";
-import { LoginFlows } from "#dimos/agents/gateway/auth/dialog.ts";
-import { ModelCatalog, openModels } from "#dimos/agents/gateway/auth/models.ts";
+import { LOGIN_PROMPT_MS, LoginFlows } from "#dimos/agents/gateway/auth/dialog.ts";
+import { ModelCatalog, openModels, refreshCatalog } from "#dimos/agents/gateway/auth/models.ts";
 import { Replies } from "#dimos/agents/gateway/server/replies.ts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { buildInfo } from "#dimos/agents/gateway/config/build.ts";
@@ -55,7 +55,11 @@ async function openServices(launch: GatewayLaunch, report: (error: unknown) => v
   const models = await openModels(paths.authFile, paths.modelsFile, launch.providers, report);
   const catalog = new ModelCatalog(models);
   await catalog.refresh();
-  const logins = new LoginFlows(models, catalog, report, 600_000);
+  // The download runs after startup so an offline robot's gateway serves at once.
+  void refreshCatalog(models, report)
+    .then(() => catalog.refresh())
+    .catch(report);
+  const logins = new LoginFlows(models, catalog, report, LOGIN_PROMPT_MS);
   const agent = await openAgent(
     {
       install,

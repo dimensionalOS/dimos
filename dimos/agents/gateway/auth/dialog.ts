@@ -25,6 +25,9 @@ type Flow = {
   login: AbortController | null;
 };
 
+/** How long a login prompt waits for its answer. */
+export const LOGIN_PROMPT_MS = 600_000;
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -72,7 +75,7 @@ export class LoginFlows {
     flow.status.set({ phase: "running", provider, method, prompt: null, info: [] });
     this.models
       .login(provider, method, this.interaction(flow, login.signal))
-      .then(() => refreshCatalog(this.models, provider, login.signal).catch(this.report))
+      .then(() => refreshCatalog(this.models, this.report, [provider], login.signal))
       .then(
         () => flow.status.set({ phase: "done", provider, at: epochMs(Date.now()) }),
         (error: unknown) => flow.status.set({ phase: "failed", provider, error: messageOf(error) }),
