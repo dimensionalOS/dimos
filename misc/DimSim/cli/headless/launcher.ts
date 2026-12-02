@@ -151,7 +151,7 @@ async function _pageReady(page: Page, timeout: number): Promise<{ wait: () => Pr
 }
 
 function _withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} within ${ms} ms`)), ms); });
   return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
 }
