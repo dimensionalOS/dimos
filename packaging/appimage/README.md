@@ -178,7 +178,7 @@ The `check` stage stops the build when:
   and network.
 
 The last three run in an offline Ubuntu container, 26.04 on x86_64 or 24.04
-on ARM64. The ARM check also exercises the CLI lifecycle, local relay, navigation
+on ARM64. The check there also exercises the CLI lifecycle, local relay, navigation
 and agentic Go2 simulations, and loads the packaged Whisper base model. The tree
 is mounted read-only. See [check_target.sh](check_target.sh).
 

@@ -92,29 +92,25 @@ echo "dimos --help and dimos list run"
 # loopback but no multicast route.
 export LCM_DEFAULT_URL=memq://
 timeout 300 /app/AppRun --viewer none --simulation run unitree-go2 --daemon
-if [[ "$arch" == aarch64 ]]; then
-  timeout 300 /app/AppRun restart
-fi
+timeout 300 /app/AppRun restart
 /app/AppRun stop
-echo "dimos --simulation run unitree-go2 starts and stops"
+echo "dimos --simulation run unitree-go2 starts, restarts and stops"
 
-if [[ "$arch" == aarch64 ]]; then
-  export MUJOCO_GL=egl OPENAI_API_KEY=offline-test
-  # The foreground run enters the registry after the modules and relay are ready.
-  timeout 300 /app/AppRun --viewer none --simulation run unitree-go2 --local-relay &
-  foreground=$!
-  until /app/AppRun status | grep -q 'Blueprint: unitree-go2'; do
-    kill -0 "$foreground"
-    sleep 1
-  done
+export MUJOCO_GL=egl OPENAI_API_KEY=offline-test
+# The foreground run enters the registry after the modules and relay are ready.
+timeout 300 /app/AppRun --viewer none --simulation run unitree-go2 --local-relay &
+foreground=$!
+until /app/AppRun status | grep -q 'Blueprint: unitree-go2'; do
+  kill -0 "$foreground"
+  sleep 1
+done
+/app/AppRun stop
+wait "$foreground"
+
+for blueprint in go2-sim-nav unitree-go2-agentic; do
+  timeout 300 /app/AppRun --viewer none --simulation run "$blueprint" --daemon
+  /app/AppRun status
+  /app/AppRun log -n 1
   /app/AppRun stop
-  wait "$foreground"
-
-  for blueprint in go2-sim-nav unitree-go2-agentic; do
-    timeout 300 /app/AppRun --viewer none --simulation run "$blueprint" --daemon
-    /app/AppRun status
-    /app/AppRun log -n 1
-    /app/AppRun stop
-  done
-  /app/AppRun bundle-exec python3 -c 'from dimos.stream.audio.stt.node_whisper import WhisperNode; WhisperNode()'
-fi
+done
+/app/AppRun bundle-exec python3 -c 'from dimos.stream.audio.stt.node_whisper import WhisperNode; WhisperNode()'
