@@ -369,7 +369,7 @@ def test_static_edges_go_out_once_on_tf_static_then_on_tf_at_the_rate(clock: _Cl
     assert [{t.ts for t in published.transforms} for published in on_tf] == [
         {100.0},
         {100.0 + period},
-        {100.0 + 2 * period},
+        {100.0 + period + period},
     ]
     assert all(
         {(t.frame_id, t.child_frame_id) for t in published.transforms} == _CAMERA_STATIC_EDGES
