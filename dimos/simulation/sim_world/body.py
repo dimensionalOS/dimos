@@ -51,7 +51,7 @@ class BodyShape:
 
 @dataclass(frozen=True)
 class Sensor:
-    """A lidar mounted on the robot's base; one looking out through a window in the base mesh does not see the base."""
+    """A lidar fixed to a body of the robot, its base unless named; one looking out through a window in that body's mesh does not see it."""
 
     name: str
     mount_xyz: NDArray[np.float64]
@@ -60,7 +60,8 @@ class Sensor:
     housing_half_extents: Vec3
     lio_blind_range: float = 0.0
     lio_keep_every: int = 1
-    sees_base: bool = True
+    sees_mount: bool = True
+    body: str | None = None
 
 
 @dataclass(frozen=True)
