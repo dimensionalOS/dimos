@@ -14,7 +14,7 @@
 
 //! Mid-360 native module: packet source -> pipeline -> PointCloud2/Imu.
 
-use crate::live::{LiveConfig, LiveSource, Ports};
+use crate::live::{resolve_host_ip, LiveConfig, LiveSource, Ports};
 use crate::pcap::PcapSource;
 use crate::pipeline::{Frame, ImuRecord, PacketSource, Pipeline};
 use crate::wire::{DataPacket, DataType};
@@ -191,20 +191,19 @@ impl Mid360 {
             return Box::new(source);
         }
 
-        let host_ip: Ipv4Addr = config
-            .host_ip
-            .0
-            .as_deref()
-            .expect("host_ip is required for live capture")
-            .parse()
-            .expect("invalid host_ip");
         let lidar_ip: Ipv4Addr = config
             .lidar_ip
             .0
             .as_deref()
-            .expect("lidar_ip is required for live capture")
+            .filter(|ip| !ip.is_empty())
+            .expect(
+                "Mid360: lidar_ip is not set. Pass --mid360.lidar-ip, set it in the blueprint, \
+                 or set MID360__LIDAR_IP in the environment.",
+            )
             .parse()
             .expect("invalid lidar_ip");
+        let host_ip = resolve_host_ip(lidar_ip, config.host_ip.0.as_deref())
+            .unwrap_or_else(|err| panic!("{err}"));
         let multicast_ip = config
             .multicast_ip
             .0

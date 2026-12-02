@@ -395,6 +395,65 @@ fn wait_for_ack(cmd: &UdpSocket, device: SocketAddrV4, seq: u32, stop: &AtomicBo
     }
 }
 
+/// `configured` when it is a local IP, else the local IP on the lidar's /24.
+pub fn pick_host_ip(
+    lidar_ip: Ipv4Addr,
+    configured: Option<&str>,
+    local_ips: &[Ipv4Addr],
+) -> Result<Ipv4Addr, String> {
+    let configured_ip = configured.and_then(|ip| ip.parse::<Ipv4Addr>().ok());
+    if let Some(ip) = configured_ip.filter(|ip| local_ips.contains(ip)) {
+        return Ok(ip);
+    }
+    let subnet = |ip: &Ipv4Addr| u32::from(*ip) >> 8;
+    let Some(&host_ip) = local_ips.iter().find(|ip| subnet(ip) == subnet(&lidar_ip)) else {
+        let [a, b, c, _] = lidar_ip.octets();
+        let found: Vec<String> = local_ips.iter().map(Ipv4Addr::to_string).collect();
+        let found = if found.is_empty() {
+            "(none)".to_string()
+        } else {
+            found.join(", ")
+        };
+        return Err(format!(
+            "Mid360: cannot resolve host_ip — no local IP on the lidar's subnet (lidar {lidar_ip}).\n  \
+             Local IPs found: {found}\n  \
+             → Bring up the lidar NIC, or set host_ip explicitly.\n  \
+             → Check: ip addr | grep {a}.{b}.{c}\n  \
+             → Or assign: sudo ip addr add {a}.{b}.{c}.5/24 dev <iface>\n"
+        ));
+    };
+    if let Some(configured) = configured.filter(|ip| !ip.is_empty()) {
+        tracing::warn!(
+            "Mid360: host_ip={configured:?} not local; using {host_ip:?} (on lidar {lidar_ip}'s subnet)."
+        );
+    }
+    Ok(host_ip)
+}
+
+/// Picks the SDK host IP from this machine's IPv4 addresses and bind-tests it.
+pub fn resolve_host_ip(lidar_ip: Ipv4Addr, configured: Option<&str>) -> Result<Ipv4Addr, String> {
+    let local_ips: Vec<Ipv4Addr> = nix::ifaddrs::getifaddrs()
+        .map_err(|err| format!("Mid360: cannot list local addresses: {err}"))?
+        .filter_map(|ifaddr| Some(ifaddr.address?.as_sockaddr_in()?.ip()))
+        .collect();
+    let host_ip = pick_host_ip(lidar_ip, configured, &local_ips).inspect_err(|msg| {
+        tracing::error!("{msg}");
+    })?;
+    tracing::info!(%host_ip, %lidar_ip, ?local_ips, "Mid360 network check");
+    if let Err(err) = UdpSocket::bind((host_ip, 0)) {
+        tracing::error!(
+            "Mid360: Cannot bind UDP socket on host_ip={host_ip}: {err}\n  \
+             Another process may be using the Livox SDK ports.\n  \
+             → Check: ss -ulnp | grep {host_ip}"
+        );
+        return Err(format!(
+            "Mid360: Cannot bind UDP on {host_ip}: {err}. Check if another Livox process is running."
+        ));
+    }
+    tracing::info!(%host_ip, %lidar_ip, "Mid360 network check passed");
+    Ok(host_ip)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,5 +722,37 @@ mod tests {
         let device = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1);
         let acked = wait_for_ack(&cmd, device, 1, &AtomicBool::new(false));
         assert!(matches!(acked, Ack::Timeout));
+    }
+
+    #[test]
+    fn configured_local_host_ip_wins() {
+        let local = [Ipv4Addr::new(10, 0, 0, 1), Ipv4Addr::new(192, 168, 1, 5)];
+        let lidar = Ipv4Addr::new(192, 168, 1, 155);
+        assert_eq!(pick_host_ip(lidar, Some("10.0.0.1"), &local), Ok(local[0]));
+    }
+
+    #[test]
+    fn host_ip_falls_back_to_the_lidar_subnet() {
+        let local = [Ipv4Addr::new(10, 0, 0, 1), Ipv4Addr::new(192, 168, 1, 5)];
+        let lidar = Ipv4Addr::new(192, 168, 1, 155);
+        assert_eq!(pick_host_ip(lidar, None, &local), Ok(local[1]));
+        assert_eq!(pick_host_ip(lidar, Some("10.9.9.9"), &local), Ok(local[1]));
+    }
+
+    #[test]
+    fn no_local_ip_on_the_lidar_subnet_is_an_error() {
+        let lidar = Ipv4Addr::new(192, 168, 1, 155);
+        let err = pick_host_ip(lidar, None, &[Ipv4Addr::new(10, 0, 0, 1)]).unwrap_err();
+        assert!(err.contains("Local IPs found: 10.0.0.1"), "{err}");
+        assert!(err.contains("sudo ip addr add 192.168.1.5/24"), "{err}");
+        assert!(pick_host_ip(lidar, None, &[])
+            .unwrap_err()
+            .contains("(none)"));
+    }
+
+    #[test]
+    fn loopback_resolves_for_the_virtual_device() {
+        let loopback = Ipv4Addr::LOCALHOST;
+        assert_eq!(resolve_host_ip(loopback, Some("127.0.0.1")), Ok(loopback));
     }
 }
