@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Replays a trimmed slice of a real 20 s capture (robot standing, arms holding, base parked; up to 60 frames per
-//! feedback ID, 3 per other ID) through the module's conversion and checks the published units.
+//! Replays a trimmed real capture (robot parked, arms holding) through the conversion and checks the units.
 
 use std::collections::BTreeMap;
 use std::path::Path;

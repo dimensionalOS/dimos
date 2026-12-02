@@ -60,6 +60,12 @@ from dimos.robot.galaxea.r1pro.canfd.module import R1ProCanFd
 from dimos.robot.galaxea.r1pro.config import (
     R1PRO_CHASSIS_LIDAR_HOST_IP,
     R1PRO_CHASSIS_LIDAR_IP,
+    R1PRO_WRIST_COLOR_V4L2,
+    R1PRO_WRIST_FPS,
+    R1PRO_WRIST_FRAMES,
+    R1PRO_WRIST_REALSENSE_SERIALS,
+    R1PRO_WRIST_SIZE,
+    R1PRO_WRIST_USB_SERIALS,
 )
 from dimos.robot.galaxea.r1pro.head_cameras import (
     HEAD_LEFT_FRAME,
@@ -80,17 +86,6 @@ from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
 
 # Prebuilt executables staged by rust_stack/build_prebuilt.js; unset builds from source as usual.
 PREBUILT_BIN = os.environ.get("R1PRO_RUST_STACK_BIN", "")
-
-# Each wrist D405 by its serial (/dev/v4l/by-id names it, so a re-plugged port doesn't swap them): robot 0219.
-# `ls /dev/v4l/by-id` on the robot lists them; TEST_PLAN.md checks which is which side.
-WRIST_SERIALS = {"left": "260623070678", "right": "260623070899"}
-# librealsense names each D405 by its own serial, not the USB one above (`rs-enumerate-devices`: Serial Number vs
-# Asic Serial Number); given the USB one, `pipeline.start` finds no device ("Config cannot be resolved").
-WRIST_REALSENSE_SERIALS = {"left": "260422274422", "right": "260422275085"}
-_WRIST_COLOR_V4L2 = "/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_405_Intel_R__RealSense_TM__Depth_Camera_405_{serial}-video-index4"
-# One USB 3.0 controller cannot carry both wrists' colour and depth above this (r1pro_coordinator._wrist_cameras).
-_WRIST_SIZE = (640, 480)
-_WRIST_FPS = 30
 
 
 def native(executable: str, **config: Any) -> dict[str, Any]:
@@ -161,15 +156,15 @@ def _h264_cameras() -> MetaBlueprint:
             **native(
                 "r1pro_h264_camera",
                 instance_name=f"wrist_{side}",
-                device=_WRIST_COLOR_V4L2.format(serial=serial),
-                frame_id=f"{side}_d405_link",
-                width=_WRIST_SIZE[0],
-                height=_WRIST_SIZE[1],
+                device=R1PRO_WRIST_COLOR_V4L2.format(serial=serial),
+                frame_id=R1PRO_WRIST_FRAMES[side],
+                width=R1PRO_WRIST_SIZE[0],
+                height=R1PRO_WRIST_SIZE[1],
                 fourcc="YUYV",
-                fps=_WRIST_FPS,
+                fps=R1PRO_WRIST_FPS,
             )
         )
-        for side, serial in WRIST_SERIALS.items()
+        for side, serial in R1PRO_WRIST_USB_SERIALS.items()
     ]
     return autoconnect(*heads, *wrists).remappings(
         [
@@ -185,15 +180,15 @@ def _jpeg_cameras() -> MetaBlueprint:
             **native(
                 "v4l2_camera",
                 instance_name=f"wrist_{side}",
-                device=_WRIST_COLOR_V4L2.format(serial=serial),
-                frame_id=f"{side}_d405_link",
-                width=_WRIST_SIZE[0],
-                height=_WRIST_SIZE[1],
-                fps=float(_WRIST_FPS),
+                device=R1PRO_WRIST_COLOR_V4L2.format(serial=serial),
+                frame_id=R1PRO_WRIST_FRAMES[side],
+                width=R1PRO_WRIST_SIZE[0],
+                height=R1PRO_WRIST_SIZE[1],
+                fps=float(R1PRO_WRIST_FPS),
                 hardware=True,
             )
         )
-        for side, serial in WRIST_SERIALS.items()
+        for side, serial in R1PRO_WRIST_USB_SERIALS.items()
     ]
     return autoconnect(
         HeadLeftCamera.blueprint(**native("v4l2_camera")),
@@ -233,21 +228,21 @@ def _wrist_depth() -> MetaBlueprint:
                 **native(
                     "realsense_native",
                     instance_name=f"wrist_{side}_depth",
-                    serial_number=WRIST_REALSENSE_SERIALS[side],
-                    frame_id=f"{side}_d405_link",
-                    width=_WRIST_SIZE[0],
-                    height=_WRIST_SIZE[1],
-                    fps=_WRIST_FPS,
+                    serial_number=R1PRO_WRIST_REALSENSE_SERIALS[side],
+                    frame_id=R1PRO_WRIST_FRAMES[side],
+                    width=R1PRO_WRIST_SIZE[0],
+                    height=R1PRO_WRIST_SIZE[1],
+                    fps=R1PRO_WRIST_FPS,
                     enable_color=False,
                     align_depth_to_color=False,
                 )
             )
-            for side in WRIST_SERIALS
+            for side in R1PRO_WRIST_USB_SERIALS
         )
     ).remappings(
         [
             (f"wrist_{side}_depth", port, f"wrist_{side}_{port}")
-            for side in WRIST_SERIALS
+            for side in R1PRO_WRIST_USB_SERIALS
             for port in _REALSENSE_OUTPUTS
         ]
     )

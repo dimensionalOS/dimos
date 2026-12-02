@@ -12,11 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A V4L2 camera encoded to H.264 on the Orin's NVENC by jetson-h264 and published as foxglove `CompressedVideo`
-//! (Annex-B access units, SPS/PPS before each IDR), stamped with the driver's capture time on the wall clock. With
-//! `zero_copy` the camera DMAs into NvBufSurfaces the VIC converts straight for NVENC; otherwise each frame is copied
-//! from mapped memory. Any failure closes both and reopens after `retry_s`, so a camera held by another process
-//! logs once and waits.
+//! A V4L2 camera encoded to H.264 on the Orin's NVENC (jetson-h264), published as `CompressedVideo`.
 
 use std::time::Duration;
 
@@ -167,6 +163,7 @@ fn stream(
     // per stats window: the encode call, and capture -> published, in ms
     let (mut encode_ms, mut latency_ms) = (Vec::new(), Vec::new());
     let mut off_clock_warned = false;
+    let mut publish_warned = false;
     loop {
         let (encoded, stamped, dequeued) = capture.next(timeout, |frame| {
             let dequeued = Duration::from_secs_f64(clock_s(libc::CLOCK_MONOTONIC));
@@ -186,9 +183,7 @@ fn stream(
             (encoded, frame.timestamp, dequeued)
         })?;
         let encoded = encoded?;
-        // The wrist UVC driver stamps CLOCK_MONOTONIC; the Tegra VI head nodes stamp a clock ~14.5 s off it (seen on
-        // R36.3), which would date every frame in the future. A stamp over max_stamp_offset_s from now is taken as that:
-        // the frame is dated when it was dequeued instead.
+        // Head cams stamp a clock ~14.5 s off CLOCK_MONOTONIC, so a far-off stamp is replaced by the dequeue time.
         let captured =
             if (dequeued.as_secs_f64() - stamped.as_secs_f64()).abs() > config.max_stamp_offset_s {
                 if !off_clock_warned {
@@ -215,7 +210,12 @@ fn stream(
                 data: access_unit.clone(),
                 format: "h264".into(),
             };
-            runtime.block_on(output.publish(&message)).ok();
+            if let Err(error) = runtime.block_on(output.publish(&message)) {
+                if !publish_warned {
+                    warn!(device = %config.device, %error, "publish failed (reported once)");
+                    publish_warned = true;
+                }
+            }
             latency_ms.push((clock_s(libc::CLOCK_MONOTONIC) - captured.as_secs_f64()) * 1e3);
         }
         if frames % config.stats_every_frames as u64 == 0 {

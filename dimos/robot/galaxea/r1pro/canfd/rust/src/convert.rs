@@ -12,12 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! One decoded CAN frame -> at most one dimos message, stamped with the frame's kernel receive time.
-//!
-//! Units: IMU orientation from the vendor's roll/pitch/yaw degrees (ZYX), gyro deg/s -> rad/s (deg/s is inferred,
-//! the vendor copies it raw), accel g -> m/s^2. Joints in rad, rad/s, Nm; grippers as the jaw opening in metres,
-//! the r1pro connection's convention. Wheel speeds stay in the vendor's m/s at the contact patch (UNVERIFIED, the
-//! only capture was parked), not rad/s.
+//! One CAN frame -> dimos messages in SI units (wheel speeds stay the vendor's contact-patch m/s, unverified).
 
 use lcm_msgs::diagnostic_msgs::{DiagnosticArray, DiagnosticStatus, KeyValue};
 use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
@@ -98,8 +93,7 @@ pub enum Message {
     Diagnostics(DiagnosticArray),
 }
 
-/// The messages one frame yields, usually one. Empty for frames that feed no output: observed commands, the RC
-/// remote, wrist F/T, hands and unknown IDs. 0x033 chassis errors give both an estop and a diagnostics message.
+/// A frame's messages: none for commands, RC, F/T, hands and unknown IDs; 0x033 gives estop plus diagnostics.
 pub fn convert(naming: &Naming, frame: &Frame) -> Vec<Message> {
     let header = |frame_id: &str| header(frame_id, frame.timestamp_ns);
     let diagnostics = |status: DiagnosticStatus| {
@@ -244,8 +238,7 @@ fn arm_message(header: Header, arm: &ArmFeedback, naming: &Naming) -> JointState
     }
 }
 
-/// Position only: the opening in metres. The frame's velocity and torque are the motor's, not the jaw's. None where
-/// the motor angle is outside the vendor's linkage table (the vendor logs "out of limit" and publishes 0).
+/// Jaw opening in metres only; None outside the vendor's linkage table (where the vendor publishes 0).
 fn gripper_message(
     header: Header,
     gripper: &GripperFeedback,
@@ -264,8 +257,7 @@ fn gripper_message(
     })
 }
 
-/// Steer joints: angle (rad) and rate (rad/s). Wheel joints: position NaN (not on the bus), velocity = the vendor's
-/// contact-patch speed in m/s, UNVERIFIED and not converted to rad/s.
+/// Steer joints in rad and rad/s; wheel joints have no position (NaN) and the vendor's contact-patch m/s.
 fn wheel_message(header: Header, status: &MotorStatus, naming: &Naming) -> JointState {
     let prefix = &naming.joint_name_prefix;
     JointState {

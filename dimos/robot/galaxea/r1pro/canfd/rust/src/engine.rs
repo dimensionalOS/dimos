@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The send side without any IO: r1-canfd's commanders and joint trackers, fed by received frames and dimos
-//! commands, stepped by the module's vendor-rate loops into a [`FrameSink`]. The module decides whether the frames
-//! reach the bus (`transmit`) or only the frame log (shadow).
+//! The send side without IO: r1-canfd's commanders and trackers, stepped by the module into a [`FrameSink`].
 
 use lcm_msgs::geometry_msgs::Twist as TwistMsg;
 use lcm_msgs::sensor_msgs::JointState;
@@ -26,8 +24,7 @@ use r1_canfd::joint_tracker::{ArmTracker, TorsoTracker, TrackerSettings};
 use r1_canfd::odometry::Pose2d;
 use r1_canfd::swerve::Twist;
 
-/// The opening r1_gripper_controller takes is in mm (0 closed .. 100 open); dimos sends metres (connection.py's
-/// `_GRIPPER_MM_PER_M`).
+/// The vendor gripper takes mm (0 closed .. 100 open); dimos sends metres.
 const MM_PER_M: f64 = 1000.0;
 
 /// One command input, by the CAN frame it ends up on (PROTOCOL.md).

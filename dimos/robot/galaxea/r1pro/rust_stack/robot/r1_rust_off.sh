@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# r1_rust_off.sh  (robot side): stop r1pro-rust and its can0 capture, then start the vendor stack the way this robot
-# boots it (vendor_setup.sh: ros_discovery, hdas, mobiman in tmux). A shadow run leaves the vendor as it was.
+# Robot side: stop r1pro-rust, then start the vendor stack the way the robot boots it (unless it was a shadow run).
 source "$(dirname "$(readlink -f "$0")")/common.sh"
 run_dir=$(latest_run)
 [ -n "$run_dir" ] && exec > >(tee -a "$run_dir/switch.log") 2>&1

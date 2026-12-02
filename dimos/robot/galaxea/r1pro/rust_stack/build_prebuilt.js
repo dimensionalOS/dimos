@@ -1,17 +1,10 @@
 #!/usr/bin/env -S deno run --allow-all
-// Cross-builds every native binary r1pro-rust needs for the R1's Orin (glibc 2.31 floor, release with full debug info,
-// nothing stripped), and stages them on the robot. Run on the Mac, from anywhere in the dimos checkout.
-//   build_prebuilt.js sysroot                 copy the robot's link-time libraries here (read-only on the robot)
-//   build_prebuilt.js build [--only a,b]      build on --builder (default CudaLaptopTailscale; --local for here) from
-//                                             the committed sources, into <out>/<sha>/bin with a manifest.json
-//   build_prebuilt.js stage [--dry-run]       copy <out>/<sha> to the robot's ~/.dimos/rust_stack/<sha>, point `current` at it
-// The blueprint runs them with R1PRO_RUST_STACK_BIN=~/.dimos/rust_stack/current/bin (r1_rust_on does that).
+// Cross-builds r1pro-rust's native binaries for the R1's Orin and stages them on the robot (`--help` for usage).
 import { $ } from "https://esm.sh/dax-sh@0.42.0"
 import { Command } from "jsr:@cliffy/command@1.0.0-rc.7"
 
 const repo = (await $`git rev-parse --show-toplevel`.cwd(import.meta.dirname).text()).trim()
 const stackDir = `${repo}/dimos/robot/galaxea/r1pro/rust_stack`
-const home = Deno.env.get("HOME")
 const target = "aarch64-unknown-linux-gnu.2.31"
 
 // Each binary: its crate, and the robot libraries it links against (sysroot entries below), if any.
@@ -26,12 +19,6 @@ const binaries = [
     // `--record mcap`'s recorder; staged into the checkout where dimos looks for it (RustRecorderConfig).
     { name: "dimos-memory-recorder", crate: "dimos/experimental/memory/rust", sysroot: ["sqlite"] },
 ]
-
-// Unpublished git dependencies, built from these local checkouts at the revs the Cargo.locks pin.
-const localGit = {
-    "https://github.com/jeff-hykin/r1-canfd-rust": `${home}/repos/r1-canfd-rust`,
-    "https://github.com/jeff-hykin/jetson-h264": `${home}/repos/jetson-h264`,
-}
 
 // Robot files copied into the sysroot: [robot path, sysroot path].
 const sysrootFiles = {
@@ -117,8 +104,8 @@ const carryOver = async (out, sha, bin, manifest, names) => {
 const command = new Command()
     .name("build_prebuilt.js")
     .description("Cross-build and stage the R1 Pro all-Rust stack's native binaries")
-    .globalOption("--out <dir:string>", "where builds land", { default: `${home}/.cache/r1pro_rust_stack` })
-    .globalOption("--host <host:string>", "the robot", { default: "nvidia@r1-pro-0219" })
+    .globalOption("--out <dir:string>", "where builds land", { required: true })
+    .globalOption("--host <host:string>", "the robot, e.g. nvidia@r1-pro-0219", { required: true })
 
 command.command("sysroot", "copy the robot's link-time libraries and headers (only reads the robot)").action(
     async ({ out, host }) => {
@@ -137,16 +124,14 @@ command.command("sysroot", "copy the robot's link-time libraries and headers (on
 )
 
 command
-    .command("build", "cross-build every binary (or --only some) with debug info, by default on a remote builder")
+    .command("build", "cross-build every binary (or --only some) with debug info, here or on --builder")
     .option("--only <names:string[]>", "binaries to build (the rest are linked from an earlier build when unchanged)")
     .option("--skip <names:string[]>", "binaries not to build")
-    .option("--builder <host:string>", "the machine that builds (ssh); sources, sysroot and local git deps go to it", {
-        default: "CudaLaptopTailscale",
-    })
-    .option("--local", "build on this machine instead")
-    .option("--min-free-gb <gb:number>", "stop before a build when the build machine has less free", { default: 50 })
-    .action(async ({ out, only, skip, builder, local, minFreeGb }) => {
-        builder = local ? undefined : builder
+    .option("--builder <host:string>", "build over ssh on this machine instead of here")
+    .option("--local-git <pairs:string[]>", "git dependencies built from local checkouts: <url>=<dir>,...")
+    .option("--min-free-gb <gb:number>", "stop before a build when the build machine has less free", { default: 0 })
+    .action(async ({ out, only, skip, builder, localGit: localGitPairs, minFreeGb }) => {
+        const localGit = Object.fromEntries((localGitPairs ?? []).map((pair) => pair.split("=", 2)))
         const chosen = binaries.filter((binary) =>
             (!only || only.includes(binary.name)) && !skip?.includes(binary.name)
         )
@@ -322,11 +307,9 @@ command
             `git archive ${sha} | ssh ${host} tar -x -C ${remote}/dimos`,
             () => $`git archive ${sha} | ssh ${host} tar -x -C ${remote}/dimos`.cwd(repo),
         )
-        // Without its dimos.yaml the tree is not a checkout to Desktop, so a run from it doesn't move Desktop's dimos
-        // gateway (and every app) off the robot's own checkout onto this one.
+        // No dimos.yaml, so Desktop doesn't move its gateway onto this tree.
         await onRobot(`rm -f ${remote}/dimos/dimos.yaml`)
-        // A .git makes dimos take this tree as its project root (utils/data.get_project_root); without one it falls back
-        // to a clone in ~/.local/share/dimos/repo and builds and runs that clone's recorder, not the staged one.
+        // A .git makes dimos use this tree as its project root, so it runs the staged recorder, not a clone's.
         await onRobot(
             `cd ${remote}/dimos && git init -q && git -c user.name=stage -c user.email=stage@localhost commit -q --allow-empty -m "staged ${sha} (files untracked)"`,
         )

@@ -107,14 +107,11 @@ class R1ProCanFdConfig(NativeModuleConfig):
     transmit: bool = False
     # candump -L log of every frame sent or (shadow) that would be sent; empty: none.
     frame_log: str = ""
-    # "gatekeeper": today's deployment (chassis_gatekeeper.py: software always drives, the last twist is held).
-    # "remote_mode": the vendor's chassis_control_node alone (RC mode 5 hands over, 200 ms twist timeout).
+    # "gatekeeper": software always drives (vendor chassis_gatekeeper.py); "remote_mode": RC mode 5 hands over.
     chassis_authority: str = "gatekeeper"
-    # r1_gripper_controller's startup (1 s force baseline, then open/close/open) once feedback arrives. Off when
-    # joining a vendor stack that already ran it (shadow): grippers and chassis then continue from its own commands.
+    # Vendor gripper startup sweep; off when joining a running vendor stack (shadow), which already ran it.
     gripper_startup: bool = True
-    # Galaxea's URDF on the robot, which the vendor joint tracker's gravity feed-forward is computed from (its
-    # gripper masses and torso geometry differ from dimos's r1pro_2026.urdf). Empty: no feed-forward (arms sag).
+    # Galaxea's URDF for the arms' gravity feed-forward (differs from dimos's); empty means none, and the arms sag.
     gravity_urdf: str = (
         "/home/nvidia/galaxea-dimos/install/mobiman/share/mobiman/urdf/R1_PRO/urdf/r1_pro.urdf"
     )

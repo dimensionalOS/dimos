@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# r1_rust_on.sh [--shadow] [--transmit] [-- <dimos run tokens>]  (robot side; staged by build_prebuilt.js stage)
-#   default     stop the vendor stack (mobiman, HDAS, discovery), check can0, start r1pro-rust from the prebuilt binaries
-#   --shadow    leave the vendor up; ours runs beside it receive-only (transmit forced off), joining the running
-#               gripper controller instead of replaying its startup
-#   --transmit  let the canfd module send its commands on can0 (otherwise they are only logged)
-# Every run records into $RUNS/<time>/: can0.log (candump -L), canfd_frames.log (every frame the canfd module sent
-# or, without --transmit, would have sent; interface "shadow"), the dimos log dir and its memory.mcap, and this log.
-# Back to vendor: r1_rust_off.sh.
+# Robot side: r1_rust_on.sh [--shadow (beside the vendor, receive only)] [--transmit] [-- <dimos run args>]; see TEST_PLAN.md.
 source "$(dirname "$(readlink -f "$0")")/common.sh"
 shadow=false transmit=false run_args=()
 while [ $# -gt 0 ]; do

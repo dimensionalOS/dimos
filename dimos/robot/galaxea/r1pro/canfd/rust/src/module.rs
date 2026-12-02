@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The R1 Pro CAN FD bus as a native module: a raw SocketCAN FD socket (no filter) whose every frame is converted
-//! as it arrives and published stamped with its kernel receive time, plus the send side: r1-canfd's commanders and
-//! jt port stepped at the vendor's own loop rates (chassis 20 ms, grippers 2 ms, fan 0.5 s, arm and torso trackers),
-//! their frames written to a second, send-only socket when `transmit` is on, and to `frame_log` either way.
+//! The R1 Pro CAN FD bus: every frame published as it arrives; commands sent at the vendor's rates when `transmit`.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -59,11 +56,9 @@ pub struct Config {
     transmit: bool,
     /// candump -L file of every frame sent (interface name) or that would be sent (`shadow`); empty: no log.
     frame_log: String,
-    /// "gatekeeper" (today's deployment: software always drives, last twist held) or "remote_mode" (the vendor's
-    /// chassis_control_node: drive only in RC mode 5, 200 ms twist timeout).
+    /// "gatekeeper" (software always drives) or "remote_mode" (vendor: drive only in RC mode 5, 200 ms timeout).
     chassis_authority: String,
-    /// r1_gripper_controller's startup (1 s baseline, then open/close/open) once feedback arrives; off when joining
-    /// a vendor that already ran it: then grippers and chassis continue from the vendor's own 0x051 / 0x061 / 0x031.
+    /// Vendor gripper startup sweep; off when joining a running vendor, whose commands are then continued.
     gripper_startup: bool,
     /// The URDF jt's gravity feed-forward comes from (Galaxea's r1_pro.urdf on the robot); empty: no feed-forward.
     gravity_urdf: String,
@@ -122,7 +117,7 @@ struct Outputs {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Outputs {
     async fn publish(&self, message: &Message) {
-        let _ = match message {
+        let result = match message {
             Message::ChassisImu(msg) => self.chassis_imu.publish(msg).await,
             Message::TorsoImu(msg) => self.torso_imu.publish(msg).await,
             Message::Battery(msg) => self.battery.publish(msg).await,
@@ -131,11 +126,12 @@ impl Outputs {
             Message::Estop(msg) => self.estop.publish(msg).await,
             Message::Diagnostics(msg) => self.diagnostics.publish(msg).await,
         };
+        warn_once("publish", result);
     }
 
     async fn publish_odometry(&self, config: &Config, odometry: &WheelOdometry) {
         let msg = odometry_message(config, odometry);
-        let _ = self.wheel_odometry.publish(&msg).await;
+        warn_once("publish", self.wheel_odometry.publish(&msg).await);
         if config.publish_odom_tf {
             let pose = &msg.pose.pose;
             let edge = TransformStamped {
@@ -150,12 +146,13 @@ impl Outputs {
                     rotation: pose.orientation.clone(),
                 },
             };
-            let _ = self
+            let result = self
                 .tf
                 .publish(&TFMessage {
                     transforms: vec![edge],
                 })
                 .await;
+            warn_once("publish", result);
         }
     }
 }
@@ -219,8 +216,7 @@ pub struct R1ProCanFd {
     diagnostics: Output<DiagnosticArray>,
     #[output(encode = Odometry::encode)]
     wheel_odometry: Output<Odometry>,
-    /// odom -> base_link from the wheel odometry, only with `publish_odom_tf` (an output: `#[tf]` would subscribe
-    /// to /tf, and the module macro refuses input handlers beside `handle =`).
+    /// odom -> base_link from wheel odometry with `publish_odom_tf` (an output, since `#[tf]` would subscribe).
     #[output(encode = TFMessage::encode)]
     tf: Output<TFMessage>,
 
@@ -273,11 +269,8 @@ impl FrameSink for Sink {
                 .unwrap_or(0);
             // FDF as candump -L prints it on the vendor's frames (7), so the log diffs against a capture.
             let flags = VENDOR_HOST_FLAGS | FLAG_FDF;
-            let _ = writeln!(
-                log,
-                "{}",
-                r1_canfd::candump::format_line(now_ns, &self.label, &frame, flags)
-            );
+            let line = r1_canfd::candump::format_line(now_ns, &self.label, &frame, flags);
+            warn_once("frame_log write", writeln!(log, "{line}"));
         }
     }
 }
@@ -411,8 +404,7 @@ impl R1ProCanFd {
     }
 }
 
-/// The bus or the send side is gone: nothing this module publishes or sends is meaningful any more, so end the
-/// process (the native-module host reports the exit).
+/// The bus is gone, so end the process (the native-module host reports the exit).
 fn fail(reason: &str) {
     tracing::error!(reason, "stopping");
     std::process::exit(1);
@@ -462,8 +454,22 @@ fn read_thermal_zone() -> Option<i64> {
 
 type LoopStep = Box<dyn FnMut(&mut Engine, &mut Sink) + Send>;
 
-/// `step` every `period` on absolute deadlines (rclcpp::Rate-like: a late pass runs at once, a pass more than one
-/// period late resets the schedule instead of bursting).
+/// Logs the first failure of each kind; later ones of the same kind are dropped silently.
+fn warn_once<E: std::fmt::Display>(kind: &'static str, result: Result<(), E>) {
+    static REPORTED: Mutex<std::collections::BTreeSet<&'static str>> =
+        Mutex::new(std::collections::BTreeSet::new());
+    if let Err(error) = result {
+        if REPORTED
+            .lock()
+            .map(|mut reported| reported.insert(kind))
+            .unwrap_or(false)
+        {
+            tracing::warn!(kind, %error, "failed (reported once per kind)");
+        }
+    }
+}
+
+/// `step` every `period` on absolute deadlines like rclcpp::Rate (over a period late resets instead of bursting).
 fn spawn_loop(
     name: &str,
     period: Duration,
@@ -482,7 +488,7 @@ fn spawn_loop(
                     };
                     step(&mut engine, &mut sink);
                     if let Some(log) = &mut sink.log {
-                        let _ = log.flush();
+                        warn_once("frame_log flush", log.flush());
                     }
                 }
                 next += period;
