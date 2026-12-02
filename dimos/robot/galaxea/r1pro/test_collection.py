@@ -40,13 +40,16 @@ from dimos.robot.galaxea.r1pro.sim.office import SCENE as OFFICE_SCENE
 from dimos.robot.usd_manager import UsdManagerConfig
 from dimos.sim2.scenes.compose import blueprint_robot
 
-# What stands for the robot and its cameras in each blueprint; nothing else may differ.
+# Physical devices absent from simulation. Both use the same control and dataset contract.
 HARDWARE = {
     "r1proconnection",
     "headleftcamera",
     "headrightcamera",
     "headcamerainfo",
     "r1spatialsensors",
+    "wrist_left",
+    "wrist_right",
+    "r1proexternalcamera",
 }
 SIMULATION = {
     "simtfmodule",
@@ -73,6 +76,7 @@ def _solid(blueprint):  # type: ignore[no-untyped-def]
 
 def _publishers(blueprint, name, kind):
     """The modules that write one stream, after remapping."""
+    blueprint = _solid(blueprint)
     return [
         atom.name
         for atom in _solid(blueprint).active_blueprints
@@ -253,7 +257,7 @@ def test_collect_run_is_the_hardware_run_recording_the_operator(tmp_path):
 
 
 def test_simulation_is_the_hardware_stack_on_a_simulated_robot():
-    real, sim = make_joylo_desktop(recording=True), r1pro_openarm_joylo_sim2
+    real, sim = _solid(make_joylo_desktop(recording=True)), _solid(r1pro_openarm_joylo_sim2)
     hardware = {atom.name: atom for atom in _solid(real).active_blueprints}
     simulated = {atom.name: atom for atom in _solid(sim).active_blueprints}
     assert set(hardware) - set(simulated) == HARDWARE
@@ -262,11 +266,24 @@ def test_simulation_is_the_hardware_stack_on_a_simulated_robot():
     for name in shared:
         assert hardware[name].module is simulated[name].module, name
 
-    # One recorder contract: the same inputs, features, rates and quality rules,
-    # each fed by exactly one producer of the same name and type.
+    # One dataset contract, with hardware wrist resolution declared explicitly
+    # and the operator's external camera retained as an auxiliary raw stream.
     recorder = simulated["recorder"]
-    assert recorder.kwargs["input_types"] == hardware["recorder"].kwargs["input_types"]
-    assert recorder.kwargs["recording_schema"] == hardware["recorder"].kwargs["recording_schema"]
+    assert hardware["recorder"].kwargs["input_types"] == {
+        **recorder.kwargs["input_types"],
+        "external_color": CompressedImage,
+    }
+    real_schema = hardware["recorder"].kwargs["recording_schema"].model_dump()
+    sim_schema = recorder.kwargs["recording_schema"].model_dump()
+    for side in ("left", "right"):
+        feature = f"observation.images.{side}_wrist"
+        assert real_schema["observation"][feature]["shape"] == (480, 640, 3)
+        assert sim_schema["observation"][feature]["shape"] == (720, 1280, 3)
+        real_schema["observation"][feature]["shape"] = (720, 1280, 3)
+    assert real_schema["metadata"]["extra_streams"] == ["external_color"]
+    real_schema["metadata"]["extra_streams"] = []
+    assert real_schema == sim_schema
+    assert _publishers(real, "external_color", CompressedImage) == ["r1proexternalcamera"]
     for port in recorder.streams:
         if port.name not in {*recorder.kwargs["input_types"], "status"}:
             continue
@@ -285,9 +302,11 @@ def test_simulation_is_the_hardware_stack_on_a_simulated_robot():
             assert {
                 (s.direction, blueprint.remapping_map.get((name, s.name), s.name), s.type)
                 for s in atom.streams
+                if s.name != "external_color"
             } == {
                 (s.direction, real.remapping_map.get((name, s.name), s.name), s.type)
                 for s in hardware[name].streams
+                if s.name != "external_color"
             }, name
 
     # One camera contract: the same streams by name and type, each with one writer.
@@ -322,7 +341,7 @@ def test_simulation_is_the_hardware_stack_on_a_simulated_robot():
 
 def test_a_launch_option_puts_the_simulation_in_another_scene(tmp_path):
     scene = tmp_path / "kitchen" / "scene.usda"
-    parsed = BlueprintConfigParser(r1pro_openarm_joylo_sim2).parse(
+    parsed = BlueprintConfigParser(_solid(r1pro_openarm_joylo_sim2)).parse(
         [
             f"--usdmanager.model={scene}",
             f"--recorder.recording={tmp_path / 'take'}",

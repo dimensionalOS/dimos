@@ -1,11 +1,21 @@
 # OpenArm + Joy-Con control of R1 Pro in sim2
 
+Handoff branch: `pim/feat/r1pro-joylo-sim2`. It includes the full history from
+`fix/r1pro-teleop-checkpoint-20261124`, including Mustafa's recording, leader-read
+and speed changes. Use this branch for the combined leader/WebXR hardware and
+simulation work. It still carries the unmerged sim2 dependencies; it has not been
+ported onto December 1 main. Spatial Desktop is a separate app/package.
+
+The other R1 handoff branches are `pim/feat/r1pro-front-lidar-nav` for the taped
+LiDAR experiment and `pim/feat/r1pro-lingbot-nav` for factory LiDAR plus LingBot
+camera depth. Neither navigation experiment is part of this teleop launch.
+
 This integration uses the existing seven-motor Feetech OpenArm leaders, with
 a Nintendo Joy-Con attached to each leader. It does not require the pending
 Dynamixel hardware. The first follower is R1 Pro in MuJoCo through sim2;
 the hardware blueprint below connects the same operator inputs to vendor ROS.
 
-## Two blueprints, one stack
+## Hardware, collection and simulation
 
 | Run | Blueprint | The robot behind it |
 | --- | --- | --- |
@@ -13,7 +23,7 @@ the hardware blueprint below connects the same operator inputs to vendor ROS.
 | Hardware, recorded | `r1pro-openarm-joylo-collect` | The same, plus the recorder on the robot and the laptop's external camera |
 | Simulation | `r1pro-openarm-joylo-sim2` | A sim2 world (the SF555 office unless another scene is named) and MuJoCo cameras on the hardware's streams |
 
-Both are the same composition (`blueprints/teleop/r1pro_joylo_inputs.py`): the
+All three use the same composition (`blueprints/teleop/r1pro_joylo_inputs.py`): the
 operator devices, the headset page, JoyLo, `R1ProTeleopCoordinator` with its
 tasks, with optional hardware recording and episode control. Stream names, message types
 and RPCs are the same, so an app or a dataset tool needs no simulation

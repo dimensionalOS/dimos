@@ -36,9 +36,9 @@ The existing `R1ProJoylo.get_motion_speeds()` and
 remain compatibility wrappers around the coordinator. Existing Float32 speed input
 ports remain available. New apps should use the coordinator RPCs directly.
 
-The hardware profile starts at 0.75 rad/s for arms, 0.3 rad/s for torso,
+The combined hardware profile starts at 1.5 rad/s for arms, 0.3 rad/s for torso,
 0.3 m/s for base translation, 0.6 rad/s for yaw, and 0.3 m/s for total gripper
-opening. Deployment ceilings are respectively 1, 0.5, 0.5, 2, and 0.3 in those units.
+opening. Deployment ceilings are respectively 2, 0.5, 0.5, 2, and 0.3 in those units.
 Sim2 uses its own declared arm/torso ceilings. Speed changes never enable motion.
 A zero rate holds the position command or caps velocity at zero; use estop for a
 stop latch. Joy-Con stick-click cannot exceed the selected drive limit.
@@ -77,14 +77,14 @@ Keep the existing robot host selection and operator device settings:
 dimos run r1pro-openarm-joylo-real
 ```
 
-For an explicit hardware collection composition, use
-`make_joylo_desktop(recording=True)` from `r1pro_joylo_desktop.py`. That composition
+For hardware collection, run `dimos run r1pro-openarm-joylo-collect`. That composition
 requires `--recorder.recording <new robot-side folder>` and `--episodes.task "<task>"`;
 no directory is overwritten or task label invented.
 
 `r1pro-openarm-joylo-sim2` is the same stack on the simulated robot, with the
-two required recording options, recorder, episode RPCs, streams and camera sizes. A
-session recorded there has the shape of one recorded on the robot.
+two required recording options, recorder, episode RPCs and dataset feature layout.
+Wrist resolution is declared per deployment; the hardware also records an external
+laptop camera as an auxiliary stream.
 
 The recorder observes the coordinator's dispatched actions, measured robot state,
 and camera outputs, independent of the selected device. OpenArm/Joy-Con and WebXR
@@ -154,8 +154,8 @@ Default camera requirements:
 | Feature | Source | Shape (H, W, C) |
 | --- | --- | --- |
 | `observation.images.head` | Left head eye, the camera's own color (`head_left_color`) | 1536 × 1920 × 3 |
-| `observation.images.left_wrist` | Left wrist camera's own color (`wrist_left_color`) | 720 × 1280 × 3 |
-| `observation.images.right_wrist` | Right wrist camera's own color (`wrist_right_color`) | 720 × 1280 × 3 |
+| `observation.images.left_wrist` | Left wrist camera's own color (`wrist_left_color`) | Hardware: 480 × 640 × 3; sim: 720 × 1280 × 3 |
+| `observation.images.right_wrist` | Right wrist camera's own color (`wrist_right_color`) | Hardware: 480 × 640 × 3; sim: 720 × 1280 × 3 |
 
 The default profile requires all three cameras. A missing wrist must not silently
 produce a nominally complete dataset. Python compositions can explicitly select a
@@ -164,8 +164,8 @@ are persisted in the schema. The recorded streams are the cameras' own, at 30 Hz
 the dataset uses 30 Hz. The 5 Hz depth of the spatial sensors is for the mesh view and
 is not recorded. Independent camera phases permit 18 ms alignment error; gaps over
 75 ms or insufficient source rate fail validation. Commands older than 200 ms also fail.
-The wrist shape is the vendor driver's 1280 × 720 mode: another driver profile fails
-validation instead of passing as this dataset.
+The hardware collection blueprint declares 640 × 480 wrists; simulation declares
+1280 × 720. A camera that differs from its declared profile fails validation.
 
 `episodes.command("start")` begins a take; `save` retains it; `discard` excludes it.
 Stopping during a take leaves it incomplete and excluded. Raw capture continues

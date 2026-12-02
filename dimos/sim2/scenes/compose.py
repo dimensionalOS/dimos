@@ -36,7 +36,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.assets.usd_utils.pxr import frame_name, layer_from, load_pxr, usd_matrix
 from dimos.robot.get_all_blueprints import get_by_name
@@ -133,8 +133,10 @@ def robot_in_environment(
     return UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))
 
 
-def blueprint_robot(blueprint: Blueprint) -> tuple[UsdModel, tuple[str, ...]]:
+def blueprint_robot(blueprint: Blueprint | MetaBlueprint) -> tuple[UsdModel, tuple[str, ...]]:
     """The scene a sim2 blueprint serves and the joints its simulation drives."""
+    if isinstance(blueprint, MetaBlueprint):
+        blueprint = blueprint.solidify()
     scene, joints = None, None
     for atom in blueprint.active_blueprints:
         if issubclass(atom.module, UsdManager) and isinstance(atom.kwargs.get("model"), UsdModel):
