@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from dimos.robot.assets.usd_utils.assets import asset_hash, files_version, is_url, spec_asset_paths
 from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
@@ -79,7 +79,7 @@ def usd_skeleton_problems(usd: UsdModel) -> list[str]:
             continue
         what = "declares no assetInfo version" if found is None else f"declares {found!r}"
         walk.problems.append(
-            f"{path} names {_listed(files)} but {what}: set its assetInfo version to {expected!r} "
+            f"{path} names {', '.join(sorted(files))} but {what}: set its assetInfo version to {expected!r} "
             f"(UsdModel.with_hashes() writes it)"
         )
     return walk.problems
@@ -199,7 +199,7 @@ def _physics_in_extras(
         if physics:
             problems.append(
                 f"{path} is an extra (reached through {reached_from[path]}) but authors joints or "
-                f"bodies at {_listed(physics)}: an extra holds only heavy data, so move those into "
+                f"bodies at {', '.join(physics)}: an extra holds only heavy data, so move those into "
                 f"a skeleton layer"
             )
         names = [asset for _, spec in stated for asset in spec_asset_paths(pxr, spec)]
@@ -233,15 +233,12 @@ def _physics_prims(specs: Iterable[tuple[str, Spec]]) -> list[str]:
         schemas = (
             spec.GetInfo("apiSchemas").ApplyOperations([]) if spec.HasInfo("apiSchemas") else []
         )
-        if _is_a(pxr, spec, joint) or _PHYSICS_APIS.intersection(schemas):
+        is_joint = bool(spec.typeName) and pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(
+            spec.typeName
+        ).IsA(joint)
+        if is_joint or _PHYSICS_APIS.intersection(schemas):
             found.add(str(spec.path))
     return sorted(found)
-
-
-def _is_a(pxr: Pxr, spec: Spec, schema: Any) -> bool:
-    return bool(spec.typeName) and bool(
-        pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(spec.typeName).IsA(schema)
-    )
 
 
 def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]]) -> list[str]:
@@ -282,7 +279,3 @@ def _file_hashes(paths: Iterable[str], problems: list[str]) -> dict[str, str]:
     problems += [f"names {path}, which is not there" for path in sorted(wanted - present)]
     pull_lfs_files(Path(path) for path in present)
     return {path: asset_hash(Path(path).read_bytes()) for path in present}
-
-
-def _listed(paths: Iterable[str]) -> str:
-    return ", ".join(sorted(paths))
