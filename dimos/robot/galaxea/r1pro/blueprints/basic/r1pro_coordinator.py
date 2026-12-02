@@ -68,7 +68,17 @@ from dimos.visualization.rerun.bridge import RerunBridgeModule
 from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
 
 
-class R1ProCoordinator(ControlCoordinator):
+class R1ProJointCoordinator(ControlCoordinator):
+    """R1 Pro control using joint feedback, without requiring a chassis IMU."""
+
+    r1pro_position_command: Out[JointState]
+    r1pro_velocity_command: Out[JointState]
+    r1pro_joint_state: In[JointState]
+    left_gripper_command: In[Float32]
+    right_gripper_command: In[Float32]
+
+
+class R1ProCoordinator(R1ProJointCoordinator):
     """The R1 Pro driven through ``R1ProConnection``, robot name "r1pro".
 
     ``r1pro_position_command`` carries the 18 upper-body joints' targets and
@@ -78,12 +88,7 @@ class R1ProCoordinator(ControlCoordinator):
     bus, as before).
     """
 
-    r1pro_position_command: Out[JointState]
-    r1pro_velocity_command: Out[JointState]
-    r1pro_joint_state: In[JointState]
     r1pro_imu: In[Imu]
-    left_gripper_command: In[Float32]
-    right_gripper_command: In[Float32]
 
 
 def _r1pro_rerun_blueprint() -> Any:
@@ -255,12 +260,13 @@ def r1pro_control(
     )
 
     declaration = R1ProConnectionConfig(**connection)
+    coordinator = R1ProCoordinator if declaration.enable_imu else R1ProJointCoordinator
     return (
         autoconnect(
             R1ProConnection.blueprint(**declaration.model_dump()),
             *_head_cameras(),
             *_wrist_cameras(),
-            R1ProCoordinator.blueprint(
+            coordinator.blueprint(
                 instance_name="ControlCoordinator",
                 tick_rate=100,
                 connections=[
@@ -280,11 +286,11 @@ def r1pro_control(
             [
                 (R1ProConnection, "position_command", "r1pro_position_command"),
                 (R1ProConnection, "velocity_command", "r1pro_velocity_command"),
-                (R1ProCoordinator, "r1pro_joint_state", "joint_state"),
+                (coordinator, "r1pro_joint_state", "joint_state"),
                 # The chassis IMU feeds the coordinator's sensor state, as it
                 # did through the whole-body adapter; the torso IMU stays a
                 # plain bus stream.
-                (R1ProCoordinator, "r1pro_imu", "imu_chassis"),
+                *([(coordinator, "r1pro_imu", "imu_chassis")] if declaration.enable_imu else []),
                 # Keeps its name for the navigation consumers that read it.
                 (R1ProConnection, "odom", "chassis_odom"),
                 (HeadLeftCamera, "jpeg_out", "head_left_color"),
