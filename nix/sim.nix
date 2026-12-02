@@ -37,7 +37,7 @@ pkgs.writeShellApplication {
     ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.util-linux pkgs.procps pkgs.iproute2 ];
   text = (''
   # a writable project root (dimos looks for .git) whose dimos/ and data/ link into the store
-  root="''${DIMOS_SIM_ROOT:-''${TMPDIR:-/tmp}/dimos-sim-root}"
+  root="''${DIMOS_SIM_ROOT:-''${XDG_CACHE_HOME:-$HOME/.cache}/dimos-sim-root}"
   mkdir -p "$root/.git" "$root/data"
   ln -sfn ${env}/${python.sitePackages}/dimos "$root/dimos"
   for entry in ${data}/*; do

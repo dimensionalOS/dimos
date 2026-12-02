@@ -1,5 +1,4 @@
-# Python + every Python dependency, built by nix from uv.lock (uv2nix); no pip, no .venv
-# extras: the dimos extras every env gets (the mujoco sims need sim + cpu; a CUDA machine would pass gpu ones)
+# Python + every dependency, built by nix from uv.lock (uv2nix); extras: sim + cpu for the mujoco sims, gpu ones for CUDA
 { pkgs, lib, uv2nix, pyproject-nix, pyproject-build-systems, workspaceRoot, extras ? [ "sim" "cpu" ] }:
 let
   python = pkgs.python312;
@@ -12,7 +11,7 @@ let
   # the lock doesn't record sdists' build systems: setuptools for any built from an sdist
   withSdist = map (p: p.name) (builtins.filter (p: p ? sdist) lockPackages);
   buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
-    dimos = { setuptools = [ ]; wheel = [ ]; pybind11 = [ ]; };
+    dimos = lib.genAttrs (map (req: builtins.head (builtins.match "([A-Za-z0-9_.-]+).*" req)) dimosPyproject.build-system.requires) (_: [ ]);
   };
   # every python dependency of a package, transitively
   pythonDepsOf = final: name:
@@ -21,6 +20,7 @@ let
     in
     lib.unique (direct ++ lib.concatMap (pythonDepsOf final) direct);
 
+  dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
   lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
   lockNames = map (p: p.name) lockPackages;
 
