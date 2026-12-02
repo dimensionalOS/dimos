@@ -173,28 +173,22 @@ impl Mid360 {
 
     fn build_source(&self) -> Box<dyn PacketSource + Send> {
         let config = &self.config;
-        if let Nullable(Some(path)) = &config.pcap {
-            assert!(
-                !path.is_empty(),
-                "pcap replay selected but the path is empty"
-            );
-            let source = PcapSource::from_file(
-                path,
-                config.point_data_port,
-                config.imu_data_port,
-                config.replay_rate.0,
-                config.replay_delay,
-                self.stop.clone(),
-            )
-            .unwrap_or_else(|err| panic!("failed to open pcap '{path}': {err}"));
-            tracing::info!(pcap = %path, rate = ?config.replay_rate.0, "replaying capture");
-            return Box::new(source);
-        }
-
-        let lidar_ip =
-            parse_lidar_ip(config.lidar_ip.0.as_deref()).unwrap_or_else(|err| panic!("{err}"));
-        let host_ip = resolve_host_ip(lidar_ip, config.host_ip.0.as_deref())
-            .unwrap_or_else(|err| panic!("{err}"));
+        let (lidar_ip, host_ip) = match plan_source(config).unwrap_or_else(|err| panic!("{err}")) {
+            Source::Live { lidar_ip, host_ip } => (lidar_ip, host_ip),
+            Source::Pcap(path) => {
+                let source = PcapSource::from_file(
+                    path,
+                    config.point_data_port,
+                    config.imu_data_port,
+                    config.replay_rate.0,
+                    config.replay_delay,
+                    self.stop.clone(),
+                )
+                .unwrap_or_else(|err| panic!("failed to open pcap '{path}': {err}"));
+                tracing::info!(pcap = %path, rate = ?config.replay_rate.0, "replaying capture");
+                return Box::new(source);
+            }
+        };
         let multicast_ip = config
             .multicast_ip
             .0
@@ -378,6 +372,28 @@ fn cloud_message(format: PointFormat, frame_id: &str, frame: &Frame) -> PointClo
     }
 }
 
+/// Where packets come from: a capture file, or the live lidar and the local address that reaches it.
+enum Source<'a> {
+    Pcap(&'a str),
+    Live {
+        lidar_ip: Ipv4Addr,
+        host_ip: Ipv4Addr,
+    },
+}
+
+/// Picks the packet source; only live capture looks up network addresses.
+fn plan_source(config: &Config) -> Result<Source<'_>, String> {
+    if let Nullable(Some(path)) = &config.pcap {
+        if path.is_empty() {
+            return Err("pcap replay selected but the path is empty".into());
+        }
+        return Ok(Source::Pcap(path));
+    }
+    let lidar_ip = parse_lidar_ip(config.lidar_ip.0.as_deref())?;
+    let host_ip = resolve_host_ip(lidar_ip, config.host_ip.0.as_deref())?;
+    Ok(Source::Live { lidar_ip, host_ip })
+}
+
 /// Live capture's lidar address, with how to set it when missing.
 fn parse_lidar_ip(value: Option<&str>) -> Result<Ipv4Addr, String> {
     let value = value.filter(|ip| !ip.is_empty()).ok_or(
@@ -518,6 +534,19 @@ mod tests {
             "host_point_data_port": 56301,
             "host_imu_data_port": 56401
         })
+    }
+
+    #[test]
+    fn pcap_replay_skips_the_network_lookup() {
+        let mut json = config_json();
+        json["pcap"] = "capture.pcap".into();
+        json["lidar_ip"] = serde_json::Value::Null;
+        json["host_ip"] = serde_json::Value::Null;
+        let config: Config = serde_json::from_value(json).unwrap();
+        assert!(matches!(
+            super::plan_source(&config),
+            Ok(super::Source::Pcap("capture.pcap"))
+        ));
     }
 
     #[test]

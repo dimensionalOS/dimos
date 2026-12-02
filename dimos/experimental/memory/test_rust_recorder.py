@@ -33,6 +33,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.recording import OnExisting
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.utils.data import get_project_root
 
 
 class SampleRustRecorder(RustRecorder):
@@ -263,6 +264,15 @@ def test_jpeg_requires_an_image_stream(tmp_path: Path, make_recorder: Any) -> No
         recorder._stream_specs()
 
 
+_needs_recorder = pytest.mark.skipif(
+    not (
+        get_project_root() / "dimos/experimental/memory/rust/result/bin/dimos-memory-recorder"
+    ).exists(),
+    reason="the Rust recorder is not built; run nix build in dimos/experimental/memory/rust",
+)
+
+
+@_needs_recorder
 def test_unconnected_recorder_never_touches_the_store(tmp_path: Path, make_recorder: Any) -> None:
     path = tmp_path / "recording.db"
     recorder = make_recorder(SampleRustRecorder, store=RustSqliteStoreConfig(path=str(path)))
@@ -352,6 +362,7 @@ def test_duplicate_remapped_stream_names_fail_before_launch(
         recorder._stream_specs()
 
 
+@_needs_recorder
 def test_replay_leaves_the_recording_alone(tmp_path, make_recorder):
     path = tmp_path / "replay.db"
     path.write_bytes(b"recorded")
