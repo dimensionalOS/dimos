@@ -61,8 +61,8 @@ def g1() -> Any:
 
 def _providing_hardware_files(module: Any) -> str:
     """Wire ``module``'s hardware_file streams to the topics a blueprint gives them and answer on them; its namespace."""
-    from dimos.core.hardware_files import hardware_file_topics
     from dimos.core.transport_factory import make_transport
+    from dimos.hardware.hardware_files import hardware_file_topics
     from dimos.msgs.files.File import File
     from dimos.msgs.std_msgs.String import String
 
