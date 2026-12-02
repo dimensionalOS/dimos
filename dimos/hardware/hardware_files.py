@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""What a HardwareModule provides: its USD as ``hardware.usda`` and every file it reaches, named by path under one folder."""
+"""What a HardwareModule provides: its USD as ``root.usda`` and every file it reaches, named by path under one folder."""
 
 from collections.abc import Mapping
 import os
@@ -26,7 +26,7 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-HARDWARE_USD = "hardware.usda"
+HARDWARE_USD = "root.usda"
 
 
 class HardwareFiles:
@@ -63,7 +63,7 @@ class HardwareFiles:
             )
         # Named by path under the folder they share, so the layers that name each other relatively need no rewriting.
         folder = os.path.commonpath([os.path.dirname(path) for path in paths]) if paths else ""
-        # One folder up while a file there is itself called hardware.usda, the root's own name.
+        # One folder up while a file there is itself called root.usda, the root's own name.
         while os.path.join(folder, HARDWARE_USD) in paths:
             folder = os.path.dirname(folder)
         self._files: Mapping[str, Path] = {
@@ -80,7 +80,7 @@ class HardwareFiles:
         return self._usd.decode()
 
     def announcement(self) -> File:
-        """``hardware.usda`` whole, published once the module can answer requests."""
+        """``root.usda`` whole, published once the module can answer requests."""
         return File(HARDWARE_USD, self._usd)
 
     def reply(self, uri: str) -> File:
