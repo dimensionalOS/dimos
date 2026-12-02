@@ -5,7 +5,8 @@ Branch: `pim/feat/r1pro-teleop`.
 This is the hardware and shared teleop layer extracted from
 `pim/feat/r1pro-joylo-sim2`. It retains Pim's work and Mustafa's continuation,
 including their original commits. Simulation is a separate layer on
-`pim/feat/r1pro-joylo-sim2`; that branch depends on this one.
+`pim/feat/r1pro-joylo-sim2`; that branch depends on this one. See the
+[simulation launch guide](/docs/development/r1pro-joylo-sim2.md) when using that extension.
 
 ## What belongs here
 
@@ -16,8 +17,8 @@ including their original commits. Simulation is a separate layer on
 - Rust recording, episode controls and dataset export/validation.
 - Robot model serving and joint transforms used by the real-hardware viewer.
 
-There is no `dimos/sim2` runtime, R1 simulation adapter, office/tote scene,
-MuJoCo camera renderer or Unreal renderer on this branch. Shared USD model
+The hardware branch has no `dimos/sim2` runtime, R1 simulation adapter,
+office/tote scene, MuJoCo camera renderer or Unreal renderer. Shared USD model
 serving stays here because the real-hardware viewer also uses it; it does not
 run physics or render sensor images. Spatial Desktop is a separate app/package.
 

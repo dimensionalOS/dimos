@@ -56,7 +56,7 @@ def stub_webrtc(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Replace UnitreeWebRTCConnection in go2.connection so the webrtc branch
     runs without dialing out."""
     stub = MagicMock(name="UnitreeWebRTCConnection")
-    monkeypatch.setattr(go2_conn, "UnitreeWebRTCConnection", stub)
+    monkeypatch.setattr("dimos.robot.unitree.connection.UnitreeWebRTCConnection", stub)
     return stub
 
 
