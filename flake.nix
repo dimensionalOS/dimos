@@ -36,6 +36,14 @@
           lib = pkgs.lib;
           workspaceRoot = ./.;
         };
+        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests
+        devEnvs = {
+          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" ]; };
+          core = py.devEnv "core" { dimos = [ ]; };
+          sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
+          # the `unitree` extra minus its `base` (agents, perception, rerun), small enough for the browser
+          go2 = py.devEnv "go2" { dimos = [ "sim" "cpu" "mapping" ]; unitree-webrtc-connect = [ ]; };
+        };
 
         # ------------------------------------------------------------
         # 1. Shared package list (tool-chain + project deps)
@@ -65,8 +73,7 @@
 
 
           ### Python + static analysis
-          # interpreter + every dependency, from uv.lock; uv is only for editing the lock
-          { vals.pkg=py.editableEnv;                    flags={}; vals.pythonMinorVersion=pkgs.lib.versions.minor py.python.version;}
+          # python comes from devEnvs (built from uv.lock); uv is only for editing the lock
           { vals.pkg=pkgs.uv;                           flags={}; }
           { vals.pkg=pkgs.pre-commit;                   flags={}; }
 
@@ -156,7 +163,20 @@
         # ------------------------------------------------------------
         # 3. Host interactive shell  →  `nix develop`
         # ------------------------------------------------------------
-        shellHook = ''
+        # the env-specific part of every dev shell
+        pythonHook = env: ''
+          PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
+          # the editable env imports dimos from this checkout
+          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
+          unset PYTHONPATH
+          # uv may edit uv.lock, but never builds or syncs an env of its own
+          export UV_NO_SYNC=1
+          export UV_PYTHON="${py.python}/bin/python"
+          export UV_PYTHON_DOWNLOADS=never
+          # `uv run` uses the nix env instead of making an empty .venv
+          export UV_PROJECT_ENVIRONMENT="${env}"
+        '';
+        shellHook = env: (pythonHook env) + ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error
           if [ "$OSTYPE" = "linux-gnu" ]; then
             # Create nvidia-only lib symlinks to avoid glibc conflicts
@@ -172,14 +192,6 @@
           export PKG_CONFIG_PATH=${lib.escapeShellArg packageConfPackagesString}
           export CYCLONEDDS_HOME="${pkgs.cyclonedds}"
           export CMAKE_PREFIX_PATH="${pkgs.cyclonedds}:$CMAKE_PREFIX_PATH"
-          PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
-          # the editable env imports dimos from this checkout
-          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
-          unset PYTHONPATH
-          # uv may edit uv.lock, but never builds or syncs an env of its own
-          export UV_NO_SYNC=1
-          export UV_PYTHON="${py.python}/bin/python"
-          export UV_PYTHON_DOWNLOADS=never
 
           [ -f "$PROJECT_ROOT/motd" ] && cat "$PROJECT_ROOT/motd"
           # Resolve the real hooks dir (shared across worktrees, where .git is a
@@ -188,12 +200,20 @@
           HOOKS_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-path hooks 2>/dev/null)
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
+        devShell = env: pkgs.mkShell {
+          buildInputs = devPackages ++ [ env ];
+          shellHook = shellHook env;
+        };
         devShells = {
           # basic shell (blends with your current environment)
-          default = pkgs.mkShell {
-            buildInputs = devPackages;
-            shellHook = shellHook;
+          default = devShell devEnvs.default;
+          # dimos with no extras, and nothing else but uv and git
+          core = pkgs.mkShell {
+            buildInputs = [ devEnvs.core pkgs.uv pkgs.git ];
+            shellHook = pythonHook devEnvs.core;
           };
+          sim = devShell devEnvs.sim;
+          go2 = devShell devEnvs.go2;
           # strict shell (creates a fake home, only select exteral commands (e.g. sudo) from your system are available)
           isolated = (xome.simpleMakeHomeFor {
             inherit pkgs;
@@ -208,7 +228,7 @@
               # https://nix-community.github.io/home-manager/options.xhtml
               home.homeDirectory = "/tmp/virtual_homes/dimos";
               home.stateVersion = "25.11";
-              home.packages = devPackages;
+              home.packages = devPackages ++ [ devEnvs.default ];
 
               programs = {
                 home-manager = {
@@ -227,7 +247,7 @@
                     setopt interactivecomments
                     # fix emoji prompt offset issues (this shouldn't lock people into English b/c LANG can be non-english)
                     export LC_CTYPE=en_US.UTF-8
-                    ${shellHook}
+                    ${shellHook devEnvs.default}
                   '';
                 };
                 starship = {
@@ -250,7 +270,7 @@
         # ------------------------------------------------------------
         imageRoot = pkgs.buildEnv {
           name = "dimos-image-root";
-          paths = devPackages;
+          paths = devPackages ++ [ devEnvs.default ];
           pathsToLink = [ "/bin" ];
         };
 
@@ -267,7 +287,7 @@
           program = "${pkgs.writeShellApplication {
             name = "dimos-tests";
             # cc for the uv-made envs that build dimos from source
-            runtimeInputs = [ py.testEnv pkgs.uv pkgs.procps pkgs.git pkgs.git-lfs pkgs.deno pkgs.stdenv.cc ];
+            runtimeInputs = [ devEnvs.default pkgs.uv pkgs.procps pkgs.git pkgs.git-lfs pkgs.deno pkgs.stdenv.cc ];
             # some tests set TZ to a named zone
             text = ''
               export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"

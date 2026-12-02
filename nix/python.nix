@@ -80,11 +80,14 @@ let
     else pkgs.fetchurl { inherit (wheel) url; hash = wheel.hash; name = baseNameOf wheel.url; };
   systemLibs = {
     open3d-unofficial-arm = [ pkgs.gfortran.cc.lib pkgs.zstd ];
-    pyaudio = [ pkgs.portaudio ];
     # the x86_64 wheel ships an optional TBB threading layer
     numba = [ pkgs.tbb ];
     open3d = [ pkgs.systemdLibs ];
     nvidia-cufile-cu12 = [ pkgs.rdma-core ];
+  };
+  # sdists that compile against a C library, on every platform
+  buildLibs = {
+    pyaudio = [ pkgs.portaudio ];
   };
   # optional parts that link libraries from elsewhere: open3d's torch ops and the machine's CUDA driver
   ignoreMissingLibs = {
@@ -102,6 +105,9 @@ let
         }
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && systemLibs ? ${name}) {
           buildInputs = (old.buildInputs or [ ]) ++ systemLibs.${name};
+        }
+        // lib.optionalAttrs (buildLibs ? ${name}) {
+          buildInputs = (old.buildInputs or [ ]) ++ buildLibs.${name};
         }
         // lib.optionalAttrs (ignoreMissingLibs ? ${name}) {
           autoPatchelfIgnoreMissingDeps = ignoreMissingLibs.${name};
@@ -137,9 +143,6 @@ in
     meta = (old.meta or { }) // { mainProgram = "dimos"; };
   });
 
-  # same deps, but dimos itself is imported from the checkout so edits apply without a rebuild
-  editableEnv = editableSet.mkVirtualEnv "dimos-dev-env" { dimos = extras; };
-
-  # the editable env plus the `tests` group (and the extras it pulls), for running pytest on a checkout
-  testEnv = editableSet.mkVirtualEnv "dimos-test-env" { dimos = extras ++ [ "tests" ]; };
+  # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
+  devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
 }
