@@ -140,7 +140,7 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     assert atom.kwargs["tasks"][0].params["cpu_simulation"] is (
         simulation == "mujoco" and platform.system() == "Darwin"
     )
-    assert bp.remapping_map[(G1SonicCoordinator.name, "twist_command")] == "cmd_vel"
+    assert bp.remapping_map[("ControlCoordinator", "twist_command")] == "cmd_vel"
     assert (
         bp.transport_map[("joint_command", JointState)].channel
         == "dimos/g1/arm_reference/sensor_msgs.JointState"

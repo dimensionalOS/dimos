@@ -69,7 +69,7 @@ def test_hold_and_measured_pose_ramp_precede_policy_output(task):
     assert halfway == pytest.approx((0.4 + 0.5 * (DEFAULT_ANGLES_DDS - 0.4)).tolist())
     assert complete == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
     task._policy.step.assert_not_called()
-    assert _step(task, 13.02) == [1.0] * 29
+    assert _step(task, 13.02) == pytest.approx([0.1] * 29)
 
 
 def test_dry_run_republishes_hold_while_policy_runs(task):
@@ -80,7 +80,7 @@ def test_dry_run_republishes_hold_while_policy_runs(task):
     second = _step(task, 3.04)
 
     assert first == second == ramp
-    assert first != [1.0] * 29
+    assert first != [0.1] * 29
     assert task._policy.step.call_count == 2
 
 
@@ -134,7 +134,7 @@ def test_runtime_reset_clears_velocity_and_repeats_the_measured_pose_ramp(task):
 
     assert first == pytest.approx([0.4] * 29)
     assert complete == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
-    assert live == [1.0] * 29
+    assert live == pytest.approx([0.1] * 29)
     task._policy.set_velocity.assert_called_with(0.0, 0.0, 0.0)
 
 
@@ -151,7 +151,7 @@ def test_disarm_holds_measured_pose_until_explicit_rearm(task):
 
     task.arm(ramp_seconds=0.0)
     _step(task, 8.0, positions=0.6)
-    assert _step(task, 8.02) == [1.0] * 29
+    assert _step(task, 8.02) == pytest.approx([0.1] * 29)
     assert task.status()["control_state"] == "control"
 
 
@@ -161,7 +161,7 @@ def test_velocity_timeout_stops_motion_but_keeps_balancing(task):
     _step(task, 3.5)
     task._policy.set_velocity.assert_called_with(0.5, 0.0, 0.0)
 
-    assert _step(task, 4.02) == [1.0] * 29
+    assert _step(task, 4.02) == pytest.approx([0.1] * 29)
     task._policy.set_velocity.assert_called_with(0.0, 0.0, 0.0)
     assert task.status()["armed"]
 
@@ -228,7 +228,7 @@ def test_rearm_does_not_replay_old_walking_commands(task, command_while_disarmed
 
     assert task.arm(ramp_seconds=0.0)
     _step(task, 3.04)
-    assert _step(task, 3.06) == [1.0] * 29
+    assert _step(task, 3.06) == pytest.approx([0.1] * 29)
     task._policy.set_velocity.assert_called_with(0.0, 0.0, 0.0)
     assert task.status()["armed"]
 
@@ -269,8 +269,21 @@ def test_named_arm_commands_condition_policy_without_overwriting_its_targets(tas
     _arm(task)
     task.on_twist_command(Twist(linear=Vector3(0.3, 0.1, 0)), 3.0)
     task.on_joint_command(JointState(name=[task.config.joint_names[15]], position=[0.7]), 3.0)
-    assert _step(task, 3.02) == [1.0] * 29
+    assert _step(task, 3.02) == pytest.approx([0.1] * 29)
     task._policy.set_velocity.assert_called_once_with(pytest.approx(0.3), pytest.approx(0.1), 0.0)
     assert task._policy.set_upper_body.call_args.args[0][0] == pytest.approx(0.02)
     with pytest.raises(ValueError, match="only accepts arm"):
         task.on_joint_command(JointState(name=[task.config.joint_names[0]], position=[0.7]), 3.0)
+
+
+def test_policy_targets_respect_connection_joint_limits(task):
+    _arm(task)
+    targets = DEFAULT_ANGLES_DDS.copy()
+    targets[4] = 0.90  # learned PD target beyond the ankle's physical travel
+    targets[5] = -0.40
+    task._policy.step.return_value = targets
+    result = _step(task, 3.02)
+    assert result[4] == pytest.approx(0.5236)
+    assert result[5] == pytest.approx(-0.2618)
+    assert result[:4] == pytest.approx(targets[:4])
+    assert task.fault_reason is None

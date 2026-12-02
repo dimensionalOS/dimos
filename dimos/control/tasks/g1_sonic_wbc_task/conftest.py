@@ -37,7 +37,7 @@ def task(mocker, tmp_path, clock_check):
     pipeline = mocker.patch(
         "dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task.SonicPipeline"
     ).return_value
-    pipeline.step.return_value = np.ones(29, dtype=np.float32)
+    pipeline.step.return_value = np.full(29, 0.1, dtype=np.float32)
     pipeline.snapshot.return_value = {"stream_active": False}
     source = ConnectionSource(
         G1WholeBodyConnectionConfig(), ["position_command"], ["joint_state", "imu"], 60.0

@@ -229,6 +229,7 @@ else:
 
 
 _coordinator = G1SonicCoordinator.blueprint(
+    instance_name="ControlCoordinator",
     tick_rate=_tick_rate,
     reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
     connections=[

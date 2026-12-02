@@ -116,6 +116,9 @@ class G1SonicWBCTask(BaseControlTask):
         self._fault_lock = threading.RLock()
         self._cmd_lock = threading.Lock()
         self._joint_names_list = list(self.config.joint_names)
+        bounds = [connection.position_limit(name) for name in self._joint_names_list]
+        self._position_lower = np.asarray([b.lo if b.lo is not None else -np.inf for b in bounds])
+        self._position_upper = np.asarray([b.hi if b.hi is not None else np.inf for b in bounds])
         self._default_29 = DEFAULT_ANGLES_DDS.copy()
         self._arm_reference = self._default_29[15:].copy()
         self._arm_reference_output: NDArray[np.float32] | None = None
@@ -381,6 +384,10 @@ class G1SonicWBCTask(BaseControlTask):
         self._record_policy_timing(time.perf_counter() - policy_started_at, policy_started_at)
         if targets_29.shape != (NUM_JOINTS,) or not np.isfinite(targets_29).all():
             raise G1ControlError("invalid SONIC motor targets")
+        # SONIC emits PD equilibrium targets, which can exceed joint travel.
+        # The coordinator's position interface rejects an entire batch if one
+        # target exceeds its model limit; bound targets before submitting them.
+        targets_29 = np.clip(targets_29, self._position_lower, self._position_upper)
         self._last_targets = targets_29.tolist()
 
         if (t_now - self._last_diag_log_t) >= 5.0:
