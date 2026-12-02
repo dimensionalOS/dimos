@@ -336,6 +336,12 @@ pub struct Config {
     /// also sets the polish's Huber threshold, PCM's and the same-place test's cutoffs). 0.95 is 0.0.6's; GTSAM's default
     /// is 0.99.
     pub closure_gnc_inlier_probability: f64,
+    /// Graph change heat (`schedule::heat`): a finished solve that moves the published pose by `jump` m goes to the map only
+    /// while jump x heat < this (m^2); heat (m) gains each jump let through and is multiplied by
+    /// `graph_change_heat_decay_per_scan` every scan. Hot: only small jumps; cooling: proportionally bigger ones. No rule
+    /// yet for either number (hand-picked on huge_l1: 100 m^2 held 12 of 123 solves and two of its eight flips).
+    pub graph_change_heat_limit_m2: f64,
+    pub graph_change_heat_decay_per_scan: f64,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
     pub closure_uninformative_gate: bool,
     /// Everything robot- and sensor-specific (`RobotCalibration`).
@@ -545,6 +551,8 @@ impl Default for Config {
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
+            graph_change_heat_limit_m2: 100.0,
+            graph_change_heat_decay_per_scan: 0.99,
             closure_uninformative_gate: true,
             robot_calibration: RobotCalibration::default(),
             odometry_error_estimate_from_lidar_range: true,

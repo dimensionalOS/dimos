@@ -77,6 +77,12 @@ pub struct GscPgo {
     pub(crate) merge_waiting: Option<crate::solve::adoption::FinishedSolve>,
     pub(crate) merge_pool: Option<crate::schedule::closure_search::SearchPool>,
     pub(crate) adoption_inline: bool,
+    /// Graph change heat (m): recent published-pose jumps let through, decayed per scan since `heat_scan`; and the
+    /// newest finished solve it is holding (`schedule::heat`).
+    pub(crate) heat: f64,
+    pub(crate) heat_scan: usize,
+    pub(crate) heat_held: Option<crate::solve::adoption::FinishedSolve>,
+    pub(crate) heat_holds: usize,
     /// A merge landed (keyframes moved) since the last `update`.
     pub(crate) adopted_since_update: bool,
     /// Newest `solve_speed_window_poses` + 1 distinct odometry poses (time, odometry-frame position), for `recent_speed`.

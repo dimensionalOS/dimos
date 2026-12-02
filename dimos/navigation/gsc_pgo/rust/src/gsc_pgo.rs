@@ -155,6 +155,8 @@ impl GscPgo {
             moved |= self.step_adoption(true);
         }
         self.adoption_inline = true;
+        moved |= self.release_heat_held();
+        eprintln!("gsc_pgo: graph change heat held {} solves", self.heat_holds);
         moved |= self.settle();
         // 10. the learned estimate for the next run's config: one more solve of the final graph with the evidence on
         // (a planar solve measures none)

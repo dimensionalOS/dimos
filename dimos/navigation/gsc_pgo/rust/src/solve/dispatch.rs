@@ -157,6 +157,7 @@ impl GscPgo {
         self.new_closure = false;
         let mut moved = std::mem::take(&mut self.adopted_since_update) | self.step_adoption(false);
         moved |= ready && self.apply_solve();
+        moved |= self.release_heat_held();
         if self.solving.is_none() && self.unsolved() {
             self.dispatch_solve();
         }
@@ -164,7 +165,7 @@ impl GscPgo {
     }
     /// Whether the solve has nothing left to do: none running, no merge out, nothing arrived since the newest solve.
     pub fn solve_idle(&self) -> bool {
-        self.solving.is_none() && !self.adoption_busy() && !self.unsolved()
+        self.solving.is_none() && !self.adoption_busy() && self.heat_held.is_none() && !self.unsolved()
     }
     /// Whether a closure or a world position arrived after the newest solve started.
     pub(crate) fn unsolved(&self) -> bool {

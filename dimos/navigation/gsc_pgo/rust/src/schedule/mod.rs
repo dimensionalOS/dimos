@@ -48,6 +48,7 @@ impl TimingRecord {
 
 pub mod adoption;
 pub mod closure_search;
+pub mod heat;
 pub mod pressure;
 
 /// A job that ran past its hold (deterministic mode): where it was, what it was sized by, its estimate against what

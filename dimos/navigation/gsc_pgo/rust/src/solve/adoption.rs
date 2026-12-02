@@ -110,7 +110,11 @@ impl GscPgo {
             dispatched: solving.dispatched,
             arrived_keyframes: self.key_poses.len(),
         };
-        // the merge is its own job (`schedule::adoption`), except at the end of the data
+        self.offer_heat(finished)
+    }
+    /// Hand a solve the graph change heat let through to the merge (its own job, `schedule::adoption`) or, at the end of
+    /// the data, adopt it now. Returns whether keyframes moved.
+    pub(crate) fn let_through(&mut self, finished: FinishedSolve) -> bool {
         if !self.adoption_inline {
             self.offer_merge(finished);
             return false;

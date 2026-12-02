@@ -164,6 +164,12 @@ fn main() {
     let mut adopted: Vec<(Vec<Mat3>, Vec<Vec3>, Mat3, Vec3, Vec<f64>)> = Vec::new();
     // the run's own verdicts as its adopted solves left them (each line lists the closures it changed)
     let mut run_kept: Vec<bool> = Vec::new();
+    // `--heat DECAY`: a solve is adopted only if heat lets its published-pose jump through (jump / heat < 0.5 or > 2, heat
+    // += jump, heat *= DECAY per scan); every solve is then seeded from the last solve heat let through
+    let heat_decay: Option<f64> = option("--heat").map(|v| v.parse().unwrap());
+    // `--heat-inverse C`: instead let a jump through only if jump x heat < C (m^2): hot takes only small jumps
+    let heat_inverse: Option<f64> = option("--heat-inverse").map(|v| v.parse().unwrap());
+    let (mut heat, mut heat_scan) = (0.0f64, None::<u64>);
     let (mut solves, mut reproduced, mut mismatches) = (0usize, 0usize, Vec::new());
     for (line_index, line) in std::fs::read_to_string(run.join("solve.jsonl")).unwrap().lines().enumerate() {
         let row: serde_json::Value = serde_json::from_str(line).unwrap();
@@ -176,7 +182,11 @@ fn main() {
         };
         let n = row["dispatch_keyframes"].as_u64().unwrap() as usize;
         let count = kept_index[..row["closures"].as_u64().unwrap() as usize].iter().filter(|&&k| k).count();
-        let seed = row["seed_adopted"].as_u64().expect("solve.jsonl without seed_adopted") as usize;
+        let seed = if heat_decay.is_some() {
+            adopted.len()
+        } else {
+            row["seed_adopted"].as_u64().expect("solve.jsonl without seed_adopted") as usize
+        };
         assert!(
             row["priors"].as_u64() == Some(0) && row["sightings"].as_u64() == Some(0),
             "solve {line_index} has position priors or landmark sightings, which are not logged"
@@ -285,7 +295,28 @@ fn main() {
             && same(costs("final_cost"), trace.final_cost)
             && (kind != "adopted"
                 || run_kept.iter().zip(&solution.closure_weights).all(|(&r, &w)| r == (w > 0.5)));
-        if kind == "adopted" {
+        // how far this solve moves the published pose: the newest keyframe's accepted pose at dispatch vs solved
+        let tip_jump_m = mat3::norm(&mat3::sub(&solution.positions[n - 1], &global(n - 1).1));
+        let mut heat_verdict = "";
+        let let_through = match heat_decay {
+            Some(decay) if kind == "adopted" => {
+                let scan = row["adopted_scan"].as_u64().unwrap();
+                heat *= decay.powi(heat_scan.map_or(0, |last| scan - last) as i32);
+                heat_scan = Some(scan);
+                let ratio = tip_jump_m / heat;
+                let through = match heat_inverse {
+                    Some(c) => tip_jump_m * heat < c,
+                    None => heat == 0.0 || !(0.5..=2.0).contains(&ratio),
+                };
+                heat_verdict = if through { "through" } else { "held" };
+                if through {
+                    heat += tip_jump_m;
+                }
+                through
+            }
+            _ => kind == "adopted",
+        };
+        if let_through {
             // `adopt_solution`: newer keyframes ride the newest solved keyframe's correction
             let newest = &local[n - 1];
             let ride_rotation = mat3::mat_mul(&solution.rotations[n - 1], &mat3::transpose(&newest.0));
@@ -298,7 +329,7 @@ fn main() {
                 ride_translation,
                 solution.closure_weights.clone(),
             ));
-            assert_eq!(adopted.len() as u64, row["adopted"].as_u64().unwrap(), "adopted solves out of order");
+            assert!(heat_decay.is_some() || adopted.len() as u64 == row["adopted"].as_u64().unwrap(), "adopted solves out of order");
         }
         if !in_range {
             continue;
@@ -318,7 +349,7 @@ fn main() {
             + trace.final_cost[2]
             + trace.closure_residuals.iter().map(|r| r.min(trace.cutoff)).sum::<f64>();
         println!(
-            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{n},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\",\"tls_objective\":{tls:?},\"cutoff\":{:?},\"residuals\":{:?}}}",
+            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{n},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\",\"tls_objective\":{tls:?},\"cutoff\":{:?},\"tip_jump_m\":{tip_jump_m:.3},\"dispatch_scan\":{},\"adopted_scan\":{},\"heat\":{heat:.3},\"heat_verdict\":\"{heat_verdict}\",\"residuals\":{:?}}}",
             trace.gnc_iterations,
             trace.gnc_stop,
             solution.converged,
@@ -326,6 +357,8 @@ fn main() {
             trace.final_cost,
             row["solve_s"],
             trace.cutoff,
+            row["dispatch_scan"],
+            row["adopted_scan"],
             trace.closure_residuals,
         );
     }
