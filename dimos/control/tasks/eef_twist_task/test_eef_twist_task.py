@@ -243,6 +243,47 @@ def test_jog_starts_at_the_measured_joints_when_only_some_are_held(
     assert _restarted_at(solver) == pytest.approx([0.02, -0.03])
 
 
+def test_a_pose_output_jog_restarts_from_the_held_joints() -> None:
+    model = RobotModel.from_urdf_string("""
+        <robot name="test">
+          <link name="base"/><link name="link"/>
+          <joint name="arm/joint1" type="revolute">
+            <parent link="base"/><child link="link"/>
+            <limit lower="-1" upper="1" effort="1" velocity="1"/>
+          </joint>
+        </robot>
+    """).with_fixed_frame("tool", "link", xyz=(1.0, 2.0, 3.0))
+    task = EEFTwistTask(
+        "eef",
+        EEFTwistTaskConfig(
+            joint_names=("arm/joint1",),
+            robot_model=RobotModelConfig(model=model, joint_names=["arm/joint1"], base_link="base"),
+            target_frames=("tool",),
+            timeout=0.0,
+            output_mode="pose",
+        ),
+    )
+    sent: list[PoseStamped] = []
+    task.bind_pose_output(sent.append)
+    task.on_ee_twist_command(_twist(), t_now=1.0)
+
+    hold = task.compute(
+        CoordinatorState(
+            joints=JointStateSnapshot(
+                joint_positions={"arm/joint1": 0.1},
+                joint_held_positions={"arm/joint1": 0.0},
+            ),
+            t_now=1.01,
+            dt=0.01,
+        )
+    )
+
+    assert hold is not None and hold.post_arbitration is not None
+    hold.post_arbitration.publish()
+    position = sent[-1].position
+    assert (position.x, position.y, position.z) == pytest.approx((1.001, 2.0, 3.0))
+
+
 def test_a_hold_far_from_the_arm_is_brought_within_the_tracking_limit(
     mocker: MockerFixture,
 ) -> None:

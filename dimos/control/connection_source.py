@@ -508,12 +508,12 @@ class ConnectionSource:
             if measured_key not in latest:
                 return None
             held = latest[measured_key]
-            self._holds[joint.name] = held
         limit = joint.position_limit
         if limit.lo is not None:
             held = max(held, limit.lo)
         if limit.hi is not None:
             held = min(held, limit.hi)
+        self._holds[joint.name] = held
         return held
 
 

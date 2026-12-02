@@ -185,8 +185,8 @@ class EEFTwistTask(PoseTargetIKTask):
             start = self._held_joint_state(state)
             if start is None:
                 return None
-            self._solver.reset(start)
-            target = self._solver.frame_poses(start, self._config.target_frames)[
+            self._reset_command_state(start)
+            target = self._frame_poses(start, self._config.target_frames)[
                 self._config.target_frames[0]
             ]
 

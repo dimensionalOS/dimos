@@ -277,6 +277,7 @@ def test_a_held_position_stays_inside_the_models_limit() -> None:
     source = arm_at(1.0001, 0.0)
 
     assert source.command({})[f"{J1}/position"] == 1.0
+    assert source.read_joints().joint_held_positions[J1] == 1.0
 
 
 def test_a_joint_that_cannot_take_a_position_gets_zero_velocity() -> None:

@@ -851,10 +851,16 @@ class PoseTargetIKTask(BaseControlTask):
         measured_state = self._measured_joint_state(state)
         if measured_state is None:
             return None
+        return self._frame_poses(measured_state, frame_names)
+
+    def _frame_poses(
+        self, joints: JointState, frame_names: Sequence[str]
+    ) -> dict[str, PoseStamped]:
+        """World poses of ``frame_names`` with the arm at ``joints``."""
         if self._fk is not None:
-            return self._fk.frame_poses(measured_state.position, frame_names)
+            return self._fk.frame_poses(joints.position, frame_names)
         assert self._solver is not None
-        return self._solver.frame_poses(measured_state, frame_names)
+        return self._solver.frame_poses(joints, frame_names)
 
     def measured_frame_poses(self, state: CoordinatorState) -> dict[str, PoseStamped]:
         """Measured world poses of this task's target frames; empty without full feedback."""
@@ -875,10 +881,11 @@ class PoseTargetIKTask(BaseControlTask):
             positions.append(position)
         return JointState(name=list(self._joint_names), position=positions)
 
-    def _reset_command_state(self) -> None:
-        """Discard the active command trajectory and clear a tracking fault."""
+    def _reset_command_state(self, command: JointState | None = None) -> None:
+        """Discard the active command trajectory, or restart it at ``command``, and clear a
+        tracking fault."""
         if self._solver is not None:
-            self._solver.reset()
+            self._solver.reset(command)
 
     @abstractmethod
     def _frame_target_snapshot(self, state: CoordinatorState) -> FrameTargetSnapshot | None:
