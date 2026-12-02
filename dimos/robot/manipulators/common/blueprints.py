@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict
 
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
@@ -60,6 +61,7 @@ def manipulation_mapping(
     workspace_radius_m: float | None = None,
     workspace_frame: str | None = None,
     riding_boxes: Sequence[RidingBox] = (),
+    voxel_map: Mapping[str, Any] | None = None,
 ) -> MetaBlueprint:
     """Turn a camera's point cloud into the voxel map a ManipulationModule plans around.
 
@@ -84,6 +86,8 @@ def manipulation_mapping(
             ``world_frame``'s origin.
         riding_boxes: Boxes on moving frames, such as the gripper, left out of the
             camera's cloud before it is mapped.
+        voxel_map: RayTracingVoxelMap settings over the tabletop defaults, e.g. a
+            smaller ``grace_depth`` so the map clears what was taken off a table.
     """
     return autoconnect(
         UrdfManagerPointClearing.blueprint(
@@ -100,9 +104,12 @@ def manipulation_mapping(
         ),
         # Tabletop reach, not a room-scale lidar sweep.
         RayTracingVoxelMap.blueprint(
-            voxel_size=voxel_size,
-            world_frame=world_frame,
-            max_range=2.0,
+            **{
+                "voxel_size": voxel_size,
+                "world_frame": world_frame,
+                "max_range": 2.0,
+                **(voxel_map or {}),
+            }
         ),
         PointCloudBoxFilter.blueprint(
             keep_within_m=workspace_radius_m,
