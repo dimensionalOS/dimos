@@ -21,13 +21,14 @@ import uuid
 import pytest
 
 from dimos.core.transport_factory import make_transport
-from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles, hardware_file_topics
+from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.hardware.test_hardware_files import _FOREARM, _HULL, _robot
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.assets.usd_utils.assets import asset_hash, resolve_usd_assets
 from dimos.robot.assets.usd_utils.layers import usd_under_namespace
-from dimos.sim2.hardware_file_client import fetch_hardware_files
+from dimos.sim2 import hardware_file_client
+from dimos.sim2.hardware_file_client import fetch_hardware_files, hardware_file_topics
 
 pytest.importorskip("pxr")
 
@@ -268,3 +269,35 @@ def test_each_copy_of_a_part_gets_its_own_files_even_when_declared_or_alike(
     linked = sorted(path.read_bytes() for path in usd.parent.rglob("*.obj"))
     assert linked == sorted([_HULL, _HULL, _FOREARM])
     assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/right")
+
+
+def test_a_prim_naming_several_files_declares_each_one_ordered_by_path() -> None:
+    from dimos.robot.assets.usd_utils.assets import files_version
+
+    version = files_version({"/r/b.usdc": asset_hash(_FOREARM), "/r/a.obj": asset_hash(_HULL)})
+    usd = f"""#usda 1.0
+def Mesh "hull" (
+    assetInfo = {{
+        asset identifier = @b.usdc@
+        string version = "{version}"
+    }}
+    prepend references = @a.obj@
+)
+{{
+}}
+def Mesh "stale" (
+    assetInfo = {{
+        string version = "{asset_hash(_HULL)}"
+    }}
+    prepend references = [@a.obj@, @b.usdc@]
+)
+{{
+}}
+"""
+    declared = hardware_file_client.declared_hashes(usd, lambda name: f"/r/{name}")
+    assert declared == {"a.obj": asset_hash(_HULL), "b.usdc": asset_hash(_FOREARM)}
+    only_stale = usd.replace('def Mesh "hull"', 'def Mesh "hull_gone"').split("def Mesh")[2]
+    assert hardware_file_client.declared_hashes("#usda 1.0\ndef Mesh" + only_stale, str) == {
+        "a.obj": None,
+        "b.usdc": None,
+    }
