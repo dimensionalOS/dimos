@@ -207,7 +207,7 @@ def _resolved(layer: Layer, assets: Iterable[str]) -> list[str]:
 def _physics_prims(specs: Iterable[tuple[str, Spec]]) -> list[str]:
     """The prims these specs make a joint, rigid body or articulation root."""
     pxr = load_pxr()
-    joint = pxr.Tf.Type.FindByName("UsdPhysicsJoint")
+    joint = pxr.Tf.Type.Find(pxr.UsdPhysics.Joint)
     physics_apis = {
         pxr.Usd.SchemaRegistry.GetSchemaTypeName(api)
         for api in (pxr.UsdPhysics.RigidBodyAPI, pxr.UsdPhysics.ArticulationRootAPI)
@@ -228,7 +228,7 @@ def _physics_prims(specs: Iterable[tuple[str, Spec]]) -> list[str]:
 def _inlined(pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]]) -> list[str]:
     """The heavy data a skeleton layer holds itself (geometry arrays, uv and normal primvars, skinning weights), each as what to move out."""
     light = set(pxr.UsdGeom.Gprim.GetSchemaAttributeNames(True))
-    point_based = pxr.Tf.Type.FindByName("UsdGeomPointBased")
+    point_based = pxr.Tf.Type.Find(pxr.UsdGeom.PointBased)
     # Prim types besides the point-based ones (Mesh, Points, curves, ...) whose array data a skeleton layer may not hold itself.
     heavy_types = {
         pxr.Usd.SchemaRegistry.GetSchemaTypeName(schema)
