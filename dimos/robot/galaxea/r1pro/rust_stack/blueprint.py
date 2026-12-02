@@ -63,7 +63,6 @@ from dimos.robot.galaxea.r1pro.config import (
     R1PRO_WRIST_COLOR_V4L2,
     R1PRO_WRIST_FPS,
     R1PRO_WRIST_FRAMES,
-    R1PRO_WRIST_REALSENSE_SERIALS,
     R1PRO_WRIST_SIZE,
 )
 from dimos.robot.galaxea.r1pro.head_cameras import (
@@ -221,14 +220,13 @@ _REALSENSE_OUTPUTS = (
 
 
 def _wrist_depth() -> MetaBlueprint:
-    """Depth only: the colour already comes off each D405's V4L2 node."""
+    """Depth only (colour comes off the V4L2 nodes); pass each D405's serial with --wrist-{left,right}-depth.serial-number."""
     return autoconnect(
         *(
             RealSenseCamera.blueprint(
                 **native(
                     "realsense_native",
                     instance_name=f"wrist_{side}_depth",
-                    serial_number=R1PRO_WRIST_REALSENSE_SERIALS[side],
                     frame_id=R1PRO_WRIST_FRAMES[side],
                     width=R1PRO_WRIST_SIZE[0],
                     height=R1PRO_WRIST_SIZE[1],

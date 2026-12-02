@@ -44,8 +44,6 @@ R1PRO_WRIST_COLOR_V4L2 = {
     "right": "/dev/v4l/by-path/platform-3610000.usb-usb-0:2:1.0-video-index4",
 }
 R1PRO_WRIST_FRAMES = {"left": "left_d405_link", "right": "right_d405_link"}
-# librealsense's serial of each wrist D405 (wrist depth only); set per robot from `rs-enumerate-devices`.
-R1PRO_WRIST_REALSENSE_SERIALS = {"left": "260422274422", "right": "260422275085"}
 # Default wrist size: one USB 3.0 controller can't carry both wrists' colour and depth above 640x480 at 30 fps.
 R1PRO_WRIST_SIZE = (640, 480)
 R1PRO_WRIST_FPS = 30
