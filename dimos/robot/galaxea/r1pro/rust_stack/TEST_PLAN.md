@@ -24,7 +24,7 @@ bring-up may ask for sudo). Each run writes `~/.dimos/rust_stack/runs/<time>/`: 
 |---|---|---|---|---|
 | 0.1 | nobody else on | `dtk who nvidia@r1-pro-0219` | sessions, dimos runs | only you |
 | 0.2 | robot safe | e-stop pressed, arms resting, clear floor | robot | as stated |
-| 0.3 | wrist sides | `ls /dev/v4l/by-id`; cover the left wrist camera in shadow mode (test 1) | `wrist_left_video` | goes dark; else swap `R1PRO_WRIST_USB_SERIALS` in config.py |
+| 0.3 | wrist sides | `ls -l /dev/v4l/by-path`; cover the left wrist camera in shadow mode (test 1) | `wrist_left_video` | goes dark; else swap the ports in `R1PRO_WRIST_COLOR_V4L2` (config.py) |
 
 ## 1. Shadow (vendor stays up, ours computes but does not send)
 

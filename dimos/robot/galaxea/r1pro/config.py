@@ -38,13 +38,15 @@ from dimos.robot.galaxea.r1pro.joints import (
 R1PRO_CHASSIS_LIDAR_IP = "192.168.2.100"
 R1PRO_CHASSIS_LIDAR_HOST_IP = "192.168.2.150"
 
-# Robot 0219's wrist D405s by USB serial (/dev/v4l/by-id), so a re-plugged port can't swap the sides.
-R1PRO_WRIST_USB_SERIALS = {"left": "260623070678", "right": "260623070899"}
-# The same D405s by librealsense's own serial, which is what `pipeline.start` matches.
-R1PRO_WRIST_REALSENSE_SERIALS = {"left": "260422274422", "right": "260422275085"}
+# Each wrist D405's colour node by USB port (the left wrist is on the PCIe USB controller, the right on the SoC's).
+R1PRO_WRIST_COLOR_V4L2 = {
+    "left": "/dev/v4l/by-path/platform-14160000.pcie-pci-0004:01:00.0-usb-0:2:1.0-video-index4",
+    "right": "/dev/v4l/by-path/platform-3610000.usb-usb-0:2:1.0-video-index4",
+}
 R1PRO_WRIST_FRAMES = {"left": "left_d405_link", "right": "right_d405_link"}
-R1PRO_WRIST_COLOR_V4L2 = "/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_405_Intel_R__RealSense_TM__Depth_Camera_405_{serial}-video-index4"
-# One USB 3.0 controller can't carry both wrists' colour and depth above 640x480 at 30 fps.
+# librealsense's serial of each wrist D405 (wrist depth only); set per robot from `rs-enumerate-devices`.
+R1PRO_WRIST_REALSENSE_SERIALS = {"left": "260422274422", "right": "260422275085"}
+# Default wrist size: one USB 3.0 controller can't carry both wrists' colour and depth above 640x480 at 30 fps.
 R1PRO_WRIST_SIZE = (640, 480)
 R1PRO_WRIST_FPS = 30
 

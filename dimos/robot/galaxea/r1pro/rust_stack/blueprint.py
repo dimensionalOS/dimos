@@ -65,7 +65,6 @@ from dimos.robot.galaxea.r1pro.config import (
     R1PRO_WRIST_FRAMES,
     R1PRO_WRIST_REALSENSE_SERIALS,
     R1PRO_WRIST_SIZE,
-    R1PRO_WRIST_USB_SERIALS,
 )
 from dimos.robot.galaxea.r1pro.head_cameras import (
     HEAD_LEFT_FRAME,
@@ -156,7 +155,7 @@ def _h264_cameras() -> MetaBlueprint:
             **native(
                 "r1pro_h264_camera",
                 instance_name=f"wrist_{side}",
-                device=R1PRO_WRIST_COLOR_V4L2.format(serial=serial),
+                device=device,
                 frame_id=R1PRO_WRIST_FRAMES[side],
                 width=R1PRO_WRIST_SIZE[0],
                 height=R1PRO_WRIST_SIZE[1],
@@ -164,7 +163,7 @@ def _h264_cameras() -> MetaBlueprint:
                 fps=R1PRO_WRIST_FPS,
             )
         )
-        for side, serial in R1PRO_WRIST_USB_SERIALS.items()
+        for side, device in R1PRO_WRIST_COLOR_V4L2.items()
     ]
     return autoconnect(*heads, *wrists).remappings(
         [
@@ -180,7 +179,7 @@ def _jpeg_cameras() -> MetaBlueprint:
             **native(
                 "v4l2_camera",
                 instance_name=f"wrist_{side}",
-                device=R1PRO_WRIST_COLOR_V4L2.format(serial=serial),
+                device=device,
                 frame_id=R1PRO_WRIST_FRAMES[side],
                 width=R1PRO_WRIST_SIZE[0],
                 height=R1PRO_WRIST_SIZE[1],
@@ -188,7 +187,7 @@ def _jpeg_cameras() -> MetaBlueprint:
                 hardware=True,
             )
         )
-        for side, serial in R1PRO_WRIST_USB_SERIALS.items()
+        for side, device in R1PRO_WRIST_COLOR_V4L2.items()
     ]
     return autoconnect(
         HeadLeftCamera.blueprint(**native("v4l2_camera")),
@@ -237,12 +236,12 @@ def _wrist_depth() -> MetaBlueprint:
                     align_depth_to_color=False,
                 )
             )
-            for side in R1PRO_WRIST_USB_SERIALS
+            for side in R1PRO_WRIST_COLOR_V4L2
         )
     ).remappings(
         [
             (f"wrist_{side}_depth", port, f"wrist_{side}_{port}")
-            for side in R1PRO_WRIST_USB_SERIALS
+            for side in R1PRO_WRIST_COLOR_V4L2
             for port in _REALSENSE_OUTPUTS
         ]
     )
