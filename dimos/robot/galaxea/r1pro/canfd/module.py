@@ -83,7 +83,15 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.robot.galaxea.r1pro.joints import NAMESPACE
+from dimos.robot.galaxea.r1pro.joints import (
+    GRIPPER_JOINTS,
+    LEFT_ARM_JOINTS,
+    NAMESPACE,
+    RIGHT_ARM_JOINTS,
+    STEER_JOINTS,
+    TORSO_JOINTS,
+    WHEEL_JOINTS,
+)
 
 
 class R1ProCanFdConfig(NativeModuleConfig):
@@ -101,6 +109,13 @@ class R1ProCanFdConfig(NativeModuleConfig):
     chassis_imu_frame_id: str = "imu_chassis_link"
     torso_imu_frame_id: str = "imu_torso_link"
     joint_name_prefix: str = f"{NAMESPACE}/"
+    # Joint names in CAN order (steer and wheel: front-left, front-right, rear).
+    torso_joints: list[str] = list(TORSO_JOINTS)
+    left_arm_joints: list[str] = list(LEFT_ARM_JOINTS)
+    right_arm_joints: list[str] = list(RIGHT_ARM_JOINTS)
+    gripper_joints: list[str] = list(GRIPPER_JOINTS)
+    steer_joints: list[str] = list(STEER_JOINTS)
+    wheel_joints: list[str] = list(WHEEL_JOINTS)
     # Full-pack capacity in the BMS's units: HDAS's battery_capacity parameter on this robot.
     battery_full_capacity: float = Field(default=3500.0, gt=0)
     # Off (shadow): commands computed at the vendor's rates and only logged to frame_log. On: also sent on the bus.

@@ -17,10 +17,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use dimos_r1pro_canfd::convert::{
-    convert, Message, Naming, GRIPPER_JOINTS, LEFT_ARM_JOINTS, RIGHT_ARM_JOINTS, STEER_JOINTS,
-    TORSO_JOINTS, WHEEL_JOINTS,
-};
+use dimos_r1pro_canfd::convert::{convert, Message, Naming};
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
 use r1_canfd::candump;
 
@@ -34,7 +31,17 @@ fn naming() -> Naming {
         joint_name_prefix: PREFIX.into(),
         battery_full_capacity: 3500.0,
         interface: "can0".into(),
+        torso_joints: numbered("torso", 4),
+        left_arm_joints: numbered("left_arm", 7),
+        right_arm_joints: numbered("right_arm", 7),
+        gripper_joints: vec!["left_gripper".into(), "right_gripper".into()],
+        steer_joints: numbered("steer", 3),
+        wheel_joints: numbered("wheel", 3),
     }
+}
+
+fn numbered(stem: &str, count: usize) -> Vec<String> {
+    (1..=count).map(|i| format!("{stem}{i}")).collect()
 }
 
 #[derive(Default)]
@@ -128,7 +135,7 @@ fn battery_is_54_4_volts() {
     }
 }
 
-fn prefixed(joints: &[&str]) -> Vec<String> {
+fn prefixed(joints: &[String]) -> Vec<String> {
     joints
         .iter()
         .map(|joint| format!("{PREFIX}{joint}"))
@@ -143,12 +150,13 @@ fn joint_states_use_the_r1pro_joint_names_in_order() {
         assert_eq!(msg.position.len(), msg.name.len());
         by_names.entry(msg.name.clone()).or_default().push(msg);
     }
+    let naming = naming();
     let groups = [
-        prefixed(&TORSO_JOINTS),
-        prefixed(&LEFT_ARM_JOINTS),
-        prefixed(&RIGHT_ARM_JOINTS),
-        prefixed(&GRIPPER_JOINTS[..1]),
-        prefixed(&GRIPPER_JOINTS[1..]),
+        prefixed(&naming.torso_joints),
+        prefixed(&naming.left_arm_joints),
+        prefixed(&naming.right_arm_joints),
+        prefixed(&naming.gripper_joints[..1]),
+        prefixed(&naming.gripper_joints[1..]),
     ];
     assert_eq!(
         by_names.len(),
@@ -185,7 +193,12 @@ fn joint_states_use_the_r1pro_joint_names_in_order() {
 fn wheel_state_is_steer_then_wheel() {
     let published = replay();
     assert_eq!(published.wheel_state.len(), 60);
-    let names = [prefixed(&STEER_JOINTS), prefixed(&WHEEL_JOINTS)].concat();
+    let naming = naming();
+    let names = [
+        prefixed(&naming.steer_joints),
+        prefixed(&naming.wheel_joints),
+    ]
+    .concat();
     for msg in &published.wheel_state {
         assert_eq!(msg.name, names);
         assert!(msg.position[..3].iter().all(|angle| angle.is_finite()));
@@ -233,61 +246,6 @@ fn stamps_are_the_frame_times() {
         *published.frame_stamps_ns.iter().min().unwrap(),
         1_795_639_172_671_070_000
     );
-}
-
-/// Expand joints.py's `NAME = tuple(f"stem{i}" for i in range(a, b))` and `NAME = ("x", "y")` lines.
-fn joints_py_tuple(source: &str, name: &str) -> Option<Vec<String>> {
-    let line = source
-        .lines()
-        .find(|line| line.starts_with(&format!("{name} = ")))?;
-    let rhs = line.split_once(" = ")?.1;
-    if let Some(body) = rhs.strip_prefix("tuple(f\"") {
-        let (stem, rest) = body.split_once("{i}\"")?;
-        let range = rest.split_once("range(")?.1.split_once(')')?.0;
-        let (start, end) = range.split_once(',')?;
-        let (start, end): (usize, usize) = (start.trim().parse().ok()?, end.trim().parse().ok()?);
-        return Some((start..end).map(|i| format!("{stem}{i}")).collect());
-    }
-    let inner = rhs.strip_prefix('(')?.strip_suffix(')')?;
-    Some(
-        inner
-            .split(',')
-            .map(|item| item.trim().trim_matches('"').to_string())
-            .filter(|s| !s.is_empty())
-            .collect(),
-    )
-}
-
-#[test]
-fn names_match_joints_py() {
-    let joints_py = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../joints.py");
-    // A nix build sees only this crate; the checkout always has joints.py.
-    let Ok(source) = std::fs::read_to_string(&joints_py) else {
-        eprintln!(
-            "{} not present, skipping the cross-check",
-            joints_py.display()
-        );
-        return;
-    };
-    for (name, ours) in [
-        ("TORSO_JOINTS", &TORSO_JOINTS[..]),
-        ("LEFT_ARM_JOINTS", &LEFT_ARM_JOINTS[..]),
-        ("RIGHT_ARM_JOINTS", &RIGHT_ARM_JOINTS[..]),
-        ("GRIPPER_JOINTS", &GRIPPER_JOINTS[..]),
-    ] {
-        assert_eq!(
-            joints_py_tuple(&source, name).as_deref(),
-            Some(&ours.iter().map(|s| s.to_string()).collect::<Vec<_>>()[..]),
-            "{name}"
-        );
-    }
-    for joint in STEER_JOINTS.iter().chain(&WHEEL_JOINTS) {
-        let stem = joint.trim_end_matches(char::is_numeric);
-        assert!(
-            source.contains(&format!("f\"{stem}{{i}}\" for i in range(1, 4)")),
-            "{joint}"
-        );
-    }
 }
 
 #[test]

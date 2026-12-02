@@ -61,10 +61,10 @@ pub struct WheelOdometry {
 }
 
 pub struct Engine {
-    pub commanders: Commanders,
-    pub left_arm: ArmTracker,
-    pub right_arm: ArmTracker,
-    pub torso: TorsoTracker,
+    commanders: Commanders,
+    left_arm: ArmTracker,
+    right_arm: ArmTracker,
+    torso: TorsoTracker,
 }
 
 impl Engine {

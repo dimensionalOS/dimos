@@ -64,6 +64,19 @@ pub struct Config {
     gravity_urdf: String,
     /// Wheel odometry's fixed frame.
     odom_frame_id: String,
+    /// Joint names in CAN order (dimos/robot/galaxea/r1pro/joints.py).
+    #[validate(length(equal = 4))]
+    torso_joints: Vec<String>,
+    #[validate(length(equal = 7))]
+    left_arm_joints: Vec<String>,
+    #[validate(length(equal = 7))]
+    right_arm_joints: Vec<String>,
+    #[validate(length(equal = 2))]
+    gripper_joints: Vec<String>,
+    #[validate(length(equal = 3))]
+    steer_joints: Vec<String>,
+    #[validate(length(equal = 3))]
+    wheel_joints: Vec<String>,
     /// Also publish odom_frame_id -> frame_id on tf (off where Point-LIO owns base_link's parent).
     publish_odom_tf: bool,
 }
@@ -77,6 +90,12 @@ impl Config {
             joint_name_prefix: self.joint_name_prefix.clone(),
             battery_full_capacity: self.battery_full_capacity,
             interface: self.interface.clone(),
+            torso_joints: self.torso_joints.clone(),
+            left_arm_joints: self.left_arm_joints.clone(),
+            right_arm_joints: self.right_arm_joints.clone(),
+            gripper_joints: self.gripper_joints.clone(),
+            steer_joints: self.steer_joints.clone(),
+            wheel_joints: self.wheel_joints.clone(),
         }
     }
 

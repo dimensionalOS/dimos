@@ -26,45 +26,6 @@ use r1_canfd::status::{ArmStatus, Board, ErrorReport, ErrorSource, MotorError, V
 use r1_canfd::torso::TorsoFeedback;
 use r1_canfd::{decode, Decoded, Frame};
 
-/// Torso joints in CAN order, as dimos/robot/galaxea/r1pro/joints.py names them.
-pub const TORSO_JOINTS: [&str; 4] = [
-    "torso_joint1",
-    "torso_joint2",
-    "torso_joint3",
-    "torso_joint4",
-];
-pub const LEFT_ARM_JOINTS: [&str; 7] = [
-    "left_arm_joint1",
-    "left_arm_joint2",
-    "left_arm_joint3",
-    "left_arm_joint4",
-    "left_arm_joint5",
-    "left_arm_joint6",
-    "left_arm_joint7",
-];
-pub const RIGHT_ARM_JOINTS: [&str; 7] = [
-    "right_arm_joint1",
-    "right_arm_joint2",
-    "right_arm_joint3",
-    "right_arm_joint4",
-    "right_arm_joint5",
-    "right_arm_joint6",
-    "right_arm_joint7",
-];
-/// joints.py GRIPPER_JOINTS.
-pub const GRIPPER_JOINTS: [&str; 2] = ["left_gripper", "right_gripper"];
-/// URDF steer joints for the vendor's fl, fr, r order (joint1 at +y front, joint2 at -y front, joint3 at the rear).
-pub const STEER_JOINTS: [&str; 3] = [
-    "steer_motor_joint1",
-    "steer_motor_joint2",
-    "steer_motor_joint3",
-];
-pub const WHEEL_JOINTS: [&str; 3] = [
-    "wheel_motor_joint1",
-    "wheel_motor_joint2",
-    "wheel_motor_joint3",
-];
-
 const MM_PER_M: f64 = 1000.0;
 
 /// Names and frames the messages carry; everything else comes from the frame.
@@ -80,6 +41,13 @@ pub struct Naming {
     pub battery_full_capacity: f64,
     /// Interface name, used as the diagnostics hardware_id.
     pub interface: String,
+    /// Joint names in CAN order: torso 4, each arm 7, grippers left/right, steer and wheel fl/fr/r.
+    pub torso_joints: Vec<String>,
+    pub left_arm_joints: Vec<String>,
+    pub right_arm_joints: Vec<String>,
+    pub gripper_joints: Vec<String>,
+    pub steer_joints: Vec<String>,
+    pub wheel_joints: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -207,7 +175,7 @@ fn battery_message(header: Header, bms: &Bms, naming: &Naming) -> BatteryState {
     }
 }
 
-fn names(prefix: &str, joints: &[&str]) -> Vec<String> {
+fn names(prefix: &str, joints: &[String]) -> Vec<String> {
     joints
         .iter()
         .map(|joint| format!("{prefix}{joint}"))
@@ -217,7 +185,7 @@ fn names(prefix: &str, joints: &[&str]) -> Vec<String> {
 fn torso_message(header: Header, torso: &TorsoFeedback, naming: &Naming) -> JointState {
     JointState {
         header,
-        name: names(&naming.joint_name_prefix, &TORSO_JOINTS),
+        name: names(&naming.joint_name_prefix, &naming.torso_joints),
         position: torso.position_rad.to_vec(),
         velocity: torso.velocity_rad_s.to_vec(),
         effort: torso.torque_nm.to_vec(),
@@ -226,8 +194,8 @@ fn torso_message(header: Header, torso: &TorsoFeedback, naming: &Naming) -> Join
 
 fn arm_message(header: Header, arm: &ArmFeedback, naming: &Naming) -> JointState {
     let joints = match arm.side {
-        r1_canfd::arm::Side::Left => &LEFT_ARM_JOINTS,
-        r1_canfd::arm::Side::Right => &RIGHT_ARM_JOINTS,
+        r1_canfd::arm::Side::Left => &naming.left_arm_joints,
+        r1_canfd::arm::Side::Right => &naming.right_arm_joints,
     };
     JointState {
         header,
@@ -245,12 +213,12 @@ fn gripper_message(
     naming: &Naming,
 ) -> Option<JointState> {
     let joint = match gripper.side {
-        r1_canfd::arm::Side::Left => GRIPPER_JOINTS[0],
-        r1_canfd::arm::Side::Right => GRIPPER_JOINTS[1],
+        r1_canfd::arm::Side::Left => &naming.gripper_joints[0],
+        r1_canfd::arm::Side::Right => &naming.gripper_joints[1],
     };
     Some(JointState {
         header,
-        name: names(&naming.joint_name_prefix, &[joint]),
+        name: names(&naming.joint_name_prefix, std::slice::from_ref(joint)),
         position: vec![gripper.opening_mm? / MM_PER_M],
         velocity: vec![],
         effort: vec![],
@@ -262,7 +230,11 @@ fn wheel_message(header: Header, status: &MotorStatus, naming: &Naming) -> Joint
     let prefix = &naming.joint_name_prefix;
     JointState {
         header,
-        name: [names(prefix, &STEER_JOINTS), names(prefix, &WHEEL_JOINTS)].concat(),
+        name: [
+            names(prefix, &naming.steer_joints),
+            names(prefix, &naming.wheel_joints),
+        ]
+        .concat(),
         position: [status.steer_angle_rad.to_vec(), vec![f64::NAN; 3]].concat(),
         velocity: [
             status.steer_rate_rad_s.to_vec(),

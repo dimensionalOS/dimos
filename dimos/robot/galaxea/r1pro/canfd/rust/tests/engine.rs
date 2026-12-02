@@ -18,7 +18,7 @@ use std::path::Path;
 
 use dimos_r1pro_canfd::engine::{Command, Engine};
 use lcm_msgs::sensor_msgs::JointState;
-use r1_canfd::arm::Side;
+use r1_canfd::arm::{ArmFeedback, Side};
 use r1_canfd::candump;
 use r1_canfd::commander::ChassisAuthority;
 use r1_canfd::encode::OutgoingFrame;
@@ -129,8 +129,8 @@ fn an_arm_target_moves_then_holds() {
             return;
         }
         // what connection.py sends: 7 positions, velocity = tracking_speed, effort [0]
-        let start = engine.left_arm.otg.as_ref().unwrap().position;
-        let mut position = start.to_vec();
+        let feedback = ArmFeedback::decode(Side::Left, &frame.data).unwrap();
+        let mut position = feedback.position_rad.to_vec();
         position[3] -= 0.05;
         let target = JointState {
             position,
