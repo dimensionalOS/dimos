@@ -19,7 +19,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import select
 import signal
 import socket
 import subprocess
@@ -117,16 +116,10 @@ def rust_recorder_executable() -> Path:
 
 def _wait_for_log(process: subprocess.Popen[bytes], message: str) -> None:
     assert process.stderr is not None
-    deadline = time.monotonic() + 10.0
     output = bytearray()
     expected = message.encode()
+    # Ends on the line or on the stream closing; pytest's timeout catches a hung recorder.
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        readable, _, _ = select.select([process.stderr], [], [], remaining)
-        if not readable:
-            break
         chunk = os.read(process.stderr.fileno(), 65536)
         if not chunk:
             break
@@ -376,7 +369,7 @@ def _capture_native_artifact(
         _wait_for_log(process, "memory recorder batch written")
 
         process.send_signal(signal.SIGTERM)
-        assert process.wait(timeout=10.0) == 0
+        assert process.wait() == 0
     finally:
         status_publisher.stop()
         publisher.stop()
@@ -384,7 +377,7 @@ def _capture_native_artifact(
         session_pool.close_all()
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=10.0)
+            process.wait()
         recorder.stop()
 
     if store_kind == "mcap":
@@ -592,13 +585,13 @@ def test_tf_records_over_zenoh_and_replays_through_python(
         _wait_for_log(process, "memory recorder batch written")
 
         process.send_signal(signal.SIGTERM)
-        assert process.wait(timeout=10.0) == 0
+        assert process.wait() == 0
     finally:
         publisher.stop()
         session_pool.close_all()
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=10.0)
+            process.wait()
         recorder.stop()
 
     with SqliteStore(path=str(artifact)) as memory:

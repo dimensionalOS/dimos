@@ -320,6 +320,7 @@ class NativeModule(Module):
 
     _process: subprocess.Popen[bytes] | None = None
     _registrations: queue.Queue[dict[str, Any] | None] | None = None
+    _registered: bool = False
     _watchdog: threading.Thread | None = None
     _stopping: bool = False
     _stop_lock: threading.Lock
@@ -479,6 +480,7 @@ class NativeModule(Module):
         register = make_transport(f"_module_register/{self._rpc_address}")
         registrations: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._registrations = registrations
+        self._registered = False
         unsubscribe = register.subscribe(registrations.put)
         try:
             stdin_blob = self._stdin_blob(topics, register=register.channel)
@@ -538,6 +540,7 @@ class NativeModule(Module):
             raise TimeoutError(f"[{self._module_label}] did not register in {timeout}s") from None
         if registration is None:
             raise RuntimeError(f"[{self._module_label}] exited before it registered")
+        self._registered = True
         served = sorted(registration["rpcs"])
         if served != self.native_rpc_names():
             raise RuntimeError(
@@ -556,7 +559,8 @@ class NativeModule(Module):
             proc = self._process
             watchdog = self._watchdog
 
-        if proc is not None and proc.poll() is None and self._serves_rpcs:
+        # Only a process that registered serves its stop rpc; any other gets SIGTERM at once.
+        if proc is not None and proc.poll() is None and self._registered:
             # The stop hook runs, then the process exits; SIGTERM below only if it does not.
             try:
                 self.rpc.call_sync(
