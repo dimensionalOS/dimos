@@ -8,31 +8,6 @@
 
 import { Config, open, type Publisher, type Session } from "@robotics/zenoh-deno";
 
-// The settings dimos hands its native modules (ZenohConfig.to_wire()), as zenoh config paths.
-const ZENOH_KEYS: Record<string, string> = {
-  mode: "mode",
-  connect: "connect/endpoints",
-  listen: "listen/endpoints",
-  multicast: "scouting/multicast/enabled",
-  scout_addr: "scouting/multicast/address",
-  interface: "scouting/multicast/interface",
-  gossip: "scouting/gossip/enabled",
-  connect_timeout_ms: "connect/timeout_ms",
-};
-const DEFAULTED_WHEN_EMPTY = new Set(["connect", "listen", "scout_addr", "connect_timeout_ms"]);
-
-function zenohConfig(settings: Record<string, unknown>): Config {
-  const config = Config.default();
-  for (const [name, value] of Object.entries(settings)) {
-    const path = ZENOH_KEYS[name];
-    if (!path) throw new Error(`unknown zenoh setting: ${name}`);
-    const empty = !value || (Array.isArray(value) && value.length === 0);
-    if (empty && DEFAULTED_WHEN_EMPTY.has(name)) continue;
-    config.insertJson5(path, JSON.stringify(value));
-  }
-  return config;
-}
-
 /** "/odom#geometry_msgs.PoseStamped" -> "<baseKey>/odom/geometry_msgs.PoseStamped" */
 export function channelKey(baseKey: string, channel: string): string {
   const [topic, type] = channel.split("#");
@@ -45,9 +20,9 @@ export class ZenohBus {
 
   private constructor(private session: Session, readonly baseKey: string) {}
 
-  /** settings: dimos's zenoh wire settings ({} = zenoh's defaults). */
-  static async open(settings: Record<string, unknown>, baseKey: string): Promise<ZenohBus> {
-    return new ZenohBus(await open(zenohConfig(settings)), baseKey);
+  /** configJson5: a full zenoh config ("" = zenoh's defaults). */
+  static async open(configJson5: string, baseKey: string): Promise<ZenohBus> {
+    return new ZenohBus(await open(configJson5 ? Config.fromJson5(configJson5) : Config.default()), baseKey);
   }
 
   /** Publish already LCM-encoded bytes on a "/topic#pkg.Type" channel. */

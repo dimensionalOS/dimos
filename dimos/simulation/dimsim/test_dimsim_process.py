@@ -23,6 +23,7 @@ import time
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.protocol.service.zenohservice import ZenohConfig
 from dimos.simulation.dimsim import dimsim_process
 from dimos.simulation.dimsim.config import DimSimConfig
@@ -83,7 +84,8 @@ def test_zenoh_settings_reach_only_the_child(mocker: MockerFixture) -> None:
 
     env = launch.call_args.kwargs["env"]
     assert env["DIMSIM_ZENOH_KEY"] == "dimos/dimsim/abc"
-    assert json.loads(env["DIMSIM_ZENOH_CONFIG"]) == ZenohConfig().to_wire()
+    expected = make_zenoh_config(ZenohConfig().to_wire())
+    assert json.loads(env["DIMSIM_ZENOH_CONFIG"]) == json.loads(str(expected))
     assert "DIMSIM_ZENOH_KEY" not in os.environ
 
 

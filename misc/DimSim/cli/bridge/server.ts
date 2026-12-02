@@ -12,7 +12,7 @@
  */
 
 // The browser frames its sensor messages as LCM packets on the WebSocket; only the framing is LCM.
-import { decodePacket } from "../vendor/lcm/transport.ts";
+import { decodeChannel } from "@dimos/msgs";
 import { serveDir } from "@std/http/file-server";
 import { ServerLidar } from "./lidar.ts";
 import { ServerPhysics } from "./physics.ts";
@@ -21,13 +21,13 @@ import { ZenohBus } from "./zenoh_bus.ts";
 // Magic prefix for Rapier world snapshot (ASCII "DSSN")
 const SNAPSHOT_MAGIC = 0x4453534E;
 
-// dimos sets both: its zenoh session settings (JSON) and the key this sim publishes under.
+// dimos sets both: its zenoh session config (JSON5) and the key this sim publishes under.
 // Standalone, the sim is a peer with zenoh's defaults on dimos's public keys.
 function envGet(name: string): string {
   const q = Deno.permissions.querySync({ name: "env", variable: name });
   return q.state === "granted" ? (Deno.env.get(name) ?? "") : "";
 }
-const ZENOH_SETTINGS: Record<string, unknown> = JSON.parse(envGet("DIMSIM_ZENOH_CONFIG") || "{}");
+const ZENOH_CONFIG = envGet("DIMSIM_ZENOH_CONFIG");
 const ZENOH_BASE_KEY = envGet("DIMSIM_ZENOH_KEY") || "dimos";
 
 const SCENE_MIME: Record<string, string> = {
@@ -159,7 +159,7 @@ export async function startBridgeServer(options: BridgeServerOptions) {
 
     if (!evalOnly) {
       const baseKey = name ? `${ZENOH_BASE_KEY}/${name}` : ZENOH_BASE_KEY;
-      state.bus = await ZenohBus.open(ZENOH_SETTINGS, baseKey);
+      state.bus = await ZenohBus.open(ZENOH_CONFIG, baseKey);
       console.log(`[bridge] channel "${name || "default"}" zenoh on ${baseKey}/**`);
     }
 
@@ -322,10 +322,8 @@ export async function startBridgeServer(options: BridgeServerOptions) {
 
           const t0 = PROFILE ? performance.now() : 0;
           try {
-            const decoded = decodePacket(packet);
-            if (decoded && decoded.type === "small") {
-              chState.bus.publishRaw(decoded.channel, decoded.data).catch(() => {});
-            }
+            const { channel, payload } = decodeChannel(packet);
+            chState.bus.publishRaw(channel, payload).catch(() => {});
           } catch { /* ignore */ }
           if (PROFILE) {
             const dt = performance.now() - t0;
@@ -400,14 +398,11 @@ export async function startBridgeServer(options: BridgeServerOptions) {
           if (chState.activeControlClient !== socket) return;
           const packet = new Uint8Array(event.data);
           try {
-            const decoded = decodePacket(packet);
-            if (decoded && decoded.type === "small") {
-              if (chState.serverPhysics && decoded.channel === "/odom#geometry_msgs.PoseStamped") {
-                return;
-              }
-
-              chState.bus.publishRaw(decoded.channel, decoded.data).catch(() => {});
+            const { channel, payload } = decodeChannel(packet);
+            if (chState.serverPhysics && channel === "/odom#geometry_msgs.PoseStamped") {
+              return;
             }
+            chState.bus.publishRaw(channel, payload).catch(() => {});
           } catch { /* ignore */ }
         };
       }

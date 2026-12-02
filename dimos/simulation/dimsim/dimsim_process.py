@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import json
 import os
 from pathlib import Path
 import re
@@ -22,6 +21,7 @@ import time
 from typing import IO
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.protocol.service.zenohservice import ZenohConfig
 from dimos.simulation.dimsim.config import DIMSIM_DIR, DimSimConfig
 from dimos.simulation.dimsim.deno_utils import ensure_playwright_chromium
@@ -97,7 +97,8 @@ class DimSimProcess:
             return
         self._ready.clear()
         # The simulator joins the stack's zenoh network with the stack's own settings.
-        env = {**os.environ, "DIMSIM_ZENOH_CONFIG": json.dumps(ZenohConfig().to_wire())}
+        zenoh_config = str(make_zenoh_config(ZenohConfig().to_wire()))
+        env = {**os.environ, "DIMSIM_ZENOH_CONFIG": zenoh_config}
         if self.zenoh_key is not None:
             env["DIMSIM_ZENOH_KEY"] = self.zenoh_key
         self.process = subprocess.Popen(
