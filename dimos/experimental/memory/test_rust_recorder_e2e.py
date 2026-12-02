@@ -79,6 +79,8 @@ _MCAP_AVAILABLE = importlib.util.find_spec("mcap") is not None
 
 
 class InteropRustRecorder(RustRecorder):
+    # These tests spawn the recorder by hand, so it starts without waiting for a start call.
+    native_lifecycle = False
     status: In[String]
     color_image: In[Image]
     imu: In[Imu]
@@ -520,7 +522,7 @@ def test_tf_records_over_zenoh_and_replays_through_python(
     artifact = tmp_path / "tf.db"
     endpoint = f"tcp/127.0.0.1:{_free_port()}"
     monkeypatch.setattr(global_config, "transport", "zenoh")
-    recorder = RustRecorder(
+    recorder = InteropRustRecorder(
         source_dir=None,
         build_command=None,
         executable=str(rust_recorder_executable),

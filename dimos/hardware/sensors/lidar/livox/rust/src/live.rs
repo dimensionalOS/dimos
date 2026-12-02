@@ -395,20 +395,23 @@ fn wait_for_ack(cmd: &UdpSocket, device: SocketAddrV4, seq: u32, stop: &AtomicBo
     }
 }
 
-/// `configured` when it is a local IP, else the local IP on the lidar's /24.
+/// `configured` when it is a local IP, else the local IP whose network (by its netmask) holds the lidar.
 pub fn pick_host_ip(
     lidar_ip: Ipv4Addr,
     configured: Option<&str>,
-    local_ips: &[Ipv4Addr],
+    local_ips: &[(Ipv4Addr, Ipv4Addr)],
 ) -> Result<Ipv4Addr, String> {
     let configured_ip = configured.and_then(|ip| ip.parse::<Ipv4Addr>().ok());
-    if let Some(ip) = configured_ip.filter(|ip| local_ips.contains(ip)) {
+    if let Some(ip) = configured_ip.filter(|ip| local_ips.iter().any(|(local, _)| local == ip)) {
         return Ok(ip);
     }
-    let subnet = |ip: &Ipv4Addr| u32::from(*ip) >> 8;
-    let Some(&host_ip) = local_ips.iter().find(|ip| subnet(ip) == subnet(&lidar_ip)) else {
+    let same_network = |(ip, mask): &&(Ipv4Addr, Ipv4Addr)| {
+        let mask = u32::from(*mask);
+        u32::from(*ip) & mask == u32::from(lidar_ip) & mask
+    };
+    let Some(&(host_ip, _)) = local_ips.iter().find(same_network) else {
         let [a, b, c, _] = lidar_ip.octets();
-        let found: Vec<String> = local_ips.iter().map(Ipv4Addr::to_string).collect();
+        let found: Vec<String> = local_ips.iter().map(|(ip, _)| ip.to_string()).collect();
         let found = if found.is_empty() {
             "(none)".to_string()
         } else {
@@ -432,9 +435,12 @@ pub fn pick_host_ip(
 
 /// Picks the SDK host IP from this machine's IPv4 addresses and bind-tests it.
 pub fn resolve_host_ip(lidar_ip: Ipv4Addr, configured: Option<&str>) -> Result<Ipv4Addr, String> {
-    let local_ips: Vec<Ipv4Addr> = nix::ifaddrs::getifaddrs()
+    let local_ips: Vec<(Ipv4Addr, Ipv4Addr)> = nix::ifaddrs::getifaddrs()
         .map_err(|err| format!("Mid360: cannot list local addresses: {err}"))?
-        .filter_map(|ifaddr| Some(ifaddr.address?.as_sockaddr_in()?.ip()))
+        .filter_map(|ifaddr| {
+            let ip = ifaddr.address?.as_sockaddr_in()?.ip();
+            Some((ip, ifaddr.netmask?.as_sockaddr_in()?.ip()))
+        })
         .collect();
     let host_ip = pick_host_ip(lidar_ip, configured, &local_ips).inspect_err(|msg| {
         tracing::error!("{msg}");
@@ -724,25 +730,51 @@ mod tests {
         assert!(matches!(acked, Ack::Timeout));
     }
 
+    const MASK_24: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 0);
+
     #[test]
     fn configured_local_host_ip_wins() {
-        let local = [Ipv4Addr::new(10, 0, 0, 1), Ipv4Addr::new(192, 168, 1, 5)];
+        let local = [
+            (Ipv4Addr::new(10, 0, 0, 1), MASK_24),
+            (Ipv4Addr::new(192, 168, 1, 5), MASK_24),
+        ];
         let lidar = Ipv4Addr::new(192, 168, 1, 155);
-        assert_eq!(pick_host_ip(lidar, Some("10.0.0.1"), &local), Ok(local[0]));
+        assert_eq!(
+            pick_host_ip(lidar, Some("10.0.0.1"), &local),
+            Ok(local[0].0)
+        );
     }
 
     #[test]
     fn host_ip_falls_back_to_the_lidar_subnet() {
-        let local = [Ipv4Addr::new(10, 0, 0, 1), Ipv4Addr::new(192, 168, 1, 5)];
+        let local = [
+            (Ipv4Addr::new(10, 0, 0, 1), MASK_24),
+            (Ipv4Addr::new(192, 168, 1, 5), MASK_24),
+        ];
         let lidar = Ipv4Addr::new(192, 168, 1, 155);
-        assert_eq!(pick_host_ip(lidar, None, &local), Ok(local[1]));
-        assert_eq!(pick_host_ip(lidar, Some("10.9.9.9"), &local), Ok(local[1]));
+        assert_eq!(pick_host_ip(lidar, None, &local), Ok(local[1].0));
+        assert_eq!(
+            pick_host_ip(lidar, Some("10.9.9.9"), &local),
+            Ok(local[1].0)
+        );
+    }
+
+    #[test]
+    fn host_ip_uses_each_interface_netmask() {
+        let wide = [(Ipv4Addr::new(192, 168, 0, 9), Ipv4Addr::new(255, 255, 0, 0))];
+        let lidar = Ipv4Addr::new(192, 168, 1, 155);
+        assert_eq!(pick_host_ip(lidar, None, &wide), Ok(wide[0].0));
+        let narrow = [(
+            Ipv4Addr::new(192, 168, 1, 5),
+            Ipv4Addr::new(255, 255, 255, 128),
+        )];
+        assert!(pick_host_ip(lidar, None, &narrow).is_err());
     }
 
     #[test]
     fn no_local_ip_on_the_lidar_subnet_is_an_error() {
         let lidar = Ipv4Addr::new(192, 168, 1, 155);
-        let err = pick_host_ip(lidar, None, &[Ipv4Addr::new(10, 0, 0, 1)]).unwrap_err();
+        let err = pick_host_ip(lidar, None, &[(Ipv4Addr::new(10, 0, 0, 1), MASK_24)]).unwrap_err();
         assert!(err.contains("Local IPs found: 10.0.0.1"), "{err}");
         assert!(err.contains("sudo ip addr add 192.168.1.5/24"), "{err}");
         assert!(pick_host_ip(lidar, None, &[])

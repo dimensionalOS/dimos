@@ -32,6 +32,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.String import String
 from dimos.robot.get_all_blueprints import get_by_name
+from dimos.utils.data import get_project_root
 
 
 class _CameraPublisher(Module):
@@ -275,8 +276,15 @@ def test_same_ports_keep_independent_dataset_projections(tmp_path):
     assert second.kwargs["recording_schema"].observation["state"].names == ["other_joint"]
 
 
+_RECORDER_DIR = "dimos/experimental/memory/rust"
+_RECORDER = "result/bin/dimos-memory-recorder"
+
+
 @pytest.fixture
 def connected_recorder(tmp_path, mocker):
+    if not (get_project_root() / _RECORDER_DIR / _RECORDER).exists():
+        pytest.skip(f"the Rust recorder is not built; run nix build in {_RECORDER_DIR}")
+
     def make(format="mcap", **kwargs):
         atom = collect(
             profile=_profile(2), recording=tmp_path / "session", format=format
@@ -285,9 +293,9 @@ def connected_recorder(tmp_path, mocker):
             **atom.kwargs,
             # The real recorder: build() launches it.
             **{
-                "source_dir": "dimos/experimental/memory/rust",
+                "source_dir": _RECORDER_DIR,
                 "build_command": None,
-                "executable": "result/bin/dimos-memory-recorder",
+                "executable": _RECORDER,
                 **kwargs,
             },
         )

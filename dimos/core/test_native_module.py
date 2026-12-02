@@ -477,8 +477,9 @@ def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
     plain = StubBuildModule(executable=_ECHO)
     try:
         native, python = _RecordingServer(), _RecordingServer()
-        native.serve_module_rpc(module, name="gain")
-        python.serve_module_rpc(plain, name="plain")
+        # What Module.__init__ does with each module's own rpc server.
+        native.serve_module_rpc(module, name="gain", skip=module.rpcs_served_by_process)
+        python.serve_module_rpc(plain, name="plain", skip=plain.rpcs_served_by_process)
         assert not {"gain/start", "gain/stop", "gain/set_gain"} & set(native.served)
         assert {"plain/start", "plain/stop"} <= set(python.served)
     finally:

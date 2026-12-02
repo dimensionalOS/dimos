@@ -57,7 +57,7 @@ from typing import IO, TYPE_CHECKING, Any, ParamSpec, cast
 
 from pydantic import Field, model_validator
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTER
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
@@ -408,7 +408,7 @@ class NativeModule(Module):
         cmd.extend(self.config.extra_args)
         return cmd
 
-    def _stdin_blob(self, topics: dict[str, str]) -> bytes:
+    def _stdin_blob(self, topics: dict[str, str], register: str | None = None) -> bytes:
         """The JSON line the native process reads its launch from."""
         config_dict = self.config.to_config_dict()
         if "frame_id_prefix" in self.config.base_fields:
@@ -418,15 +418,15 @@ class NativeModule(Module):
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
-            "rpc": self._rpc_section(),
+            "rpc": self._rpc_section(register),
         }
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
 
-    def _rpc_section(self) -> dict[str, Any]:
-        """Where the process serves each rpc, so it never has to know how Python names them."""
+    def _rpc_section(self, register: str | None) -> dict[str, Any]:
+        """Where the process serves each rpc and registers, so it never has to know how Python names them."""
 
         def address(method: str) -> dict[str, str]:
             name = f"{self._rpc_address}/{method}"
@@ -436,6 +436,7 @@ class NativeModule(Module):
         if self._serves_rpcs:
             section["start"] = address("start")
             section["stop"] = address("stop")
+            section["register"] = register
         return section
 
     @rpc
@@ -475,12 +476,12 @@ class NativeModule(Module):
         self._prepare_native()
         topics = self._collect_topics()
         # Heard before the spawn, so the process cannot register before anyone listens.
-        register = make_transport(f"{MODULE_REGISTER}/{self._rpc_address}")
+        register = make_transport(f"_module_register/{self._rpc_address}")
         registrations: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._registrations = registrations
         unsubscribe = register.subscribe(registrations.put)
         try:
-            stdin_blob = self._stdin_blob({**topics, MODULE_REGISTER: register.channel})
+            stdin_blob = self._stdin_blob(topics, register=register.channel)
             self._launch(self._argv(topics), stdin_blob)
             self._await_registration(registrations)
         finally:

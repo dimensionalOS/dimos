@@ -287,9 +287,6 @@ pub(crate) struct RpcWiring {
     pub(crate) register: String,
 }
 
-/// The `topics` key of the channel the wrapper hears the module register on; `MODULE_REGISTER` in dimos/constants.py.
-pub const MODULE_REGISTER: &str = "_module_register";
-
 /// What the module tells the wrapper once its rpcs are served: which rpcs.
 pub(crate) fn registration(rpcs: &[&str]) -> Vec<u8> {
     #[derive(Serialize)]
@@ -301,10 +298,9 @@ pub(crate) fn registration(rpcs: &[&str]) -> Vec<u8> {
     out
 }
 
-/// The `rpc` section and the register channel from `topics`. None when unused.
+/// The launch line's `rpc` section. None when unused.
 pub(crate) fn rpc_wiring_from_launch(
     launch: &serde_json::Value,
-    register: Option<String>,
     methods: &[&str],
 ) -> io::Result<Option<RpcWiring>> {
     #[derive(serde::Deserialize)]
@@ -313,6 +309,7 @@ pub(crate) fn rpc_wiring_from_launch(
         calls: std::collections::HashMap<String, RpcAddress>,
         start: Option<RpcAddress>,
         stop: Option<RpcAddress>,
+        register: Option<String>,
     }
     let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
     let Some(rpc) = launch.get("rpc").filter(|v| !v.is_null()) else {
@@ -334,11 +331,9 @@ pub(crate) fn rpc_wiring_from_launch(
             ))
         }
     };
-    let register = register.ok_or_else(|| {
-        invalid(format!(
-            "launch config has no topics.{MODULE_REGISTER} to register on"
-        ))
-    })?;
+    let register = section
+        .register
+        .ok_or_else(|| invalid("the launch line's rpc section has no register channel".into()))?;
     Ok(Some(RpcWiring {
         calls: section.calls,
         lifecycle,
@@ -703,13 +698,13 @@ mod tests {
 
     #[test]
     fn served_rpcs_need_an_rpc_section_and_a_register_channel() {
-        let launch = serde_json::json!({"rpc": {
+        let mut launch = serde_json::json!({"rpc": {
             "calls": {"set_gain": address("gain/set_gain")},
             "start": address("gain/start"),
             "stop": address("gain/stop"),
+            "register": "_module_register/gain",
         }});
-        let register = || Some("_module_register/gain".to_string());
-        let wiring = rpc_wiring_from_launch(&launch, register(), &["set_gain"])
+        let wiring = rpc_wiring_from_launch(&launch, &["set_gain"])
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -720,22 +715,22 @@ mod tests {
             }
         );
         assert_eq!(wiring.lifecycle.0.name, "gain/start");
-        assert!(rpc_wiring_from_launch(&launch, None, &["set_gain"]).is_err());
-        assert!(rpc_wiring_from_launch(&serde_json::json!({}), register(), &["set_gain"]).is_err());
+        assert_eq!(wiring.register, "_module_register/gain");
+        assert!(rpc_wiring_from_launch(&serde_json::json!({}), &["set_gain"]).is_err());
         assert_eq!(
-            rpc_wiring_from_launch(&serde_json::json!({}), None, &[]).unwrap(),
+            rpc_wiring_from_launch(&serde_json::json!({}), &[]).unwrap(),
             None
         );
+        launch["rpc"].as_object_mut().unwrap().remove("register");
+        assert!(rpc_wiring_from_launch(&launch, &["set_gain"]).is_err());
     }
 
     #[test]
     fn served_rpcs_need_both_start_and_stop() {
-        let register = || Some("_module_register/gain".to_string());
         let zenoh =
             |name: &str| serde_json::json!({"name": name, "key": format!("dimos/rpc/{name}")});
-        let launch =
-            serde_json::json!({"rpc": {"start": zenoh("gain/start"), "stop": zenoh("gain/stop")}});
-        let (start, _) = rpc_wiring_from_launch(&launch, register(), &[])
+        let launch = serde_json::json!({"rpc": {"start": zenoh("gain/start"), "stop": zenoh("gain/stop"), "register": "r"}});
+        let (start, _) = rpc_wiring_from_launch(&launch, &[])
             .unwrap()
             .unwrap()
             .lifecycle;
@@ -745,11 +740,13 @@ mod tests {
                 key: "dimos/rpc/gain/start".into()
             }
         );
-        let half = serde_json::json!({"rpc": {"start": zenoh("gain/start")}});
-        assert!(rpc_wiring_from_launch(&half, register(), &[]).is_err());
-        let no_lifecycle =
-            serde_json::json!({"rpc": {"calls": {"set_gain": address("gain/set_gain")}}});
-        assert!(rpc_wiring_from_launch(&no_lifecycle, register(), &["set_gain"]).is_err());
+        let half = serde_json::json!({"rpc": {"start": zenoh("gain/start"), "register": "r"}});
+        assert!(rpc_wiring_from_launch(&half, &[]).is_err());
+        let no_lifecycle = serde_json::json!({"rpc": {
+            "calls": {"set_gain": address("gain/set_gain")},
+            "register": "r",
+        }});
+        assert!(rpc_wiring_from_launch(&no_lifecycle, &["set_gain"]).is_err());
     }
 
     #[test]

@@ -191,17 +191,8 @@ impl Mid360 {
             return Box::new(source);
         }
 
-        let lidar_ip: Ipv4Addr = config
-            .lidar_ip
-            .0
-            .as_deref()
-            .filter(|ip| !ip.is_empty())
-            .expect(
-                "Mid360: lidar_ip is not set. Pass --mid360.lidar-ip, set it in the blueprint, \
-                 or set MID360__LIDAR_IP in the environment.",
-            )
-            .parse()
-            .expect("invalid lidar_ip");
+        let lidar_ip =
+            parse_lidar_ip(config.lidar_ip.0.as_deref()).unwrap_or_else(|err| panic!("{err}"));
         let host_ip = resolve_host_ip(lidar_ip, config.host_ip.0.as_deref())
             .unwrap_or_else(|err| panic!("{err}"));
         let multicast_ip = config
@@ -387,8 +378,36 @@ fn cloud_message(format: PointFormat, frame_id: &str, frame: &Frame) -> PointClo
     }
 }
 
+/// Live capture's lidar address, with how to set it when missing.
+fn parse_lidar_ip(value: Option<&str>) -> Result<Ipv4Addr, String> {
+    let value = value.filter(|ip| !ip.is_empty()).ok_or(
+        "Mid360: lidar_ip is not set. Pass --mid360.lidar-ip, set it in the blueprint, \
+         or set MID360__LIDAR_IP in the environment.",
+    )?;
+    value
+        .parse()
+        .map_err(|err| format!("Mid360: invalid lidar_ip {value:?}: {err}"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn live_capture_needs_a_valid_lidar_ip() {
+        assert!(super::parse_lidar_ip(None)
+            .unwrap_err()
+            .contains("MID360__LIDAR_IP"));
+        assert!(super::parse_lidar_ip(Some(""))
+            .unwrap_err()
+            .contains("MID360__LIDAR_IP"));
+        assert!(super::parse_lidar_ip(Some("nope"))
+            .unwrap_err()
+            .contains("invalid lidar_ip"));
+        assert_eq!(
+            super::parse_lidar_ip(Some("192.168.1.155")),
+            Ok([192, 168, 1, 155].into())
+        );
+    }
+
     use super::*;
     use crate::pipeline::RawPoint;
 
