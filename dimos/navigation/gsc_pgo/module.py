@@ -230,8 +230,6 @@ class PGOConfig(NativeModuleConfig):
     #   odometry_error_estimate: stated drift sd per sqrt(m travelled) / sqrt(rad turned) for xy, z, yaw, tilt
     #     (xy_per_sqrt_m, ..., tilt_per_sqrt_rad); fields not given = MID360_ODOMETRY_ERROR_ESTIMATE
     #   lidar_range: LidarRangeConfig overrides (window_scans, ..., the L1 / Mid-360 tables); empty = calibrated defaults
-    #   icp_distrust: rotation, translation: how much larger a closure's real error variance is than its ICP fit's
-    #     covariance claims, per block (starting value; refined live)
     robot_calibration: dict[str, Any] = Field(default_factory=dict)
     # the odometry error estimate follows the lidar range (L1..Mid-360); None = on only if no
     # robot_calibration.odometry_error_estimate field is given

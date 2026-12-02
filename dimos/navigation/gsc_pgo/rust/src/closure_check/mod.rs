@@ -284,23 +284,26 @@ impl ClosureSearch {
             value
         })
     }
-    /// The closure measurement's noise (`Edge` order) from the single fit's information (`IcpResult::information`,
-    /// `alignment_memo::closure_information`) plus its clouds' grid floor (`connection_fit::quantization_floor`).
+    /// The closure measurement's noise (`Edge` order), LIO-SAM's: its fit's inliers' mean squared distance
+    /// (`IcpResult::inlier_mean_square`, PCL's fitness score) as the variance of all 6 dims, m² on translation and the same
+    /// number as rad² on rotation; None for a fit without a covariance (under 7 independent residuals: no measurement).
     pub(crate) fn measured_noise(&self, icp: &crate::closure_check::connection_fit::IcpResult) -> Option<Noise> {
-        self.measured_noise_onto(self.target_idx, icp)
+        icp.information?;
+        Noise::isotropic(icp.inlier_mean_square())
     }
-    /// `measured_noise` of an alignment onto keyframe `target_idx` (the target or a look-alike place).
-    pub(crate) fn measured_noise_onto(&self, target_idx: usize, icp: &crate::closure_check::connection_fit::IcpResult) -> Option<Noise> {
-        let target = (self.key_poses.rotation(target_idx), self.key_poses.position(target_idx));
-        let measurement = self.measured_onto(target_idx, &icp.rotation, &icp.translation);
+    /// The fit's own covariance (`Edge` order) from its information (`IcpResult::information`,
+    /// `alignment_memo::closure_information`) plus its clouds' grid floor (`connection_fit::quantization_floor`): which
+    /// directions the fit constrains, for the degeneracy gate (`degenerate`).
+    pub(crate) fn fit_noise(&self, icp: &crate::closure_check::connection_fit::IcpResult) -> Option<Noise> {
+        let target = (self.key_poses.rotation(self.target_idx), self.key_poses.position(self.target_idx));
+        let measurement = self.measured(&icp.rotation, &icp.translation);
         let information = crate::closure_check::alignment_memo::closure_information(&icp.information?, (&target.0, &target.1), (&measurement.0, &measurement.1));
         let floor = crate::closure_check::connection_fit::quantization_floor(
             self.single_fit_target_grid(),
             self.config.submap_resolution,
             self.mean_reach,
         );
-        let noise = crate::closure_check::connection_fit::closure_noise(&information, &floor)?;
-        crate::closure_check::connection_fit::calibrated(noise, self.config.closure_fit_components())
+        crate::closure_check::connection_fit::closure_noise(&information, &floor)
     }
     /// Whether a closure of this noise is degenerate: along its least-constrained translation direction its sd exceeds
     /// `closure_search_radius`, so the fit places the scan no better than the area searched (a plane or corridor it
@@ -354,10 +357,7 @@ impl ClosureSearch {
     /// (`extension::AgreementSupport::landing`): it pairs only within the inlier distance `inliers.sqrt()`, so it moves no
     /// point further than that from the seed's placement.
     pub(crate) fn agreement_support(&self, inliers: f64) -> crate::extension::AgreementSupport {
-        crate::extension::AgreementSupport {
-            components: self.config.closure_fit_components(),
-            ..crate::extension::AgreementSupport::landing(inliers.sqrt(), self.mean_reach, self.config.planar_pose_graph)
-        }
+        crate::extension::AgreementSupport::landing(inliers.sqrt(), self.mean_reach, self.config.planar_pose_graph)
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
     pub(crate) fn measured(&self, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {

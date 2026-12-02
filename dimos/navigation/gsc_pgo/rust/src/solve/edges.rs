@@ -235,9 +235,8 @@ pub fn shared_scans(a: (usize, usize), b: (usize, usize), half: usize) -> f64 {
     both as f64 / (size(wa, a_alone) * size(wb, b_alone)).sqrt()
 }
 
-/// Each closure at its calibrated covariance (`connection_fit::calibrated`, the variance components applied where the fit
-/// is measured) times its effective count 1 + Σ_j rho_ij (`shared_scans` over the other committed closures): n measurements at correlation rho carry the
-/// information of n independent ones at variance x (1 + (n - 1) rho), so closures that share scans count once together.
+/// Each closure at its measured covariance (`ClosureSearch::measured_noise`) times its effective count 1 + Σ_j rho_ij
+/// (`shared_scans` over the other committed closures): n measurements at correlation rho carry the information of n independent ones at variance x (1 + (n - 1) rho), so closures that share scans count once together.
 pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config) -> Vec<Edge> {
     let half = config.target_half_range(1);
     closures
@@ -245,7 +244,6 @@ pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config)
         .enumerate()
         .map(|(i, e)| {
             let shared: f64 = (0..ends.len()).filter(|&j| j != i).map(|j| shared_scans(ends[i], ends[j], half)).sum();
-            // the variance components are already in the closure's noise (`connection_fit::calibrated`)
             e.with_covariance_scaled(1.0 + shared)
         })
         .collect()

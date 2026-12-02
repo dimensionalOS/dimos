@@ -93,10 +93,10 @@ impl PendingExtension {
         let (rotation_offset, translation_offset) =
             search.measured(&extended.rotation, &extended.translation);
         let score = extended.inlier_mean_square();
-        let Some(noise) = search.measured_noise(&extended) else {
+        let (Some(noise), Some(fit_noise)) = (search.measured_noise(&extended), search.fit_noise(&extended)) else {
             return rejected(diag, "icp_reject", timing);
         };
-        if search.degenerate(&noise, &mut diag) {
+        if search.degenerate(&fit_noise, &mut diag) {
             return rejected(diag, "degeneracy_reject", timing);
         }
         diag.outcome = "accepted";
@@ -550,8 +550,8 @@ impl ClosureSearch {
                 keyframe: j,
                 target_keyframe,
             };
-            // diagnostics: this round against the original single fit, raw fit covariances (`icp_distrust` not applied)
-            if let Some((d, fits, source_drift, target_drift)) = original.difference(&current, &source_position, &sums, [1.0, 1.0]) {
+            // diagnostics: this round against the original single fit, at the fits' own covariances
+            if let Some((d, fits, source_drift, target_drift)) = original.difference(&current, &source_position, &sums) {
                 diag.extension_round_differences.push(RoundDifference {
                     keyframe: j,
                     target_keyframe,
@@ -668,8 +668,6 @@ pub struct AgreementSupport {
     pub radius: f64,
     pub yaw_width: f64,
     pub planar: bool,
-    /// The fits' variance components (`connection_fit::calibrated`); [1, 1] = the fit covariance as it is.
-    pub components: [f64; 2],
 }
 
 impl AgreementSupport {
@@ -684,7 +682,7 @@ impl AgreementSupport {
         } else {
             std::f64::consts::PI
         };
-        AgreementSupport { radius: inlier_distance, yaw_width: 2.0 * half_turn, planar, components: [1.0, 1.0] }
+        AgreementSupport { radius: inlier_distance, yaw_width: 2.0 * half_turn, planar }
     }
 }
 
@@ -707,7 +705,7 @@ impl Placement {
         placed.iter().chain(&before).all(|v| v.is_finite()) && current.rotation.iter().flatten().all(|v| v.is_finite())
     }
     /// d = `current`'s alignment of the source (at `source`) minus this one's (turn, shift; `Edge` order), the two fits'
-    /// covariances at the placed source summed (each with `components`, `connection_fit::calibrated`), and the odometry
+    /// covariances at the placed source summed, and the odometry
     /// drift between the two clouds on the source side and on the target side; None when not finite or without either
     /// fit's covariance.
     fn difference(
@@ -715,14 +713,13 @@ impl Placement {
         current: &Placement,
         source: &Vec3,
         sums: &[crate::loop_overlap::Sums],
-        components: [f64; 2],
     ) -> Option<([f64; 6], Mat6, Mat6, Mat6)> {
         if !self.finite_with(current, source) {
             return None;
         }
         let at = |p: &Placement| mat3::add(&mat3::mat_vec(&p.rotation, source), &p.translation);
         let (placed, before) = (at(current), at(self));
-        let fit = |p: &Placement| covariance_at(&p.information?, &p.floor, &placed, components);
+        let fit = |p: &Placement| covariance_at(&p.information?, &p.floor, &placed);
         let between = |a: usize, b: usize, at: &Vec3| crate::loop_overlap::odometry_relative_covariance(sums, a.min(b), a.max(b), at);
         let turn_by = blocks6(&self.rotation, &[[0.0; 3]; 3], &[[0.0; 3]; 3], &self.rotation);
         let source_drift = mat6_mul(&mat6_mul(&turn_by, &between(self.keyframe, current.keyframe, source)), &transpose6(&turn_by));
@@ -738,10 +735,10 @@ impl Placement {
 /// A world correction's covariance (`Edge` order, translation at the point `at`) from its information about
 /// p -> p + ω x p + τ, plus the grid floor (`closure_noise`): at `at` the correction is (ω, τ - [at]x ω) = K (ω, τ), so the
 /// information there is K⁻ᵀ I K⁻¹ with K⁻¹ = [[I, 0], [[at]x, I]].
-fn covariance_at(information: &Mat6, floor: &[f64; 6], at: &Vec3, components: [f64; 2]) -> Option<Mat6> {
+fn covariance_at(information: &Mat6, floor: &[f64; 6], at: &Vec3) -> Option<Mat6> {
     let back = blocks6(&mat3::identity(), &[[0.0; 3]; 3], &mat3::skew(at), &mat3::identity());
     let moved = mat6_mul(&mat6_mul(&transpose6(&back), information), &back);
-    Some(crate::closure_check::connection_fit::calibrated(closure_noise(&moved, floor)?, components)?.covariance)
+    Some(closure_noise(&moved, floor)?.covariance)
 }
 
 /// The rotation vector (axis x angle) of a rotation matrix.

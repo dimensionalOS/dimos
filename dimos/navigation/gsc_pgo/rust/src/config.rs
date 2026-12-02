@@ -16,7 +16,7 @@
 //! and the deterministic-mode job estimates (`DeterministicConfig`).
 
 /// Everything robot- and sensor-specific: what the user states about the odometry, the lidar range tables the odometry
-/// error estimate can follow instead, and how far to distrust an ICP fit's covariance (`IcpDistrust`). The rest of `Config` is the method.
+/// error estimate can follow instead. The rest of `Config` is the method.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(
     feature = "native",
@@ -26,7 +26,6 @@
 pub struct RobotCalibration {
     pub odometry_error_estimate: OdometryErrorEstimateTable,
     pub lidar_range: crate::odometry_error_estimate::lidar_range::LidarRangeConfig,
-    pub icp_distrust: IcpDistrust,
 }
 
 /// The stated odometry error estimate: drift random walk per source (xy, z, yaw, tilt), sd per sqrt m travelled and per
@@ -61,32 +60,6 @@ impl Default for OdometryErrorEstimateTable {
             tilt_per_sqrt_m: 6.91e-4,
             tilt_per_sqrt_rad: 3.3e-3,
         }
-    }
-}
-
-/// How much larger a closure's real error variance is than its ICP fit's covariance claims, per block: the rotation
-/// block's variance x `rotation`, the translation block's x `translation` (S C S, `connection_fit::calibrated`); the
-/// starting value, refined live. Starting value's rule: fit offline on every recording's committed closures
-/// (benchmark/fit_closure_variance.py): for each pair overlapping in both ends, closure j's residual predicted from closure i through the odometry, d; each
-/// block's k is where the median over pairs of d_b^T (k (1 - rho)(F_i + F_j)_b + O_b)^-1 d_b equals chi-square(3)'s
-/// median (F: fit covariances, O: the odometry between their ends, rho: `shared_scans`). It reads every committed
-/// closure before any GNC verdict and no solve residual, so GNC's cutoff does not truncate it; the median holds with up
-/// to half the pairs from wrong places. Pooled over the 2026-11-30 battery's 17 recordings (2807 pairs): rotation 21.4
-/// (leave-one-recording-out 17.8-25.0), translation 0.714 (0.68-0.78).
-#[derive(Debug, Clone)]
-#[cfg_attr(
-    feature = "native",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(default, deny_unknown_fields)
-)]
-pub struct IcpDistrust {
-    pub rotation: f64,
-    pub translation: f64,
-}
-
-impl Default for IcpDistrust {
-    fn default() -> IcpDistrust {
-        IcpDistrust { rotation: 21.4, translation: 0.714 }
     }
 }
 
@@ -202,11 +175,6 @@ impl Config {
     pub fn fit_job_width(&self) -> f64 {
         let jobs = (self.fast_match_workers + self.verification_workers).max(1) as f64;
         (self.deterministic_config.parallel_fit_width / jobs).max(1.0)
-    }
-    /// (rotation, translation) variance components on a fit's covariance (`connection_fit::calibrated`).
-    pub fn closure_fit_components(&self) -> [f64; 2] {
-        let k = &self.robot_calibration.icp_distrust;
-        [k.rotation, k.translation]
     }
     /// Whether every LET job is held to its estimate (`Mode::Deterministic`).
     pub fn deterministic(&self) -> bool {

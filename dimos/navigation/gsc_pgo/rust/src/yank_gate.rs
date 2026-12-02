@@ -67,14 +67,14 @@ impl ClosureSearch {
 
     /// The yank (stdevs) an alignment `icp` of the source onto keyframe `place` makes, as `score_candidate` takes the
     /// target's: its measured offset from the graph's, against the graph's covariance there (`graph_covariance`) plus
-    /// the fit's translation covariance; None for a fit without a covariance (no measurement).
+    /// the closure's translation covariance (`measured_noise`); None for a fit without a covariance (no measurement).
     pub(crate) fn place_yank_stdevs(
         &self,
         place: usize,
         icp: &crate::closure_check::connection_fit::IcpResult,
         graph_covariance: &mat3::Mat3,
     ) -> Option<f64> {
-        let noise = self.measured_noise_onto(place, icp)?;
+        let noise = self.measured_noise(icp)?;
         let rotation = self.key_poses.rotation(place);
         let block: mat3::Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
         let closure = mat3::mat_mul(&mat3::mat_mul(&rotation, &block), &mat3::transpose(&rotation));

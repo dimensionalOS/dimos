@@ -25,7 +25,7 @@ use crate::solve::Mat6;
 use crate::state::GscPgo;
 
 /// Keyframe `source` fit onto keyframe `source - 1`: the measured relative pose (target -> source, the closure edge's
-/// form), the raw fit covariance (fit + grid floor, before `icp_distrust`), and the fit's iterations and stop.
+/// form), the fit's own covariance (fit + grid floor), and the fit's iterations and stop.
 pub struct NeighbourFit {
     pub source: usize,
     pub rotation: Mat3,

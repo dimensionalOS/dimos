@@ -696,10 +696,9 @@ fn run() -> Result<(), String> {
         pgo.buffer_drops().1,
         pgo.closure_search_wait_s(),
     );
-    // robot_calibration as stated, beside the learned odometry error estimate (a.json odometry_drift)
-    let [rotation, translation] = config.pgo.closure_fit_components();
+    // the learned odometry error estimate (a.json odometry_drift)
     eprintln!(
-        "pgo-eval: robot_calibration.icp_distrust stated rotation {rotation} translation {translation}; odometry error estimate for the next run {:?} (measured {:?})",
+        "pgo-eval: odometry error estimate for the next run {:?} (measured {:?})",
         output.odometry_drift, output.odometry_drift_measured
     );
     if let Some(range_m) = pgo.lidar_range_estimate_m() {

@@ -114,7 +114,7 @@ fn main() {
     let rho = |a: &Edge, b: &Edge| dimos_gsc_pgo::solve::shared_scans((a.from, a.to), (b.from, b.to), half);
     // `--pair-estimate`: each pair of committed closures that overlap directly (both ends within the span) and have
     // different sources, as one JSON line: d = closure j's residual predicted from closure i through the odometry, the
-    // two fit covariances summed, the odometry steps' variances between the ends, and their shared-scan correlation
+    // two closure covariances summed, the odometry steps' variances between the ends, and their shared-scan correlation
     if args.iter().any(|a| a == "--pair-estimate") {
         let last: serde_json::Value = std::fs::read_to_string(run.join("solve.jsonl")).unwrap().lines().last().map(|l| serde_json::from_str(l).unwrap()).unwrap();
         let stated: [[f64; 2]; 4] = serde_json::from_value(last["odometry_error_estimate"].clone()).unwrap();
@@ -147,12 +147,7 @@ fn main() {
                 let source_j = (mat3::mat_mul(&source_i.0, &step_r), mat3::add(&source_i.1, &mat3::mat_vec(&source_i.0, &step_t)));
                 let d = dimos_gsc_pgo::solve::residuals::edge_residual(b, (&tj.0, &tj.1), (&source_j.0, &source_j.1));
                 let (ca, cb) = (a.covariance(), b.covariance());
-                // the fit covariance itself: a run since the calibration logs it x the run's components, taken back out
-                let [kr, kt] = config.closure_fit_components();
-                let s = |i: usize| if i < 3 { kr.sqrt() } else { kt.sqrt() };
-                let fit: Vec<Vec<f64>> = (0..6)
-                    .map(|r| (0..6).map(|q| (ca[r][q] + cb[r][q]) / (s(r) * s(q))).collect())
-                    .collect();
+                let fit: Vec<Vec<f64>> = (0..6).map(|r| (0..6).map(|q| ca[r][q] + cb[r][q]).collect()).collect();
                 let (vs, vt) = (between(a.to, b.to), between(a.from, b.from));
                 let odo: Vec<f64> = (0..6).map(|k| vs[k] + vt[k]).collect();
                 println!("{{\"i\":{i},\"j\":{j},\"d\":{:?},\"fit\":{:?},\"odo\":{:?},\"rho\":{}}}", d, fit, odo, rho(a, b));

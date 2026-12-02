@@ -202,10 +202,10 @@ impl ClosureSearch {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
         }
         // a fit without a covariance (under 7 residuals) is no measurement
-        let Some(noise) = self.measured_noise(&icp) else {
+        let (Some(noise), Some(fit_noise)) = (self.measured_noise(&icp), self.fit_noise(&icp)) else {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
         };
-        if self.degenerate(&noise, &mut diag) {
+        if self.degenerate(&fit_noise, &mut diag) {
             return SearchStage::Done(rejected(diag, "degeneracy_reject", timing));
         }
         // the closure's translation covariance in world axes, as the graph takes it (`measured_noise`)

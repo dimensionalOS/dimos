@@ -16,7 +16,7 @@
 //! source scan onto the target submap, its fitness and likelihood ratio).
 
 use fit_information::fit_information;
-pub(crate) use fit_information::{calibrated, closure_noise, fit_structure, fit_structure_on, quantization_floor, weakest_translation_sd};
+pub(crate) use fit_information::{closure_noise, fit_structure, fit_structure_on, quantization_floor, weakest_translation_sd};
 pub use fit_information::{FitStructure, FIT_STRUCTURE_LADDER};
 pub(crate) use likelihood::least_spread_direction;
 
