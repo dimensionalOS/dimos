@@ -20,7 +20,7 @@ Only ``main`` takes ``cmd_vel`` from outside its namespace, so what drives one G
 """
 
 from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
-from dimos.core.hardware_module import Mount
+from dimos.hardware.hardware_module import Mount
 from dimos.robot.unitree.g1.body_sim import G1_ODOM_TF, G1BodySim
 from dimos.robot.unitree.g1.walker import G1Walker
 from dimos.sim2.camera import SimCamera
