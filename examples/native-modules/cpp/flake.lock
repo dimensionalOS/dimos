@@ -1,20 +1,19 @@
 {
   "nodes": {
-    "dimos-messages": {
+    "dimos-lcm": {
       "flake": false,
       "locked": {
-        "dir": "dimos/messages/cpp",
-        "lastModified": 1796248359,
-        "narHash": "sha256-wGJuGaZWP11eE5o/BOJriDy0xNr1z8f/Ynis5fArJN8=",
+        "lastModified": 1782118008,
+        "narHash": "sha256-z88X38ZM3vr1eneG1CkJ4GAGWBW3JYWPEX/2x7aRVJI=",
         "owner": "dimensionalOS",
-        "repo": "dimos",
-        "rev": "51eed5362ecddfc9d932498b3c6a1c7db3f99c3c",
+        "repo": "dimos-lcm",
+        "rev": "0a1c24710ce2f7a569e1673617102cc5254a75e2",
         "type": "github"
       },
       "original": {
-        "dir": "dimos/messages/cpp",
         "owner": "dimensionalOS",
-        "repo": "dimos",
+        "ref": "main",
+        "repo": "dimos-lcm",
         "type": "github"
       }
     },
@@ -29,11 +28,11 @@
       },
       "locked": {
         "dir": "native/cpp",
-        "lastModified": 1792452883,
-        "narHash": "sha256-7HWaDC9KHTTpMr3bQTqAc6B7RuVq+dSrT58XWKM7hBc=",
+        "lastModified": 1796246948,
+        "narHash": "sha256-oQCpVHpOgKvfW8tWtsH7Mozjry7WUSHB9QXT57aW4LM=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "502b697763f8aef12f073900a948e66eeb4b8b1e",
+        "rev": "833a7c2aeca320fcb836f3a958963d684f4d8f5c",
         "type": "github"
       },
       "original": {
@@ -191,7 +190,7 @@
     },
     "root": {
       "inputs": {
-        "dimos-messages": "dimos-messages",
+        "dimos-lcm": "dimos-lcm",
         "dimos-native-cpp": "dimos-native-cpp",
         "flake-utils": [
           "dimos-native-cpp",
