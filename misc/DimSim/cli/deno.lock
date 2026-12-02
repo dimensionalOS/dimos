@@ -3,6 +3,7 @@
   "specifiers": {
     "jsr:@antim/dimsim@*": "0.1.27",
     "jsr:@dimos/msgs@~0.1.4": "0.1.4",
+    "jsr:@robotics/zenoh-deno@~0.1.3": "0.1.3",
     "jsr:@std/cli@^1.0.27": "1.0.27",
     "jsr:@std/encoding@^1.0.10": "1.0.10",
     "jsr:@std/fmt@^1.0.9": "1.0.9",
@@ -30,6 +31,9 @@
     },
     "@dimos/msgs@0.1.4": {
       "integrity": "564bc30b4bc41a562c296c257a15055283ca0cbd66d0627991ede5295832d0c4"
+    },
+    "@robotics/zenoh-deno@0.1.3": {
+      "integrity": "2a5c43f59bd591c8df60b9f95591366e82c6b5e7845f1d5b9686655d362c9c8f"
     },
     "@std/cli@1.0.27": {
       "integrity": "eba97edd0891871a7410e835dd94b3c260c709cca5983df2689c25a71fbe04de"
@@ -106,6 +110,7 @@
   "workspace": {
     "dependencies": [
       "jsr:@dimos/msgs@~0.1.4",
+      "jsr:@robotics/zenoh-deno@~0.1.3",
       "jsr:@std/http@1",
       "jsr:@std/path@1",
       "npm:@dimforge/rapier3d-compat@0.14",

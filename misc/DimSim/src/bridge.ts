@@ -9,7 +9,7 @@
  *   wsDepth    → /depth_image
  *
  * Sensor messages are LCM-encoded binary packets using @dimos/msgs, sent over
- * WebSocket to the bridge server which relays them to dimos via LCM/UDP.
+ * WebSocket to the bridge server which relays them to dimos over zenoh.
  */
 
 // @ts-ignore — CDN import (runs in browser, no Deno/Node type resolution)
@@ -207,7 +207,7 @@ export class DimosBridge {
 
   _startPublishing(): void {
     // Images default 5 Hz (configurable via rates.images).
-    // Odom and lidar are published server-side via LCM directly.
+    // Odom and lidar are published server-side over zenoh directly.
     if (this.rates.images > 0) {
       this._timers["images"] = setInterval(() => this._publishImages(), this.rates.images);
     }

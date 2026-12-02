@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from dimos.core.global_config import GlobalConfig, TransportBackend, global_config
-from dimos.core.transport import LCMTransport
+from dimos.core.transport import ZenohTransport
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -105,13 +105,13 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
             ),
             "/odom": PoseStamped(ts=42, frame_id="world", position=[1, 2, 0.5]),
         }
-        sources: dict[str, LCMTransport[Any]] = {}
+        sources: dict[str, ZenohTransport[Any]] = {}
         for topic, msg in messages.items():
-            source: LCMTransport[Any] = LCMTransport(topic, type(msg), url=connection.wire_url)
+            source: ZenohTransport[Any] = ZenohTransport(connection.zenoh_key + topic, type(msg))
             source.start()
             stack.callback(source.stop)
             sources[topic] = source
-        wire: LCMTransport[Twist] = LCMTransport("/cmd_vel", Twist, url=connection.wire_url)
+        wire: ZenohTransport[Twist] = ZenohTransport(f"{connection.zenoh_key}/cmd_vel", Twist)
         wire.start()
         stack.callback(wire.stop)
         stack.callback(wire.subscribe(collect_command))
@@ -156,7 +156,7 @@ def test_sim_reaches_the_module_outputs_and_commands_reach_the_sim(
 
 def test_each_connection_has_its_own_bus(simulator: Any) -> None:
     first, second = DimSimConnection(HEADED), DimSimConnection(HEADED)
-    assert first.wire_url != second.wire_url
+    assert first.zenoh_key != second.zenoh_key
     seen, other = threading.Event(), threading.Event()
     with ExitStack() as stack:
         stack.callback(first.stop)
@@ -165,7 +165,7 @@ def test_each_connection_has_its_own_bus(simulator: Any) -> None:
         stack.callback(second.odom_stream().subscribe(lambda _: other.set()).dispose)
         first.start()
         second.start()
-        source: LCMTransport[PoseStamped] = LCMTransport("/odom", PoseStamped, url=first.wire_url)
+        source: ZenohTransport[PoseStamped] = ZenohTransport(f"{first.zenoh_key}/odom", PoseStamped)
         stack.callback(source.stop)
         source.publish(PoseStamped(frame_id="world"))
         assert seen.wait(3)
@@ -290,7 +290,7 @@ def test_a_failed_start_can_be_retried(simulator: Any, mocker: Any) -> None:
         transports.append(transport)
         return transport
 
-    mocker.patch.object(dimsim_connection, "LCMTransport", side_effect=make)
+    mocker.patch.object(dimsim_connection, "ZenohTransport", side_effect=make)
     conn = DimSimConnection(HEADED)
     simulator.start.side_effect = RuntimeError("failed")
     with pytest.raises(RuntimeError, match="failed"):

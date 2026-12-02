@@ -15,14 +15,13 @@ deno run -A --unstable-net cli.ts dev --scene apartment
 
 Both end up with a Vite-built `dist/` and a bridge on port 8090. Same scenes, same browser. The difference is just who's driving the agent.
 
-Driven by dimos, DimSim talks LCM on a private multicast group of its own, set
-through `LCM_DEFAULT_URL` for the simulator process only. `GO2Connection` reads
-the camera, lidar and odometry there and publishes them as its outputs, on
-`--transport zenoh` or `--transport lcm`, and sends `cmd_vel` back. It also
-publishes the tf. The lidar is registered in `world`, so `odom_frame_id` must
-stay `world`. A tool that listens to DimSim's own LCM
-topics needs the private group, printed in the bridge's log line
-`channel "default" LCM on ...`.
+DimSim talks zenoh. Driven by dimos, it joins the stack's zenoh network and
+publishes under keys of its own, `dimos/dimsim/<id>/...`, printed in the
+bridge's log line `channel "default" zenoh on ...`. `GO2Connection` reads the
+camera, lidar and odometry there, publishes them as its outputs, and sends
+`cmd_vel` back. It also publishes the tf. The lidar is registered in `world`,
+so `odom_frame_id` must stay `world`. Run standalone, DimSim publishes on
+dimos's public keys (`dimos/odom/...`).
 
 If you install the CLI globally, replace the `deno run` boilerplate with `dimsim`:
 

@@ -1,10 +1,10 @@
 # DimSim
 
-Browser-based 3D simulator (Three.js + Rapier) plus a Deno bridge that talks LCM/WS to [dimos](https://github.com/dimensionalOS/dimos). Lives inside dimos as `misc/DimSim/`.
+Browser-based 3D simulator (Three.js + Rapier) plus a Deno bridge that talks zenoh to [dimos](https://github.com/dimensionalOS/dimos). Lives inside dimos as `misc/DimSim/`.
 
 ```
 src/        — browser engine (vite-bundled)
-cli/        — Deno CLI + bridge server + headless launcher + LCM vendor
+cli/        — Deno CLI + bridge server + headless launcher
 evals/      — eval harness (browser) + runner (Deno) + rubrics
 scenes/     — user-authored scenes (JS) + per-scene eval workflows
 public/     — static assets (agent GLB, logo)

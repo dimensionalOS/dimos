@@ -20,7 +20,8 @@ import uuid
 
 from reactivex import Observable, Subject
 
-from dimos.core.transport import LCMTransport, PubSubTransport
+from dimos.core.transport import PubSubTransport, ZenohTransport
+from dimos.core.transport_factory import zenoh_prefix
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -35,15 +36,13 @@ logger = setup_logger()
 _WIDTH = 640
 _HEIGHT = 288
 _FOV_DEG = 46
-# LCM's usual UDP port; the multicast group alone sets each simulator apart.
-_LCM_PORT = 7667
 # The bridge publishes odom at 50 Hz from the moment it reports ready, so the
 # first message is a quick end-to-end check that the sim's bus reaches us.
 _FIRST_ODOM_TIMEOUT = 30.0
 
 
 class DimSimConnection:
-    """DimSim on a private LCM bus; GO2Connection publishes what it sends on any transport."""
+    """DimSim on zenoh keys of its own; GO2Connection publishes what it sends as its outputs."""
 
     camera_info_static: CameraInfo = CameraInfo.from_fov(
         fov_deg=_FOV_DEG,
@@ -55,22 +54,20 @@ class DimSimConnection:
 
     def __init__(self, config: DimSimConfig) -> None:
         self.config = config
-        # A multicast group of its own per simulator keeps its LCM topics off the
-        # public ones and off other simulators'.
-        group = uuid.uuid4().bytes
-        self.wire_url = f"udpm://239.{192 + group[0] % 64}.{group[1]}.{group[2]}:{_LCM_PORT}?ttl=0"
-        self._dimsim_process = DimSimProcess(config, lcm_url=self.wire_url)
-        self._cmd_transport: PubSubTransport[Twist] = LCMTransport(
-            "/cmd_vel", Twist, url=self.wire_url
+        # Keys of its own per simulator keep its topics off the public ones and off other simulators'.
+        self.zenoh_key = f"{zenoh_prefix()}dimsim/{uuid.uuid4().hex[:12]}"
+        self._dimsim_process = DimSimProcess(config, zenoh_key=self.zenoh_key)
+        self._cmd_transport: PubSubTransport[Twist] = ZenohTransport(
+            f"{self.zenoh_key}/cmd_vel", Twist
         )
         self._odom: Subject[PoseStamped] = Subject()
         self._video: Subject[Image] = Subject()
         self._lidar: Subject[PointCloud2] = Subject()
         self._lowstate: Subject[Any] = Subject()
         self._inputs: list[tuple[PubSubTransport[Any], Subject[Any]]] = [
-            (LCMTransport("/odom", PoseStamped, url=self.wire_url), self._odom),
-            (LCMTransport("/color_image", Image, url=self.wire_url), self._video),
-            (LCMTransport("/lidar", PointCloud2, url=self.wire_url), self._lidar),
+            (ZenohTransport(f"{self.zenoh_key}/odom", PoseStamped), self._odom),
+            (ZenohTransport(f"{self.zenoh_key}/color_image", Image), self._video),
+            (ZenohTransport(f"{self.zenoh_key}/lidar", PointCloud2), self._lidar),
         ]
         self._first_odom = threading.Event()
         # Set by stop() to cut a start short.
@@ -101,7 +98,7 @@ class DimSimConnection:
                     resources.callback(transport.subscribe(subject.on_next))
                 first = self._odom.subscribe(lambda _: self._first_odom.set())
                 resources.callback(first.dispose)
-                # Stop the producer before detaching subscribers or closing LCM.
+                # Stop the producer before detaching subscribers or closing zenoh.
                 resources.callback(self._dimsim_process.stop)
                 try:
                     self._dimsim_process.start(self._stopping)
@@ -119,7 +116,7 @@ class DimSimConnection:
                     if not got_odom:
                         raise TimeoutError(
                             f"DimSim reported ready but no /odom arrived within "
-                            f"{_FIRST_ODOM_TIMEOUT:.0f} s on its bus {self.wire_url}."
+                            f"{_FIRST_ODOM_TIMEOUT:.0f} s on {self.zenoh_key}/odom."
                         )
                     self._resources = resources.pop_all()
                     self._command_ready = True

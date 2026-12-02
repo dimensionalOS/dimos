@@ -172,7 +172,7 @@ async function main() {
   const stop = () => shutdown ??= (async () => {
     try {
       await browsers.close();
-      // The bridge owns long-lived HTTP/LCM sockets and physics timers.
+      // The bridge owns long-lived HTTP/zenoh sockets and physics timers.
       // Once Chromium is reaped, exiting releases those process resources.
       Deno.exit(0);
     } catch (error) {
@@ -261,7 +261,7 @@ async function run(browsers: BrowserLifecycle) {
     console.log(`[dimsim] Dev mode — scene: ${scene}, port: ${port}${headless ? " (headless)" : ""}${channels ? ` (${numChannels} channels)` : ""}`);
     console.log(`[dimsim] Serving from: ${distDir}`);
 
-    // LCM bridge is always active in dev mode (unlike eval --headless which disables it)
+    // The zenoh bridge is always active in dev mode (unlike eval --headless which disables it)
     startBridgeServer({
       port, distDir, scene, headless, channels,
       sensorRates: Object.keys(sensorRates).length > 0 ? sensorRates : undefined,
@@ -276,7 +276,7 @@ async function run(browsers: BrowserLifecycle) {
         const url = `http://localhost:${port}`;
         await launchMultiPage(browsers, { url, numPages: numChannels, render, timeout: 120_000 });
         await new Promise((r) => setTimeout(r, 3000));
-        console.log(`[dimsim] ${numChannels} headless pages ready. LCM bridge active.`);
+        console.log(`[dimsim] ${numChannels} headless pages ready. Zenoh bridge active.`);
       } else {
         console.log("[dimsim] Launching headless browser...");
         const url = `http://localhost:${port}`;
@@ -287,7 +287,7 @@ async function run(browsers: BrowserLifecycle) {
         );
         await launchHeadless(browsers, { url, timeout: headlessTimeout, render });
         await new Promise((r) => setTimeout(r, 3000));
-        console.log("[dimsim] Headless browser ready. LCM bridge active.");
+        console.log("[dimsim] Headless browser ready. Zenoh bridge active.");
       }
     } else {
       console.log(`[dimsim] Open http://localhost:${port} in your browser`);

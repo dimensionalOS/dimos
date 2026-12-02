@@ -6,32 +6,29 @@
  * - One control WebSocket plus multiple sensor WebSockets.
  *   Separate TCP streams so large sensor data never blocks real-time odom
  *   or other sensor streams.
- * - LCM multicast relay (WS ↔ LCM)
+ * - Zenoh relay (WS → zenoh), on dimos's key layout
  * - Per-channel isolation for multi-page parallel evals
  * - Static file server for the pre-built DimSim frontend (dist/)
- * - Uses vendored LCM transport with joinMulticastV4 fix
  */
 
-import { LCM } from "../vendor/lcm/lcm.ts";
-import { parseUrl } from "../vendor/lcm/url.ts";
+// The browser frames its sensor messages as LCM packets on the WebSocket; only the framing is LCM.
 import { decodePacket } from "../vendor/lcm/transport.ts";
-import { MAGIC_SHORT, SHORT_HEADER_SIZE } from "../vendor/lcm/types.ts";
 import { serveDir } from "@std/http/file-server";
 import { ServerLidar } from "./lidar.ts";
 import { ServerPhysics } from "./physics.ts";
+import { ZenohBus } from "./zenoh_bus.ts";
 
 // Magic prefix for Rapier world snapshot (ASCII "DSSN")
 const SNAPSHOT_MAGIC = 0x4453534E;
 
-// Honor LCM_DEFAULT_URL (the env var liblcm itself uses) so callers such as
-// pytest sessions can point the bridge at their private bus.
-function envLcmUrl(): string {
-  const q = Deno.permissions.querySync({ name: "env", variable: "LCM_DEFAULT_URL" });
-  return q.state === "granted" ? (Deno.env.get("LCM_DEFAULT_URL") ?? "") : "";
+// dimos sets both: its zenoh session settings (JSON) and the key this sim publishes under.
+// Standalone, the sim is a peer with zenoh's defaults on dimos's public keys.
+function envGet(name: string): string {
+  const q = Deno.permissions.querySync({ name: "env", variable: name });
+  return q.state === "granted" ? (Deno.env.get(name) ?? "") : "";
 }
-const envLcm = parseUrl(envLcmUrl());
-const DEFAULT_LCM_PORT = envLcm.port;
-const DEFAULT_LCM_HOST = envLcm.host;
+const ZENOH_SETTINGS: Record<string, unknown> = JSON.parse(envGet("DIMSIM_ZENOH_CONFIG") || "{}");
+const ZENOH_BASE_KEY = envGet("DIMSIM_ZENOH_KEY") || "dimos";
 
 const SCENE_MIME: Record<string, string> = {
   js: "application/javascript; charset=utf-8",
@@ -62,14 +59,13 @@ export interface BridgeServerOptions {
   cameraFov?: number;
 }
 
-/** Per-channel state: each channel gets its own LCM, physics, lidar, and WS client sets. */
+/** Per-channel state: each channel gets its own zenoh keys, physics, lidar, and WS client sets. */
 interface ChannelState {
   name: string;
   controlClients: Set<WebSocket>;
   activeControlClient: WebSocket | null;
   sensorClients: Set<WebSocket>;
-  lcm: LCM | null;
-  sentSeqs: Set<number>;
+  bus: ZenohBus | null;
   serverLidar: ServerLidar | null;
   serverPhysics: ServerPhysics | null;
   embodiment: Record<string, any> | null;
@@ -150,43 +146,21 @@ export async function startBridgeServer(options: BridgeServerOptions) {
 
   for (let i = 0; i < channelNames.length; i++) {
     const name = channelNames[i];
-    const lcmPort = DEFAULT_LCM_PORT + i;
-    const lcmUrl = `udpm://${DEFAULT_LCM_HOST}:${lcmPort}?ttl=0`;
     const state: ChannelState = {
       name,
       controlClients: new Set(),
       activeControlClient: null,
       sensorClients: new Set(),
-      lcm: null,
-      sentSeqs: new Set(),
+      bus: null,
       serverLidar: null,
       serverPhysics: null,
       embodiment: null,
     };
 
     if (!evalOnly) {
-      state.lcm = new LCM(lcmUrl);
-      await state.lcm.start();
-      console.log(`[bridge] channel "${name || "default"}" LCM on ${lcmUrl}`);
-
-      // LCM → WS: forward external packets to this channel's active control client
-      state.lcm.subscribePacket((packet: Uint8Array) => {
-        if (packet.length < 8) return;
-        const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
-        const magic = view.getUint32(0, false);
-        if (magic !== MAGIC_SHORT) return;
-
-        const seq = view.getUint32(4, false);
-        if (state.sentSeqs.has(seq)) {
-          state.sentSeqs.delete(seq);
-          return;
-        }
-        if (state.sentSeqs.size > 1000) state.sentSeqs.clear();
-
-        const copy = packet.slice();
-        const client = state.activeControlClient;
-        if (client && client.readyState === WebSocket.OPEN) client.send(copy);
-      });
+      const baseKey = name ? `${ZENOH_BASE_KEY}/${name}` : ZENOH_BASE_KEY;
+      state.bus = await ZenohBus.open(ZENOH_SETTINGS, baseKey);
+      console.log(`[bridge] channel "${name || "default"}" zenoh on ${baseKey}/**`);
     }
 
     channelMap.set(name, state);
@@ -209,7 +183,7 @@ export async function startBridgeServer(options: BridgeServerOptions) {
   ): Promise<void> {
     if (chState.serverLidar) { chState.serverLidar.stop(); chState.serverLidar = null; }
     if (chState.serverPhysics) { chState.serverPhysics.stop(); chState.serverPhysics = null; }
-    if (!chState.lcm) return;
+    if (!chState.bus) return;
 
     try {
       const RAPIER = await import("@dimforge/rapier3d-compat");
@@ -227,12 +201,12 @@ export async function startBridgeServer(options: BridgeServerOptions) {
       // Single canonical "physics live" marker — test fixtures grep for this.
       console.log(`[bridge:${chState.name || "default"}] ready`);
 
-      chState.serverPhysics = new ServerPhysics(chState.lcm, world, RAPIER, chState.sentSeqs, chState.embodiment ?? undefined);
+      chState.serverPhysics = new ServerPhysics(chState.bus, world, RAPIER, chState.embodiment ?? undefined);
       if (spawnPos) {
         chState.serverPhysics.setPosition(spawnPos.x, spawnPos.y, spawnPos.z);
       }
 
-      chState.serverLidar = new ServerLidar(chState.lcm, world, RAPIER, chState.sentSeqs, chState.embodiment ?? undefined, sensorRates?.lidar);
+      chState.serverLidar = new ServerLidar(chState.bus, world, RAPIER, chState.embodiment ?? undefined, sensorRates?.lidar);
       chState.serverLidar.setExcludeBody(chState.serverPhysics.getBody());
 
       chState.serverPhysics.setOnPoseUpdate((x, y, z, yaw) => {
@@ -291,7 +265,7 @@ export async function startBridgeServer(options: BridgeServerOptions) {
         } | null = null;
 
         socket.onmessage = (event: MessageEvent) => {
-          if (!(event.data instanceof ArrayBuffer) || !chState.lcm) return;
+          if (!(event.data instanceof ArrayBuffer) || !chState.bus) return;
           const packet = new Uint8Array(event.data);
 
           // While reassembling a chunked snapshot, treat every binary frame
@@ -350,8 +324,7 @@ export async function startBridgeServer(options: BridgeServerOptions) {
           try {
             const decoded = decodePacket(packet);
             if (decoded && decoded.type === "small") {
-              chState.sentSeqs.add(chState.lcm.getNextSeq());
-              chState.lcm.publishRaw(decoded.channel, decoded.data).catch(() => {});
+              chState.bus.publishRaw(decoded.channel, decoded.data).catch(() => {});
             }
           } catch { /* ignore */ }
           if (PROFILE) {
@@ -423,7 +396,7 @@ export async function startBridgeServer(options: BridgeServerOptions) {
             }
             return;
           }
-          if (!(event.data instanceof ArrayBuffer) || !chState.lcm) return;
+          if (!(event.data instanceof ArrayBuffer) || !chState.bus) return;
           if (chState.activeControlClient !== socket) return;
           const packet = new Uint8Array(event.data);
           try {
@@ -433,8 +406,7 @@ export async function startBridgeServer(options: BridgeServerOptions) {
                 return;
               }
 
-              chState.sentSeqs.add(chState.lcm.getNextSeq());
-              chState.lcm.publishRaw(decoded.channel, decoded.data).catch(() => {});
+              chState.bus.publishRaw(decoded.channel, decoded.data).catch(() => {});
             }
           } catch { /* ignore */ }
         };
@@ -487,15 +459,10 @@ export async function startBridgeServer(options: BridgeServerOptions) {
   const channelInfo = channelNames.length > 1
     ? ` (${channelNames.length} channels: ${channelNames.join(", ")})`
     : "";
-  console.log(`[bridge] :${port}${evalOnly ? " (eval-only)" : " (LCM bridge)"}${channelInfo}`);
+  console.log(`[bridge] :${port}${evalOnly ? " (eval-only)" : " (zenoh bridge)"}${channelInfo}`);
 
-  // Run all LCM instances
-  const lcmInstances = [...channelMap.values()].map(s => s.lcm).filter(Boolean) as LCM[];
-  if (lcmInstances.length > 0) {
-    await Promise.all(lcmInstances.map(l => l.run()));
-  } else {
-    await new Promise(() => {});
-  }
+  // Serve until the process exits; zenoh delivers on its own threads.
+  await new Promise(() => {});
 }
 
 if (import.meta.main) {

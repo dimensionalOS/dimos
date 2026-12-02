@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 from pathlib import Path
 import re
@@ -21,6 +22,7 @@ import time
 from typing import IO
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.protocol.service.zenohservice import ZenohConfig
 from dimos.simulation.dimsim.config import DIMSIM_DIR, DimSimConfig
 from dimos.simulation.dimsim.deno_utils import ensure_playwright_chromium
 from dimos.utils.deno import ensure_deno
@@ -37,10 +39,10 @@ _READY_LINE = re.compile(r"^\[bridge:[^\]]*\] ready$")
 
 
 class DimSimProcess:
-    def __init__(self, config: DimSimConfig, *, lcm_url: str | None = None) -> None:
+    def __init__(self, config: DimSimConfig, *, zenoh_key: str | None = None) -> None:
         self.config = config
-        # The simulator's own LCM bus; None for the default one.
-        self.lcm_url = lcm_url
+        # The zenoh key the simulator publishes under; None for dimos's public keys.
+        self.zenoh_key = zenoh_key
         self.process: subprocess.Popen[bytes] | None = None
         self._ready = threading.Event()
         # A stop and a cancelled start's cleanup may stop it at once.
@@ -94,9 +96,10 @@ class DimSimProcess:
         if cancel is not None and cancel.is_set():
             return
         self._ready.clear()
-        env = os.environ.copy()
-        if self.lcm_url is not None:
-            env["LCM_DEFAULT_URL"] = self.lcm_url
+        # The simulator joins the stack's zenoh network with the stack's own settings.
+        env = {**os.environ, "DIMSIM_ZENOH_CONFIG": json.dumps(ZenohConfig().to_wire())}
+        if self.zenoh_key is not None:
+            env["DIMSIM_ZENOH_KEY"] = self.zenoh_key
         self.process = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
         )

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+import json
 import os
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import time
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.protocol.service.zenohservice import ZenohConfig
 from dimos.simulation.dimsim import dimsim_process
 from dimos.simulation.dimsim.config import DimSimConfig
 from dimos.simulation.dimsim.dimsim_process import DimSimProcess
@@ -51,7 +53,7 @@ def fake_dimsim() -> Iterator[Callable[[str], DimSimProcess]]:
 def test_ready_line_unblocks(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
     proc = fake_dimsim(
         "import time\n"
-        "print('[bridge] :8090 (LCM bridge)')\n"
+        "print('[bridge] :8090 (zenoh bridge)')\n"
         "print('[bridge:default] ready')\n"
         "time.sleep(30)\n"
     )
@@ -70,21 +72,19 @@ def test_silent_process_times_out(fake_dimsim: Callable[[str], DimSimProcess]) -
         proc.wait_until_ready(timeout=0.6)
 
 
-def test_lcm_url_reaches_only_the_child(
-    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("LCM_DEFAULT_URL", "udpm://239.255.76.67:7667?ttl=0")
+def test_zenoh_settings_reach_only_the_child(mocker: MockerFixture) -> None:
     mocker.patch.object(dimsim_process, "_check_lfs_stubs")
     mocker.patch.object(dimsim_process, "ensure_deno", return_value="deno")
     launch = mocker.patch("subprocess.Popen")
     mocker.patch.object(DimSimProcess, "_start_log_reader")
-    wire_url = "udpm://239.200.1.2:8090?ttl=0"
-    proc = DimSimProcess(DimSimConfig(headless=False), lcm_url=wire_url)
+    proc = DimSimProcess(DimSimConfig(headless=False), zenoh_key="dimos/dimsim/abc")
 
     proc.start()
 
-    assert launch.call_args.kwargs["env"]["LCM_DEFAULT_URL"] == wire_url
-    assert os.environ["LCM_DEFAULT_URL"] == "udpm://239.255.76.67:7667?ttl=0"
+    env = launch.call_args.kwargs["env"]
+    assert env["DIMSIM_ZENOH_KEY"] == "dimos/dimsim/abc"
+    assert json.loads(env["DIMSIM_ZENOH_CONFIG"]) == ZenohConfig().to_wire()
+    assert "DIMSIM_ZENOH_KEY" not in os.environ
 
 
 def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:

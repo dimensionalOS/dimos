@@ -2,7 +2,7 @@
  * Server-side LiDAR raycasting using Rapier physics world snapshot.
  *
  * Runs 20K Fibonacci-sphere raycasts at 5 Hz on the Deno bridge server,
- * encodes PointCloud2 via @dimos/msgs, and publishes directly to LCM —
+ * encodes PointCloud2 via @dimos/msgs, and publishes directly to zenoh —
  * no WebSocket hop needed.
  */
 
@@ -10,7 +10,7 @@ import {
   sensor_msgs,
   std_msgs,
 } from "@dimos/msgs";
-import type { LCM } from "../vendor/lcm/lcm.ts";
+import type { ZenohBus } from "./zenoh_bus.ts";
 
 // -- Lidar constants (must match engine.js) -----------------------------------
 const NUM_POINTS = 15000;
@@ -102,10 +102,9 @@ export class ServerLidar {
   // Resolved once at module load; hot-path callers should not Deno.env.get every scan.
   static readonly PROFILE = Deno.env.get("DIMSIM_PROFILE_PHYSICS") === "1";
 
-  private lcm: LCM;
+  private bus: ZenohBus;
   private world: any; // RAPIER.World
   private RAPIER: any;
-  private sentSeqs: Set<number>; // echo filter shared with bridge server
   private timer: ReturnType<typeof setInterval> | null = null;
   private scanCount = 0;
   private logN = 0;
@@ -126,12 +125,11 @@ export class ServerLidar {
   private ray: any; // Reusable Ray object (avoids 20k allocations per scan)
   private rateMs: number; // publish interval (ms); from --lidar-rate, else RATE_MS default
 
-  constructor(lcm: LCM, rapierWorld: any, RAPIER: any, sentSeqs: Set<number>, embodiment?: LidarEmbodimentConfig, rateMs?: number) {
-    this.lcm = lcm;
+  constructor(bus: ZenohBus, rapierWorld: any, RAPIER: any, embodiment?: LidarEmbodimentConfig, rateMs?: number) {
+    this.bus = bus;
     this.rateMs = rateMs && rateMs > 0 ? rateMs : RATE_MS;
     this.world = rapierWorld;
     this.RAPIER = RAPIER;
-    this.sentSeqs = sentSeqs;
     this.ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
 
     const halfH = embodiment?.halfHeight ?? DEFAULT_HALF_HEIGHT;
@@ -214,7 +212,7 @@ export class ServerLidar {
       const raycastStart = profile ? performance.now() : 0;
 
       for (let i = 0; i < NUM_POINTS; i++) {
-        // Yield between chunks so physics ticks and LCM I/O interleave with
+        // Yield between chunks so physics ticks and zenoh I/O interleave with
         // the scan instead of stalling behind it.
         if (i > 0 && i % RAYCAST_CHUNK === 0) await _yieldLoop();
         // Fibonacci direction (pre-rotated to camera-local) with per-scan golden angle jitter.
@@ -302,10 +300,8 @@ export class ServerLidar {
         is_dense: true,
       });
 
-      // Mark seq for echo filtering (prevent server re-forwarding to browser WS)
-      this.sentSeqs.add(this.lcm.getNextSeq());
-      // Publish directly to LCM — no WS hop (await so buffer pressure is felt)
-      await this.lcm.publish(CH_LIDAR, msg);
+      // Publish directly to zenoh — no WS hop (await so buffer pressure is felt)
+      await this.bus.publish(CH_LIDAR, msg);
 
       if (profile) {
         const total = performance.now() - scanStart;
