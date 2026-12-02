@@ -18,6 +18,9 @@ import { ServerLidar } from "./lidar.ts";
 import { ServerPhysics } from "./physics.ts";
 import { ZenohBus } from "./zenoh_bus.ts";
 
+// What the browser publishes (src/bridge.ts); anything else is dropped, so a client can't grow the publisher cache.
+const BROWSER_CHANNELS = new Set(["/color_image#sensor_msgs.Image", "/depth_image#sensor_msgs.Image"]);
+
 // Magic prefix for Rapier world snapshot (ASCII "DSSN")
 const SNAPSHOT_MAGIC = 0x4453534E;
 
@@ -324,7 +327,7 @@ export async function startBridgeServer(options: BridgeServerOptions) {
           const t0 = PROFILE ? performance.now() : 0;
           try {
             const { channel, payload } = decodeChannel(packet);
-            chState.bus.publishRaw(channel, payload).catch(() => {});
+            if (BROWSER_CHANNELS.has(channel)) chState.bus.publishRaw(channel, payload).catch(() => {});
           } catch { /* ignore */ }
           if (PROFILE) {
             const dt = performance.now() - t0;
@@ -395,16 +398,6 @@ export async function startBridgeServer(options: BridgeServerOptions) {
             }
             return;
           }
-          if (!(event.data instanceof ArrayBuffer) || !chState.bus) return;
-          if (chState.activeControlClient !== socket) return;
-          const packet = new Uint8Array(event.data);
-          try {
-            const { channel, payload } = decodeChannel(packet);
-            if (chState.serverPhysics && channel === "/odom#geometry_msgs.PoseStamped") {
-              return;
-            }
-            chState.bus.publishRaw(channel, payload).catch(() => {});
-          } catch { /* ignore */ }
         };
       }
 

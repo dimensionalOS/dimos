@@ -48,9 +48,9 @@ const GPU_ARGS = [
   "--ignore-gpu-blocklist",
   "--enable-gpu",
   "--use-gl=angle",
-  // Metal exists only on macOS. Chromium 149 exits when asked for it on Linux,
-  // where ANGLE's default backend (OpenGL) is the right one.
-  ...(Deno.build.os === "darwin" ? ["--use-angle=metal"] : []),
+  // Metal exists only on macOS. On Linux, ANGLE's default backend needs an X display (none over
+  // ssh or in a service), so use EGL on the GPU directly with no window system.
+  ...(Deno.build.os === "darwin" ? ["--use-angle=metal"] : ["--use-angle=gl-egl", "--ozone-platform=headless"]),
   "--in-process-gpu",
   "--disable-gpu-sandbox",
   // Prevent Chrome from throttling timers in headless/background mode
