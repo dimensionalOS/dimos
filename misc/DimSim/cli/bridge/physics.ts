@@ -15,6 +15,7 @@
 import { geometry_msgs, std_msgs } from "@dimos/msgs";
 
 import type { ZenohBus } from "./zenoh_bus.ts";
+import { CH_CMD_VEL, CH_ODOM } from "../../src/channels.ts";
 
 // -- Agent dimensions (must match AiAvatar.js / engine.js) --------------------
 const DEFAULT_AGENT_RADIUS = 0.12;
@@ -117,8 +118,6 @@ function resolveMotionModel(embodiment?: EmbodimentConfig): string {
   return "holonomic";
 }
 
-const CH_ODOM = "/odom#geometry_msgs.PoseStamped";
-const CH_CMD_VEL = "/cmd_vel#geometry_msgs.Twist";
 const CMD_VEL_TIMEOUT_MS = 500;
 
 // -- ServerPhysics ------------------------------------------------------------

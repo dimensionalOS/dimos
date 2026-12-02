@@ -11,6 +11,7 @@ import {
   std_msgs,
 } from "@dimos/msgs";
 import type { ZenohBus } from "./zenoh_bus.ts";
+import { CH_LIDAR } from "../../src/channels.ts";
 
 // -- Lidar constants (must match engine.js) -----------------------------------
 const NUM_POINTS = 15000;
@@ -24,8 +25,6 @@ const V_MAX_RAD = (15 * Math.PI) / 180;
 // M4, ~60-80ms on weaker runners), so at high rates the `publishing` busy-guard
 // drops frames and effective rate sits below the target on slow/CPU-render boxes.
 const RATE_MS = 200; // 5 Hz default
-
-const CH_LIDAR = "/lidar#sensor_msgs.PointCloud2";
 
 // Agent capsule geometry → lidar mount offset (must match engine.js)
 const DEFAULT_HALF_HEIGHT = 0.25;
