@@ -86,20 +86,6 @@ pytest -m self_hosted dimos/path/to/test_something.py
 
 Installation CI runs `scripts/test-install.sh` in fresh Ubuntu 22.04/24.04/26.04 containers on x86_64 and ARM64. On a pull request, library mode builds and installs a wheel from the PR's source distribution. Developer mode installs the checkout. Both render the Go2 graph without an audio server. To check the latest published PyPI package, run the **Test installation script** workflow manually. See [local installation checks](#test-a-checkout-locally).
 
-The application test suite uses pre-built images and cached dependencies. For additional application tests, the
-[misc/fresh-ubuntu-tests/](/misc/fresh-ubuntu-tests/) harness runs its install and test flow inside a fresh, official,
-**unmodified** Ubuntu Desktop 26.04 VM (VirtualBox).
-
-It's intended to be executed locally.
-
-```sh skip
-cd misc/fresh-ubuntu-tests
-
-./vmtest.sh build   # download + verify the official ISO, install, snapshot "golden" (once, ~15-30 min)
-./vmtest.sh run     # clone golden, run the doc flow, report PASS/FAIL
-./vmtest.sh clean   # delete leftover run clones and logs (keeps the ISO + golden VM)
-```
-
 ## Writing tests
 
 Test files live next to the code they test. If you have `dimos/core/pubsub.py`, its tests go in `dimos/core/test_pubsub.py`.
