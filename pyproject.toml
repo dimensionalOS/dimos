@@ -104,7 +104,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "matplotlib>=3.7.1", # Rerun initializes point-cloud colormaps for all streams.
+    "matplotlib>=3.7.1", # PointCloud2 and OccupancyGrid colormaps.
     # Transport Protocols
     "dimos-lcm>=0.1.6",
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
