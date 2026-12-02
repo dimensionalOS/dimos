@@ -100,7 +100,7 @@ def _files(tmp_path: Path) -> HardwareFiles:
 
 
 def _uris(files: HardwareFiles) -> list[str]:
-    """hardware.usda and every file it reaches, walked through the layers it provides."""
+    """root.usda and every file it reaches, walked through the layers it provides."""
     uris, layers = [HARDWARE_USD], [HARDWARE_USD]
     while layers:
         layer = layers.pop()

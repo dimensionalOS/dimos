@@ -78,7 +78,7 @@ def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | No
 
 
 def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> Path:
-    """The local ``hardware.usda`` of the HardwareModule in ``namespace``, with every file it reaches beside it."""
+    """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches beside it."""
     request_topic, response_topic = hardware_file_topics(namespace)
     requests = make_transport(request_topic, String)
     responses = make_transport(response_topic, File)
@@ -109,7 +109,7 @@ class _Fetching:
         self.cache = cache
         self.done = threading.Event()
         self.failure: Exception | None = None
-        # hardware.usda as this fetch received it, and the folder its files are laid out in.
+        # root.usda as this fetch received it, and the folder its files are laid out in.
         self.usd: Path | None = None
         self.tree = cache
         self._publish = publish
@@ -179,7 +179,7 @@ class _Fetching:
         self.done.set()
 
     def _walk(self) -> list[str]:
-        """The uris the tree still needs, from ``hardware.usda`` down through every layer it reaches."""
+        """The uris the tree still needs, from ``root.usda`` down through every layer it reaches."""
         if self.usd is None:
             return [HARDWARE_USD]
         wanted: list[str] = []
