@@ -24,6 +24,7 @@ let
   dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
   lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
   lockNames = map (p: p.name) lockPackages;
+  lockPackage = name: lib.findFirst (p: p.name == name) { } lockPackages;
 
   # wheels link libraries their python deps ship (e.g. torchvision -> torch/lib), outside nix's lib/
   depLibs = final: name: old: lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
@@ -37,6 +38,18 @@ let
         if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
       done
     fi
+    '';
+  } // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isDarwin && lib.any (dep: lib.hasPrefix "cmeel" dep.name) (lockPackage name).dependencies or [ ]) {
+    # cmeel wheels (pin, eigenpy, coal) find each other's dylibs in one shared cmeel.prefix/lib, which nix splits per package
+    postFixup = (old.postFixup or "") + ''
+      find $out \( -name '*.so' -o -name '*.dylib' \) -type f | while read -r file; do
+        changed=""
+        for dir in ${lib.concatMapStringsSep " " (dep: "${final.${dep}}/${python.sitePackages}/cmeel.prefix/lib") (pythonDepsOf final name)}; do
+          # fails (and is skipped) for files that aren't Mach-O
+          if [ -d "$dir" ] && install_name_tool -add_rpath "$dir" "$file" 2>/dev/null; then changed=1; fi
+        done
+        if [ -n "$changed" ]; then ${pkgs.darwin.sigtool}/bin/codesign -f -s - "$file"; fi
+      done
     '';
   };
   so = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;

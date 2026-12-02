@@ -201,7 +201,8 @@
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
         devShell = env: pkgs.mkShell {
-          buildInputs = devPackages ++ [ env ];
+          # first, so its python wins over any a tool brings along
+          buildInputs = [ env ] ++ devPackages;
           shellHook = shellHook env;
         };
         devShells = {
