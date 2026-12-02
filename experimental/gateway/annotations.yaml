@@ -455,6 +455,11 @@ robots:
           title: 'G1 in simulation (navigation)'
           description: 'The simulated G1 with the navigation stack: click a spot and it plans its way there. No robot needed.'
           recommended_config: []
+        g1-sim-nav-episode:
+          title: 'G1 in simulation (nav-bench episode)'
+          description: 'One nav-bench case driven against the simulated G1 navigation stack. Run by dimos nav-bench.'
+          recommended_config: []
+          hidden: true
         unitree-g1:
           title: G1
           description: 'The default G1 stack: onboard sensors, the locomotion SDK and navigation, or GR00T whole-body control under --simulation mujoco.'

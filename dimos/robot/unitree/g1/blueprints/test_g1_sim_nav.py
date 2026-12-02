@@ -16,6 +16,7 @@ from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
 from dimos.core.module import ModuleBase
 from dimos.robot.unitree.g1.blueprints._nav import g1_nav_stack
 from dimos.robot.unitree.g1.blueprints.g1_sim_nav import g1_sim_nav
+from dimos.robot.unitree.g1.blueprints.g1_sim_nav_episode import g1_sim_nav_episode
 from dimos.simulation.g1_sim.world import SIM_G1
 from dimos.spec.utils import Spec
 
@@ -36,3 +37,5 @@ def test_sim_runs_the_g1_navigation_stack_with_one_worker_per_module() -> None:
         assert (_atoms(sim)[name].module, _atoms(sim)[name].kwargs) == (atom.module, atom.kwargs)
         assert _remappings(sim, name) == _remappings(stack, name)
     assert sim.global_config_overrides["n_workers"] == len(sim.active_blueprints)
+    episode = g1_sim_nav_episode.solidify()
+    assert episode.global_config_overrides["n_workers"] == len(episode.active_blueprints)
