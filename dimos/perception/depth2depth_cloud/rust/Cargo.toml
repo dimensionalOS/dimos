@@ -16,7 +16,7 @@ path = "src/bin/depth2depth_cloud.rs"
 [workspace]
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "9e881997597d56f08923c884a696722d39e94de6" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "17cd7d639149a94bb983ea5897b9a615df598864" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
