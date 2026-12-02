@@ -16,7 +16,7 @@ For the running system (module APIs, streams, agent modules and cron jobs), read
 
 For memory, use the existing stream operations. Discover the next operation from the actual object's type and the selected member's signature and docstring with Python `help()` or `inspect`. Check the returned type before treating a query as an observation or a payload as an array. Inspect class members without evaluating lazy properties. Read the installed source when documentation leaves a unit or conversion unresolved.
 
-Evaluate a query once and reuse its results. `materialize()` loads payloads into another store and assigns destination observation metadata; copy original IDs and timestamps first when preserving source provenance. Keep timestamps and coordinate frames in exports. Analysis of point-cloud frames and video belongs in DimOS memory, whose `Space.to_svg()` and `Plot.to_svg()` draw spatial and timeline views.
+Evaluate a query once and reuse its results. `materialize()` loads payloads into another store, where observations get new IDs; copy original IDs into tags first when preserving source provenance. Keep timestamps and coordinate frames in exports. Analysis of point-cloud frames and video belongs in DimOS memory, whose `Space.to_svg()` and `Plot.to_svg()` draw spatial and timeline views.
 
 For recorded evidence, query the supplied memory recording first. Exported images are inspection artifacts. Reuse them only when their source recording and timestamps are known. If a query returns nothing, check its time origin, units and filters against the source stream before searching for other files. Never substitute unrelated filesystem images for missing recording evidence.
 

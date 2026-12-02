@@ -44,6 +44,13 @@ class TestMaterialize:
         assert [o.data for o in materialized] == [0, 20, 40]
         assert [o.data for o in materialized] == [0, 20, 40]
 
+    def test_leaves_source_observations_unchanged(self) -> None:
+        source = make_stream(3, start_ts=0.0)
+        before = [o.id for o in source]
+        materialized = source.after(0.5).materialize()
+        assert [o.id for o in source] == before
+        assert [o.id for o in materialized] == [0, 1]
+
     def test_queryable(self) -> None:
         materialized = make_stream(5, start_ts=0.0).materialize()
         assert [o.data for o in materialized.after(2.0)] == [30, 40]

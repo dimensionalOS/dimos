@@ -563,15 +563,14 @@ class Stream(CompositeResource, Generic[T, O]):
 
         Useful when you need to iterate the same results multiple times
         without re-running the upstream query. Payloads are loaded eagerly.
-        Saving assigns destination IDs and data types to the observations,
-        including references held by the caller. Copy source identity metadata
-        before this call when provenance matters.
+        The returned observations get new IDs; the source observations keep
+        theirs, so copy source IDs into tags first when provenance matters.
         """
         from dimos.memory.store.memory import MemoryStore
 
         mem = MemoryStore()
         target = cast("Stream[T, O]", mem.stream("materialize"))
-        self.save(target).drain()
+        self.map(lambda obs: obs.derive_lazy()).save(target).drain()
         return target
 
     def run(self) -> int:
