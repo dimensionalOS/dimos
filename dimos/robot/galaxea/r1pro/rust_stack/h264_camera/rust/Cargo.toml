@@ -23,7 +23,7 @@ video = "foxglove_msgs.CompressedVideo"
 [dependencies]
 # Not published yet: build against a local checkout with the git url rewrite in module.py's docstring.
 jetson-h264 = { git = "https://github.com/jeff-hykin/jetson-h264", rev = "24b98396ecc53bba6aa79d374c4d5eac073d77fe" }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5eb9e7ae757a82f3481d537a86f3a96884c77fb1" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1212a9bf8c2c16454e54f8be27d6e0b212361e5a" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
