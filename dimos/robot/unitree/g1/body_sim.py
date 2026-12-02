@@ -23,9 +23,6 @@ from dimos.core.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
-from dimos.robot.unitree.g1.g1_tf_publisher import (
-    G1TfPublisherConfig,
-)
 from dimos.sim2.body import SimBody, SimBodyConfig
 from dimos.utils.data import get_data
 
@@ -62,8 +59,6 @@ class G1BodySimConfig(SimBodyConfig):
     kp: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KP))
     kd: tuple[float, ...] | None = Field(default_factory=lambda: tuple(_groot_task().G1_GROOT_KD))
     imu_site: str | None = G1_IMU
-    # The real G1's tf goes out at its mount publisher's rate.
-    tf_rate_hz: float = G1TfPublisherConfig.model_fields["publish_hz"].default
     tf_frames_local: dict[str, str] = {"base_link": G1_BODY}
     odom_frame: str = G1_ODOM_FRAME
 
