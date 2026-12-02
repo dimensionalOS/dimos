@@ -130,7 +130,16 @@ def test_every_file_comes_whole_however_often_it_is_asked_for(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize(
-    "uri", ["/etc/passwd", "../robot.usda", "robot/../../robot.usda", "", "not/provided.obj"]
+    "uri",
+    [
+        "/etc/passwd",
+        "../robot.usda",
+        "robot/../../robot.usda",
+        "",
+        "not/provided.obj",
+        "meshes/hull.obj",
+        "files/../meshes/hull.obj",
+    ],
 )
 def test_a_uri_it_did_not_publish_gets_empty_data(tmp_path: Path, uri: str) -> None:
     files = _files(tmp_path)
@@ -174,7 +183,7 @@ def Xform "robot" (
 }}
 """
     files = HardwareFiles(usd)
-    assert files.reply("hull.obj").data == _HULL
+    assert files.reply("files/hull.obj").data == _HULL
     assert files.reply("omniverse://localhost/Robots/arm.usd").data == b""
 
 
@@ -189,7 +198,7 @@ def Xform "robot"
     }}
 }}
 """
-    assert HardwareFiles(usd).reply("hull.obj").data == _HULL
+    assert HardwareFiles(usd).reply("files/hull.obj").data == _HULL
 
 
 def test_an_empty_file_is_refused_since_empty_means_cannot_provide(tmp_path: Path) -> None:
@@ -202,3 +211,38 @@ def Mesh "hull"
 """
     with pytest.raises(ValueError, match="empty"):
         HardwareFiles(usd)
+
+
+def test_every_file_but_the_root_is_under_files_and_one_called_root_usda_is_not_the_root(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "base").mkdir()
+    (tmp_path / "base" / HARDWARE_USD).write_text('#usda 1.0\ndef Xform "plate"\n{\n}\n')
+    usd = f"""#usda 1.0
+def Xform "robot" (
+    prepend references = @{tmp_path / "base" / HARDWARE_USD}@
+)
+{{
+}}
+"""
+    files = HardwareFiles(usd)
+    assert files.reply("files/root.usda").data.startswith(b"#usda 1.0")
+    assert b"@files/root.usda@" in files.reply(HARDWARE_USD).data
+    assert all(uri == HARDWARE_USD or uri.startswith("files/") for uri in _uris(files))
+
+
+def test_the_provided_files_laid_out_by_uri_open_with_every_reference_resolving(
+    tmp_path: Path,
+) -> None:
+    from pxr import Usd, UsdUtils
+
+    provided = _provided(_files(tmp_path))
+    served = tmp_path / "served"
+    for uri, content in provided.items():
+        (served / uri).parent.mkdir(parents=True, exist_ok=True)
+        (served / uri).write_bytes(content)
+
+    root = str(served / HARDWARE_USD)
+    _, _, unresolved = UsdUtils.ComputeAllDependencies(root)
+    assert unresolved == []
+    assert Usd.Stage.Open(root).GetPrimAtPath("/robot/arm/forearm")
