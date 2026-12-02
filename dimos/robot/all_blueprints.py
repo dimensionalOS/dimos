@@ -78,6 +78,7 @@ all_blueprints = {
     "dual-xarm6-planner-coordinator": "dimos.robot.manipulators.xarm.blueprints.basic:dual_xarm6_planner_coordinator",
     "g1": "dimos.robot.unitree.g1.blueprints.g1:g1",
     "g1-sim-nav": "dimos.robot.unitree.g1.blueprints.g1_sim_nav:g1_sim_nav",
+    "g1-sim-nav-episode": "dimos.robot.unitree.g1.blueprints.g1_sim_nav_episode:g1_sim_nav_episode",
     "go2-dds": "dimos.robot.unitree.go2.dds.blueprints:go2_dds",
     "go2-dds-mid360": "dimos.robot.unitree.go2.dds.blueprints:go2_dds_mid360",
     "go2-localize": "dimos.robot.unitree.go2.blueprints.smart.go2_localize:go2_localize",
