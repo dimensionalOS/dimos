@@ -11,18 +11,9 @@ license = "Apache-2.0"
 name = "mid360_native"
 path = "src/main.rs"
 
-# Bake registry entry, cross-checked at compile time by the module macro.
-[package.metadata.dimos.module.mid360]
-path = "dimos_livox::module::Mid360"
-python = "dimos.hardware.sensors.lidar.livox.module:Mid360"
-
-[package.metadata.dimos.module.mid360.outputs]
-lidar = "sensor_msgs.PointCloud2"
-imu = "sensor_msgs.Imu"
-
 [dependencies]
 livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "779eacefee1e00bd2b856955dda85c7a4d0c7eb2" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "833a7c2aeca320fcb836f3a958963d684f4d8f5c" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 nix = { version = "0.29", features = ["net"] }
 serde = { version = "1", features = ["derive"] }

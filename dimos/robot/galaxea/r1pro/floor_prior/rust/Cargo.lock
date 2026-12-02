@@ -372,33 +372,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ciborium"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
-dependencies = [
- "ciborium-io",
- "ciborium-ll",
- "serde",
-]
-
-[[package]]
-name = "ciborium-io"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
-
-[[package]]
-name = "ciborium-ll"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
-dependencies = [
- "ciborium-io",
- "half",
-]
-
-[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -789,10 +762,9 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=779eacefee1e00bd2b856955dda85c7a4d0c7eb2#779eacefee1e00bd2b856955dda85c7a4d0c7eb2"
+source = "git+https://github.com/dimensionalOS/dimos?rev=833a7c2aeca320fcb836f3a958963d684f4d8f5c#833a7c2aeca320fcb836f3a958963d684f4d8f5c"
 dependencies = [
  "async-channel",
- "ciborium",
  "dimos-lcm",
  "dimos-module-macros",
  "lcm-msgs",
@@ -811,12 +783,11 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=779eacefee1e00bd2b856955dda85c7a4d0c7eb2#779eacefee1e00bd2b856955dda85c7a4d0c7eb2"
+source = "git+https://github.com/dimensionalOS/dimos?rev=833a7c2aeca320fcb836f3a958963d684f4d8f5c#833a7c2aeca320fcb836f3a958963d684f4d8f5c"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.4",
- "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]
@@ -3820,21 +3791,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "toml"
-version = "1.1.4+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3aace63f4bbcdfc2c965b059de67119c89c4017a70d633be6c104910f67056f5"
-dependencies = [
- "indexmap 2.14.1",
- "serde_core",
- "serde_spanned",
- "toml_datetime 1.1.1+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 1.0.4",
-]
-
-[[package]]
 name = "toml_datetime"
 version = "0.7.5+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4673,7 +4629,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "serde_yaml",
- "toml 0.9.12+spec-1.1.0",
+ "toml",
  "tracing",
  "uhlc",
  "validated_struct",

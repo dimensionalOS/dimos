@@ -275,12 +275,7 @@ impl GainDemo {
 }
 ```
 
-With `#[module(name = ...)]`, the methods are also listed in Cargo.toml, and the build fails when the two drift. At startup the process also checks its methods against the wrapper's `@native_rpc` stubs.
-
-```toml
-[package.metadata.dimos.module.gain_demo]
-rpcs = ["set_gain"]
-```
+At startup the process checks its methods against the wrapper's `@native_rpc` stubs.
 
 ### Start and stop
 

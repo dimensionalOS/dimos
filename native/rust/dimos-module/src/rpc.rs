@@ -341,45 +341,6 @@ pub(crate) fn rpc_wiring_from_launch(
     }))
 }
 
-/// Whether `a` and `b` hold the same names; `const` for `#[derive(Module)]`'s Cargo.toml check.
-pub const fn same_names(a: &[&str], b: &[&str]) -> bool {
-    a.len() == b.len() && all_in(a, b) && all_in(b, a)
-}
-
-const fn all_in(needles: &[&str], haystack: &[&str]) -> bool {
-    let mut i = 0;
-    while i < needles.len() {
-        let mut found = false;
-        let mut j = 0;
-        while j < haystack.len() {
-            if str_eq(needles[i], haystack[j]) {
-                found = true;
-            }
-            j += 1;
-        }
-        if !found {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-const fn str_eq(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
 fn text(s: &str) -> Value {
     Value::Text(s.to_string())
 }
@@ -764,12 +725,5 @@ mod tests {
         drop(receiver);
         let refused = admit(&inbox, "add".into(), vec![], false).unwrap_err();
         assert!(refused.message.contains("stopped"), "{refused}");
-    }
-
-    #[test]
-    fn same_names_ignores_order() {
-        assert!(same_names(&["a", "b"], &["b", "a"]));
-        assert!(!same_names(&["a"], &["a", "b"]));
-        assert!(!same_names(&["a", "c"], &["a", "b"]));
     }
 }
