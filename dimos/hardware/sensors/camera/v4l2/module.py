@@ -22,7 +22,6 @@ reopened on any failure, so a camera held by another process logs and waits.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from pydantic import Field, model_validator
@@ -30,18 +29,18 @@ from pydantic import Field, model_validator
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
-from dimos.utils.nvidia_env import detect_hardware
+from dimos.utils.nvidia_env import l4t_release
 
 
 class V4L2CameraConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/hardware/sensors/camera/v4l2/rust"
     executable: str = "result/bin/v4l2_camera"
-    # The default uses software JPEG. Jetson builds use the multimedia API for their JetPack.
+    # The default uses software JPEG. A Jetson builds the hardware path for its L4T release.
     build_command: str | None = "nix build -L path:."
     # CI discovers both hardware JPEG builds from these literal commands.
     alternate_builds: ClassVar[tuple[str, ...]] = (
-        "nix build -L path:.#jetson",
-        "nix build -L path:.#thor",
+        "nix build -L path:.#l4t-r36",
+        "nix build -L path:.#l4t-r39",
     )
     stdin_config: bool = True
     base_fields: frozenset[str] = frozenset({"frame_id"})
@@ -63,13 +62,11 @@ class V4L2CameraConfig(NativeModuleConfig):
     @model_validator(mode="after")
     def _jetson_build(self) -> V4L2CameraConfig:
         # An install runs the variant it ships, whatever this machine would ask for.
-        if (
-            self.build_command == "nix build -L path:."
-            and self.prebuilt_executable() is None
-            and Path("/etc/nv_tegra_release").exists()
-        ):
-            variant = "thor" if detect_hardware() == "thor" else "jetson"
-            self.build_command = f"nix build -L path:.#{variant}"
+        if self.build_command == "nix build -L path:." and self.prebuilt_executable() is None:
+            # NVIDIA's JPEG ABI follows the L4T release. r38 has a third one and encodes on the CPU.
+            release = l4t_release()
+            if release in (36, 39):
+                self.build_command = f"nix build -L path:.#l4t-r{release}"
         return self
 
 

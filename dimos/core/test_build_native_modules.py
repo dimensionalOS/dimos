@@ -198,7 +198,7 @@ def test_recorder_is_in_the_publish_manifest() -> None:
 
 @pytest.mark.parametrize(
     ("config", "variants"),
-    [("V4L2CameraConfig", ("jetson", "thor")), ("DimSlamConfig", ("thor",))],
+    [("V4L2CameraConfig", ("l4t-r36", "l4t-r39")), ("DimSlamConfig", ("thor",))],
 )
 def test_jetson_builds_are_published(config: str, variants: tuple[str, ...]) -> None:
     module = next(m for m in _SCRIPT.discover() if m.qualname.endswith(f".{config}"))

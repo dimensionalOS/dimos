@@ -174,8 +174,10 @@ bin/native-modules --build
 uv run --no-project --with patchelf==0.19.3.0 bash packaging/appimage/native.sh target/thor
 ```
 
-The staged tree uses the Thor cuVSLAM SDK, the JetPack 7 V4L2 hardware JPEG
-encoder and the CPU build of depth2depth_cloud. JetPack supplies CUDA and the
+The staged tree is for a Thor on L4T r39 (JetPack 7.2). It uses the Thor
+cuVSLAM SDK, the r39 V4L2 hardware JPEG encoder and the CPU build of
+depth2depth_cloud. On JetPack 7.0 and 7.1 (r38) the camera encodes on the CPU,
+because their JPEG library has a different ABI. JetPack supplies CUDA and the
 multimedia libraries on the device. Set `DIMOS_NATIVE_DIR` to the staged
 `opt/native` directory to run the modules.
 

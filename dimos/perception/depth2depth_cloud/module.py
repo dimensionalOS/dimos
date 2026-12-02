@@ -27,13 +27,14 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.utils.nvidia_env import detect_hardware
+from dimos.utils.nvidia_env import l4t_release
 
 
 def supports_tensorrt_build() -> bool:
-    """The ARM TensorRT package targets JetPack 6. Thor runs the CPU build."""
-    if Path("/etc/nv_tegra_release").exists():
-        return detect_hardware() != "thor"
+    """The ARM TensorRT package targets JetPack 6 (L4T r36). Later releases run the CPU build."""
+    release = l4t_release()
+    if release is not None:
+        return release == 36
     return Path("/proc/driver/nvidia/version").exists()
 
 

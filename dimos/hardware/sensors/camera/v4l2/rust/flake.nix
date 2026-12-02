@@ -9,15 +9,16 @@
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  # packages.default: software JPEG. packages.jetson (aarch64-linux): the hardware JPEG path, built against NVIDIA's
-  # multimedia packages. The thor build uses the JetPack 7 JPEG ABI.
+  # packages.default: software JPEG. packages.l4t-r36 and packages.l4t-r39 (aarch64-linux): the hardware JPEG path,
+  # built against NVIDIA's multimedia packages of that L4T release (JetPack 6 and JetPack 7.2). The JPEG ABI changed
+  # in r38 and again in r39, on Orin and Thor alike, so a build only encodes on the release it names.
   outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix }:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         name = "dimos-v4l2-camera";
 
-        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "result-jetson" "result-thor" "__pycache__" ]; };
+        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "result-l4t-r36" "result-l4t-r39" "__pycache__" ]; };
         generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
 
         nvidiaDeb = version: repo: pname: hash: pkgs.fetchurl {
@@ -33,11 +34,11 @@
               dpkg-deb -x $deb $out
             done
           '';
-        jetpack6 = multimedia "36.4.7-20250918154033" "t234"
+        r36 = multimedia "36.4.7-20250918154033" "t234"
           "sha256-/z5jNgbhBVuE2fHlSdXBjsEoXqJhWxPA1bQK414Eu6g="
           "sha256-HxTO82T4vzDa9LxIH8K3UhUsuZYZlX8nZAARKUbVelk="
           "sha256-Kt19t3cmVWRMZIIgH5hR2kC00emINZVGolb0mb0r89Y=";
-        jetpack7 = multimedia "39.2.1-20260806224157" "som"
+        r39 = multimedia "39.2.1-20260806224157" "som"
           "sha256-/ojb6K/kFY9ZheMv0N3cg3aAkXiLO9H/vI2HhJLO4ws="
           "sha256-cbrXWNEqSGrFX1xcwSsfkIuIERt2lYN647dsaC6XIi0="
           "sha256-XwcPKACP9ZqflI3YsLf2zIZChaWVhkBD62gu/OkT98o=";
@@ -77,7 +78,9 @@
         # nix's glibc doesn't read ld.so.cache, so point it at JetPack's driver directories; nvbufsurface's libEGL and libstdc++ come from nix.
         withJetPack = unwrapped: let
           launcher = pkgs.writeShellScript "v4l2_camera" ''
-            export LD_LIBRARY_PATH=${pkgs.libglvnd}/lib:${pkgs.stdenv.cc.cc.lib}/lib:/usr/lib/aarch64-linux-gnu/nvidia:/usr/lib/aarch64-linux-gnu/tegra:/opt/nvidia/l4t-gpu-libs/openrm:/usr/lib/aarch64-linux-gnu/tegra-egl''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+            # L4T r39 keeps libcuda in one folder per GPU driver (nvgpu on Orin, openrm on Thor) and names the active one here.
+            gpu_libs=$(cat /etc/ld.so.conf.d/000-nvidia-gpu-libs.conf 2>/dev/null)
+            export LD_LIBRARY_PATH=${pkgs.libglvnd}/lib:${pkgs.stdenv.cc.cc.lib}/lib:/usr/lib/aarch64-linux-gnu/nvidia:/usr/lib/aarch64-linux-gnu/tegra''${gpu_libs:+:$gpu_libs}:/usr/lib/aarch64-linux-gnu/tegra-egl''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             [ -e /usr/share/glvnd/egl_vendor.d/10_nvidia.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=''${__EGL_VENDOR_LIBRARY_FILENAMES:-/usr/share/glvnd/egl_vendor.d/10_nvidia.json}
             exec ${unwrapped}/bin/v4l2_camera "$@"
           '';
@@ -92,8 +95,8 @@
           lint = (buildOf (callWith null "lint")).override { runTests = true; testCrateFlags = [ "--list" ]; };
           tests = (buildOf (callWith null "test")).override { runTests = true; };
         } // pkgs.lib.optionalAttrs (system == "aarch64-linux") {
-          jetson = withJetPack (buildOf (callWith jetpack6 null));
-          thor = withJetPack (buildOf (callWith jetpack7 null));
+          l4t-r36 = withJetPack (buildOf (callWith r36 null));
+          l4t-r39 = withJetPack (buildOf (callWith r39 null));
         };
         checks.lint = self.packages.${system}.lint;
         checks.tests = self.packages.${system}.tests;
