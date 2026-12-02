@@ -20,15 +20,21 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 from pytest_mock import MockerFixture
+from scipy.spatial.transform import Rotation
 
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.protocol.tf.tf import TF
 from dimos.robot.unitree.g1 import connection
-from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.config import G1_JOINT_NAMES, G1_LIDAR_FRAME, G1_TF_MODEL
 from dimos.robot.unitree.g1.connection import G1_BASE_JOINTS, G1Connection, LocoState
+from dimos.robot.urdf_manager import UrdfManager
 from dimos.utils.testing.waiting import wait_until
 
 TTL = 0.3
@@ -343,6 +349,49 @@ def test_joint_state_survives_a_failed_read_and_a_bad_sample(connect: Connect) -
     sent = conn.joint_state.transport.sent
     wait_until(lambda: len(sent) > 0, timeout=2.0, interval=0.01)
     assert len(sent[0].position) == JOINTS
+
+
+# rt/lowstate motor index of the waist yaw, and the Mid-360's pitch on its mount in g1.urdf.
+WAIST_YAW_MOTOR = 12
+MID360_PITCH = 0.04014257279586953
+LIDAR_Z = 1.3
+
+
+@pytest.mark.self_hosted
+def test_joint_state_and_the_lidar_pose_put_base_link_upright_under_the_lidar() -> None:
+    waist_yaw = 0.4
+    low_state = _low_state()
+    for motor in low_state.motor_state:
+        motor.q = 0.0
+    low_state.motor_state[WAIST_YAW_MOTOR].q = waist_yaw
+    state = connection._joint_state(low_state)
+    manager = UrdfManager(model=G1_TF_MODEL, root_frame=G1_LIDAR_FRAME)
+    try:
+        edges = manager.joint_transforms(state)
+    finally:
+        manager.dispose()
+    # The lidar as Point-LIO reports it on a level torso: pitched on its mount and upside down.
+    lidar = Rotation.from_euler("y", MID360_PITCH) * Rotation.from_euler("x", np.pi)
+    tf = TF()
+    tf.receive_transform(
+        Transform(
+            translation=Vector3(0.0, 0.0, LIDAR_Z),
+            rotation=Quaternion(*lidar.as_quat()),
+            frame_id="world",
+            child_frame_id=G1_LIDAR_FRAME,
+            ts=state.ts,
+        ),
+        *edges,
+    )
+
+    base = tf.get("world", "base_link", time_point=state.ts, time_tolerance=0.001)
+
+    assert base is not None
+    # The torso holds the lidar, so turning the waist swings the pelvis the other way under it.
+    np.testing.assert_allclose(
+        Rotation.from_quat(base.rotation.to_tuple()).as_euler("xyz"), [0, 0, -waist_yaw], atol=1e-9
+    )
+    np.testing.assert_allclose(base.translation.z, LIDAR_Z - 0.41618 - 0.044, atol=1e-6)
 
 
 def test_loco_state_is_published_once_per_change(connect: Connect) -> None:
