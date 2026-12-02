@@ -22,7 +22,7 @@ SONIC activation or telemetry panel. The separate Controller app is not required
 | --- | --- |
 | Inspect | `task_invoke("sonic", "status")` reports activation, faults, feedback age and policy timing. |
 | Activate | `task_invoke("sonic", "activate")`: fresh joint/IMU feedback, clock checks on hardware, then the measured-pose ramp into live balancing. Simulation already activates automatically. |
-| Stop motion | `MovementManager.stop_motion()` cancels navigation; task `stop_motion()` clears velocity, clips and operator references. Balancing continues. |
+| Stop motion | `MovementManager.stop_motion()` cancels navigation; `task_invoke("sonic", "stop_motion")` clears velocity, clips and operator references. Balancing continues. |
 | Deactivate | `task_invoke("sonic", "disarm")` stops balancing and holds the measured pose. This is not a safe standing mode for an unsupported humanoid. |
 | Damping stop | `set_estop(estopped=True)` for both real and simulated connections. Latched until restart. This is software damping, not a power disconnect. |
 
@@ -41,7 +41,7 @@ Control runs through ControlCoordinator. This stack has no dependency on Sim2 or
 
 The simulator renders cameras and raycasts in a separate sensing thread, using a private
 state snapshot. Physics does not wait for image rendering. Inspect the simulator's
-`status()` RPC for physics rate and sim/wall-time ratio, and the SONIC task's
+`timing()` RPC for physics rate and sim/wall-time ratio, and the SONIC task's
 `status()` for policy timing and feedback age. These diagnostics do not certify
 stability or replace the robot-side feedback and command watchdogs.
 
