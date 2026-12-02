@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import sensor_msgs
+from ..sensor_msgs.BatteryState import BatteryState
 
 
 class BatteryStateArray(object):
@@ -20,7 +20,7 @@ class BatteryStateArray(object):
     __dimensions__ = [None, ["battery_states_length"]]
 
     battery_states_length: "int32_t"
-    battery_states: sensor_msgs.BatteryState
+    battery_states: BatteryState
 
     def __init__(self, battery_states_length=0, battery_states=[]):
         # LCM Type: int32_t
@@ -39,7 +39,7 @@ class BatteryStateArray(object):
         for i0 in range(self.battery_states_length):
             assert (
                 self.battery_states[i0]._get_packed_fingerprint()
-                == sensor_msgs.BatteryState._get_packed_fingerprint()
+                == BatteryState._get_packed_fingerprint()
             )
             self.battery_states[i0]._encode_one(buf)
 
@@ -81,7 +81,7 @@ class BatteryStateArray(object):
             return 0
         newparents = parents + [cls]
         tmphash = (
-            0xA1A98BB18DA1EDE9 + sensor_msgs.BatteryState._get_hash_recursive(newparents)
+            0xA1A98BB18DA1EDE9 + BatteryState._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

@@ -21,9 +21,9 @@ class ImageAnnotations(object):
         "int32_t",
         "int32_t",
         "int32_t",
-        "CircleAnnotation",
-        "PointsAnnotation",
-        "TextAnnotation",
+        "foxglove_msgs.CircleAnnotation",
+        "foxglove_msgs.PointsAnnotation",
+        "foxglove_msgs.TextAnnotation",
     ]
 
     __dimensions__ = [None, None, None, ["circles_length"], ["points_length"], ["texts_length"]]
@@ -44,11 +44,11 @@ class ImageAnnotations(object):
         self.points_length = points_length
         # LCM Type: int32_t
         self.texts_length = texts_length
-        # LCM Type: CircleAnnotation[circles_length]
+        # LCM Type: foxglove_msgs.CircleAnnotation[circles_length]
         self.circles = circles
-        # LCM Type: PointsAnnotation[points_length]
+        # LCM Type: foxglove_msgs.PointsAnnotation[points_length]
         self.points = points
-        # LCM Type: TextAnnotation[texts_length]
+        # LCM Type: foxglove_msgs.TextAnnotation[texts_length]
         self.texts = texts
 
     def lcm_encode(self):

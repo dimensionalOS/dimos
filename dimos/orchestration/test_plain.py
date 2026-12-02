@@ -16,10 +16,11 @@ import pytest
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.protocol import DimosMsg
-from dimos.msgs.raw.actionlib_msgs import GoalID, GoalStatus
-from dimos.msgs.raw.nav_msgs import Path
-from dimos.msgs.raw.sensor_msgs import Image
-from dimos.msgs.raw.std_msgs import Time
+from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.nav_msgs.Path import Path
+from dimos.msgs.raw.sensor_msgs.Image import Image
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.orchestration.expressions import UNKNOWN, Plain, Shape
 from dimos.orchestration.plain import field_to_plain, from_plain, shape_of, to_plain
 

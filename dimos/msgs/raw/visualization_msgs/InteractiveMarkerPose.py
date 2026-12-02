@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Pose import Pose
+from ..std_msgs.Header import Header
 
 
 class InteractiveMarkerPose(object):
@@ -21,11 +20,11 @@ class InteractiveMarkerPose(object):
 
     __dimensions__ = [None, None, None]
 
-    header: std_msgs.Header
-    pose: geometry_msgs.Pose
+    header: Header
+    pose: Pose
     name: "string"
 
-    def __init__(self, header=std_msgs.Header(), pose=geometry_msgs.Pose(), name=""):
+    def __init__(self, header=Header(), pose=Pose(), name=""):
         # LCM Type: std_msgs.Header
         self.header = header
         # LCM Type: geometry_msgs.Pose
@@ -40,9 +39,9 @@ class InteractiveMarkerPose(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         __name_encoded = self.name.encode("utf-8")
         buf.write(struct.pack(">I", len(__name_encoded) + 1))
@@ -88,8 +87,8 @@ class InteractiveMarkerPose(object):
         newparents = parents + [cls]
         tmphash = (
             0x8C873AE70410464D
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
+from ..geometry_msgs.Pose import Pose
 
 
 class PosesInFrame(object):
@@ -22,11 +21,11 @@ class PosesInFrame(object):
     __dimensions__ = [None, None, None, ["poses_length"]]
 
     poses_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
-    poses: geometry_msgs.Pose
+    poses: Pose
 
-    def __init__(self, poses_length=0, timestamp=builtin_interfaces.Time(), frame_id="", poses=[]):
+    def __init__(self, poses_length=0, timestamp=Time(), frame_id="", poses=[]):
         # LCM Type: int32_t
         self.poses_length = poses_length
         # LCM Type: builtin_interfaces.Time
@@ -44,20 +43,14 @@ class PosesInFrame(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.poses_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
         buf.write(__frame_id_encoded)
         buf.write(b"\0")
         for i0 in range(self.poses_length):
-            assert (
-                self.poses[i0]._get_packed_fingerprint()
-                == geometry_msgs.Pose._get_packed_fingerprint()
-            )
+            assert self.poses[i0]._get_packed_fingerprint() == Pose._get_packed_fingerprint()
             self.poses[i0]._encode_one(buf)
 
     @classmethod
@@ -102,8 +95,8 @@ class PosesInFrame(object):
         newparents = parents + [cls]
         tmphash = (
             0x65F6CEE7D8076F4B
-            + builtin_interfaces.Time._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

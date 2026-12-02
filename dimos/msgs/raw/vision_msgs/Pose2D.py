@@ -15,7 +15,7 @@ class Pose2D(object):
 
     __slots__ = ["position", "theta"]
 
-    __typenames__ = ["Point2D", "double"]
+    __typenames__ = ["vision_msgs.Point2D", "double"]
 
     __dimensions__ = [None, None]
 
@@ -23,7 +23,7 @@ class Pose2D(object):
     theta: "double"
 
     def __init__(self, position=Point2D(), theta=0.0):
-        # LCM Type: Point2D
+        # LCM Type: vision_msgs.Point2D
         self.position = position
         # LCM Type: double
         self.theta = theta

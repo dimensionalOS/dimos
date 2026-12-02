@@ -28,7 +28,7 @@ from dimos.memory.codecs.lz4 import Lz4Codec
 from dimos.memory.store.mcap import McapStore
 from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.std_msgs import String as LcmString
+from dimos.msgs.raw.std_msgs.String import String as LcmString
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Imu import Imu

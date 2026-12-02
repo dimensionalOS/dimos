@@ -20,7 +20,7 @@ import numpy as np
 
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorConvertable
-from dimos.msgs.raw.geometry_msgs import (
+from dimos.msgs.raw.geometry_msgs.TwistWithCovariance import (
     TwistWithCovariance as LCMTwistWithCovariance,
 )
 

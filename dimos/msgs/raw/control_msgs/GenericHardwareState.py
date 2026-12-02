@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import diagnostic_msgs
+from ..diagnostic_msgs.KeyValue import KeyValue
 
 
 class GenericHardwareState(object):
@@ -65,7 +65,7 @@ class GenericHardwareState(object):
     manufacturer: "string"
     model: "string"
     firmware_version: "string"
-    state_details: diagnostic_msgs.KeyValue
+    state_details: KeyValue
 
     HEALTH_UNKNOWN = 0
     HEALTH_OK = 1
@@ -181,7 +181,7 @@ class GenericHardwareState(object):
         for i0 in range(self.state_details_length):
             assert (
                 self.state_details[i0]._get_packed_fingerprint()
-                == diagnostic_msgs.KeyValue._get_packed_fingerprint()
+                == KeyValue._get_packed_fingerprint()
             )
             self.state_details[i0]._encode_one(buf)
 
@@ -235,7 +235,7 @@ class GenericHardwareState(object):
             return 0
         newparents = parents + [cls]
         tmphash = (
-            0xE3390E8904B596E + diagnostic_msgs.KeyValue._get_hash_recursive(newparents)
+            0xE3390E8904B596E + KeyValue._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

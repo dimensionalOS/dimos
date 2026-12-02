@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
-from dimos.msgs.raw.geometry_msgs import Quaternion as LCMQuaternion
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion as LCMQuaternion
 
 
 def test_quaternion_default_init() -> None:

@@ -7,11 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
-
+from ..geometry_msgs.Point32 import Point32
 from .ChannelFloat32 import ChannelFloat32
+from ..std_msgs.Header import Header
 
 
 class PointCloud(object):
@@ -24,20 +22,18 @@ class PointCloud(object):
         "int32_t",
         "std_msgs.Header",
         "geometry_msgs.Point32",
-        "ChannelFloat32",
+        "sensor_msgs.ChannelFloat32",
     ]
 
     __dimensions__ = [None, None, None, ["points_length"], ["channels_length"]]
 
     points_length: "int32_t"
     channels_length: "int32_t"
-    header: std_msgs.Header
-    points: geometry_msgs.Point32
+    header: Header
+    points: Point32
     channels: ChannelFloat32
 
-    def __init__(
-        self, points_length=0, channels_length=0, header=std_msgs.Header(), points=[], channels=[]
-    ):
+    def __init__(self, points_length=0, channels_length=0, header=Header(), points=[], channels=[]):
         # LCM Type: int32_t
         self.points_length = points_length
         # LCM Type: int32_t
@@ -46,7 +42,7 @@ class PointCloud(object):
         self.header = header
         # LCM Type: geometry_msgs.Point32[points_length]
         self.points = points
-        # LCM Type: ChannelFloat32[channels_length]
+        # LCM Type: sensor_msgs.ChannelFloat32[channels_length]
         self.channels = channels
 
     def lcm_encode(self):
@@ -57,13 +53,10 @@ class PointCloud(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.points_length, self.channels_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.points_length):
-            assert (
-                self.points[i0]._get_packed_fingerprint()
-                == geometry_msgs.Point32._get_packed_fingerprint()
-            )
+            assert self.points[i0]._get_packed_fingerprint() == Point32._get_packed_fingerprint()
             self.points[i0]._encode_one(buf)
         for i0 in range(self.channels_length):
             assert (
@@ -115,8 +108,8 @@ class PointCloud(object):
         newparents = parents + [cls]
         tmphash = (
             0x3FF7DC99E345164E
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Point32._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Point32._get_hash_recursive(newparents)
             + ChannelFloat32._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

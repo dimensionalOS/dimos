@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class Illuminance(object):
@@ -19,11 +19,11 @@ class Illuminance(object):
 
     __dimensions__ = [None, None, None]
 
-    header: std_msgs.Header
+    header: Header
     illuminance: "double"
     variance: "double"
 
-    def __init__(self, header=std_msgs.Header(), illuminance=0.0, variance=0.0):
+    def __init__(self, header=Header(), illuminance=0.0, variance=0.0):
         # LCM Type: std_msgs.Header
         self.header = header
         # LCM Type: double
@@ -38,7 +38,7 @@ class Illuminance(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(struct.pack(">dd", self.illuminance, self.variance))
 
@@ -77,9 +77,7 @@ class Illuminance(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xDFB4B65CE9B1B524 + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xDFB4B65CE9B1B524 + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

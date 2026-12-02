@@ -15,7 +15,7 @@ class Wrench(object):
 
     __slots__ = ["force", "torque"]
 
-    __typenames__ = ["Vector3", "Vector3"]
+    __typenames__ = ["geometry_msgs.Vector3", "geometry_msgs.Vector3"]
 
     __dimensions__ = [None, None]
 
@@ -23,9 +23,9 @@ class Wrench(object):
     torque: Vector3
 
     def __init__(self, force=Vector3(), torque=Vector3()):
-        # LCM Type: Vector3
+        # LCM Type: geometry_msgs.Vector3
         self.force = force
-        # LCM Type: Vector3
+        # LCM Type: geometry_msgs.Vector3
         self.torque = torque
 
     def lcm_encode(self):

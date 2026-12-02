@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
 from .Color import Color
+from ..geometry_msgs.Pose import Pose
 
 
 class ArrowPrimitive(object):
@@ -17,11 +16,18 @@ class ArrowPrimitive(object):
 
     __slots__ = ["pose", "shaft_length", "shaft_diameter", "head_length", "head_diameter", "color"]
 
-    __typenames__ = ["geometry_msgs.Pose", "double", "double", "double", "double", "Color"]
+    __typenames__ = [
+        "geometry_msgs.Pose",
+        "double",
+        "double",
+        "double",
+        "double",
+        "foxglove_msgs.Color",
+    ]
 
     __dimensions__ = [None, None, None, None, None, None]
 
-    pose: geometry_msgs.Pose
+    pose: Pose
     shaft_length: "double"
     shaft_diameter: "double"
     head_length: "double"
@@ -30,7 +36,7 @@ class ArrowPrimitive(object):
 
     def __init__(
         self,
-        pose=geometry_msgs.Pose(),
+        pose=Pose(),
         shaft_length=0.0,
         shaft_diameter=0.0,
         head_length=0.0,
@@ -47,7 +53,7 @@ class ArrowPrimitive(object):
         self.head_length = head_length
         # LCM Type: double
         self.head_diameter = head_diameter
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.color = color
 
     def lcm_encode(self):
@@ -57,7 +63,7 @@ class ArrowPrimitive(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         buf.write(
             struct.pack(
@@ -111,7 +117,7 @@ class ArrowPrimitive(object):
         newparents = parents + [cls]
         tmphash = (
             0xB1F9D32968E60FBB
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

@@ -7,6 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
+from ..builtin_interfaces.Duration import Duration
+from ..builtin_interfaces.Time import Time
 from .ArrowPrimitive import ArrowPrimitive
 from .CubePrimitive import CubePrimitive
 from .CylinderPrimitive import CylinderPrimitive
@@ -16,8 +18,6 @@ from .ModelPrimitive import ModelPrimitive
 from .SpherePrimitive import SpherePrimitive
 from .TextPrimitive import TextPrimitive
 from .TriangleListPrimitive import TriangleListPrimitive
-
-from .. import builtin_interfaces
 
 
 class SceneEntity(object):
@@ -64,15 +64,15 @@ class SceneEntity(object):
         "string",
         "builtin_interfaces.Duration",
         "boolean",
-        "KeyValuePair",
-        "ArrowPrimitive",
-        "CubePrimitive",
-        "SpherePrimitive",
-        "CylinderPrimitive",
-        "LinePrimitive",
-        "TriangleListPrimitive",
-        "TextPrimitive",
-        "ModelPrimitive",
+        "foxglove_msgs.KeyValuePair",
+        "foxglove_msgs.ArrowPrimitive",
+        "foxglove_msgs.CubePrimitive",
+        "foxglove_msgs.SpherePrimitive",
+        "foxglove_msgs.CylinderPrimitive",
+        "foxglove_msgs.LinePrimitive",
+        "foxglove_msgs.TriangleListPrimitive",
+        "foxglove_msgs.TextPrimitive",
+        "foxglove_msgs.ModelPrimitive",
     ]
 
     __dimensions__ = [
@@ -110,10 +110,10 @@ class SceneEntity(object):
     triangles_length: "int32_t"
     texts_length: "int32_t"
     models_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
     id: "string"
-    lifetime: builtin_interfaces.Duration
+    lifetime: Duration
     frame_locked: "boolean"
     metadata: KeyValuePair
     arrows: ArrowPrimitive
@@ -136,10 +136,10 @@ class SceneEntity(object):
         triangles_length=0,
         texts_length=0,
         models_length=0,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         frame_id="",
         id="",
-        lifetime=builtin_interfaces.Duration(),
+        lifetime=Duration(),
         frame_locked=False,
         metadata=[],
         arrows=[],
@@ -179,23 +179,23 @@ class SceneEntity(object):
         self.lifetime = lifetime
         # LCM Type: boolean
         self.frame_locked = frame_locked
-        # LCM Type: KeyValuePair[metadata_length]
+        # LCM Type: foxglove_msgs.KeyValuePair[metadata_length]
         self.metadata = metadata
-        # LCM Type: ArrowPrimitive[arrows_length]
+        # LCM Type: foxglove_msgs.ArrowPrimitive[arrows_length]
         self.arrows = arrows
-        # LCM Type: CubePrimitive[cubes_length]
+        # LCM Type: foxglove_msgs.CubePrimitive[cubes_length]
         self.cubes = cubes
-        # LCM Type: SpherePrimitive[spheres_length]
+        # LCM Type: foxglove_msgs.SpherePrimitive[spheres_length]
         self.spheres = spheres
-        # LCM Type: CylinderPrimitive[cylinders_length]
+        # LCM Type: foxglove_msgs.CylinderPrimitive[cylinders_length]
         self.cylinders = cylinders
-        # LCM Type: LinePrimitive[lines_length]
+        # LCM Type: foxglove_msgs.LinePrimitive[lines_length]
         self.lines = lines
-        # LCM Type: TriangleListPrimitive[triangles_length]
+        # LCM Type: foxglove_msgs.TriangleListPrimitive[triangles_length]
         self.triangles = triangles
-        # LCM Type: TextPrimitive[texts_length]
+        # LCM Type: foxglove_msgs.TextPrimitive[texts_length]
         self.texts = texts
-        # LCM Type: ModelPrimitive[models_length]
+        # LCM Type: foxglove_msgs.ModelPrimitive[models_length]
         self.models = models
 
     def lcm_encode(self):
@@ -219,10 +219,7 @@ class SceneEntity(object):
                 self.models_length,
             )
         )
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
@@ -232,10 +229,7 @@ class SceneEntity(object):
         buf.write(struct.pack(">I", len(__id_encoded) + 1))
         buf.write(__id_encoded)
         buf.write(b"\0")
-        assert (
-            self.lifetime._get_packed_fingerprint()
-            == builtin_interfaces.Duration._get_packed_fingerprint()
-        )
+        assert self.lifetime._get_packed_fingerprint() == Duration._get_packed_fingerprint()
         self.lifetime._encode_one(buf)
         buf.write(struct.pack(">b", self.frame_locked))
         for i0 in range(self.metadata_length):
@@ -370,8 +364,8 @@ class SceneEntity(object):
         newparents = parents + [cls]
         tmphash = (
             0xE143D679579F0AB0
-            + builtin_interfaces.Time._get_hash_recursive(newparents)
-            + builtin_interfaces.Duration._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
+            + Duration._get_hash_recursive(newparents)
             + KeyValuePair._get_hash_recursive(newparents)
             + ArrowPrimitive._get_hash_recursive(newparents)
             + CubePrimitive._get_hash_recursive(newparents)

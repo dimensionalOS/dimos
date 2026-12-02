@@ -14,7 +14,7 @@
 
 """Roundtrip + browser-payload tests for VideoStats."""
 
-from dimos.msgs.raw.sensor_msgs import Joy as LCMJoy
+from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
 from dimos.teleop.utils.video_stats import VideoStats
 
 

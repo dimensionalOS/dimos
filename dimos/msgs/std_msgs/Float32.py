@@ -17,7 +17,7 @@
 
 from typing import ClassVar
 
-from dimos.msgs.raw.std_msgs import Float32 as LCMFloat32
+from dimos.msgs.raw.std_msgs.Float32 import Float32 as LCMFloat32
 
 
 class Float32(LCMFloat32):  # type: ignore[misc]

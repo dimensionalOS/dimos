@@ -20,8 +20,10 @@ from typing import BinaryIO
 
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.msgs.raw.visualization_msgs import (
+from dimos.msgs.raw.visualization_msgs.InteractiveMarkerPose import (
     InteractiveMarkerPose as LCMInteractiveMarkerPose,
+)
+from dimos.msgs.raw.visualization_msgs.InteractiveMarkerUpdate import (
     InteractiveMarkerUpdate as LCMInteractiveMarkerUpdate,
 )
 from dimos.msgs.std_msgs.Header import Header

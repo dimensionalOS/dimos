@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Point import Point
+from ..geometry_msgs.Pose import Pose
+from ..std_msgs.Header import Header
 
 
 class InteractiveMarkerFeedback(object):
@@ -41,14 +41,14 @@ class InteractiveMarkerFeedback(object):
 
     __dimensions__ = [None, None, None, None, None, None, None, None, None]
 
-    header: std_msgs.Header
+    header: Header
     client_id: "string"
     marker_name: "string"
     control_name: "string"
     event_type: "byte"
-    pose: geometry_msgs.Pose
+    pose: Pose
     menu_entry_id: "int32_t"
-    mouse_point: geometry_msgs.Point
+    mouse_point: Point
     mouse_point_valid: "boolean"
 
     KEEP_ALIVE = 0
@@ -60,14 +60,14 @@ class InteractiveMarkerFeedback(object):
 
     def __init__(
         self,
-        header=std_msgs.Header(),
+        header=Header(),
         client_id="",
         marker_name="",
         control_name="",
         event_type=0,
-        pose=geometry_msgs.Pose(),
+        pose=Pose(),
         menu_entry_id=0,
-        mouse_point=geometry_msgs.Point(),
+        mouse_point=Point(),
         mouse_point_valid=False,
     ):
         # LCM Type: std_msgs.Header
@@ -96,7 +96,7 @@ class InteractiveMarkerFeedback(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __client_id_encoded = self.client_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__client_id_encoded) + 1))
@@ -111,13 +111,10 @@ class InteractiveMarkerFeedback(object):
         buf.write(__control_name_encoded)
         buf.write(b"\0")
         buf.write(struct.pack(">B", self.event_type))
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         buf.write(struct.pack(">i", self.menu_entry_id))
-        assert (
-            self.mouse_point._get_packed_fingerprint()
-            == geometry_msgs.Point._get_packed_fingerprint()
-        )
+        assert self.mouse_point._get_packed_fingerprint() == Point._get_packed_fingerprint()
         self.mouse_point._encode_one(buf)
         buf.write(struct.pack(">b", self.mouse_point_valid))
 
@@ -168,9 +165,9 @@ class InteractiveMarkerFeedback(object):
         newparents = parents + [cls]
         tmphash = (
             0xD44E20643FB0D4F7
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
-            + geometry_msgs.Point._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
+            + Point._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

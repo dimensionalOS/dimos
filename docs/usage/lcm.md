@@ -31,7 +31,7 @@ Given LCM is so portable, we can easily run dimos [Modules](/docs/usage/modules.
 `dimos.msgs.raw` provides base message types that mirror [ROS message definitions](https://docs.ros.org/en/melodic/api/sensor_msgs/html/index.html):
 
 ```python session=lcm_demo ansi=false
-from dimos.msgs.raw.geometry_msgs import Vector3 as LCMVector3
+from dimos.msgs.raw.geometry_msgs.Vector3 import Vector3 as LCMVector3
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 
 # LCM messages can encode to binary

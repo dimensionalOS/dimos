@@ -21,7 +21,7 @@ from typing import Any, BinaryIO
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Wrench import Wrench
-from dimos.msgs.raw.geometry_msgs import WrenchStamped as LCMWrenchStamped
+from dimos.msgs.raw.geometry_msgs.WrenchStamped import WrenchStamped as LCMWrenchStamped
 from dimos.types.timestamped import Timestamped
 
 

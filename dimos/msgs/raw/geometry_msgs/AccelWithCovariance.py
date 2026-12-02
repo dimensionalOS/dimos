@@ -15,7 +15,7 @@ class AccelWithCovariance(object):
 
     __slots__ = ["accel", "covariance"]
 
-    __typenames__ = ["Accel", "double"]
+    __typenames__ = ["geometry_msgs.Accel", "double"]
 
     __dimensions__ = [None, [36]]
 
@@ -23,7 +23,7 @@ class AccelWithCovariance(object):
     covariance: "double"
 
     def __init__(self, accel=Accel(), covariance=[0.0 for dim0 in range(36)]):
-        # LCM Type: Accel
+        # LCM Type: geometry_msgs.Accel
         self.accel = accel
         # LCM Type: double[36]
         self.covariance = covariance

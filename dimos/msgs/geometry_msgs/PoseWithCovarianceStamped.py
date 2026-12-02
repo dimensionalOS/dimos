@@ -21,7 +21,7 @@ import numpy as np
 
 from dimos.msgs.geometry_msgs.Pose import Pose, PoseConvertable
 from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
-from dimos.msgs.raw.geometry_msgs import (
+from dimos.msgs.raw.geometry_msgs.PoseWithCovarianceStamped import (
     PoseWithCovarianceStamped as LCMPoseWithCovarianceStamped,
 )
 from dimos.types.timestamped import Timestamped

@@ -7,9 +7,10 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Point import Point
+from ..std_msgs.ColorRGBA import ColorRGBA
+from ..std_msgs.Duration import Duration
+from ..std_msgs.Header import Header
 
 
 class ImageMarker(object):
@@ -71,19 +72,19 @@ class ImageMarker(object):
 
     points_length: "int32_t"
     outline_colors_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     ns: "string"
     id: "int32_t"
     type: "int32_t"
     action: "int32_t"
-    position: geometry_msgs.Point
+    position: Point
     scale: "float"
-    outline_color: std_msgs.ColorRGBA
+    outline_color: ColorRGBA
     filled: "byte"
-    fill_color: std_msgs.ColorRGBA
-    lifetime: std_msgs.Duration
-    points: geometry_msgs.Point
-    outline_colors: std_msgs.ColorRGBA
+    fill_color: ColorRGBA
+    lifetime: Duration
+    points: Point
+    outline_colors: ColorRGBA
 
     CIRCLE = 0
     LINE_STRIP = 1
@@ -97,17 +98,17 @@ class ImageMarker(object):
         self,
         points_length=0,
         outline_colors_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         ns="",
         id=0,
         type=0,
         action=0,
-        position=geometry_msgs.Point(),
+        position=Point(),
         scale=0.0,
-        outline_color=std_msgs.ColorRGBA(),
+        outline_color=ColorRGBA(),
         filled=0,
-        fill_color=std_msgs.ColorRGBA(),
-        lifetime=std_msgs.Duration(),
+        fill_color=ColorRGBA(),
+        lifetime=Duration(),
         points=[],
         outline_colors=[],
     ):
@@ -150,43 +151,30 @@ class ImageMarker(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.points_length, self.outline_colors_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __ns_encoded = self.ns.encode("utf-8")
         buf.write(struct.pack(">I", len(__ns_encoded) + 1))
         buf.write(__ns_encoded)
         buf.write(b"\0")
         buf.write(struct.pack(">iii", self.id, self.type, self.action))
-        assert (
-            self.position._get_packed_fingerprint() == geometry_msgs.Point._get_packed_fingerprint()
-        )
+        assert self.position._get_packed_fingerprint() == Point._get_packed_fingerprint()
         self.position._encode_one(buf)
         buf.write(struct.pack(">f", self.scale))
-        assert (
-            self.outline_color._get_packed_fingerprint()
-            == std_msgs.ColorRGBA._get_packed_fingerprint()
-        )
+        assert self.outline_color._get_packed_fingerprint() == ColorRGBA._get_packed_fingerprint()
         self.outline_color._encode_one(buf)
         buf.write(struct.pack(">B", self.filled))
-        assert (
-            self.fill_color._get_packed_fingerprint()
-            == std_msgs.ColorRGBA._get_packed_fingerprint()
-        )
+        assert self.fill_color._get_packed_fingerprint() == ColorRGBA._get_packed_fingerprint()
         self.fill_color._encode_one(buf)
-        assert (
-            self.lifetime._get_packed_fingerprint() == std_msgs.Duration._get_packed_fingerprint()
-        )
+        assert self.lifetime._get_packed_fingerprint() == Duration._get_packed_fingerprint()
         self.lifetime._encode_one(buf)
         for i0 in range(self.points_length):
-            assert (
-                self.points[i0]._get_packed_fingerprint()
-                == geometry_msgs.Point._get_packed_fingerprint()
-            )
+            assert self.points[i0]._get_packed_fingerprint() == Point._get_packed_fingerprint()
             self.points[i0]._encode_one(buf)
         for i0 in range(self.outline_colors_length):
             assert (
                 self.outline_colors[i0]._get_packed_fingerprint()
-                == std_msgs.ColorRGBA._get_packed_fingerprint()
+                == ColorRGBA._get_packed_fingerprint()
             )
             self.outline_colors[i0]._encode_one(buf)
 
@@ -242,13 +230,13 @@ class ImageMarker(object):
         newparents = parents + [cls]
         tmphash = (
             0x3A3EA371B474D924
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Point._get_hash_recursive(newparents)
-            + std_msgs.ColorRGBA._get_hash_recursive(newparents)
-            + std_msgs.ColorRGBA._get_hash_recursive(newparents)
-            + std_msgs.Duration._get_hash_recursive(newparents)
-            + geometry_msgs.Point._get_hash_recursive(newparents)
-            + std_msgs.ColorRGBA._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Point._get_hash_recursive(newparents)
+            + ColorRGBA._get_hash_recursive(newparents)
+            + ColorRGBA._get_hash_recursive(newparents)
+            + Duration._get_hash_recursive(newparents)
+            + Point._get_hash_recursive(newparents)
+            + ColorRGBA._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

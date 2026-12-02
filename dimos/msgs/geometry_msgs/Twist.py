@@ -18,7 +18,7 @@ from typing import Any, overload
 
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
-from dimos.msgs.raw.geometry_msgs import Twist as LCMTwist
+from dimos.msgs.raw.geometry_msgs.Twist import Twist as LCMTwist
 
 
 class Twist(LCMTwist):  # type: ignore[misc]

@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class JointJog(object):
@@ -49,7 +49,7 @@ class JointJog(object):
     joint_names_length: "int32_t"
     displacements_length: "int32_t"
     velocities_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     joint_names: "string"
     displacements: "double"
     velocities: "double"
@@ -60,7 +60,7 @@ class JointJog(object):
         joint_names_length=0,
         displacements_length=0,
         velocities_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         joint_names=[],
         displacements=[],
         velocities=[],
@@ -95,7 +95,7 @@ class JointJog(object):
                 ">iii", self.joint_names_length, self.displacements_length, self.velocities_length
             )
         )
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.joint_names_length):
             __joint_names_encoded = self.joint_names[i0].encode("utf-8")
@@ -160,9 +160,7 @@ class JointJog(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x6B576D0CCB4C9E5 + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x6B576D0CCB4C9E5 + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

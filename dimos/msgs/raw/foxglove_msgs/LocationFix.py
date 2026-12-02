@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
 
 
 class LocationFix(object):
@@ -35,7 +35,7 @@ class LocationFix(object):
 
     __dimensions__ = [None, None, None, None, None, [9], None]
 
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
     latitude: "double"
     longitude: "double"
@@ -50,7 +50,7 @@ class LocationFix(object):
 
     def __init__(
         self,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         frame_id="",
         latitude=0.0,
         longitude=0.0,
@@ -80,10 +80,7 @@ class LocationFix(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
@@ -132,9 +129,7 @@ class LocationFix(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xC7C172F7D2332F54 + builtin_interfaces.Time._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xC7C172F7D2332F54 + Time._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

@@ -15,7 +15,7 @@ class Accel(object):
 
     __slots__ = ["linear", "angular"]
 
-    __typenames__ = ["Vector3", "Vector3"]
+    __typenames__ = ["geometry_msgs.Vector3", "geometry_msgs.Vector3"]
 
     __dimensions__ = [None, None]
 
@@ -23,9 +23,9 @@ class Accel(object):
     angular: Vector3
 
     def __init__(self, linear=Vector3(), angular=Vector3()):
-        # LCM Type: Vector3
+        # LCM Type: geometry_msgs.Vector3
         self.linear = linear
-        # LCM Type: Vector3
+        # LCM Type: geometry_msgs.Vector3
         self.angular = angular
 
     def lcm_encode(self):

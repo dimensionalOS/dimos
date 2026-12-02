@@ -25,12 +25,10 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.geometry_msgs import Pose
-from dimos.msgs.raw.vision_msgs import (
-    BoundingBox3D,
-    ObjectHypothesis,
-    ObjectHypothesisWithPose,
-)
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
+from dimos.msgs.raw.vision_msgs.ObjectHypothesis import ObjectHypothesis
+from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Header import Header
@@ -40,7 +38,7 @@ from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
 from dimos.perception.detection.type.detection3d.base import Detection3D
 
 if TYPE_CHECKING:
-    from dimos.msgs.raw.sensor_msgs import CameraInfo
+    from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo
     from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 
 

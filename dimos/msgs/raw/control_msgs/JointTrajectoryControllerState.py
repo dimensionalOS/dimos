@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import trajectory_msgs
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
+from ..trajectory_msgs.JointTrajectoryPoint import JointTrajectoryPoint
+from ..trajectory_msgs.MultiDOFJointTrajectoryPoint import MultiDOFJointTrajectoryPoint
 
 
 class JointTrajectoryControllerState(object):
@@ -68,34 +68,34 @@ class JointTrajectoryControllerState(object):
 
     joint_names_length: "int32_t"
     multi_dof_joint_names_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     joint_names: "string"
-    reference: trajectory_msgs.JointTrajectoryPoint
-    feedback: trajectory_msgs.JointTrajectoryPoint
-    error: trajectory_msgs.JointTrajectoryPoint
-    output: trajectory_msgs.JointTrajectoryPoint
+    reference: JointTrajectoryPoint
+    feedback: JointTrajectoryPoint
+    error: JointTrajectoryPoint
+    output: JointTrajectoryPoint
     multi_dof_joint_names: "string"
-    multi_dof_reference: trajectory_msgs.MultiDOFJointTrajectoryPoint
-    multi_dof_feedback: trajectory_msgs.MultiDOFJointTrajectoryPoint
-    multi_dof_error: trajectory_msgs.MultiDOFJointTrajectoryPoint
-    multi_dof_output: trajectory_msgs.MultiDOFJointTrajectoryPoint
+    multi_dof_reference: MultiDOFJointTrajectoryPoint
+    multi_dof_feedback: MultiDOFJointTrajectoryPoint
+    multi_dof_error: MultiDOFJointTrajectoryPoint
+    multi_dof_output: MultiDOFJointTrajectoryPoint
     speed_scaling_factor: "double"
 
     def __init__(
         self,
         joint_names_length=0,
         multi_dof_joint_names_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         joint_names=[],
-        reference=trajectory_msgs.JointTrajectoryPoint(),
-        feedback=trajectory_msgs.JointTrajectoryPoint(),
-        error=trajectory_msgs.JointTrajectoryPoint(),
-        output=trajectory_msgs.JointTrajectoryPoint(),
+        reference=JointTrajectoryPoint(),
+        feedback=JointTrajectoryPoint(),
+        error=JointTrajectoryPoint(),
+        output=JointTrajectoryPoint(),
         multi_dof_joint_names=[],
-        multi_dof_reference=trajectory_msgs.MultiDOFJointTrajectoryPoint(),
-        multi_dof_feedback=trajectory_msgs.MultiDOFJointTrajectoryPoint(),
-        multi_dof_error=trajectory_msgs.MultiDOFJointTrajectoryPoint(),
-        multi_dof_output=trajectory_msgs.MultiDOFJointTrajectoryPoint(),
+        multi_dof_reference=MultiDOFJointTrajectoryPoint(),
+        multi_dof_feedback=MultiDOFJointTrajectoryPoint(),
+        multi_dof_error=MultiDOFJointTrajectoryPoint(),
+        multi_dof_output=MultiDOFJointTrajectoryPoint(),
         speed_scaling_factor=0.0,
     ):
         # LCM Type: int32_t
@@ -135,7 +135,7 @@ class JointTrajectoryControllerState(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.joint_names_length, self.multi_dof_joint_names_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.joint_names_length):
             __joint_names_encoded = self.joint_names[i0].encode("utf-8")
@@ -144,22 +144,20 @@ class JointTrajectoryControllerState(object):
             buf.write(b"\0")
         assert (
             self.reference._get_packed_fingerprint()
-            == trajectory_msgs.JointTrajectoryPoint._get_packed_fingerprint()
+            == JointTrajectoryPoint._get_packed_fingerprint()
         )
         self.reference._encode_one(buf)
         assert (
             self.feedback._get_packed_fingerprint()
-            == trajectory_msgs.JointTrajectoryPoint._get_packed_fingerprint()
+            == JointTrajectoryPoint._get_packed_fingerprint()
         )
         self.feedback._encode_one(buf)
         assert (
-            self.error._get_packed_fingerprint()
-            == trajectory_msgs.JointTrajectoryPoint._get_packed_fingerprint()
+            self.error._get_packed_fingerprint() == JointTrajectoryPoint._get_packed_fingerprint()
         )
         self.error._encode_one(buf)
         assert (
-            self.output._get_packed_fingerprint()
-            == trajectory_msgs.JointTrajectoryPoint._get_packed_fingerprint()
+            self.output._get_packed_fingerprint() == JointTrajectoryPoint._get_packed_fingerprint()
         )
         self.output._encode_one(buf)
         for i0 in range(self.multi_dof_joint_names_length):
@@ -169,22 +167,22 @@ class JointTrajectoryControllerState(object):
             buf.write(b"\0")
         assert (
             self.multi_dof_reference._get_packed_fingerprint()
-            == trajectory_msgs.MultiDOFJointTrajectoryPoint._get_packed_fingerprint()
+            == MultiDOFJointTrajectoryPoint._get_packed_fingerprint()
         )
         self.multi_dof_reference._encode_one(buf)
         assert (
             self.multi_dof_feedback._get_packed_fingerprint()
-            == trajectory_msgs.MultiDOFJointTrajectoryPoint._get_packed_fingerprint()
+            == MultiDOFJointTrajectoryPoint._get_packed_fingerprint()
         )
         self.multi_dof_feedback._encode_one(buf)
         assert (
             self.multi_dof_error._get_packed_fingerprint()
-            == trajectory_msgs.MultiDOFJointTrajectoryPoint._get_packed_fingerprint()
+            == MultiDOFJointTrajectoryPoint._get_packed_fingerprint()
         )
         self.multi_dof_error._encode_one(buf)
         assert (
             self.multi_dof_output._get_packed_fingerprint()
-            == trajectory_msgs.MultiDOFJointTrajectoryPoint._get_packed_fingerprint()
+            == MultiDOFJointTrajectoryPoint._get_packed_fingerprint()
         )
         self.multi_dof_output._encode_one(buf)
         buf.write(struct.pack(">d", self.speed_scaling_factor))
@@ -247,15 +245,15 @@ class JointTrajectoryControllerState(object):
         newparents = parents + [cls]
         tmphash = (
             0x3B82060D83FBED6C
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + trajectory_msgs.JointTrajectoryPoint._get_hash_recursive(newparents)
-            + trajectory_msgs.JointTrajectoryPoint._get_hash_recursive(newparents)
-            + trajectory_msgs.JointTrajectoryPoint._get_hash_recursive(newparents)
-            + trajectory_msgs.JointTrajectoryPoint._get_hash_recursive(newparents)
-            + trajectory_msgs.MultiDOFJointTrajectoryPoint._get_hash_recursive(newparents)
-            + trajectory_msgs.MultiDOFJointTrajectoryPoint._get_hash_recursive(newparents)
-            + trajectory_msgs.MultiDOFJointTrajectoryPoint._get_hash_recursive(newparents)
-            + trajectory_msgs.MultiDOFJointTrajectoryPoint._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + JointTrajectoryPoint._get_hash_recursive(newparents)
+            + JointTrajectoryPoint._get_hash_recursive(newparents)
+            + JointTrajectoryPoint._get_hash_recursive(newparents)
+            + JointTrajectoryPoint._get_hash_recursive(newparents)
+            + MultiDOFJointTrajectoryPoint._get_hash_recursive(newparents)
+            + MultiDOFJointTrajectoryPoint._get_hash_recursive(newparents)
+            + MultiDOFJointTrajectoryPoint._get_hash_recursive(newparents)
+            + MultiDOFJointTrajectoryPoint._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

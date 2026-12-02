@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
 
 
 class CameraCalibration(object):
@@ -42,7 +42,7 @@ class CameraCalibration(object):
     __dimensions__ = [None, None, None, None, None, None, ["d_length"], [9], [9], [12]]
 
     d_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
     width: "int32_t"
     height: "int32_t"
@@ -55,7 +55,7 @@ class CameraCalibration(object):
     def __init__(
         self,
         d_length=0,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         frame_id="",
         width=0,
         height=0,
@@ -94,10 +94,7 @@ class CameraCalibration(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.d_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
@@ -157,9 +154,7 @@ class CameraCalibration(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x89C275083A857CE2 + builtin_interfaces.Time._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x89C275083A857CE2 + Time._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

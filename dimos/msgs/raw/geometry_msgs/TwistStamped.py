@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Twist import Twist
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class TwistStamped(object):
@@ -17,17 +16,17 @@ class TwistStamped(object):
 
     __slots__ = ["header", "twist"]
 
-    __typenames__ = ["std_msgs.Header", "Twist"]
+    __typenames__ = ["std_msgs.Header", "geometry_msgs.Twist"]
 
     __dimensions__ = [None, None]
 
-    header: std_msgs.Header
+    header: Header
     twist: Twist
 
-    def __init__(self, header=std_msgs.Header(), twist=Twist()):
+    def __init__(self, header=Header(), twist=Twist()):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Twist
+        # LCM Type: geometry_msgs.Twist
         self.twist = twist
 
     def lcm_encode(self):
@@ -37,7 +36,7 @@ class TwistStamped(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.twist._get_packed_fingerprint() == Twist._get_packed_fingerprint()
         self.twist._encode_one(buf)
@@ -79,7 +78,7 @@ class TwistStamped(object):
         newparents = parents + [cls]
         tmphash = (
             0xF01245422C7B28C2
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Twist._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

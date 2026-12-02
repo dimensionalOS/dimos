@@ -25,7 +25,7 @@ import math
 import time
 from typing import BinaryIO
 
-from dimos.msgs.raw.sensor_msgs import Joy as LCMJoy
+from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
 from dimos.types.timestamped import Timestamped
 
 

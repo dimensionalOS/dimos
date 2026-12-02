@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
 from .Color import Color
+from ..geometry_msgs.Pose import Pose
+from ..geometry_msgs.Vector3 import Vector3
 
 
 class ModelPrimitive(object):
@@ -30,7 +30,7 @@ class ModelPrimitive(object):
         "int32_t",
         "geometry_msgs.Pose",
         "geometry_msgs.Vector3",
-        "Color",
+        "foxglove_msgs.Color",
         "boolean",
         "string",
         "string",
@@ -40,8 +40,8 @@ class ModelPrimitive(object):
     __dimensions__ = [None, None, None, None, None, None, None, ["data_length"]]
 
     data_length: "int32_t"
-    pose: geometry_msgs.Pose
-    scale: geometry_msgs.Vector3
+    pose: Pose
+    scale: Vector3
     color: Color
     override_color: "boolean"
     url: "string"
@@ -51,8 +51,8 @@ class ModelPrimitive(object):
     def __init__(
         self,
         data_length=0,
-        pose=geometry_msgs.Pose(),
-        scale=geometry_msgs.Vector3(),
+        pose=Pose(),
+        scale=Vector3(),
         color=Color(),
         override_color=False,
         url="",
@@ -65,7 +65,7 @@ class ModelPrimitive(object):
         self.pose = pose
         # LCM Type: geometry_msgs.Vector3
         self.scale = scale
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.color = color
         # LCM Type: boolean
         self.override_color = override_color
@@ -84,11 +84,9 @@ class ModelPrimitive(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.data_length))
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
-        assert (
-            self.scale._get_packed_fingerprint() == geometry_msgs.Vector3._get_packed_fingerprint()
-        )
+        assert self.scale._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.scale._encode_one(buf)
         assert self.color._get_packed_fingerprint() == Color._get_packed_fingerprint()
         self.color._encode_one(buf)
@@ -148,8 +146,8 @@ class ModelPrimitive(object):
         newparents = parents + [cls]
         tmphash = (
             0x23CD41BA898FA1FA
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

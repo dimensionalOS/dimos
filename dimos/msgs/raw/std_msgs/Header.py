@@ -15,7 +15,7 @@ class Header(object):
 
     __slots__ = ["seq", "stamp", "frame_id"]
 
-    __typenames__ = ["int32_t", "Time", "string"]
+    __typenames__ = ["int32_t", "std_msgs.Time", "string"]
 
     __dimensions__ = [None, None, None]
 
@@ -26,7 +26,7 @@ class Header(object):
     def __init__(self, seq=0, stamp=Time(), frame_id=""):
         # LCM Type: int32_t
         self.seq = seq
-        # LCM Type: Time
+        # LCM Type: std_msgs.Time
         self.stamp = stamp
         # LCM Type: string
         self.frame_id = frame_id

@@ -17,7 +17,7 @@ class Inertia(object):
 
     __typenames__ = [
         "double",
-        "Vector3",
+        "geometry_msgs.Vector3",
         "double",
         "double",
         "double",
@@ -40,7 +40,7 @@ class Inertia(object):
     def __init__(self, m=0.0, com=Vector3(), ixx=0.0, ixy=0.0, ixz=0.0, iyy=0.0, iyz=0.0, izz=0.0):
         # LCM Type: double
         self.m = m
-        # LCM Type: Vector3
+        # LCM Type: geometry_msgs.Vector3
         self.com = com
         # LCM Type: double
         self.ixx = ixx

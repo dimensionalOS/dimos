@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
+from ..geometry_msgs.Quaternion import Quaternion
+from ..geometry_msgs.Vector3 import Vector3
 
 
 class FrameTransform(object):
@@ -27,19 +27,19 @@ class FrameTransform(object):
 
     __dimensions__ = [None, None, None, None, None]
 
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     parent_frame_id: "string"
     child_frame_id: "string"
-    translation: geometry_msgs.Vector3
-    rotation: geometry_msgs.Quaternion
+    translation: Vector3
+    rotation: Quaternion
 
     def __init__(
         self,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         parent_frame_id="",
         child_frame_id="",
-        translation=geometry_msgs.Vector3(),
-        rotation=geometry_msgs.Quaternion(),
+        translation=Vector3(),
+        rotation=Quaternion(),
     ):
         # LCM Type: builtin_interfaces.Time
         self.timestamp = timestamp
@@ -59,10 +59,7 @@ class FrameTransform(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __parent_frame_id_encoded = self.parent_frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__parent_frame_id_encoded) + 1))
@@ -72,15 +69,9 @@ class FrameTransform(object):
         buf.write(struct.pack(">I", len(__child_frame_id_encoded) + 1))
         buf.write(__child_frame_id_encoded)
         buf.write(b"\0")
-        assert (
-            self.translation._get_packed_fingerprint()
-            == geometry_msgs.Vector3._get_packed_fingerprint()
-        )
+        assert self.translation._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.translation._encode_one(buf)
-        assert (
-            self.rotation._get_packed_fingerprint()
-            == geometry_msgs.Quaternion._get_packed_fingerprint()
-        )
+        assert self.rotation._get_packed_fingerprint() == Quaternion._get_packed_fingerprint()
         self.rotation._encode_one(buf)
 
     @classmethod
@@ -125,9 +116,9 @@ class FrameTransform(object):
         newparents = parents + [cls]
         tmphash = (
             0x16CB223D6329D1F0
-            + builtin_interfaces.Time._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
-            + geometry_msgs.Quaternion._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
+            + Quaternion._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

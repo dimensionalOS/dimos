@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .PointField import PointField
+from ..std_msgs.Header import Header
 
 
 class PointCloud2(object):
@@ -35,7 +34,7 @@ class PointCloud2(object):
         "std_msgs.Header",
         "int32_t",
         "int32_t",
-        "PointField",
+        "sensor_msgs.PointField",
         "boolean",
         "int32_t",
         "int32_t",
@@ -59,7 +58,7 @@ class PointCloud2(object):
 
     fields_length: "int32_t"
     data_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     height: "int32_t"
     width: "int32_t"
     fields: PointField
@@ -73,7 +72,7 @@ class PointCloud2(object):
         self,
         fields_length=0,
         data_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         height=0,
         width=0,
         fields=[],
@@ -93,7 +92,7 @@ class PointCloud2(object):
         self.height = height
         # LCM Type: int32_t
         self.width = width
-        # LCM Type: PointField[fields_length]
+        # LCM Type: sensor_msgs.PointField[fields_length]
         self.fields = fields
         # LCM Type: boolean
         self.is_bigendian = is_bigendian
@@ -114,7 +113,7 @@ class PointCloud2(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.fields_length, self.data_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(struct.pack(">ii", self.height, self.width))
         for i0 in range(self.fields_length):
@@ -169,7 +168,7 @@ class PointCloud2(object):
         newparents = parents + [cls]
         tmphash = (
             0xEABE7183C4D74215
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + PointField._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

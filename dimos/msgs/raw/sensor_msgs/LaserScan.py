@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class LaserScan(object):
@@ -60,7 +60,7 @@ class LaserScan(object):
 
     ranges_length: "int32_t"
     intensities_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     angle_min: "float"
     angle_max: "float"
     angle_increment: "float"
@@ -75,7 +75,7 @@ class LaserScan(object):
         self,
         ranges_length=0,
         intensities_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         angle_min=0.0,
         angle_max=0.0,
         angle_increment=0.0,
@@ -119,7 +119,7 @@ class LaserScan(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.ranges_length, self.intensities_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(
             struct.pack(
@@ -188,9 +188,7 @@ class LaserScan(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x1717A961C492E489 + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x1717A961C492E489 + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

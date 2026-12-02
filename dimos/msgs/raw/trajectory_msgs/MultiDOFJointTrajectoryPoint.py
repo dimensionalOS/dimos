@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Transform import Transform
+from ..geometry_msgs.Twist import Twist
+from ..std_msgs.Duration import Duration
 
 
 class MultiDOFJointTrajectoryPoint(object):
@@ -48,10 +48,10 @@ class MultiDOFJointTrajectoryPoint(object):
     transforms_length: "int32_t"
     velocities_length: "int32_t"
     accelerations_length: "int32_t"
-    transforms: geometry_msgs.Transform
-    velocities: geometry_msgs.Twist
-    accelerations: geometry_msgs.Twist
-    time_from_start: std_msgs.Duration
+    transforms: Transform
+    velocities: Twist
+    accelerations: Twist
+    time_from_start: Duration
 
     def __init__(
         self,
@@ -61,7 +61,7 @@ class MultiDOFJointTrajectoryPoint(object):
         transforms=[],
         velocities=[],
         accelerations=[],
-        time_from_start=std_msgs.Duration(),
+        time_from_start=Duration(),
     ):
         # LCM Type: int32_t
         self.transforms_length = transforms_length
@@ -92,26 +92,18 @@ class MultiDOFJointTrajectoryPoint(object):
         )
         for i0 in range(self.transforms_length):
             assert (
-                self.transforms[i0]._get_packed_fingerprint()
-                == geometry_msgs.Transform._get_packed_fingerprint()
+                self.transforms[i0]._get_packed_fingerprint() == Transform._get_packed_fingerprint()
             )
             self.transforms[i0]._encode_one(buf)
         for i0 in range(self.velocities_length):
-            assert (
-                self.velocities[i0]._get_packed_fingerprint()
-                == geometry_msgs.Twist._get_packed_fingerprint()
-            )
+            assert self.velocities[i0]._get_packed_fingerprint() == Twist._get_packed_fingerprint()
             self.velocities[i0]._encode_one(buf)
         for i0 in range(self.accelerations_length):
             assert (
-                self.accelerations[i0]._get_packed_fingerprint()
-                == geometry_msgs.Twist._get_packed_fingerprint()
+                self.accelerations[i0]._get_packed_fingerprint() == Twist._get_packed_fingerprint()
             )
             self.accelerations[i0]._encode_one(buf)
-        assert (
-            self.time_from_start._get_packed_fingerprint()
-            == std_msgs.Duration._get_packed_fingerprint()
-        )
+        assert self.time_from_start._get_packed_fingerprint() == Duration._get_packed_fingerprint()
         self.time_from_start._encode_one(buf)
 
     @classmethod
@@ -162,10 +154,10 @@ class MultiDOFJointTrajectoryPoint(object):
         newparents = parents + [cls]
         tmphash = (
             0x6AFB214A921F4CFA
-            + geometry_msgs.Transform._get_hash_recursive(newparents)
-            + geometry_msgs.Twist._get_hash_recursive(newparents)
-            + geometry_msgs.Twist._get_hash_recursive(newparents)
-            + std_msgs.Duration._get_hash_recursive(newparents)
+            + Transform._get_hash_recursive(newparents)
+            + Twist._get_hash_recursive(newparents)
+            + Twist._get_hash_recursive(newparents)
+            + Duration._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

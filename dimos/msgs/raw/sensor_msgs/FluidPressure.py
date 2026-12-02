@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class FluidPressure(object):
@@ -19,11 +19,11 @@ class FluidPressure(object):
 
     __dimensions__ = [None, None, None]
 
-    header: std_msgs.Header
+    header: Header
     fluid_pressure: "double"
     variance: "double"
 
-    def __init__(self, header=std_msgs.Header(), fluid_pressure=0.0, variance=0.0):
+    def __init__(self, header=Header(), fluid_pressure=0.0, variance=0.0):
         # LCM Type: std_msgs.Header
         self.header = header
         # LCM Type: double
@@ -38,7 +38,7 @@ class FluidPressure(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(struct.pack(">dd", self.fluid_pressure, self.variance))
 
@@ -77,9 +77,7 @@ class FluidPressure(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x36B91AF6B8F9D388 + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x36B91AF6B8F9D388 + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

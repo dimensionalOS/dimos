@@ -35,7 +35,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
-from dimos.msgs.raw.std_msgs import Bool
+from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.robot.unitree.go2.connection import GO2Connection
 from dimos.robot.unitree.webrtc_connect import SPORT_CMD
 from dimos.teleop.hosted.command_executor import SerializedCommandExecutor

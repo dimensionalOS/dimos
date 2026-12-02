@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.PoseStamped import PoseStamped
+from ..std_msgs.Header import Header
 
 
 class Path(object):
@@ -22,10 +21,10 @@ class Path(object):
     __dimensions__ = [None, None, ["poses_length"]]
 
     poses_length: "int32_t"
-    header: std_msgs.Header
-    poses: geometry_msgs.PoseStamped
+    header: Header
+    poses: PoseStamped
 
-    def __init__(self, poses_length=0, header=std_msgs.Header(), poses=[]):
+    def __init__(self, poses_length=0, header=Header(), poses=[]):
         # LCM Type: int32_t
         self.poses_length = poses_length
         # LCM Type: std_msgs.Header
@@ -41,13 +40,10 @@ class Path(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.poses_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.poses_length):
-            assert (
-                self.poses[i0]._get_packed_fingerprint()
-                == geometry_msgs.PoseStamped._get_packed_fingerprint()
-            )
+            assert self.poses[i0]._get_packed_fingerprint() == PoseStamped._get_packed_fingerprint()
             self.poses[i0]._encode_one(buf)
 
     @classmethod
@@ -90,8 +86,8 @@ class Path(object):
         newparents = parents + [cls]
         tmphash = (
             0xC779B6ACC503055A
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.PoseStamped._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + PoseStamped._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

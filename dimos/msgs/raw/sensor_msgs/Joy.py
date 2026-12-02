@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class Joy(object):
@@ -21,13 +21,11 @@ class Joy(object):
 
     axes_length: "int32_t"
     buttons_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     axes: "float"
     buttons: "int32_t"
 
-    def __init__(
-        self, axes_length=0, buttons_length=0, header=std_msgs.Header(), axes=[], buttons=[]
-    ):
+    def __init__(self, axes_length=0, buttons_length=0, header=Header(), axes=[], buttons=[]):
         # LCM Type: int32_t
         self.axes_length = axes_length
         # LCM Type: int32_t
@@ -47,7 +45,7 @@ class Joy(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.axes_length, self.buttons_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(struct.pack(">%df" % self.axes_length, *self.axes[: self.axes_length]))
         buf.write(struct.pack(">%di" % self.buttons_length, *self.buttons[: self.buttons_length]))
@@ -91,9 +89,7 @@ class Joy(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x209D2C19077A692F + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x209D2C19077A692F + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
 
 
 class Log(object):
@@ -19,7 +19,7 @@ class Log(object):
 
     __dimensions__ = [None, None, None, None, None, None]
 
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     level: "byte"
     message: "string"
     name: "string"
@@ -33,9 +33,7 @@ class Log(object):
     ERROR = 4
     FATAL = 5
 
-    def __init__(
-        self, timestamp=builtin_interfaces.Time(), level=0, message="", name="", file="", line=0
-    ):
+    def __init__(self, timestamp=Time(), level=0, message="", name="", file="", line=0):
         # LCM Type: builtin_interfaces.Time
         self.timestamp = timestamp
         # LCM Type: byte
@@ -56,10 +54,7 @@ class Log(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         buf.write(struct.pack(">B", self.level))
         __message_encoded = self.message.encode("utf-8")
@@ -118,9 +113,7 @@ class Log(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x623DAE456E90A1C7 + builtin_interfaces.Time._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x623DAE456E90A1C7 + Time._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

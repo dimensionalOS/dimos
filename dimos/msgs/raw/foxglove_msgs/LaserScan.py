@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
+from ..geometry_msgs.Pose import Pose
 
 
 class LaserScan(object):
@@ -53,9 +52,9 @@ class LaserScan(object):
 
     ranges_length: "int32_t"
     intensities_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
-    pose: geometry_msgs.Pose
+    pose: Pose
     start_angle: "double"
     end_angle: "double"
     ranges: "double"
@@ -65,9 +64,9 @@ class LaserScan(object):
         self,
         ranges_length=0,
         intensities_length=0,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         frame_id="",
-        pose=geometry_msgs.Pose(),
+        pose=Pose(),
         start_angle=0.0,
         end_angle=0.0,
         ranges=[],
@@ -100,16 +99,13 @@ class LaserScan(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.ranges_length, self.intensities_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
         buf.write(__frame_id_encoded)
         buf.write(b"\0")
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         buf.write(struct.pack(">dd", self.start_angle, self.end_angle))
         buf.write(struct.pack(">%dd" % self.ranges_length, *self.ranges[: self.ranges_length]))
@@ -164,8 +160,8 @@ class LaserScan(object):
         newparents = parents + [cls]
         tmphash = (
             0x22E7C769BA6A90C2
-            + builtin_interfaces.Time._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

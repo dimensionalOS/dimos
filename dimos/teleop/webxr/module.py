@@ -43,8 +43,8 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.msgs.raw.geometry_msgs import PoseStamped as LCMPoseStamped
-from dimos.msgs.raw.sensor_msgs import Joy as LCMJoy
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
+from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.String import String
 from dimos.teleop.utils.teleop_transforms import webxr_to_robot

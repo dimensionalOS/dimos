@@ -15,7 +15,7 @@ class FrameTransforms(object):
 
     __slots__ = ["transforms_length", "transforms"]
 
-    __typenames__ = ["int32_t", "FrameTransform"]
+    __typenames__ = ["int32_t", "foxglove_msgs.FrameTransform"]
 
     __dimensions__ = [None, ["transforms_length"]]
 
@@ -25,7 +25,7 @@ class FrameTransforms(object):
     def __init__(self, transforms_length=0, transforms=[]):
         # LCM Type: int32_t
         self.transforms_length = transforms_length
-        # LCM Type: FrameTransform[transforms_length]
+        # LCM Type: foxglove_msgs.FrameTransform[transforms_length]
         self.transforms = transforms
 
     def lcm_encode(self):

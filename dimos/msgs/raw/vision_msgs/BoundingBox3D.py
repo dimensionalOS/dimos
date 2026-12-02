@@ -7,7 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
+from ..geometry_msgs.Pose import Pose
+from ..geometry_msgs.Vector3 import Vector3
 
 
 class BoundingBox3D(object):
@@ -19,10 +20,10 @@ class BoundingBox3D(object):
 
     __dimensions__ = [None, None]
 
-    center: geometry_msgs.Pose
-    size: geometry_msgs.Vector3
+    center: Pose
+    size: Vector3
 
-    def __init__(self, center=geometry_msgs.Pose(), size=geometry_msgs.Vector3()):
+    def __init__(self, center=Pose(), size=Vector3()):
         # LCM Type: geometry_msgs.Pose
         self.center = center
         # LCM Type: geometry_msgs.Vector3
@@ -35,11 +36,9 @@ class BoundingBox3D(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.center._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.center._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.center._encode_one(buf)
-        assert (
-            self.size._get_packed_fingerprint() == geometry_msgs.Vector3._get_packed_fingerprint()
-        )
+        assert self.size._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.size._encode_one(buf)
 
     @classmethod
@@ -79,8 +78,8 @@ class BoundingBox3D(object):
         newparents = parents + [cls]
         tmphash = (
             0xE10FEEC5CBA89663
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

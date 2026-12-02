@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .HardwareDeviceStatus import HardwareDeviceStatus
+from ..std_msgs.Header import Header
 
 
 class HardwareStatus(object):
@@ -17,19 +16,19 @@ class HardwareStatus(object):
 
     __slots__ = ["hardware_device_states_length", "header", "hardware_id", "hardware_device_states"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "string", "HardwareDeviceStatus"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "string", "control_msgs.HardwareDeviceStatus"]
 
     __dimensions__ = [None, None, None, ["hardware_device_states_length"]]
 
     hardware_device_states_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     hardware_id: "string"
     hardware_device_states: HardwareDeviceStatus
 
     def __init__(
         self,
         hardware_device_states_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         hardware_id="",
         hardware_device_states=[],
     ):
@@ -39,7 +38,7 @@ class HardwareStatus(object):
         self.header = header
         # LCM Type: string
         self.hardware_id = hardware_id
-        # LCM Type: HardwareDeviceStatus[hardware_device_states_length]
+        # LCM Type: control_msgs.HardwareDeviceStatus[hardware_device_states_length]
         self.hardware_device_states = hardware_device_states
 
     def lcm_encode(self):
@@ -50,7 +49,7 @@ class HardwareStatus(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.hardware_device_states_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __hardware_id_encoded = self.hardware_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__hardware_id_encoded) + 1))
@@ -107,7 +106,7 @@ class HardwareStatus(object):
         newparents = parents + [cls]
         tmphash = (
             0xFA134142F9ADF1A3
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + HardwareDeviceStatus._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

@@ -7,12 +7,11 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .CANopenState import CANopenState
 from .EtherCATState import EtherCATState
 from .GenericHardwareState import GenericHardwareState
 from .VDA5050State import VDA5050State
+from ..std_msgs.Header import Header
 
 
 class HardwareDeviceStatus(object):
@@ -38,10 +37,10 @@ class HardwareDeviceStatus(object):
         "int32_t",
         "std_msgs.Header",
         "string",
-        "GenericHardwareState",
-        "CANopenState",
-        "EtherCATState",
-        "VDA5050State",
+        "control_msgs.GenericHardwareState",
+        "control_msgs.CANopenState",
+        "control_msgs.EtherCATState",
+        "control_msgs.VDA5050State",
     ]
 
     __dimensions__ = [
@@ -61,7 +60,7 @@ class HardwareDeviceStatus(object):
     canopen_states_length: "int32_t"
     ethercat_states_length: "int32_t"
     vda5050_states_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     device_id: "string"
     hardware_status: GenericHardwareState
     canopen_states: CANopenState
@@ -74,7 +73,7 @@ class HardwareDeviceStatus(object):
         canopen_states_length=0,
         ethercat_states_length=0,
         vda5050_states_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         device_id="",
         hardware_status=[],
         canopen_states=[],
@@ -93,13 +92,13 @@ class HardwareDeviceStatus(object):
         self.header = header
         # LCM Type: string
         self.device_id = device_id
-        # LCM Type: GenericHardwareState[hardware_status_length]
+        # LCM Type: control_msgs.GenericHardwareState[hardware_status_length]
         self.hardware_status = hardware_status
-        # LCM Type: CANopenState[canopen_states_length]
+        # LCM Type: control_msgs.CANopenState[canopen_states_length]
         self.canopen_states = canopen_states
-        # LCM Type: EtherCATState[ethercat_states_length]
+        # LCM Type: control_msgs.EtherCATState[ethercat_states_length]
         self.ethercat_states = ethercat_states
-        # LCM Type: VDA5050State[vda5050_states_length]
+        # LCM Type: control_msgs.VDA5050State[vda5050_states_length]
         self.vda5050_states = vda5050_states
 
     def lcm_encode(self):
@@ -118,7 +117,7 @@ class HardwareDeviceStatus(object):
                 self.vda5050_states_length,
             )
         )
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __device_id_encoded = self.device_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__device_id_encoded) + 1))
@@ -205,7 +204,7 @@ class HardwareDeviceStatus(object):
         newparents = parents + [cls]
         tmphash = (
             0xCEE449FEF2DD2AF2
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + GenericHardwareState._get_hash_recursive(newparents)
             + CANopenState._get_hash_recursive(newparents)
             + EtherCATState._get_hash_recursive(newparents)

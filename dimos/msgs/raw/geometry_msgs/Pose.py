@@ -16,7 +16,7 @@ class Pose(object):
 
     __slots__ = ["position", "orientation"]
 
-    __typenames__ = ["Point", "Quaternion"]
+    __typenames__ = ["geometry_msgs.Point", "geometry_msgs.Quaternion"]
 
     __dimensions__ = [None, None]
 
@@ -24,9 +24,9 @@ class Pose(object):
     orientation: Quaternion
 
     def __init__(self, position=Point(), orientation=Quaternion()):
-        # LCM Type: Point
+        # LCM Type: geometry_msgs.Point
         self.position = position
-        # LCM Type: Quaternion
+        # LCM Type: geometry_msgs.Quaternion
         self.orientation = orientation
 
     def lcm_encode(self):

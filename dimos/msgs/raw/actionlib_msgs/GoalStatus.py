@@ -15,7 +15,7 @@ class GoalStatus(object):
 
     __slots__ = ["goal_id", "status", "text"]
 
-    __typenames__ = ["GoalID", "byte", "string"]
+    __typenames__ = ["actionlib_msgs.GoalID", "byte", "string"]
 
     __dimensions__ = [None, None, None]
 
@@ -35,7 +35,7 @@ class GoalStatus(object):
     LOST = 9
 
     def __init__(self, goal_id=GoalID(), status=0, text=""):
-        # LCM Type: GoalID
+        # LCM Type: actionlib_msgs.GoalID
         self.goal_id = goal_id
         # LCM Type: byte
         self.status = status

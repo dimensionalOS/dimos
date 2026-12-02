@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.PoseWithCovariance import PoseWithCovariance
+from ..geometry_msgs.TwistWithCovariance import TwistWithCovariance
+from ..std_msgs.Header import Header
 
 
 class Odometry(object):
@@ -26,17 +26,17 @@ class Odometry(object):
 
     __dimensions__ = [None, None, None, None]
 
-    header: std_msgs.Header
+    header: Header
     child_frame_id: "string"
-    pose: geometry_msgs.PoseWithCovariance
-    twist: geometry_msgs.TwistWithCovariance
+    pose: PoseWithCovariance
+    twist: TwistWithCovariance
 
     def __init__(
         self,
-        header=std_msgs.Header(),
+        header=Header(),
         child_frame_id="",
-        pose=geometry_msgs.PoseWithCovariance(),
-        twist=geometry_msgs.TwistWithCovariance(),
+        pose=PoseWithCovariance(),
+        twist=TwistWithCovariance(),
     ):
         # LCM Type: std_msgs.Header
         self.header = header
@@ -54,21 +54,15 @@ class Odometry(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __child_frame_id_encoded = self.child_frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__child_frame_id_encoded) + 1))
         buf.write(__child_frame_id_encoded)
         buf.write(b"\0")
-        assert (
-            self.pose._get_packed_fingerprint()
-            == geometry_msgs.PoseWithCovariance._get_packed_fingerprint()
-        )
+        assert self.pose._get_packed_fingerprint() == PoseWithCovariance._get_packed_fingerprint()
         self.pose._encode_one(buf)
-        assert (
-            self.twist._get_packed_fingerprint()
-            == geometry_msgs.TwistWithCovariance._get_packed_fingerprint()
-        )
+        assert self.twist._get_packed_fingerprint() == TwistWithCovariance._get_packed_fingerprint()
         self.twist._encode_one(buf)
 
     @classmethod
@@ -111,9 +105,9 @@ class Odometry(object):
         newparents = parents + [cls]
         tmphash = (
             0x97F82279756D9D18
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.PoseWithCovariance._get_hash_recursive(newparents)
-            + geometry_msgs.TwistWithCovariance._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + PoseWithCovariance._get_hash_recursive(newparents)
+            + TwistWithCovariance._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

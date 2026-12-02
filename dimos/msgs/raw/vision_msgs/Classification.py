@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
+from ..std_msgs.Header import Header
 from .ObjectHypothesis import ObjectHypothesis
-
-from .. import std_msgs
 
 
 class Classification(object):
@@ -17,20 +16,20 @@ class Classification(object):
 
     __slots__ = ["results_length", "header", "results"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "ObjectHypothesis"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "vision_msgs.ObjectHypothesis"]
 
     __dimensions__ = [None, None, ["results_length"]]
 
     results_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     results: ObjectHypothesis
 
-    def __init__(self, results_length=0, header=std_msgs.Header(), results=[]):
+    def __init__(self, results_length=0, header=Header(), results=[]):
         # LCM Type: int32_t
         self.results_length = results_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: ObjectHypothesis[results_length]
+        # LCM Type: vision_msgs.ObjectHypothesis[results_length]
         self.results = results
 
     def lcm_encode(self):
@@ -41,7 +40,7 @@ class Classification(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.results_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.results_length):
             assert (
@@ -90,7 +89,7 @@ class Classification(object):
         newparents = parents + [cls]
         tmphash = (
             0x60719354AAE1B22A
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + ObjectHypothesis._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

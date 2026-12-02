@@ -22,7 +22,7 @@ import numpy as np
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistWithCovariance import TwistWithCovariance
 from dimos.msgs.geometry_msgs.Vector3 import VectorConvertable
-from dimos.msgs.raw.geometry_msgs import (
+from dimos.msgs.raw.geometry_msgs.TwistWithCovarianceStamped import (
     TwistWithCovarianceStamped as LCMTwistWithCovarianceStamped,
 )
 from dimos.types.timestamped import Timestamped

@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
 from .MotionArgument import MotionArgument
+from ..geometry_msgs.PoseStamped import PoseStamped
 
 
 class MotionPrimitive(object):
@@ -32,7 +31,7 @@ class MotionPrimitive(object):
         "int32_t",
         "int8_t",
         "double",
-        "MotionArgument",
+        "control_msgs.MotionArgument",
         "geometry_msgs.PoseStamped",
         "double",
     ]
@@ -54,7 +53,7 @@ class MotionPrimitive(object):
     type: "int8_t"
     blend_radius: "double"
     additional_arguments: MotionArgument
-    poses: geometry_msgs.PoseStamped
+    poses: PoseStamped
     joint_positions: "double"
 
     UNKNOWN = -1
@@ -83,7 +82,7 @@ class MotionPrimitive(object):
         self.type = type
         # LCM Type: double
         self.blend_radius = blend_radius
-        # LCM Type: MotionArgument[additional_arguments_length]
+        # LCM Type: control_msgs.MotionArgument[additional_arguments_length]
         self.additional_arguments = additional_arguments
         # LCM Type: geometry_msgs.PoseStamped[poses_length]
         self.poses = poses
@@ -114,10 +113,7 @@ class MotionPrimitive(object):
             )
             self.additional_arguments[i0]._encode_one(buf)
         for i0 in range(self.poses_length):
-            assert (
-                self.poses[i0]._get_packed_fingerprint()
-                == geometry_msgs.PoseStamped._get_packed_fingerprint()
-            )
+            assert self.poses[i0]._get_packed_fingerprint() == PoseStamped._get_packed_fingerprint()
             self.poses[i0]._encode_one(buf)
         buf.write(
             struct.pack(
@@ -180,7 +176,7 @@ class MotionPrimitive(object):
         tmphash = (
             0xC7DB580BAEB43BB7
             + MotionArgument._get_hash_recursive(newparents)
-            + geometry_msgs.PoseStamped._get_hash_recursive(newparents)
+            + PoseStamped._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

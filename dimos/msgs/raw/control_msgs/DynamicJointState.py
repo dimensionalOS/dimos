@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .InterfaceValue import InterfaceValue
+from ..std_msgs.Header import Header
 
 
 class DynamicJointState(object):
@@ -23,13 +22,19 @@ class DynamicJointState(object):
         "interface_values",
     ]
 
-    __typenames__ = ["int32_t", "int32_t", "std_msgs.Header", "string", "InterfaceValue"]
+    __typenames__ = [
+        "int32_t",
+        "int32_t",
+        "std_msgs.Header",
+        "string",
+        "control_msgs.InterfaceValue",
+    ]
 
     __dimensions__ = [None, None, None, ["joint_names_length"], ["interface_values_length"]]
 
     joint_names_length: "int32_t"
     interface_values_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     joint_names: "string"
     interface_values: InterfaceValue
 
@@ -37,7 +42,7 @@ class DynamicJointState(object):
         self,
         joint_names_length=0,
         interface_values_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         joint_names=[],
         interface_values=[],
     ):
@@ -49,7 +54,7 @@ class DynamicJointState(object):
         self.header = header
         # LCM Type: string[joint_names_length]
         self.joint_names = joint_names
-        # LCM Type: InterfaceValue[interface_values_length]
+        # LCM Type: control_msgs.InterfaceValue[interface_values_length]
         self.interface_values = interface_values
 
     def lcm_encode(self):
@@ -60,7 +65,7 @@ class DynamicJointState(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.joint_names_length, self.interface_values_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.joint_names_length):
             __joint_names_encoded = self.joint_names[i0].encode("utf-8")
@@ -118,7 +123,7 @@ class DynamicJointState(object):
         newparents = parents + [cls]
         tmphash = (
             0x60CFFB24FF99E901
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + InterfaceValue._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

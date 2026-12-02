@@ -15,7 +15,7 @@ class MultiArrayLayout(object):
 
     __slots__ = ["dim_length", "dim", "data_offset"]
 
-    __typenames__ = ["int32_t", "MultiArrayDimension", "int32_t"]
+    __typenames__ = ["int32_t", "std_msgs.MultiArrayDimension", "int32_t"]
 
     __dimensions__ = [None, ["dim_length"], None]
 
@@ -26,7 +26,7 @@ class MultiArrayLayout(object):
     def __init__(self, dim_length=0, dim=[], data_offset=0):
         # LCM Type: int32_t
         self.dim_length = dim_length
-        # LCM Type: MultiArrayDimension[dim_length]
+        # LCM Type: std_msgs.MultiArrayDimension[dim_length]
         self.dim = dim
         # LCM Type: int32_t
         self.data_offset = data_offset

@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from dimos.memory.type.observation import Observation
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.geometry_msgs.Transform import Transform
-    from dimos.msgs.raw.sensor_msgs import CameraInfo
+    from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo
     from dimos.msgs.sensor_msgs.Image import Image
     from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
     from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D

@@ -7,9 +7,10 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Transform import Transform
+from ..geometry_msgs.Twist import Twist
+from ..geometry_msgs.Wrench import Wrench
+from ..std_msgs.Header import Header
 
 
 class MultiDOFJointState(object):
@@ -55,11 +56,11 @@ class MultiDOFJointState(object):
     transforms_length: "int32_t"
     twist_length: "int32_t"
     wrench_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     joint_names: "string"
-    transforms: geometry_msgs.Transform
-    twist: geometry_msgs.Twist
-    wrench: geometry_msgs.Wrench
+    transforms: Transform
+    twist: Twist
+    wrench: Wrench
 
     def __init__(
         self,
@@ -67,7 +68,7 @@ class MultiDOFJointState(object):
         transforms_length=0,
         twist_length=0,
         wrench_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         joint_names=[],
         transforms=[],
         twist=[],
@@ -108,7 +109,7 @@ class MultiDOFJointState(object):
                 self.wrench_length,
             )
         )
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.joint_names_length):
             __joint_names_encoded = self.joint_names[i0].encode("utf-8")
@@ -117,21 +118,14 @@ class MultiDOFJointState(object):
             buf.write(b"\0")
         for i0 in range(self.transforms_length):
             assert (
-                self.transforms[i0]._get_packed_fingerprint()
-                == geometry_msgs.Transform._get_packed_fingerprint()
+                self.transforms[i0]._get_packed_fingerprint() == Transform._get_packed_fingerprint()
             )
             self.transforms[i0]._encode_one(buf)
         for i0 in range(self.twist_length):
-            assert (
-                self.twist[i0]._get_packed_fingerprint()
-                == geometry_msgs.Twist._get_packed_fingerprint()
-            )
+            assert self.twist[i0]._get_packed_fingerprint() == Twist._get_packed_fingerprint()
             self.twist[i0]._encode_one(buf)
         for i0 in range(self.wrench_length):
-            assert (
-                self.wrench[i0]._get_packed_fingerprint()
-                == geometry_msgs.Wrench._get_packed_fingerprint()
-            )
+            assert self.wrench[i0]._get_packed_fingerprint() == Wrench._get_packed_fingerprint()
             self.wrench[i0]._encode_one(buf)
 
     @classmethod
@@ -186,10 +180,10 @@ class MultiDOFJointState(object):
         newparents = parents + [cls]
         tmphash = (
             0x15CA331F6F9F4FBC
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Transform._get_hash_recursive(newparents)
-            + geometry_msgs.Twist._get_hash_recursive(newparents)
-            + geometry_msgs.Wrench._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Transform._get_hash_recursive(newparents)
+            + Twist._get_hash_recursive(newparents)
+            + Wrench._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

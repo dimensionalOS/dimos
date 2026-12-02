@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
 
 
 class RawImage(object):
@@ -38,7 +38,7 @@ class RawImage(object):
     __dimensions__ = [None, None, None, None, None, None, None, ["data_length"]]
 
     data_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
     width: "int32_t"
     height: "int32_t"
@@ -49,7 +49,7 @@ class RawImage(object):
     def __init__(
         self,
         data_length=0,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         frame_id="",
         width=0,
         height=0,
@@ -82,10 +82,7 @@ class RawImage(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.data_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
@@ -141,9 +138,7 @@ class RawImage(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x8DC0DA8AA491BB39 + builtin_interfaces.Time._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x8DC0DA8AA491BB39 + Time._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

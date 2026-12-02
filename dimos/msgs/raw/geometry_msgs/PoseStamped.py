@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Pose import Pose
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class PoseStamped(object):
@@ -17,17 +16,17 @@ class PoseStamped(object):
 
     __slots__ = ["header", "pose"]
 
-    __typenames__ = ["std_msgs.Header", "Pose"]
+    __typenames__ = ["std_msgs.Header", "geometry_msgs.Pose"]
 
     __dimensions__ = [None, None]
 
-    header: std_msgs.Header
+    header: Header
     pose: Pose
 
-    def __init__(self, header=std_msgs.Header(), pose=Pose()):
+    def __init__(self, header=Header(), pose=Pose()):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Pose
+        # LCM Type: geometry_msgs.Pose
         self.pose = pose
 
     def lcm_encode(self):
@@ -37,7 +36,7 @@ class PoseStamped(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
@@ -79,7 +78,7 @@ class PoseStamped(object):
         newparents = parents + [cls]
         tmphash = (
             0xE10FEEBEC5C97663
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Pose._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

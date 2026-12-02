@@ -50,7 +50,7 @@ def resolve_msg_type(type_name: str) -> type[DimosMsg] | None:
     import_paths = [
         f"dimos.msgs.{module_name}.{class_name}",
         f"dimos.msgs.{module_name}",
-        f"dimos.msgs.raw.{module_name}",
+        f"dimos.msgs.raw.{module_name}.{class_name}",
     ]
 
     for path in import_paths:

@@ -7,10 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
+from ..builtin_interfaces.Time import Time
 from .Color import Color
 from .Point2 import Point2
-
-from .. import builtin_interfaces
 
 
 class CircleAnnotation(object):
@@ -18,11 +17,18 @@ class CircleAnnotation(object):
 
     __slots__ = ["timestamp", "position", "diameter", "thickness", "fill_color", "outline_color"]
 
-    __typenames__ = ["builtin_interfaces.Time", "Point2", "double", "double", "Color", "Color"]
+    __typenames__ = [
+        "builtin_interfaces.Time",
+        "foxglove_msgs.Point2",
+        "double",
+        "double",
+        "foxglove_msgs.Color",
+        "foxglove_msgs.Color",
+    ]
 
     __dimensions__ = [None, None, None, None, None, None]
 
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     position: Point2
     diameter: "double"
     thickness: "double"
@@ -31,7 +37,7 @@ class CircleAnnotation(object):
 
     def __init__(
         self,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         position=Point2(),
         diameter=0.0,
         thickness=0.0,
@@ -40,15 +46,15 @@ class CircleAnnotation(object):
     ):
         # LCM Type: builtin_interfaces.Time
         self.timestamp = timestamp
-        # LCM Type: Point2
+        # LCM Type: foxglove_msgs.Point2
         self.position = position
         # LCM Type: double
         self.diameter = diameter
         # LCM Type: double
         self.thickness = thickness
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.fill_color = fill_color
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.outline_color = outline_color
 
     def lcm_encode(self):
@@ -58,10 +64,7 @@ class CircleAnnotation(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         assert self.position._get_packed_fingerprint() == Point2._get_packed_fingerprint()
         self.position._encode_one(buf)
@@ -111,7 +114,7 @@ class CircleAnnotation(object):
         newparents = parents + [cls]
         tmphash = (
             0x5A3219098258887C
-            + builtin_interfaces.Time._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
             + Point2._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)

@@ -15,7 +15,7 @@ class MotionPrimitiveSequence(object):
 
     __slots__ = ["motions_length", "motions"]
 
-    __typenames__ = ["int32_t", "MotionPrimitive"]
+    __typenames__ = ["int32_t", "control_msgs.MotionPrimitive"]
 
     __dimensions__ = [None, ["motions_length"]]
 
@@ -25,7 +25,7 @@ class MotionPrimitiveSequence(object):
     def __init__(self, motions_length=0, motions=[]):
         # LCM Type: int32_t
         self.motions_length = motions_length
-        # LCM Type: MotionPrimitive[motions_length]
+        # LCM Type: control_msgs.MotionPrimitive[motions_length]
         self.motions = motions
 
     def lcm_encode(self):

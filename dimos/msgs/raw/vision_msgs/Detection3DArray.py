@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
+from ..std_msgs.Header import Header
 from .Detection3D import Detection3D
-
-from .. import std_msgs
 
 
 class Detection3DArray(object):
@@ -17,20 +16,20 @@ class Detection3DArray(object):
 
     __slots__ = ["detections_length", "header", "detections"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "Detection3D"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "vision_msgs.Detection3D"]
 
     __dimensions__ = [None, None, ["detections_length"]]
 
     detections_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     detections: Detection3D
 
-    def __init__(self, detections_length=0, header=std_msgs.Header(), detections=[]):
+    def __init__(self, detections_length=0, header=Header(), detections=[]):
         # LCM Type: int32_t
         self.detections_length = detections_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Detection3D[detections_length]
+        # LCM Type: vision_msgs.Detection3D[detections_length]
         self.detections = detections
 
     def lcm_encode(self):
@@ -41,7 +40,7 @@ class Detection3DArray(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.detections_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.detections_length):
             assert (
@@ -90,7 +89,7 @@ class Detection3DArray(object):
         newparents = parents + [cls]
         tmphash = (
             0x85B4A076BA01BE3C
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Detection3D._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

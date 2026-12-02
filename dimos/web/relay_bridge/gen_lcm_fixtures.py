@@ -40,7 +40,12 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
-from dimos.msgs.raw import sensor_msgs as lcm_sensor_msgs, std_msgs as lcm_std_msgs
+from dimos.msgs.raw.sensor_msgs.LaserScan import LaserScan as LcmLaserScan
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LcmPointCloud2
+from dimos.msgs.raw.sensor_msgs.PointField import PointField as LcmPointField
+from dimos.msgs.raw.std_msgs.Header import Header as LcmHeader
+from dimos.msgs.raw.std_msgs.Int64 import Int64 as LcmInt64
+from dimos.msgs.raw.std_msgs.Time import Time as LcmTime
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -59,14 +64,14 @@ Q = Quaternion(0.0, 0.0, 0.6, 0.8)  # unit, exact doubles
 
 def _header(frame_id: str, seq: int = 0) -> Any:
     # Fresh instances: the generated constructors share one default header.
-    stamp = lcm_std_msgs.Time(sec=int(TS), nsec=500_000_000)
-    return lcm_std_msgs.Header(seq=seq, stamp=stamp, frame_id=frame_id)
+    stamp = LcmTime(sec=int(TS), nsec=500_000_000)
+    return LcmHeader(seq=seq, stamp=stamp, frame_id=frame_id)
 
 
 def build_messages() -> list[tuple[str, Any]]:
     """One message per wire feature. Generated classes stand in where dimos
     has no overlay (LaserScan) or the overlay needs open3d (PointCloud2)."""
-    laser_scan = lcm_sensor_msgs.LaserScan(
+    laser_scan = LcmLaserScan(
         ranges_length=5,
         intensities_length=0,
         header=_header("laser", seq=7),
@@ -81,14 +86,14 @@ def build_messages() -> list[tuple[str, Any]]:
         intensities=[],
     )
     xyz = np.array([[1.0, 2.0, 3.0], [-4.0, 5.5, 6.25]], dtype=np.float32)
-    point_cloud = lcm_sensor_msgs.PointCloud2(
+    point_cloud = LcmPointCloud2(
         fields_length=3,
         data_length=xyz.nbytes,
         header=_header("lidar"),
         height=1,
         width=2,
         fields=[
-            lcm_sensor_msgs.PointField(name=axis, offset=4 * i, datatype=7, count=1)
+            LcmPointField(name=axis, offset=4 * i, datatype=7, count=1)
             for i, axis in enumerate("xyz")
         ],
         is_bigendian=False,
@@ -165,7 +170,7 @@ def build_messages() -> list[tuple[str, Any]]:
             ),
         ),
         # int64 beyond 2^53: a lossy decoder cannot reproduce it
-        ("int64", lcm_std_msgs.Int64(data=-9007199254740993)),
+        ("int64", LcmInt64(data=-9007199254740993)),
     ]
 
 

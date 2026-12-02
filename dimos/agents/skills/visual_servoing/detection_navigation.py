@@ -17,7 +17,7 @@ import numpy as np
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.sensor_msgs import CameraInfo as DimosLcmCameraInfo
+from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo as DimosLcmCameraInfo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2

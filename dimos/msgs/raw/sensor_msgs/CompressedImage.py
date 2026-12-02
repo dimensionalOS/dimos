@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class CompressedImage(object):
@@ -20,11 +20,11 @@ class CompressedImage(object):
     __dimensions__ = [None, None, None, ["data_length"]]
 
     data_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     format: "string"
     data: "byte"
 
-    def __init__(self, data_length=0, header=std_msgs.Header(), format="", data=b""):
+    def __init__(self, data_length=0, header=Header(), format="", data=b""):
         # LCM Type: int32_t
         self.data_length = data_length
         # LCM Type: std_msgs.Header
@@ -42,7 +42,7 @@ class CompressedImage(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.data_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __format_encoded = self.format.encode("utf-8")
         buf.write(struct.pack(">I", len(__format_encoded) + 1))
@@ -88,9 +88,7 @@ class CompressedImage(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xAC8CF79B462311D9 + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xAC8CF79B462311D9 + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

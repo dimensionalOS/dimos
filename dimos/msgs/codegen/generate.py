@@ -40,28 +40,45 @@ def lcm_gen() -> Path:
 
 
 def relative_imports(source: str, package: str, packages: set[str]) -> str:
-    """Rewrite lcm-gen's top-level `import <package>` so the tree imports from wherever it lives."""
-    siblings: set[str] = set()
+    """Point lcm-gen's `import <package>` lines at each type's own module, since the packages have no __init__.py."""
+    own_class = re.search(r"^class (\w+)", source, re.MULTILINE)
+    own_name = own_class.group(1) if own_class else ""
+    used: dict[tuple[str, str], str] = {}
 
-    def strip_package(match: re.Match[str]) -> str:
-        siblings.add(match.group(1))
-        return match.group(1)
+    def to_local_name(match: re.Match[str]) -> str:
+        key = (match.group(1), match.group(2))
+        if key not in used:
+            used[key] = match.group(2)
+        return used[key]
+
+    referenced = re.findall(rf"(?<![\"\w.])({'|'.join(sorted(packages))})\.([A-Z]\w*)", source)
+    names = [name for _, name in set(referenced)]
+    for imported_package, name in set(referenced):
+        if names.count(name) > 1 or (imported_package != package and name == own_name):
+            used[(imported_package, name)] = f"{imported_package}_{name}"
 
     lines = []
     for line in source.splitlines(keepends=True):
         imported = re.fullmatch(r"import (\w+)\n", line)
-        if imported and imported.group(1) == package:
-            lines.append("<siblings>")
-        elif imported and imported.group(1) in packages:
-            lines.append(f"from .. import {imported.group(1)}\n")
-        elif line.strip().startswith("msg_name = "):
+        if imported and imported.group(1) in packages:
+            if "<imports>" not in lines:
+                lines.append("<imports>")
+        elif line.strip().startswith(("msg_name = ", "#")):
             lines.append(line)
         else:
-            lines.append(re.sub(rf"\b{package}\.([A-Z]\w*)", strip_package, line))
-    own_class = re.search(r"^class (\w+)", source, re.MULTILINE)
-    siblings.discard(own_class.group(1) if own_class else "")
-    sibling_imports = "".join(f"from .{name} import {name}\n" for name in sorted(siblings))
-    return "".join(sibling_imports if line == "<siblings>" else line for line in lines)
+            lines.append(
+                re.sub(
+                    rf"(?<![\"\w.])({'|'.join(sorted(packages))})\.([A-Z]\w*)", to_local_name, line
+                )
+            )
+    imports = ""
+    for (imported_package, name), local_name in sorted(used.items()):
+        if imported_package == package and name == own_name:
+            continue
+        module = f".{name}" if imported_package == package else f"..{imported_package}.{name}"
+        alias = "" if local_name == name else f" as {local_name}"
+        imports += f"from {module} import {name}{alias}\n"
+    return "".join(imports if line == "<imports>" else line for line in lines)
 
 
 def generate_python(generator: Path, sources: list[Path]) -> None:
@@ -73,7 +90,10 @@ def generate_python(generator: Path, sources: list[Path]) -> None:
     )
     packages = {path.name for path in PYTHON_DIR.iterdir()}
     for path in sorted(PYTHON_DIR.glob("*/*.py")):
-        if path.name != "__init__.py":
+        if path.name == "__init__.py":
+            # dimos has no __init__.py files, so the generated packages stay namespace packages.
+            path.unlink()
+        else:
             path.write_text(relative_imports(path.read_text(), path.parent.name, packages))
     subprocess.run([sys.executable, "-m", "ruff", "format", "--quiet", PYTHON_DIR], check=True)
 

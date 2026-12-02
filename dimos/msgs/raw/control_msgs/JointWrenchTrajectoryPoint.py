@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import trajectory_msgs
-
 from .WrenchFramed import WrenchFramed
+from ..trajectory_msgs.JointTrajectoryPoint import JointTrajectoryPoint
 
 
 class JointWrenchTrajectoryPoint(object):
@@ -17,17 +16,17 @@ class JointWrenchTrajectoryPoint(object):
 
     __slots__ = ["point", "wrench"]
 
-    __typenames__ = ["trajectory_msgs.JointTrajectoryPoint", "WrenchFramed"]
+    __typenames__ = ["trajectory_msgs.JointTrajectoryPoint", "control_msgs.WrenchFramed"]
 
     __dimensions__ = [None, None]
 
-    point: trajectory_msgs.JointTrajectoryPoint
+    point: JointTrajectoryPoint
     wrench: WrenchFramed
 
-    def __init__(self, point=trajectory_msgs.JointTrajectoryPoint(), wrench=WrenchFramed()):
+    def __init__(self, point=JointTrajectoryPoint(), wrench=WrenchFramed()):
         # LCM Type: trajectory_msgs.JointTrajectoryPoint
         self.point = point
-        # LCM Type: WrenchFramed
+        # LCM Type: control_msgs.WrenchFramed
         self.wrench = wrench
 
     def lcm_encode(self):
@@ -38,8 +37,7 @@ class JointWrenchTrajectoryPoint(object):
 
     def _encode_one(self, buf):
         assert (
-            self.point._get_packed_fingerprint()
-            == trajectory_msgs.JointTrajectoryPoint._get_packed_fingerprint()
+            self.point._get_packed_fingerprint() == JointTrajectoryPoint._get_packed_fingerprint()
         )
         self.point._encode_one(buf)
         assert self.wrench._get_packed_fingerprint() == WrenchFramed._get_packed_fingerprint()
@@ -82,7 +80,7 @@ class JointWrenchTrajectoryPoint(object):
         newparents = parents + [cls]
         tmphash = (
             0x97DACBBBE88AEA6
-            + trajectory_msgs.JointTrajectoryPoint._get_hash_recursive(newparents)
+            + JointTrajectoryPoint._get_hash_recursive(newparents)
             + WrenchFramed._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

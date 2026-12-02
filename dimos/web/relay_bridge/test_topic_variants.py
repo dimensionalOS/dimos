@@ -28,7 +28,7 @@ from aioquic.quic.connection import QuicConnection
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.msgs.raw.sensor_msgs import Image
+from dimos.msgs.raw.sensor_msgs.Image import Image
 from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge import topic_service, topic_transform
 from dimos.web.relay_bridge._wt_session import SessionProtocol, make_quic_configuration

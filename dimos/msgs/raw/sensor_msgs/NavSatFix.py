@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .NavSatStatus import NavSatStatus
+from ..std_msgs.Header import Header
 
 
 class NavSatFix(object):
@@ -27,7 +26,7 @@ class NavSatFix(object):
 
     __typenames__ = [
         "std_msgs.Header",
-        "NavSatStatus",
+        "sensor_msgs.NavSatStatus",
         "double",
         "double",
         "double",
@@ -37,7 +36,7 @@ class NavSatFix(object):
 
     __dimensions__ = [None, None, None, None, None, [9], None]
 
-    header: std_msgs.Header
+    header: Header
     status: NavSatStatus
     latitude: "double"
     longitude: "double"
@@ -52,7 +51,7 @@ class NavSatFix(object):
 
     def __init__(
         self,
-        header=std_msgs.Header(),
+        header=Header(),
         status=NavSatStatus(),
         latitude=0.0,
         longitude=0.0,
@@ -62,7 +61,7 @@ class NavSatFix(object):
     ):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: NavSatStatus
+        # LCM Type: sensor_msgs.NavSatStatus
         self.status = status
         # LCM Type: double
         self.latitude = latitude
@@ -82,7 +81,7 @@ class NavSatFix(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.status._get_packed_fingerprint() == NavSatStatus._get_packed_fingerprint()
         self.status._encode_one(buf)
@@ -130,7 +129,7 @@ class NavSatFix(object):
         newparents = parents + [cls]
         tmphash = (
             0x4A84D20526D9067A
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + NavSatStatus._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

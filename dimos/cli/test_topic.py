@@ -29,9 +29,11 @@ from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.actionlib_msgs import GoalID, GoalStatus
-from dimos.msgs.raw.foxglove_msgs import Grid
-from dimos.msgs.raw.std_msgs import Float32MultiArray, Time
+from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.foxglove_msgs.Grid import Grid
+from dimos.msgs.raw.std_msgs.Float32MultiArray import Float32MultiArray
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage

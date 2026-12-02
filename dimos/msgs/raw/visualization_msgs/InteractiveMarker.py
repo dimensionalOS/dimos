@@ -7,10 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
-
+from ..geometry_msgs.Pose import Pose
+from ..std_msgs.Header import Header
 from .InteractiveMarkerControl import InteractiveMarkerControl
 from .MenuEntry import MenuEntry
 
@@ -38,8 +36,8 @@ class InteractiveMarker(object):
         "string",
         "string",
         "float",
-        "MenuEntry",
-        "InteractiveMarkerControl",
+        "visualization_msgs.MenuEntry",
+        "visualization_msgs.InteractiveMarkerControl",
     ]
 
     __dimensions__ = [
@@ -56,8 +54,8 @@ class InteractiveMarker(object):
 
     menu_entries_length: "int32_t"
     controls_length: "int32_t"
-    header: std_msgs.Header
-    pose: geometry_msgs.Pose
+    header: Header
+    pose: Pose
     name: "string"
     description: "string"
     scale: "float"
@@ -68,8 +66,8 @@ class InteractiveMarker(object):
         self,
         menu_entries_length=0,
         controls_length=0,
-        header=std_msgs.Header(),
-        pose=geometry_msgs.Pose(),
+        header=Header(),
+        pose=Pose(),
         name="",
         description="",
         scale=0.0,
@@ -90,9 +88,9 @@ class InteractiveMarker(object):
         self.description = description
         # LCM Type: float
         self.scale = scale
-        # LCM Type: MenuEntry[menu_entries_length]
+        # LCM Type: visualization_msgs.MenuEntry[menu_entries_length]
         self.menu_entries = menu_entries
-        # LCM Type: InteractiveMarkerControl[controls_length]
+        # LCM Type: visualization_msgs.InteractiveMarkerControl[controls_length]
         self.controls = controls
 
     def lcm_encode(self):
@@ -103,9 +101,9 @@ class InteractiveMarker(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.menu_entries_length, self.controls_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         __name_encoded = self.name.encode("utf-8")
         buf.write(struct.pack(">I", len(__name_encoded) + 1))
@@ -178,8 +176,8 @@ class InteractiveMarker(object):
         newparents = parents + [cls]
         tmphash = (
             0xE9ED8E5F9A72545F
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
             + MenuEntry._get_hash_recursive(newparents)
             + InteractiveMarkerControl._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF

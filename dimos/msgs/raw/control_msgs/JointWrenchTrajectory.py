@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .JointWrenchTrajectoryPoint import JointWrenchTrajectoryPoint
+from ..std_msgs.Header import Header
 
 
 class JointWrenchTrajectory(object):
@@ -22,24 +21,19 @@ class JointWrenchTrajectory(object):
         "int32_t",
         "std_msgs.Header",
         "string",
-        "JointWrenchTrajectoryPoint",
+        "control_msgs.JointWrenchTrajectoryPoint",
     ]
 
     __dimensions__ = [None, None, None, ["joint_names_length"], ["points_length"]]
 
     joint_names_length: "int32_t"
     points_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     joint_names: "string"
     points: JointWrenchTrajectoryPoint
 
     def __init__(
-        self,
-        joint_names_length=0,
-        points_length=0,
-        header=std_msgs.Header(),
-        joint_names=[],
-        points=[],
+        self, joint_names_length=0, points_length=0, header=Header(), joint_names=[], points=[]
     ):
         # LCM Type: int32_t
         self.joint_names_length = joint_names_length
@@ -49,7 +43,7 @@ class JointWrenchTrajectory(object):
         self.header = header
         # LCM Type: string[joint_names_length]
         self.joint_names = joint_names
-        # LCM Type: JointWrenchTrajectoryPoint[points_length]
+        # LCM Type: control_msgs.JointWrenchTrajectoryPoint[points_length]
         self.points = points
 
     def lcm_encode(self):
@@ -60,7 +54,7 @@ class JointWrenchTrajectory(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.joint_names_length, self.points_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.joint_names_length):
             __joint_names_encoded = self.joint_names[i0].encode("utf-8")
@@ -118,7 +112,7 @@ class JointWrenchTrajectory(object):
         newparents = parents + [cls]
         tmphash = (
             0xF09DB31AFE774086
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + JointWrenchTrajectoryPoint._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

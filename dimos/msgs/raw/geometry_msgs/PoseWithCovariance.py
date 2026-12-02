@@ -15,7 +15,7 @@ class PoseWithCovariance(object):
 
     __slots__ = ["pose", "covariance"]
 
-    __typenames__ = ["Pose", "double"]
+    __typenames__ = ["geometry_msgs.Pose", "double"]
 
     __dimensions__ = [None, [36]]
 
@@ -23,7 +23,7 @@ class PoseWithCovariance(object):
     covariance: "double"
 
     def __init__(self, pose=Pose(), covariance=[0.0 for dim0 in range(36)]):
-        # LCM Type: Pose
+        # LCM Type: geometry_msgs.Pose
         self.pose = pose
         # LCM Type: double[36]
         self.covariance = covariance

@@ -7,11 +7,14 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
-
-from .. import sensor_msgs
+from ..geometry_msgs.Quaternion import Quaternion
+from ..geometry_msgs.TransformStamped import TransformStamped
+from ..geometry_msgs.TwistStamped import TwistStamped
+from ..geometry_msgs.WrenchStamped import WrenchStamped
+from ..sensor_msgs.JointState import JointState
+from ..std_msgs.Float64MultiArray import Float64MultiArray
+from ..std_msgs.Int8MultiArray import Int8MultiArray
+from ..std_msgs.String import String
 
 
 class AdmittanceControllerState(object):
@@ -49,33 +52,33 @@ class AdmittanceControllerState(object):
 
     __dimensions__ = [None, None, None, None, None, None, None, None, None, None, None, None]
 
-    mass: std_msgs.Float64MultiArray
-    damping: std_msgs.Float64MultiArray
-    stiffness: std_msgs.Float64MultiArray
-    rot_base_control: geometry_msgs.Quaternion
-    ref_trans_base_ft: geometry_msgs.TransformStamped
-    selected_axes: std_msgs.Int8MultiArray
-    ft_sensor_frame: std_msgs.String
-    admittance_position: geometry_msgs.TransformStamped
-    admittance_acceleration: geometry_msgs.TwistStamped
-    admittance_velocity: geometry_msgs.TwistStamped
-    wrench_base: geometry_msgs.WrenchStamped
-    joint_state: sensor_msgs.JointState
+    mass: Float64MultiArray
+    damping: Float64MultiArray
+    stiffness: Float64MultiArray
+    rot_base_control: Quaternion
+    ref_trans_base_ft: TransformStamped
+    selected_axes: Int8MultiArray
+    ft_sensor_frame: String
+    admittance_position: TransformStamped
+    admittance_acceleration: TwistStamped
+    admittance_velocity: TwistStamped
+    wrench_base: WrenchStamped
+    joint_state: JointState
 
     def __init__(
         self,
-        mass=std_msgs.Float64MultiArray(),
-        damping=std_msgs.Float64MultiArray(),
-        stiffness=std_msgs.Float64MultiArray(),
-        rot_base_control=geometry_msgs.Quaternion(),
-        ref_trans_base_ft=geometry_msgs.TransformStamped(),
-        selected_axes=std_msgs.Int8MultiArray(),
-        ft_sensor_frame=std_msgs.String(),
-        admittance_position=geometry_msgs.TransformStamped(),
-        admittance_acceleration=geometry_msgs.TwistStamped(),
-        admittance_velocity=geometry_msgs.TwistStamped(),
-        wrench_base=geometry_msgs.WrenchStamped(),
-        joint_state=sensor_msgs.JointState(),
+        mass=Float64MultiArray(),
+        damping=Float64MultiArray(),
+        stiffness=Float64MultiArray(),
+        rot_base_control=Quaternion(),
+        ref_trans_base_ft=TransformStamped(),
+        selected_axes=Int8MultiArray(),
+        ft_sensor_frame=String(),
+        admittance_position=TransformStamped(),
+        admittance_acceleration=TwistStamped(),
+        admittance_velocity=TwistStamped(),
+        wrench_base=WrenchStamped(),
+        joint_state=JointState(),
     ):
         # LCM Type: std_msgs.Float64MultiArray
         self.mass = mass
@@ -109,65 +112,47 @@ class AdmittanceControllerState(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert (
-            self.mass._get_packed_fingerprint()
-            == std_msgs.Float64MultiArray._get_packed_fingerprint()
-        )
+        assert self.mass._get_packed_fingerprint() == Float64MultiArray._get_packed_fingerprint()
         self.mass._encode_one(buf)
-        assert (
-            self.damping._get_packed_fingerprint()
-            == std_msgs.Float64MultiArray._get_packed_fingerprint()
-        )
+        assert self.damping._get_packed_fingerprint() == Float64MultiArray._get_packed_fingerprint()
         self.damping._encode_one(buf)
         assert (
-            self.stiffness._get_packed_fingerprint()
-            == std_msgs.Float64MultiArray._get_packed_fingerprint()
+            self.stiffness._get_packed_fingerprint() == Float64MultiArray._get_packed_fingerprint()
         )
         self.stiffness._encode_one(buf)
         assert (
-            self.rot_base_control._get_packed_fingerprint()
-            == geometry_msgs.Quaternion._get_packed_fingerprint()
+            self.rot_base_control._get_packed_fingerprint() == Quaternion._get_packed_fingerprint()
         )
         self.rot_base_control._encode_one(buf)
         assert (
             self.ref_trans_base_ft._get_packed_fingerprint()
-            == geometry_msgs.TransformStamped._get_packed_fingerprint()
+            == TransformStamped._get_packed_fingerprint()
         )
         self.ref_trans_base_ft._encode_one(buf)
         assert (
-            self.selected_axes._get_packed_fingerprint()
-            == std_msgs.Int8MultiArray._get_packed_fingerprint()
+            self.selected_axes._get_packed_fingerprint() == Int8MultiArray._get_packed_fingerprint()
         )
         self.selected_axes._encode_one(buf)
-        assert (
-            self.ft_sensor_frame._get_packed_fingerprint()
-            == std_msgs.String._get_packed_fingerprint()
-        )
+        assert self.ft_sensor_frame._get_packed_fingerprint() == String._get_packed_fingerprint()
         self.ft_sensor_frame._encode_one(buf)
         assert (
             self.admittance_position._get_packed_fingerprint()
-            == geometry_msgs.TransformStamped._get_packed_fingerprint()
+            == TransformStamped._get_packed_fingerprint()
         )
         self.admittance_position._encode_one(buf)
         assert (
             self.admittance_acceleration._get_packed_fingerprint()
-            == geometry_msgs.TwistStamped._get_packed_fingerprint()
+            == TwistStamped._get_packed_fingerprint()
         )
         self.admittance_acceleration._encode_one(buf)
         assert (
             self.admittance_velocity._get_packed_fingerprint()
-            == geometry_msgs.TwistStamped._get_packed_fingerprint()
+            == TwistStamped._get_packed_fingerprint()
         )
         self.admittance_velocity._encode_one(buf)
-        assert (
-            self.wrench_base._get_packed_fingerprint()
-            == geometry_msgs.WrenchStamped._get_packed_fingerprint()
-        )
+        assert self.wrench_base._get_packed_fingerprint() == WrenchStamped._get_packed_fingerprint()
         self.wrench_base._encode_one(buf)
-        assert (
-            self.joint_state._get_packed_fingerprint()
-            == sensor_msgs.JointState._get_packed_fingerprint()
-        )
+        assert self.joint_state._get_packed_fingerprint() == JointState._get_packed_fingerprint()
         self.joint_state._encode_one(buf)
 
     @classmethod
@@ -219,18 +204,18 @@ class AdmittanceControllerState(object):
         newparents = parents + [cls]
         tmphash = (
             0xB73448057FF06054
-            + std_msgs.Float64MultiArray._get_hash_recursive(newparents)
-            + std_msgs.Float64MultiArray._get_hash_recursive(newparents)
-            + std_msgs.Float64MultiArray._get_hash_recursive(newparents)
-            + geometry_msgs.Quaternion._get_hash_recursive(newparents)
-            + geometry_msgs.TransformStamped._get_hash_recursive(newparents)
-            + std_msgs.Int8MultiArray._get_hash_recursive(newparents)
-            + std_msgs.String._get_hash_recursive(newparents)
-            + geometry_msgs.TransformStamped._get_hash_recursive(newparents)
-            + geometry_msgs.TwistStamped._get_hash_recursive(newparents)
-            + geometry_msgs.TwistStamped._get_hash_recursive(newparents)
-            + geometry_msgs.WrenchStamped._get_hash_recursive(newparents)
-            + sensor_msgs.JointState._get_hash_recursive(newparents)
+            + Float64MultiArray._get_hash_recursive(newparents)
+            + Float64MultiArray._get_hash_recursive(newparents)
+            + Float64MultiArray._get_hash_recursive(newparents)
+            + Quaternion._get_hash_recursive(newparents)
+            + TransformStamped._get_hash_recursive(newparents)
+            + Int8MultiArray._get_hash_recursive(newparents)
+            + String._get_hash_recursive(newparents)
+            + TransformStamped._get_hash_recursive(newparents)
+            + TwistStamped._get_hash_recursive(newparents)
+            + TwistStamped._get_hash_recursive(newparents)
+            + WrenchStamped._get_hash_recursive(newparents)
+            + JointState._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

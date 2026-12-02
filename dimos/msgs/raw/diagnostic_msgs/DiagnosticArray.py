@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .DiagnosticStatus import DiagnosticStatus
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class DiagnosticArray(object):
@@ -17,20 +16,20 @@ class DiagnosticArray(object):
 
     __slots__ = ["status_length", "header", "status"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "DiagnosticStatus"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "diagnostic_msgs.DiagnosticStatus"]
 
     __dimensions__ = [None, None, ["status_length"]]
 
     status_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     status: DiagnosticStatus
 
-    def __init__(self, status_length=0, header=std_msgs.Header(), status=[]):
+    def __init__(self, status_length=0, header=Header(), status=[]):
         # LCM Type: int32_t
         self.status_length = status_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: DiagnosticStatus[status_length]
+        # LCM Type: diagnostic_msgs.DiagnosticStatus[status_length]
         self.status = status
 
     def lcm_encode(self):
@@ -41,7 +40,7 @@ class DiagnosticArray(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.status_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.status_length):
             assert (
@@ -90,7 +89,7 @@ class DiagnosticArray(object):
         newparents = parents + [cls]
         tmphash = (
             0x163C308C500B94D
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + DiagnosticStatus._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

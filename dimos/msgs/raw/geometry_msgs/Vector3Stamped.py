@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Vector3 import Vector3
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class Vector3Stamped(object):
@@ -17,17 +16,17 @@ class Vector3Stamped(object):
 
     __slots__ = ["header", "vector"]
 
-    __typenames__ = ["std_msgs.Header", "Vector3"]
+    __typenames__ = ["std_msgs.Header", "geometry_msgs.Vector3"]
 
     __dimensions__ = [None, None]
 
-    header: std_msgs.Header
+    header: Header
     vector: Vector3
 
-    def __init__(self, header=std_msgs.Header(), vector=Vector3()):
+    def __init__(self, header=Header(), vector=Vector3()):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Vector3
+        # LCM Type: geometry_msgs.Vector3
         self.vector = vector
 
     def lcm_encode(self):
@@ -37,7 +36,7 @@ class Vector3Stamped(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.vector._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.vector._encode_one(buf)
@@ -79,7 +78,7 @@ class Vector3Stamped(object):
         newparents = parents + [cls]
         tmphash = (
             0xECB8CFD985D1CBE0
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Vector3._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

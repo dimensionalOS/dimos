@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
+from ..std_msgs.Header import Header
 from .VisionClass import VisionClass
-
-from .. import std_msgs
 
 
 class LabelInfo(object):
@@ -17,21 +16,21 @@ class LabelInfo(object):
 
     __slots__ = ["class_map_length", "header", "class_map", "threshold"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "VisionClass", "float"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "vision_msgs.VisionClass", "float"]
 
     __dimensions__ = [None, None, ["class_map_length"], None]
 
     class_map_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     class_map: VisionClass
     threshold: "float"
 
-    def __init__(self, class_map_length=0, header=std_msgs.Header(), class_map=[], threshold=0.0):
+    def __init__(self, class_map_length=0, header=Header(), class_map=[], threshold=0.0):
         # LCM Type: int32_t
         self.class_map_length = class_map_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: VisionClass[class_map_length]
+        # LCM Type: vision_msgs.VisionClass[class_map_length]
         self.class_map = class_map
         # LCM Type: float
         self.threshold = threshold
@@ -44,7 +43,7 @@ class LabelInfo(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.class_map_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.class_map_length):
             assert (
@@ -95,7 +94,7 @@ class LabelInfo(object):
         newparents = parents + [cls]
         tmphash = (
             0x73231A5050580A67
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + VisionClass._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

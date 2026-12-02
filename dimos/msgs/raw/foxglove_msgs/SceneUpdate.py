@@ -16,7 +16,12 @@ class SceneUpdate(object):
 
     __slots__ = ["deletions_length", "entities_length", "deletions", "entities"]
 
-    __typenames__ = ["int32_t", "int32_t", "SceneEntityDeletion", "SceneEntity"]
+    __typenames__ = [
+        "int32_t",
+        "int32_t",
+        "foxglove_msgs.SceneEntityDeletion",
+        "foxglove_msgs.SceneEntity",
+    ]
 
     __dimensions__ = [None, None, ["deletions_length"], ["entities_length"]]
 
@@ -30,9 +35,9 @@ class SceneUpdate(object):
         self.deletions_length = deletions_length
         # LCM Type: int32_t
         self.entities_length = entities_length
-        # LCM Type: SceneEntityDeletion[deletions_length]
+        # LCM Type: foxglove_msgs.SceneEntityDeletion[deletions_length]
         self.deletions = deletions
-        # LCM Type: SceneEntity[entities_length]
+        # LCM Type: foxglove_msgs.SceneEntity[entities_length]
         self.entities = entities
 
     def lcm_encode(self):

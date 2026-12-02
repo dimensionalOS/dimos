@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Transform import Transform
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class TransformStamped(object):
@@ -17,20 +16,20 @@ class TransformStamped(object):
 
     __slots__ = ["header", "child_frame_id", "transform"]
 
-    __typenames__ = ["std_msgs.Header", "string", "Transform"]
+    __typenames__ = ["std_msgs.Header", "string", "geometry_msgs.Transform"]
 
     __dimensions__ = [None, None, None]
 
-    header: std_msgs.Header
+    header: Header
     child_frame_id: "string"
     transform: Transform
 
-    def __init__(self, header=std_msgs.Header(), child_frame_id="", transform=Transform()):
+    def __init__(self, header=Header(), child_frame_id="", transform=Transform()):
         # LCM Type: std_msgs.Header
         self.header = header
         # LCM Type: string
         self.child_frame_id = child_frame_id
-        # LCM Type: Transform
+        # LCM Type: geometry_msgs.Transform
         self.transform = transform
 
     def lcm_encode(self):
@@ -40,7 +39,7 @@ class TransformStamped(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __child_frame_id_encoded = self.child_frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__child_frame_id_encoded) + 1))
@@ -88,7 +87,7 @@ class TransformStamped(object):
         newparents = parents + [cls]
         tmphash = (
             0xF694F4A6D8779002
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Transform._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

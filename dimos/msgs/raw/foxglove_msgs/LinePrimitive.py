@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
 from .Color import Color
+from ..geometry_msgs.Point import Point
+from ..geometry_msgs.Pose import Pose
 
 
 class LinePrimitive(object):
@@ -38,8 +38,8 @@ class LinePrimitive(object):
         "double",
         "boolean",
         "geometry_msgs.Point",
-        "Color",
-        "Color",
+        "foxglove_msgs.Color",
+        "foxglove_msgs.Color",
         "int32_t",
     ]
 
@@ -61,10 +61,10 @@ class LinePrimitive(object):
     colors_length: "int32_t"
     indices_length: "int32_t"
     type: "byte"
-    pose: geometry_msgs.Pose
+    pose: Pose
     thickness: "double"
     scale_invariant: "boolean"
-    points: geometry_msgs.Point
+    points: Point
     color: Color
     colors: Color
     indices: "int32_t"
@@ -79,7 +79,7 @@ class LinePrimitive(object):
         colors_length=0,
         indices_length=0,
         type=0,
-        pose=geometry_msgs.Pose(),
+        pose=Pose(),
         thickness=0.0,
         scale_invariant=False,
         points=[],
@@ -103,9 +103,9 @@ class LinePrimitive(object):
         self.scale_invariant = scale_invariant
         # LCM Type: geometry_msgs.Point[points_length]
         self.points = points
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.color = color
-        # LCM Type: Color[colors_length]
+        # LCM Type: foxglove_msgs.Color[colors_length]
         self.colors = colors
         # LCM Type: int32_t[indices_length]
         self.indices = indices
@@ -122,14 +122,11 @@ class LinePrimitive(object):
                 ">iiiB", self.points_length, self.colors_length, self.indices_length, self.type
             )
         )
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         buf.write(struct.pack(">db", self.thickness, self.scale_invariant))
         for i0 in range(self.points_length):
-            assert (
-                self.points[i0]._get_packed_fingerprint()
-                == geometry_msgs.Point._get_packed_fingerprint()
-            )
+            assert self.points[i0]._get_packed_fingerprint() == Point._get_packed_fingerprint()
             self.points[i0]._encode_one(buf)
         assert self.color._get_packed_fingerprint() == Color._get_packed_fingerprint()
         self.color._encode_one(buf)
@@ -189,8 +186,8 @@ class LinePrimitive(object):
         newparents = parents + [cls]
         tmphash = (
             0x3B39F8EB653B3CD3
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
-            + geometry_msgs.Point._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
+            + Point._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF

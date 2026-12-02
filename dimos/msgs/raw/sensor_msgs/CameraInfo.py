@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .RegionOfInterest import RegionOfInterest
+from ..std_msgs.Header import Header
 
 
 class CameraInfo(object):
@@ -42,13 +41,13 @@ class CameraInfo(object):
         "double",
         "int32_t",
         "int32_t",
-        "RegionOfInterest",
+        "sensor_msgs.RegionOfInterest",
     ]
 
     __dimensions__ = [None, None, None, None, None, ["D_length"], [9], [9], [12], None, None, None]
 
     D_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     height: "int32_t"
     width: "int32_t"
     distortion_model: "string"
@@ -63,7 +62,7 @@ class CameraInfo(object):
     def __init__(
         self,
         D_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         height=0,
         width=0,
         distortion_model="",
@@ -97,7 +96,7 @@ class CameraInfo(object):
         self.binning_x = binning_x
         # LCM Type: int32_t
         self.binning_y = binning_y
-        # LCM Type: RegionOfInterest
+        # LCM Type: sensor_msgs.RegionOfInterest
         self.roi = roi
 
     def lcm_encode(self):
@@ -108,7 +107,7 @@ class CameraInfo(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.D_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(struct.pack(">ii", self.height, self.width))
         __distortion_model_encoded = self.distortion_model.encode("utf-8")
@@ -169,7 +168,7 @@ class CameraInfo(object):
         newparents = parents + [cls]
         tmphash = (
             0xB4EA6258BC6D0702
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + RegionOfInterest._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

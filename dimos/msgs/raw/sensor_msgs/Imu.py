@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Quaternion import Quaternion
+from ..geometry_msgs.Vector3 import Vector3
+from ..std_msgs.Header import Header
 
 
 class Imu(object):
@@ -37,22 +37,22 @@ class Imu(object):
 
     __dimensions__ = [None, None, [9], None, [9], None, [9]]
 
-    header: std_msgs.Header
-    orientation: geometry_msgs.Quaternion
+    header: Header
+    orientation: Quaternion
     orientation_covariance: "double"
-    angular_velocity: geometry_msgs.Vector3
+    angular_velocity: Vector3
     angular_velocity_covariance: "double"
-    linear_acceleration: geometry_msgs.Vector3
+    linear_acceleration: Vector3
     linear_acceleration_covariance: "double"
 
     def __init__(
         self,
-        header=std_msgs.Header(),
-        orientation=geometry_msgs.Quaternion(),
+        header=Header(),
+        orientation=Quaternion(),
         orientation_covariance=[0.0 for dim0 in range(9)],
-        angular_velocity=geometry_msgs.Vector3(),
+        angular_velocity=Vector3(),
         angular_velocity_covariance=[0.0 for dim0 in range(9)],
-        linear_acceleration=geometry_msgs.Vector3(),
+        linear_acceleration=Vector3(),
         linear_acceleration_covariance=[0.0 for dim0 in range(9)],
     ):
         # LCM Type: std_msgs.Header
@@ -77,23 +77,16 @@ class Imu(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
-        assert (
-            self.orientation._get_packed_fingerprint()
-            == geometry_msgs.Quaternion._get_packed_fingerprint()
-        )
+        assert self.orientation._get_packed_fingerprint() == Quaternion._get_packed_fingerprint()
         self.orientation._encode_one(buf)
         buf.write(struct.pack(">9d", *self.orientation_covariance[:9]))
-        assert (
-            self.angular_velocity._get_packed_fingerprint()
-            == geometry_msgs.Vector3._get_packed_fingerprint()
-        )
+        assert self.angular_velocity._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.angular_velocity._encode_one(buf)
         buf.write(struct.pack(">9d", *self.angular_velocity_covariance[:9]))
         assert (
-            self.linear_acceleration._get_packed_fingerprint()
-            == geometry_msgs.Vector3._get_packed_fingerprint()
+            self.linear_acceleration._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         )
         self.linear_acceleration._encode_one(buf)
         buf.write(struct.pack(">9d", *self.linear_acceleration_covariance[:9]))
@@ -140,10 +133,10 @@ class Imu(object):
         newparents = parents + [cls]
         tmphash = (
             0x55C1E238541325F6
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Quaternion._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Quaternion._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

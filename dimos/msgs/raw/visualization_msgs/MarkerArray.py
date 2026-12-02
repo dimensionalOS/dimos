@@ -15,7 +15,7 @@ class MarkerArray(object):
 
     __slots__ = ["markers_length", "markers"]
 
-    __typenames__ = ["int32_t", "Marker"]
+    __typenames__ = ["int32_t", "visualization_msgs.Marker"]
 
     __dimensions__ = [None, ["markers_length"]]
 
@@ -25,7 +25,7 @@ class MarkerArray(object):
     def __init__(self, markers_length=0, markers=[]):
         # LCM Type: int32_t
         self.markers_length = markers_length
-        # LCM Type: Marker[markers_length]
+        # LCM Type: visualization_msgs.Marker[markers_length]
         self.markers = markers
 
     def lcm_encode(self):

@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
+from ..geometry_msgs.Point import Point
 from .MeshTriangle import MeshTriangle
-
-from .. import geometry_msgs
 
 
 class Mesh(object):
@@ -17,21 +16,21 @@ class Mesh(object):
 
     __slots__ = ["triangles_length", "vertices_length", "triangles", "vertices"]
 
-    __typenames__ = ["int32_t", "int32_t", "MeshTriangle", "geometry_msgs.Point"]
+    __typenames__ = ["int32_t", "int32_t", "shape_msgs.MeshTriangle", "geometry_msgs.Point"]
 
     __dimensions__ = [None, None, ["triangles_length"], ["vertices_length"]]
 
     triangles_length: "int32_t"
     vertices_length: "int32_t"
     triangles: MeshTriangle
-    vertices: geometry_msgs.Point
+    vertices: Point
 
     def __init__(self, triangles_length=0, vertices_length=0, triangles=[], vertices=[]):
         # LCM Type: int32_t
         self.triangles_length = triangles_length
         # LCM Type: int32_t
         self.vertices_length = vertices_length
-        # LCM Type: MeshTriangle[triangles_length]
+        # LCM Type: shape_msgs.MeshTriangle[triangles_length]
         self.triangles = triangles
         # LCM Type: geometry_msgs.Point[vertices_length]
         self.vertices = vertices
@@ -51,10 +50,7 @@ class Mesh(object):
             )
             self.triangles[i0]._encode_one(buf)
         for i0 in range(self.vertices_length):
-            assert (
-                self.vertices[i0]._get_packed_fingerprint()
-                == geometry_msgs.Point._get_packed_fingerprint()
-            )
+            assert self.vertices[i0]._get_packed_fingerprint() == Point._get_packed_fingerprint()
             self.vertices[i0]._encode_one(buf)
 
     @classmethod
@@ -100,7 +96,7 @@ class Mesh(object):
         tmphash = (
             0xDC739FB8D2F81AB9
             + MeshTriangle._get_hash_recursive(newparents)
-            + geometry_msgs.Point._get_hash_recursive(newparents)
+            + Point._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

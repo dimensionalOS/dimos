@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Vector3 import Vector3
+from ..std_msgs.Header import Header
 
 
 class MagneticField(object):
@@ -21,14 +20,14 @@ class MagneticField(object):
 
     __dimensions__ = [None, None, [9]]
 
-    header: std_msgs.Header
-    magnetic_field: geometry_msgs.Vector3
+    header: Header
+    magnetic_field: Vector3
     magnetic_field_covariance: "double"
 
     def __init__(
         self,
-        header=std_msgs.Header(),
-        magnetic_field=geometry_msgs.Vector3(),
+        header=Header(),
+        magnetic_field=Vector3(),
         magnetic_field_covariance=[0.0 for dim0 in range(9)],
     ):
         # LCM Type: std_msgs.Header
@@ -45,12 +44,9 @@ class MagneticField(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
-        assert (
-            self.magnetic_field._get_packed_fingerprint()
-            == geometry_msgs.Vector3._get_packed_fingerprint()
-        )
+        assert self.magnetic_field._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.magnetic_field._encode_one(buf)
         buf.write(struct.pack(">9d", *self.magnetic_field_covariance[:9]))
 
@@ -92,8 +88,8 @@ class MagneticField(object):
         newparents = parents + [cls]
         tmphash = (
             0xBFEB021E4751ED88
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

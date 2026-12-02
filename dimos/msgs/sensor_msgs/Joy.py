@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 from typing import Any, TypeAlias
 
-from dimos.msgs.raw.sensor_msgs import Joy as LCMJoy
+from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from Joy

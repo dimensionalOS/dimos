@@ -48,7 +48,7 @@ else:
 
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.nav_msgs.Path import Path
-from dimos.msgs.raw.std_msgs import Bool
+from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.web.codecs import is_generic_lcm_encoding
 from dimos.web.lcm_codec import default_encoding, export_schema, schema_class_for

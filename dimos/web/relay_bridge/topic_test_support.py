@@ -26,7 +26,7 @@ from typing import Any, TypeVar
 import numpy as np
 import zenoh
 
-from dimos.msgs.raw.sensor_msgs import Image
+from dimos.msgs.raw.sensor_msgs.Image import Image
 from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge.protocol import Msg
 from dimos.web.relay_bridge.relay_process import RelayReadyInfo

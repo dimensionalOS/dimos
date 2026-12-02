@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .InterfaceValue import InterfaceValue
+from ..std_msgs.Header import Header
 
 
 class DynamicInterfaceValues(object):
@@ -17,22 +16,24 @@ class DynamicInterfaceValues(object):
 
     __slots__ = ["header", "states", "commands"]
 
-    __typenames__ = ["std_msgs.Header", "InterfaceValue", "InterfaceValue"]
+    __typenames__ = [
+        "std_msgs.Header",
+        "control_msgs.InterfaceValue",
+        "control_msgs.InterfaceValue",
+    ]
 
     __dimensions__ = [None, None, None]
 
-    header: std_msgs.Header
+    header: Header
     states: InterfaceValue
     commands: InterfaceValue
 
-    def __init__(
-        self, header=std_msgs.Header(), states=InterfaceValue(), commands=InterfaceValue()
-    ):
+    def __init__(self, header=Header(), states=InterfaceValue(), commands=InterfaceValue()):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: InterfaceValue
+        # LCM Type: control_msgs.InterfaceValue
         self.states = states
-        # LCM Type: InterfaceValue
+        # LCM Type: control_msgs.InterfaceValue
         self.commands = commands
 
     def lcm_encode(self):
@@ -42,7 +43,7 @@ class DynamicInterfaceValues(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.states._get_packed_fingerprint() == InterfaceValue._get_packed_fingerprint()
         self.states._encode_one(buf)
@@ -87,7 +88,7 @@ class DynamicInterfaceValues(object):
         newparents = parents + [cls]
         tmphash = (
             0x12499E2E275D3628
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + InterfaceValue._get_hash_recursive(newparents)
             + InterfaceValue._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF

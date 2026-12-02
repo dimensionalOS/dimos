@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Inertia import Inertia
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class InertiaStamped(object):
@@ -17,17 +16,17 @@ class InertiaStamped(object):
 
     __slots__ = ["header", "inertia"]
 
-    __typenames__ = ["std_msgs.Header", "Inertia"]
+    __typenames__ = ["std_msgs.Header", "geometry_msgs.Inertia"]
 
     __dimensions__ = [None, None]
 
-    header: std_msgs.Header
+    header: Header
     inertia: Inertia
 
-    def __init__(self, header=std_msgs.Header(), inertia=Inertia()):
+    def __init__(self, header=Header(), inertia=Inertia()):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Inertia
+        # LCM Type: geometry_msgs.Inertia
         self.inertia = inertia
 
     def lcm_encode(self):
@@ -37,7 +36,7 @@ class InertiaStamped(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.inertia._get_packed_fingerprint() == Inertia._get_packed_fingerprint()
         self.inertia._encode_one(buf)
@@ -79,7 +78,7 @@ class InertiaStamped(object):
         newparents = parents + [cls]
         tmphash = (
             0x3A39287C292ABED7
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Inertia._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
-from .. import builtin_interfaces
+from ..builtin_interfaces.Duration import Duration
+from ..std_msgs.Header import Header
 
 
 class PidState(object):
@@ -41,8 +40,8 @@ class PidState(object):
 
     __dimensions__ = [None, None, None, None, None, None, None, None, None]
 
-    header: std_msgs.Header
-    timestep: builtin_interfaces.Duration
+    header: Header
+    timestep: Duration
     error: "double"
     error_dot: "double"
     i_term: "double"
@@ -53,8 +52,8 @@ class PidState(object):
 
     def __init__(
         self,
-        header=std_msgs.Header(),
-        timestep=builtin_interfaces.Duration(),
+        header=Header(),
+        timestep=Duration(),
         error=0.0,
         error_dot=0.0,
         i_term=0.0,
@@ -89,12 +88,9 @@ class PidState(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
-        assert (
-            self.timestep._get_packed_fingerprint()
-            == builtin_interfaces.Duration._get_packed_fingerprint()
-        )
+        assert self.timestep._get_packed_fingerprint() == Duration._get_packed_fingerprint()
         self.timestep._encode_one(buf)
         buf.write(
             struct.pack(
@@ -155,8 +151,8 @@ class PidState(object):
         newparents = parents + [cls]
         tmphash = (
             0xF51EF50717C3958
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + builtin_interfaces.Duration._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Duration._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

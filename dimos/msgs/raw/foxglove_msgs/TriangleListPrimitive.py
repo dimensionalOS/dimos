@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
 from .Color import Color
+from ..geometry_msgs.Point import Point
+from ..geometry_msgs.Pose import Pose
 
 
 class TriangleListPrimitive(object):
@@ -32,8 +32,8 @@ class TriangleListPrimitive(object):
         "int32_t",
         "geometry_msgs.Pose",
         "geometry_msgs.Point",
-        "Color",
-        "Color",
+        "foxglove_msgs.Color",
+        "foxglove_msgs.Color",
         "int32_t",
     ]
 
@@ -51,8 +51,8 @@ class TriangleListPrimitive(object):
     points_length: "int32_t"
     colors_length: "int32_t"
     indices_length: "int32_t"
-    pose: geometry_msgs.Pose
-    points: geometry_msgs.Point
+    pose: Pose
+    points: Point
     color: Color
     colors: Color
     indices: "int32_t"
@@ -62,7 +62,7 @@ class TriangleListPrimitive(object):
         points_length=0,
         colors_length=0,
         indices_length=0,
-        pose=geometry_msgs.Pose(),
+        pose=Pose(),
         points=[],
         color=Color(),
         colors=[],
@@ -78,9 +78,9 @@ class TriangleListPrimitive(object):
         self.pose = pose
         # LCM Type: geometry_msgs.Point[points_length]
         self.points = points
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.color = color
-        # LCM Type: Color[colors_length]
+        # LCM Type: foxglove_msgs.Color[colors_length]
         self.colors = colors
         # LCM Type: int32_t[indices_length]
         self.indices = indices
@@ -93,13 +93,10 @@ class TriangleListPrimitive(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">iii", self.points_length, self.colors_length, self.indices_length))
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         for i0 in range(self.points_length):
-            assert (
-                self.points[i0]._get_packed_fingerprint()
-                == geometry_msgs.Point._get_packed_fingerprint()
-            )
+            assert self.points[i0]._get_packed_fingerprint() == Point._get_packed_fingerprint()
             self.points[i0]._encode_one(buf)
         assert self.color._get_packed_fingerprint() == Color._get_packed_fingerprint()
         self.color._encode_one(buf)
@@ -157,8 +154,8 @@ class TriangleListPrimitive(object):
         newparents = parents + [cls]
         tmphash = (
             0xCF3047947917A6CC
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
-            + geometry_msgs.Point._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
+            + Point._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF

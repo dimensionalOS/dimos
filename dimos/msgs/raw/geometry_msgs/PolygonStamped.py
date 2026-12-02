@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Polygon import Polygon
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class PolygonStamped(object):
@@ -17,17 +16,17 @@ class PolygonStamped(object):
 
     __slots__ = ["header", "polygon"]
 
-    __typenames__ = ["std_msgs.Header", "Polygon"]
+    __typenames__ = ["std_msgs.Header", "geometry_msgs.Polygon"]
 
     __dimensions__ = [None, None]
 
-    header: std_msgs.Header
+    header: Header
     polygon: Polygon
 
-    def __init__(self, header=std_msgs.Header(), polygon=Polygon()):
+    def __init__(self, header=Header(), polygon=Polygon()):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Polygon
+        # LCM Type: geometry_msgs.Polygon
         self.polygon = polygon
 
     def lcm_encode(self):
@@ -37,7 +36,7 @@ class PolygonStamped(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.polygon._get_packed_fingerprint() == Polygon._get_packed_fingerprint()
         self.polygon._encode_one(buf)
@@ -79,7 +78,7 @@ class PolygonStamped(object):
         newparents = parents + [cls]
         tmphash = (
             0x413A2F753630B1D7
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Polygon._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Point import Point
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class PointStamped(object):
@@ -17,17 +16,17 @@ class PointStamped(object):
 
     __slots__ = ["header", "point"]
 
-    __typenames__ = ["std_msgs.Header", "Point"]
+    __typenames__ = ["std_msgs.Header", "geometry_msgs.Point"]
 
     __dimensions__ = [None, None]
 
-    header: std_msgs.Header
+    header: Header
     point: Point
 
-    def __init__(self, header=std_msgs.Header(), point=Point()):
+    def __init__(self, header=Header(), point=Point()):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Point
+        # LCM Type: geometry_msgs.Point
         self.point = point
 
     def lcm_encode(self):
@@ -37,7 +36,7 @@ class PointStamped(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.point._get_packed_fingerprint() == Point._get_packed_fingerprint()
         self.point._encode_one(buf)
@@ -79,7 +78,7 @@ class PointStamped(object):
         newparents = parents + [cls]
         tmphash = (
             0xF012413A2C8028C2
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Point._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

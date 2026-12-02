@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .MapMetaData import MapMetaData
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class OccupancyGrid(object):
@@ -17,21 +16,21 @@ class OccupancyGrid(object):
 
     __slots__ = ["data_length", "header", "info", "data"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "MapMetaData", "int8_t"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "nav_msgs.MapMetaData", "int8_t"]
 
     __dimensions__ = [None, None, None, ["data_length"]]
 
     data_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     info: MapMetaData
     data: "int8_t"
 
-    def __init__(self, data_length=0, header=std_msgs.Header(), info=MapMetaData(), data=[]):
+    def __init__(self, data_length=0, header=Header(), info=MapMetaData(), data=[]):
         # LCM Type: int32_t
         self.data_length = data_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: MapMetaData
+        # LCM Type: nav_msgs.MapMetaData
         self.info = info
         # LCM Type: int8_t[data_length]
         self.data = data
@@ -44,7 +43,7 @@ class OccupancyGrid(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.data_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.info._get_packed_fingerprint() == MapMetaData._get_packed_fingerprint()
         self.info._encode_one(buf)
@@ -89,7 +88,7 @@ class OccupancyGrid(object):
         newparents = parents + [cls]
         tmphash = (
             0x9E67F3F149308D87
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + MapMetaData._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

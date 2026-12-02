@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Time import Time
 
 
 class GoalID(object):
@@ -19,10 +19,10 @@ class GoalID(object):
 
     __dimensions__ = [None, None]
 
-    stamp: std_msgs.Time
+    stamp: Time
     id: "string"
 
-    def __init__(self, stamp=std_msgs.Time(), id=""):
+    def __init__(self, stamp=Time(), id=""):
         # LCM Type: std_msgs.Time
         self.stamp = stamp
         # LCM Type: string
@@ -35,7 +35,7 @@ class GoalID(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.stamp._get_packed_fingerprint() == std_msgs.Time._get_packed_fingerprint()
+        assert self.stamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.stamp._encode_one(buf)
         __id_encoded = self.id.encode("utf-8")
         buf.write(struct.pack(">I", len(__id_encoded) + 1))
@@ -78,9 +78,7 @@ class GoalID(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xEF36683EF0767E95 + std_msgs.Time._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xEF36683EF0767E95 + Time._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Duration import Duration
 
 
 class JointTrajectoryPoint(object):
@@ -57,7 +57,7 @@ class JointTrajectoryPoint(object):
     velocities: "double"
     accelerations: "double"
     effort: "double"
-    time_from_start: std_msgs.Duration
+    time_from_start: Duration
 
     def __init__(
         self,
@@ -69,7 +69,7 @@ class JointTrajectoryPoint(object):
         velocities=[],
         accelerations=[],
         effort=[],
-        time_from_start=std_msgs.Duration(),
+        time_from_start=Duration(),
     ):
         # LCM Type: int32_t
         self.positions_length = positions_length
@@ -118,10 +118,7 @@ class JointTrajectoryPoint(object):
             )
         )
         buf.write(struct.pack(">%dd" % self.effort_length, *self.effort[: self.effort_length]))
-        assert (
-            self.time_from_start._get_packed_fingerprint()
-            == std_msgs.Duration._get_packed_fingerprint()
-        )
+        assert self.time_from_start._get_packed_fingerprint() == Duration._get_packed_fingerprint()
         self.time_from_start._encode_one(buf)
 
     @classmethod
@@ -175,7 +172,7 @@ class JointTrajectoryPoint(object):
             return 0
         newparents = parents + [cls]
         tmphash = (
-            0x5F17DCAE9DA98292 + std_msgs.Duration._get_hash_recursive(newparents)
+            0x5F17DCAE9DA98292 + Duration._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

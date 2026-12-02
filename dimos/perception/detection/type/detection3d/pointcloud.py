@@ -33,7 +33,7 @@ from dimos.perception.detection.type.detection3d.pointcloud_filters import (
 )
 
 if TYPE_CHECKING:
-    from dimos.msgs.raw.sensor_msgs import CameraInfo
+    from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo
     from dimos.msgs.sensor_msgs.Image import Image
     from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
 

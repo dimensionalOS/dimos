@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class Image(object):
@@ -38,7 +38,7 @@ class Image(object):
     __dimensions__ = [None, None, None, None, None, None, None, ["data_length"]]
 
     data_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     height: "int32_t"
     width: "int32_t"
     encoding: "string"
@@ -49,7 +49,7 @@ class Image(object):
     def __init__(
         self,
         data_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         height=0,
         width=0,
         encoding="",
@@ -82,7 +82,7 @@ class Image(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.data_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(struct.pack(">ii", self.height, self.width))
         __encoding_encoded = self.encoding.encode("utf-8")
@@ -132,9 +132,7 @@ class Image(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x79D36C21D3C16094 + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x79D36C21D3C16094 + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

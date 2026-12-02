@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.geometry_msgs import Quaternion as LCMQuaternion
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion as LCMQuaternion
 
 # Types that can be converted to/from Quaternion
 QuaternionConvertable: TypeAlias = Sequence[int | float] | LCMQuaternion | np.ndarray

@@ -30,11 +30,9 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 
 # Import LCM messages
-from dimos.msgs.raw.vision_msgs import (
-    Detection2D,
-    Detection3D,
-    ObjectHypothesisWithPose,
-)
+from dimos.msgs.raw.vision_msgs.Detection2D import Detection2D
+from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D
+from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.std_msgs.Header import Header

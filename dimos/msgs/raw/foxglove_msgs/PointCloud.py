@@ -7,11 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
+from ..builtin_interfaces.Time import Time
 from .PackedElementField import PackedElementField
-
-from .. import builtin_interfaces
+from ..geometry_msgs.Pose import Pose
 
 
 class PointCloud(object):
@@ -35,7 +33,7 @@ class PointCloud(object):
         "string",
         "geometry_msgs.Pose",
         "int32_t",
-        "PackedElementField",
+        "foxglove_msgs.PackedElementField",
         "byte",
     ]
 
@@ -43,9 +41,9 @@ class PointCloud(object):
 
     fields_length: "int32_t"
     data_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
-    pose: geometry_msgs.Pose
+    pose: Pose
     point_stride: "int32_t"
     fields: PackedElementField
     data: "byte"
@@ -54,9 +52,9 @@ class PointCloud(object):
         self,
         fields_length=0,
         data_length=0,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         frame_id="",
-        pose=geometry_msgs.Pose(),
+        pose=Pose(),
         point_stride=0,
         fields=[],
         data=b"",
@@ -73,7 +71,7 @@ class PointCloud(object):
         self.pose = pose
         # LCM Type: int32_t
         self.point_stride = point_stride
-        # LCM Type: PackedElementField[fields_length]
+        # LCM Type: foxglove_msgs.PackedElementField[fields_length]
         self.fields = fields
         # LCM Type: byte[data_length]
         self.data = data
@@ -86,16 +84,13 @@ class PointCloud(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.fields_length, self.data_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
         buf.write(__frame_id_encoded)
         buf.write(b"\0")
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         buf.write(struct.pack(">i", self.point_stride))
         for i0 in range(self.fields_length):
@@ -151,8 +146,8 @@ class PointCloud(object):
         newparents = parents + [cls]
         tmphash = (
             0x4F3713AA9B8DC878
-            + builtin_interfaces.Time._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
             + PackedElementField._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

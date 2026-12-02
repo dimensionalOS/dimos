@@ -15,7 +15,7 @@ class TwistWithCovariance(object):
 
     __slots__ = ["twist", "covariance"]
 
-    __typenames__ = ["Twist", "double"]
+    __typenames__ = ["geometry_msgs.Twist", "double"]
 
     __dimensions__ = [None, [36]]
 
@@ -23,7 +23,7 @@ class TwistWithCovariance(object):
     covariance: "double"
 
     def __init__(self, twist=Twist(), covariance=[0.0 for dim0 in range(36)]):
-        # LCM Type: Twist
+        # LCM Type: geometry_msgs.Twist
         self.twist = twist
         # LCM Type: double[36]
         self.covariance = covariance

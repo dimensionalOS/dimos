@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .GoalStatus import GoalStatus
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class GoalStatusArray(object):
@@ -17,20 +16,20 @@ class GoalStatusArray(object):
 
     __slots__ = ["status_list_length", "header", "status_list"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "GoalStatus"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "actionlib_msgs.GoalStatus"]
 
     __dimensions__ = [None, None, ["status_list_length"]]
 
     status_list_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     status_list: GoalStatus
 
-    def __init__(self, status_list_length=0, header=std_msgs.Header(), status_list=[]):
+    def __init__(self, status_list_length=0, header=Header(), status_list=[]):
         # LCM Type: int32_t
         self.status_list_length = status_list_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: GoalStatus[status_list_length]
+        # LCM Type: actionlib_msgs.GoalStatus[status_list_length]
         self.status_list = status_list
 
     def lcm_encode(self):
@@ -41,7 +40,7 @@ class GoalStatusArray(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.status_list_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.status_list_length):
             assert (
@@ -90,7 +89,7 @@ class GoalStatusArray(object):
         newparents = parents + [cls]
         tmphash = (
             0xF5C35B2E7EED0FA
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + GoalStatus._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

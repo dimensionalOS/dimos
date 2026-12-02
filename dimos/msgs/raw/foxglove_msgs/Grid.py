@@ -7,12 +7,10 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
+from ..builtin_interfaces.Time import Time
 from .PackedElementField import PackedElementField
 from .Vector2 import Vector2
-
-from .. import builtin_interfaces
+from ..geometry_msgs.Pose import Pose
 
 
 class Grid(object):
@@ -39,10 +37,10 @@ class Grid(object):
         "string",
         "geometry_msgs.Pose",
         "int32_t",
-        "Vector2",
+        "foxglove_msgs.Vector2",
         "int32_t",
         "int32_t",
-        "PackedElementField",
+        "foxglove_msgs.PackedElementField",
         "byte",
     ]
 
@@ -62,9 +60,9 @@ class Grid(object):
 
     fields_length: "int32_t"
     data_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
-    pose: geometry_msgs.Pose
+    pose: Pose
     column_count: "int32_t"
     cell_size: Vector2
     row_stride: "int32_t"
@@ -76,9 +74,9 @@ class Grid(object):
         self,
         fields_length=0,
         data_length=0,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         frame_id="",
-        pose=geometry_msgs.Pose(),
+        pose=Pose(),
         column_count=0,
         cell_size=Vector2(),
         row_stride=0,
@@ -98,13 +96,13 @@ class Grid(object):
         self.pose = pose
         # LCM Type: int32_t
         self.column_count = column_count
-        # LCM Type: Vector2
+        # LCM Type: foxglove_msgs.Vector2
         self.cell_size = cell_size
         # LCM Type: int32_t
         self.row_stride = row_stride
         # LCM Type: int32_t
         self.cell_stride = cell_stride
-        # LCM Type: PackedElementField[fields_length]
+        # LCM Type: foxglove_msgs.PackedElementField[fields_length]
         self.fields = fields
         # LCM Type: byte[data_length]
         self.data = data
@@ -117,16 +115,13 @@ class Grid(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.fields_length, self.data_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
         buf.write(__frame_id_encoded)
         buf.write(b"\0")
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         buf.write(struct.pack(">i", self.column_count))
         assert self.cell_size._get_packed_fingerprint() == Vector2._get_packed_fingerprint()
@@ -187,8 +182,8 @@ class Grid(object):
         newparents = parents + [cls]
         tmphash = (
             0x91F7114ED51A5321
-            + builtin_interfaces.Time._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
             + Vector2._get_hash_recursive(newparents)
             + PackedElementField._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF

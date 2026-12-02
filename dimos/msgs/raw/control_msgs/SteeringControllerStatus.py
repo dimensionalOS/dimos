@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class SteeringControllerStatus(object):
@@ -60,7 +60,7 @@ class SteeringControllerStatus(object):
     steer_positions_length: "int32_t"
     traction_command_length: "int32_t"
     steering_angle_command_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     traction_wheels_position: "double"
     traction_wheels_velocity: "double"
     steer_positions: "double"
@@ -74,7 +74,7 @@ class SteeringControllerStatus(object):
         steer_positions_length=0,
         traction_command_length=0,
         steering_angle_command_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         traction_wheels_position=[],
         traction_wheels_velocity=[],
         steer_positions=[],
@@ -121,7 +121,7 @@ class SteeringControllerStatus(object):
                 self.steering_angle_command_length,
             )
         )
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(
             struct.pack(
@@ -213,9 +213,7 @@ class SteeringControllerStatus(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xB9D2877D3ACECDEE + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xB9D2877D3ACECDEE + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

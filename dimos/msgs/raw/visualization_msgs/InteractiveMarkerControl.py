@@ -7,8 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
+from ..geometry_msgs.Quaternion import Quaternion
 from .Marker import Marker
 
 
@@ -34,7 +33,7 @@ class InteractiveMarkerControl(object):
         "byte",
         "byte",
         "boolean",
-        "Marker",
+        "visualization_msgs.Marker",
         "boolean",
         "string",
     ]
@@ -43,7 +42,7 @@ class InteractiveMarkerControl(object):
 
     markers_length: "int32_t"
     name: "string"
-    orientation: geometry_msgs.Quaternion
+    orientation: Quaternion
     orientation_mode: "byte"
     interaction_mode: "byte"
     always_visible: "boolean"
@@ -69,7 +68,7 @@ class InteractiveMarkerControl(object):
         self,
         markers_length=0,
         name="",
-        orientation=geometry_msgs.Quaternion(),
+        orientation=Quaternion(),
         orientation_mode=0,
         interaction_mode=0,
         always_visible=False,
@@ -89,7 +88,7 @@ class InteractiveMarkerControl(object):
         self.interaction_mode = interaction_mode
         # LCM Type: boolean
         self.always_visible = always_visible
-        # LCM Type: Marker[markers_length]
+        # LCM Type: visualization_msgs.Marker[markers_length]
         self.markers = markers
         # LCM Type: boolean
         self.independent_marker_orientation = independent_marker_orientation
@@ -108,10 +107,7 @@ class InteractiveMarkerControl(object):
         buf.write(struct.pack(">I", len(__name_encoded) + 1))
         buf.write(__name_encoded)
         buf.write(b"\0")
-        assert (
-            self.orientation._get_packed_fingerprint()
-            == geometry_msgs.Quaternion._get_packed_fingerprint()
-        )
+        assert self.orientation._get_packed_fingerprint() == Quaternion._get_packed_fingerprint()
         self.orientation._encode_one(buf)
         buf.write(
             struct.pack(">BBb", self.orientation_mode, self.interaction_mode, self.always_visible)
@@ -172,7 +168,7 @@ class InteractiveMarkerControl(object):
         newparents = parents + [cls]
         tmphash = (
             0x9E1DB7D7740DA609
-            + geometry_msgs.Quaternion._get_hash_recursive(newparents)
+            + Quaternion._get_hash_recursive(newparents)
             + Marker._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

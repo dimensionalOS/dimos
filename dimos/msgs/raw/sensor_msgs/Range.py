@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class Range(object):
@@ -19,7 +19,7 @@ class Range(object):
 
     __dimensions__ = [None, None, None, None, None, None]
 
-    header: std_msgs.Header
+    header: Header
     radiation_type: "byte"
     field_of_view: "float"
     min_range: "float"
@@ -31,7 +31,7 @@ class Range(object):
 
     def __init__(
         self,
-        header=std_msgs.Header(),
+        header=Header(),
         radiation_type=0,
         field_of_view=0.0,
         min_range=0.0,
@@ -58,7 +58,7 @@ class Range(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(
             struct.pack(
@@ -108,9 +108,7 @@ class Range(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xAAF9249A1465F86A + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xAAF9249A1465F86A + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

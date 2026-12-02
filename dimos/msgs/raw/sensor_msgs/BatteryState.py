@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class BatteryState(object):
@@ -78,7 +78,7 @@ class BatteryState(object):
 
     cell_voltage_length: "int32_t"
     cell_temperature_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     voltage: "float"
     temperature: "float"
     current: "float"
@@ -121,7 +121,7 @@ class BatteryState(object):
         self,
         cell_voltage_length=0,
         cell_temperature_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         voltage=0.0,
         temperature=0.0,
         current=0.0,
@@ -183,7 +183,7 @@ class BatteryState(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.cell_voltage_length, self.cell_temperature_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(
             struct.pack(
@@ -279,9 +279,7 @@ class BatteryState(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x8F419FB94C3B774D + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x8F419FB94C3B774D + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

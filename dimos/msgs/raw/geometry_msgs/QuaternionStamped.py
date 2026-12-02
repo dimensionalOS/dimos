@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Quaternion import Quaternion
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class QuaternionStamped(object):
@@ -17,17 +16,17 @@ class QuaternionStamped(object):
 
     __slots__ = ["header", "quaternion"]
 
-    __typenames__ = ["std_msgs.Header", "Quaternion"]
+    __typenames__ = ["std_msgs.Header", "geometry_msgs.Quaternion"]
 
     __dimensions__ = [None, None]
 
-    header: std_msgs.Header
+    header: Header
     quaternion: Quaternion
 
-    def __init__(self, header=std_msgs.Header(), quaternion=Quaternion()):
+    def __init__(self, header=Header(), quaternion=Quaternion()):
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Quaternion
+        # LCM Type: geometry_msgs.Quaternion
         self.quaternion = quaternion
 
     def lcm_encode(self):
@@ -37,7 +36,7 @@ class QuaternionStamped(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         assert self.quaternion._get_packed_fingerprint() == Quaternion._get_packed_fingerprint()
         self.quaternion._encode_one(buf)
@@ -79,7 +78,7 @@ class QuaternionStamped(object):
         newparents = parents + [cls]
         tmphash = (
             0x7A3833B23AF3EE48
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Quaternion._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

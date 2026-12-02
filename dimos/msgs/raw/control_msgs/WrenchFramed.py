@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
+from ..geometry_msgs.Wrench import Wrench
 
 
 class WrenchFramed(object):
@@ -20,9 +20,9 @@ class WrenchFramed(object):
     __dimensions__ = [None, None]
 
     frame_id: "string"
-    wrench: geometry_msgs.Wrench
+    wrench: Wrench
 
-    def __init__(self, frame_id="", wrench=geometry_msgs.Wrench()):
+    def __init__(self, frame_id="", wrench=Wrench()):
         # LCM Type: string
         self.frame_id = frame_id
         # LCM Type: geometry_msgs.Wrench
@@ -39,9 +39,7 @@ class WrenchFramed(object):
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
         buf.write(__frame_id_encoded)
         buf.write(b"\0")
-        assert (
-            self.wrench._get_packed_fingerprint() == geometry_msgs.Wrench._get_packed_fingerprint()
-        )
+        assert self.wrench._get_packed_fingerprint() == Wrench._get_packed_fingerprint()
         self.wrench._encode_one(buf)
 
     @classmethod
@@ -80,9 +78,7 @@ class WrenchFramed(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xAC391EC628F064D2 + geometry_msgs.Wrench._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xAC391EC628F064D2 + Wrench._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

@@ -19,7 +19,7 @@ from typing import Any, BinaryIO, TypeAlias
 
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import VectorConvertable
-from dimos.msgs.raw.geometry_msgs import TwistStamped as LCMTwistStamped
+from dimos.msgs.raw.geometry_msgs.TwistStamped import TwistStamped as LCMTwistStamped
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from TwistStamped

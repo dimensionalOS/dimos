@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
 
 
 class CompressedImage(object):
@@ -20,14 +20,12 @@ class CompressedImage(object):
     __dimensions__ = [None, None, None, ["data_length"], None]
 
     data_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     frame_id: "string"
     data: "byte"
     format: "string"
 
-    def __init__(
-        self, data_length=0, timestamp=builtin_interfaces.Time(), frame_id="", data=b"", format=""
-    ):
+    def __init__(self, data_length=0, timestamp=Time(), frame_id="", data=b"", format=""):
         # LCM Type: int32_t
         self.data_length = data_length
         # LCM Type: builtin_interfaces.Time
@@ -47,10 +45,7 @@ class CompressedImage(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.data_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         __frame_id_encoded = self.frame_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__frame_id_encoded) + 1))
@@ -102,9 +97,7 @@ class CompressedImage(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x448D6658328C5EBC + builtin_interfaces.Time._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x448D6658328C5EBC + Time._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

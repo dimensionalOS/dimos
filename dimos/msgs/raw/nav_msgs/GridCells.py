@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Point import Point
+from ..std_msgs.Header import Header
 
 
 class GridCells(object):
@@ -22,14 +21,12 @@ class GridCells(object):
     __dimensions__ = [None, None, None, None, ["cells_length"]]
 
     cells_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     cell_width: "float"
     cell_height: "float"
-    cells: geometry_msgs.Point
+    cells: Point
 
-    def __init__(
-        self, cells_length=0, header=std_msgs.Header(), cell_width=0.0, cell_height=0.0, cells=[]
-    ):
+    def __init__(self, cells_length=0, header=Header(), cell_width=0.0, cell_height=0.0, cells=[]):
         # LCM Type: int32_t
         self.cells_length = cells_length
         # LCM Type: std_msgs.Header
@@ -49,14 +46,11 @@ class GridCells(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.cells_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(struct.pack(">ff", self.cell_width, self.cell_height))
         for i0 in range(self.cells_length):
-            assert (
-                self.cells[i0]._get_packed_fingerprint()
-                == geometry_msgs.Point._get_packed_fingerprint()
-            )
+            assert self.cells[i0]._get_packed_fingerprint() == Point._get_packed_fingerprint()
             self.cells[i0]._encode_one(buf)
 
     @classmethod
@@ -100,8 +94,8 @@ class GridCells(object):
         newparents = parents + [cls]
         tmphash = (
             0xB855326533062750
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Point._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Point._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

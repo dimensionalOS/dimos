@@ -15,7 +15,7 @@ class InteractiveMarkerInit(object):
 
     __slots__ = ["markers_length", "server_id", "seq_num", "markers"]
 
-    __typenames__ = ["int32_t", "string", "int64_t", "InteractiveMarker"]
+    __typenames__ = ["int32_t", "string", "int64_t", "visualization_msgs.InteractiveMarker"]
 
     __dimensions__ = [None, None, None, ["markers_length"]]
 
@@ -31,7 +31,7 @@ class InteractiveMarkerInit(object):
         self.server_id = server_id
         # LCM Type: int64_t
         self.seq_num = seq_num
-        # LCM Type: InteractiveMarker[markers_length]
+        # LCM Type: visualization_msgs.InteractiveMarker[markers_length]
         self.markers = markers
 
     def lcm_encode(self):

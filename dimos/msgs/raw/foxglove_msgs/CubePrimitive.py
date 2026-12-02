@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
 from .Color import Color
+from ..geometry_msgs.Pose import Pose
+from ..geometry_msgs.Vector3 import Vector3
 
 
 class CubePrimitive(object):
@@ -17,20 +17,20 @@ class CubePrimitive(object):
 
     __slots__ = ["pose", "size", "color"]
 
-    __typenames__ = ["geometry_msgs.Pose", "geometry_msgs.Vector3", "Color"]
+    __typenames__ = ["geometry_msgs.Pose", "geometry_msgs.Vector3", "foxglove_msgs.Color"]
 
     __dimensions__ = [None, None, None]
 
-    pose: geometry_msgs.Pose
-    size: geometry_msgs.Vector3
+    pose: Pose
+    size: Vector3
     color: Color
 
-    def __init__(self, pose=geometry_msgs.Pose(), size=geometry_msgs.Vector3(), color=Color()):
+    def __init__(self, pose=Pose(), size=Vector3(), color=Color()):
         # LCM Type: geometry_msgs.Pose
         self.pose = pose
         # LCM Type: geometry_msgs.Vector3
         self.size = size
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.color = color
 
     def lcm_encode(self):
@@ -40,11 +40,9 @@ class CubePrimitive(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
-        assert (
-            self.size._get_packed_fingerprint() == geometry_msgs.Vector3._get_packed_fingerprint()
-        )
+        assert self.size._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.size._encode_one(buf)
         assert self.color._get_packed_fingerprint() == Color._get_packed_fingerprint()
         self.color._encode_one(buf)
@@ -87,8 +85,8 @@ class CubePrimitive(object):
         newparents = parents + [cls]
         tmphash = (
             0xE7E8912EA6542887
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .InterfaceValue import InterfaceValue
+from ..std_msgs.Header import Header
 
 
 class DynamicInterfaceGroupValues(object):
@@ -23,13 +22,19 @@ class DynamicInterfaceGroupValues(object):
         "interface_values",
     ]
 
-    __typenames__ = ["int32_t", "int32_t", "std_msgs.Header", "string", "InterfaceValue"]
+    __typenames__ = [
+        "int32_t",
+        "int32_t",
+        "std_msgs.Header",
+        "string",
+        "control_msgs.InterfaceValue",
+    ]
 
     __dimensions__ = [None, None, None, ["interface_groups_length"], ["interface_values_length"]]
 
     interface_groups_length: "int32_t"
     interface_values_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     interface_groups: "string"
     interface_values: InterfaceValue
 
@@ -37,7 +42,7 @@ class DynamicInterfaceGroupValues(object):
         self,
         interface_groups_length=0,
         interface_values_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         interface_groups=[],
         interface_values=[],
     ):
@@ -49,7 +54,7 @@ class DynamicInterfaceGroupValues(object):
         self.header = header
         # LCM Type: string[interface_groups_length]
         self.interface_groups = interface_groups
-        # LCM Type: InterfaceValue[interface_values_length]
+        # LCM Type: control_msgs.InterfaceValue[interface_values_length]
         self.interface_values = interface_values
 
     def lcm_encode(self):
@@ -60,7 +65,7 @@ class DynamicInterfaceGroupValues(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.interface_groups_length, self.interface_values_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.interface_groups_length):
             __interface_groups_encoded = self.interface_groups[i0].encode("utf-8")
@@ -122,7 +127,7 @@ class DynamicInterfaceGroupValues(object):
         newparents = parents + [cls]
         tmphash = (
             0xDB48C629BAF47EA4
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + InterfaceValue._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

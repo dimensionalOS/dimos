@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Pose import Pose
+from ..std_msgs.Time import Time
 
 
 class MapMetaData(object):
@@ -21,20 +20,13 @@ class MapMetaData(object):
 
     __dimensions__ = [None, None, None, None, None]
 
-    map_load_time: std_msgs.Time
+    map_load_time: Time
     resolution: "float"
     width: "int32_t"
     height: "int32_t"
-    origin: geometry_msgs.Pose
+    origin: Pose
 
-    def __init__(
-        self,
-        map_load_time=std_msgs.Time(),
-        resolution=0.0,
-        width=0,
-        height=0,
-        origin=geometry_msgs.Pose(),
-    ):
+    def __init__(self, map_load_time=Time(), resolution=0.0, width=0, height=0, origin=Pose()):
         # LCM Type: std_msgs.Time
         self.map_load_time = map_load_time
         # LCM Type: float
@@ -53,12 +45,10 @@ class MapMetaData(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert (
-            self.map_load_time._get_packed_fingerprint() == std_msgs.Time._get_packed_fingerprint()
-        )
+        assert self.map_load_time._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.map_load_time._encode_one(buf)
         buf.write(struct.pack(">fii", self.resolution, self.width, self.height))
-        assert self.origin._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.origin._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.origin._encode_one(buf)
 
     @classmethod
@@ -99,8 +89,8 @@ class MapMetaData(object):
         newparents = parents + [cls]
         tmphash = (
             0x3245F3CDB468BA93
-            + std_msgs.Time._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

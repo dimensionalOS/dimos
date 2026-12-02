@@ -31,11 +31,9 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
-from dimos.msgs.raw import (
-    geometry_msgs as lcm_geometry_msgs,
-    visualization_msgs as lcm_visualization_msgs,
-)
-from dimos.msgs.raw.std_msgs import Bool
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LcmPoseStamped
+from dimos.msgs.raw.std_msgs.Bool import Bool
+from dimos.msgs.raw.visualization_msgs.MarkerArray import MarkerArray as LcmMarkerArray
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -929,7 +927,7 @@ def test_lcm_channel_blueprint() -> None:
     (atom,) = blueprint.blueprints
     manifest = atom.kwargs["manifest"]
     (channel,) = manifest["channels"]
-    schema = export_schema(lcm_geometry_msgs.PoseStamped)
+    schema = export_schema(LcmPoseStamped)
     assert channel["encoding"] == "geometry_msgs.PoseStamped.lcm.v1"
     assert channel["params"] == {"lcm": schema}
     assert schema["type"] == "geometry_msgs.PoseStamped" and schema["fp"] == "6a82696458c279a0"
@@ -948,7 +946,7 @@ def test_lcm_channel_blueprint() -> None:
 def test_generated_class_channel_uses_its_canonical_name() -> None:
     # The generated class's own msg_name is bare ("MarkerArray"); the id and
     # the schema use the package-qualified name, default or explicit.
-    markers = lcm_visualization_msgs.MarkerArray
+    markers = LcmMarkerArray
     blueprint = cockpit(
         channels=[
             Channel("markers", markers),

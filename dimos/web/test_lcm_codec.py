@@ -29,14 +29,15 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.msgs.raw import (
-    geometry_msgs as lcm_geometry_msgs,
-    nav_msgs as lcm_nav_msgs,
-    sensor_msgs as lcm_sensor_msgs,
-    std_msgs as lcm_std_msgs,
-    tf2_msgs as lcm_tf2_msgs,
-    visualization_msgs as lcm_visualization_msgs,
-)
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LcmPoseStamped
+from dimos.msgs.raw.geometry_msgs.Twist import Twist as LcmTwist
+from dimos.msgs.raw.nav_msgs.Odometry import Odometry as LcmOdometry
+from dimos.msgs.raw.sensor_msgs.Imu import Imu as LcmImu
+from dimos.msgs.raw.sensor_msgs.LaserScan import LaserScan as LcmLaserScan
+from dimos.msgs.raw.std_msgs.Empty import Empty as LcmEmpty
+from dimos.msgs.raw.std_msgs.Int64 import Int64 as LcmInt64
+from dimos.msgs.raw.tf2_msgs.TFMessage import TFMessage as LcmTFMessage
+from dimos.msgs.raw.visualization_msgs.MarkerArray import MarkerArray as LcmMarkerArray
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
@@ -67,22 +68,19 @@ def test_default_encoding() -> None:
     assert default_encoding(Transform, "rx") == "tf2_msgs.TFMessage.lcm.v1"
     assert default_encoding(PoseStamped, "tx") == "json.v1"
     assert default_encoding(dict, "rx") == "json.v1"
-    assert (
-        default_encoding(lcm_visualization_msgs.MarkerArray, "rx")
-        == "visualization_msgs.MarkerArray.lcm.v1"
-    )
+    assert default_encoding(LcmMarkerArray, "rx") == "visualization_msgs.MarkerArray.lcm.v1"
     with pytest.raises(ValueError, match=r"sensor_msgs\.Image has no default.*jpeg\.v1"):
         default_encoding(Image, "rx")
 
 
 def test_schema_class_for_shapes() -> None:
-    assert schema_class_for(Twist) is lcm_geometry_msgs.Twist  # direct subclass
-    assert schema_class_for(Odometry) is lcm_nav_msgs.Odometry  # composition
+    assert schema_class_for(Twist) is LcmTwist  # direct subclass
+    assert schema_class_for(Odometry) is LcmOdometry  # composition
     # PoseStamped inherits Pose's fingerprint method; msg_name decides.
-    assert schema_class_for(PoseStamped) is lcm_geometry_msgs.PoseStamped
-    assert schema_class_for(Transform) is lcm_tf2_msgs.TFMessage
-    assert schema_class_for(lcm_std_msgs.Int64) is lcm_std_msgs.Int64
-    markers = lcm_visualization_msgs.MarkerArray
+    assert schema_class_for(PoseStamped) is LcmPoseStamped
+    assert schema_class_for(Transform) is LcmTFMessage
+    assert schema_class_for(LcmInt64) is LcmInt64
+    markers = LcmMarkerArray
     assert schema_class_for(markers) is markers
 
 
@@ -102,15 +100,15 @@ def test_schema_class_for_rejections(message_type: type, match: str) -> None:
 
 
 def test_export_schema_dims() -> None:
-    scan = export_schema(lcm_sensor_msgs.LaserScan)["structs"]["sensor_msgs.LaserScan"]
+    scan = export_schema(LcmLaserScan)["structs"]["sensor_msgs.LaserScan"]
     assert ["ranges", "float", ["ranges_length"]] in scan
-    imu = export_schema(lcm_sensor_msgs.Imu)["structs"]["sensor_msgs.Imu"]
+    imu = export_schema(LcmImu)["structs"]["sensor_msgs.Imu"]
     assert ["orientation_covariance", "double", [9]] in imu
-    assert export_schema(lcm_std_msgs.Empty)["structs"] == {"std_msgs.Empty": []}
+    assert export_schema(LcmEmpty)["structs"] == {"std_msgs.Empty": []}
 
 
 def test_encode_lcm_v1_guards_the_fingerprint() -> None:
-    params = {"lcm": export_schema(lcm_geometry_msgs.PoseStamped)}
+    params = {"lcm": export_schema(LcmPoseStamped)}
     check_lcm_params(params)
     msg = PoseStamped(ts=1.0, position=[1.0, 2.0, 3.0], orientation=[0.0, 0.0, 0.0, 1.0])
     assert encode_lcm_v1(msg, params) == msg.lcm_encode()

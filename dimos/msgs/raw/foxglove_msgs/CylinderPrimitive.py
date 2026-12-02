@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
 from .Color import Color
+from ..geometry_msgs.Pose import Pose
+from ..geometry_msgs.Vector3 import Vector3
 
 
 class CylinderPrimitive(object):
@@ -17,24 +17,23 @@ class CylinderPrimitive(object):
 
     __slots__ = ["pose", "size", "bottom_scale", "top_scale", "color"]
 
-    __typenames__ = ["geometry_msgs.Pose", "geometry_msgs.Vector3", "double", "double", "Color"]
+    __typenames__ = [
+        "geometry_msgs.Pose",
+        "geometry_msgs.Vector3",
+        "double",
+        "double",
+        "foxglove_msgs.Color",
+    ]
 
     __dimensions__ = [None, None, None, None, None]
 
-    pose: geometry_msgs.Pose
-    size: geometry_msgs.Vector3
+    pose: Pose
+    size: Vector3
     bottom_scale: "double"
     top_scale: "double"
     color: Color
 
-    def __init__(
-        self,
-        pose=geometry_msgs.Pose(),
-        size=geometry_msgs.Vector3(),
-        bottom_scale=0.0,
-        top_scale=0.0,
-        color=Color(),
-    ):
+    def __init__(self, pose=Pose(), size=Vector3(), bottom_scale=0.0, top_scale=0.0, color=Color()):
         # LCM Type: geometry_msgs.Pose
         self.pose = pose
         # LCM Type: geometry_msgs.Vector3
@@ -43,7 +42,7 @@ class CylinderPrimitive(object):
         self.bottom_scale = bottom_scale
         # LCM Type: double
         self.top_scale = top_scale
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.color = color
 
     def lcm_encode(self):
@@ -53,11 +52,9 @@ class CylinderPrimitive(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
-        assert (
-            self.size._get_packed_fingerprint() == geometry_msgs.Vector3._get_packed_fingerprint()
-        )
+        assert self.size._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.size._encode_one(buf)
         buf.write(struct.pack(">dd", self.bottom_scale, self.top_scale))
         assert self.color._get_packed_fingerprint() == Color._get_packed_fingerprint()
@@ -102,8 +99,8 @@ class CylinderPrimitive(object):
         newparents = parents + [cls]
         tmphash = (
             0xA52103034BFE0BAC
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

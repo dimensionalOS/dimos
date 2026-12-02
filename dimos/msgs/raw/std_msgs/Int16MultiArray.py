@@ -15,7 +15,7 @@ class Int16MultiArray(object):
 
     __slots__ = ["data_length", "layout", "data"]
 
-    __typenames__ = ["int32_t", "MultiArrayLayout", "int16_t"]
+    __typenames__ = ["int32_t", "std_msgs.MultiArrayLayout", "int16_t"]
 
     __dimensions__ = [None, None, ["data_length"]]
 
@@ -26,7 +26,7 @@ class Int16MultiArray(object):
     def __init__(self, data_length=0, layout=MultiArrayLayout(), data=[]):
         # LCM Type: int32_t
         self.data_length = data_length
-        # LCM Type: MultiArrayLayout
+        # LCM Type: std_msgs.MultiArrayLayout
         self.layout = layout
         # LCM Type: int16_t[data_length]
         self.data = data

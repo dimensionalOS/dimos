@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
+from ..geometry_msgs.PoseWithCovariance import PoseWithCovariance
 from .ObjectHypothesis import ObjectHypothesis
-
-from .. import geometry_msgs
 
 
 class ObjectHypothesisWithPose(object):
@@ -17,15 +16,15 @@ class ObjectHypothesisWithPose(object):
 
     __slots__ = ["hypothesis", "pose"]
 
-    __typenames__ = ["ObjectHypothesis", "geometry_msgs.PoseWithCovariance"]
+    __typenames__ = ["vision_msgs.ObjectHypothesis", "geometry_msgs.PoseWithCovariance"]
 
     __dimensions__ = [None, None]
 
     hypothesis: ObjectHypothesis
-    pose: geometry_msgs.PoseWithCovariance
+    pose: PoseWithCovariance
 
-    def __init__(self, hypothesis=ObjectHypothesis(), pose=geometry_msgs.PoseWithCovariance()):
-        # LCM Type: ObjectHypothesis
+    def __init__(self, hypothesis=ObjectHypothesis(), pose=PoseWithCovariance()):
+        # LCM Type: vision_msgs.ObjectHypothesis
         self.hypothesis = hypothesis
         # LCM Type: geometry_msgs.PoseWithCovariance
         self.pose = pose
@@ -41,10 +40,7 @@ class ObjectHypothesisWithPose(object):
             self.hypothesis._get_packed_fingerprint() == ObjectHypothesis._get_packed_fingerprint()
         )
         self.hypothesis._encode_one(buf)
-        assert (
-            self.pose._get_packed_fingerprint()
-            == geometry_msgs.PoseWithCovariance._get_packed_fingerprint()
-        )
+        assert self.pose._get_packed_fingerprint() == PoseWithCovariance._get_packed_fingerprint()
         self.pose._encode_one(buf)
 
     @classmethod
@@ -85,7 +81,7 @@ class ObjectHypothesisWithPose(object):
         tmphash = (
             0x65E1D44B451E8A8B
             + ObjectHypothesis._get_hash_recursive(newparents)
-            + geometry_msgs.PoseWithCovariance._get_hash_recursive(newparents)
+            + PoseWithCovariance._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

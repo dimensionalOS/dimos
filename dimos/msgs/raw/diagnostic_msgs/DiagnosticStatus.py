@@ -15,7 +15,7 @@ class DiagnosticStatus(object):
 
     __slots__ = ["values_length", "level", "name", "message", "hardware_id", "values"]
 
-    __typenames__ = ["int32_t", "int8_t", "string", "string", "string", "KeyValue"]
+    __typenames__ = ["int32_t", "int8_t", "string", "string", "string", "diagnostic_msgs.KeyValue"]
 
     __dimensions__ = [None, None, None, None, None, ["values_length"]]
 
@@ -42,7 +42,7 @@ class DiagnosticStatus(object):
         self.message = message
         # LCM Type: string
         self.hardware_id = hardware_id
-        # LCM Type: KeyValue[values_length]
+        # LCM Type: diagnostic_msgs.KeyValue[values_length]
         self.values = values
 
     def lcm_encode(self):

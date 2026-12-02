@@ -15,7 +15,7 @@ class UInt32MultiArray(object):
 
     __slots__ = ["data_length", "layout", "data"]
 
-    __typenames__ = ["int32_t", "MultiArrayLayout", "int32_t"]
+    __typenames__ = ["int32_t", "std_msgs.MultiArrayLayout", "int32_t"]
 
     __dimensions__ = [None, None, ["data_length"]]
 
@@ -26,7 +26,7 @@ class UInt32MultiArray(object):
     def __init__(self, data_length=0, layout=MultiArrayLayout(), data=[]):
         # LCM Type: int32_t
         self.data_length = data_length
-        # LCM Type: MultiArrayLayout
+        # LCM Type: std_msgs.MultiArrayLayout
         self.layout = layout
         # LCM Type: int32_t[data_length]
         self.data = data

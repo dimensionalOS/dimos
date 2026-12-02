@@ -16,7 +16,7 @@ class Transform(object):
 
     __slots__ = ["translation", "rotation"]
 
-    __typenames__ = ["Vector3", "Quaternion"]
+    __typenames__ = ["geometry_msgs.Vector3", "geometry_msgs.Quaternion"]
 
     __dimensions__ = [None, None]
 
@@ -24,9 +24,9 @@ class Transform(object):
     rotation: Quaternion
 
     def __init__(self, translation=Vector3(), rotation=Quaternion()):
-        # LCM Type: Vector3
+        # LCM Type: geometry_msgs.Vector3
         self.translation = translation
-        # LCM Type: Quaternion
+        # LCM Type: geometry_msgs.Quaternion
         self.rotation = rotation
 
     def lcm_encode(self):

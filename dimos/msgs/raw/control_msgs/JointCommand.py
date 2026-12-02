@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class JointCommand(object):
@@ -28,7 +28,7 @@ class JointCommand(object):
 
     joint_names_length: "int32_t"
     values_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     joint_names: "string"
     interface_name: "string"
     values: "double"
@@ -37,7 +37,7 @@ class JointCommand(object):
         self,
         joint_names_length=0,
         values_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         joint_names=[],
         interface_name="",
         values=[],
@@ -63,7 +63,7 @@ class JointCommand(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.joint_names_length, self.values_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.joint_names_length):
             __joint_names_encoded = self.joint_names[i0].encode("utf-8")
@@ -118,9 +118,7 @@ class JointCommand(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xFD99FA6F28C147A8 + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xFD99FA6F28C147A8 + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

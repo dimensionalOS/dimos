@@ -7,10 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
+from ..std_msgs.Header import Header
 from .BoundingBox2D import BoundingBox2D
 from .ObjectHypothesisWithPose import ObjectHypothesisWithPose
-
-from .. import std_msgs
 
 
 class Detection2D(object):
@@ -21,29 +20,27 @@ class Detection2D(object):
     __typenames__ = [
         "int32_t",
         "std_msgs.Header",
-        "ObjectHypothesisWithPose",
-        "BoundingBox2D",
+        "vision_msgs.ObjectHypothesisWithPose",
+        "vision_msgs.BoundingBox2D",
         "string",
     ]
 
     __dimensions__ = [None, None, ["results_length"], None, None]
 
     results_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     results: ObjectHypothesisWithPose
     bbox: BoundingBox2D
     id: "string"
 
-    def __init__(
-        self, results_length=0, header=std_msgs.Header(), results=[], bbox=BoundingBox2D(), id=""
-    ):
+    def __init__(self, results_length=0, header=Header(), results=[], bbox=BoundingBox2D(), id=""):
         # LCM Type: int32_t
         self.results_length = results_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: ObjectHypothesisWithPose[results_length]
+        # LCM Type: vision_msgs.ObjectHypothesisWithPose[results_length]
         self.results = results
-        # LCM Type: BoundingBox2D
+        # LCM Type: vision_msgs.BoundingBox2D
         self.bbox = bbox
         # LCM Type: string
         self.id = id
@@ -56,7 +53,7 @@ class Detection2D(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.results_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.results_length):
             assert (
@@ -114,7 +111,7 @@ class Detection2D(object):
         newparents = parents + [cls]
         tmphash = (
             0x7C62020C10A78D22
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + ObjectHypothesisWithPose._get_hash_recursive(newparents)
             + BoundingBox2D._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF

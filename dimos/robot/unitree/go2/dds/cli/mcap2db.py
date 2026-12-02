@@ -91,7 +91,8 @@ STD_STREAMS = (
 
 def _dynamic_joint_state(ts: float, rows: list[tuple[str, dict[str, float]]]) -> object:
     """ros2_control control_msgs/DynamicJointState: per joint, named interface values."""
-    from dimos.msgs.raw.control_msgs import DynamicJointState, InterfaceValue
+    from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
+    from dimos.msgs.raw.control_msgs.InterfaceValue import InterfaceValue
 
     msg = DynamicJointState()
     msg.header.stamp.sec = int(ts)
@@ -112,7 +113,7 @@ def add_std_streams(store: SqliteStore) -> None:
     """Standard ROS-typed views of lowstate/lowcmd. The raw Go2 streams stay as the lossless source."""
     from dimos.msgs.geometry_msgs.Quaternion import Quaternion
     from dimos.msgs.geometry_msgs.Vector3 import Vector3
-    from dimos.msgs.raw.control_msgs import DynamicJointState
+    from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
     from dimos.msgs.sensor_msgs.BatteryState import BatteryState
     from dimos.msgs.sensor_msgs.JointState import JointState
 

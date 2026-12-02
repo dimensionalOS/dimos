@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import builtin_interfaces
+from ..builtin_interfaces.Time import Time
 
 
 class RawAudio(object):
@@ -20,7 +20,7 @@ class RawAudio(object):
     __dimensions__ = [None, None, ["data_length"], None, None, None]
 
     data_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     data: "byte"
     format: "string"
     sample_rate: "int32_t"
@@ -29,7 +29,7 @@ class RawAudio(object):
     def __init__(
         self,
         data_length=0,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         data=b"",
         format="",
         sample_rate=0,
@@ -56,10 +56,7 @@ class RawAudio(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.data_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         buf.write(bytearray(self.data[: self.data_length]))
         __format_encoded = self.format.encode("utf-8")
@@ -107,9 +104,7 @@ class RawAudio(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0xC7F2A980CD122F7D + builtin_interfaces.Time._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0xC7F2A980CD122F7D + Time._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

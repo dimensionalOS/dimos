@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
+from ..geometry_msgs.TransformStamped import TransformStamped
 
 
 class TFMessage(object):
@@ -20,7 +20,7 @@ class TFMessage(object):
     __dimensions__ = [None, ["transforms_length"]]
 
     transforms_length: "int32_t"
-    transforms: geometry_msgs.TransformStamped
+    transforms: TransformStamped
 
     def __init__(self, transforms_length=0, transforms=[]):
         # LCM Type: int32_t
@@ -39,7 +39,7 @@ class TFMessage(object):
         for i0 in range(self.transforms_length):
             assert (
                 self.transforms[i0]._get_packed_fingerprint()
-                == geometry_msgs.TransformStamped._get_packed_fingerprint()
+                == TransformStamped._get_packed_fingerprint()
             )
             self.transforms[i0]._encode_one(buf)
 
@@ -81,7 +81,7 @@ class TFMessage(object):
             return 0
         newparents = parents + [cls]
         tmphash = (
-            0x37BC5CBCE50A5CE2 + geometry_msgs.TransformStamped._get_hash_recursive(newparents)
+            0x37BC5CBCE50A5CE2 + TransformStamped._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

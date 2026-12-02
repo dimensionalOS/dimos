@@ -15,7 +15,7 @@ class BoundingBox2D(object):
 
     __slots__ = ["center", "size_x", "size_y"]
 
-    __typenames__ = ["Pose2D", "double", "double"]
+    __typenames__ = ["vision_msgs.Pose2D", "double", "double"]
 
     __dimensions__ = [None, None, None]
 
@@ -24,7 +24,7 @@ class BoundingBox2D(object):
     size_y: "double"
 
     def __init__(self, center=Pose2D(), size_x=0.0, size_y=0.0):
-        # LCM Type: Pose2D
+        # LCM Type: vision_msgs.Pose2D
         self.center = center
         # LCM Type: double
         self.size_x = size_x

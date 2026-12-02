@@ -8,8 +8,7 @@ import struct
 import sys
 
 from .Pose import Pose
-
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class PoseArray(object):
@@ -17,20 +16,20 @@ class PoseArray(object):
 
     __slots__ = ["poses_length", "header", "poses"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "Pose"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "geometry_msgs.Pose"]
 
     __dimensions__ = [None, None, ["poses_length"]]
 
     poses_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     poses: Pose
 
-    def __init__(self, poses_length=0, header=std_msgs.Header(), poses=[]):
+    def __init__(self, poses_length=0, header=Header(), poses=[]):
         # LCM Type: int32_t
         self.poses_length = poses_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: Pose[poses_length]
+        # LCM Type: geometry_msgs.Pose[poses_length]
         self.poses = poses
 
     def lcm_encode(self):
@@ -41,7 +40,7 @@ class PoseArray(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.poses_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.poses_length):
             assert self.poses[i0]._get_packed_fingerprint() == Pose._get_packed_fingerprint()
@@ -87,7 +86,7 @@ class PoseArray(object):
         newparents = parents + [cls]
         tmphash = (
             0xC779B6ACC503055A
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + Pose._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

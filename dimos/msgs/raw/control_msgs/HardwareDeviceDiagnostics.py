@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import diagnostic_msgs
-
-from .. import std_msgs
+from ..diagnostic_msgs.KeyValue import KeyValue
+from ..std_msgs.Header import Header
 
 
 class HardwareDeviceDiagnostics(object):
@@ -22,11 +21,11 @@ class HardwareDeviceDiagnostics(object):
     __dimensions__ = [None, None, None, ["entries_length"]]
 
     entries_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     device_id: "string"
-    entries: diagnostic_msgs.KeyValue
+    entries: KeyValue
 
-    def __init__(self, entries_length=0, header=std_msgs.Header(), device_id="", entries=[]):
+    def __init__(self, entries_length=0, header=Header(), device_id="", entries=[]):
         # LCM Type: int32_t
         self.entries_length = entries_length
         # LCM Type: std_msgs.Header
@@ -44,17 +43,14 @@ class HardwareDeviceDiagnostics(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.entries_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __device_id_encoded = self.device_id.encode("utf-8")
         buf.write(struct.pack(">I", len(__device_id_encoded) + 1))
         buf.write(__device_id_encoded)
         buf.write(b"\0")
         for i0 in range(self.entries_length):
-            assert (
-                self.entries[i0]._get_packed_fingerprint()
-                == diagnostic_msgs.KeyValue._get_packed_fingerprint()
-            )
+            assert self.entries[i0]._get_packed_fingerprint() == KeyValue._get_packed_fingerprint()
             self.entries[i0]._encode_one(buf)
 
     @classmethod
@@ -99,8 +95,8 @@ class HardwareDeviceDiagnostics(object):
         newparents = parents + [cls]
         tmphash = (
             0xA580D5CDB971FB6E
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + diagnostic_msgs.KeyValue._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + KeyValue._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

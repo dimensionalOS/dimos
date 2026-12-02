@@ -19,7 +19,7 @@ from typing import Any, TypeAlias
 
 import numpy as np
 
-from dimos.msgs.raw.geometry_msgs import Vector3 as LCMVector3
+from dimos.msgs.raw.geometry_msgs.Vector3 import Vector3 as LCMVector3
 
 # Types that can be converted to/from Vector
 VectorConvertable: TypeAlias = Sequence[int | float] | LCMVector3 | np.ndarray

@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
 from .Color import Color
+from ..geometry_msgs.Pose import Pose
 
 
 class TextPrimitive(object):
@@ -17,11 +16,18 @@ class TextPrimitive(object):
 
     __slots__ = ["pose", "billboard", "font_size", "scale_invariant", "color", "text"]
 
-    __typenames__ = ["geometry_msgs.Pose", "boolean", "double", "boolean", "Color", "string"]
+    __typenames__ = [
+        "geometry_msgs.Pose",
+        "boolean",
+        "double",
+        "boolean",
+        "foxglove_msgs.Color",
+        "string",
+    ]
 
     __dimensions__ = [None, None, None, None, None, None]
 
-    pose: geometry_msgs.Pose
+    pose: Pose
     billboard: "boolean"
     font_size: "double"
     scale_invariant: "boolean"
@@ -30,7 +36,7 @@ class TextPrimitive(object):
 
     def __init__(
         self,
-        pose=geometry_msgs.Pose(),
+        pose=Pose(),
         billboard=False,
         font_size=0.0,
         scale_invariant=False,
@@ -45,7 +51,7 @@ class TextPrimitive(object):
         self.font_size = font_size
         # LCM Type: boolean
         self.scale_invariant = scale_invariant
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.color = color
         # LCM Type: string
         self.text = text
@@ -57,7 +63,7 @@ class TextPrimitive(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
         buf.write(struct.pack(">bdb", self.billboard, self.font_size, self.scale_invariant))
         assert self.color._get_packed_fingerprint() == Color._get_packed_fingerprint()
@@ -109,7 +115,7 @@ class TextPrimitive(object):
         newparents = parents + [cls]
         tmphash = (
             0x3A761DCF4AC0E7C2
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

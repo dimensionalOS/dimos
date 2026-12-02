@@ -7,9 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
-from .. import sensor_msgs
+from ..sensor_msgs.Image import Image
+from ..sensor_msgs.RegionOfInterest import RegionOfInterest
+from ..std_msgs.Header import Header
 
 
 class DisparityImage(object):
@@ -39,22 +39,22 @@ class DisparityImage(object):
 
     __dimensions__ = [None, None, None, None, None, None, None, None]
 
-    header: std_msgs.Header
-    image: sensor_msgs.Image
+    header: Header
+    image: Image
     f: "float"
     T: "float"
-    valid_window: sensor_msgs.RegionOfInterest
+    valid_window: RegionOfInterest
     min_disparity: "float"
     max_disparity: "float"
     delta_d: "float"
 
     def __init__(
         self,
-        header=std_msgs.Header(),
-        image=sensor_msgs.Image(),
+        header=Header(),
+        image=Image(),
         f=0.0,
         T=0.0,
-        valid_window=sensor_msgs.RegionOfInterest(),
+        valid_window=RegionOfInterest(),
         min_disparity=0.0,
         max_disparity=0.0,
         delta_d=0.0,
@@ -83,14 +83,14 @@ class DisparityImage(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
-        assert self.image._get_packed_fingerprint() == sensor_msgs.Image._get_packed_fingerprint()
+        assert self.image._get_packed_fingerprint() == Image._get_packed_fingerprint()
         self.image._encode_one(buf)
         buf.write(struct.pack(">ff", self.f, self.T))
         assert (
             self.valid_window._get_packed_fingerprint()
-            == sensor_msgs.RegionOfInterest._get_packed_fingerprint()
+            == RegionOfInterest._get_packed_fingerprint()
         )
         self.valid_window._encode_one(buf)
         buf.write(struct.pack(">fff", self.min_disparity, self.max_disparity, self.delta_d))
@@ -135,9 +135,9 @@ class DisparityImage(object):
         newparents = parents + [cls]
         tmphash = (
             0xDEB7A557A2B9258A
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + sensor_msgs.Image._get_hash_recursive(newparents)
-            + sensor_msgs.RegionOfInterest._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Image._get_hash_recursive(newparents)
+            + RegionOfInterest._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

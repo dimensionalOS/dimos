@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .LaserEcho import LaserEcho
+from ..std_msgs.Header import Header
 
 
 class MultiEchoLaserScan(object):
@@ -41,8 +40,8 @@ class MultiEchoLaserScan(object):
         "float",
         "float",
         "float",
-        "LaserEcho",
-        "LaserEcho",
+        "sensor_msgs.LaserEcho",
+        "sensor_msgs.LaserEcho",
     ]
 
     __dimensions__ = [
@@ -62,7 +61,7 @@ class MultiEchoLaserScan(object):
 
     ranges_length: "int32_t"
     intensities_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     angle_min: "float"
     angle_max: "float"
     angle_increment: "float"
@@ -77,7 +76,7 @@ class MultiEchoLaserScan(object):
         self,
         ranges_length=0,
         intensities_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         angle_min=0.0,
         angle_max=0.0,
         angle_increment=0.0,
@@ -108,9 +107,9 @@ class MultiEchoLaserScan(object):
         self.range_min = range_min
         # LCM Type: float
         self.range_max = range_max
-        # LCM Type: LaserEcho[ranges_length]
+        # LCM Type: sensor_msgs.LaserEcho[ranges_length]
         self.ranges = ranges
-        # LCM Type: LaserEcho[intensities_length]
+        # LCM Type: sensor_msgs.LaserEcho[intensities_length]
         self.intensities = intensities
 
     def lcm_encode(self):
@@ -121,7 +120,7 @@ class MultiEchoLaserScan(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.ranges_length, self.intensities_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         buf.write(
             struct.pack(
@@ -197,7 +196,7 @@ class MultiEchoLaserScan(object):
         newparents = parents + [cls]
         tmphash = (
             0xF02A6253849D18E2
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + LaserEcho._get_hash_recursive(newparents)
             + LaserEcho._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF

@@ -31,7 +31,7 @@ import webbrowser
 from pydantic import Field
 from reactivex.disposable import Disposable
 
-from dimos.msgs.raw.std_msgs import Bool
+from dimos.msgs.raw.std_msgs.Bool import Bool
 
 # Path to the frontend HTML templates
 _TEMPLATES_DIR = FilePath(__file__).parent.parent / "templates"

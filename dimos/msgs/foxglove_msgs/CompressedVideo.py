@@ -31,7 +31,7 @@ import numpy as np
 import reactivex as rx
 from reactivex.abc import DisposableBase, ObserverBase, SchedulerBase
 
-from dimos.msgs.raw.foxglove_msgs import CompressedVideo as LCMCompressedVideo
+from dimos.msgs.raw.foxglove_msgs.CompressedVideo import CompressedVideo as LCMCompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.types.timestamped import Timestamped
 

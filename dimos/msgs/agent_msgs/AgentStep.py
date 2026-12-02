@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 
-from dimos.msgs.raw.std_msgs import String as LCMString
+from dimos.msgs.raw.std_msgs.String import String as LCMString
 from dimos.types.timestamped import Timestamped
 
 

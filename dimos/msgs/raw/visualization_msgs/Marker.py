@@ -7,9 +7,12 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import geometry_msgs
-
-from .. import std_msgs
+from ..geometry_msgs.Point import Point
+from ..geometry_msgs.Pose import Pose
+from ..geometry_msgs.Vector3 import Vector3
+from ..std_msgs.ColorRGBA import ColorRGBA
+from ..std_msgs.Duration import Duration
+from ..std_msgs.Header import Header
 
 
 class Marker(object):
@@ -77,18 +80,18 @@ class Marker(object):
 
     points_length: "int32_t"
     colors_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     ns: "string"
     id: "int32_t"
     type: "int32_t"
     action: "int32_t"
-    pose: geometry_msgs.Pose
-    scale: geometry_msgs.Vector3
-    color: std_msgs.ColorRGBA
-    lifetime: std_msgs.Duration
+    pose: Pose
+    scale: Vector3
+    color: ColorRGBA
+    lifetime: Duration
     frame_locked: "boolean"
-    points: geometry_msgs.Point
-    colors: std_msgs.ColorRGBA
+    points: Point
+    colors: ColorRGBA
     text: "string"
     mesh_resource: "string"
     mesh_use_embedded_materials: "boolean"
@@ -114,15 +117,15 @@ class Marker(object):
         self,
         points_length=0,
         colors_length=0,
-        header=std_msgs.Header(),
+        header=Header(),
         ns="",
         id=0,
         type=0,
         action=0,
-        pose=geometry_msgs.Pose(),
-        scale=geometry_msgs.Vector3(),
-        color=std_msgs.ColorRGBA(),
-        lifetime=std_msgs.Duration(),
+        pose=Pose(),
+        scale=Vector3(),
+        color=ColorRGBA(),
+        lifetime=Duration(),
         frame_locked=False,
         points=[],
         colors=[],
@@ -173,37 +176,27 @@ class Marker(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.points_length, self.colors_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __ns_encoded = self.ns.encode("utf-8")
         buf.write(struct.pack(">I", len(__ns_encoded) + 1))
         buf.write(__ns_encoded)
         buf.write(b"\0")
         buf.write(struct.pack(">iii", self.id, self.type, self.action))
-        assert self.pose._get_packed_fingerprint() == geometry_msgs.Pose._get_packed_fingerprint()
+        assert self.pose._get_packed_fingerprint() == Pose._get_packed_fingerprint()
         self.pose._encode_one(buf)
-        assert (
-            self.scale._get_packed_fingerprint() == geometry_msgs.Vector3._get_packed_fingerprint()
-        )
+        assert self.scale._get_packed_fingerprint() == Vector3._get_packed_fingerprint()
         self.scale._encode_one(buf)
-        assert self.color._get_packed_fingerprint() == std_msgs.ColorRGBA._get_packed_fingerprint()
+        assert self.color._get_packed_fingerprint() == ColorRGBA._get_packed_fingerprint()
         self.color._encode_one(buf)
-        assert (
-            self.lifetime._get_packed_fingerprint() == std_msgs.Duration._get_packed_fingerprint()
-        )
+        assert self.lifetime._get_packed_fingerprint() == Duration._get_packed_fingerprint()
         self.lifetime._encode_one(buf)
         buf.write(struct.pack(">b", self.frame_locked))
         for i0 in range(self.points_length):
-            assert (
-                self.points[i0]._get_packed_fingerprint()
-                == geometry_msgs.Point._get_packed_fingerprint()
-            )
+            assert self.points[i0]._get_packed_fingerprint() == Point._get_packed_fingerprint()
             self.points[i0]._encode_one(buf)
         for i0 in range(self.colors_length):
-            assert (
-                self.colors[i0]._get_packed_fingerprint()
-                == std_msgs.ColorRGBA._get_packed_fingerprint()
-            )
+            assert self.colors[i0]._get_packed_fingerprint() == ColorRGBA._get_packed_fingerprint()
             self.colors[i0]._encode_one(buf)
         __text_encoded = self.text.encode("utf-8")
         buf.write(struct.pack(">I", len(__text_encoded) + 1))
@@ -271,13 +264,13 @@ class Marker(object):
         newparents = parents + [cls]
         tmphash = (
             0x707E24D8BC038BD3
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + geometry_msgs.Pose._get_hash_recursive(newparents)
-            + geometry_msgs.Vector3._get_hash_recursive(newparents)
-            + std_msgs.ColorRGBA._get_hash_recursive(newparents)
-            + std_msgs.Duration._get_hash_recursive(newparents)
-            + geometry_msgs.Point._get_hash_recursive(newparents)
-            + std_msgs.ColorRGBA._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Pose._get_hash_recursive(newparents)
+            + Vector3._get_hash_recursive(newparents)
+            + ColorRGBA._get_hash_recursive(newparents)
+            + Duration._get_hash_recursive(newparents)
+            + Point._get_hash_recursive(newparents)
+            + ColorRGBA._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash

@@ -33,7 +33,7 @@ from typing import Any
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.actionlib_msgs import GoalStatus
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.porcelain.dimos import Dimos
 
 ARRIVAL_TOLERANCE_M = 0.5

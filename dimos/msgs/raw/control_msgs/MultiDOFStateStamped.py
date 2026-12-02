@@ -7,9 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
-
 from .SingleDOFState import SingleDOFState
+from ..std_msgs.Header import Header
 
 
 class MultiDOFStateStamped(object):
@@ -17,20 +16,20 @@ class MultiDOFStateStamped(object):
 
     __slots__ = ["dof_states_length", "header", "dof_states"]
 
-    __typenames__ = ["int32_t", "std_msgs.Header", "SingleDOFState"]
+    __typenames__ = ["int32_t", "std_msgs.Header", "control_msgs.SingleDOFState"]
 
     __dimensions__ = [None, None, ["dof_states_length"]]
 
     dof_states_length: "int32_t"
-    header: std_msgs.Header
+    header: Header
     dof_states: SingleDOFState
 
-    def __init__(self, dof_states_length=0, header=std_msgs.Header(), dof_states=[]):
+    def __init__(self, dof_states_length=0, header=Header(), dof_states=[]):
         # LCM Type: int32_t
         self.dof_states_length = dof_states_length
         # LCM Type: std_msgs.Header
         self.header = header
-        # LCM Type: SingleDOFState[dof_states_length]
+        # LCM Type: control_msgs.SingleDOFState[dof_states_length]
         self.dof_states = dof_states
 
     def lcm_encode(self):
@@ -41,7 +40,7 @@ class MultiDOFStateStamped(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">i", self.dof_states_length))
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         for i0 in range(self.dof_states_length):
             assert (
@@ -90,7 +89,7 @@ class MultiDOFStateStamped(object):
         newparents = parents + [cls]
         tmphash = (
             0x9D50581610442FE6
-            + std_msgs.Header._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
             + SingleDOFState._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF

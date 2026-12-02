@@ -7,10 +7,9 @@ from io import BytesIO
 import struct
 import sys
 
+from ..builtin_interfaces.Time import Time
 from .Color import Color
 from .Point2 import Point2
-
-from .. import builtin_interfaces
 
 
 class PointsAnnotation(object):
@@ -33,10 +32,10 @@ class PointsAnnotation(object):
         "int32_t",
         "builtin_interfaces.Time",
         "byte",
-        "Point2",
-        "Color",
-        "Color",
-        "Color",
+        "foxglove_msgs.Point2",
+        "foxglove_msgs.Color",
+        "foxglove_msgs.Color",
+        "foxglove_msgs.Color",
         "double",
     ]
 
@@ -54,7 +53,7 @@ class PointsAnnotation(object):
 
     points_length: "int32_t"
     outline_colors_length: "int32_t"
-    timestamp: builtin_interfaces.Time
+    timestamp: Time
     type: "byte"
     points: Point2
     outline_color: Color
@@ -72,7 +71,7 @@ class PointsAnnotation(object):
         self,
         points_length=0,
         outline_colors_length=0,
-        timestamp=builtin_interfaces.Time(),
+        timestamp=Time(),
         type=0,
         points=[],
         outline_color=Color(),
@@ -88,13 +87,13 @@ class PointsAnnotation(object):
         self.timestamp = timestamp
         # LCM Type: byte
         self.type = type
-        # LCM Type: Point2[points_length]
+        # LCM Type: foxglove_msgs.Point2[points_length]
         self.points = points
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.outline_color = outline_color
-        # LCM Type: Color[outline_colors_length]
+        # LCM Type: foxglove_msgs.Color[outline_colors_length]
         self.outline_colors = outline_colors
-        # LCM Type: Color
+        # LCM Type: foxglove_msgs.Color
         self.fill_color = fill_color
         # LCM Type: double
         self.thickness = thickness
@@ -107,10 +106,7 @@ class PointsAnnotation(object):
 
     def _encode_one(self, buf):
         buf.write(struct.pack(">ii", self.points_length, self.outline_colors_length))
-        assert (
-            self.timestamp._get_packed_fingerprint()
-            == builtin_interfaces.Time._get_packed_fingerprint()
-        )
+        assert self.timestamp._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.timestamp._encode_one(buf)
         buf.write(struct.pack(">B", self.type))
         for i0 in range(self.points_length):
@@ -174,7 +170,7 @@ class PointsAnnotation(object):
         newparents = parents + [cls]
         tmphash = (
             0x97465363CC7C2A18
-            + builtin_interfaces.Time._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
             + Point2._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)
             + Color._get_hash_recursive(newparents)

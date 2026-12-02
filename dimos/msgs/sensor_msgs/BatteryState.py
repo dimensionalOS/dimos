@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import time
 
-from dimos.msgs.raw.sensor_msgs import BatteryState as LCMBatteryState
+from dimos.msgs.raw.sensor_msgs.BatteryState import BatteryState as LCMBatteryState
 from dimos.types.timestamped import Timestamped
 
 

@@ -33,8 +33,8 @@ class InteractiveMarkerUpdate(object):
         "string",
         "int64_t",
         "byte",
-        "InteractiveMarker",
-        "InteractiveMarkerPose",
+        "visualization_msgs.InteractiveMarker",
+        "visualization_msgs.InteractiveMarkerPose",
         "string",
     ]
 
@@ -87,9 +87,9 @@ class InteractiveMarkerUpdate(object):
         self.seq_num = seq_num
         # LCM Type: byte
         self.type = type
-        # LCM Type: InteractiveMarker[markers_length]
+        # LCM Type: visualization_msgs.InteractiveMarker[markers_length]
         self.markers = markers
-        # LCM Type: InteractiveMarkerPose[poses_length]
+        # LCM Type: visualization_msgs.InteractiveMarkerPose[poses_length]
         self.poses = poses
         # LCM Type: string[erases_length]
         self.erases = erases

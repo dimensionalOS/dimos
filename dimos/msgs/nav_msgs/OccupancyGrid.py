@@ -23,11 +23,9 @@ import numpy as np
 
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorLike
-from dimos.msgs.raw.nav_msgs import (
-    MapMetaData,
-    OccupancyGrid as LCMOccupancyGrid,
-)
-from dimos.msgs.raw.std_msgs import Time as LCMTime
+from dimos.msgs.raw.nav_msgs.MapMetaData import MapMetaData
+from dimos.msgs.raw.nav_msgs.OccupancyGrid import OccupancyGrid as LCMOccupancyGrid
+from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
 from dimos.types.timestamped import Timestamped
 
 

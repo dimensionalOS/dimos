@@ -7,7 +7,7 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
 
 
 class VisionInfo(object):
@@ -19,14 +19,12 @@ class VisionInfo(object):
 
     __dimensions__ = [None, None, None, None]
 
-    header: std_msgs.Header
+    header: Header
     method: "string"
     database_location: "string"
     database_version: "int32_t"
 
-    def __init__(
-        self, header=std_msgs.Header(), method="", database_location="", database_version=0
-    ):
+    def __init__(self, header=Header(), method="", database_location="", database_version=0):
         # LCM Type: std_msgs.Header
         self.header = header
         # LCM Type: string
@@ -43,7 +41,7 @@ class VisionInfo(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
         __method_encoded = self.method.encode("utf-8")
         buf.write(struct.pack(">I", len(__method_encoded) + 1))
@@ -94,9 +92,7 @@ class VisionInfo(object):
         if cls in parents:
             return 0
         newparents = parents + [cls]
-        tmphash = (
-            0x62C1CBFDC2184FBB + std_msgs.Header._get_hash_recursive(newparents)
-        ) & 0xFFFFFFFFFFFFFFFF
+        tmphash = (0x62C1CBFDC2184FBB + Header._get_hash_recursive(newparents)) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
 

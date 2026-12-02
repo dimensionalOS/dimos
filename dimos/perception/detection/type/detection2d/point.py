@@ -17,14 +17,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from dimos.msgs.raw.vision_msgs import (
-    BoundingBox2D,
-    Detection2D as ROSDetection2D,
-    ObjectHypothesis,
-    ObjectHypothesisWithPose,
-    Point2D,
-    Pose2D,
-)
+from dimos.msgs.raw.vision_msgs.BoundingBox2D import BoundingBox2D
+from dimos.msgs.raw.vision_msgs.Detection2D import Detection2D as ROSDetection2D
+from dimos.msgs.raw.vision_msgs.ObjectHypothesis import ObjectHypothesis
+from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
+from dimos.msgs.raw.vision_msgs.Point2D import Point2D
+from dimos.msgs.raw.vision_msgs.Pose2D import Pose2D
 from dimos.msgs.std_msgs.Header import Header
 from dimos.perception.detection.type.detection2d.base import Detection2D
 

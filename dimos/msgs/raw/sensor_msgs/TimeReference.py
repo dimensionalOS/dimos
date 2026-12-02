@@ -7,7 +7,8 @@ from io import BytesIO
 import struct
 import sys
 
-from .. import std_msgs
+from ..std_msgs.Header import Header
+from ..std_msgs.Time import Time
 
 
 class TimeReference(object):
@@ -19,11 +20,11 @@ class TimeReference(object):
 
     __dimensions__ = [None, None, None]
 
-    header: std_msgs.Header
-    time_ref: std_msgs.Time
+    header: Header
+    time_ref: Time
     source: "string"
 
-    def __init__(self, header=std_msgs.Header(), time_ref=std_msgs.Time(), source=""):
+    def __init__(self, header=Header(), time_ref=Time(), source=""):
         # LCM Type: std_msgs.Header
         self.header = header
         # LCM Type: std_msgs.Time
@@ -38,9 +39,9 @@ class TimeReference(object):
         return buf.getvalue()
 
     def _encode_one(self, buf):
-        assert self.header._get_packed_fingerprint() == std_msgs.Header._get_packed_fingerprint()
+        assert self.header._get_packed_fingerprint() == Header._get_packed_fingerprint()
         self.header._encode_one(buf)
-        assert self.time_ref._get_packed_fingerprint() == std_msgs.Time._get_packed_fingerprint()
+        assert self.time_ref._get_packed_fingerprint() == Time._get_packed_fingerprint()
         self.time_ref._encode_one(buf)
         __source_encoded = self.source.encode("utf-8")
         buf.write(struct.pack(">I", len(__source_encoded) + 1))
@@ -86,8 +87,8 @@ class TimeReference(object):
         newparents = parents + [cls]
         tmphash = (
             0x1A6B1C8C5ABAE6DB
-            + std_msgs.Header._get_hash_recursive(newparents)
-            + std_msgs.Time._get_hash_recursive(newparents)
+            + Header._get_hash_recursive(newparents)
+            + Time._get_hash_recursive(newparents)
         ) & 0xFFFFFFFFFFFFFFFF
         tmphash = (((tmphash << 1) & 0xFFFFFFFFFFFFFFFF) + (tmphash >> 63)) & 0xFFFFFFFFFFFFFFFF
         return tmphash
