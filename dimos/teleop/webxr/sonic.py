@@ -26,7 +26,7 @@ from dimos.teleop.webxr.module import WebXRTeleopConfig, WebXRTeleopModule
 
 class SonicWebXRConfig(WebXRTeleopConfig):
     body_tracking_mode: BodyTrackingMode = "required"
-    input_timeout_s: float = 0.25
+    input_timeout_s: float = 1.0
 
 
 class SonicWebXRTeleopModule(WebXRTeleopModule):

@@ -78,6 +78,10 @@ class PoseStreamError(ValueError):
 class PoseStreamGapError(PoseStreamError):
     """A capture gap started a fresh pose window."""
 
+    def __init__(self, gap_seconds: float) -> None:
+        self.gap_seconds = gap_seconds
+        super().__init__(f"body capture time gap exceeded 150 ms ({gap_seconds * 1000:.1f} ms)")
+
 
 @dataclass(frozen=True)
 class RetargetedSonicFrame:
@@ -214,7 +218,7 @@ class WebXRSonicPoseStream:
         if delta > POSE_MAX_GAP_SECONDS:
             self.reset()
             self._prime(capture_time, current)
-            raise PoseStreamGapError("body capture time gap exceeded 150 ms")
+            raise PoseStreamGapError(delta)
 
         assert self._next_target_time is not None
         emitted = 0

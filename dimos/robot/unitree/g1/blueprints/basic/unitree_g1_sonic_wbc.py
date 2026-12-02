@@ -192,12 +192,14 @@ else:
     _decimation = 1
     _n_workers = 10
     from dimos.hardware.sensors.lidar.pointlio.module import PointLio
+    from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
     from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 
     _nav_stack = autoconnect(
-        PointLio.blueprint(
+        mid360_for_pointlio(
             lidar_ip=os.environ.get("DIMOS_POINTLIO_LIDAR_IP", "192.168.123.120"),
         ),
+        PointLio.blueprint(),
         RayTracingVoxelMap.blueprint(
             voxel_size=_G1_REAL_NAV_VOXEL_RESOLUTION,
             emit_every=0,

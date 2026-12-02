@@ -254,9 +254,10 @@ def test_pose_stream_capture_gap_reprimes_a_fresh_window() -> None:
     stream = WebXRSonicPoseStream()
     stream.push(_snapshot(capture_time_s=10.0))
 
-    with pytest.raises(PoseStreamGapError, match="gap exceeded 150 ms"):
+    with pytest.raises(PoseStreamGapError, match="gap exceeded 150 ms") as error:
         stream.push(_snapshot(capture_time_s=10.2))
 
+    assert error.value.gap_seconds == pytest.approx(0.2)
     assert stream.ready is False
     assert stream.buffered_frames == 0
 

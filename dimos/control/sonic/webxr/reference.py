@@ -20,11 +20,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.control.sonic.sonic_pipeline import POLICY_DT, SonicPipeline
-from dimos.control.sonic.webxr.retargeting import WebXRSonicPoseStream
+from dimos.control.sonic.webxr.retargeting import PoseStreamGapError, WebXRSonicPoseStream
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 
-TRACKING_TIMEOUT = 0.25
+TRACKING_TIMEOUT = 1.0
 TRANSITION_SECONDS = 1.0
 
 
@@ -42,6 +42,7 @@ class WebXRReference:
         self._frame_id: str | None = None
         self._body_at: float | None = None
         self._buttons_at: float | None = None
+        self._refill_started_at: float | None = None
         self._toggle_ready = False
         self._toggle = False
         self._exit = False
@@ -57,6 +58,19 @@ class WebXRReference:
         self._frame_id = snapshot.frame_id
         try:
             self.stream.push(snapshot)
+        except PoseStreamGapError as exc:
+            if exc.gap_seconds > TRACKING_TIMEOUT or (
+                self._body_at is not None and now - self._body_at > TRACKING_TIMEOUT
+            ):
+                self._lose_tracking(str(exc))
+                return
+            # push() has already primed a new window. Keep the last valid
+            # reference during a bounded refill, never interpolate over the gap.
+            self._applied_generation = -1
+            if self.mode in ("pose", "entering"):
+                if self._refill_started_at is None:
+                    self._refill_started_at = now
+                self.reason = "Refilling WebXR pose window"
         except ValueError as exc:
             self._lose_tracking(str(exc))
             return
@@ -81,6 +95,7 @@ class WebXRReference:
         self._exit = True
         self._toggle = False
         self._toggle_ready = False
+        self._refill_started_at = None
         self.reason = reason
 
     def _lose_tracking(self, reason: str) -> None:
@@ -97,6 +112,8 @@ class WebXRReference:
         )
         if self.mode in ("pose", "entering") and not fresh:
             self._lose_tracking("WebXR body or controller input timed out")
+        if self._refill_started_at is not None and now - self._refill_started_at > TRACKING_TIMEOUT:
+            self._lose_tracking("WebXR pose window refill timed out")
         if self._toggle:
             self._toggle = False
             if self.mode == "planner":
@@ -121,6 +138,8 @@ class WebXRReference:
             if self.stream.generation != self._applied_generation and self.stream.ready:
                 policy.set_pose_window(self.stream.fields())
                 self._applied_generation = self.stream.generation
+                self._refill_started_at = None
+                self.reason = None
             if not policy.reference_transition_active:
                 self.mode = "pose"
             policy.apply_heading_increment(float(command[2]) * POLICY_DT)
@@ -137,4 +156,5 @@ class WebXRReference:
             "reason": self.reason,
             "buffered_frames": self.stream.buffered_frames,
             "body_age_ms": None if self._body_at is None else (now - self._body_at) * 1000,
+            "refilling": self._refill_started_at is not None,
         }

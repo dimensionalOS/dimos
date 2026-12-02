@@ -46,15 +46,25 @@ The tracked pose is a policy reference, not direct joint servo control. Changes
 between pose and planner references blend the encoder token over one second;
 the decoder and measured-state history continue running throughout.
 
-Incomplete tracking, a recenter, backwards capture time, a capture gap over
-150 ms, or missing body/controller input for 250 ms exits pose mode. The last
+The browser sends tracking at 50 Hz and skips a complete batch if the previous
+batch is still queued. A capture gap over 150 ms discards the partial window;
+it is never interpolated. If both the capture gap and arrival gap are at most
+one second, pose mode holds the last valid reference while rebuilding the window,
+for at most another second. Repeated gaps cannot extend that refill deadline.
+
+Incomplete tracking, a recenter, backwards capture time, longer gaps, a refill
+timeout, or missing body/controller input for over one second exits pose mode. The last
 valid pose remains the reference while a fresh stationary plan is computed.
-Planner failure still invokes the existing latched damping watchdog. Tracking
-recovery never re-engages pose mode without a fresh A+X release/press.
+Planner failure still invokes the existing latched damping watchdog. After an
+exit, tracking recovery never re-engages pose mode without a fresh A+X
+release/press.
+
+This tracking timeout does not change the motor-feedback, motor-command or
+latched damping-stop safeguards.
 
 `G1SonicPolicyModule.status()` includes `webxr.mode`, `webxr.reason`, buffered
-frames and body age. Clips, three-point hints and arm targets cannot replace a
-full-body reference while WebXR owns it. Stop pose mode first.
+frames, body age and `webxr.refilling`. Clips, three-point hints and arm targets
+cannot replace a full-body reference while WebXR owns it. Stop pose mode first.
 
 ## Check before hardware
 

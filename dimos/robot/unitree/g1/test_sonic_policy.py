@@ -117,6 +117,42 @@ def test_webxr_buttons_cannot_arm_and_stop_motion_returns_to_planner(connection,
 
 
 @pytest.mark.parametrize("connection", [True], indirect=True)
+def test_webxr_tick_uses_time_after_waiting_for_input_lock(connection, mocker):
+    c = connection._controller
+    clock = mocker.patch(
+        "dimos.robot.unitree.g1.sonic_controller.time.perf_counter", return_value=10.0
+    )
+    connection.start()
+    connection.arm(0)
+    _step(connection, 10.0)
+    for i in range(10):
+        clock.return_value = 11.0 + i * 0.02
+        c.update_body_tracking(_snapshot(capture_time_s=clock.return_value))
+    c.update_teleop_buttons(Buttons())
+    held = Buttons()
+    held.left_primary = held.right_primary = True
+    c.update_teleop_buttons(held)
+
+    # A callback completes while the tick waits for the lock: the loop's old
+    # timestamp would be 11.17, but the newest input was received at 11.18.
+    clock.return_value = 11.17
+    lock = mocker.patch.object(c, "_control_lock")
+    lock.__enter__.side_effect = lambda: setattr(clock, "return_value", 11.19)
+    c._step()
+
+    assert c._webxr.mode == "entering"
+    assert c._webxr.reason is None
+    c._policy.return_to_planner.assert_not_called()
+
+    # Correct clock ordering must not weaken the one-second freshness check.
+    lock.__enter__.side_effect = lambda: setattr(clock, "return_value", 12.20)
+    c._step()
+    assert c._webxr.mode == "returning"
+    assert c._webxr.reason == "WebXR body or controller input timed out"
+    c._policy.return_to_planner.assert_called_once_with(1.0)
+
+
+@pytest.mark.parametrize("connection", [True], indirect=True)
 def test_webxr_four_button_stop_latches_damping(connection):
     _arm(connection)
     buttons = Buttons()
@@ -587,6 +623,26 @@ def test_blueprint_routes_policy_commands_without_coordinator_or_sim2(
         "dimos/g1/position_command/sensor_msgs.JointState"
     )
     assert ("joint_command", JointState) not in blueprint.transport_map
+
+
+@pytest.mark.self_hosted
+def test_hardware_blueprint_wires_mid360_driver_into_pointlio(monkeypatch, mocker):
+    monkeypatch.setattr(global_config, "simulation", "")
+    monkeypatch.setattr(global_config, "scene_package", None)
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    monkeypatch.setenv("DIMOS_POINTLIO_LIDAR_IP", "192.0.2.120")
+    mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
+
+    blueprint = runpy.run_path(
+        str(Path(__file__).parent / "blueprints/basic/unitree_g1_sonic_wbc.py")
+    )["unitree_g1_sonic_wbc"]
+
+    atoms = {atom.module.__name__: atom for atom in blueprint.active_blueprints}
+    assert atoms["Mid360"].kwargs["lidar_ip"] == "192.0.2.120"
+    assert atoms["Mid360"].kwargs["point_format"] == "full"
+    assert "lidar_ip" not in atoms["PointLio"].kwargs
+    assert blueprint.remapping_map[(atoms["Mid360"].name, "lidar")] == "lidar_raw"
+    assert blueprint.remapping_map[(atoms["Mid360"].name, "imu")] == "imu_raw"
 
 
 @pytest.mark.self_hosted

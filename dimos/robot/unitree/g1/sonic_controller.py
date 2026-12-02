@@ -239,7 +239,7 @@ class SonicController:
         next_at = time.perf_counter()
         try:
             while not self._stop_event.is_set():
-                self._step(time.perf_counter())
+                self._step()
                 next_at = max(next_at + period, time.perf_counter())
                 self._stop_event.wait(max(0.0, next_at - time.perf_counter()))
         finally:
@@ -307,8 +307,12 @@ class SonicController:
             ),
         )
 
-    def _step(self, t_now: float) -> list[float] | None:
+    def _step(self, t_now: float | None = None) -> list[float] | None:
         with self._control_lock:
+            # Body/button callbacks timestamp updates under this lock. Reading
+            # time before acquiring it can make fresh input appear to be future-dated.
+            if t_now is None:
+                t_now = time.perf_counter()
             if not self._active:
                 return None
             if self.fault_reason is not None:
@@ -489,7 +493,15 @@ class SonicController:
                 cmd = self._cmd.copy()
         if self._webxr is not None:
             previous_mode = self._webxr.mode
+            previous_reason = self._webxr.reason
             cmd = self._webxr.tick(self._policy, cmd, t_now)
+            if self._webxr.mode != previous_mode or self._webxr.reason != previous_reason:
+                logger.info(
+                    "SONIC WebXR reference changed",
+                    previous_mode=previous_mode,
+                    mode=self._webxr.mode,
+                    reason=self._webxr.reason,
+                )
             if self._webxr.mode != previous_mode:
                 self.set_velocity_command(0.0, 0.0, 0.0)
         self._policy.set_velocity(float(cmd[0]), float(cmd[1]), float(cmd[2]))

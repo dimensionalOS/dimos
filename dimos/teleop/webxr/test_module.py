@@ -70,6 +70,32 @@ def test_sonic_sticks_publish_movement_and_one_stop_then_leave_desktop_uncontest
         module.stop()
 
 
+def test_sonic_controller_input_survives_subsecond_gap_then_expires(mocker):
+    module = SonicWebXRTeleopModule()
+    publish = mocker.patch.object(module, "_publish_buttons")
+    try:
+        with module._lock:
+            for hand in Hand:
+                module._controllers[hand] = WebXRControllerState(is_left=hand == Hand.LEFT)
+                module._last_controller_update[hand] = 10.0
+
+            module._expire_stale_state(10.8)
+            module._publish_button_state(
+                module._controllers[Hand.LEFT], module._controllers[Hand.RIGHT]
+            )
+            publish.assert_called_once()
+
+            module._expire_stale_state(11.01)
+            module._publish_button_state(
+                module._controllers[Hand.LEFT], module._controllers[Hand.RIGHT]
+            )
+            assert module._controllers[Hand.LEFT] is None
+            assert module._controllers[Hand.RIGHT] is None
+            publish.assert_called_once()
+    finally:
+        module.stop()
+
+
 @pytest.mark.parametrize("state", ["unavailable", "empty", "tracking"])
 def test_body_debug_logging_reports_received_snapshots(module, mocker, state) -> None:
     logger = mocker.patch("dimos.teleop.webxr.module.logger")
@@ -656,19 +682,25 @@ def test_go2_malformed_joy_clears_stale_state_and_publishes_zero_velocity(
         module.stop()
 
 
-def test_webxr_body_reader_is_served_as_javascript(
+@pytest.mark.parametrize(
+    ("filename", "export"),
+    [("webxr_body.mjs", "captureBody"), ("tracking_timing.mjs", "scheduleTrackingFrame")],
+)
+def test_webxr_helpers_are_served_as_javascript(
     mocker: pytest_mock.MockerFixture,
+    filename: str,
+    export: str,
 ) -> None:
     module = WebXRTeleopModule()
     app = _setup_test_app(module, mocker)
 
     try:
         with TestClient(app) as client:
-            response = client.get("/static/webxr_body.mjs")
+            response = client.get(f"/static/{filename}")
 
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/javascript")
-        assert "export function captureBody" in response.text
+        assert f"export function {export}" in response.text
     finally:
         module.stop()
 

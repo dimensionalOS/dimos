@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 import onnxruntime as ort  # type: ignore[import-untyped]
 import pytest
+from scipy.spatial.transform import Rotation
 
 from dimos.control.sonic import preflight, sonic_onnx_runtime
 from dimos.control.sonic.sonic_onnx_runtime import create_sonic_session
@@ -128,7 +129,7 @@ def test_webxr_blends_reference_not_motors_then_returns_on_tracking_loss(
         _step(policy)
     assert reference.mode == "pose"
 
-    reference.tick(policy, np.zeros(3, dtype=np.float32), 11.5)
+    reference.tick(policy, np.zeros(3, dtype=np.float32), 12.2)
     assert reference.mode == "returning"
     assert policy.snapshot()["stream_active"]
     _step(policy)  # submit a plan from the current measured pose
@@ -139,7 +140,7 @@ def test_webxr_blends_reference_not_motors_then_returns_on_tracking_loss(
     assert not policy.snapshot()["stream_active"]
     for _ in range(50):
         _step(policy)
-    reference.tick(policy, np.ones(3, dtype=np.float32), 12.5)
+    reference.tick(policy, np.ones(3, dtype=np.float32), 13.2)
     assert reference.mode == "planner"
     assert reference.stream.buffered_frames == 0
 
@@ -179,7 +180,7 @@ def test_webxr_discontinuity_exits_and_never_reenters_from_held_buttons(
         "incomplete": {"joints": None},
         "recenter": {"frame_id": "local-floor:2"},
         "backwards": {"capture_time_s": 10.0},
-        "capture-gap": {"capture_time_s": 10.5},
+        "capture-gap": {"capture_time_s": 11.2},
     }
     reference.body(snapshot.model_copy(update=changes[failure]), 10.20)
     reference.tick(policy, np.zeros(3, dtype=np.float32), 10.20)
@@ -197,6 +198,124 @@ def test_webxr_discontinuity_exits_and_never_reenters_from_held_buttons(
     reference.tick(policy, np.zeros(3, dtype=np.float32), 12.18)
     assert reference.mode == "planner"
     assert not policy.snapshot()["stream_active"]
+
+
+@pytest.mark.parametrize("mode", ["entering", "pose"])
+@pytest.mark.parametrize("gap_seconds", [0.2, 0.8])
+def test_webxr_subsecond_gap_refills_and_passes_leg_motion_to_encoder(
+    velocity_pipeline, planner_requests, mocker, mode, gap_seconds
+):
+    policy = velocity_pipeline
+    _step(policy)
+    _step(policy)
+    reference = WebXRReference()
+    _pose_ready(reference)
+    reference.tick(policy, np.zeros(3, dtype=np.float32), 10.18)
+    _step(policy)
+    now = 10.18
+    if mode == "pose":
+        for index in range(1, 51):
+            now = 10.18 + index * 0.02
+            reference.body(_snapshot(capture_time_s=now), now)
+            reference.buttons(Buttons(), now, enabled=True)
+            reference.tick(policy, np.zeros(3, dtype=np.float32), now)
+            _step(policy)
+    assert reference.mode == mode
+    initial_joints = reference.stream.fields()["smpl_joints"].copy()
+    set_window = mocker.spy(policy, "set_pose_window")
+    rotations = {"left-lower-leg": Rotation.from_rotvec([np.pi / 3, 0, 0])}
+
+    gap_end = now + gap_seconds
+    reference.tick(policy, np.zeros(3, dtype=np.float32), gap_end - 0.02)
+    assert reference.mode == mode
+    reference.body(_snapshot(capture_time_s=gap_end, rotations=rotations), gap_end)
+    reference.buttons(Buttons(), gap_end, enabled=True)
+    reference.tick(policy, np.zeros(3, dtype=np.float32), gap_end)
+
+    assert reference.mode == mode
+    assert reference.status(gap_end)["refilling"]
+    assert reference.stream.buffered_frames == 0
+    set_window.assert_not_called()
+    for index in range(1, 10):
+        now = gap_end + index * 0.02
+        reference.body(_snapshot(capture_time_s=now, rotations=rotations), now)
+        reference.buttons(Buttons(), now, enabled=True)
+        reference.tick(policy, np.zeros(3, dtype=np.float32), now)
+        _step(policy)
+
+    set_window.assert_called_once()
+    assert reference.mode == mode
+    assert not reference.status(now)["refilling"]
+    assert reference.reason is None
+    assert policy.snapshot()["stream_active"]
+    fields = set_window.call_args.args[0]
+    assert fields["frame_index"].tolist() == list(range(10))
+    np.testing.assert_allclose(fields["smpl_pose"][:, 3], [[np.pi / 3, 0, 0]] * 10)
+    assert not np.allclose(fields["smpl_joints"][:, 7], initial_joints[:, 7])
+    encoder_input = policy._encoder.run.call_args.args[1]["encoder"].ravel()
+    np.testing.assert_allclose(
+        encoder_input[SMPL_JOINTS_OFFSET : SMPL_JOINTS_OFFSET + 720].reshape(10, 24, 3),
+        fields["smpl_joints"],
+    )
+
+
+@pytest.mark.parametrize("failure", ["body-stale", "buttons-stale", "repeated-gaps"])
+def test_webxr_refill_does_not_extend_deadlines(velocity_pipeline, planner_requests, failure):
+    policy = velocity_pipeline
+    _step(policy)
+    _step(policy)
+    reference = WebXRReference()
+    _pose_ready(reference)
+    reference.tick(policy, np.zeros(3, dtype=np.float32), 10.18)
+    reference.body(_snapshot(capture_time_s=10.38), 10.38)
+    reference.buttons(Buttons(), 10.38, enabled=True)
+    reference.tick(policy, np.zeros(3, dtype=np.float32), 10.38)
+    assert reference.status(10.38)["refilling"]
+
+    for now in (10.58, 10.78, 10.98, 11.18, 11.38):
+        if failure != "body-stale":
+            reference.body(_snapshot(capture_time_s=now), now)
+        if failure != "buttons-stale":
+            reference.buttons(Buttons(), now, enabled=True)
+        reference.tick(policy, np.zeros(3, dtype=np.float32), now)
+        assert reference.mode == "entering"
+
+    if failure != "body-stale":
+        reference.body(_snapshot(capture_time_s=11.40), 11.40)
+    if failure != "buttons-stale":
+        reference.buttons(Buttons(), 11.40, enabled=True)
+    reference.tick(policy, np.zeros(3, dtype=np.float32), 11.40)
+
+    assert reference.mode == "returning"
+    assert (
+        reference.reason
+        == {
+            "body-stale": "WebXR body or controller input timed out",
+            "buttons-stale": "WebXR body or controller input timed out",
+            "repeated-gaps": "WebXR pose window refill timed out",
+        }[failure]
+    )
+    assert not reference.status(11.40)["refilling"]
+
+
+@pytest.mark.parametrize("capture_time", [10.38, 11.2])
+def test_webxr_late_gap_packet_cannot_revive_stale_pose_input(
+    velocity_pipeline, planner_requests, capture_time
+):
+    policy = velocity_pipeline
+    _step(policy)
+    _step(policy)
+    reference = WebXRReference()
+    _pose_ready(reference)
+    reference.tick(policy, np.zeros(3, dtype=np.float32), 10.18)
+
+    reference.body(_snapshot(capture_time_s=capture_time), 11.2)
+    reference.buttons(Buttons(), 11.2, enabled=True)
+    reference.tick(policy, np.zeros(3, dtype=np.float32), 11.2)
+
+    assert reference.mode == "returning"
+    assert not reference.status(11.2)["refilling"]
+    assert reference.stream.buffered_frames == 0
 
 
 @pytest.mark.parametrize("mode", ["IDEL_SQUAT", "IDEL_KNEEL_TWO_LEGS", "IDEL_KNEEL"])
