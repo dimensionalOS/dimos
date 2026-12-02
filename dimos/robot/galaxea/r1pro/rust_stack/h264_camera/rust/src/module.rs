@@ -16,7 +16,6 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result};
 use dimos_module::{native_config, Module, Output};
 use jetson_h264::v4l2::{Capture, Image, Memory};
 use jetson_h264::Encoder;
@@ -89,56 +88,81 @@ fn run(config: &Config, output: &Output<CompressedVideo>, runtime: &tokio::runti
     loop {
         if let Err(error) = stream(config, output, runtime, &mut warned) {
             if !warned {
-                warn!(device = %config.device, error = %format!("{error:#}"), "camera or encoder unavailable; retrying");
+                warn!(device = %config.device, %error, "camera or encoder unavailable; retrying");
                 warned = true;
             }
         }
         let device = std::path::Path::new(&config.device);
+        let retry = Duration::from_secs_f64(config.retry_s);
         if device.exists() {
-            // Present but failed (e.g. busy in another program): nothing signals when it is freed.
-            std::thread::sleep(Duration::from_secs_f64(config.retry_s));
+            // Present but failed, e.g. busy: woken when a program closes it, retry_s at the latest.
+            wait_inotify(device, IN_CLOSE, retry);
         } else {
-            wait_for_path(device, Duration::from_secs_f64(config.retry_s));
+            wait_for_path(device, retry);
         }
     }
 }
 
-/// Blocks until `path` exists, woken by inotify on the nearest existing ancestor directory.
 #[cfg(target_os = "linux")]
-fn wait_for_path(path: &std::path::Path, _retry: Duration) {
-    use std::os::unix::ffi::OsStrExt;
+const IN_CLOSE: u32 = libc::IN_CLOSE_WRITE | libc::IN_CLOSE_NOWRITE;
+#[cfg(not(target_os = "linux"))]
+const IN_CLOSE: u32 = 0;
+
+/// Blocks until `path` exists: woken by each creation in the nearest existing directory above it.
+fn wait_for_path(path: &std::path::Path, retry: Duration) {
     while !path.exists() {
         let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir()) else {
             return;
         };
-        let Ok(dir_c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        #[cfg(target_os = "linux")]
+        let created = libc::IN_CREATE | libc::IN_MOVED_TO;
+        #[cfg(not(target_os = "linux"))]
+        let created = 0;
+        // Watched before re-checking, so a creation in between isn't missed.
+        if !wait_inotify(dir, created, retry) {
             return;
-        };
-        // SAFETY: a fresh inotify fd, watched and read here only, closed before the next pass.
-        unsafe {
-            let fd = libc::inotify_init1(libc::IN_CLOEXEC);
-            if fd < 0 {
-                return;
-            }
-            let watched =
-                libc::inotify_add_watch(fd, dir_c.as_ptr(), libc::IN_CREATE | libc::IN_MOVED_TO);
-            // Checked after the watch is in place, so a creation in between isn't missed.
-            if watched >= 0 && !path.exists() {
-                let mut events = [0u8; 4096];
-                libc::read(fd, events.as_mut_ptr().cast(), events.len());
-            }
-            libc::close(fd);
-            if watched < 0 {
-                return;
-            }
         }
     }
 }
 
-/// No inotify off Linux: wait one retry instead.
+/// Waits for one inotify `mask` event on `path`, at most `timeout`; false if it can't watch (the caller then stops).
+#[cfg(target_os = "linux")]
+fn wait_inotify(path: &std::path::Path, mask: u32, timeout: Duration) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path_c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: a fresh inotify fd, watched, polled and read here only, then closed.
+    unsafe {
+        let fd = libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK);
+        if fd < 0 {
+            return false;
+        }
+        let watched = libc::inotify_add_watch(fd, path_c.as_ptr(), mask) >= 0;
+        if watched {
+            let mut poll = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            libc::poll(
+                &mut poll,
+                1,
+                timeout.as_millis().min(i32::MAX as u128) as i32,
+            );
+            let mut events = [0u8; 4096];
+            libc::read(fd, events.as_mut_ptr().cast(), events.len());
+        }
+        libc::close(fd);
+        watched
+    }
+}
+
+/// No inotify off Linux (the crate only builds there for checks): sleep `timeout` instead.
 #[cfg(not(target_os = "linux"))]
-fn wait_for_path(_path: &std::path::Path, retry: Duration) {
-    std::thread::sleep(retry);
+fn wait_inotify(_path: &std::path::Path, _mask: u32, timeout: Duration) -> bool {
+    std::thread::sleep(timeout);
+    true
 }
 
 /// `clock`'s now, in seconds.
@@ -162,19 +186,24 @@ fn wall_time(monotonic: Duration) -> Time {
     }
 }
 
+/// An error with its causes (`{:#}` prints jetson-h264's whole chain).
+fn text(error: impl std::fmt::Display) -> String {
+    format!("{error:#}")
+}
+
 /// Opens the encoder and camera, then encodes and publishes until either fails.
 fn stream(
     config: &Config,
     output: &Output<CompressedVideo>,
     runtime: &tokio::runtime::Handle,
     warned: &mut bool,
-) -> Result<()> {
+) -> Result<(), String> {
     let fourcc = u32::from_le_bytes(
         config
             .fourcc
             .as_bytes()
             .try_into()
-            .context("fourcc is 4 characters")?,
+            .map_err(|_| "fourcc is 4 characters".to_string())?,
     );
     let (width, height, fps) = (config.width as u32, config.height as u32, config.fps as u32);
     let mut encoder = Encoder::new(jetson_h264::Config {
@@ -184,7 +213,8 @@ fn stream(
         bitrate_bps: config.bitrate_bps as u32,
         gop: ((config.fps as f64 * config.keyframe_interval_s).round() as u32).max(1),
         ..jetson_h264::Config::default()
-    })?;
+    })
+    .map_err(text)?;
     let memory = if config.zero_copy {
         Memory::NvBufSurface
     } else {
@@ -198,7 +228,8 @@ fn stream(
         fps,
         config.capture_buffers as u32,
         memory,
-    )?;
+    )
+    .map_err(text)?;
     info!(device = %config.device, platform = encoder.platform().name, zero_copy = config.zero_copy, "streaming");
     *warned = false;
     let timeout = Duration::from_secs_f64(config.frame_timeout_s);
@@ -209,24 +240,26 @@ fn stream(
     let mut off_clock_warned = false;
     let mut publish_warned = false;
     loop {
-        let (encoded, stamped, dequeued) = capture.next(timeout, |frame| {
-            let dequeued = Duration::from_secs_f64(clock_s(libc::CLOCK_MONOTONIC));
-            let started = std::time::Instant::now();
-            let encoded = match frame.image {
-                Image::Dmabuf(fd) => encoder.encode_dmabuf(fd, &mut access_unit),
-                Image::Bytes(data) => encoder.encode_packed_422(
-                    data,
-                    frame.stride,
-                    frame.width,
-                    frame.height,
-                    frame.format,
-                    &mut access_unit,
-                ),
-            };
-            encode_ms.push(started.elapsed().as_secs_f64() * 1e3);
-            (encoded, frame.timestamp, dequeued)
-        })?;
-        let encoded = encoded?;
+        let (encoded, stamped, dequeued) = capture
+            .next(timeout, |frame| {
+                let dequeued = Duration::from_secs_f64(clock_s(libc::CLOCK_MONOTONIC));
+                let started = std::time::Instant::now();
+                let encoded = match frame.image {
+                    Image::Dmabuf(fd) => encoder.encode_dmabuf(fd, &mut access_unit),
+                    Image::Bytes(data) => encoder.encode_packed_422(
+                        data,
+                        frame.stride,
+                        frame.width,
+                        frame.height,
+                        frame.format,
+                        &mut access_unit,
+                    ),
+                };
+                encode_ms.push(started.elapsed().as_secs_f64() * 1e3);
+                (encoded, frame.timestamp, dequeued)
+            })
+            .map_err(text)?;
+        let encoded = encoded.map_err(text)?;
         // Head cams stamp a clock ~14.5 s off CLOCK_MONOTONIC, so a far-off stamp is replaced by the dequeue time.
         let captured =
             if (dequeued.as_secs_f64() - stamped.as_secs_f64()).abs() > config.max_stamp_offset_s {

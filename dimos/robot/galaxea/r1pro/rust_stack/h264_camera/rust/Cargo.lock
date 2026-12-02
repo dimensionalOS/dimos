@@ -511,7 +511,6 @@ dependencies = [
 name = "dimos-r1pro-h264-camera"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "dimos-module",
  "jetson-h264",
  "lcm-msgs",
