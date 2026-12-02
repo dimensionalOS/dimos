@@ -24,7 +24,7 @@ name = "tf_broadcaster"
 path = "src/tf_broadcaster.rs"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "ed21f113738786128a6231eadac9979c6afa22bd" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "ca0b9474eebac85cb2877824fc4f2bbbe32f1356" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 serde = { version = "1", features = ["derive"] }
