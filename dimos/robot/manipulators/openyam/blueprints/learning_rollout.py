@@ -27,7 +27,6 @@ from dimos.imitation.policy.lerobot.module import (
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.robot.manipulators.damiao.damiao_blueprint import (
     DamiaoCoordinator,
-    DamiaoTeleopCoordinator,
     arm_connection,
     arm_declaration,
     arm_remaps,
@@ -35,6 +34,7 @@ from dimos.robot.manipulators.damiao.damiao_blueprint import (
 from dimos.robot.manipulators.openyam.blueprints.teleop import (
     OPENYAM_QUEST_KINEMATICS,
     OPENYAM_QUEST_MODEL,
+    _teleop_control,
     openyam_quest_tasks,
 )
 from dimos.robot.manipulators.openyam.config import make_openyam_model_config
@@ -100,8 +100,8 @@ def build_openyam_rollout(
     if quest_control:
         blueprint = autoconnect(
             policy,
-            ArmTeleopModule.blueprint(),
-            _rollout_control(openyam_quest_tasks(), DamiaoTeleopCoordinator),
+            ArmTeleopModule.blueprint(input_timeout_s=0.25),
+            _teleop_control(openyam_quest_tasks()),
             camera,
             ManipulationModule.blueprint(
                 gripper_tasks={"manipulator": "arm_gripper"},
