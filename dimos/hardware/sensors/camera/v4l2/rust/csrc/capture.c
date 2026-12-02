@@ -21,6 +21,7 @@
 #include <jpeglib.h>
 #include <nvbufsurface.h>
 #include <nvbufsurftransform.h>
+#include <setjmp.h>
 
 // L4T's libnvjpeg is loaded by hand: its jpeg_* symbols would otherwise collide with the libjpeg-turbo the
 // CPU path links, and binding to the wrong one silently mismatches this vendor-extended struct.
@@ -37,6 +38,20 @@ static struct {
     void (*finish_compress)(j_compress_ptr);
     void (*destroy_compress)(j_compress_ptr);
 } nvjpeg;
+
+// libjpeg reports an error by calling error_exit, and its own ends the process. jpeg_failed returns to
+// `resume` instead.
+struct jpeg_failure {
+    struct jpeg_error_mgr base;  // first: the library hands error_exit a pointer to it
+    jmp_buf resume;
+    char message[JMSG_LENGTH_MAX];
+};
+
+static void jpeg_failed(j_common_ptr cinfo) {
+    struct jpeg_failure* failure = (struct jpeg_failure*)cinfo->err;
+    cinfo->err->format_message(cinfo, failure->message);
+    longjmp(failure->resume, 1);
+}
 
 static int load_nvjpeg(char* error, size_t len);
 #endif
@@ -56,7 +71,7 @@ struct capture {
     int camera_fds[BUFFERS];  // NvBufSurface dmabufs the camera fills, UYVY
     int yuv420_fd;            // the VIC's output, what NVJPG encodes
     struct jpeg_compress_struct cinfo;
-    struct jpeg_error_mgr jerr;
+    struct jpeg_failure failure;
     unsigned char* jpeg;
     unsigned long jpeg_capacity;
 #endif
@@ -242,7 +257,13 @@ static int start_hardware(capture* cap, uint32_t fourcc, char* error, size_t len
     }
     if (load_nvjpeg(error, len) < 0) return -1;
     memset(&cap->cinfo, 0, sizeof(cap->cinfo));
-    cap->cinfo.err = nvjpeg.std_error(&cap->jerr);
+    cap->cinfo.err = nvjpeg.std_error(&cap->failure.base);
+    cap->failure.base.error_exit = jpeg_failed;
+    // A library from another L4T release rejects this struct. The caller then captures on the CPU.
+    if (setjmp(cap->failure.resume)) {
+        fail(error, len, "hardware JPEG: %s", cap->failure.message);
+        return -1;
+    }
     nvjpeg.create_compress(&cap->cinfo, JPEG_LIB_VERSION, sizeof(cap->cinfo));
     nvjpeg.suppress_tables(&cap->cinfo, TRUE);
     cap->jpeg_capacity = (unsigned long)cap->width * cap->height * 3 / 2;
@@ -263,6 +284,11 @@ static int encode(capture* cap, int camera_fd, size_t* out_len, char* error, siz
     params.dst_rect = &rect;
     if (NvBufSurfTransform(source, target, &params) != NvBufSurfTransformError_Success) {
         fail(error, len, "NvBufSurfTransform UYVY -> YUV420 failed");
+        return -1;
+    }
+    // A failed encode returns here. The caller reopens the device, which rebuilds the encoder.
+    if (setjmp(cap->failure.resume)) {
+        fail(error, len, "hardware JPEG: %s", cap->failure.message);
         return -1;
     }
     // jpeg_mem_dest grows the buffer in place when a frame outgrows it.
