@@ -156,9 +156,9 @@ L1_UP_MOUNT = f"{DOG}/toy/Geometry/base/l1_up"
 def _providing_hardware_files(sensor: Any) -> str:
     """Wire ``sensor``'s hardware_file streams to the topics a blueprint gives them and answer on them; its namespace."""
     from dimos.core.transport_factory import make_transport
-    from dimos.hardware.hardware_files import hardware_file_topics
     from dimos.msgs.files.File import File
     from dimos.msgs.std_msgs.String import String
+    from dimos.sim2.hardware_file_client import hardware_file_topics
 
     namespace: str = sensor.namespace
     request_topic, response_topic = hardware_file_topics(namespace)
