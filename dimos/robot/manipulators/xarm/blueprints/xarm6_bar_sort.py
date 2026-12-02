@@ -83,11 +83,12 @@ XARM_CAMERA_NEAR_CUT = RidingBox(
 # Joint speed and acceleration caps, as fractions of the arm's limits: a move's own
 # speed_scale only lowers them. Unblended, each path corner is a step in joint velocity
 # the arm jolts at; a 0.02 rad blend rounds it off, staying within 1 deg of the
-# collision-checked path (a cubic fit strayed 9 deg).
+# collision-checked path (a cubic fit strayed 9 deg). The bar-sort policy runs moves near
+# bars and basket rims at 0.6 of these caps, moves through open air at the full caps.
 BAR_SORT_TIMING = {
     "backend": "roboplan_toppra",
-    "velocity_scale": 0.2,
-    "acceleration_scale": 0.13,
+    "velocity_scale": 0.35,
+    "acceleration_scale": 0.22,
     "max_blend_deviation": 0.02,
 }
 

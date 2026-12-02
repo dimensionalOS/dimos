@@ -99,8 +99,10 @@ def clear_for_fingers(b, xyz, finger_open, depth, finger_w=0.015, per_side=False
             & (sgn * v > finger_open / 2 - 0.003)
             & (sgn * v < finger_open / 2 + finger_w)
             & ~np.isnan(Z)
+            & (Z < 0.25)  # 12-02: not the gripper's own fingers, seen over a bar right below them
         )
-        sides.append(float(np.percentile(Z[zone], 75)) if zone.sum() > 20 else -1.0)
+        # 12-02: 90, not 75: a bar edge under the inner face (5.1 cm bar, 5.6 cm opening) passed
+        sides.append(float(np.percentile(Z[zone], 90)) if zone.sum() > 20 else -1.0)
     return tuple(sides) if per_side else max(sides)
 
 

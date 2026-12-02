@@ -31,6 +31,8 @@ import time
 # Run data (rows, logs, results, the picker's API key) lives outside the repo.
 DATA = Path(os.environ.get("BAR_SORT_DATA", Path.home() / "barsort_xarm6"))
 
+import itertools
+
 import cv2
 import numpy as np
 from PIL import Image
@@ -87,10 +89,12 @@ WAYPOINT_Z = 0.30  # retry height when a pose's IK collides
 TRAVEL_Z_FAR = 0.16  # carry height over the top basket (rod box above it)
 TRAVEL_Z = 0.22  # fingertips while carrying: bar bottom stays above rims
 PRE_DZ = 0.10  # above a grasp / place before the straight descent
-LIFT_SLOW = 0.3  # speed scale for the first 3 cm of the lift after a grasp
+# 12-02: the blueprint's speed cap went 0.2 -> 0.35; moves near bars and rims run at NEAR
+# of it (0.21, as before), moves through open air at the full cap
+NEAR = 0.6
+LIFT_SLOW = 0.17  # speed scale for the first 2 cm of the lift after a grasp (0.06 of the arm's limit, as before)
 LIFT_STEPS = (
     0.02,
-    0.03,
 )  # slip logging (12-01): the lift after a grasp goes up in these steps, then the rest of PRE_DZ; the opening is read after each
 GRASP_DEPTH = 0.018  # fingertips below the bar's top face: bars are 1.8-2.5 cm; the floor and side limits stop it sooner. At 1.5 cm a firm 2.5 cm bar slipped out twice (11-30)
 SIDE_CONTACT = 0.010  # how far the fingers may press on what lies beside the bar. 0.015 (12-01): a finger rode a floor-lying neighbour, caught the top edge, slipped
@@ -102,6 +106,7 @@ if (
     not CLUTTER_WALLS
 ):  # 12-01 evening: bars flat on the counter stand only 1.2-1.6 cm (top 0.012, counter -0.004)
     FLOOR_CLEAR, MIN_GRIP = 0.005, 0.010
+    SIDE_CONTACT = 0.004  # 12-02: on the counter a neighbour is a solid bar: a finger 1 cm into it stopped on it
 TILTS_DEG = (
     0,
     12,
@@ -124,6 +129,11 @@ KNUCKLE_OUT, KNUCKLE_UP, RAIL_TOP = (
 )  # gripper knuckles: reach from the TCP across, height above the tips; rail top with margin
 NUDGE = 0.025  # slide a flush bar this far from its neighbour
 MAX_NUDGES = 3
+WALL_NUDGE_ON = False
+WALL_NUDGE_ZONE, WALL_NUDGE = (
+    0.06,
+    0.04,
+)  # a bar this near the sort basket's wall, out of reach: slide it this far away
 RAISED = 0.03  # a bar whose top stands this high rests on others: tried last
 CRIMP = 0.015  # the soft crimped seal at each end of a bar
 HELD = "held_bar"  # the bar in the fingers, in the planner and the riding map filter
@@ -173,12 +183,13 @@ GRASP_OFFSETS = (
     -0.05,
 )  # out to near the ends: an end often sticks out of a pile  # along the bar from its centre, m
 OPEN_MARGIN = 0.010  # opening = bar width + this: fingers land close to the bar
+OPEN_WIDE = 0.065  # on the counter, a lone bar: wider than the planning model's 5.7 cm gripper
 OPEN_MIN, OPEN_MAX = 0.050, 0.056  # bars are 3.6-4.6 cm wide: 5-7 mm room each side at most
 GRIPPER_MAX = 0.085  # full opening, m
 PLACE_CLEAR = 0.010  # bar bottom above the basket floor at release
 BAR_T = 0.018  # bar thickness, for the release height
 CUT_PAD = 0.05  # the target's map cut reaches this far past the bar and fingers
-CUT_WAIT = 1.5  # s for the cut to reach the planner's map (12-01: was 2.5, plus a second 1 s wait)
+CUT_WAIT = 0.8  # s for the cut to reach the planner's map (12-01: was 2.5, plus a second 1 s wait)
 REACH_BUDGET = 8.0  # s of grasp planning per candidate bar, then the next one
 WIDE_GRIP = 0.050  # fingers stopped wider than this: on top of the bar or a neighbour, not round it (11-30: 0.053-0.056 were all empty)
 if not CLUTTER_WALLS:
@@ -408,7 +419,7 @@ class Policy:
             f.write(json.dumps(kv) + "\n")
 
     # ---- motion: plan, then execute unless dry ----
-    def pose(self, xyz, yaw, what="pose", tilt=0.0):
+    def pose(self, xyz, yaw, what="pose", tilt=0.0, speed=None):
         q = down(yaw, tilt)
         tag = f"{what} {tuple(round(v, 3) for v in xyz)} yaw={math.degrees(yaw):.0f}"
         if self.dry:
@@ -423,7 +434,7 @@ class Policy:
                 raise MotionError(tag, r)
             return
         try:
-            self.arm.move_pose(xyz, orientation=q)
+            self.arm.move_pose(xyz, orientation=q, speed_scale=speed)
         except MotionError as e:
             # IK starts from the current joints; through a high waypoint it often lands elsewhere
             try:
@@ -451,7 +462,7 @@ class Policy:
         if self.dry:
             return
         z0 = self.tcp_z()
-        self.arm.move_linear(dz=dz, speed_scale=speed)
+        self.arm.move_linear(dz=dz, speed_scale=NEAR if speed is None else speed)
         if abs(self.tcp_z() - (z0 + dz)) > 0.02:
             raise ArmStoppedError(
                 f"linear {dz:+.3f}", "arm did not move: locked or in an error state"
@@ -483,7 +494,7 @@ class Policy:
                 raise MotionError("descend", r)
         self.log(step="descend_stepwise", why=why)
         z0 = self.tcp_z()
-        self.arm.move_linear(dz=-PRE_DZ, check_collision=False)
+        self.arm.move_linear(dz=-PRE_DZ, check_collision=False, speed_scale=NEAR)
         if abs(self.tcp_z() - (z0 - PRE_DZ)) > 0.02:
             raise ArmStoppedError("descend", "arm did not move")
 
@@ -499,7 +510,9 @@ class Policy:
         except MotionError as e:
             self.log(step="retrace_unchecked", why=str(e)[:120])
             z0 = self.tcp_z()
-            self.arm.move_linear(dz=dz, check_collision=False, speed_scale=speed)
+            self.arm.move_linear(
+                dz=dz, check_collision=False, speed_scale=NEAR if speed is None else speed
+            )
             if abs(self.tcp_z() - (z0 + dz)) > 0.02:
                 raise ArmStoppedError(f"retrace {dz:+.3f}", "arm did not move")
 
@@ -518,7 +531,7 @@ class Policy:
             for i, s in enumerate(steps):
                 # 12-01: a bar pressed against a neighbour slid out between 2 and 5 cm; the
                 # first part goes slowly so the neighbour lets go instead of pulling it out
-                self.retrace(s, LIFT_SLOW if up < 0.03 else None)
+                self.retrace(s, LIFT_SLOW if up < 0.02 else None)
                 up += s
                 trace.append((round(up, 3), round(self.opening(), 4)))
                 if i == 0:
@@ -530,11 +543,23 @@ class Policy:
         rgb, _ = world_cloud(self.app, settle=0.3)
         Image.fromarray(rgb).save(LOG / f"{tag}.jpg")
 
-    def grip(self, opening_m, wait=1.5):
+    def grip(self, opening_m, wait=1.5, settle=False):
+        """With settle, return as soon as the fingers stop moving (at most wait s)."""
         if self.dry:
             return
         self.arm.set_gripper_position(float(np.clip(opening_m / GRIPPER_MAX, 0, 1)))
-        time.sleep(wait)
+        if not settle:
+            time.sleep(wait)
+            return
+        t0, last, still = time.time(), None, 0
+        time.sleep(0.3)
+        while time.time() - t0 < wait:
+            now = self.opening()
+            still = still + 1 if last is not None and abs(now - last) < 0.0005 else 0
+            if still >= 2:
+                return
+            last = now
+            time.sleep(0.1)
 
     def opening(self):
         return float(self.arm.state().gripper_position or 0.0) * GRIPPER_MAX
@@ -552,10 +577,10 @@ class Policy:
         try:
             p = self.arm.pose().position
             if obs[2] - p.z > 0.01:
-                self.arm.move_linear(dz=obs[2] - p.z, speed_scale=0.5)
+                self.arm.move_linear(dz=obs[2] - p.z, speed_scale=1.0)
             p = self.arm.pose().position
             if math.hypot(obs[0] - p.x, obs[1] - p.y) > 0.01:
-                self.arm.move_linear(dx=obs[0] - p.x, dy=obs[1] - p.y, speed_scale=0.5)
+                self.arm.move_linear(dx=obs[0] - p.x, dy=obs[1] - p.y, speed_scale=1.0)
             self.arrived(obs, "look")
             if (
                 abs(
@@ -819,15 +844,15 @@ class Policy:
             self.pose((bar["cx"], bar["cy"], bar["top"] + 0.06), yaw, "nudge_above")
             press = bar["top"] - 0.004
             self.arm.move_linear(
-                dz=press - (bar["top"] + 0.06), check_collision=False, speed_scale=0.3
+                dz=press - (bar["top"] + 0.06), check_collision=False, speed_scale=0.17
             )
             self.arm.move_linear(
-                dx=float(d[0]) * NUDGE,
-                dy=float(d[1]) * NUDGE,
+                dx=float(d[0]) * n.get("dist", NUDGE),
+                dy=float(d[1]) * n.get("dist", NUDGE),
                 check_collision=False,
-                speed_scale=0.3,
+                speed_scale=0.17,
             )
-            self.arm.move_linear(dz=0.08, check_collision=False, speed_scale=0.3)
+            self.arm.move_linear(dz=0.08, check_collision=False, speed_scale=0.17)
         finally:
             self.box_filter.clear_box("target")
             self.clear_ghosts()
@@ -875,6 +900,17 @@ class Policy:
         last = None
         refused = []  # (ends, why): told to the picker so it picks another bar
         picks = 0
+        # 12-02: the last call's other candidates, on a fresh photo from the same pose: if one
+        # still passes depth and reach, no picker call this cycle
+        spares, self.spares = getattr(self, "spares", []), []
+        if spares and not getattr(self, "look_alt", False) and not getattr(self, "look_far", False):
+            for j, cand in enumerate(spares):
+                bar, why = self.check_cand(cand, rgb, xyz, f"{k * 10:02d}_r{j}")
+                if bar is not None and self.reachable(bar) is None:
+                    self.log(step="reused_pick", cand=j, of=len(spares))
+                    self.spares = [c for c in spares if c is not cand]
+                    return bar, None, []
+            self.log(step="reuse_failed", n=len(spares))
         for call in range(2):
             told = self.run_refused[-8:] + [r for r in refused if r not in self.run_refused]
             cands, why = self.ask(rgb, xyz, k * 10 + call, told)
@@ -907,8 +943,19 @@ class Policy:
             for j, cand, bar in ok:
                 why = self.reachable(bar)
                 if why is None:
+                    self.spares = [c for jj, c, _ in ok if jj != j]
                     return bar, None, []
                 why = f"gripper cannot reach it: {why}"
+                # 12-02: bars beside the sort basket's near wall: the fingers would hit it.
+                # Slide such a bar away from the wall, toward the pick area.
+                # Off (12-02 14:12): its first push stopped the arm after 7 mm beside the basket
+                # wall (likely the bar caught under the rim wire); needs a safer push first.
+                if (
+                    WALL_NUDGE_ON
+                    and not CLUTTER_WALLS
+                    and bar["cy"] > SORT_NEAR[2] - WALL_NUDGE_ZONE
+                ):
+                    self.nudgeable = {"bar": bar, "dir": [0.0, -1.0], "dist": WALL_NUDGE}
                 self.log(step="pick_refused", cand=j, why=why)
                 refused.append((cand["ends"], why))
                 self.run_refused.append((cand["ends"], why))
@@ -1033,28 +1080,39 @@ class Policy:
         # slide the grasp along the bar to where both fingers land clear
         ax = np.array([math.cos(bar["yaw"]), math.sin(bar["yaw"])])
         c0 = np.array([bar["cx"], bar["cy"]])
-        clear = []
         x0, x1, y0, y1 = CLUTTER
-        for off in GRASP_OFFSETS:  # nearest the centre first
-            if abs(off) > bar["L"] / 2 - END_KEEP:
-                continue  # too near an end: the fingers slide off it
-            c = c0 + ax * off
-            if not rim_clear(
-                c, ax, bar["open"], max(bar["top"] - GRASP_DEPTH, bar["floor"] + FLOOR_CLEAR)
-            ):
-                continue  # 12-01: a finger took the far rim instead of the bar
-            sides = clear_for_fingers(
-                dict(bar, cx=float(c[0]), cy=float(c[1])),
-                xyz,
-                bar["open"],
-                GRASP_DEPTH,
-                per_side=True,
-            )
-            # 12-01: one side free is enough: a tilt raises the finger on the high side
-            if not CLUTTER_WALLS and max(sides) > self.top_at(bar, off) - SIDE_GAP:
-                continue  # 12-02: flat neighbours as tall as the bar: a finger lands on one (7 of 8 misses)
-            if min(sides) <= self.top_at(bar, off) - MIN_GRIP + SIDE_CONTACT:
-                clear.append((off, c, sides))
+        # 12-02: a lone bar whose width saturates (5.4 cm) left 1 mm a side at 5.6 cm and both
+        # fingers stayed open on it, twice: on the counter, open wider first where both sides
+        # are clear that far out (no rims there; the depth check tests the real opening)
+        opens = [bar["open"]]
+        if not CLUTTER_WALLS:
+            wide = float(np.clip(bar["W"] + 0.016, OPEN_MIN, OPEN_WIDE))
+            if wide > bar["open"] + 0.002:
+                opens = [wide, bar["open"]]
+        for bar["open"] in opens:
+            clear = []
+            for off in GRASP_OFFSETS:  # nearest the centre first
+                if abs(off) > bar["L"] / 2 - END_KEEP:
+                    continue  # too near an end: the fingers slide off it
+                c = c0 + ax * off
+                if not rim_clear(
+                    c, ax, bar["open"], max(bar["top"] - GRASP_DEPTH, bar["floor"] + FLOOR_CLEAR)
+                ):
+                    continue  # 12-01: a finger took the far rim instead of the bar
+                sides = clear_for_fingers(
+                    dict(bar, cx=float(c[0]), cy=float(c[1])),
+                    xyz,
+                    bar["open"],
+                    GRASP_DEPTH,
+                    per_side=True,
+                )
+                # 12-01: one side free is enough: a tilt raises the finger on the high side
+                if not CLUTTER_WALLS and max(sides) > self.top_at(bar, off) - SIDE_GAP:
+                    continue  # 12-02: flat neighbours as tall as the bar: a finger lands on one (7 of 8 misses)
+                if min(sides) <= self.top_at(bar, off) - MIN_GRIP + SIDE_CONTACT:
+                    clear.append((off, c, sides))
+            if clear:
+                break
         bar["angled"] = angled_grasps(bar, xyz, OPEN_MAX)[:ANGLED_TRIES]
         if not clear and not bar["angled"]:
             self.note_nudge(bar, xyz)
@@ -1118,16 +1176,47 @@ class Policy:
             & (np.abs(u) < bar["L"] * 0.3)
             & (np.abs(v) < 0.045)
             & (Z > bar["top"] - 0.008)
+            & (
+                Z < bar["top"] + 0.03
+            )  # 12-02: not the gripper's own fingers (z ~0.45) seen over the bar
         )
         if m.sum() < 50:
             return
         lo, hi = np.percentile(v[m], 5), np.percentile(v[m], 95)
-        shift = float(np.clip((lo + hi) / 2, -0.015, 0.015))
+        # 12-02: a neighbour 3 cm off at nearly the bar's height pulled the 5-95% span (and the
+        # centre) between the two, twice onto the same lone bar: centre on the one continuous
+        # raised band across the bar nearest the picker's line instead
+        band = self.raised_band(u, v, Z, bar)
+        if band is not None:
+            lo, hi = band
+        shift = float(np.clip((lo + hi) / 2, -0.03, 0.03))
         bar["cx"] += -s_ * shift
         bar["cy"] += c * shift
         bar["W"] = float(np.clip(hi - lo, 0.036, 0.054))
         bar["centre_shift"] = round(shift, 4)
         self.log(step="centre_across", shift=round(shift, 4), W=round(bar["W"], 3))
+
+    @staticmethod
+    def raised_band(u, v, Z, bar, step=0.0025):
+        """(lo, hi) across the bar of the continuous run of bins (median height over the
+        middle of the bar) within 6 mm of its top, the one nearest v = 0; None if none."""
+        mid = ~np.isnan(Z) & (np.abs(u) < bar["L"] * 0.3) & (Z < bar["top"] + 0.03)
+        edges = np.arange(-0.05, 0.05 + 1e-9, step)
+        high = []
+        for a, b in itertools.pairwise(edges):
+            m = mid & (v >= a) & (v < b)
+            high.append(m.sum() >= 8 and float(np.median(Z[m])) > bar["top"] - 0.006)
+        runs, start = [], None
+        for i, h in enumerate([*high, False]):
+            if h and start is None:
+                start = i
+            elif not h and start is not None:
+                runs.append((edges[start], edges[i]))
+                start = None
+        runs = [r for r in runs if r[1] - r[0] >= 0.015]  # a bar is at least 1.5 cm wide
+        if not runs:
+            return None
+        return min(runs, key=lambda r: 0.0 if r[0] <= 0.0 <= r[1] else min(abs(r[0]), abs(r[1])))
 
     # ---- sorting ----
     def slot_for(self, bar):
@@ -1246,12 +1335,16 @@ class Policy:
         if not bar.pop("cut_live", False):
             self.cut(bar)
         try:
-            self.grip(bar["open"], wait=0.8)
+            self.grip(bar["open"], wait=0.3)  # it opens on the way down to the pregrasp pose
             self.pose(
-                (bar["gx"], bar["gy"], bar["tip"] + PRE_DZ), yaw, "pregrasp", bar.get("tilt", 0.0)
+                (bar["gx"], bar["gy"], bar["tip"] + PRE_DZ),
+                yaw,
+                "pregrasp",
+                bar.get("tilt", 0.0),
+                NEAR,
             )
             self.descend(bar, yaw)
-            self.grip(0.0, wait=1.8)
+            self.grip(0.0, wait=1.8, settle=True)
             gap = 0.0 if self.dry else self.opening()
             held = self.dry or gap > EMPTY_GRIP
             pinch = (
@@ -1266,6 +1359,8 @@ class Policy:
                 pinch=pinch,
             )
             if pinch:
+                if not self.dry:
+                    self.snap(f"pinch_{k:02d}")  # where the fingers stopped
                 self.grip(FINGER_OPEN, wait=0.8)
                 held = False
             self.holding = held and not self.dry
@@ -1319,26 +1414,31 @@ class Policy:
             except MotionError as e:
                 here = self.arm.pose().position
                 self.log(step="lift_unchecked", why=str(e)[:120], z=round(here.z, 3))
-                self.arm.move_linear(dz=TRAVEL_Z - here.z, check_collision=False, speed_scale=0.3)
+                self.arm.move_linear(dz=TRAVEL_Z - here.z, check_collision=False, speed_scale=0.17)
         finally:
             self.box_filter.clear_box("target")
             self.clear_ghosts()
-        if not self.dry:  # how the bar sits in the fingers: a roll here lands it crooked
-            held_rgb, _ = world_cloud(self.app, settle=0.3)
-            Image.fromarray(held_rgb).save(LOG / f"held_{k:02d}.jpg")
         while True:
             e = None
-            for _, pyaw, dx, dy in sorted(opts):  # 12-01 20:00: at some slots only one yaw has IK
+            # 12-01 20:00: at some slots only one yaw has IK; 12-02: one that failed there
+            # this run goes last (each failed plan cost a few seconds)
+            bad = getattr(self, "bad_yaw", set())
+            self.bad_yaw = bad
+
+            def key(o, sx=sx, sy=sy, bad=bad):
+                return ((round(sx, 2), round(sy, 2), round(math.degrees(o[1])) % 360) in bad, o[0])
+
+            for _, pyaw, dx, dy in sorted(opts, key=key):
                 try:
                     self.pose((sx + dx, sy + dy, tz), pyaw, "carry")
-                    h_before = self.slot_height(sx, sy)
-                    self.pose((sx + dx, sy + dy, place_tip + PRE_DZ), pyaw, "preplace")
+                    # 12-02: straight down from the carry height, no stop 10 cm over the slot
                     self.unhold(planner_only=True)
-                    self.linear(-PRE_DZ)
+                    self.linear(place_tip - tz)
                     e = None
                     break
                 except MotionError as err:
                     e = err
+                    bad.add((round(sx, 2), round(sy, 2), round(math.degrees(pyaw)) % 360))
                     self.log(
                         step="place_yaw_blocked", yaw=round(math.degrees(pyaw)), err=str(err)[:120]
                     )
@@ -1354,13 +1454,11 @@ class Policy:
                 sx, place_tip = ROW_X[row], base_tip + layer * LAYER_H
         grip_at_place = 0.0 if self.dry else self.opening()
         in_hand = self.dry or grip_at_place > EMPTY_GRIP
-        self.grip(min(FINGER_OPEN, bar["W"] + 0.015), wait=1.0)
-        self.linear(PRE_DZ)
+        self.grip(min(FINGER_OPEN, bar["W"] + 0.015), wait=1.0, settle=True)
+        self.linear(tz - place_tip)  # straight back up to the carry height
         self.unhold()
         self.holding = False
-        self.pose((sx + dx, sy + dy, tz), pyaw, "retreat")
         h_after = None if self.dry else self.slot_height(sx, sy, k)
-        None if self.dry or h_before is None or h_after is None else h_after - h_before
         # in the fingers at the release, over the slot: it is in the sort basket. The height
         # says whether it lies neatly on its layer (logged, not a failure)
         layer = slot_of(self.rows[row]["n"])[1]
@@ -1381,7 +1479,6 @@ class Policy:
             place_tip=round(place_tip, 3),
             grip_at_place=round(grip_at_place, 4),
             in_hand=in_hand,
-            h_before=None if h_before is None else round(h_before, 4),
             h_after=None if h_after is None else round(h_after, 4),
         )
         if not in_hand:

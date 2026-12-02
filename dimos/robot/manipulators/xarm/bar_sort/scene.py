@@ -41,12 +41,9 @@ SORT_FAR = (0.465, 0.750, -0.088, 0.195)  # far rim not seen: assumed the same s
 CLUTTER_WALLS = False
 if not CLUTTER_WALLS:
     CLUTTER = (0.19, 0.53, -0.372, -0.102)  # the tape lines
-    CLUTTER = (
-        0.14,
-        0.58,
-        -0.38,
-        -0.098,
-    )  # 12-02: the tape is only a guide (user); 5 cm past it, not into the sort basket (y -0.088)
+    # 12-02: the tape is only a guide (user): 5 cm past it, and up to 1 cm from the sort
+    # basket's rim (y -0.088); sorted bars lie inside the basket
+    CLUTTER = (0.14, 0.58, -0.38, -0.080)
 WALL_T, WALL_H = (
     0.03,
     0.085,
