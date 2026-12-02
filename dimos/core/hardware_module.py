@@ -260,7 +260,7 @@ class HardwareModule(TfModule):
     mounts: ClassVar[Mounts] = Mounts()
     # The uri of a file this hardware provides.
     hardware_file_request: In[String]
-    # The whole file (empty for one it does not provide), and hardware.usda whole, announced once it can answer.
+    # The whole file (empty for one it does not provide), and root.usda whole, announced once it can answer.
     hardware_file_response: Out[File]
     # The edges that never move, once at start (not latched: only what listens then gets them).
     tf_static: Out[TFMessage]
@@ -343,7 +343,7 @@ class HardwareModule(TfModule):
             await asyncio.sleep(1 / self.config.static_tf_rate_hz)
 
     def provide_hardware_files(self) -> None:
-        """Answer hardware_file_request and announce hardware.usda once its USD passes the skeleton check, which runs in the background; start() does this once its streams are wired."""
+        """Answer hardware_file_request and announce root.usda once its USD passes the skeleton check, which runs in the background; start() does this once its streams are wired."""
         self._hardware_files_ready = threading.Event()
         self.register_disposable(
             Disposable(self.hardware_file_request.subscribe(self._on_hardware_file_request))
@@ -355,7 +355,7 @@ class HardwareModule(TfModule):
         checked.add_done_callback(self._on_usd_checked)
 
     def _on_usd_checked(self, checked: Future[list[str]]) -> None:
-        # Without pxr nothing is checked or provided, which an empty reply for hardware.usda says.
+        # Without pxr nothing is checked or provided, which an empty reply for root.usda says.
         if not isinstance(checked.exception(), ImportError) and checked.result():
             return
         try:
@@ -373,7 +373,7 @@ class HardwareModule(TfModule):
         )
 
     def _announce_hardware_files(self) -> None:
-        """Build what this hardware provides, then answer requests and announce hardware.usda."""
+        """Build what this hardware provides, then answer requests and announce root.usda."""
         try:
             files: HardwareFiles | None = self._hardware_files
         except ImportError as error:
@@ -385,7 +385,7 @@ class HardwareModule(TfModule):
 
     @rpc
     def get_usd(self) -> str:
-        """This hardware's USD as provided as hardware.usda: prims under the namespace, files relative to it."""
+        """This hardware's USD as provided as root.usda: prims under the namespace, files relative to it."""
         return self._hardware_files.usd
 
     @rpc
@@ -419,7 +419,7 @@ class HardwareModule(TfModule):
         return HardwareFiles(usd)
 
     def _on_hardware_file_request(self, request: String) -> None:
-        # Unanswered until its USD passed the check: an asker then gets hardware.usda from the announcement.
+        # Unanswered until its USD passed the check: an asker then gets root.usda from the announcement.
         if not self._hardware_files_ready.is_set():
             return
         # Answered on the request stream's own thread, so a burst (one per mesh) is never coalesced.
