@@ -13,12 +13,13 @@
 # limitations under the License.
 
 import asyncio
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
 import math
 from pathlib import Path
 import threading
-from typing import Any
+from typing import Any, cast
 import uuid
 
 import numpy as np
@@ -27,7 +28,6 @@ import pytest
 # Its hardware is described in USD, built as the module is imported.
 pytest.importorskip("pxr")
 
-from dimos.core import hardware_module
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import (
     MetaBlueprint,
@@ -35,10 +35,11 @@ from dimos.core.coordination.blueprints import (
     config_defaults,
 )
 from dimos.core.coordination.module_coordinator import BlueprintStoppedError, ModuleCoordinator
-from dimos.core.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
-from dimos.core.stream import IO
+from dimos.core.stream import Stream, Transport
 from dimos.core.tf_module import TfModule, TfModuleConfig
+from dimos.hardware import hardware_module
 from dimos.hardware.hardware_files import HARDWARE_USD
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.std_msgs.String import String
@@ -355,7 +356,7 @@ def test_declared_edges_closing_a_loop_through_hardware_edges_are_refused() -> N
         .solidify()
         .active_blueprints
     ]
-    with pytest.raises(ValueError, match="form a cycle"):
+    with pytest.raises(ValueError, match="'left/arm/base/forearm' has several parents"):
         TfModule.blueprint_checks(atoms)
 
 
@@ -387,20 +388,40 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     return fake
 
 
-def _listening(module: HardwareModule) -> tuple[list[TFMessage], list[list[Transform]]]:
-    """What ``module`` publishes on tf_static, and on tf (through its own tfbuffer)."""
-    module._tf = module._create_tfbuffer(None)
+class _Wire(Transport[Any]):
+    """A stream's transport in a test: keeps what goes out on it, and hands what the test sends to its subscribers."""
+
+    def __init__(self) -> None:
+        self.sent: list[Any] = []
+        self._subscribers: list[Callable[[Any], Any]] = []
+
+    def broadcast(self, selfstream: Stream[Any] | None, value: Any) -> None:
+        self.sent.append(value)
+
+    def subscribe(
+        self, callback: Callable[[Any], Any], selfstream: Stream[Any] | None = None
+    ) -> Callable[[], None]:
+        self._subscribers.append(callback)
+        return lambda: self._subscribers.remove(callback)
+
+    def send(self, value: Any) -> None:
+        for callback in list(self._subscribers):
+            callback(value)
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
+def _listening(module: HardwareModule) -> tuple[list[TFMessage], list[TFMessage]]:
+    """What ``module`` publishes on tf_static, and on tf."""
     on_static: list[TFMessage] = []
-    on_tf: list[list[Transform]] = []
     module.tf_static.subscribe(on_static.append)
-    publish = module._tf.publish
-
-    def recorded(*transforms: Transform) -> None:
-        on_tf.append(list(transforms))
-        publish(*transforms)
-
-    module._tf.publish = recorded  # type: ignore[method-assign]
-    return on_static, on_tf
+    tf = _Wire()
+    module.set_transport("tf", tf)
+    return on_static, tf.sent
 
 
 # The mount "wrist" is the arm's frame left/wrist, and the namespace of the camera on it.
@@ -421,7 +442,7 @@ def test_static_edges_go_out_once_on_tf_static_then_on_tf_at_the_rate(clock: _Cl
     try:
         on_static, on_tf = _listening(camera)
         camera.publish_static_tf()
-        assert clock.stopped.wait(5.0)
+        clock.stopped.wait()
     finally:
         camera.stop()
 
@@ -429,9 +450,13 @@ def test_static_edges_go_out_once_on_tf_static_then_on_tf_at_the_rate(clock: _Cl
     assert {(t.frame_id, t.child_frame_id) for t in static.transforms} == _CAMERA_STATIC_EDGES
     assert {t.ts for t in static.transforms} == {100.0}
     assert clock.slept == [0.25, 0.25, 0.25]
-    assert [{t.ts for t in published} for published in on_tf] == [{100.0}, {100.25}, {100.5}]
+    assert [{t.ts for t in published.transforms} for published in on_tf] == [
+        {100.0},
+        {100.25},
+        {100.5},
+    ]
     assert all(
-        {(t.frame_id, t.child_frame_id) for t in published} == _CAMERA_STATIC_EDGES
+        {(t.frame_id, t.child_frame_id) for t in published.transforms} == _CAMERA_STATIC_EDGES
         for published in on_tf
     )
 
@@ -453,12 +478,9 @@ def test_a_static_tf_rate_of_zero_publishes_static_edges_only_on_tf_static(clock
     assert clock.slept == []
 
 
-def test_a_subclass_publishes_its_moving_edges_through_the_checked_tf_port(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sent: list[TFMessage] = []
-    monkeypatch.setattr(IO, "publish", lambda _port, msg: sent.append(msg))
+def test_a_subclass_publishes_its_moving_edges_through_the_checked_tf_port() -> None:
     arm = Arm(instance_name="left/arm")
+    _, sent = _listening(arm)
     try:
         arm.tf.publish(TFMessage(*arm.moving_transforms({"elbow": 1.0}, ts=2.0)))
         with pytest.raises(ValueError, match="undeclared tf edge"):
@@ -553,23 +575,22 @@ def test_a_frame_id_prefix_is_refused_since_tf_is_the_namespace_and_the_prim_pat
         Arm(instance_name="left/arm", frame_id_prefix="spare")
 
 
-def test_the_usd_frames_and_the_mount_are_added_when_it_is_made() -> None:
-    camera = WristCamera(attached_to="wrist", instance_name=f"{_WRIST}/wristcamera")
-    try:
-        # Nothing is written into its config: the USD's frames and its mount are added when it is made.
-        assert camera.config.tf_frames_local == {}
-        assert (
-            camera.tf_frames["camera/camera_link/optical"] == f"{_WRIST}/camera/camera_link/optical"
+def _checked_edges(blueprint: MetaBlueprint) -> dict[str, set[tuple[str, str]]]:
+    """Each module's tf edges as the blueprint's tf check sees them, by module name."""
+    return {
+        atom.name: cast("type[TfModule]", atom.module).edge_ids_of(
+            replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
         )
-        assert camera.tf_edge_ids == _CAMERA_STATIC_EDGES
-        assert camera.attach_frame == f"{_WRIST}/camera"
-    finally:
-        camera.stop()
+        for atom in blueprint.solidify().active_blueprints
+    }
 
 
-def test_the_hardware_transform_ids_are_exactly_what_it_publishes_on_tf_and_tf_static(
+def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_static(
     clock: _Clock,
 ) -> None:
+    checked = _checked_edges(
+        autoconnect(Arm.blueprint(), WristCamera.attach(Arm.mounts.wrist)).namespace("left")
+    )
     arm = Arm(instance_name="left/arm")
     camera = WristCamera(
         attached_to="wrist",
@@ -579,18 +600,20 @@ def test_the_hardware_transform_ids_are_exactly_what_it_publishes_on_tf_and_tf_s
     try:
         on_static, on_tf = _listening(camera)
         camera.publish_static_tf()
-        assert clock.stopped.wait(5.0)
-        static_edges = {(t.frame_id, t.child_frame_id) for m in on_static for t in m.transforms}
-        static_edges |= {(t.frame_id, t.child_frame_id) for ts in on_tf for t in ts}
-        moving = camera.moving_transforms()
-        published = static_edges | {(t.frame_id, t.child_frame_id) for t in moving}
-        assert camera.tf_edge_ids == published == _CAMERA_STATIC_EDGES
+        clock.stopped.wait()
+        published = {
+            (t.frame_id, t.child_frame_id)
+            for message in [*on_static, *on_tf]
+            for t in message.transforms
+        }
+        published |= {(t.frame_id, t.child_frame_id) for t in camera.moving_transforms()}
+        assert checked[f"{_WRIST}/wristcamera"] == published == _CAMERA_STATIC_EDGES
 
         arm_edges = {
             (t.frame_id, t.child_frame_id)
             for t in [*arm.static_transforms(), *arm.moving_transforms()]
         }
-        assert arm.tf_edge_ids == arm_edges
+        assert checked["left/arm"] == arm_edges
     finally:
         arm.stop()
         camera.stop()
@@ -609,7 +632,9 @@ def test_a_subclass_may_name_its_usd_s_frames_and_edges_by_role() -> None:
     arm = AliasedArm(instance_name="left/arm")
     try:
         assert (arm.frame.body, arm.frame.elbow) == ("left/body", "left/elbow")
-        assert ("left/body", "left/elbow") in arm.tf_edge_ids
+        _, sent = _listening(arm)
+        arm.tf.publish(TFMessage(Transform(frame_id="left/body", child_frame_id="left/elbow")))
+        assert len(sent) == 1
     finally:
         arm.stop()
 
@@ -633,17 +658,16 @@ def test_a_hardware_module_cannot_skip_the_check_that_keeps_it_to_its_usd() -> N
         Arm(instance_name="left/arm", skip_tf_checks=True)
 
 
-def test_a_hardware_module_publishes_no_edge_but_its_usd_s_and_its_mount(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(IO, "publish", lambda _port, msg: None)
+def test_a_hardware_module_publishes_no_edge_but_its_usd_s_and_its_mount() -> None:
     arm = Arm(instance_name="left/arm")
+    _, sent = _listening(arm)
     try:
         estimate = Transform(frame_id="left/arm/base/forearm", child_frame_id="left/arm/base")
         with pytest.raises(ValueError, match="undeclared tf edge"):
             arm.tf.publish(TFMessage(estimate))
         with pytest.raises(ValueError, match="undeclared tf edge"):
-            arm._create_tfbuffer(None).publish(estimate)
+            arm.tfbuffer.publish(estimate)
+        assert sent == []
     finally:
         arm.stop()
 
@@ -775,19 +799,19 @@ class CuffArm(HardwareModule):
 
 
 def test_a_mount_named_apart_from_its_prim_names_its_frame_and_what_mounts_on_it() -> None:
-    _verify(
-        autoconnect(CuffArm.blueprint(), WristCamera.attach(CuffArm.mounts.cuff)).namespace("left")
+    blueprint = autoconnect(CuffArm.blueprint(), WristCamera.attach(CuffArm.mounts.cuff)).namespace(
+        "left"
     )
+    _verify(blueprint)
+    checked = _checked_edges(blueprint)
+    assert ("left/arm/base/forearm", "left/cuff") in checked["left/cuffarm"]
+    assert ("left/base/forearm", "left/cuff") not in checked["left/cuffarm"]
+    assert ("left/cuff", "left/cuff/camera") in checked["left/cuff/wristcamera"]
     arm = CuffArm(instance_name="left/cuffarm")
-    camera = WristCamera(attached_to="cuff", instance_name="left/cuff/wristcamera")
     try:
-        assert arm.tf_frames["arm/base/forearm/wrist"] == arm.frame.cuff == "left/cuff"
-        assert ("left/base/forearm", "left/cuff") not in arm.tf_edge_ids
-        assert ("left/arm/base/forearm", "left/cuff") in arm.tf_edge_ids
-        assert ("left/cuff", "left/cuff/camera") in camera.tf_edge_ids
+        assert arm.frame.cuff == "left/cuff"
     finally:
         arm.stop()
-        camera.stop()
 
 
 @pytest.mark.parametrize(
@@ -831,31 +855,34 @@ def checks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Future[list[str]], Any
     return started
 
 
-def _providing(monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> tuple[Arm, list[File], list[str]]:
-    """An arm providing its files with what it replies and what it stops the blueprint for recorded."""
+def _providing(
+    monkeypatch: pytest.MonkeyPatch, **kwargs: Any
+) -> tuple[Arm, _Wire, list[File], list[str]]:
+    """An arm providing its files: its request stream, what it replies, and what it stops the blueprint for."""
     arm = Arm(instance_name="arm", **kwargs)
+    requests = _Wire()
+    arm.set_transport("hardware_file_request", requests)
     replies: list[File] = []
+    arm.hardware_file_response.subscribe(replies.append)
     stops: list[str] = []
-    monkeypatch.setattr(arm.hardware_file_response, "publish", replies.append)
-    monkeypatch.setattr(arm.hardware_file_request, "subscribe", lambda _: lambda: None)
     monkeypatch.setattr(arm, "stop_blueprint", stops.append)
     arm.provide_hardware_files()
-    return arm, replies, stops
+    return arm, requests, replies, stops
 
 
 def test_its_files_are_held_back_until_its_usd_passes_the_check(
     checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    arm, replies, stops = _providing(monkeypatch)
+    arm, requests, replies, stops = _providing(monkeypatch)
     try:
-        arm._on_hardware_file_request(String(HARDWARE_USD))
+        requests.send(String(HARDWARE_USD))
         assert replies == []
 
         ((checked, _),) = checks
         checked.set_result([])
         (announced,) = replies
         assert announced.uri == HARDWARE_USD and announced.data
-        arm._on_hardware_file_request(String(HARDWARE_USD))
+        requests.send(String(HARDWARE_USD))
         assert replies[-1].data == announced.data and stops == []
     finally:
         arm.stop()
@@ -864,12 +891,12 @@ def test_its_files_are_held_back_until_its_usd_passes_the_check(
 def test_a_failed_check_stops_the_blueprint_and_nothing_is_provided(
     checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    arm, replies, stops = _providing(monkeypatch)
+    arm, requests, replies, stops = _providing(monkeypatch)
     try:
         ((checked, on_fail),) = checks
         on_fail("the report")
         checked.set_result(["a problem"])
-        arm._on_hardware_file_request(String(HARDWARE_USD))
+        requests.send(String(HARDWARE_USD))
         assert replies == []
         (stop,) = stops
         assert "arm's USD must be fixed" in stop and stop.endswith("the report")
@@ -883,7 +910,7 @@ def test_files_that_cannot_be_provided_after_the_check_stop_the_blueprint(
     usd = _ARM_USD.replace(
         'def Xform "arm" {', 'def Xform "arm" (prepend references = @gone.usda@) {'
     )
-    arm, replies, stops = _providing(
+    arm, _, replies, stops = _providing(
         monkeypatch, usd=UsdModel.from_layer(usd, tmp_path / "arm.usda")
     )
     try:
@@ -899,7 +926,7 @@ def test_files_that_cannot_be_provided_after_the_check_stop_the_blueprint(
 def test_with_the_check_off_its_files_are_provided_at_once(
     checks: list[tuple[Future[list[str]], Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    arm, replies, _ = _providing(monkeypatch, check_usd_skeleton=False)
+    arm, _, replies, _ = _providing(monkeypatch, check_usd_skeleton=False)
     try:
         assert checks == []
         assert [reply.uri for reply in replies] == [HARDWARE_USD]

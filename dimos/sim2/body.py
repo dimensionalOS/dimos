@@ -16,9 +16,9 @@
 """A simulated robot body: joint commands in as world_actions, joint states and its IMU out from world_observations, and mounts its sensors ride on."""
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from functools import cached_property
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from dimos_lcm.world_msgs import WorldAction, WorldObservations
 import numpy as np
@@ -26,8 +26,8 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
-from dimos.core.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.core.stream import In, Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, hardware_usd
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -150,10 +150,23 @@ class SimBody(HardwareModule):
         odom = self.config.odom_frame
         return f"{self.namespace}/{odom}" if self.namespace else odom
 
-    @cached_property
-    def tf_edge_ids(self) -> frozenset[tuple[str, str]]:
-        """Its USD's edges and its mount, which holds its odometry frame (not its USD's top prim)."""
-        return super().tf_edge_ids | {(self.namespace, self.attach_frame)}
+    @classmethod
+    def hardware_edge_ids(
+        cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
+    ) -> set[tuple[str, str]]:
+        """Its USD's edges but the static ones not below its root link, and its mount, which holds its odometry frame: odometry holds the root link, so nothing in its USD is its parent."""
+        usd = hardware_usd(config.usd, config.tf_frames_local, cls.mounts)
+        below = f"{config.usd.root_link}/"
+        above = {
+            (frames[edge.parent], frames[edge.child])
+            for edge in usd.static_transforms()
+            if not edge.child.startswith(below)
+        }
+        top_mount = (namespace, frames[config.usd.top_frame])
+        odom = cast("SimBodyConfig", config).odom_frame
+        return (super().hardware_edge_ids(config, frames, namespace) - above - {top_mount}) | {
+            (namespace, f"{namespace}/{odom}" if namespace else odom)
+        }
 
     @cached_property
     def body_frame(self) -> str:

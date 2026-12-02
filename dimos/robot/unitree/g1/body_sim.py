@@ -19,7 +19,7 @@ from types import ModuleType
 
 from pydantic import Field
 
-from dimos.core.hardware_module import Mounts
+from dimos.hardware.hardware_module import Mounts
 from dimos.hardware.sensors.lidar.pointlio.module import PointLioConfig
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
