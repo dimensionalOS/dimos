@@ -148,11 +148,11 @@ def test_recorder_resolves_every_connected_stream(recorder, mocker):
     }
 
 
-def test_missing_input_fails_before_native_process_starts(recorder, mocker):
-    start = mocker.patch("dimos.experimental.memory.rust_recorder.NativeModule.start")
+def test_missing_input_fails_before_native_process_builds(recorder, mocker):
+    build = mocker.patch("dimos.experimental.memory.rust_recorder.NativeModule.build")
     with pytest.raises(ValueError, match="Missing required collection inputs"):
-        recorder.start()
-    start.assert_not_called()
+        recorder.build()
+    build.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -430,8 +430,8 @@ def test_collection_rejects_conflicting_file_settings_before_creating_directory(
 def test_replay_does_not_prepare_collection(connected_recorder, mocker):
     recorder = connected_recorder(g=GlobalConfig(replay=True))
     mocker.patch.object(NativeModule, "build")
-    native_start = mocker.patch.object(NativeModule, "start")
+    launch = mocker.patch.object(NativeModule, "_launch")
     recorder.build()
     recorder.start()
-    native_start.assert_not_called()
+    launch.assert_not_called()
     assert not recorder.config.recording.exists()

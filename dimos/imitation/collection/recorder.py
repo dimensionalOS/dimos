@@ -26,7 +26,6 @@ from typing import Any, Literal
 from pydantic import Field, field_validator, model_validator
 
 from dimos.core.coordination.blueprints import Blueprint, StreamRef
-from dimos.core.core import rpc
 from dimos.core.stream import In
 from dimos.experimental.memory.rust_recorder import (
     RustMcapAttachment,
@@ -146,15 +145,6 @@ class CollectionModule(RustRecorder):
             *(StreamRef(name=name, type=kind, direction="in") for name, kind in inputs.items()),
         )
         return replace(blueprint, blueprints=(replace(atom, streams=streams),))
-
-    @rpc
-    def build(self) -> None:
-        if self.config.g.replay:
-            super().build()
-            return
-        specs = self._stream_specs()
-        super().build()
-        self._prepare_store(specs)
 
     def _prepare_store(self, specs: list[RustStreamSpec]) -> None:
         if self._store_prepared:

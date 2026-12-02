@@ -219,10 +219,10 @@ class RustRecorder(NativeModule):
             )
             return
         specs = self._stream_specs()
+        super().build()
         if specs:
             self._prepare_store(specs)
         self.config.streams = specs
-        super().build()
 
     def _launches_process(self) -> bool:
         return not self.config.g.replay and bool(self.config.streams)
