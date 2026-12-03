@@ -829,3 +829,17 @@ def test_a_stream_turn_shows_its_images_before_the_next_message(
 
 def _line(message: BaseMessage) -> str:
     return "image" if TOOL_ORIGIN_KEY in message.additional_kwargs else str(message.content)
+
+
+def test_each_turn_publishes_its_final_answer_once_on_agent_output(
+    mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = _CameraGraph(mcp_client, {"with images": [("look", ["a", "b"])]})
+    monkeypatch.setattr(mcp_client, "_state_graph", graph)
+    answers: list[AIMessage] = []
+    monkeypatch.setattr(mcp_client.agent_output, "publish", answers.append)
+
+    mcp_client.infer(HumanMessage("plain"))
+    mcp_client.infer(HumanMessage("with images"))
+
+    assert [a.content for a in answers] == ["pending", "saw b"]
