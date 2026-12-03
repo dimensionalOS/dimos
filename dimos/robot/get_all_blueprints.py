@@ -19,6 +19,7 @@ from typing import NoReturn
 import typer
 
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
+from dimos.core.packages import owner
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.external_blueprints import (
     ExternalBlueprintError,
@@ -43,6 +44,10 @@ class OptionalDependencyError(ImportError):
     """A blueprint could not import because an optional dependency is missing."""
 
 
+class MissingPackageError(ModuleNotFoundError):
+    """A blueprint could not import because a dimos package is not installed."""
+
+
 def class_name_to_registry_key(class_name: str) -> str:
     """Convert a CamelCase class name to its kebab-case registry key."""
     s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", class_name)
@@ -62,7 +67,16 @@ def get_blueprint_by_name(name: str) -> Blueprint | MetaBlueprint:
     if name not in all_blueprints:
         _raise_unknown(name, list(all_blueprints.keys()))
     module_path, attr = all_blueprints[name].split(":")
-    module = __import__(module_path, fromlist=[attr])
+    try:
+        module = __import__(module_path, fromlist=[attr])
+    except ModuleNotFoundError as e:
+        # The import stops at the first module that is missing, so this is its package.
+        package = owner(e.name or "")
+        if package is None:
+            raise
+        raise MissingPackageError(
+            f"blueprint {name} needs {package}: pip install {package}", name=e.name
+        ) from e
     return getattr(module, attr)  # type: ignore[no-any-return]
 
 
@@ -117,7 +131,10 @@ def _exit_with_error(message: str) -> NoReturn:
 
 def get_by_name_or_exit(name: str) -> Blueprint | MetaBlueprint:
     if name in all_blueprints:
-        return get_blueprint_by_name(name)
+        try:
+            return get_blueprint_by_name(name)
+        except MissingPackageError as exc:
+            _exit_with_error(str(exc))
     elif name in all_modules:
         return get_module_by_name(name)
     elif is_namespaced_blueprint_name(name):
