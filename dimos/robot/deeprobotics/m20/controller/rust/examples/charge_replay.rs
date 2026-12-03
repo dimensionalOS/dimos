@@ -15,7 +15,7 @@
 //! The docking core against NOS charge_manager logs, one report each: `charge_replay -- charge_manager.toml LOG...`
 
 use m20_controller::dock::vendor::{ChargeCore, ChargeManagerToml, ChargeParams};
-use m20_controller::dock::vendor_log::replay;
+use m20_controller::dock::vendor_log::{replay, OBSTACLE_HOLD_MS};
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,7 +30,7 @@ fn main() -> anyhow::Result<()> {
         let r = replay(
             &text,
             || ChargeCore::new(params.clone(), &cfg.dock.sequence),
-            210.0,
+            OBSTACLE_HOLD_MS,
         );
         println!(
             "{log}: {} docks, {} undocks, {} poses, {} steers (max error {:.1e}), {} events, {} mismatches, {} at +-1 ms, {} \

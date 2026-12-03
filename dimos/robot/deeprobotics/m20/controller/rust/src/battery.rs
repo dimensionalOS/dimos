@@ -35,6 +35,7 @@ pub struct PackReading {
 }
 
 /// The battery level the motor bus's battery frames give (a backend's part: it fills RobotState::battery).
+#[cfg(feature = "ecan")]
 #[derive(Debug, Clone)]
 pub struct BatteryFeed {
     cfg: BatteryConfig,
@@ -42,6 +43,7 @@ pub struct BatteryFeed {
     pub level: Option<BatteryLevel>,
 }
 
+#[cfg(feature = "ecan")]
 impl BatteryFeed {
     pub fn new(cfg: BatteryConfig) -> Self {
         BatteryFeed {
@@ -52,7 +54,6 @@ impl BatteryFeed {
     }
 
     /// A frame from the board: a battery report updates the level.
-    #[cfg(feature = "ecan")]
     pub fn on_frame(&mut self, frame: &[u8]) {
         if let Ok(report) = m20_battery::BatteryReport::from_ethernet(frame) {
             let packs = report.packs().map(|p| PackReading {

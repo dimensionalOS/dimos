@@ -19,7 +19,7 @@ mod common;
 use std::path::PathBuf;
 
 use m20_controller::dock::vendor::{ChargeCore, ChargeManagerToml, ChargeParams};
-use m20_controller::dock::vendor_log::{replay, Report};
+use m20_controller::dock::vendor_log::{replay, Report, OBSTACLE_HOLD_MS};
 
 fn fixture(name: &str) -> PathBuf {
     common::crate_dir().join("tests/fixtures").join(name)
@@ -44,9 +44,6 @@ fn vendor() -> ChargeManagerToml {
         .unwrap()
         .0
 }
-
-/// The obstacle check logs a reading only when it finds one, ~every 100 ms (mOD_hz 10) or 200 ms
-const OBSTACLE_HOLD_MS: f64 = 210.0;
 
 fn run(log: &str) -> Report {
     let cfg = common::config();
