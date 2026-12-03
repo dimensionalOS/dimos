@@ -88,6 +88,7 @@ def test_default_zenoh_qos_high_rate_sensor_types_drop() -> None:
 
 def test_default_zenoh_qos_agent_channels_never_drop() -> None:
     assert default_zenoh_qos("/agent_input") == QOS_NEVER_DROP
+    assert default_zenoh_qos("/agent_output") == QOS_NEVER_DROP
     assert default_zenoh_qos("/agent") == QOS_NEVER_DROP
     assert default_zenoh_qos("/agent_idle") == QOS_NEVER_DROP
 

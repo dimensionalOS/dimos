@@ -99,7 +99,7 @@ class BaseAgent(Module, Generic[I, O]):
     @rpc
     def agent_transports(self) -> dict[str, Any]:
         """The transport of each chat stream this agent has, for a client outside the blueprint."""
-        streams = ("agent_input", "agent", "agent_idle")
+        streams = ("agent_input", "agent_output", "agent", "agent_idle")
         transports = {
             name: getattr(getattr(self, name, None), "transport", None) for name in streams
         }
