@@ -91,6 +91,8 @@ pub struct ClosureCandidateDiag {
     /// Translation (m) / rotation (deg) between the ICP relative pose and the current graph's; a large yank flags a bad closure. NaN before ICP.
     pub yank_translation: f64,
     pub yank_rotation_deg: f64,
+    /// The same rotation with its direction: world-frame rotation vector (rad) of the measured vs graph relative rotation. NaN before ICP.
+    pub yank_rotation_vector: Vec3,
     /// Yank gate (NaN before ICP): yank_stdevs = sqrt(v^T (P + cI)^-1 v); confidence = 1 - exp(-likelihood_ratio); required = 1 - exp(-z²/2k²).
     pub yank_stdevs: f64,
     pub confidence: f64,
@@ -240,6 +242,7 @@ impl ClosureCandidateDiag {
             icp_translation_norm: f64::NAN,
             yank_translation: f64::NAN,
             yank_rotation_deg: f64::NAN,
+            yank_rotation_vector: [f64::NAN; 3],
             yank_stdevs: f64::NAN,
             confidence: f64::NAN,
             required_confidence: f64::NAN,

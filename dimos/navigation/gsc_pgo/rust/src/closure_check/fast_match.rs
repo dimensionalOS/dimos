@@ -258,6 +258,10 @@ impl ClosureSearch {
         ));
         diag.yank_rotation_deg =
             mat3::angular_distance(&rotation_offset, &current_relative_rotation).to_degrees();
+        diag.yank_rotation_vector = mat3::mat_vec(
+            &self.key_poses.rotation(target_idx),
+            &rotation_vector(&mat3::mat_mul(&rotation_offset, &mat3::transpose(&current_relative_rotation))),
+        );
         diag.innovation = mat3::mat_vec(
             &self.key_poses.rotation(target_idx),
             &mat3::sub(&translation_offset, &current_relative_translation),
@@ -331,5 +335,17 @@ impl ClosureSearch {
             medium: None,
             timing,
         })
+    }
+}
+
+/// Axis times angle (rad) of a rotation matrix, the angle in [0, pi].
+fn rotation_vector(rotation: &mat3::Mat3) -> mat3::Vec3 {
+    let q = mat3::quat_from_mat(rotation);
+    let (w, v) = if q[0] < 0.0 { (-q[0], [-q[1], -q[2], -q[3]]) } else { (q[0], [q[1], q[2], q[3]]) };
+    let half_sine = mat3::norm(&v);
+    if half_sine == 0.0 {
+        [0.0; 3]
+    } else {
+        mat3::scale(&v, 2.0 * half_sine.atan2(w) / half_sine)
     }
 }
