@@ -24,7 +24,7 @@ Interface (pure LCM pub/sub — the ONLY coupling to whatever drives it):
 
     IN   path   (nav_msgs/Path)        -> coordinator.path  -> rpp_follower.on_path
     IN   speed  (std_msgs/Float32, m/s)-> coordinator.speed -> rpp_follower.on_speed
-    OUT  odom   (geometry_msgs/PoseStamped, /go2/odom)  -- the Go2 leg odom
+    OUT  odometry(nav_msgs/Odometry,        /go2/odometry) -- the Go2 leg odometry
     IN   cmd_vel(geometry_msgs/Twist,        /cmd_vel)  -- operator body-frame intent
 
 Two tasks ship: ``vel_go2`` (priority 20, idle/teleop) and ``rpp_follower``
