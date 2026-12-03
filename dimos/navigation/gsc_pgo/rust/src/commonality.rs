@@ -19,7 +19,8 @@
 //! judged as one hypothesis, "all right": the yank of the shared move is charged once (`yank_gate::place_cost` at the
 //! newest loop), and paid with the buffer's own evidence plus the commonality bonus, all in yank units. The bonus is
 //! positive only: each loop adds max(0, how much likelier its far end is under the others' shared move, missing only
-//! by what a right loop can, than as an unrelated point among the others' far ends). When the buffer pays, every loop
+//! by what a right loop can, than as an unrelated point among the others' far ends), and only when at least 4 loops
+//! agree (one loop landing on a move its neighbours don't share is luck). When the buffer pays, every loop
 //! with a positive share goes to GNC (once), and GNC still has the final say.
 //!
 //! Assumes the loops are independent. Loops in one scan reach share lidar scans, so their evidence and agreement are
@@ -55,6 +56,8 @@ pub(crate) struct Judged {
     /// The single fit's measurement for a rejected loop, to commit it later (None for one the gate passed).
     measurement: Option<(Mat3, Vec3, f64, Noise)>,
     in_gnc: bool,
+    /// The pass that sent it to GNC (`ClosureCandidateDiag::commonality_pass`).
+    pass: [f64; 6],
 }
 
 /// The loops of the last scan reach of travel.
@@ -226,6 +229,7 @@ impl GscPgo {
             confidence: diag.confidence,
             measurement,
             in_gnc: passed,
+            pass: [f64::NAN; 6],
         });
         let window: Vec<usize> = (0..commonality.buffer.len())
             .filter(|&j| arc - commonality.buffer[j].arc <= reach)
@@ -235,7 +239,10 @@ impl GscPgo {
             let starts: Vec<Vec3> = window.iter().map(|&j| commonality.buffer[j].start).collect();
             let ends: Vec<Vec3> = window.iter().map(|&j| commonality.buffer[j].end).collect();
             let shares = member_shares(&starts, &ends, &noise);
-            let bonus: f64 = shares.iter().map(|s| s.max(0.0)).sum();
+            // agreement needs at least 4 loops that agree (a move fit to 3 others is the least that tests one loop): a
+            // lone loop landing on a move its neighbours don't share is luck, not commonality
+            let agreeing = shares.iter().filter(|&&s| s > 0.0).count();
+            let bonus: f64 = if agreeing >= 4 { shares.iter().map(|s| s.max(0.0)).sum() } else { 0.0 };
             let evidence: f64 = window.iter().map(|&j| commonality.buffer[j].evidence).sum();
             // the shared move's yank, charged once, at the newest loop
             let (rotation, translation) = rigid_fit(&starts, &ends);
@@ -250,6 +257,7 @@ impl GscPgo {
                     let member = &mut commonality.buffer[j];
                     if share > 0.0 && !member.in_gnc && member.measurement.is_some() {
                         member.in_gnc = true;
+                        member.pass = [window.len() as f64, evidence, bonus, bar, share, variance.sqrt()];
                         out.push(member.clone());
                     }
                 }
@@ -267,6 +275,7 @@ impl GscPgo {
             return;
         };
         self.closure_diagnostics[member.diagnostic].commonality_committed = true;
+        self.closure_diagnostics[member.diagnostic].commonality_pass = member.pass;
         let confidence = member.confidence.clamp(0.0, 1.0);
         self.push_edge(member.source_id, member.target_id, ClosureEdgeState::Committed, confidence, f64::NAN);
         self.committed_stats = Some((confidence, f64::NAN));
