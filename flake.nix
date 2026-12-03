@@ -86,34 +86,7 @@
               done
             '';
           };
-          so = pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
-          # patches for libraries loaded by name (ctypes), which nix can't see, and files copied out of the store
-          dlopenPatches = {
-            # its include/ copy keeps the store's read-only modes, so a later rmtree fails
-            dimos-cdrgen = ''
-              substituteInPlace $out/${python.sitePackages}/dimos_cdrgen/cpp.py --replace-fail \
-                'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True)' \
-                'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True, copy_function=shutil.copyfile); [p.chmod(p.stat().st_mode | 0o200) for p in [output / "include", *(output / "include").rglob("*")]]'
-            '';
-            soundfile = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-              substituteInPlace $out/${python.sitePackages}/soundfile.py --replace-fail \
-                "_explicit_libname = 'libsndfile.so'" \
-                "_explicit_libname = '${pkgs.libsndfile.out}/lib/libsndfile.so'"
-            '';
-            sounddevice = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-              substituteInPlace $out/${python.sitePackages}/sounddevice.py --replace-fail \
-                "from ctypes.util import find_library as _find_library" \
-                "from ctypes.util import find_library as _ctypes_find_library
-              _find_library = lambda name: '${pkgs.portaudio}/lib/libportaudio${so}' if name == 'portaudio' else _ctypes_find_library(name)"
-            '';
-            pyturbojpeg = ''
-              substituteInPlace $out/${python.sitePackages}/turbojpeg.py --replace-fail \
-                "for lib_path in DEFAULT_LIB_PATHS[platform.system()]:" \
-                "for lib_path in ['${pkgs.libjpeg_turbo.out}/lib/libturbojpeg${so}'] + DEFAULT_LIB_PATHS[platform.system()]:"
-            '';
-          };
-          # their py3-none-any wheel lacks the native library, so take this platform's wheel from the lock
-          platformWheelPackages = [ "wasmtime" ];
+          # this platform's wheel of a package, from the lock
           platformPattern = {
             "aarch64-linux" = ".*-manylinux[^-]*_aarch64[.]whl"; "x86_64-linux" = ".*-manylinux[^-]*_x86_64[.]whl";
             "aarch64-darwin" = ".*-macosx_[^-]*_arm64[.]whl"; "x86_64-darwin" = ".*-macosx_[^-]*_x86_64[.]whl";
@@ -125,22 +98,17 @@
             in
             if wheel == null then throw "uv.lock has no ${pkgs.stdenv.hostPlatform.system} wheel for ${name}"
             else pkgs.fetchurl { inherit (wheel) url; hash = wheel.hash; name = baseNameOf wheel.url; };
-          systemLibs = {
-            open3d-unofficial-arm = [ pkgs.gfortran.cc.lib pkgs.zstd ];
-            # the x86_64 wheel ships an optional TBB threading layer
-            numba = [ pkgs.tbb ];
-            open3d = [ pkgs.systemdLibs ];
-            nvidia-cufile-cu12 = [ pkgs.rdma-core ];
-          };
-          # sdists that compile against a C library, on every platform
-          buildLibs = {
-            pyaudio = [ pkgs.portaudio ];
-          };
-          # optional parts that link libraries from elsewhere: open3d's torch ops and the machine's CUDA driver
-          ignoreMissingLibs = {
-            torch = [ "libcuda.so.1" ];
-            open3d = [ "libtorch.so" "libtorch_cpu.so" "libtorch_cuda.so" "libc10.so" "libc10_cuda.so" "libcudart.so.12" ];
-          };
+          # what the aggregator's entries for a python package (its `forPython`) add to its build
+          pythonFixes = name: old:
+            let
+              entries = aggregation.getAll { filterIn = (each: builtins.elem name (each.vals.forPython or [ ])); attrPath = [ ]; };
+              all = key: lib.concatMap (vals: lib.toList (vals.${key} or [ ])) entries;
+            in
+            lib.optionalAttrs (all "pythonLib" != [ ]) { buildInputs = (old.buildInputs or [ ]) ++ all "pythonLib"; }
+            // lib.optionalAttrs (all "ignoreMissingLibs" != [ ]) { autoPatchelfIgnoreMissingDeps = all "ignoreMissingLibs"; }
+            // lib.optionalAttrs (all "postInstall" != [ ]) { postInstall = (old.postInstall or "") + lib.concatStrings (all "postInstall"); }
+            // lib.optionalAttrs (lib.any (vals: vals.platformWheel or false) entries) { src = platformWheel name; }
+            // lib.optionalAttrs (all "buildEnv" != [ ]) { env = (old.env or { }) // lib.foldl' (a: b: a // b) { } (all "buildEnv"); };
 
           # every lock package with its fixes (names come from the lock: an overlay can't read the set it builds)
           fixups = final: prev:
@@ -150,25 +118,7 @@
                 // lib.optionalAttrs (buildSystems ? ${name} && !(lib.hasSuffix ".whl" (old.src.name or ""))) {
                   nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ final.resolveBuildSystem buildSystems.${name};
                 }
-                // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isLinux && systemLibs ? ${name}) {
-                  buildInputs = (old.buildInputs or [ ]) ++ systemLibs.${name};
-                }
-                // lib.optionalAttrs (buildLibs ? ${name}) {
-                  buildInputs = (old.buildInputs or [ ]) ++ buildLibs.${name};
-                }
-                // lib.optionalAttrs (ignoreMissingLibs ? ${name}) {
-                  autoPatchelfIgnoreMissingDeps = ignoreMissingLibs.${name};
-                }
-                // lib.optionalAttrs (dlopenPatches ? ${name}) {
-                  postInstall = (old.postInstall or "") + dlopenPatches.${name};
-                }
-                // lib.optionalAttrs (builtins.elem name platformWheelPackages) {
-                  src = platformWheel name;
-                }
-                // lib.optionalAttrs (name == "dimos") {
-                  # setup.py otherwise expects web assets that a deno build makes outside nix
-                  env = (old.env or { }) // { DIMOS_ALLOW_MISSING_COCKPIT = "1"; };
-                }));
+                // pythonFixes name old));
 
           pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope (
             lib.composeManyExtensions [
@@ -238,9 +188,7 @@
         in
         pkgs.writeShellApplication {
           name = "dimos-sim";
-          # git for GitPython at import; prlimit, sysctl and ip for dimos's system configurators
-          runtimeInputs = [ pkgs.coreutils pkgs.gitMinimal ]
-            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.util-linux pkgs.procps pkgs.iproute2 ];
+          runtimeInputs = aggregation.getAll { attrPath = [ "simTool" ]; };
           text = (''
           # a writable project root (dimos looks for .git) whose dimos/ and data/ link into the store
           root="''${DIMOS_SIM_ROOT:-''${XDG_CACHE_HOME:-$HOME/.cache}/dimos-sim-root}"
@@ -360,6 +308,75 @@
           # the python `lcm` module comes from uv.lock like every other python package
           { vals.pkg=lcm-extended.packages.${system}.lcm; flags.ldLibraryGroup=true; }
           { vals.pkg=pkgs.cyclonedds; flags.ldLibraryGroup=true; flags.packageConfGroup=true; }
+
+          ### Python packages: what uv.lock doesn't record (forPython: the packages it's for)
+          # libraries their wheels link
+          { vals.forPython=[ "open3d-unofficial-arm" ]; vals.pythonLib=[ pkgs.gfortran.cc.lib pkgs.zstd ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          # the x86_64 wheel ships an optional TBB threading layer
+          { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.forPython=[ "nvidia-cufile-cu12" ];    vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          # its sdist compiles against it
+          { vals.forPython=[ "pyaudio" ];               vals.pythonLib=pkgs.portaudio; }
+          # optional parts that link libraries from elsewhere: the machine's CUDA driver, open3d's torch ops
+          { vals.forPython=[ "torch" ];  vals.ignoreMissingLibs=[ "libcuda.so.1" ]; }
+          { vals.forPython=[ "open3d" ]; vals.ignoreMissingLibs=[ "libtorch.so" "libtorch_cpu.so" "libtorch_cuda.so" "libc10.so" "libc10_cuda.so" "libcudart.so.12" ]; }
+          # its py3-none-any wheel lacks the native library, so take this platform's wheel from the lock
+          { vals.forPython=[ "wasmtime" ]; vals.platformWheel=true; }
+          # setup.py otherwise expects web assets that a deno build makes outside nix
+          { vals.forPython=[ "dimos" ]; vals.buildEnv.DIMOS_ALLOW_MISSING_COCKPIT="1"; }
+          # libraries loaded by name (ctypes), which nix can't see
+          {
+            vals.forPython=[ "soundfile" ];
+            onlyIf=pkgs.stdenv.hostPlatform.isLinux;
+            vals.postInstall=''
+              substituteInPlace $out/${py.python.sitePackages}/soundfile.py --replace-fail \
+                "_explicit_libname = 'libsndfile.so'" \
+                "_explicit_libname = '${pkgs.libsndfile.out}/lib/libsndfile.so'"
+            '';
+          }
+          {
+            vals.forPython=[ "sounddevice" ];
+            onlyIf=pkgs.stdenv.hostPlatform.isLinux;
+            vals.postInstall=''
+              substituteInPlace $out/${py.python.sitePackages}/sounddevice.py --replace-fail \
+                "from ctypes.util import find_library as _find_library" \
+                "from ctypes.util import find_library as _ctypes_find_library
+              _find_library = lambda name: '${pkgs.portaudio}/lib/libportaudio${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}' if name == 'portaudio' else _ctypes_find_library(name)"
+            '';
+          }
+          {
+            vals.forPython=[ "pyturbojpeg" ];
+            vals.postInstall=''
+              substituteInPlace $out/${py.python.sitePackages}/turbojpeg.py --replace-fail \
+                "for lib_path in DEFAULT_LIB_PATHS[platform.system()]:" \
+                "for lib_path in ['${pkgs.libjpeg_turbo.out}/lib/libturbojpeg${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}'] + DEFAULT_LIB_PATHS[platform.system()]:"
+            '';
+          }
+          # its include/ copy keeps the store's read-only modes, so a later rmtree fails
+          {
+            vals.forPython=[ "dimos-cdrgen" ];
+            vals.postInstall=''
+              substituteInPlace $out/${py.python.sitePackages}/dimos_cdrgen/cpp.py --replace-fail \
+                'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True)' \
+                'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True, copy_function=shutil.copyfile); [p.chmod(p.stat().st_mode | 0o200) for p in [output / "include", *(output / "include").rglob("*")]]'
+            '';
+          }
+
+          ### On the sim app's PATH: git for GitPython at import; prlimit, sysctl and ip for dimos's system configurators
+          { vals.simTool=pkgs.coreutils; }
+          { vals.simTool=pkgs.gitMinimal; }
+          { vals.simTool=pkgs.util-linux; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.simTool=pkgs.procps;     onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.simTool=pkgs.iproute2;   onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+
+          ### On the tests app's PATH, since some tests shell out to them (cc for uv-made envs that build dimos from source)
+          { vals.testTool=pkgs.uv; }
+          { vals.testTool=pkgs.procps; }
+          { vals.testTool=pkgs.git; }
+          { vals.testTool=pkgs.git-lfs; }
+          { vals.testTool=pkgs.deno; }
+          { vals.testTool=pkgs.stdenv.cc; }
         ];
 
         # ------------------------------------------------------------
@@ -506,11 +523,9 @@
         ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
         apps.tests = {
           type = "app";
-          # some tests shell out to these
           program = "${pkgs.writeShellApplication {
             name = "dimos-tests";
-            # cc for the uv-made envs that build dimos from source
-            runtimeInputs = [ devEnvs.default pkgs.uv pkgs.procps pkgs.git pkgs.git-lfs pkgs.deno pkgs.stdenv.cc ];
+            runtimeInputs = [ devEnvs.default ] ++ aggregation.getAll { attrPath = [ "testTool" ]; };
             # some tests set TZ to a named zone
             text = ''
               export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
