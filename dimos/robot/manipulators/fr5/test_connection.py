@@ -448,7 +448,7 @@ def test_rapid_gripper_commands_coalesce_to_latest_target_and_drop_duplicates(
         assert method == "MoveGripper"
         target = int(args[1])
         targets_sent.append(target)
-        if len(targets_sent) == 1:
+        if len(targets_sent) in (1, 3):
             first_started.set()
             assert release_first.wait(2)
         rig.sdk.feedback.gripper_position = target
@@ -475,8 +475,9 @@ def test_rapid_gripper_commands_coalesce_to_latest_target_and_drop_duplicates(
     first_started.clear()
     release_first.clear()
     rig.openings.publish(Float32(data=0.0))
-    wait_until(lambda: len(targets_sent) == 3, timeout=1)
+    assert first_started.wait(1)
     rig.openings.publish(Float32(data=0.0))
+    release_first.set()
     wait_until(lambda: not rig.arm._gripper_busy, timeout=1)
     assert targets_sent == [0, 100, 0]
 
