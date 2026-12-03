@@ -18,20 +18,20 @@
 pub mod gsc_pgo;
 
 // the stages, in pipeline order
-pub mod keyframes;
 pub mod candidates;
 pub mod closure_check;
-pub mod yank_gate;
-pub mod commonality;
-pub mod uncertainty_range;
-pub mod extension;
 pub mod closures;
-pub mod solve;
-#[cfg(feature = "native")]
-pub mod publish;
+pub mod commonality;
+pub mod extension;
+pub mod keyframes;
 pub mod loop_overlap;
 pub mod odometry_error_estimate;
+#[cfg(feature = "native")]
+pub mod publish;
 pub mod schedule;
+pub mod solve;
+pub mod uncertainty_range;
+pub mod yank_gate;
 
 // what the stages share
 pub mod config;

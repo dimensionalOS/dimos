@@ -15,8 +15,8 @@
 //! Replays a pgo-eval run's solves every `step` closures, unseeded vs seeded (poses / poses+verdicts); JSON line per solve.
 //! usage: seeded_resolve <run dir> [step, 1]
 
-use dimos_gsc_pgo::solve::{motion_variances, solve, Edge, Solution, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::solve::{motion_variances, solve, Edge, Solution, SolveConfig};
 
 struct Chain {
     previous: Option<(usize, Solution)>,
@@ -52,7 +52,12 @@ fn main() {
         .as_chunks::<15>()
         .0
         .iter()
-        .map(|r| (mat3::mat_from_quat(&[r[7], r[4], r[5], r[6]]), [r[1], r[2], r[3]]))
+        .map(|r| {
+            (
+                mat3::mat_from_quat(&[r[7], r[4], r[5], r[6]]),
+                [r[1], r[2], r[3]],
+            )
+        })
         .collect();
     let odometry: Vec<Edge> = poses
         .windows(2)
@@ -102,7 +107,12 @@ fn main() {
     }
     for &count in &ends {
         let edges = &closures[..count];
-        let n = edges.iter().map(|e| e.from.max(e.to) + 1).max().unwrap_or(1).max(2);
+        let n = edges
+            .iter()
+            .map(|e| e.from.max(e.to) + 1)
+            .max()
+            .unwrap_or(1)
+            .max(2);
         let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
         let mut solutions: Vec<Solution> = Vec::new();
         for (way, chain) in chains.iter_mut().enumerate() {
@@ -125,7 +135,10 @@ fn main() {
                             } else {
                                 (
                                     mat3::mat_mul(&ride_rotation, &poses[k].0),
-                                    mat3::add(&mat3::mat_vec(&ride_rotation, &poses[k].1), &ride_translation),
+                                    mat3::add(
+                                        &mat3::mat_vec(&ride_rotation, &poses[k].1),
+                                        &ride_translation,
+                                    ),
                                 )
                             }
                         })
@@ -149,7 +162,8 @@ fn main() {
                 seed_start,
                 planar: config.planar_pose_graph,
                 landmark_warm_start_xy_variance_scale: config.landmark_warm_start_xy_variance_scale,
-                landmark_warm_start_xy_variance_ladder: config.landmark_warm_start_xy_variance_ladder,
+                landmark_warm_start_xy_variance_ladder: config
+                    .landmark_warm_start_xy_variance_ladder,
             };
             let started = std::time::Instant::now();
             let solution = solve(

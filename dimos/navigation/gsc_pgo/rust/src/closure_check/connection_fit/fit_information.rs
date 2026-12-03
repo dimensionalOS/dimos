@@ -93,7 +93,11 @@ pub(crate) fn fit_information(
         }
         magnitude += p.iter().map(|v| v * v).sum::<f64>();
         used += 1;
-        cells.insert(if cell > 0.0 { p.map(|v| (v / cell).floor() as i64) } else { [used as i64, 0, 0] });
+        cells.insert(if cell > 0.0 {
+            p.map(|v| (v / cell).floor() as i64)
+        } else {
+            [used as i64, 0, 0]
+        });
     }
     if used == 0 {
         return None;
@@ -144,10 +148,14 @@ pub(crate) fn fit_structure(
     tree: &impl NearestIndex,
     params: &IcpParams,
 ) -> Option<FitStructure> {
-    let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
+    let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len())
+        .map(|_| std::sync::OnceLock::new())
+        .collect();
     let mut points: Vec<([f64; 3], f64)> = Vec::new();
     for p in moved {
-        let Some((i, d)) = tree.nearest(p) else { continue };
+        let Some((i, d)) = tree.nearest(p) else {
+            continue;
+        };
         if d as f64 > params.inlier_squared_distance {
             continue;
         }
@@ -166,11 +174,17 @@ pub(crate) fn fit_structure(
         return None;
     }
     let cell = params.inlier_squared_distance.sqrt();
-    let mut out = FitStructure { cell_m: cell, inliers: points.len(), ..Default::default() };
+    let mut out = FitStructure {
+        cell_m: cell,
+        inliers: points.len(),
+        ..Default::default()
+    };
     for step in 0..FIT_STRUCTURE_LADDER {
         let size = cell * (1u64 << step) as f64;
-        let occupied: std::collections::HashSet<[i64; 3]> =
-            points.iter().map(|(p, _)| p.map(|v| (v / size).floor() as i64)).collect();
+        let occupied: std::collections::HashSet<[i64; 3]> = points
+            .iter()
+            .map(|(p, _)| p.map(|v| (v / size).floor() as i64))
+            .collect();
         out.cells[step] = occupied.len();
     }
     let mean_square = points.iter().map(|(_, r)| r * r).sum::<f64>() / points.len() as f64;
@@ -181,7 +195,9 @@ pub(crate) fn fit_structure(
     for a in 0..sample.len() {
         for b in a + 1..sample.len() {
             let separation = mat3::norm(&mat3::sub(&sample[a].0, &sample[b].0));
-            let Some(step) = (0..FIT_STRUCTURE_LADDER).find(|&s| separation < cell * (1u64 << s) as f64) else {
+            let Some(step) =
+                (0..FIT_STRUCTURE_LADDER).find(|&s| separation < cell * (1u64 << s) as f64)
+            else {
                 continue;
             };
             sums[step] += sample[a].1 * sample[b].1;
@@ -202,10 +218,25 @@ pub(crate) fn fit_structure(
 /// from its grid is common to all its points, so no point count averages it out. Each grid's offset is uniform over its
 /// cell (variance r² / 12 per axis) and the two clouds' grids are independent, so their variances add; the same shared
 /// offset at the cloud's extent (`reach`, the lever arm) turns the cloud by offset / reach.
-pub(crate) fn quantization_floor(target_resolution: f64, source_resolution: f64, reach: f64) -> [f64; 6] {
+pub(crate) fn quantization_floor(
+    target_resolution: f64,
+    source_resolution: f64,
+    reach: f64,
+) -> [f64; 6] {
     let translation = (target_resolution.powi(2) + source_resolution.powi(2)) / 12.0;
-    let rotation = if reach > 0.0 { translation / reach.powi(2) } else { 0.0 };
-    [rotation, rotation, rotation, translation, translation, translation]
+    let rotation = if reach > 0.0 {
+        translation / reach.powi(2)
+    } else {
+        0.0
+    };
+    [
+        rotation,
+        rotation,
+        rotation,
+        translation,
+        translation,
+        translation,
+    ]
 }
 
 /// A closure's noise (`Edge` order) from its fit's information: the fit's covariance plus the grids' floor
@@ -220,8 +251,13 @@ pub(crate) fn closure_noise(information: &Mat6, floor: &[f64; 6]) -> Option<Nois
 /// A closure's sd (m) along its least-constrained translation direction: the square root of its translation block's
 /// largest eigenvalue.
 pub(crate) fn weakest_translation_sd(noise: &Noise) -> f64 {
-    let translation: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
-    mat3::jacobi_eigen(translation).0.iter().fold(0.0f64, |m, v| m.max(*v)).sqrt()
+    let translation: [[f64; 3]; 3] =
+        std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+    mat3::jacobi_eigen(translation)
+        .0
+        .iter()
+        .fold(0.0f64, |m, v| m.max(*v))
+        .sqrt()
 }
 
 #[cfg(test)]
@@ -243,7 +279,10 @@ mod fit_information_tests {
         let target = plane(0.0);
         let tree = KdTree::build(&target);
         // the source sits 1 cm above, offset in-plane by half a spacing, so every residual is the same gap
-        let source: Vec<[f32; 3]> = plane(0.01).iter().map(|p| [p[0] + 0.05, p[1] + 0.05, p[2]]).collect();
+        let source: Vec<[f32; 3]> = plane(0.01)
+            .iter()
+            .map(|p| [p[0] + 0.05, p[1] + 0.05, p[2]])
+            .collect();
         let params = IcpParams {
             max_iterations: 1,
             max_correspondence_distance: 1.0,
@@ -251,17 +290,32 @@ mod fit_information_tests {
             point_to_plane: true,
             settled_motion: 0.0,
         };
-        let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
-            (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
-        let information = fit_information(&source, &target, &tree, &params, &normals).expect("enough residuals");
+        let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
+        let information =
+            fit_information(&source, &target, &tree, &params, &normals).expect("enough residuals");
         let noise = Noise::from_information(&information).expect("a positive direction");
         let variance = |k: usize| noise.covariance[k][k];
-        assert!((0..6).all(|k| variance(k).is_finite() && variance(k) > 0.0), "{:?}", noise.covariance);
+        assert!(
+            (0..6).all(|k| variance(k).is_finite() && variance(k) > 0.0),
+            "{:?}",
+            noise.covariance
+        );
         // z is held by every point; x, y and yaw by none
-        assert!(variance(3) > 1e6 * variance(5) && variance(4) > 1e6 * variance(5) && variance(2) > 1e6 * variance(5));
+        assert!(
+            variance(3) > 1e6 * variance(5)
+                && variance(4) > 1e6 * variance(5)
+                && variance(2) > 1e6 * variance(5)
+        );
         // so the degeneracy gate's sd (the slide along the plane) is far past any search radius, the floor or not
-        let floored = closure_noise(&information, &quantization_floor(0.15, 0.1, 4.0)).expect("positive");
-        assert!(weakest_translation_sd(&floored) > 1e3, "{}", weakest_translation_sd(&floored));
+        let floored =
+            closure_noise(&information, &quantization_floor(0.15, 0.1, 4.0)).expect("positive");
+        assert!(
+            weakest_translation_sd(&floored) > 1e3,
+            "{}",
+            weakest_translation_sd(&floored)
+        );
     }
 
     /// A room corner pins every translation: its weakest sd is the grid floor's scale (cm), far under a search radius.
@@ -276,13 +330,19 @@ mod fit_information_tests {
             point_to_plane: true,
             settled_motion: 0.0,
         };
-        let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
-            (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
-        let information = fit_information(&target, &target, &tree, &params, &normals).expect("enough residuals");
-        let noise = closure_noise(&information, &quantization_floor(0.15, 0.1, 4.0)).expect("positive");
+        let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
+        let information =
+            fit_information(&target, &target, &tree, &params, &normals).expect("enough residuals");
+        let noise =
+            closure_noise(&information, &quantization_floor(0.15, 0.1, 4.0)).expect("positive");
         let floor_sd = quantization_floor(0.15, 0.1, 0.0)[3].sqrt();
         let sd = weakest_translation_sd(&noise);
-        assert!(sd >= floor_sd * (1.0 - 1e-9) && sd < 2.0 * floor_sd, "weakest sd {sd} vs floor {floor_sd}");
+        assert!(
+            sd >= floor_sd * (1.0 - 1e-9) && sd < 2.0 * floor_sd,
+            "weakest sd {sd} vs floor {floor_sd}"
+        );
     }
 
     /// A room corner (floor and two walls) sampled every `step` along one axis and 0.1 m along the other, each point
@@ -290,7 +350,9 @@ mod fit_information_tests {
     fn corner(step: f32) -> Vec<[f32; 3]> {
         let mut state = 12345u64;
         let mut jitter = move || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((state >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.02
         };
         let (along, across) = ((4.0 / step) as usize, 40);
@@ -326,31 +388,47 @@ mod fit_information_tests {
             settled_motion: 0.0,
         };
         let covariance = |source: &[[f32; 3]]| {
-            let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
-                (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
-            let information = fit_information(source, &target, &tree, &params, &normals).expect("enough residuals");
-            Noise::from_information(&information).expect("a positive direction").covariance
+            let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect();
+            let information = fit_information(source, &target, &tree, &params, &normals)
+                .expect("enough residuals");
+            Noise::from_information(&information)
+                .expect("a positive direction")
+                .covariance
         };
         let (sparse, dense) = (covariance(&corner(0.1)), covariance(&corner(0.05)));
         for k in 0..6 {
             let ratio = dense[k][k] / sparse[k][k];
-            assert!((ratio - 1.0).abs() < 0.1, "axis {k}: dense / sparse variance {ratio}");
+            assert!(
+                (ratio - 1.0).abs() < 0.1,
+                "axis {k}: dense / sparse variance {ratio}"
+            );
         }
     }
 
     /// The whitening's square is the information: |U r|² = rᵀ I r, and the covariance is its inverse.
     #[test]
     fn noise_whitens_with_its_information() {
-        let a: [[f64; 6]; 6] = std::array::from_fn(|i| std::array::from_fn(|j| ((2 * i + 3 * j) % 5) as f64 - 1.5));
+        let a: [[f64; 6]; 6] =
+            std::array::from_fn(|i| std::array::from_fn(|j| ((2 * i + 3 * j) % 5) as f64 - 1.5));
         let information: [[f64; 6]; 6] = std::array::from_fn(|i| {
-            std::array::from_fn(|j| (0..6).map(|k| a[k][i] * a[k][j]).sum::<f64>() + if i == j { 0.5 } else { 0.0 })
+            std::array::from_fn(|j| {
+                (0..6).map(|k| a[k][i] * a[k][j]).sum::<f64>() + if i == j { 0.5 } else { 0.0 }
+            })
         });
         let noise = Noise::from_information(&information).unwrap();
         for i in 0..6 {
             for j in 0..6 {
-                let square: f64 = (0..6).map(|k| noise.whitening[k][i] * noise.whitening[k][j]).sum();
-                assert!((square - information[i][j]).abs() < 1e-9 * information[i][i].abs().max(1.0));
-                let identity: f64 = (0..6).map(|k| noise.covariance[i][k] * information[k][j]).sum();
+                let square: f64 = (0..6)
+                    .map(|k| noise.whitening[k][i] * noise.whitening[k][j])
+                    .sum();
+                assert!(
+                    (square - information[i][j]).abs() < 1e-9 * information[i][i].abs().max(1.0)
+                );
+                let identity: f64 = (0..6)
+                    .map(|k| noise.covariance[i][k] * information[k][j])
+                    .sum();
                 assert!((identity - if i == j { 1.0 } else { 0.0 }).abs() < 1e-9);
                 if j < i {
                     assert_eq!(noise.whitening[i][j], 0.0, "upper triangular");
@@ -374,24 +452,42 @@ mod fit_information_tests {
         };
         let floor = quantization_floor(0.15, 0.1, 12.0);
         let noise = |source: &[[f32; 3]]| {
-            let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> =
-                (0..target.len()).map(|_| std::sync::OnceLock::new()).collect();
-            let information = fit_information(source, &target, &tree, &params, &normals).expect("enough residuals");
-            closure_noise(&information, &floor).expect("a positive direction").covariance
+            let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect();
+            let information = fit_information(source, &target, &tree, &params, &normals)
+                .expect("enough residuals");
+            closure_noise(&information, &floor)
+                .expect("a positive direction")
+                .covariance
         };
         let perfect = noise(&target);
         for i in 0..6 {
             for j in 0..6 {
                 let want = if i == j { floor[i] } else { 0.0 };
-                assert!((perfect[i][j] - want).abs() <= 1e-9 * floor[i.max(j)], "({i}, {j}): {} vs {want}", perfect[i][j]);
+                assert!(
+                    (perfect[i][j] - want).abs() <= 1e-9 * floor[i.max(j)],
+                    "({i}, {j}): {} vs {want}",
+                    perfect[i][j]
+                );
             }
         }
-        let shifted: Vec<[f32; 3]> = corner(0.05).iter().map(|p| [p[0] + 0.01, p[1] - 0.004, p[2] + 0.003]).collect();
+        let shifted: Vec<[f32; 3]> = corner(0.05)
+            .iter()
+            .map(|p| [p[0] + 0.01, p[1] - 0.004, p[2] + 0.003])
+            .collect();
         let covariance = noise(&shifted);
         let excess: Mat6 = std::array::from_fn(|i| {
             std::array::from_fn(|j| covariance[i][j] - if i == j { floor[i] } else { 0.0 })
         });
-        let lowest = mat3::jacobi_eigen(excess).0.iter().copied().fold(f64::INFINITY, f64::min);
-        assert!(lowest >= -1e-12 * floor[3], "covariance - floor has eigenvalue {lowest}");
+        let lowest = mat3::jacobi_eigen(excess)
+            .0
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            lowest >= -1e-12 * floor[3],
+            "covariance - floor has eigenvalue {lowest}"
+        );
     }
 }

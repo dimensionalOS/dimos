@@ -15,11 +15,11 @@
 //! Each keyframe's relative position covariance to the newest one, from the solved graph's Cholesky factor.
 
 use faer::dyn_stack::{MemBuffer, MemStack};
-use faer::sparse::SparseColMat;
-use faer::sparse::linalg::SupernodalThreshold;
 use faer::sparse::linalg::cholesky::{
     factorize_symbolic_cholesky, CholeskySymbolicParams, SymbolicCholeskyRaw, SymmetricOrdering,
 };
+use faer::sparse::linalg::SupernodalThreshold;
+use faer::sparse::SparseColMat;
 use faer::{Conj, Mat, Par, Side};
 
 use crate::mat3::{self, Mat3};
@@ -61,7 +61,11 @@ pub(crate) fn relative_position_covariances(
     let gauge = unary.is_empty() && pattern.slot.iter().all(Option::is_some);
     let fixed = |i: usize| pattern.held.get(i).copied().unwrap_or(false) || (gauge && i < 6);
     if gauge {
-        for (v, _) in values.iter_mut().zip(&pattern.gauge_entries).filter(|(_, &g)| g) {
+        for (v, _) in values
+            .iter_mut()
+            .zip(&pattern.gauge_entries)
+            .filter(|(_, &g)| g)
+        {
             *v = 0.0;
         }
     }

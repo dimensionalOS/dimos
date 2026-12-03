@@ -256,10 +256,15 @@ fn solve_from(
         .collect();
     // a closure residual's chi-square cutoff on the components the solve weighs: all 6 (the fit's covariance informs its
     // rotation too), or the in-plane ones when planar
-    let closure_dof = if config.planar { 6 - OUT_OF_PLANE.len() } else { 6 };
+    let closure_dof = if config.planar {
+        6 - OUT_OF_PLANE.len()
+    } else {
+        6
+    };
     let threshold = landmarks::chi2_inverse(config.gnc_inlier_probability, closure_dof);
     // start from the seed (the newest adopted map) when there is one: GNC judges each closure from there
-    let seeded = config.seed_start.len() == rotations.len() && unary.is_empty() && sightings.is_empty();
+    let seeded =
+        config.seed_start.len() == rotations.len() && unary.is_empty() && sightings.is_empty();
     let seed: (Vec<Mat3>, Vec<Vec3>) = if seeded {
         config.seed_start.iter().copied().unzip()
     } else {
@@ -318,15 +323,22 @@ fn solve_from(
         config.factorization_threads,
     );
     // GNC with truncated least squares (Yang et al. 2020): start convex, tighten until each closure is in or out
-    let residual =
-        |state: &State| -> Vec<f64> { closures.iter().map(|e| whitened_squared(e, state)).collect() };
+    let residual = |state: &State| -> Vec<f64> {
+        closures
+            .iter()
+            .map(|e| whitened_squared(e, state))
+            .collect()
+    };
     // GNC's starting mu from the start's residuals (as GTSAM's GncOptimizer): worse start, gentler tightening
     let worst = residual(&state)
         .into_iter()
         .zip(&seeded_out)
         .filter(|&(_, &out)| !out)
         .fold(0.0, |worst: f64, (r, _)| worst.max(r));
-    let mut weights: Vec<f64> = seeded_out.iter().map(|&out| if out { 0.0 } else { 1.0 }).collect();
+    let mut weights: Vec<f64> = seeded_out
+        .iter()
+        .map(|&out| if out { 0.0 } else { 1.0 })
+        .collect();
     // position priors: GNC-weighted the same way, against the 3-DoF cutoff
     let unary_threshold = crate::loop_overlap::chi2_inverse_3dof(config.gnc_inlier_probability);
     let unary_residuals =
@@ -411,7 +423,11 @@ fn solve_from(
         };
         let tls = |r: f64, threshold: f64, mu: f64| {
             if mu >= settles_at(r, threshold) {
-                if r < threshold { 1.0 } else { 0.0 }
+                if r < threshold {
+                    1.0
+                } else {
+                    0.0
+                }
             } else {
                 ((threshold * mu * (mu + 1.0) / r).sqrt() - mu).clamp(0.0, 1.0)
             }
@@ -422,8 +438,23 @@ fn solve_from(
         // of the last round's, or GTSAM_MAX_ITERATIONS rounds. Not its weightsTol (1e-4): at the start μ a closure far past
         // its cutoff weighs under 1e-4, so with large drift every round-one weight reads as settled and GNC stops having
         // judged nothing (huge_l1: all closures out from the first round on)
-        let weighted_cost = |state: &State, weights: &[f64], unary_weights: &[f64], sighting_weights: &[f64]| -> f64 {
-            cost_parts(state, odometry, closures, weights, unary, unary_weights, sightings, sighting_weights).iter().sum()
+        let weighted_cost = |state: &State,
+                             weights: &[f64],
+                             unary_weights: &[f64],
+                             sighting_weights: &[f64]|
+         -> f64 {
+            cost_parts(
+                state,
+                odometry,
+                closures,
+                weights,
+                unary,
+                unary_weights,
+                sightings,
+                sighting_weights,
+            )
+            .iter()
+            .sum()
         };
         let mut previous_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
         gnc_stop = "max_iterations";
@@ -467,8 +498,15 @@ fn solve_from(
                 .all(|&w| w == 0.0 || w == 1.0);
             let round_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
             // (GTSAM floors the previous cost at 1e-7)
-            if settled || (round_cost - previous_cost).abs() / previous_cost.max(1e-7) < GTSAM_RELATIVE_COST_TOL {
-                gnc_stop = if settled { "converged" } else { "cost_converged" };
+            if settled
+                || (round_cost - previous_cost).abs() / previous_cost.max(1e-7)
+                    < GTSAM_RELATIVE_COST_TOL
+            {
+                gnc_stop = if settled {
+                    "converged"
+                } else {
+                    "cost_converged"
+                };
                 break;
             }
             previous_cost = round_cost;
@@ -502,16 +540,27 @@ fn solve_from(
     // after GNC, TLS's own verdict (its μ -> ∞ limit) at GNC's final state: in iff within the cutoff; without GNC, the
     // weights (1, or 0 for a seeded-out closure not readmitted)
     let verdict = |residuals: &[f64], threshold: f64| -> Vec<f64> {
-        residuals.iter().map(|&r| if r <= threshold { 1.0 } else { 0.0 }).collect()
+        residuals
+            .iter()
+            .map(|&r| if r <= threshold { 1.0 } else { 0.0 })
+            .collect()
     };
     let (kept, unary_kept, sighting_kept) = if gnc_ran {
         (
             verdict(&r2, threshold),
             verdict(&u2, unary_threshold),
-            if judge_sightings { verdict(&s2, 1.0) } else { sighting_weights.clone() },
+            if judge_sightings {
+                verdict(&s2, 1.0)
+            } else {
+                sighting_weights.clone()
+            },
         )
     } else {
-        (weights.clone(), unary_weights.clone(), sighting_weights.clone())
+        (
+            weights.clone(),
+            unary_weights.clone(),
+            sighting_weights.clone(),
+        )
     };
     let gnc_weights = if tracing { weights } else { Vec::new() };
 
@@ -550,7 +599,16 @@ fn solve_from(
                 *h = weight;
             }
             let total = huber_cost
-                + cost(&state, odometry, &[], &[], unary, &unary_kept, sightings, &sighting_kept);
+                + cost(
+                    &state,
+                    odometry,
+                    &[],
+                    &[],
+                    unary,
+                    &unary_kept,
+                    sightings,
+                    &sighting_kept,
+                );
             // the weights are a fixed point, or a round lowers Σρ by no more than the LM stop's share (or what the cost
             // resolves)
             let drop = objective - total;
@@ -580,7 +638,11 @@ fn solve_from(
         _ if gnc_iterations == 0 => polish(state),
         GncBentState::Rc4 => {
             let (from_gnc, from_start) = (polish(state), polish(start_state));
-            if from_start.2 < from_gnc.2 { from_start } else { from_gnc }
+            if from_start.2 < from_gnc.2 {
+                from_start
+            } else {
+                from_gnc
+            }
         }
         GncBentState::Gtsam => polish(start_state),
     };

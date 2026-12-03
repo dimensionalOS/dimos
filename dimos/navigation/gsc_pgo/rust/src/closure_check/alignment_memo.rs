@@ -15,9 +15,9 @@
 //! A closure search's alignments as stored values: relative to the target (so a stored fit survives graph moves), the
 //! fit's information as the closure edge's, and the `AlignmentCache` a search may route them through (`offline::icp_cache`).
 
-use crate::solve::{blocks6, mat6_mul, transpose6, Mat6};
 use crate::closure_check::connection_fit::IcpResult;
 use crate::mat3::{self, Mat3, Vec3};
+use crate::solve::{blocks6, mat6_mul, transpose6, Mat6};
 
 /// A store every closure search's alignments go through (`GscPgo::set_icp_cache`), keyed by (source, target, what).
 pub trait AlignmentCache: Send + Sync {
@@ -82,12 +82,19 @@ pub fn relative_icp(
 /// A world correction's information (`IcpResult::information`) as the information of the closure edge's residual
 /// (`Edge` order) it measures from `target` as `measurement` (R, t): the correction (ω, τ) in the target's frame
 /// (`target_from_world`) is the residual rotation Rᵀ ω, translation τ - [t]x ω, so I_edge = K⁻ᵀ I K⁻¹ for K that map.
-pub(crate) fn closure_information(information: &Mat6, target: (&Mat3, &Vec3), measurement: (&Mat3, &Vec3)) -> Mat6 {
+pub(crate) fn closure_information(
+    information: &Mat6,
+    target: (&Mat3, &Vec3),
+    measurement: (&Mat3, &Vec3),
+) -> Mat6 {
     let (rotation, translation) = measurement;
     let lever = mat3::mat_mul(&mat3::skew(translation), rotation);
     let target_from_residual = blocks6(rotation, &[[0.0; 3]; 3], &lever, &mat3::identity());
     let world_from_residual = mat6_mul(&world_from_target(target), &target_from_residual);
-    mat6_mul(&mat6_mul(&transpose6(&world_from_residual), information), &world_from_residual)
+    mat6_mul(
+        &mat6_mul(&transpose6(&world_from_residual), information),
+        &world_from_residual,
+    )
 }
 
 /// M⁻¹ = [[R, 0], [[p]x R, R]]: a correction (ω, τ) in `frame`'s coordinates as one in the world's.
@@ -167,8 +174,8 @@ pub fn decode_icp(v: &[f64]) -> IcpResult {
 #[cfg(test)]
 mod relative_icp_tests {
     use super::relative_icp;
-    use crate::solve::Mat6;
     use crate::mat3::{self, Mat3, Vec3};
+    use crate::solve::Mat6;
 
     fn rot(axis: Vec3, angle: f64) -> Mat3 {
         let n = mat3::norm(&axis);
@@ -231,14 +238,19 @@ mod relative_icp_tests {
 
     /// A positive definite 6x6 with every entry populated.
     fn information() -> Mat6 {
-        let a: Mat6 = std::array::from_fn(|i| std::array::from_fn(|j| ((3 * i + 5 * j) % 7) as f64 - 2.5));
+        let a: Mat6 =
+            std::array::from_fn(|i| std::array::from_fn(|j| ((3 * i + 5 * j) % 7) as f64 - 2.5));
         std::array::from_fn(|i| {
-            std::array::from_fn(|j| (0..6).map(|k| a[k][i] * a[k][j]).sum::<f64>() + if i == j { 1.0 } else { 0.0 })
+            std::array::from_fn(|j| {
+                (0..6).map(|k| a[k][i] * a[k][j]).sum::<f64>() + if i == j { 1.0 } else { 0.0 }
+            })
         })
     }
 
     fn quadratic(information: &Mat6, x: &[f64; 6]) -> f64 {
-        (0..6).map(|i| (0..6).map(|j| x[i] * information[i][j] * x[j]).sum::<f64>()).sum()
+        (0..6)
+            .map(|i| (0..6).map(|j| x[i] * information[i][j] * x[j]).sum::<f64>())
+            .sum()
     }
 
     /// A small world correction δ = (ω, τ) to an alignment moves its closure edge's residual to r, with
@@ -252,7 +264,10 @@ mod relative_icp_tests {
             let back = mat3::transpose(&rt);
             (
                 mat3::mat_mul(&back, &mat3::mat_mul(r, &rs)),
-                mat3::mat_vec(&back, &mat3::sub(&mat3::add(&mat3::mat_vec(r, &ps), t), &pt)),
+                mat3::mat_vec(
+                    &back,
+                    &mat3::sub(&mat3::add(&mat3::mat_vec(r, &ps), t), &pt),
+                ),
             )
         };
         let (rm, tm) = measure(&rc, &tc);
@@ -271,11 +286,18 @@ mod relative_icp_tests {
             variances: [1.0; 6],
             noise: None,
         };
-        let source = (mat3::mat_mul(&rt, &rm2), mat3::add(&pt, &mat3::mat_vec(&rt, &tm2)));
-        let residual = crate::solve::residuals::edge_residual(&edge, (&rt, &pt), (&source.0, &source.1));
+        let source = (
+            mat3::mat_mul(&rt, &rm2),
+            mat3::add(&pt, &mat3::mat_vec(&rt, &tm2)),
+        );
+        let residual =
+            crate::solve::residuals::edge_residual(&edge, (&rt, &pt), (&source.0, &source.1));
         let world = information();
         let want = quadratic(&world, &delta);
-        let got = quadratic(&super::closure_information(&world, (&rt, &pt), (&rm, &tm)), &residual);
+        let got = quadratic(
+            &super::closure_information(&world, (&rt, &pt), (&rm, &tm)),
+            &residual,
+        );
         assert!((got - want).abs() < 1e-4 * want, "{got:e} vs {want:e}");
     }
 
@@ -294,25 +316,43 @@ mod relative_icp_tests {
         let mut stored = encoded.clone();
         relative_icp(&mut stored, (&rs, &ps), (&rt, &pt), true);
         let (rg, pg) = (rot([0.1, 1.0, 0.3], 0.9), [40.0, -25.0, 7.0]);
-        let moved = |r: &Mat3, p: &Vec3| (mat3::mat_mul(&rg, r), mat3::add(&mat3::mat_vec(&rg, p), &pg));
+        let moved = |r: &Mat3, p: &Vec3| {
+            (
+                mat3::mat_mul(&rg, r),
+                mat3::add(&mat3::mat_vec(&rg, p), &pg),
+            )
+        };
         let ((rs2, ps2), (rt2, pt2)) = (moved(&rs, &ps), moved(&rt, &pt));
         let mut replayed = stored.clone();
         relative_icp(&mut replayed, (&rs2, &ps2), (&rt2, &pt2), false);
-        let decoded = |v: &[f64]| -> Mat6 { std::array::from_fn(|i| std::array::from_fn(|j| v[18 + 6 * i + j])) };
+        let decoded = |v: &[f64]| -> Mat6 {
+            std::array::from_fn(|i| std::array::from_fn(|j| v[18 + 6 * i + j]))
+        };
         let measurement = |v: &[f64], rs: &Mat3, ps: &Vec3, rt: &Mat3, pt: &Vec3| {
             let r: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| v[1 + 3 * i + j]));
             let back = mat3::transpose(rt);
             (
                 mat3::mat_mul(&back, &mat3::mat_mul(&r, rs)),
-                mat3::mat_vec(&back, &mat3::sub(&mat3::add(&mat3::mat_vec(&r, ps), &[v[10], v[11], v[12]]), pt)),
+                mat3::mat_vec(
+                    &back,
+                    &mat3::sub(
+                        &mat3::add(&mat3::mat_vec(&r, ps), &[v[10], v[11], v[12]]),
+                        pt,
+                    ),
+                ),
             )
         };
         let before = measurement(&encoded, &rs, &ps, &rt, &pt);
         let after = measurement(&replayed, &rs2, &ps2, &rt2, &pt2);
-        let want = super::closure_information(&decoded(&encoded), (&rt, &pt), (&before.0, &before.1));
-        let got = super::closure_information(&decoded(&replayed), (&rt2, &pt2), (&after.0, &after.1));
+        let want =
+            super::closure_information(&decoded(&encoded), (&rt, &pt), (&before.0, &before.1));
+        let got =
+            super::closure_information(&decoded(&replayed), (&rt2, &pt2), (&after.0, &after.1));
         for (w, g) in want.iter().flatten().zip(got.iter().flatten()) {
-            assert!((w - g).abs() < 1e-9 * w.abs().max(1.0), "{want:?} vs {got:?}");
+            assert!(
+                (w - g).abs() < 1e-9 * w.abs().max(1.0),
+                "{want:?} vs {got:?}"
+            );
         }
     }
 }

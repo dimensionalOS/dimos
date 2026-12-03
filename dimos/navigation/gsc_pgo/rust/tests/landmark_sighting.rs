@@ -14,11 +14,9 @@
 
 //! `solve_with_priors` landmark sightings correct a drifting closure-free square: rough-range bearings, or one tag pose.
 
-use dimos_gsc_pgo::solve::{
-    solve_with_priors, Edge, GncBentState, LandmarkSighting, SolveConfig,
-};
-use dimos_gsc_pgo::solve::landmarks::known_inverse;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::solve::landmarks::known_inverse;
+use dimos_gsc_pgo::solve::{solve_with_priors, Edge, GncBentState, LandmarkSighting, SolveConfig};
 
 mod common;
 use common::{noise, odometry, truth, N};

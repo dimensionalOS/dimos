@@ -142,7 +142,9 @@ impl GscPgo {
                 let (keyframe, moved) = self.nearest_keyframe(time)?;
                 // planar_pose_graph: seen from the keyframe's level frame
                 let (rotation, position, information) = match self.keyframe_tilts.get(keyframe) {
-                    Some(tilt) => crate::solve::landmarks::leveled(tilt, &rotation, &position, &information),
+                    Some(tilt) => {
+                        crate::solve::landmarks::leveled(tilt, &rotation, &position, &information)
+                    }
                     None => (rotation, position, information),
                 };
                 let landmark = ids.iter().position(|&i| i == id).unwrap_or_else(|| {
@@ -173,8 +175,8 @@ mod tests {
     use std::sync::Arc;
 
     use crate::gsc_pgo::{CloudWithPose, Config, GscPgo, Mode, PoseWithTime};
-    use crate::solve::landmarks::LandmarkSighting;
     use crate::mat3;
+    use crate::solve::landmarks::LandmarkSighting;
 
     /// Republishing sighting 3 replaces its factor: one sighting of the landmark in the solve, at the newer position.
     #[test]
@@ -191,7 +193,10 @@ mod tests {
         for k in 0..20 {
             let mut pose = PoseWithTime::new(mat3::identity(), [k as f64, 0.0, 0.0]);
             pose.set_time(k, 0);
-            pgo.add_key_pose(&CloudWithPose { cloud: None::<Arc<Vec<[f32; 3]>>>, pose });
+            pgo.add_key_pose(&CloudWithPose {
+                cloud: None::<Arc<Vec<[f32; 3]>>>,
+                pose,
+            });
             pgo.update();
         }
         let covariance = [[0.0025, 0.0, 0.0], [0.0, 0.0025, 0.0], [0.0, 0.0, 0.0025]];
@@ -199,10 +204,24 @@ mod tests {
             LandmarkSighting::point(0, 0, [1.0, 0.0, 0.0], covariance),
             LandmarkSighting::point(0, 0, [1.0, 2.0, 0.0], covariance),
         );
-        pgo.replace_landmark_factor(3, 10.0, 7, older.rotation, older.position, older.information);
+        pgo.replace_landmark_factor(
+            3,
+            10.0,
+            7,
+            older.rotation,
+            older.position,
+            older.information,
+        );
         pgo.finish();
         assert!(!pgo.unsolved());
-        pgo.replace_landmark_factor(3, 10.0, 7, newer.rotation, newer.position, newer.information);
+        pgo.replace_landmark_factor(
+            3,
+            10.0,
+            7,
+            newer.rotation,
+            newer.position,
+            newer.information,
+        );
         assert!(pgo.unsolved(), "a replacement needs a solve");
         pgo.finish();
         let (sightings, ids) = pgo.sightings();
@@ -210,7 +229,13 @@ mod tests {
         assert_eq!(sightings[0].position, newer.position);
         let &(landmark, _, at) = pgo.landmarks().first().expect("landmark solved");
         assert_eq!(landmark, 7);
-        let world = mat3::add(&pgo.key_poses().position(sightings[0].keyframe), &newer.position);
-        assert!(mat3::norm(&mat3::sub(&at, &world)) < 1e-6, "landmark at {at:?}, newer sighting puts it at {world:?}");
+        let world = mat3::add(
+            &pgo.key_poses().position(sightings[0].keyframe),
+            &newer.position,
+        );
+        assert!(
+            mat3::norm(&mat3::sub(&at, &world)) < 1e-6,
+            "landmark at {at:?}, newer sighting puts it at {world:?}"
+        );
     }
 }

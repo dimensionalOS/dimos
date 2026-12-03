@@ -62,7 +62,10 @@ fn scan(world: &[Vec3], yaw: f64, at: Vec3, time: f64) -> CloudWithPose {
         .collect();
     let mut pose = PoseWithTime::new(mat3::rot_z(yaw), at);
     pose.set_time(time.floor() as i32, (time.fract() * 1e9).round() as u32);
-    CloudWithPose { cloud: Some(Arc::new(cloud)), pose }
+    CloudWithPose {
+        cloud: Some(Arc::new(cloud)),
+        pose,
+    }
 }
 
 /// Three times round the 6 m square from (-3, -3), 0.1 m a scan, live (fast mode, the closure search stepped on keyframes);
@@ -75,7 +78,13 @@ fn walk() -> (GscPgo, Vec<Vec3>, (f64, Vec3, f64)) {
         closure_min_occupancy: 0,
         ..Config::default()
     });
-    let corners: [[f64; 2]; 5] = [[-3.0, -3.0], [3.0, -3.0], [3.0, 3.0], [-3.0, 3.0], [-3.0, -3.0]];
+    let corners: [[f64; 2]; 5] = [
+        [-3.0, -3.0],
+        [3.0, -3.0],
+        [3.0, 3.0],
+        [-3.0, 3.0],
+        [-3.0, -3.0],
+    ];
     let mut time = 0.0;
     let mut last = (0.0, [-3.0, -3.0, 0.5], 0.0);
     for leg in corners.windows(2).cycle().take(3 * 4) {

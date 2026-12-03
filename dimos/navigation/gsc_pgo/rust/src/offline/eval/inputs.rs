@@ -22,8 +22,10 @@ pub(crate) fn csv_rows(path: &PathBuf) -> Result<Vec<(String, Vec<f64>)>, String
     text.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .map(|line| {
-            let v: Result<Vec<f64>, String> =
-                line.split(',').map(|x| x.trim().parse::<f64>().map_err(|e| format!("{line}: {e}"))).collect();
+            let v: Result<Vec<f64>, String> = line
+                .split(',')
+                .map(|x| x.trim().parse::<f64>().map_err(|e| format!("{line}: {e}")))
+                .collect();
             Ok((line.to_string(), v?))
         })
         .collect()
@@ -31,7 +33,15 @@ pub(crate) fn csv_rows(path: &PathBuf) -> Result<Vec<(String, Vec<f64>)>, String
 
 /// A `--landmark-sightings` row: when the module would get it, its sighting id (None: never replaced), time, landmark,
 /// body-frame rotation, position and information.
-pub(crate) type LandmarkSightingRow = (f64, Option<u64>, f64, u64, [[f64; 3]; 3], [f64; 3], [[f64; 6]; 6]);
+pub(crate) type LandmarkSightingRow = (
+    f64,
+    Option<u64>,
+    f64,
+    u64,
+    [[f64; 3]; 3],
+    [f64; 3],
+    [[f64; 6]; 6],
+);
 
 /// The sightings of a `--landmark-sightings` file, in the order the module would get them.
 pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSightingRow>, String> {
@@ -66,7 +76,15 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
                 ))
             }
         };
-        sightings.push((published, sighting, v[0], v[1] as u64, rotation, position, information));
+        sightings.push((
+            published,
+            sighting,
+            v[0],
+            v[1] as u64,
+            rotation,
+            position,
+            information,
+        ));
     }
     // stable: a sighting's republishes keep their file order
     sightings.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -93,9 +111,7 @@ pub(crate) fn rotation_vector(w: [f64; 3]) -> [[f64; 3]; 3] {
 pub(crate) type WorldPositionFix = (f64, u32, [f64; 3], [f64; 3], [[f64; 3]; 3]);
 
 /// The fixes of a `--world-positions` file, in time order.
-pub(crate) fn read_world_positions(
-    path: &PathBuf,
-) -> Result<Vec<WorldPositionFix>, String> {
+pub(crate) fn read_world_positions(path: &PathBuf) -> Result<Vec<WorldPositionFix>, String> {
     let mut fixes = Vec::new();
     for (line, v) in csv_rows(path)? {
         if v.len() != 17 {

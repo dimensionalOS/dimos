@@ -92,7 +92,10 @@ fn scale_mat(m: &Mat3, k: f64) -> Mat3 {
 
 impl Sums {
     fn of(starts: &[Vec3], ends: &[Vec3]) -> Sums {
-        starts.iter().zip(ends).fold(Sums::default(), |sums, (s, e)| sums.with(s, e, 1.0))
+        starts
+            .iter()
+            .zip(ends)
+            .fold(Sums::default(), |sums, (s, e)| sums.with(s, e, 1.0))
     }
     fn with(self, start: &Vec3, end: &Vec3, sign: f64) -> Sums {
         Sums {
@@ -104,7 +107,10 @@ impl Sums {
         }
     }
     fn centroids(&self) -> (Vec3, Vec3) {
-        (mat3::scale(&self.starts, 1.0 / self.n), mat3::scale(&self.ends, 1.0 / self.n))
+        (
+            mat3::scale(&self.starts, 1.0 / self.n),
+            mat3::scale(&self.ends, 1.0 / self.n),
+        )
     }
     /// The ends' covariance about their mean.
     fn end_spread(&self) -> Mat3 {
@@ -115,7 +121,9 @@ impl Sums {
     fn rigid_fit(&self) -> (Mat3, Vec3) {
         let (sc, ec) = self.centroids();
         let s = mat3::sub_mat(&self.cross, &scale_mat(&outer(&sc, &ec), self.n));
-        let (xx, xy, xz, yx, yy, yz, zx, zy, zz) = (s[0][0], s[0][1], s[0][2], s[1][0], s[1][1], s[1][2], s[2][0], s[2][1], s[2][2]);
+        let (xx, xy, xz, yx, yy, yz, zx, zy, zz) = (
+            s[0][0], s[0][1], s[0][2], s[1][0], s[1][1], s[1][2], s[2][0], s[2][1], s[2][2],
+        );
         let horn = [
             [xx + yy + zz, yz - zy, zx - xz, xy - yx],
             [yz - zy, xx - yy - zz, xy + yx, zx + xz],
@@ -124,7 +132,8 @@ impl Sums {
         ];
         // eigenvalues ascending, eigenvectors in columns: the largest one's is the quaternion [w, x, y, z]
         let (_, vectors) = mat3::jacobi_eigen::<4>(horn);
-        let rotation = mat3::rotation_from_quat(&[vectors[0][3], vectors[1][3], vectors[2][3], vectors[3][3]]);
+        let rotation =
+            mat3::rotation_from_quat(&[vectors[0][3], vectors[1][3], vectors[2][3], vectors[3][3]]);
         (rotation, mat3::sub(&ec, &mat3::mat_vec(&rotation, &sc)))
     }
 }
@@ -161,7 +170,8 @@ pub(crate) fn member_shares(starts: &[Vec3], ends: &[Vec3], noise: &Mat3) -> Vec
             let (_, mean) = others.centroids();
             let spread = mat3::add_mat(&others.end_spread(), noise);
             let predicted = mat3::add(&mat3::mat_vec(&rotation, &starts[i]), &translation);
-            log_normal(&mat3::sub(&ends[i], &predicted), noise) - log_normal(&mat3::sub(&ends[i], &mean), &spread)
+            log_normal(&mat3::sub(&ends[i], &predicted), noise)
+                - log_normal(&mat3::sub(&ends[i], &mean), &spread)
         })
         .collect()
 }
@@ -170,7 +180,13 @@ impl GscPgo {
     /// Commonality's passes, committed loops, wall seconds, and each judged loop's wall seconds (`closure_commonality`).
     pub fn commonality_stats(&self) -> (usize, usize, f64, &[f32], &[u32]) {
         let c = &self.commonality;
-        (c.passes, c.committed_total, c.seconds, &c.call_seconds, &c.call_buffer)
+        (
+            c.passes,
+            c.committed_total,
+            c.seconds,
+            &c.call_seconds,
+            &c.call_buffer,
+        )
     }
     /// Keyframe `k`'s odometry path length from the first keyframe (m).
     fn commonality_arc(&mut self, k: usize) -> f64 {
@@ -208,10 +224,18 @@ impl GscPgo {
         // estimate's drift over one scan reach of travel (the buffer's span), per axis
         let xy_drift = self.odometry_error_estimate_for_next_run().0[0][0];
         let variance = self.config.submap_resolution.powi(2) / 12.0 + xy_drift.powi(2) * reach;
-        let noise = [[variance, 0.0, 0.0], [0.0, variance, 0.0], [0.0, 0.0, variance]];
+        let noise = [
+            [variance, 0.0, 0.0],
+            [0.0, variance, 0.0],
+            [0.0, 0.0, variance],
+        ];
         let commonality = &mut self.commonality;
         commonality.furthest_arc = commonality.furthest_arc.max(arc);
-        while commonality.buffer.front().is_some_and(|j| j.arc < commonality.furthest_arc - reach) {
+        while commonality
+            .buffer
+            .front()
+            .is_some_and(|j| j.arc < commonality.furthest_arc - reach)
+        {
             commonality.buffer.pop_front();
         }
         commonality.buffer.push_back(Judged {
@@ -222,7 +246,10 @@ impl GscPgo {
             start: diag.source_xyz,
             end: mat3::add(&diag.source_xyz, &diag.innovation),
             evidence: diag.likelihood_ratio.max(0.0),
-            covariance: mat3::add_mat(&diag.innovation_covariance, &diag.closure_translation_covariance),
+            covariance: mat3::add_mat(
+                &diag.innovation_covariance,
+                &diag.closure_translation_covariance,
+            ),
             keep_rate: diag.keep_rate,
             confidence: diag.confidence,
             measurement,
@@ -233,7 +260,10 @@ impl GscPgo {
             .collect();
         let mut out = Vec::new();
         if window.len() >= 4 {
-            let starts: Vec<Vec3> = window.iter().map(|&j| commonality.buffer[j].start).collect();
+            let starts: Vec<Vec3> = window
+                .iter()
+                .map(|&j| commonality.buffer[j].start)
+                .collect();
             let ends: Vec<Vec3> = window.iter().map(|&j| commonality.buffer[j].end).collect();
             let shares = member_shares(&starts, &ends, &noise);
             let bonus: f64 = shares.iter().map(|s| s.max(0.0)).sum();
@@ -242,7 +272,10 @@ impl GscPgo {
             let (rotation, translation) = rigid_fit(&starts, &ends);
             let newest = commonality.buffer.back().expect("just pushed");
             let start = newest.start;
-            let moved = mat3::sub(&mat3::add(&mat3::mat_vec(&rotation, &start), &translation), &start);
+            let moved = mat3::sub(
+                &mat3::add(&mat3::mat_vec(&rotation, &start), &translation),
+                &start,
+            );
             let z = crate::yank_gate::yank_stdevs(&moved, &newest.covariance);
             let bar = crate::yank_gate::place_cost(&self.config, z, newest.keep_rate);
             if evidence + bonus >= bar {
@@ -262,9 +295,14 @@ impl GscPgo {
         commonality.call_seconds.push(seconds as f32);
         commonality.call_buffer.push(window.len() as u32);
         let costs = &self.config.deterministic_config;
-        let estimate =
-            costs.commonality_scans_fixed_overhead + costs.commonality_scans_per_buffer_loop * window.len() as f64;
-        self.record_job_ratio("commonality", seconds, estimate, vec![("buffer_loops", window.len() as f64)]);
+        let estimate = costs.commonality_scans_fixed_overhead
+            + costs.commonality_scans_per_buffer_loop * window.len() as f64;
+        self.record_job_ratio(
+            "commonality",
+            seconds,
+            estimate,
+            vec![("buffer_loops", window.len() as f64)],
+        );
         out
     }
     /// Commit a loop commonality admitted like any closure that passed the gate.
@@ -274,9 +312,22 @@ impl GscPgo {
         };
         self.closure_diagnostics[member.diagnostic].commonality_committed = true;
         let confidence = member.confidence.clamp(0.0, 1.0);
-        self.push_edge(member.source_id, member.target_id, ClosureEdgeState::Committed, confidence, f64::NAN);
+        self.push_edge(
+            member.source_id,
+            member.target_id,
+            ClosureEdgeState::Committed,
+            confidence,
+            f64::NAN,
+        );
         self.committed_stats = Some((confidence, f64::NAN));
-        self.commit_closure_with_noise(member.source_id, member.target_id, rotation, translation, score, noise);
+        self.commit_closure_with_noise(
+            member.source_id,
+            member.target_id,
+            rotation,
+            translation,
+            score,
+            noise,
+        );
     }
 }
 
@@ -288,8 +339,17 @@ mod tests {
     fn rigid_fit_recovers_a_turn_and_shift() {
         let rotation = mat3::rotation_from_quat(&[0.9, 0.1, -0.2, 0.3]);
         let shift = [4.0, -2.0, 0.5];
-        let starts: Vec<Vec3> = vec![[0.0, 0.0, 0.0], [3.0, 1.0, 0.0], [1.0, 4.0, 1.0], [-2.0, 2.0, 3.0], [5.0, -1.0, 2.0]];
-        let ends: Vec<Vec3> = starts.iter().map(|s| mat3::add(&mat3::mat_vec(&rotation, s), &shift)).collect();
+        let starts: Vec<Vec3> = vec![
+            [0.0, 0.0, 0.0],
+            [3.0, 1.0, 0.0],
+            [1.0, 4.0, 1.0],
+            [-2.0, 2.0, 3.0],
+            [5.0, -1.0, 2.0],
+        ];
+        let ends: Vec<Vec3> = starts
+            .iter()
+            .map(|s| mat3::add(&mat3::mat_vec(&rotation, s), &shift))
+            .collect();
         let (r, t) = rigid_fit(&starts, &ends);
         for i in 0..3 {
             assert!((t[i] - shift[i]).abs() < 1e-9);
@@ -301,12 +361,35 @@ mod tests {
 
     #[test]
     fn leave_one_out_sums_match_refitting_the_others() {
-        let starts: Vec<Vec3> = (0..9).map(|i| [300.0 + i as f64 * 1.3, -120.0 + (i * i) as f64 * 0.2, 0.1 * i as f64]).collect();
-        let ends: Vec<Vec3> = starts.iter().enumerate().map(|(i, s)| [s[0] + 40.0 + 0.3 * (i % 2) as f64, s[1] - 12.0, s[2] + 0.05 * i as f64]).collect();
+        let starts: Vec<Vec3> = (0..9)
+            .map(|i| {
+                [
+                    300.0 + i as f64 * 1.3,
+                    -120.0 + (i * i) as f64 * 0.2,
+                    0.1 * i as f64,
+                ]
+            })
+            .collect();
+        let ends: Vec<Vec3> = starts
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                [
+                    s[0] + 40.0 + 0.3 * (i % 2) as f64,
+                    s[1] - 12.0,
+                    s[2] + 0.05 * i as f64,
+                ]
+            })
+            .collect();
         for i in 0..starts.len() {
-            let (s, e): (Vec<Vec3>, Vec<Vec3>) = (0..starts.len()).filter(|&j| j != i).map(|j| (starts[j], ends[j])).unzip();
+            let (s, e): (Vec<Vec3>, Vec<Vec3>) = (0..starts.len())
+                .filter(|&j| j != i)
+                .map(|j| (starts[j], ends[j]))
+                .unzip();
             let direct = Sums::of(&s, &e).rigid_fit();
-            let removed = Sums::of(&starts, &ends).with(&starts[i], &ends[i], -1.0).rigid_fit();
+            let removed = Sums::of(&starts, &ends)
+                .with(&starts[i], &ends[i], -1.0)
+                .rigid_fit();
             for a in 0..3 {
                 assert!((direct.1[a] - removed.1[a]).abs() < 1e-6);
                 for b in 0..3 {
@@ -322,25 +405,51 @@ mod tests {
     fn commonality_cost() {
         let noise = [[1e-3, 0.0, 0.0], [0.0, 1e-3, 0.0], [0.0, 0.0, 1e-3]];
         for n in [8usize, 32, 128, 512] {
-            let starts: Vec<Vec3> = (0..n).map(|i| [i as f64 * 0.1, (i % 7) as f64, 0.0]).collect();
-            let ends: Vec<Vec3> = starts.iter().enumerate().map(|(i, s)| [s[0] + 40.0, s[1] + (i % 3) as f64, 0.1]).collect();
+            let starts: Vec<Vec3> = (0..n)
+                .map(|i| [i as f64 * 0.1, (i % 7) as f64, 0.0])
+                .collect();
+            let ends: Vec<Vec3> = starts
+                .iter()
+                .enumerate()
+                .map(|(i, s)| [s[0] + 40.0, s[1] + (i % 3) as f64, 0.1])
+                .collect();
             let started = std::time::Instant::now();
             let rounds = 200;
             for _ in 0..rounds {
                 std::hint::black_box(member_shares(&starts, &ends, &noise));
                 std::hint::black_box(rigid_fit(&starts, &ends));
             }
-            println!("buffer {n}: {:.3} ms per judged loop", started.elapsed().as_secs_f64() * 1e3 / rounds as f64);
+            println!(
+                "buffer {n}: {:.3} ms per judged loop",
+                started.elapsed().as_secs_f64() * 1e3 / rounds as f64
+            );
         }
     }
 
     #[test]
     fn parallel_strings_share_and_a_spiderweb_does_not() {
         let noise = [[1e-3, 0.0, 0.0], [0.0, 1e-3, 0.0], [0.0, 0.0, 1e-3]];
-        let starts: Vec<Vec3> = (0..8).map(|i| [i as f64, 0.1 * (i % 3) as f64, 0.0]).collect();
-        let bundle: Vec<Vec3> = starts.iter().map(|s| mat3::add(s, &[0.0, 30.0, 0.0])).collect();
-        assert!(member_shares(&starts, &bundle, &noise).iter().all(|&s| s > 0.0));
-        let web: Vec<Vec3> = (0..8).map(|i| [37.0 * ((i * 7) % 5) as f64, -23.0 * ((i * 3) % 4) as f64, 0.0]).collect();
-        assert!(member_shares(&starts, &web, &noise).iter().all(|&s| s <= 0.0));
+        let starts: Vec<Vec3> = (0..8)
+            .map(|i| [i as f64, 0.1 * (i % 3) as f64, 0.0])
+            .collect();
+        let bundle: Vec<Vec3> = starts
+            .iter()
+            .map(|s| mat3::add(s, &[0.0, 30.0, 0.0]))
+            .collect();
+        assert!(member_shares(&starts, &bundle, &noise)
+            .iter()
+            .all(|&s| s > 0.0));
+        let web: Vec<Vec3> = (0..8)
+            .map(|i| {
+                [
+                    37.0 * ((i * 7) % 5) as f64,
+                    -23.0 * ((i * 3) % 4) as f64,
+                    0.0,
+                ]
+            })
+            .collect();
+        assert!(member_shares(&starts, &web, &noise)
+            .iter()
+            .all(|&s| s <= 0.0));
     }
 }

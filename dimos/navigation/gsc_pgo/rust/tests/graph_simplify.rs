@@ -15,9 +15,9 @@
 //! `graph_simplify` on a small synthetic run: a drifting robot laps a square six times with closures from truth; the
 //! simplified graph (far fewer nodes) keeps every true closure and puts the keyframes close to where the full graph does.
 
-use dimos_gsc_pgo::solve::Noise;
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3;
+use dimos_gsc_pgo::solve::Noise;
 
 /// (keyframe poses, keyframe count, solve nodes) of a cloud-less run of six laps of a 12 m square.
 fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
@@ -46,7 +46,11 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
     let (mut x, mut y, mut yaw) = (0.0f64, 0.0f64, 0.0f64);
     let (mut ox, mut oy, mut oyaw) = (0.0f64, 0.0f64, 0.0f64);
     for step in 0..6 * 160 {
-        let turn = if step % 40 == 39 { std::f64::consts::FRAC_PI_2 } else { 0.0 };
+        let turn = if step % 40 == 39 {
+            std::f64::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
         x += 0.3 * yaw.cos();
         y += 0.3 * yaw.sin();
         yaw += turn;
@@ -77,7 +81,15 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
             // a fit that knows its heading to 1 mrad and its position to 3 cm (a scalar variance on every component
             // would state the heading as loose as the position, and simplify carries that through each offset's lever)
             let covariance = std::array::from_fn(|i| {
-                std::array::from_fn(|j| if i != j { 0.0 } else if i < 3 { 1e-6 } else { 1e-3 })
+                std::array::from_fn(|j| {
+                    if i != j {
+                        0.0
+                    } else if i < 3 {
+                        1e-6
+                    } else {
+                        1e-3
+                    }
+                })
             });
             pgo.commit_closure_with_noise(
                 n - 1,
@@ -91,7 +103,11 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
         pgo.wait_for_due_solve();
     }
     pgo.finish();
-    let kept = pgo.committed_closures().iter().filter(|c| c.gnc_weight > 0.5).count();
+    let kept = pgo
+        .committed_closures()
+        .iter()
+        .filter(|c| c.gnc_weight > 0.5)
+        .count();
     // GNC gives up a 1 - closure_gnc_inlier_probability share of closures that match their covariance, and no more
     let committed = pgo.committed_closures().len();
     let allowed = (1.0 - Config::default().closure_gnc_inlier_probability) * committed as f64;
@@ -100,8 +116,15 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
         "simplify {simplify}: {} of {committed} closures from the truth rejected, {allowed} allowed",
         committed - kept
     );
-    let poses = (0..pgo.key_poses().len()).map(|k| pgo.key_poses().position(k)).collect();
-    (poses, pgo.key_poses().len(), pgo.simplify_stats().solve_nodes, truth)
+    let poses = (0..pgo.key_poses().len())
+        .map(|k| pgo.key_poses().position(k))
+        .collect();
+    (
+        poses,
+        pgo.key_poses().len(),
+        pgo.simplify_stats().solve_nodes,
+        truth,
+    )
 }
 
 #[test]
@@ -109,17 +132,28 @@ fn a_simplified_graph_solves_close_to_the_full_one() {
     let (full, keyframes, _, truth) = run(false);
     let (simplified, simplified_keyframes, nodes, _) = run(true);
     let worst = |poses: &[[f64; 3]]| {
-        poses.iter().zip(&truth).map(|(p, t)| (p[0] - t[0]).hypot(p[1] - t[1])).fold(0.0, f64::max)
+        poses
+            .iter()
+            .zip(&truth)
+            .map(|(p, t)| (p[0] - t[0]).hypot(p[1] - t[1]))
+            .fold(0.0, f64::max)
     };
     let (worst_full, worst_simplified) = (worst(&full), worst(&simplified));
     let median = |poses: &[[f64; 3]]| {
-        let mut e: Vec<f64> = poses.iter().zip(&truth).map(|(p, t)| (p[0] - t[0]).hypot(p[1] - t[1])).collect();
+        let mut e: Vec<f64> = poses
+            .iter()
+            .zip(&truth)
+            .map(|(p, t)| (p[0] - t[0]).hypot(p[1] - t[1]))
+            .collect();
         e.sort_by(f64::total_cmp);
         e[e.len() / 2]
     };
     let (median_full, median_simplified) = (median(&full), median(&simplified));
     assert_eq!(keyframes, simplified_keyframes);
-    assert!(nodes * 2 < keyframes, "{nodes} nodes for {keyframes} keyframes");
+    assert!(
+        nodes * 2 < keyframes,
+        "{nodes} nodes for {keyframes} keyframes"
+    );
     let largest = full
         .iter()
         .zip(&simplified)
@@ -129,6 +163,9 @@ fn a_simplified_graph_solves_close_to_the_full_one() {
         "{nodes} nodes for {keyframes} keyframes; vs truth median {median_full:.3} / {median_simplified:.3} m, worst \
          {worst_full:.3} / {worst_simplified:.3} m (full / simplified); largest difference {largest:.3} m"
     );
-    assert!(median_simplified < 0.08, "median vs truth {median_simplified} m simplified");
+    assert!(
+        median_simplified < 0.08,
+        "median vs truth {median_simplified} m simplified"
+    );
     assert!(largest < 0.5, "largest difference {largest} m");
 }

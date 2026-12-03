@@ -16,7 +16,9 @@
 //! source scan onto the target submap, its fitness and likelihood ratio).
 
 use fit_information::fit_information;
-pub(crate) use fit_information::{closure_noise, fit_structure, fit_structure_on, quantization_floor, weakest_translation_sd};
+pub(crate) use fit_information::{
+    closure_noise, fit_structure, fit_structure_on, quantization_floor, weakest_translation_sd,
+};
 pub use fit_information::{FitStructure, FIT_STRUCTURE_LADDER};
 pub(crate) use likelihood::least_spread_direction;
 
@@ -126,7 +128,8 @@ impl FitnessGate {
         if independent == 0 {
             return f64::NEG_INFINITY;
         }
-        self.variance * crate::solve::landmarks::chi2_inverse(self.probability, 3 * independent) / independent as f64
+        self.variance * crate::solve::landmarks::chi2_inverse(self.probability, 3 * independent)
+            / independent as f64
     }
     /// Whether a fit passes: its overlapping points' mean squared distance is within `bound`.
     pub fn passes(&self, icp: &IcpResult) -> bool {
@@ -136,7 +139,10 @@ impl FitnessGate {
 
 /// Overlapping points closer than the inlier distance can pair with each other's targets, so they share their errors:
 /// each occupied cell of that size is one independent measurement (as `fit_information` counts them).
-fn independent_inliers<'a>(points: impl Iterator<Item = &'a [f32; 3]>, inlier_squared_distance: f64) -> usize {
+fn independent_inliers<'a>(
+    points: impl Iterator<Item = &'a [f32; 3]>,
+    inlier_squared_distance: f64,
+) -> usize {
     let cell = inlier_squared_distance.sqrt();
     if !(cell > 0.0) {
         return points.count();
@@ -188,7 +194,10 @@ pub fn icp_with_early_stop(
     let mut settled_best: Option<f64> = None;
     let mut converged = false;
     let (mut iterations, mut stop) = (0u32, IcpStop::Diverged);
-    let final_distance = params.inlier_squared_distance.sqrt().min(params.max_correspondence_distance);
+    let final_distance = params
+        .inlier_squared_distance
+        .sqrt()
+        .min(params.max_correspondence_distance);
     let mut distance = params.max_correspondence_distance;
     let mut limit = (distance * distance) as f32;
     let mut previous_mse = f64::MAX;
@@ -218,7 +227,8 @@ pub fn icp_with_early_stop(
         .sqrt();
     // the f32 resolution of the placed points: ε32 x their RMS distance from the origin
     let placed_centroid = mat3::add(&mat3::mat_vec(&rotation, &centroid), &translation);
-    let rounding = f32::EPSILON as f64 * (mat3::norm(&placed_centroid).powi(2) + spread * spread).sqrt();
+    let rounding =
+        f32::EPSILON as f64 * (mat3::norm(&placed_centroid).powi(2) + spread * spread).sqrt();
     if !source.is_empty() && !target.is_empty() {
         for iteration in 1..=params.max_iterations {
             iterations = iteration as u32;
@@ -256,7 +266,8 @@ pub fn icp_with_early_stop(
             )) + turn * spread;
             let mse = pairs.iter().map(|p| p.2 as f64).sum::<f64>() / pairs.len() as f64;
             let settled = step_motion < params.settled_motion;
-            let fixed_point = step_motion <= rounding || (previous_mse - mse).abs() <= f32::EPSILON as f64 * previous_mse;
+            let fixed_point = step_motion <= rounding
+                || (previous_mse - mse).abs() <= f32::EPSILON as f64 * previous_mse;
             if distance > final_distance {
                 if iteration == params.max_iterations {
                     stop = IcpStop::MaxIterations;
@@ -283,7 +294,8 @@ pub fn icp_with_early_stop(
                 } else {
                     inliers.iter().map(|p| p.2 as f64).sum::<f64>() / inliers.len() as f64
                 };
-                let improvement = previous_fitness.map_or(0.0, |previous| (previous - latest).max(0.0));
+                let improvement =
+                    previous_fitness.map_or(0.0, |previous| (previous - latest).max(0.0));
                 // NaN: settled this step, no improvement since yet (f64::max takes the other side of a NaN)
                 settled_best = match (settled, settled_best) {
                     (false, _) => None,
@@ -295,9 +307,15 @@ pub fn icp_with_early_stop(
                 let stuck = |best: f64| {
                     let reachable = latest - best * remaining;
                     // the bound is only found for a fit that could stop
-                    reachable > gate.bound(independent_inliers(inliers.iter().map(|p| &p.0), params.inlier_squared_distance))
+                    reachable
+                        > gate.bound(independent_inliers(
+                            inliers.iter().map(|p| &p.0),
+                            params.inlier_squared_distance,
+                        ))
                 };
-                if settled_best.is_some_and(|best| !best.is_nan() && latest < f64::MAX && stuck(best)) {
+                if settled_best
+                    .is_some_and(|best| !best.is_nan() && latest < f64::MAX && stuck(best))
+                {
                     stop = IcpStop::EarlyStop;
                     break;
                 }
@@ -309,7 +327,11 @@ pub fn icp_with_early_stop(
             }
             if iteration == params.max_iterations {
                 converged = settled;
-                stop = if settled { IcpStop::Settled } else { IcpStop::MaxIterations };
+                stop = if settled {
+                    IcpStop::Settled
+                } else {
+                    IcpStop::MaxIterations
+                };
                 break;
             }
             previous_mse = mse;
@@ -363,12 +385,27 @@ pub fn icp_thinned(
     resolution: f64,
 ) -> IcpResult {
     if resolution <= 0.0 {
-        return icp_with_early_stop(source, target, tree, rotation, translation, params, fitness_gate);
+        return icp_with_early_stop(
+            source,
+            target,
+            tree,
+            rotation,
+            translation,
+            params,
+            fitness_gate,
+        );
     }
     let thin = crate::pointcloud::voxel_downsample(target, resolution);
     let thin_tree = crate::pointcloud::KdTree::build(&thin);
-    let mut result =
-        icp_with_early_stop(source, &thin, &thin_tree, rotation, translation, params, fitness_gate);
+    let mut result = icp_with_early_stop(
+        source,
+        &thin,
+        &thin_tree,
+        rotation,
+        translation,
+        params,
+        fitness_gate,
+    );
     (result.fitness, result.overlap, result.independent) = fit_quality(
         &transform_cloud(source, &result.rotation, &result.translation),
         tree,
@@ -580,7 +617,10 @@ mod fitness_gate_tests {
     /// One point's bound is the inlier gate's χ²₃ quantile; more points tighten it toward the mean 3σ² and never under.
     #[test]
     fn the_bound_tends_to_the_expected_mean_square() {
-        let gate = FitnessGate { variance: 0.004, probability: 0.95 };
+        let gate = FitnessGate {
+            variance: 0.004,
+            probability: 0.95,
+        };
         let single = 0.004 * crate::solve::landmarks::chi2_inverse(0.95, 3);
         assert!((gate.bound(1) - single).abs() < 1e-12);
         let mut previous = gate.bound(1);
@@ -592,7 +632,11 @@ mod fitness_gate_tests {
         // large n: the mean of 3n unit-variance squares is within ~1.645 sd (sqrt(2 / 3n)) of 1
         let n = 5000;
         let expected = 3.0 * 0.004 * (1.0 + 1.6449 * (2.0 / (3.0 * n as f64)).sqrt());
-        assert!((gate.bound(n) - expected).abs() < 2e-3 * expected, "{} vs {expected}", gate.bound(n));
+        assert!(
+            (gate.bound(n) - expected).abs() < 2e-3 * expected,
+            "{} vs {expected}",
+            gate.bound(n)
+        );
         assert_eq!(gate.bound(0), f64::NEG_INFINITY);
     }
 
@@ -600,10 +644,15 @@ mod fitness_gate_tests {
     #[test]
     fn correct_fits_pass_at_the_stated_probability() {
         let (sigma, n) = (0.02f64, 40);
-        let gate = FitnessGate { variance: sigma * sigma, probability: 0.95 };
+        let gate = FitnessGate {
+            variance: sigma * sigma,
+            probability: 0.95,
+        };
         let mut state = 99u64;
         let mut uniform = move || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((state >> 11) as f64 + 0.5) / (1u64 << 53) as f64
         };
         let trials = 4000;
@@ -612,7 +661,9 @@ mod fitness_gate_tests {
             // n independent 3-D gaps, Box-Muller per axis
             let mean_square = (0..3 * n)
                 .map(|_| {
-                    let g = (-2.0 * uniform().ln()).sqrt() * (2.0 * std::f64::consts::PI * uniform()).cos() * sigma;
+                    let g = (-2.0 * uniform().ln()).sqrt()
+                        * (2.0 * std::f64::consts::PI * uniform()).cos()
+                        * sigma;
                     g * g
                 })
                 .sum::<f64>()
@@ -626,12 +677,21 @@ mod fitness_gate_tests {
     /// Overlapping points within one inlier-distance cell count once; points in separate cells count each.
     #[test]
     fn points_sharing_a_cell_are_one_measurement() {
-        let points = [[0.01f32, 0.01, 0.01], [0.05, 0.02, 0.03], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]];
+        let points = [
+            [0.01f32, 0.01, 0.01],
+            [0.05, 0.02, 0.03],
+            [0.5, 0.0, 0.0],
+            [0.0, 0.5, 0.0],
+        ];
         assert_eq!(independent_inliers(points.iter(), 0.1f64.powi(2)), 3);
         // fit_quality counts only the overlapping ones: half the source is far from the target
         let target: Vec<[f32; 3]> = points.to_vec();
         let tree = KdTree::build(&target);
-        let source: Vec<[f32; 3]> = points.iter().copied().chain([[5.0, 5.0, 5.0], [9.0, 9.0, 9.0]]).collect();
+        let source: Vec<[f32; 3]> = points
+            .iter()
+            .copied()
+            .chain([[5.0, 5.0, 5.0], [9.0, 9.0, 9.0]])
+            .collect();
         let (_, overlap, independent) = fit_quality(&source, &tree, 0.1f64.powi(2));
         assert!((overlap - 4.0 / 6.0).abs() < 1e-12);
         assert_eq!(independent, 3);
@@ -647,7 +707,9 @@ mod coarse_to_fine_tests {
     fn corner(step: f32, size: f32, seed: u64) -> Vec<[f32; 3]> {
         let mut state = seed;
         let mut jitter = move || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((state >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.02
         };
         let n = (size / step) as usize;
@@ -701,13 +763,29 @@ mod coarse_to_fine_tests {
                     point_to_plane,
                     settled_motion: 0.01,
                 };
-                let fit = icp(&source, &target, &tree, &seed_rotation, &seed_translation, &params);
+                let fit = icp(
+                    &source,
+                    &target,
+                    &tree,
+                    &seed_rotation,
+                    &seed_translation,
+                    &params,
+                );
                 assert!(fit.converged, "{point_to_plane} {inlier}: {:?}", fit.stop);
-                (mat3::norm(&fit.translation), mat3::rotation_angle(&fit.rotation).to_degrees())
+                (
+                    mat3::norm(&fit.translation),
+                    mat3::rotation_angle(&fit.rotation).to_degrees(),
+                )
             };
             let (one_stage, staged) = (fit(4.0), fit(0.04));
-            assert!(one_stage.0 > 0.2 && one_stage.1 > 2.0, "{point_to_plane}: one stage {one_stage:?}");
-            assert!(staged.0 < 0.05 && staged.1 < 0.5, "{point_to_plane}: coarse to fine {staged:?}");
+            assert!(
+                one_stage.0 > 0.2 && one_stage.1 > 2.0,
+                "{point_to_plane}: one stage {one_stage:?}"
+            );
+            assert!(
+                staged.0 < 0.05 && staged.1 < 0.5,
+                "{point_to_plane}: coarse to fine {staged:?}"
+            );
         }
     }
 }

@@ -77,16 +77,39 @@ fn heap_mb() -> f64 {
 fn routes() -> Vec<Vec<[f64; 2]>> {
     vec![
         vec![[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]],
-        vec![[0.0, 0.0], [20.0, 0.0], [20.0, 30.0], [40.0, 30.0], [40.0, 15.0], [0.0, 15.0]],
+        vec![
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 30.0],
+            [40.0, 30.0],
+            [40.0, 15.0],
+            [0.0, 15.0],
+        ],
         vec![[0.0, 0.0], [0.0, 30.0], [40.0, 30.0], [40.0, 0.0]],
-        vec![[0.0, 0.0], [10.0, 10.0], [30.0, 10.0], [30.0, 20.0], [10.0, 20.0], [0.0, 30.0], [0.0, 0.0]],
+        vec![
+            [0.0, 0.0],
+            [10.0, 10.0],
+            [30.0, 10.0],
+            [30.0, 20.0],
+            [10.0, 20.0],
+            [0.0, 30.0],
+            [0.0, 0.0],
+        ],
     ]
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let hours: f64 = args.get(1).and_then(|a| a.parse().ok()).expect("usage: long_run <hours> [overlay]");
-    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let hours: f64 = args
+        .get(1)
+        .and_then(|a| a.parse().ok())
+        .expect("usage: long_run <hours> [overlay]");
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let report_s = flag("--report-minutes").map_or(30.0, |m| m.parse::<f64>().unwrap()) * 60.0;
     let mut rng = Rng(flag("--seed").map_or(0x9E3779B97F4A7C15, |s| s.parse().unwrap()));
     let mut config_json = serde_json::to_value(Config::default()).unwrap();
@@ -98,7 +121,10 @@ fn main() {
     }
     let config: Config = serde_json::from_value(config_json).unwrap();
     // the stated drift stands as the lidar range would set it
-    let config = Config { odometry_error_estimate_from_lidar_range: false, ..config };
+    let config = Config {
+        odometry_error_estimate_from_lidar_range: false,
+        ..config
+    };
     let mut pgo = GscPgo::new(config.clone());
     pgo.set_wait_for_due_jobs(true);
 
@@ -114,7 +140,10 @@ fn main() {
                     a[1] + f * (b[1] - a[1]) + 0.05 * rng.normal(),
                     h as f64 * 0.4,
                 ];
-                world.entry(((p[0] / 5.0).floor() as i64, (p[1] / 5.0).floor() as i64)).or_default().push(p);
+                world
+                    .entry(((p[0] / 5.0).floor() as i64, (p[1] / 5.0).floor() as i64))
+                    .or_default()
+                    .push(p);
             }
         }
     };
@@ -154,7 +183,8 @@ fn main() {
             }
         }
         let want = dy.atan2(dx);
-        let turn = (want - gt[2] + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+        let turn = (want - gt[2] + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
         let turn = turn.clamp(-0.8 / rate, 0.8 / rate);
         let step = speed / rate;
         gt[2] += turn;
@@ -187,7 +217,10 @@ fn main() {
         }
         let mut pose = PoseWithTime::new(mat3::rot_z(odom_yaw), [odom_xy[0], odom_xy[1], 0.0]);
         pose.set_time(time as i32, ((time.fract()) * 1e9) as u32);
-        if pgo.add_key_pose(&CloudWithPose { cloud: Some(Arc::new(cloud)), pose }) {
+        if pgo.add_key_pose(&CloudWithPose {
+            cloud: Some(Arc::new(cloud)),
+            pose,
+        }) {
             keyframe_truth.push(gt);
             let n = pgo.key_poses().len();
             // scan-context lookup as the search would do it (the ICP half is not run)
@@ -198,7 +231,13 @@ fn main() {
                 let here = keyframe_truth[n - 1];
                 let target = (0..n - 60)
                     .filter(|&k| !pgo.key_poses().is_removed(k))
-                    .map(|k| (((keyframe_truth[k][0] - here[0]).hypot(keyframe_truth[k][1] - here[1])), k))
+                    .map(|k| {
+                        (
+                            ((keyframe_truth[k][0] - here[0])
+                                .hypot(keyframe_truth[k][1] - here[1])),
+                            k,
+                        )
+                    })
                     .filter(|&(d, _)| d < 2.0)
                     .min_by(|a, b| a.partial_cmp(b).unwrap());
                 if let Some((_, target)) = target {
@@ -235,7 +274,11 @@ fn main() {
             let stats = pgo.simplify_stats();
             let mean = |v: &mut dyn Iterator<Item = f64>| {
                 let (s, c) = v.fold((0.0, 0usize), |(s, c), x| (s + x, c + 1));
-                if c > 0 { s / c as f64 } else { f64::NAN }
+                if c > 0 {
+                    s / c as f64
+                } else {
+                    f64::NAN
+                }
             };
             let line = serde_json::json!({
                 "hours": data_s / 3600.0,

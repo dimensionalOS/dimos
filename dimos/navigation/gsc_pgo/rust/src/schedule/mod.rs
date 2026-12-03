@@ -103,7 +103,10 @@ impl GscPgo {
             .iter_mut()
             .filter(|(_, tally)| tally.jobs_since_warning > 0)
             .map(|(kind, tally)| {
-                let line = format!("{kind} {} of {}", tally.overshoots_since_warning, tally.jobs_since_warning);
+                let line = format!(
+                    "{kind} {} of {}",
+                    tally.overshoots_since_warning, tally.jobs_since_warning
+                );
                 tally.jobs_since_warning = 0;
                 tally.overshoots_since_warning = 0;
                 line
@@ -174,7 +177,8 @@ impl GscPgo {
             _ => f64::NAN,
         };
         if estimate_raw_scans > 0.0 && (seconds * rate).is_finite() {
-            self.job_ratios.push((kind, seconds * rate / estimate_raw_scans));
+            self.job_ratios
+                .push((kind, seconds * rate / estimate_raw_scans));
         }
         self.timing_records.push(TimingRecord {
             kind,
@@ -195,23 +199,41 @@ impl GscPgo {
             }
             for (field, value) in coefficients {
                 let slot = match field {
-                    "fast_match_scans_fixed_overhead" => &mut suggested.fast_match_scans_fixed_overhead,
+                    "fast_match_scans_fixed_overhead" => {
+                        &mut suggested.fast_match_scans_fixed_overhead
+                    }
                     "fast_match_scans_per_keyframe" => &mut suggested.fast_match_scans_per_keyframe,
                     "fast_match_scans_per_point" => &mut suggested.fast_match_scans_per_point,
-                    "fast_match_scans_per_source_point" => &mut suggested.fast_match_scans_per_source_point,
-                    "look_alike_count_scans_per_candidate" => &mut suggested.look_alike_count_scans_per_candidate,
-                    "look_alike_count_scans_per_place_check" => &mut suggested.look_alike_count_scans_per_place_check,
-                    "verification_scans_fixed_overhead" => &mut suggested.verification_scans_fixed_overhead,
+                    "fast_match_scans_per_source_point" => {
+                        &mut suggested.fast_match_scans_per_source_point
+                    }
+                    "look_alike_count_scans_per_candidate" => {
+                        &mut suggested.look_alike_count_scans_per_candidate
+                    }
+                    "look_alike_count_scans_per_place_check" => {
+                        &mut suggested.look_alike_count_scans_per_place_check
+                    }
+                    "verification_scans_fixed_overhead" => {
+                        &mut suggested.verification_scans_fixed_overhead
+                    }
                     "verification_scans_per_round" => &mut suggested.verification_scans_per_round,
-                    "verification_scans_per_round_point" => &mut suggested.verification_scans_per_round_point,
+                    "verification_scans_per_round_point" => {
+                        &mut suggested.verification_scans_per_round_point
+                    }
                     "solve_scans_scale" => &mut suggested.solve_scans_scale,
-                    "solve_closure_free_scans_scale" => &mut suggested.solve_closure_free_scans_scale,
+                    "solve_closure_free_scans_scale" => {
+                        &mut suggested.solve_closure_free_scans_scale
+                    }
                     "merge_scans_per_keyframe" => &mut suggested.merge_scans_per_keyframe,
                     "pressure_scans_fixed_overhead" => &mut suggested.pressure_scans_fixed_overhead,
                     "pressure_scans_per_keyframe" => &mut suggested.pressure_scans_per_keyframe,
                     "pressure_scans_per_closure" => &mut suggested.pressure_scans_per_closure,
-                    "commonality_scans_fixed_overhead" => &mut suggested.commonality_scans_fixed_overhead,
-                    "commonality_scans_per_buffer_loop" => &mut suggested.commonality_scans_per_buffer_loop,
+                    "commonality_scans_fixed_overhead" => {
+                        &mut suggested.commonality_scans_fixed_overhead
+                    }
+                    "commonality_scans_per_buffer_loop" => {
+                        &mut suggested.commonality_scans_per_buffer_loop
+                    }
                     _ => continue,
                 };
                 *slot = value;
@@ -229,39 +251,116 @@ impl GscPgo {
     }
     pub fn runtime_profile(&self) -> Vec<RuntimeProfileRow> {
         let largest = |values: Vec<f64>| -> f64 {
-            values.into_iter().filter(|v| v.is_finite()).max_by(f64::total_cmp).unwrap_or(f64::NAN)
+            values
+                .into_iter()
+                .filter(|v| v.is_finite())
+                .max_by(f64::total_cmp)
+                .unwrap_or(f64::NAN)
         };
         let c = &self.config;
         let groups: [ProfileGroup; 7] = [
-            ("fast_match", vec![
-                ("fast_match_scans_fixed_overhead", c.deterministic_config.fast_match_scans_fixed_overhead),
-                ("fast_match_scans_per_keyframe", c.deterministic_config.fast_match_scans_per_keyframe),
-                ("fast_match_scans_per_point", c.deterministic_config.fast_match_scans_per_point),
-                ("fast_match_scans_per_source_point", c.deterministic_config.fast_match_scans_per_source_point),
-            ]),
-            ("look_alike_count", vec![
-                ("look_alike_count_scans_per_candidate", c.deterministic_config.look_alike_count_scans_per_candidate),
-                ("look_alike_count_scans_per_place_check", c.deterministic_config.look_alike_count_scans_per_place_check),
-            ]),
-            ("verification", vec![
-                ("verification_scans_fixed_overhead", c.deterministic_config.verification_scans_fixed_overhead),
-                ("verification_scans_per_round", c.deterministic_config.verification_scans_per_round),
-                ("verification_scans_per_round_point", c.deterministic_config.verification_scans_per_round_point),
-            ]),
-            ("solve", vec![
-                ("solve_scans_scale", c.deterministic_config.solve_scans_scale),
-                ("solve_closure_free_scans_scale", c.deterministic_config.solve_closure_free_scans_scale),
-            ]),
-            ("merge", vec![("merge_scans_per_keyframe", c.deterministic_config.merge_scans_per_keyframe)]),
-            ("pressure", vec![
-                ("pressure_scans_fixed_overhead", c.deterministic_config.pressure_scans_fixed_overhead),
-                ("pressure_scans_per_keyframe", c.deterministic_config.pressure_scans_per_keyframe),
-                ("pressure_scans_per_closure", c.deterministic_config.pressure_scans_per_closure),
-            ]),
-            ("commonality", vec![
-                ("commonality_scans_fixed_overhead", c.deterministic_config.commonality_scans_fixed_overhead),
-                ("commonality_scans_per_buffer_loop", c.deterministic_config.commonality_scans_per_buffer_loop),
-            ]),
+            (
+                "fast_match",
+                vec![
+                    (
+                        "fast_match_scans_fixed_overhead",
+                        c.deterministic_config.fast_match_scans_fixed_overhead,
+                    ),
+                    (
+                        "fast_match_scans_per_keyframe",
+                        c.deterministic_config.fast_match_scans_per_keyframe,
+                    ),
+                    (
+                        "fast_match_scans_per_point",
+                        c.deterministic_config.fast_match_scans_per_point,
+                    ),
+                    (
+                        "fast_match_scans_per_source_point",
+                        c.deterministic_config.fast_match_scans_per_source_point,
+                    ),
+                ],
+            ),
+            (
+                "look_alike_count",
+                vec![
+                    (
+                        "look_alike_count_scans_per_candidate",
+                        c.deterministic_config.look_alike_count_scans_per_candidate,
+                    ),
+                    (
+                        "look_alike_count_scans_per_place_check",
+                        c.deterministic_config
+                            .look_alike_count_scans_per_place_check,
+                    ),
+                ],
+            ),
+            (
+                "verification",
+                vec![
+                    (
+                        "verification_scans_fixed_overhead",
+                        c.deterministic_config.verification_scans_fixed_overhead,
+                    ),
+                    (
+                        "verification_scans_per_round",
+                        c.deterministic_config.verification_scans_per_round,
+                    ),
+                    (
+                        "verification_scans_per_round_point",
+                        c.deterministic_config.verification_scans_per_round_point,
+                    ),
+                ],
+            ),
+            (
+                "solve",
+                vec![
+                    (
+                        "solve_scans_scale",
+                        c.deterministic_config.solve_scans_scale,
+                    ),
+                    (
+                        "solve_closure_free_scans_scale",
+                        c.deterministic_config.solve_closure_free_scans_scale,
+                    ),
+                ],
+            ),
+            (
+                "merge",
+                vec![(
+                    "merge_scans_per_keyframe",
+                    c.deterministic_config.merge_scans_per_keyframe,
+                )],
+            ),
+            (
+                "pressure",
+                vec![
+                    (
+                        "pressure_scans_fixed_overhead",
+                        c.deterministic_config.pressure_scans_fixed_overhead,
+                    ),
+                    (
+                        "pressure_scans_per_keyframe",
+                        c.deterministic_config.pressure_scans_per_keyframe,
+                    ),
+                    (
+                        "pressure_scans_per_closure",
+                        c.deterministic_config.pressure_scans_per_closure,
+                    ),
+                ],
+            ),
+            (
+                "commonality",
+                vec![
+                    (
+                        "commonality_scans_fixed_overhead",
+                        c.deterministic_config.commonality_scans_fixed_overhead,
+                    ),
+                    (
+                        "commonality_scans_per_buffer_loop",
+                        c.deterministic_config.commonality_scans_per_buffer_loop,
+                    ),
+                ],
+            ),
         ];
         groups
             .into_iter()
@@ -274,7 +373,10 @@ impl GscPgo {
                     .collect();
                 let count = ratios.len();
                 let ratio = largest(ratios);
-                let suggested = coefficients.into_iter().map(|(field, value)| (field, value * ratio)).collect();
+                let suggested = coefficients
+                    .into_iter()
+                    .map(|(field, value)| (field, value * ratio))
+                    .collect();
                 (name, ratio, count, suggested)
             })
             .collect()

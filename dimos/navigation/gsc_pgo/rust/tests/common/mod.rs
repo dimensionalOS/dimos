@@ -15,8 +15,8 @@
 //! Shared synthetic trajectories and deterministic noise for the integration tests.
 #![allow(dead_code)]
 
-use dimos_gsc_pgo::solve::Edge;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::solve::Edge;
 
 pub const N: usize = 160;
 

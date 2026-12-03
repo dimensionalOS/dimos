@@ -294,7 +294,10 @@ pub(crate) mod tests {
         let rrt = mat_mul(&r, &transpose(&r));
         for (i, row) in rrt.iter().enumerate() {
             for (j, v) in row.iter().enumerate() {
-                assert!((v - if i == j { 1.0 } else { 0.0 }).abs() < 1e-14, "R R^T [{i}][{j}] = {v}");
+                assert!(
+                    (v - if i == j { 1.0 } else { 0.0 }).abs() < 1e-14,
+                    "R R^T [{i}][{j}] = {v}"
+                );
             }
         }
     }
@@ -312,7 +315,10 @@ pub(crate) mod tests {
     #[test]
     fn rotation_angle_matches_known_turns() {
         for angle in [1e-6, 0.004, 0.5, 2.0, 3.1] {
-            assert!((rotation_angle(&rot_z(angle)) - angle).abs() < 1e-12, "{angle}");
+            assert!(
+                (rotation_angle(&rot_z(angle)) - angle).abs() < 1e-12,
+                "{angle}"
+            );
         }
     }
 }

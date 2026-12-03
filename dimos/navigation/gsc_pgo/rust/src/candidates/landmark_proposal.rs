@@ -69,7 +69,9 @@ impl GscPgo {
             };
             // planar_pose_graph: seen from the keyframe's level frame
             let (_, position, information) = match self.keyframe_tilts.get(keyframe) {
-                Some(tilt) => crate::solve::landmarks::leveled(tilt, &rotation, &position, &information),
+                Some(tilt) => {
+                    crate::solve::landmarks::leveled(tilt, &rotation, &position, &information)
+                }
                 None => (rotation, position, information),
             };
             let full = crate::solve::landmarks::known_inverse(&information);

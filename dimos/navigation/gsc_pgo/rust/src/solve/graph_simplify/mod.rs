@@ -43,16 +43,19 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use crate::solve::{motion_variances, Edge, Solution};
 use crate::gsc_pgo::{Config, GscPgo};
 use crate::mat3::{self, Mat3, Vec3};
+use crate::solve::{motion_variances, Edge, Solution};
 use crate::store::{Appended, Closures, KeyFrames};
 
 /// A rigid pose (rotation, translation).
 pub type Pose = (Mat3, Vec3);
 
 pub fn compose(a: &Pose, b: &Pose) -> Pose {
-    (mat3::mat_mul(&a.0, &b.0), mat3::add(&mat3::mat_vec(&a.0, &b.1), &a.1))
+    (
+        mat3::mat_mul(&a.0, &b.0),
+        mat3::add(&mat3::mat_vec(&a.0, &b.1), &a.1),
+    )
 }
 
 pub fn invert(a: &Pose) -> Pose {
@@ -71,7 +74,12 @@ pub enum Placement {
     Node(usize),
     /// Rides node `node` at `offset` (its pose = node's pose * offset), known to within `spread`; `place` is the node of
     /// the kept keyframe it revisits (the per-pair closure cap counts by it).
-    Anchored { node: usize, offset: Pose, spread: Spread, place: usize },
+    Anchored {
+        node: usize,
+        offset: Pose,
+        spread: Spread,
+        place: usize,
+    },
 }
 
 /// How well a riding keyframe's offset is known: the odometry distance (m) and turn (rad) it was carried over from the
@@ -88,11 +96,21 @@ impl Spread {
     pub fn variances(&self, config: &Config) -> [f64; 6] {
         let [xy, z, yaw, tilt] = motion_variances(config, self.distance, self.turn);
         let (rotation, translation) = if self.frozen {
-            (config.graph_simplify_offset_sd_rad.powi(2), config.graph_simplify_offset_sd_m.powi(2))
+            (
+                config.graph_simplify_offset_sd_rad.powi(2),
+                config.graph_simplify_offset_sd_m.powi(2),
+            )
         } else {
             (0.0, 0.0)
         };
-        [tilt + rotation, tilt + rotation, yaw + rotation, xy + translation, xy + translation, z + translation]
+        [
+            tilt + rotation,
+            tilt + rotation,
+            yaw + rotation,
+            xy + translation,
+            xy + translation,
+            z + translation,
+        ]
     }
 }
 
@@ -139,8 +157,10 @@ impl FoldedEdge {
 
 /// Add `ends` frozen offsets' variances (rotation, then translation, in `Edge` order) to an edge's.
 fn add_offset_variances(variances: &mut [f64; 6], config: &Config, ends: u32) {
-    let (rotation, translation) =
-        (config.graph_simplify_offset_sd_rad.powi(2), config.graph_simplify_offset_sd_m.powi(2));
+    let (rotation, translation) = (
+        config.graph_simplify_offset_sd_rad.powi(2),
+        config.graph_simplify_offset_sd_m.powi(2),
+    );
     for (axis, variance) in variances.iter_mut().enumerate() {
         *variance += ends as f64 * if axis < 3 { rotation } else { translation };
     }
@@ -185,7 +205,10 @@ pub fn odometry_step(key_poses: &KeyFrames, from: usize, to: usize) -> (Pose, f6
     (
         (
             mat3::mat_mul(&back, &b.rotation_local),
-            mat3::mat_vec(&back, &mat3::sub(&b.translation_local, &a.translation_local)),
+            mat3::mat_vec(
+                &back,
+                &mat3::sub(&b.translation_local, &a.translation_local),
+            ),
         ),
         mat3::norm(&mat3::sub(&b.translation_local, &a.translation_local)),
         mat3::angular_distance(&a.rotation_local, &b.rotation_local),
@@ -226,15 +249,29 @@ impl GraphSimplify {
         place: Option<(usize, Pose)>,
         chain: Option<f64>,
     ) -> Placement {
-        let frozen = Spread { frozen: true, ..Spread::default() };
+        let frozen = Spread {
+            frozen: true,
+            ..Spread::default()
+        };
         let placement = match (kept, place) {
             (Some(node), _) => Placement::Node(node),
-            (None, Some((node, offset))) => Placement::Anchored { node, offset, spread: frozen, place: node },
+            (None, Some((node, offset))) => Placement::Anchored {
+                node,
+                offset,
+                spread: frozen,
+                place: node,
+            },
             (None, None) => unreachable!("a keyframe is kept or rides a place"),
         };
         let Some(walk) = self.walk else {
             let (node, offset) = placement.node_and_offset();
-            self.walk = Some(Walk { node, offset, distance: 0.0, turn: 0.0, anchored: kept.is_none() });
+            self.walk = Some(Walk {
+                node,
+                offset,
+                distance: 0.0,
+                turn: 0.0,
+                anchored: kept.is_none(),
+            });
             return placement;
         };
         let (step, distance, turn) = odometry_step(key_poses, k - 1, k);
@@ -244,22 +281,42 @@ impl GraphSimplify {
             // past fold_max_m of folded odometry the walk drops it and rides this keyframe's place (no edge): odometry
             // folded over a long revisit would claim far more than the drift model allows and outvote the closures
             let walk = if distance > fold_max_m {
-                Walk { node, offset, distance: 0.0, turn: 0.0, anchored: true }
+                Walk {
+                    node,
+                    offset,
+                    distance: 0.0,
+                    turn: 0.0,
+                    anchored: true,
+                }
             } else {
-                Walk { offset: reached, distance, turn, ..walk }
+                Walk {
+                    offset: reached,
+                    distance,
+                    turn,
+                    ..walk
+                }
             };
             self.walk = Some(walk);
             return Placement::Anchored {
                 place: node,
                 node: walk.node,
                 offset: walk.offset,
-                spread: Spread { distance: walk.distance, turn: walk.turn, frozen: walk.anchored },
+                spread: Spread {
+                    distance: walk.distance,
+                    turn: walk.turn,
+                    frozen: walk.anchored,
+                },
             };
         }
         let (node, offset) = placement.node_and_offset();
         let anchored = kept.is_none();
         if node == walk.node {
-            self.walk = Some(Walk { offset: reached, distance, turn, ..walk });
+            self.walk = Some(Walk {
+                offset: reached,
+                distance,
+                turn,
+                ..walk
+            });
             return placement;
         }
         // leaving the node: one edge from the entry node to this one over every step since entering, unless both ends are
@@ -275,7 +332,13 @@ impl GraphSimplify {
                 anchored_ends: walk.anchored as u32 + anchored as u32,
             });
         }
-        self.walk = Some(Walk { node, offset, distance: 0.0, turn: 0.0, anchored });
+        self.walk = Some(Walk {
+            node,
+            offset,
+            distance: 0.0,
+            turn: 0.0,
+            anchored,
+        });
         placement
     }
     /// The folded odometry of a solve over `keyframes` keyframes: kept edges, the walk into the frontier, the frontier chain.
@@ -294,7 +357,14 @@ impl GraphSimplify {
                     turn: walk.turn + turn,
                     anchored_ends: walk.anchored as u32,
                 }),
-                _ => edges.push(FoldedEdge { from: to - 1, to, relative: step, distance, turn, anchored_ends: 0 }),
+                _ => edges.push(FoldedEdge {
+                    from: to - 1,
+                    to,
+                    relative: step,
+                    distance,
+                    turn,
+                    anchored_ends: 0,
+                }),
             }
         }
         edges
@@ -302,7 +372,12 @@ impl GraphSimplify {
     /// Closures as node edges (closure index, edge); one riding a single node drops out, and once a pair of places (the
     /// kept keyframes the ends are or revisit) has `graph_simplify_closures_per_pair` (0 = no cap) closures, further
     /// folded ones wait out of the solve.
-    pub fn closures(&self, closures: &Closures, count: usize, config: &Config) -> Vec<(usize, Edge)> {
+    pub fn closures(
+        &self,
+        closures: &Closures,
+        count: usize,
+        config: &Config,
+    ) -> Vec<(usize, Edge)> {
         let per_pair = config.graph_simplify_closures_per_pair;
         let mut per: HashMap<(usize, usize), usize> = HashMap::new();
         (0..count)
@@ -322,18 +397,26 @@ impl GraphSimplify {
                     })
                     .collect();
                 let ends = spreads.len();
-                let place = |k: usize, node: usize| match (k < self.decided()).then(|| self.placements[k]) {
+                let place = |k: usize, node: usize| match (k < self.decided())
+                    .then(|| self.placements[k])
+                {
                     Some(Placement::Anchored { place, .. }) => place,
                     _ => node,
                 };
-                let (a, b) = (place(fixed.target_id, target), place(fixed.source_id, source));
+                let (a, b) = (
+                    place(fixed.target_id, target),
+                    place(fixed.source_id, source),
+                );
                 let taken = per.entry((a.min(b), a.max(b))).or_default();
                 if ends > 0 && per_pair > 0 && *taken >= per_pair {
                     return None;
                 }
                 *taken += 1;
                 let relative = compose(
-                    &compose(&target_offset, &(fixed.rotation_offset, fixed.translation_offset)),
+                    &compose(
+                        &target_offset,
+                        &(fixed.rotation_offset, fixed.translation_offset),
+                    ),
                     &invert(&source_offset),
                 );
                 // the closure's noise carried through the offsets: rotation R_B φ, translation R_A δt + R_A R_m [R_Bᵀ t_B]x φ
@@ -341,9 +424,13 @@ impl GraphSimplify {
                 let (a_rotation, b_rotation) = (target_offset.0, source_offset.0);
                 let lever = mat3::mat_mul(
                     &mat3::mat_mul(&a_rotation, &fixed.rotation_offset),
-                    &mat3::skew(&mat3::mat_vec(&mat3::transpose(&b_rotation), &source_offset.1)),
+                    &mat3::skew(&mat3::mat_vec(
+                        &mat3::transpose(&b_rotation),
+                        &source_offset.1,
+                    )),
                 );
-                let carried = crate::solve::blocks6(&b_rotation, &[[0.0; 3]; 3], &lever, &a_rotation);
+                let carried =
+                    crate::solve::blocks6(&b_rotation, &[[0.0; 3]; 3], &lever, &a_rotation);
                 let mut covariance = crate::solve::mat6_mul(
                     &crate::solve::mat6_mul(&carried, &fixed.noise.covariance),
                     &crate::solve::transpose6(&carried),
@@ -354,7 +441,10 @@ impl GraphSimplify {
                     }
                 }
                 let noise = crate::solve::Noise::from_covariance(&covariance)?;
-                Some((i, Edge::correlated(target, source, relative.0, relative.1, noise)))
+                Some((
+                    i,
+                    Edge::correlated(target, source, relative.0, relative.1, noise),
+                ))
             })
             .collect()
     }
@@ -401,7 +491,9 @@ impl Expansion {
     fn spread_runs(&self, poses: &mut [Pose]) {
         let decided = self.placements.len();
         let chained = |k: usize| match self.placements[k] {
-            Placement::Anchored { node, spread, .. } if !spread.frozen => Some((node, spread.distance)),
+            Placement::Anchored { node, spread, .. } if !spread.frozen => {
+                Some((node, spread.distance))
+            }
             _ => None,
         };
         let mut start = 0;
@@ -429,9 +521,17 @@ impl Expansion {
                 for (k, pose) in poses.iter_mut().enumerate().take(end + 1).skip(start) {
                     let f = chained(k).map_or(0.0, |(_, d)| d) / total.max(f64::EPSILON);
                     // a partial correction: nlerp from identity, translation scaled
-                    let q = [1.0 - f + f * sign * w, f * sign * x, f * sign * y, f * sign * z];
+                    let q = [
+                        1.0 - f + f * sign * w,
+                        f * sign * x,
+                        f * sign * y,
+                        f * sign * z,
+                    ];
                     let norm = q.iter().map(|v| v * v).sum::<f64>().sqrt();
-                    let partial = (mat3::mat_from_quat(&q.map(|v| v / norm)), mat3::scale(&gap.1, f));
+                    let partial = (
+                        mat3::mat_from_quat(&q.map(|v| v / norm)),
+                        mat3::scale(&gap.1, f),
+                    );
                     *pose = compose(&partial, pose);
                 }
             }
@@ -443,21 +543,27 @@ impl Expansion {
         let mut poses: Vec<Pose> = (0..self.keyframes)
             .map(|k| {
                 let (node, offset) = self.node(k);
-                compose(&(solution.rotations[node], solution.positions[node]), &offset)
+                compose(
+                    &(solution.rotations[node], solution.positions[node]),
+                    &offset,
+                )
             })
             .collect();
         self.spread_runs(&mut poses);
         let (rotations, positions): (Vec<Mat3>, Vec<Vec3>) = poses.into_iter().unzip();
         let covariance = std::mem::take(&mut solution.relative_position_covariance);
         if covariance.len() == solution.rotations.len() {
-            solution.relative_position_covariance =
-                (0..self.keyframes).map(|k| covariance[self.node(k).0]).collect();
+            solution.relative_position_covariance = (0..self.keyframes)
+                .map(|k| covariance[self.node(k).0])
+                .collect();
         }
         solution.rotations = rotations;
         solution.positions = positions;
         // a closure out of this solve keeps its last verdict
         let spread = |weights: &[f64]| -> Vec<f64> {
-            let mut all: Vec<f64> = (0..self.closure_count).map(|i| self.closures.weight(i)).collect();
+            let mut all: Vec<f64> = (0..self.closure_count)
+                .map(|i| self.closures.weight(i))
+                .collect();
             for (&index, &weight) in self.closure_index.iter().zip(weights) {
                 all[index] = weight;
             }
@@ -499,7 +605,9 @@ impl GscPgo {
         let localized = {
             let localizing = &self.simplify.localizing;
             let first = localizing.partition_point(|&end| end + localized_within < k);
-            localizing.get(first).is_some_and(|&end| end <= k + localized_within)
+            localizing
+                .get(first)
+                .is_some_and(|&end| end <= k + localized_within)
         };
         // the nearest keyframe kept on an older pass within the place radius
         let anchor = if localized && k > 0 {
@@ -529,7 +637,9 @@ impl GscPgo {
             Some(kept) => {
                 let node = match self.simplify.placements[kept] {
                     Placement::Node(node) => node,
-                    Placement::Anchored { .. } => unreachable!("only kept keyframes are in the place cells"),
+                    Placement::Anchored { .. } => {
+                        unreachable!("only kept keyframes are in the place cells")
+                    }
                 };
                 let offset = compose(&invert(&self.key_poses.global(kept)), &here);
                 let guard = self.key_poses.remove(k);
@@ -541,12 +651,21 @@ impl GscPgo {
             None => {
                 let node = self.simplify.kept.len();
                 self.simplify.kept.push(k);
-                self.simplify.cells.entry(cell(&here.1, radius)).or_default().push(k);
+                self.simplify
+                    .cells
+                    .entry(cell(&here.1, radius))
+                    .or_default()
+                    .push(k);
                 (Some(node), None)
             }
         };
-        let chain = self.config.graph_simplify_chain_odometry.then_some(self.config.graph_simplify_chain_fold_max_m);
-        let placement = self.simplify.place_next(&self.key_poses, k, kept, place, chain);
+        let chain = self
+            .config
+            .graph_simplify_chain_odometry
+            .then_some(self.config.graph_simplify_chain_fold_max_m);
+        let placement = self
+            .simplify
+            .place_next(&self.key_poses, k, kept, place, chain);
         self.simplify.placements.push(placement);
     }
     /// Free removed keyframes' clouds in removal order once no snapshot from before their removal is left.

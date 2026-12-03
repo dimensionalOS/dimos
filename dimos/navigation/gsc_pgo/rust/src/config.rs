@@ -423,13 +423,19 @@ impl Config {
             self.robot_calibration.lidar_range.validate()?;
         }
         if !(self.closure_yank_gate_width > 0.0) {
-            return Err(format!("closure_yank_gate_width must be > 0 (got {})", self.closure_yank_gate_width));
+            return Err(format!(
+                "closure_yank_gate_width must be > 0 (got {})",
+                self.closure_yank_gate_width
+            ));
         }
         if self.closure_likelihood_width_samples == 0 {
             return Err("closure_likelihood_width_samples must be > 0".to_string());
         }
         if !(self.scan_reach_share > 0.0 && self.scan_reach_share <= 1.0) {
-            return Err(format!("scan_reach_share must be in (0, 1] (got {})", self.scan_reach_share));
+            return Err(format!(
+                "scan_reach_share must be in (0, 1] (got {})",
+                self.scan_reach_share
+            ));
         }
         if !(self.barely_fail_uncertainty_range < 1.0) {
             return Err(format!(
@@ -444,30 +450,86 @@ impl Config {
             ));
         }
         let estimates = [
-            ("fast_match_scans_fixed_overhead", self.deterministic_config.fast_match_scans_fixed_overhead),
-            ("fast_match_scans_per_keyframe", self.deterministic_config.fast_match_scans_per_keyframe),
-            ("fast_match_scans_per_point", self.deterministic_config.fast_match_scans_per_point),
-            ("fast_match_scans_per_source_point", self.deterministic_config.fast_match_scans_per_source_point),
-            ("parallel_fit_width", self.deterministic_config.parallel_fit_width),
-            ("look_alike_count_scans_per_candidate", self.deterministic_config.look_alike_count_scans_per_candidate),
-            ("look_alike_count_scans_per_place_check", self.deterministic_config.look_alike_count_scans_per_place_check),
-            ("verification_scans_fixed_overhead", self.deterministic_config.verification_scans_fixed_overhead),
-            ("verification_scans_per_round", self.deterministic_config.verification_scans_per_round),
-            ("verification_scans_per_round_point", self.deterministic_config.verification_scans_per_round_point),
-            ("pressure_scans_fixed_overhead", self.deterministic_config.pressure_scans_fixed_overhead),
-            ("pressure_scans_per_keyframe", self.deterministic_config.pressure_scans_per_keyframe),
-            ("pressure_scans_per_closure", self.deterministic_config.pressure_scans_per_closure),
-            ("commonality_scans_fixed_overhead", self.deterministic_config.commonality_scans_fixed_overhead),
-            ("commonality_scans_per_buffer_loop", self.deterministic_config.commonality_scans_per_buffer_loop),
-            ("solve_scans_scale", self.deterministic_config.solve_scans_scale),
-            ("solve_closure_free_scans_scale", self.deterministic_config.solve_closure_free_scans_scale),
+            (
+                "fast_match_scans_fixed_overhead",
+                self.deterministic_config.fast_match_scans_fixed_overhead,
+            ),
+            (
+                "fast_match_scans_per_keyframe",
+                self.deterministic_config.fast_match_scans_per_keyframe,
+            ),
+            (
+                "fast_match_scans_per_point",
+                self.deterministic_config.fast_match_scans_per_point,
+            ),
+            (
+                "fast_match_scans_per_source_point",
+                self.deterministic_config.fast_match_scans_per_source_point,
+            ),
+            (
+                "parallel_fit_width",
+                self.deterministic_config.parallel_fit_width,
+            ),
+            (
+                "look_alike_count_scans_per_candidate",
+                self.deterministic_config
+                    .look_alike_count_scans_per_candidate,
+            ),
+            (
+                "look_alike_count_scans_per_place_check",
+                self.deterministic_config
+                    .look_alike_count_scans_per_place_check,
+            ),
+            (
+                "verification_scans_fixed_overhead",
+                self.deterministic_config.verification_scans_fixed_overhead,
+            ),
+            (
+                "verification_scans_per_round",
+                self.deterministic_config.verification_scans_per_round,
+            ),
+            (
+                "verification_scans_per_round_point",
+                self.deterministic_config.verification_scans_per_round_point,
+            ),
+            (
+                "pressure_scans_fixed_overhead",
+                self.deterministic_config.pressure_scans_fixed_overhead,
+            ),
+            (
+                "pressure_scans_per_keyframe",
+                self.deterministic_config.pressure_scans_per_keyframe,
+            ),
+            (
+                "pressure_scans_per_closure",
+                self.deterministic_config.pressure_scans_per_closure,
+            ),
+            (
+                "commonality_scans_fixed_overhead",
+                self.deterministic_config.commonality_scans_fixed_overhead,
+            ),
+            (
+                "commonality_scans_per_buffer_loop",
+                self.deterministic_config.commonality_scans_per_buffer_loop,
+            ),
+            (
+                "solve_scans_scale",
+                self.deterministic_config.solve_scans_scale,
+            ),
+            (
+                "solve_closure_free_scans_scale",
+                self.deterministic_config.solve_closure_free_scans_scale,
+            ),
         ];
         for (name, count) in [
             ("fast_match_workers", self.fast_match_workers),
             ("sc_buffer_size", self.sc_buffer_size),
             ("verification_workers", self.verification_workers),
             ("verification_buffer_slots", self.verification_buffer_slots),
-            ("solve_factorization_threads", self.solve_factorization_threads),
+            (
+                "solve_factorization_threads",
+                self.solve_factorization_threads,
+            ),
         ] {
             if count == 0 {
                 return Err(format!("{name} must be >= 1"));
@@ -614,7 +676,13 @@ mod config_tests {
     /// The learned odometry error estimate is only logged: the solve and the gates use the stated one.
     #[test]
     fn the_solve_and_gates_use_the_stated_odometry_error_estimate() {
-        let config = Config { learned_odometry_error_estimate_from_closures: true, ..Config::default() };
-        assert_eq!(crate::state::GscPgo::new(config).odometry_error_estimate(), [1.0; 4]);
+        let config = Config {
+            learned_odometry_error_estimate_from_closures: true,
+            ..Config::default()
+        };
+        assert_eq!(
+            crate::state::GscPgo::new(config).odometry_error_estimate(),
+            [1.0; 4]
+        );
     }
 }

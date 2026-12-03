@@ -17,8 +17,8 @@
 use std::sync::Arc;
 
 use dimos_gsc_pgo::gsc_pgo::{ClosureSources, CloudWithPose, Config, GscPgo, PoseWithTime};
-use dimos_gsc_pgo::solve::landmarks::LandmarkSighting;
 use dimos_gsc_pgo::mat3::{self, Vec3};
+use dimos_gsc_pgo::solve::landmarks::LandmarkSighting;
 
 const TAG: Vec3 = [-3.0, -4.5, 0.5];
 
@@ -139,7 +139,8 @@ fn inputs_only() -> Config {
         odometry_error_estimate_from_lidar_range: false,
         robot_calibration: dimos_gsc_pgo::gsc_pgo::RobotCalibration {
             odometry_error_estimate: dimos_gsc_pgo::gsc_pgo::OdometryErrorEstimateTable {
-                xy_per_sqrt_m: 0.05, yaw_per_sqrt_m: 0.01,
+                xy_per_sqrt_m: 0.05,
+                yaw_per_sqrt_m: 0.01,
                 ..Default::default()
             },
             ..Default::default()

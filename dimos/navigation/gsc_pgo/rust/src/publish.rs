@@ -17,10 +17,10 @@
 use std::io::Write;
 use std::path::Path;
 
-use crate::store::KeyFrames;
 use crate::gsc_pgo::{ClosureEdgeEvent, CLOSURE_EDGE_RECORD_BYTES};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::PointCloud;
+use crate::store::KeyFrames;
 use lcm_msgs::geometry_msgs::{Point, Quaternion};
 use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
@@ -167,7 +167,13 @@ pub fn build_new_keyframe_records(
     let mut data = Vec::with_capacity(range.len() * 64);
     for k in range {
         let kp = key_poses.get(k);
-        put_keyframe_record(&mut data, k, kp.time, &kp.rotation_local, &kp.translation_local);
+        put_keyframe_record(
+            &mut data,
+            k,
+            kp.time,
+            &kp.rotation_local,
+            &kp.translation_local,
+        );
         for v in key_poses.scan_box(k) {
             data.extend_from_slice(&v.to_le_bytes());
         }
@@ -177,11 +183,7 @@ pub fn build_new_keyframe_records(
 }
 
 /// pose_graph as packed records, one per keyframe at its current pose.
-pub fn build_pose_graph_records(
-    key_poses: &KeyFrames,
-    ts: f64,
-    frame_id: &str,
-) -> PointCloud2 {
+pub fn build_pose_graph_records(key_poses: &KeyFrames, ts: f64, frame_id: &str) -> PointCloud2 {
     let mut data = Vec::with_capacity(key_poses.len() * 40);
     for (i, kp) in key_poses.iter().enumerate() {
         put_keyframe_record(
@@ -213,7 +215,10 @@ pub fn build_loop_closure_records(
         }
     }
     let mut data = Vec::with_capacity(count * (POSE_CHANGE_RECORD_BYTES + 8));
-    for (record, partner) in changes.chunks_exact(POSE_CHANGE_RECORD_BYTES).zip(closed_with) {
+    for (record, partner) in changes
+        .chunks_exact(POSE_CHANGE_RECORD_BYTES)
+        .zip(closed_with)
+    {
         data.extend_from_slice(record);
         data.extend_from_slice(&version.to_le_bytes());
         data.extend_from_slice(&partner.to_le_bytes());
@@ -283,7 +288,8 @@ impl GraphOutputs {
                 .map(|c| (c.source_id, c.target_id))
                 .collect();
             self.closures_reported = closures.len();
-            let records = build_loop_closure_records(&changes, self.version, &closed_pairs, ts, frame_id);
+            let records =
+                build_loop_closure_records(&changes, self.version, &closed_pairs, ts, frame_id);
             out.loop_closure_event = Some((records, changes));
         }
         if pose_graph_requested {
@@ -302,7 +308,11 @@ pub struct HeardPoses {
 
 impl HeardPoses {
     pub fn new(min_shift_m: f64, min_turn_rad: f64) -> HeardPoses {
-        HeardPoses { poses: Vec::new(), min_shift_m, min_turn_rad }
+        HeardPoses {
+            poses: Vec::new(),
+            min_shift_m,
+            min_turn_rad,
+        }
     }
 
     /// Keyframes added since the last call: consumers hold their scans where the current offset put them.
@@ -320,7 +330,8 @@ impl HeardPoses {
             .any(|(kp, (rotation, translation))| {
                 let shift = mat3::sub(&kp.translation_global, translation);
                 let turn = mat3::mat_mul(&kp.rotation_global, &mat3::transpose(rotation));
-                mat3::norm(&shift) > self.min_shift_m || mat3::rotation_angle(&turn) > self.min_turn_rad
+                mat3::norm(&shift) > self.min_shift_m
+                    || mat3::rotation_angle(&turn) > self.min_turn_rad
             });
         if !moved {
             return None;
@@ -386,10 +397,7 @@ pub fn write_keyframes(path: &Path, key_poses: &KeyFrames) -> std::io::Result<()
 }
 
 /// Closure-edge events as packed records (see `ClosureEdgeEvent::put_record`).
-pub fn closure_edge_records(
-    events: &[ClosureEdgeEvent],
-    key_poses: &KeyFrames,
-) -> Vec<u8> {
+pub fn closure_edge_records(events: &[ClosureEdgeEvent], key_poses: &KeyFrames) -> Vec<u8> {
     let mut data = Vec::with_capacity(events.len() * CLOSURE_EDGE_RECORD_BYTES);
     for event in events {
         event.put_record(&mut data, key_poses);

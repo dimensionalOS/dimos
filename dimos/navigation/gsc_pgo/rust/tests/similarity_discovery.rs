@@ -189,12 +189,27 @@ fn look_alike_count_reports_candidates_scored_and_place_checks() {
     let query = make_descriptor(&synthetic_cloud(&config), &config);
     let ranking: Vec<(f32, usize)> = (0..3).map(|k| (0.0, k)).collect();
     let mut look_alikes = similarity_discovery::LookAlikes::new(ranking, 3);
-    let places = look_alikes.count_past(f64::INFINITY, &query, |_| std::sync::Arc::new(query.clone()), 0.5, |_, _| false);
+    let places = look_alikes.count_past(
+        f64::INFINITY,
+        &query,
+        |_| std::sync::Arc::new(query.clone()),
+        0.5,
+        |_, _| false,
+    );
     assert_eq!(places, 3);
     assert_eq!(look_alikes.work(), (3, 3));
     // one place: each later match is checked against it once and joins it
     let ranking: Vec<(f32, usize)> = (0..3).map(|k| (0.0, k)).collect();
     let mut one_place = similarity_discovery::LookAlikes::new(ranking, 3);
-    assert_eq!(one_place.count_past(f64::INFINITY, &query, |_| std::sync::Arc::new(query.clone()), 0.5, |_, _| true), 1);
+    assert_eq!(
+        one_place.count_past(
+            f64::INFINITY,
+            &query,
+            |_| std::sync::Arc::new(query.clone()),
+            0.5,
+            |_, _| true
+        ),
+        1
+    );
     assert_eq!(one_place.work(), (3, 2));
 }

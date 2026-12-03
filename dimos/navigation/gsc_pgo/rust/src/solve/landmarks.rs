@@ -100,7 +100,7 @@ impl Sighting {
         (0..6).map(|i| r[i] * ir[i]).sum()
     }
 
-/// The residual and its 6 x (6 + dims) Jacobian over [keyframe rotation, position, the landmark's last `dims` entries].
+    /// The residual and its 6 x (6 + dims) Jacobian over [keyframe rotation, position, the landmark's last `dims` entries].
     pub(crate) fn linearize(&self, state: &State, dims: usize) -> ([f64; 6], Vec<[f64; 12]>) {
         let k = self.keyframe;
         let (residual, jf, jt) = linearize_between(
@@ -124,7 +124,7 @@ impl Sighting {
         (residual, jacobian)
     }
 
-/// Fill entries (J column, J column, matrix row, matrix column): keyframe block (if free), landmark block (at `at`), cross.
+    /// Fill entries (J column, J column, matrix row, matrix column): keyframe block (if free), landmark block (at `at`), cross.
     pub(crate) fn entries(
         &self,
         slot: &[Option<usize>],
@@ -235,7 +235,9 @@ pub(crate) fn chi2_inverse(p: f64, dof: usize) -> f64 {
     // the CDF, the regularized lower incomplete gamma P(dof / 2, x / 2), with ln Γ(dof / 2) found once for the search
     let a = dof as f64 / 2.0;
     let ln_gamma = ln_gamma_half_integer(a);
-    crate::loop_overlap::chi2_inverse(p, |x| ln_regularized_gamma_with(a, x / 2.0, ln_gamma).0.exp())
+    crate::loop_overlap::chi2_inverse(p, |x| {
+        ln_regularized_gamma_with(a, x / 2.0, ln_gamma).0.exp()
+    })
 }
 
 /// ln Γ(a) for a positive multiple of ½, from Γ(1) = 1 or Γ(½) = √π by Γ(g + 1) = g Γ(g) (exact steps: g and a are
@@ -330,11 +332,26 @@ mod incomplete_gamma_tests {
     #[test]
     fn the_incomplete_gamma_matches_known_values() {
         // chi-square 0.95 quantiles for 1, 2, 3 and 6 dof (tables: 3.841459, 5.991465, 7.814728, 12.591587)
-        for (dof, quantile) in [(1, 3.841458820694124), (2, 5.991464547107979), (3, 7.814727903251178), (6, 12.591587243743977)] {
+        for (dof, quantile) in [
+            (1, 3.841458820694124),
+            (2, 5.991464547107979),
+            (3, 7.814727903251178),
+            (6, 12.591587243743977),
+        ] {
             let x = chi2_inverse(0.95, dof);
-            assert!((x - quantile).abs() < 1e-9 * quantile, "{dof}: {x} vs {quantile}");
+            assert!(
+                (x - quantile).abs() < 1e-9 * quantile,
+                "{dof}: {x} vs {quantile}"
+            );
         }
-        for (a, x) in [(0.5, 0.1), (1.5, 0.3), (1.5, 2.4), (1.5, 2.6), (3.0, 10.0), (1.5, 40.0)] {
+        for (a, x) in [
+            (0.5, 0.1),
+            (1.5, 0.3),
+            (1.5, 2.4),
+            (1.5, 2.6),
+            (3.0, 10.0),
+            (1.5, 40.0),
+        ] {
             let (ln_p, ln_q) = ln_regularized_gamma(a, x);
             assert!((ln_p.exp() + ln_q.exp() - 1.0).abs() < 1e-14, "{a} {x}");
         }

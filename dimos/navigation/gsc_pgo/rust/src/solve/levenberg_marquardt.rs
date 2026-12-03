@@ -52,7 +52,10 @@ pub(crate) struct Factor<'a> {
 
 impl Factor<'_> {
     /// Factor `hessian` (the pattern's sparsity), or None when it is not positive definite.
-    pub(crate) fn new<'a>(pattern: &'a Pattern, hessian: &SparseColMat<usize, f64>) -> Option<Factor<'a>> {
+    pub(crate) fn new<'a>(
+        pattern: &'a Pattern,
+        hessian: &SparseColMat<usize, f64>,
+    ) -> Option<Factor<'a>> {
         let symbolic = &pattern.cholesky;
         let mut values = vec![0.0; symbolic.len_val()];
         symbolic
@@ -77,7 +80,9 @@ impl Factor<'_> {
             Conj::No,
             rhs,
             self.pattern.par,
-            MemStack::new(&mut MemBuffer::new(symbolic.solve_in_place_scratch::<f64>(columns, self.pattern.par))),
+            MemStack::new(&mut MemBuffer::new(
+                symbolic.solve_in_place_scratch::<f64>(columns, self.pattern.par),
+            )),
         );
     }
 }
@@ -136,8 +141,13 @@ impl Pattern {
         let (symbolic, order) = SymbolicSparseColMat::try_new_from_indices(size, size, &indices)
             .expect("pose graph pattern");
         // faer's default symbolic LL^T (what `SymbolicLlt::try_new` builds), kept so each factorization picks its parallelism
-        let cholesky = factorize_symbolic_cholesky(symbolic.as_ref(), Side::Lower, Default::default(), Default::default())
-            .expect("pose graph ordering");
+        let cholesky = factorize_symbolic_cholesky(
+            symbolic.as_ref(),
+            Side::Lower,
+            Default::default(),
+            Default::default(),
+        )
+        .expect("pose graph ordering");
         let par = match std::num::NonZeroUsize::new(factorization_threads) {
             Some(threads) if threads.get() > 1 => Par::Rayon(threads),
             _ => Par::Seq,
@@ -312,7 +322,8 @@ pub(crate) fn levenberg_marquardt(
                 // Nielsen's update (MNT 2004 eq. 3.16): the damping follows the gain ratio ρ = actual / predicted
                 // decrease smoothly, held at ρ = ½, cut at most to a third as the model gets exact
                 let rho = decrease / predicted;
-                damping = (damping * (1.0f64 / 3.0).max(1.0 - (2.0 * rho - 1.0).powi(3))).max(LEAST_DAMPING);
+                damping = (damping * (1.0f64 / 3.0).max(1.0 - (2.0 * rho - 1.0).powi(3)))
+                    .max(LEAST_DAMPING);
                 growth = 2.0;
                 *state = trial;
                 // the stop: this step's drop is under `tolerance` x (cost + 1) of the cost it started from
@@ -358,9 +369,7 @@ pub(crate) fn normal_equations(
             // the (a, b) block of J^T W J is ja^T W jb
             let (ja, jb) = (jacobian(a), jacobian(b));
             for (i, j, row, col) in block_entries(slot_a, slot_b) {
-                let v: f64 = (0..6)
-                    .map(|k| ja[k][i] * w / divisor[k] * jb[k][j])
-                    .sum();
+                let v: f64 = (0..6).map(|k| ja[k][i] * w / divisor[k] * jb[k][j]).sum();
                 if row == col {
                     diagonal[row] += v;
                 }
@@ -451,7 +460,11 @@ pub(crate) fn normal_equations(
     }
     // planar: a held dof's rows and columns are cleared, so the step leaves it where it is
     if !pattern.held.is_empty() {
-        for (v, _) in values.iter_mut().zip(&pattern.held_entries).filter(|(_, &h)| h) {
+        for (v, _) in values
+            .iter_mut()
+            .zip(&pattern.held_entries)
+            .filter(|(_, &h)| h)
+        {
             *v = 0.0;
         }
         for (i, _) in pattern.held.iter().enumerate().filter(|(_, &h)| h) {

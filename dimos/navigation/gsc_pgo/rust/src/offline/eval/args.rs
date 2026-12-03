@@ -96,7 +96,9 @@ pub(crate) fn parse_args() -> Result<Args, String> {
             "--event-dump" => event_dump = Some(PathBuf::from(value()?)),
             "--live" => live = true,
             "--until-s" => until_s = value()?.parse().map_err(|e| format!("{e}"))?,
-            "--stationary-tail-s" => stationary_tail_s = value()?.parse().map_err(|e| format!("{e}"))?,
+            "--stationary-tail-s" => {
+                stationary_tail_s = value()?.parse().map_err(|e| format!("{e}"))?
+            }
             "--world-positions" => world_positions = Some(PathBuf::from(value()?)),
             "--landmark-sightings" => landmark_sightings = Some(PathBuf::from(value()?)),
             "--icp-cache-record" => {
@@ -132,7 +134,10 @@ pub(crate) fn parse_args() -> Result<Args, String> {
 }
 
 /// The single frame shared by every row, or an error if the frames disagree.
-pub(crate) fn unique_frame(frames: impl Iterator<Item = String>, what: &str) -> Result<String, String> {
+pub(crate) fn unique_frame(
+    frames: impl Iterator<Item = String>,
+    what: &str,
+) -> Result<String, String> {
     let mut seen: Vec<String> = Vec::new();
     for frame in frames {
         if !seen.contains(&frame) {
@@ -170,7 +175,9 @@ pub(crate) fn stated_odometry_error_estimate(odom_child_frame: &str) -> Option<[
                 ],
                 [
                     c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-                    c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad,
+                    c.robot_calibration
+                        .odometry_error_estimate
+                        .tilt_per_sqrt_rad,
                 ],
             ])
         }
@@ -219,7 +226,10 @@ pub(crate) fn load_config(
         .or_insert_with(|| serde_json::Value::Object(Default::default()))
         .as_object_mut()
         .ok_or("robot_calibration.odometry_error_estimate must be a JSON object")?;
-    let given = ODOMETRY_ERROR_ESTIMATE_KEYS.iter().flatten().any(|key| table.contains_key(*key));
+    let given = ODOMETRY_ERROR_ESTIMATE_KEYS
+        .iter()
+        .flatten()
+        .any(|key| table.contains_key(*key));
     match stated_odometry_error_estimate(odom_child_frame) {
         Some(drift) => {
             for (keys, values) in ODOMETRY_ERROR_ESTIMATE_KEYS.iter().zip(drift) {
@@ -252,7 +262,10 @@ pub(crate) fn load_config(
         &mut c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
         &mut c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
         &mut c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-        &mut c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad,
+        &mut c
+            .robot_calibration
+            .odometry_error_estimate
+            .tilt_per_sqrt_rad,
     ] {
         *term *= k;
     }

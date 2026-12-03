@@ -347,8 +347,7 @@ impl LookAlikes {
 impl crate::gsc_pgo::GscPgo {
     /// The newest keyframe a closure may close onto: its submap must leave out the source's own scan.
     pub(crate) fn newest_closure_target(&self) -> usize {
-        (self.key_poses.len() - 1)
-            .saturating_sub(self.config.target_half_range(1) + 1)
+        (self.key_poses.len() - 1).saturating_sub(self.config.target_half_range(1) + 1)
     }
     /// The nearest earlier closure target within `closure_search_radius`.
     pub(crate) fn search_by_position(&self) -> Option<usize> {
@@ -356,7 +355,9 @@ impl crate::gsc_pgo::GscPgo {
         (0..self.newest_closure_target())
             .map(|k| mat3::norm(&mat3::sub(&self.key_poses.position(k), &here)))
             .enumerate()
-            .filter(|&(k, d)| d <= self.config.closure_search_radius && !self.key_poses.is_removed(k))
+            .filter(|&(k, d)| {
+                d <= self.config.closure_search_radius && !self.key_poses.is_removed(k)
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
     }

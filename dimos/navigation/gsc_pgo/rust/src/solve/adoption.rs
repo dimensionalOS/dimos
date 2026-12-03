@@ -41,22 +41,23 @@ impl GscPgo {
         };
         self.note_overshoot("solve", schedule.overshoot);
         if schedule.overshoot {
-            self.overshoot_records.push(crate::schedule::OvershootRecord {
-                stage: "solve",
-                keyframe: solving.keyframes.saturating_sub(1),
-                data_time: schedule.dispatch_time,
-                inputs: vec![
-                    ("keyframes", solving.keyframes as f64),
-                    ("closures", solving.closures as f64),
-                    ("rejected", solving.rejected as f64),
-                    ("previous_gnc_rounds", solving.previous_gnc_rounds as f64),
-                ],
-                estimate_raw_scans: schedule.estimate_raw_scans,
-                hold_scans: schedule.estimate_scans,
-                measured_s: seconds,
-                spanned_s: schedule.due_time.unwrap_or(f64::NAN) - schedule.dispatch_time,
-                wait_s: join_wait_s,
-            });
+            self.overshoot_records
+                .push(crate::schedule::OvershootRecord {
+                    stage: "solve",
+                    keyframe: solving.keyframes.saturating_sub(1),
+                    data_time: schedule.dispatch_time,
+                    inputs: vec![
+                        ("keyframes", solving.keyframes as f64),
+                        ("closures", solving.closures as f64),
+                        ("rejected", solving.rejected as f64),
+                        ("previous_gnc_rounds", solving.previous_gnc_rounds as f64),
+                    ],
+                    estimate_raw_scans: schedule.estimate_raw_scans,
+                    hold_scans: schedule.estimate_scans,
+                    measured_s: seconds,
+                    spanned_s: schedule.due_time.unwrap_or(f64::NAN) - schedule.dispatch_time,
+                    wait_s: join_wait_s,
+                });
             self.solve_overshoots += 1;
             eprintln!(
                 "gsc_pgo: SOLVE OVERSHOOT #{}: the solve over {} keyframes took {seconds:.2}s, past the {:.2}s of data its estimate of {} scans spanned",
@@ -170,16 +171,17 @@ impl GscPgo {
             Vec::new()
         };
         // moved, not copied: the solve's covariances are not read after this
-        self.solved_relative_covariance =
-            Some((n - 1, std::sync::Arc::new(std::mem::take(&mut solution.relative_position_covariance))))
-                .filter(|(_, covariance)| covariance.len() == n);
+        self.solved_relative_covariance = Some((
+            n - 1,
+            std::sync::Arc::new(std::mem::take(&mut solution.relative_position_covariance)),
+        ))
+        .filter(|(_, covariance)| covariance.len() == n);
         // the solve's poses swapped in; newer keyframes ride its newest keyframe's correction (`KeyFrames::global`)
         let newest = self.key_poses.fixed(n - 1);
-        let (newest_rotation, newest_translation) = (solution.rotations[n - 1], solution.positions[n - 1]);
-        self.rotation_offset = mat3::mat_mul(
-            &newest_rotation,
-            &mat3::transpose(&newest.rotation_local),
-        );
+        let (newest_rotation, newest_translation) =
+            (solution.rotations[n - 1], solution.positions[n - 1]);
+        self.rotation_offset =
+            mat3::mat_mul(&newest_rotation, &mat3::transpose(&newest.rotation_local));
         self.translation_offset = mat3::sub(
             &newest_translation,
             &mat3::mat_vec(&self.rotation_offset, &newest.translation_local),
@@ -188,7 +190,8 @@ impl GscPgo {
             rotations: std::mem::take(&mut solution.rotations),
             positions: std::mem::take(&mut solution.positions),
         });
-        self.key_poses.adopt(solved, self.rotation_offset, self.translation_offset);
+        self.key_poses
+            .adopt(solved, self.rotation_offset, self.translation_offset);
         // the solve judged every closure dispatched to it; one committed while it ran was not in it, so it stays unjudged
         let changed: Vec<(usize, f64)> = match &prepared {
             Some(prepared) => prepared.changed.clone(),
@@ -244,14 +247,20 @@ impl GscPgo {
         // the solve's closure weights swapped in (its thread built them): a closure committed while it ran stays unjudged
         let evidence = solution.odometry_error_estimate_evidence;
         let now = (self.scans_seen, self.newest_scan_time());
-        for (latency, &weight) in self.closure_latency.iter_mut().zip(&solution.closure_weights) {
+        for (latency, &weight) in self
+            .closure_latency
+            .iter_mut()
+            .zip(&solution.closure_weights)
+        {
             if latency.gnc.is_none() {
                 latency.gnc = Some(now);
                 latency.gnc_kept = Some(weight > 0.5);
             }
         }
         self.committed_closures
-            .adopt(std::sync::Arc::new(std::mem::take(&mut solution.closure_weights)));
+            .adopt(std::sync::Arc::new(std::mem::take(
+                &mut solution.closure_weights,
+            )));
         self.simplify_note_adoption();
         self.update_learned_odometry_error_estimate(evidence);
         self.learned_evidence_measured = solution.odometry_error_estimate_evidence.is_some();

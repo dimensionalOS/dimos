@@ -45,7 +45,8 @@ impl GraphPublisher {
     pub(crate) fn spawn(worker: &Worker, frame_id: String) -> GraphPublisher {
         let pending: PendingPublish = Arc::default();
         let (shared, stop) = (Arc::clone(&pending), Arc::clone(&worker.stop));
-        let (pose_graph, loop_closure_event) = (worker.pose_graph.clone(), worker.loop_closure_event.clone());
+        let (pose_graph, loop_closure_event) =
+            (worker.pose_graph.clone(), worker.loop_closure_event.clone());
         let new_keyframe = worker.new_keyframe.clone();
         let (rt, dump_path) = (worker.rt.clone(), worker.config.dump_path.clone());
         let event_config = worker.config.pgo();
@@ -76,17 +77,29 @@ impl GraphPublisher {
                             None => return,
                         }
                     };
-                    let Publish { keys, closures, pose_graph_requested, ts } = next;
-                    let messages = outputs.step(&keys, &closures, pose_graph_requested, ts, &frame_id);
+                    let Publish {
+                        keys,
+                        closures,
+                        pose_graph_requested,
+                        ts,
+                    } = next;
+                    let messages =
+                        outputs.step(&keys, &closures, pose_graph_requested, ts, &frame_id);
                     if let Some(records) = &messages.new_keyframe {
                         publish(
-                            &|| rt.block_on(new_keyframe.publish(records)).map_err(|e| e.to_string()),
+                            &|| {
+                                rt.block_on(new_keyframe.publish(records))
+                                    .map_err(|e| e.to_string())
+                            },
                             "new_keyframe",
                         );
                     }
                     if let Some((records, changes)) = &messages.loop_closure_event {
                         publish(
-                            &|| rt.block_on(loop_closure_event.publish(records)).map_err(|e| e.to_string()),
+                            &|| {
+                                rt.block_on(loop_closure_event.publish(records))
+                                    .map_err(|e| e.to_string())
+                            },
                             "loop_closure_event",
                         );
                         if !dump_path.is_empty() {
@@ -102,7 +115,10 @@ impl GraphPublisher {
                     }
                     if let Some(records) = &messages.pose_graph {
                         publish(
-                            &|| rt.block_on(pose_graph.publish(records)).map_err(|e| e.to_string()),
+                            &|| {
+                                rt.block_on(pose_graph.publish(records))
+                                    .map_err(|e| e.to_string())
+                            },
                             "pose_graph",
                         );
                     }
@@ -120,7 +136,8 @@ impl GraphPublisher {
     pub(crate) fn send(&self, pgo: &GscPgo, pose_graph_requested: bool, ts: f64) {
         let (lock, ready) = &*self.pending;
         let mut state = lock.lock().expect("publisher");
-        let requested = pose_graph_requested || state.0.as_ref().is_some_and(|p| p.pose_graph_requested);
+        let requested =
+            pose_graph_requested || state.0.as_ref().is_some_and(|p| p.pose_graph_requested);
         state.0 = Some(Publish {
             keys: pgo.key_poses().clone(),
             closures: pgo.committed_closures().clone(),

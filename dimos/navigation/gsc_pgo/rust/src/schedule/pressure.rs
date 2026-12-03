@@ -17,9 +17,9 @@
 
 use crate::schedule::hold_scans;
 
-use crate::schedule::closure_search::SearchPool;
 use crate::gsc_pgo::GscPgo;
 use crate::loop_overlap::LoopOverlap;
+use crate::schedule::closure_search::SearchPool;
 use std::sync::Arc;
 
 /// A pressure job's outcome: the pressure (None before a sensor range) and its seconds.
@@ -132,20 +132,25 @@ impl GscPgo {
         drop(done);
         let job = self.pressure_job.take().expect("checked above");
         // overshoot: its work ran past the data time its hold spanned, or it landed late
-        let overshoot = deterministic && (seconds > spanned || std::mem::take(&mut self.pressure_late));
+        let overshoot =
+            deterministic && (seconds > spanned || std::mem::take(&mut self.pressure_late));
         self.note_overshoot("pressure", overshoot);
         if overshoot {
-            self.overshoot_records.push(crate::schedule::OvershootRecord {
-                stage: "pressure",
-                keyframe: job.keyframes.saturating_sub(1),
-                data_time: self.newest_scan_time(),
-                inputs: vec![("keyframes", job.keyframes as f64), ("closures", job.closures as f64)],
-                estimate_raw_scans: job.estimate_raw_scans,
-                hold_scans: job.estimate_scans(),
-                measured_s: seconds,
-                spanned_s: spanned,
-                wait_s: waited_s,
-            });
+            self.overshoot_records
+                .push(crate::schedule::OvershootRecord {
+                    stage: "pressure",
+                    keyframe: job.keyframes.saturating_sub(1),
+                    data_time: self.newest_scan_time(),
+                    inputs: vec![
+                        ("keyframes", job.keyframes as f64),
+                        ("closures", job.closures as f64),
+                    ],
+                    estimate_raw_scans: job.estimate_raw_scans,
+                    hold_scans: job.estimate_scans(),
+                    measured_s: seconds,
+                    spanned_s: spanned,
+                    wait_s: waited_s,
+                });
             self.pressure_overshoots += 1;
             eprintln!(
                 "gsc_pgo: PRESSURE OVERSHOOT #{}: over {} keyframes and {} closures it took {seconds:.4}s, past the {spanned:.4}s of data its estimate of {:.4} vs ({} scans) spanned",
@@ -156,7 +161,8 @@ impl GscPgo {
                 job.estimate_scans(),
             );
         }
-        self.pressure_calls.push((job.keyframes, job.closures, seconds));
+        self.pressure_calls
+            .push((job.keyframes, job.closures, seconds));
         self.record_job_ratio("pressure", seconds, job.estimate_raw_scans, vec![]);
         if let Some(overlap) = overlap {
             self.pressure = Some((self.scans_seen, overlap));

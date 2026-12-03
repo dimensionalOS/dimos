@@ -16,8 +16,8 @@
 //! rounds, then GNC rejects them all; the published map must be the all-rejected optimum (the odometry chain, cost 0),
 //! not a half-undone bend.
 
-use dimos_gsc_pgo::solve::{solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::solve::{solve, Edge, GncBentState, SolveConfig};
 
 /// Keyframes on a straight 1 m-step walk: long enough that the bend's levers leave a warm-started LM stuck.
 const KEYFRAMES: usize = 1500;
@@ -42,7 +42,21 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
         .map(|k| (mat3::identity(), [k as f64, 0.0, 0.0]))
         .collect();
     let odometry: Vec<Edge> = (1..KEYFRAMES)
-        .map(|k| between(&poses, k - 1, k, [1e-8, 1e-8, 1e-5, STEP_VARIANCE, STEP_VARIANCE, STEP_VARIANCE]))
+        .map(|k| {
+            between(
+                &poses,
+                k - 1,
+                k,
+                [
+                    1e-8,
+                    1e-8,
+                    1e-5,
+                    STEP_VARIANCE,
+                    STEP_VARIANCE,
+                    STEP_VARIANCE,
+                ],
+            )
+        })
         .collect();
     // three closures far off the odometry: each puts a far end of the walk back at an early keyframe, turned a little
     let closures: Vec<Edge> = (0..3)
@@ -73,19 +87,32 @@ fn rejected_closures(handling: GncBentState) -> (f64, f64) {
             landmark_warm_start_xy_variance_ladder: 0.0,
         },
     );
-    assert_eq!(solution.closure_weights, vec![0.0; 3], "GNC should reject every closure that far off the odometry");
+    assert_eq!(
+        solution.closure_weights,
+        vec![0.0; 3],
+        "GNC should reject every closure that far off the odometry"
+    );
     assert!(solution.converged);
     let from_odometry = (0..KEYFRAMES)
         .map(|k| mat3::norm(&mat3::sub(&solution.positions[k], &poses[k].1)))
         .fold(0.0, f64::max);
-    eprintln!("{handling:?}: {from_odometry} m from the odometry chain, final cost {:e}", solution.error);
+    eprintln!(
+        "{handling:?}: {from_odometry} m from the odometry chain, final cost {:e}",
+        solution.error
+    );
     (from_odometry, solution.error)
 }
 
 /// The all-rejected optimum, within LM's stop (a drop under 1e-5 x (cost + 1)) and one odometry step's stated sd.
 fn assert_at_the_odometry((from_odometry, error): (f64, f64)) {
-    assert!(error < 1e-5, "final cost {error:e}, the all-rejected optimum is 0");
-    assert!(from_odometry < STEP_VARIANCE.sqrt(), "{from_odometry} m from the odometry chain (the optimum)");
+    assert!(
+        error < 1e-5,
+        "final cost {error:e}, the all-rejected optimum is 0"
+    );
+    assert!(
+        from_odometry < STEP_VARIANCE.sqrt(),
+        "{from_odometry} m from the odometry chain (the optimum)"
+    );
 }
 
 #[test]

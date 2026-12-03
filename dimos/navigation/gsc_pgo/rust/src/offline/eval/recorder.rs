@@ -36,7 +36,10 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
-    pub(crate) fn new(event_dump: Option<&std::path::Path>, (min_shift_m, min_turn_rad): (f64, f64)) -> Result<Recorder, String> {
+    pub(crate) fn new(
+        event_dump: Option<&std::path::Path>,
+        (min_shift_m, min_turn_rad): (f64, f64),
+    ) -> Result<Recorder, String> {
         let create = |suffix: &str, path: &std::path::Path| {
             std::fs::File::create(format!("{}{suffix}", path.display()))
                 .map_err(|e| format!("create {suffix} dump: {e}"))
@@ -59,7 +62,12 @@ impl Recorder {
     }
 
     /// `add_key_pose`, keeping each new pressure; returns whether the scan became a keyframe.
-    pub(crate) fn add_scan(&mut self, pgo: &mut GscPgo, cloud_with_pose: &CloudWithPose, ts: f64) -> bool {
+    pub(crate) fn add_scan(
+        &mut self,
+        pgo: &mut GscPgo,
+        cloud_with_pose: &CloudWithPose,
+        ts: f64,
+    ) -> bool {
         let (started, waits) = (Instant::now(), pgo.thread_waits_s());
         let keyframe = pgo.add_key_pose(cloud_with_pose);
         self.step_waits_s = waits;
@@ -101,7 +109,8 @@ impl Recorder {
             .push((gnc_started.elapsed().as_secs_f64() * 1e3) as f32);
         // this keyframe's scan: its add_key_pose, closure search and solve steps, the waits left out
         if let Some(last) = self.scan_thread_ms.last_mut() {
-            *last = ((step_started.elapsed().as_secs_f64() - (pgo.thread_waits_s() - self.step_waits_s))
+            *last = ((step_started.elapsed().as_secs_f64()
+                - (pgo.thread_waits_s() - self.step_waits_s))
                 * 1e3) as f32;
         }
         self.dump(pgo, ts)

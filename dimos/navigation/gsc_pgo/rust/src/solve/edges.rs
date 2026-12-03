@@ -35,7 +35,13 @@ pub struct Edge {
 
 impl Edge {
     /// An edge with correlated `noise` (its variances the covariance's diagonal).
-    pub fn correlated(from: usize, to: usize, rotation: Mat3, translation: Vec3, noise: Noise) -> Edge {
+    pub fn correlated(
+        from: usize,
+        to: usize,
+        rotation: Mat3,
+        translation: Vec3,
+        noise: Noise,
+    ) -> Edge {
         Edge {
             from,
             to,
@@ -49,7 +55,9 @@ impl Edge {
     pub fn covariance(&self) -> Mat6 {
         match &self.noise {
             Some(noise) => noise.covariance,
-            None => std::array::from_fn(|i| std::array::from_fn(|j| if i == j { self.variances[i] } else { 0.0 })),
+            None => std::array::from_fn(|i| {
+                std::array::from_fn(|j| if i == j { self.variances[i] } else { 0.0 })
+            }),
         }
     }
     /// The 3x3 covariance block of components `row..row + 3` with `col..col + 3` (0 = rotation, 3 = translation).
@@ -62,7 +70,11 @@ impl Edge {
     pub(crate) fn whitened(&self, (r, jf, jt): Linearized) -> (Linearized, [f64; 6]) {
         match &self.noise {
             Some(noise) => (
-                (noise.whiten(&r), noise.whiten_jacobian(&jf), noise.whiten_jacobian(&jt)),
+                (
+                    noise.whiten(&r),
+                    noise.whiten_jacobian(&jf),
+                    noise.whiten_jacobian(&jt),
+                ),
                 [1.0; 6],
             ),
             None => ((r, jf, jt), self.variances),
@@ -81,13 +93,26 @@ impl Edge {
     /// The same edge with its rotation block's covariance times `rotation` and its translation block's times
     /// `translation` (both > 0; the cross block times their geometric mean: S C S with S = diag(sqrt of each)).
     pub fn with_covariance_blocks_scaled(&self, rotation: f64, translation: f64) -> Edge {
-        let s: [f64; 6] = std::array::from_fn(|k| if k < 3 { rotation.sqrt() } else { translation.sqrt() });
+        let s: [f64; 6] = std::array::from_fn(|k| {
+            if k < 3 {
+                rotation.sqrt()
+            } else {
+                translation.sqrt()
+            }
+        });
         let mut e = *self;
         e.variances = std::array::from_fn(|k| self.variances[k] * s[k] * s[k]);
         e.noise = self.noise.map(|noise| {
-            let covariance = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[i][j] * s[i] * s[j]));
+            let covariance = std::array::from_fn(|i| {
+                std::array::from_fn(|j| noise.covariance[i][j] * s[i] * s[j])
+            });
             // S C S = (S^-1 U^T U S^-1)^-1: the whitening's columns divided by S
-            Noise { covariance, whitening: std::array::from_fn(|i| std::array::from_fn(|j| noise.whitening[i][j] / s[j])) }
+            Noise {
+                covariance,
+                whitening: std::array::from_fn(|i| {
+                    std::array::from_fn(|j| noise.whitening[i][j] / s[j])
+                }),
+            }
         });
         e
     }
@@ -147,7 +172,9 @@ pub fn motion_variances(config: &Config, distance: f64, turn: f64) -> [f64; 4] {
         ),
         (
             c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
-            c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad,
+            c.robot_calibration
+                .odometry_error_estimate
+                .tilt_per_sqrt_rad,
         ),
     ]
     .map(|(per_m, per_rad)| per_m * per_m * distance + per_rad * per_rad * turn);
@@ -179,11 +206,7 @@ pub(crate) fn mean_step_variances(key_poses: &KeyFrames, config: &Config) -> [f6
 }
 
 /// The odometry as pose-graph edges: each step's `step_variances` times `noise` (xy, z, yaw, roll/pitch ratios).
-pub(crate) fn odometry_edges(
-    key_poses: &KeyFrames,
-    config: &Config,
-    noise: [f64; 4],
-) -> Vec<Edge> {
+pub(crate) fn odometry_edges(key_poses: &KeyFrames, config: &Config, noise: [f64; 4]) -> Vec<Edge> {
     (1..key_poses.len())
         .map(|k| (k - 1, [key_poses.fixed(k - 1), key_poses.fixed(k)]))
         .map(|(i, pair)| {
@@ -208,14 +231,24 @@ pub(crate) fn odometry_edges(
 /// Committed closures as pose-graph edges, each at its fit's covariance (`CommittedClosure::noise`).
 pub(crate) fn closure_edges(closures: impl Iterator<Item = CommittedClosure>) -> Vec<Edge> {
     closures
-        .map(|l| Edge::correlated(l.target_id, l.source_id, l.rotation_offset, l.translation_offset, l.noise))
+        .map(|l| {
+            Edge::correlated(
+                l.target_id,
+                l.source_id,
+                l.rotation_offset,
+                l.translation_offset,
+                l.noise,
+            )
+        })
         .collect()
 }
 
 /// Whether a closure with `ends` (target, source) falls in the pass group of any of `others`: both ends within `span`
 /// of one's, so it shares most of its scans with that one (`shared_scans`).
 pub fn in_pass_group_of(ends: (usize, usize), others: &[(usize, usize)], span: usize) -> bool {
-    others.iter().any(|other| ends.0.abs_diff(other.0) <= span && ends.1.abs_diff(other.1) <= span)
+    others
+        .iter()
+        .any(|other| ends.0.abs_diff(other.0) <= span && ends.1.abs_diff(other.1) <= span)
 }
 
 /// Correlation of two closures' errors from the scans they use (`ends`: target, source; the target's submap is the
@@ -243,7 +276,10 @@ pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config)
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let shared: f64 = (0..ends.len()).filter(|&j| j != i).map(|j| shared_scans(ends[i], ends[j], half)).sum();
+            let shared: f64 = (0..ends.len())
+                .filter(|&j| j != i)
+                .map(|j| shared_scans(ends[i], ends[j], half))
+                .sum();
             e.with_covariance_scaled(1.0 + shared)
         })
         .collect()
@@ -264,7 +300,15 @@ mod tests {
         // targets 5 apart (half 5): 6 of each 11-keyframe submap shared, different sources outside both: 6 / 12
         assert!((shared_scans((100, 500), (105, 504), half) - 0.5).abs() < 1e-15);
         let noise = Noise::from_covariance(&std::array::from_fn(|i| {
-            std::array::from_fn(|j| if i == j { 1e-4 * (i + 1) as f64 } else if i + j == 5 { 1e-5 } else { 0.0 })
+            std::array::from_fn(|j| {
+                if i == j {
+                    1e-4 * (i + 1) as f64
+                } else if i + j == 5 {
+                    1e-5
+                } else {
+                    0.0
+                }
+            })
         }))
         .unwrap();
         let edge = |from, to| Edge::correlated(from, to, mat3::identity(), [1.0, 0.0, 0.0], noise);
@@ -279,8 +323,12 @@ mod tests {
             }
             // the whitening still inverts the covariance: |U r|^2 = r^T C^-1 r on a residual along one axis
             let r = [0.0, 0.0, 0.0, 0.01, 0.0, 0.0];
-            let direct = crate::solve::noise::Noise::from_covariance(&grouped[c].covariance()).unwrap();
-            let (a, b) = (grouped[c].whitened_square(&r), direct.whiten(&r).iter().map(|v| v * v).sum::<f64>());
+            let direct =
+                crate::solve::noise::Noise::from_covariance(&grouped[c].covariance()).unwrap();
+            let (a, b) = (
+                grouped[c].whitened_square(&r),
+                direct.whiten(&r).iter().map(|v| v * v).sum::<f64>(),
+            );
             assert!((a - b).abs() <= 1e-9 * b, "{a} vs {b}");
         }
     }

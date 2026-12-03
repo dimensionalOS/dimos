@@ -68,9 +68,10 @@ impl ClosureSearch {
             }
         };
         // an alignment through the cache (`memo_alignment`)
-        let memo_alignment = |tag: &str, at: usize, compute: &mut dyn FnMut() -> Vec<f64>| -> Vec<f64> {
-            self.memo_alignment(&key_suffix, tag, at, compute)
-        };
+        let memo_alignment =
+            |tag: &str, at: usize, compute: &mut dyn FnMut() -> Vec<f64>| -> Vec<f64> {
+                self.memo_alignment(&key_suffix, tag, at, compute)
+            };
 
         // uninformative gate: when the graph is already surer of the two ends' relative position than ICP's fitness, the closure adds nothing
         let gate_error_estimate = diag.odometry_error_estimate_gate;
@@ -86,14 +87,15 @@ impl ClosureSearch {
             diag.innovation_covariance
         } else {
             // isotropic along the odometry and the kept closures, each closure at its weakest direction's variance
-            let isotropic = self
-                .kept_closures
-                .iter()
-                .fold(step(cur_idx, target_idx), |known, l| {
-                    let weakest = mat3::jacobi_eigen(l.covariance_block(3, 3)).0[2];
-                    let via = |a: usize, b: usize| step(target_idx, a) + weakest + step(cur_idx, b);
-                    known.min(via(l.from, l.to)).min(via(l.to, l.from))
-                });
+            let isotropic =
+                self.kept_closures
+                    .iter()
+                    .fold(step(cur_idx, target_idx), |known, l| {
+                        let weakest = mat3::jacobi_eigen(l.covariance_block(3, 3)).0[2];
+                        let via =
+                            |a: usize, b: usize| step(target_idx, a) + weakest + step(cur_idx, b);
+                        known.min(via(l.from, l.to)).min(via(l.to, l.from))
+                    });
             std::array::from_fn(|i| std::array::from_fn(|j| if i == j { isotropic } else { 0.0 }))
         };
         let (t0, built_before) = (std::time::Instant::now(), built_s.get());
@@ -107,33 +109,41 @@ impl ClosureSearch {
                 noise_and_spacing(target_cloud, target_tree, samples).0,
             ]
         });
-        self.surface_variance.set(thickness[0].powi(2) + thickness[1].powi(2));
+        self.surface_variance
+            .set(thickness[0].powi(2) + thickness[1].powi(2));
         let inliers = self.inlier_squared_distance(self.single_fit_target_grid());
         let fitness_gate = self.fitness_gate(self.single_fit_target_grid());
         diag.inlier_distance_m = inliers.sqrt();
-        let icp = crate::closure_check::alignment_memo::decode_icp(&memo_alignment("icpr", 0, &mut || {
-            let (source_cloud, target_cloud, target_tree) = clouds();
-            crate::closure_check::alignment_memo::encode_icp_logged(&crate::closure_check::connection_fit::icp_thinned(
-                source_cloud,
-                target_cloud,
-                target_tree,
-                &init_rotation,
-                &init_translation,
-                &IcpParams {
-                    max_iterations: self.config.closure_icp_max_iterations as usize,
-                    max_correspondence_distance: self.seed_correspondence_distance(),
-                    inlier_squared_distance: inliers,
-                    point_to_plane: self.config.closure_icp_point_to_plane,
-                    settled_motion: self.grid_resolution(self.single_fit_target_grid()),
-                },
-                self.config.closure_icp_early_stop.then_some(&fitness_gate),
-                self.config.closure_icp_target_resolution_m,
-            ))
-        }));
+        let icp = crate::closure_check::alignment_memo::decode_icp(&memo_alignment(
+            "icpr",
+            0,
+            &mut || {
+                let (source_cloud, target_cloud, target_tree) = clouds();
+                crate::closure_check::alignment_memo::encode_icp_logged(
+                    &crate::closure_check::connection_fit::icp_thinned(
+                        source_cloud,
+                        target_cloud,
+                        target_tree,
+                        &init_rotation,
+                        &init_translation,
+                        &IcpParams {
+                            max_iterations: self.config.closure_icp_max_iterations as usize,
+                            max_correspondence_distance: self.seed_correspondence_distance(),
+                            inlier_squared_distance: inliers,
+                            point_to_plane: self.config.closure_icp_point_to_plane,
+                            settled_motion: self.grid_resolution(self.single_fit_target_grid()),
+                        },
+                        self.config.closure_icp_early_stop.then_some(&fitness_gate),
+                        self.config.closure_icp_target_resolution_m,
+                    ),
+                )
+            },
+        ));
         // diagnostics: the single fit's structure (`connection_fit::fit_structure`), full target, the fit's own gates
         if crate::closure_check::connection_fit::fit_structure_on() {
             let (source_cloud, target_cloud, target_tree) = clouds();
-            let moved = crate::pointcloud::transform_cloud(source_cloud, &icp.rotation, &icp.translation);
+            let moved =
+                crate::pointcloud::transform_cloud(source_cloud, &icp.rotation, &icp.translation);
             let params = IcpParams {
                 max_iterations: 0,
                 max_correspondence_distance: 0.0,
@@ -141,8 +151,16 @@ impl ClosureSearch {
                 point_to_plane: self.config.closure_icp_point_to_plane,
                 settled_motion: 0.0,
             };
-            if let Some(structure) = crate::closure_check::connection_fit::fit_structure(&moved, target_cloud, target_tree, &params) {
-                self.fit_structures.lock().expect("fit structures").push(("icpr".to_string(), structure));
+            if let Some(structure) = crate::closure_check::connection_fit::fit_structure(
+                &moved,
+                target_cloud,
+                target_tree,
+                &params,
+            ) {
+                self.fit_structures
+                    .lock()
+                    .expect("fit structures")
+                    .push(("icpr".to_string(), structure));
             }
         }
         timing.icp_s += t0.elapsed().as_secs_f64() - (built_s.get() - built_before);
@@ -168,8 +186,15 @@ impl ClosureSearch {
             // diagnostics: both keyframes' graph poses at this fit, beside the dump
             let pose = |k: usize| (self.key_poses.rotation(k), self.key_poses.position(k));
             let _ = std::fs::write(
-                std::path::Path::new(&self.config.closure_icp_dump_dir).join(format!("{cur_idx}_{target_idx}.poses.json")),
-                format!("{{\"source\":{:?},\"target\":{:?}}}", pose(cur_idx), pose(target_idx)).replace('(', "[").replace(')', "]"),
+                std::path::Path::new(&self.config.closure_icp_dump_dir)
+                    .join(format!("{cur_idx}_{target_idx}.poses.json")),
+                format!(
+                    "{{\"source\":{:?},\"target\":{:?}}}",
+                    pose(cur_idx),
+                    pose(target_idx)
+                )
+                .replace('(', "[")
+                .replace(')', "]"),
             );
             *self.dump_s.lock().expect("dump seconds") += dump_started.elapsed().as_secs_f64();
         }
@@ -202,7 +227,8 @@ impl ClosureSearch {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
         }
         // a fit without a covariance (under 7 residuals) is no measurement
-        let (Some(noise), Some(fit_noise)) = (self.measured_noise(&icp), self.fit_noise(&icp)) else {
+        let (Some(noise), Some(fit_noise)) = (self.measured_noise(&icp), self.fit_noise(&icp))
+        else {
             return SearchStage::Done(rejected(diag, "icp_reject", timing));
         };
         if self.degenerate(&fit_noise, &mut diag) {
@@ -210,7 +236,8 @@ impl ClosureSearch {
         }
         // the closure's translation covariance in world axes, as the graph takes it (`measured_noise`)
         let target_rotation = self.key_poses.rotation(target_idx);
-        let translation_block: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+        let translation_block: Mat3 =
+            std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
         let closure_covariance = mat3::mat_mul(
             &mat3::mat_mul(&target_rotation, &translation_block),
             &mat3::transpose(&target_rotation),
@@ -227,8 +254,14 @@ impl ClosureSearch {
             .collect();
         let lr = memo("lr", &mut || {
             let (source_cloud, target_cloud, target_tree) = clouds();
-            let (ratio, count, width) =
-                self.likelihood_ratio(source_cloud, target_cloud, target_tree, &icp, &window, inliers);
+            let (ratio, count, width) = self.likelihood_ratio(
+                source_cloud,
+                target_cloud,
+                target_tree,
+                &icp,
+                &window,
+                inliers,
+            );
             vec![ratio, count as f64, width]
         });
         let (ratio, width) = (lr[0], lr[2]);
@@ -239,8 +272,7 @@ impl ClosureSearch {
         let score = icp.inlier_mean_square();
         // the closure measurement an alignment gives: the source keyframe moved by it, in the target's frame
         let measured = |rotation: &Mat3, translation: &Vec3| self.measured(rotation, translation);
-        let (rotation_offset, translation_offset) =
-            measured(&icp.rotation, &icp.translation);
+        let (rotation_offset, translation_offset) = measured(&icp.rotation, &icp.translation);
 
         // graph yank: how far this constraint pulls the source from the current graph's relative pose (large = likely false closure);
         // a landmark-seeded search measures it from the pose the landmark implies, at that seed's covariance
@@ -260,7 +292,10 @@ impl ClosureSearch {
             mat3::angular_distance(&rotation_offset, &current_relative_rotation).to_degrees();
         diag.yank_rotation_vector = mat3::mat_vec(
             &self.key_poses.rotation(target_idx),
-            &rotation_vector(&mat3::mat_mul(&rotation_offset, &mat3::transpose(&current_relative_rotation))),
+            &rotation_vector(&mat3::mat_mul(
+                &rotation_offset,
+                &mat3::transpose(&current_relative_rotation),
+            )),
         );
         diag.innovation = mat3::mat_vec(
             &self.key_poses.rotation(target_idx),
@@ -300,7 +335,8 @@ impl ClosureSearch {
         } else {
             f64::INFINITY
         };
-        diag.extension_budget = (clouds.max(2.0) as usize).min(self.config.closure_extended_icp_max_keyframes);
+        diag.extension_budget =
+            (clouds.max(2.0) as usize).min(self.config.closure_extended_icp_max_keyframes);
         diag.required_confidence = 1.0 - (-single_required).exp();
         // each cloud adds about the single scan's evidence: one that can't reach its bar at full stack is decided now
         let reachable = !self.config.closure_extension_skip_unreachable
@@ -311,7 +347,8 @@ impl ClosureSearch {
         }
         // a pass stands only with no look-alike place; else the extension weighs each look-alike's own fit and prior from
         // the single scans on (`extended_icp`, step 0), where their fits are charged to the verification estimate
-        let look_alike_seeds = self.look_alike_seeds(&mut diag, &mut look_alikes, &mut error_estimate_sums);
+        let look_alike_seeds =
+            self.look_alike_seeds(&mut diag, &mut look_alikes, &mut error_estimate_sums);
         // inside the uncertainty range the extension decides (`PendingExtension::extend`, the verification stage)
         if ratio < high || !look_alike_seeds.is_empty() {
             diag.promise = ratio;
@@ -341,7 +378,11 @@ impl ClosureSearch {
 /// Axis times angle (rad) of a rotation matrix, the angle in [0, pi].
 fn rotation_vector(rotation: &mat3::Mat3) -> mat3::Vec3 {
     let q = mat3::quat_from_mat(rotation);
-    let (w, v) = if q[0] < 0.0 { (-q[0], [-q[1], -q[2], -q[3]]) } else { (q[0], [q[1], q[2], q[3]]) };
+    let (w, v) = if q[0] < 0.0 {
+        (-q[0], [-q[1], -q[2], -q[3]])
+    } else {
+        (q[0], [q[1], q[2], q[3]])
+    };
     let half_sine = mat3::norm(&v);
     if half_sine == 0.0 {
         [0.0; 3]

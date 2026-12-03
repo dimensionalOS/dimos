@@ -80,12 +80,20 @@ fn upper_triangular_factor<const N: usize>(mut a: [[f64; N]; N]) -> [[f64; N]; N
 }
 
 /// (covariance, upper triangular whitening) of the information V diag(`information`) Vᵀ.
-fn from_eigen<const N: usize>(information: [f64; N], vectors: &[[f64; N]; N]) -> ([[f64; N]; N], [[f64; N]; N]) {
+fn from_eigen<const N: usize>(
+    information: [f64; N],
+    vectors: &[[f64; N]; N],
+) -> ([[f64; N]; N], [[f64; N]; N]) {
     let covariance = std::array::from_fn(|i| {
-        std::array::from_fn(|j| (0..N).map(|k| vectors[i][k] * vectors[j][k] / information[k]).sum())
+        std::array::from_fn(|j| {
+            (0..N)
+                .map(|k| vectors[i][k] * vectors[j][k] / information[k])
+                .sum()
+        })
     });
     // W = diag(sqrt λ) Vᵀ has WᵀW = the information; its R factor is the triangular one
-    let root = std::array::from_fn(|k| std::array::from_fn(|j| information[k].sqrt() * vectors[j][k]));
+    let root =
+        std::array::from_fn(|k| std::array::from_fn(|j| information[k].sqrt() * vectors[j][k]));
     (covariance, upper_triangular_factor(root))
 }
 
@@ -95,25 +103,38 @@ impl Noise {
     pub fn from_information(information: &Mat6) -> Option<Noise> {
         let (values, vectors) = resolved_eigen(information)?;
         let (covariance, whitening) = from_eigen(values, &vectors);
-        Some(Noise { covariance, whitening })
+        Some(Noise {
+            covariance,
+            whitening,
+        })
     }
     /// From a covariance, each variance at least f64's resolution beside the largest (`resolved_eigen`).
     pub fn from_covariance(covariance: &Mat6) -> Option<Noise> {
         let (values, vectors) = resolved_eigen(covariance)?;
         let (covariance, whitening) = from_eigen(values.map(|v| 1.0 / v), &vectors);
-        Some(Noise { covariance, whitening })
+        Some(Noise {
+            covariance,
+            whitening,
+        })
     }
     /// `variance` (> 0) on every component, uncorrelated.
     pub fn isotropic(variance: f64) -> Option<Noise> {
-        Noise::from_covariance(&std::array::from_fn(|i| std::array::from_fn(|j| if i == j { variance } else { 0.0 })))
+        Noise::from_covariance(&std::array::from_fn(|i| {
+            std::array::from_fn(|j| if i == j { variance } else { 0.0 })
+        }))
     }
     /// The noise of J r: covariance J Σ Jᵀ.
     pub fn transformed(&self, jacobian: &Mat6) -> Option<Noise> {
-        Noise::from_covariance(&mat6_mul(&mat6_mul(jacobian, &self.covariance), &transpose6(jacobian)))
+        Noise::from_covariance(&mat6_mul(
+            &mat6_mul(jacobian, &self.covariance),
+            &transpose6(jacobian),
+        ))
     }
     /// `SolveConfig::planar`: only the in-plane components' marginal (its covariance block) is weighed.
     pub(crate) fn in_plane(&self) -> Noise {
-        let block: Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| self.covariance[IN_PLANE[i]][IN_PLANE[j]]));
+        let block: Mat3 = std::array::from_fn(|i| {
+            std::array::from_fn(|j| self.covariance[IN_PLANE[i]][IN_PLANE[j]])
+        });
         let mut whitening = [[0.0; 6]; 6];
         if let Some((values, vectors)) = resolved_eigen(&block) {
             let (_, root) = from_eigen(values.map(|v| 1.0 / v), &vectors);
@@ -123,13 +144,18 @@ impl Noise {
                 }
             }
         }
-        Noise { covariance: self.covariance, whitening }
+        Noise {
+            covariance: self.covariance,
+            whitening,
+        }
     }
     pub(crate) fn whiten(&self, r: &[f64; 6]) -> [f64; 6] {
         std::array::from_fn(|i| (i..6).map(|k| self.whitening[i][k] * r[k]).sum())
     }
     pub(crate) fn whiten_jacobian(&self, j: &Mat6) -> Mat6 {
-        std::array::from_fn(|i| std::array::from_fn(|c| (i..6).map(|k| self.whitening[i][k] * j[k][c]).sum()))
+        std::array::from_fn(|i| {
+            std::array::from_fn(|c| (i..6).map(|k| self.whitening[i][k] * j[k][c]).sum())
+        })
     }
 }
 

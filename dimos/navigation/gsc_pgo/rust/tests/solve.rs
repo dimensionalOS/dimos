@@ -14,8 +14,8 @@
 
 //! The pose graph on a drifted square: a true closure closes it, a false one is voted out.
 
-use dimos_gsc_pgo::solve::{consistent_closures, solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::solve::{consistent_closures, solve, Edge, GncBentState, SolveConfig};
 
 const SIDE: usize = 40;
 

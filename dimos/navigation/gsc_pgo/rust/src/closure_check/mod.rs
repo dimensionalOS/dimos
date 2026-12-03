@@ -71,7 +71,8 @@ pub struct ClosureSearch {
     /// Every debug dump's seconds in this search (`closure_icp_dump_dir`), left out of `TimingStats::search_s`.
     pub(crate) dump_s: Arc<std::sync::Mutex<f64>>,
     /// Diagnostics (`connection_fit::fit_structure_on`): each fit's structure, by memo tag ("icpr" single, "xi<j>" round).
-    pub(crate) fit_structures: Arc<std::sync::Mutex<Vec<(String, crate::closure_check::connection_fit::FitStructure)>>>,
+    pub(crate) fit_structures:
+        Arc<std::sync::Mutex<Vec<(String, crate::closure_check::connection_fit::FitStructure)>>>,
     /// The keyframes' mean scan reach (m), which spaces an extension's separate source clouds.
     pub(crate) mean_reach: f64,
     /// Where the search reports each extension round's start and end.
@@ -92,15 +93,21 @@ impl SharedF64 {
         f64::from_bits(self.0.load(std::sync::atomic::Ordering::Relaxed))
     }
     pub(crate) fn set(&self, value: f64) {
-        self.0.store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        self.0
+            .store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
     pub(crate) fn take(&self) -> f64 {
-        f64::from_bits(self.0.swap(0.0f64.to_bits(), std::sync::atomic::Ordering::Relaxed))
+        f64::from_bits(
+            self.0
+                .swap(0.0f64.to_bits(), std::sync::atomic::Ordering::Relaxed),
+        )
     }
     pub(crate) fn add(&self, value: f64) {
-        let _ = self.0.fetch_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |bits| {
-            Some((f64::from_bits(bits) + value).to_bits())
-        });
+        let _ = self.0.fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |bits| Some((f64::from_bits(bits) + value).to_bits()),
+        );
     }
 }
 
@@ -216,7 +223,10 @@ impl ClosureSearch {
         // the covariance of the source's offset from this target along the odometry chain alone, at the odometry error
         // estimate in use: the solved graph already trusts closures no later closure has confirmed, so a first wrong one
         // would veto the right ones after it (huge_l1: a wrong 77 m closure kept, the real 59 m start closure then at 250 sd)
-        let odometry_only = crate::loop_overlap::OverlapInputs { solved_relative_covariance: None, ..inputs };
+        let odometry_only = crate::loop_overlap::OverlapInputs {
+            solved_relative_covariance: None,
+            ..inputs
+        };
         if let Some(model) = odometry_only.overlap_model(source_id) {
             diag.innovation_covariance = model.relative(target_idx);
         }
@@ -237,7 +247,11 @@ impl ClosureSearch {
         let model = inputs.overlap_model(self.diag.source_id);
         places
             .iter()
-            .map(|&k| model.as_ref().map_or([[f64::NAN; 3]; 3], |model| model.relative(k)))
+            .map(|&k| {
+                model
+                    .as_ref()
+                    .map_or([[f64::NAN; 3]; 3], |model| model.relative(k))
+            })
             .collect()
     }
     /// A cloud alignment through the ICP cache, stored relative to the target (`relative_icp`).
@@ -274,33 +288,59 @@ impl ClosureSearch {
             ),
         );
         let mut computed = None;
-        let stored = cache.get_or(format!("{cur_idx}:{target_idx}:{tag}{key_suffix}"), &mut || {
-            let value = compute();
-            let mut relative = value.clone();
-            crate::closure_check::alignment_memo::relative_icp(&mut relative[at..], source_pose, target_pose, true);
-            computed = Some(value);
-            relative
-        });
+        let stored = cache.get_or(
+            format!("{cur_idx}:{target_idx}:{tag}{key_suffix}"),
+            &mut || {
+                let value = compute();
+                let mut relative = value.clone();
+                crate::closure_check::alignment_memo::relative_icp(
+                    &mut relative[at..],
+                    source_pose,
+                    target_pose,
+                    true,
+                );
+                computed = Some(value);
+                relative
+            },
+        );
         computed.unwrap_or_else(|| {
             let mut value = stored;
-            crate::closure_check::alignment_memo::relative_icp(&mut value[at..], source_pose, target_pose, false);
+            crate::closure_check::alignment_memo::relative_icp(
+                &mut value[at..],
+                source_pose,
+                target_pose,
+                false,
+            );
             value
         })
     }
     /// The closure measurement's noise (`Edge` order), LIO-SAM's: its fit's inliers' mean squared distance
     /// (`IcpResult::inlier_mean_square`, PCL's fitness score) as the variance of all 6 dims, m² on translation and the same
     /// number as rad² on rotation; None for a fit without a covariance (under 7 independent residuals: no measurement).
-    pub(crate) fn measured_noise(&self, icp: &crate::closure_check::connection_fit::IcpResult) -> Option<Noise> {
+    pub(crate) fn measured_noise(
+        &self,
+        icp: &crate::closure_check::connection_fit::IcpResult,
+    ) -> Option<Noise> {
         icp.information?;
         Noise::isotropic(icp.inlier_mean_square())
     }
     /// The fit's own covariance (`Edge` order) from its information (`IcpResult::information`,
     /// `alignment_memo::closure_information`) plus its clouds' grid floor (`connection_fit::quantization_floor`): which
     /// directions the fit constrains, for the degeneracy gate (`degenerate`).
-    pub(crate) fn fit_noise(&self, icp: &crate::closure_check::connection_fit::IcpResult) -> Option<Noise> {
-        let target = (self.key_poses.rotation(self.target_idx), self.key_poses.position(self.target_idx));
+    pub(crate) fn fit_noise(
+        &self,
+        icp: &crate::closure_check::connection_fit::IcpResult,
+    ) -> Option<Noise> {
+        let target = (
+            self.key_poses.rotation(self.target_idx),
+            self.key_poses.position(self.target_idx),
+        );
         let measurement = self.measured(&icp.rotation, &icp.translation);
-        let information = crate::closure_check::alignment_memo::closure_information(&icp.information?, (&target.0, &target.1), (&measurement.0, &measurement.1));
+        let information = crate::closure_check::alignment_memo::closure_information(
+            &icp.information?,
+            (&target.0, &target.1),
+            (&measurement.0, &measurement.1),
+        );
         let floor = crate::closure_check::connection_fit::quantization_floor(
             self.single_fit_target_grid(),
             self.config.submap_resolution,
@@ -312,14 +352,19 @@ impl ClosureSearch {
     /// `closure_search_radius`, so the fit places the scan no better than the area searched (a plane or corridor it
     /// slides along). Its weakest sd goes in the diagnostics.
     pub(crate) fn degenerate(&self, noise: &Noise, diag: &mut ClosureCandidateDiag) -> bool {
-        diag.weakest_translation_sd_m = crate::closure_check::connection_fit::weakest_translation_sd(noise);
+        diag.weakest_translation_sd_m =
+            crate::closure_check::connection_fit::weakest_translation_sd(noise);
         !(diag.weakest_translation_sd_m <= self.config.closure_search_radius)
     }
     /// The variance (m²) of each axis of the gap a correct fit against a target on `target_grid` leaves between a source
     /// point and its nearest target point: at most σ² = the grids' floor ((target_grid² + submap_resolution²) / 12,
     /// `quantization_floor`) + both clouds' surface thickness² (`surface_variance`).
     pub(crate) fn point_variance(&self, target_grid: f64) -> f64 {
-        let floor = crate::closure_check::connection_fit::quantization_floor(target_grid, self.config.submap_resolution, 0.0)[3];
+        let floor = crate::closure_check::connection_fit::quantization_floor(
+            target_grid,
+            self.config.submap_resolution,
+            0.0,
+        )[3];
         floor + self.surface_variance.get()
     }
     /// The squared gap (m²) a correct fit against a target on `target_grid` leaves between a source point and its nearest
@@ -327,11 +372,15 @@ impl ClosureSearch {
     /// fit's independent cells, the likelihood's seen-through test). The 3-D gap² is σ² χ²₃ (`point_variance`), so it stays
     /// under σ² χ²₃⁻¹(p) with at least that probability.
     pub(crate) fn inlier_squared_distance(&self, target_grid: f64) -> f64 {
-        crate::solve::landmarks::chi2_inverse(self.config.closure_gnc_inlier_probability, 3) * self.point_variance(target_grid)
+        crate::solve::landmarks::chi2_inverse(self.config.closure_gnc_inlier_probability, 3)
+            * self.point_variance(target_grid)
     }
     /// The fitness gate for a fit against a target on `target_grid` (`connection_fit::FitnessGate`), at
     /// `closure_gnc_inlier_probability`.
-    pub(crate) fn fitness_gate(&self, target_grid: f64) -> crate::closure_check::connection_fit::FitnessGate {
+    pub(crate) fn fitness_gate(
+        &self,
+        target_grid: f64,
+    ) -> crate::closure_check::connection_fit::FitnessGate {
         crate::closure_check::connection_fit::FitnessGate {
             variance: self.point_variance(target_grid),
             probability: self.config.closure_gnc_inlier_probability,
@@ -339,12 +388,19 @@ impl ClosureSearch {
     }
     /// The single fit's target grid (m): the target stack is on the submap grid, then thinned to the ICP target grid.
     pub(crate) fn single_fit_target_grid(&self) -> f64 {
-        self.config.closure_icp_target_resolution_m.max(self.config.submap_resolution)
+        self.config
+            .closure_icp_target_resolution_m
+            .max(self.config.submap_resolution)
     }
     /// The finest a fit against a target on `target_grid` resolves (m): the grid floor's translation sd per axis
     /// (`quantization_floor`; the source is on the submap grid).
     pub(crate) fn grid_resolution(&self, target_grid: f64) -> f64 {
-        crate::closure_check::connection_fit::quantization_floor(target_grid, self.config.submap_resolution, 0.0)[3].sqrt()
+        crate::closure_check::connection_fit::quantization_floor(
+            target_grid,
+            self.config.submap_resolution,
+            0.0,
+        )[3]
+        .sqrt()
     }
     /// How far the single fit pairs a source point (m): as far as its seed can be off. The seed sits at the target's
     /// position (a same place is within `closure_search_radius` of it) turned by the scan-context yaw (off by up to a
@@ -354,21 +410,33 @@ impl ClosureSearch {
     }
     /// Half the yaw a scan-context seed can be off by: half a sector, at most a quarter turn.
     fn seed_half_sector(&self) -> f64 {
-        (std::f64::consts::PI / self.scan_context_config.n_sectors as f64).min(std::f64::consts::FRAC_PI_2)
+        (std::f64::consts::PI / self.scan_context_config.n_sectors as f64)
+            .min(std::f64::consts::FRAC_PI_2)
     }
     /// Where an extension round's refinement can land from the shared seed, the extension's different-place alternative
     /// (`extension::AgreementSupport::landing`): it pairs only within the inlier distance `inliers.sqrt()`, so it moves no
     /// point further than that from the seed's placement.
     pub(crate) fn agreement_support(&self, inliers: f64) -> crate::extension::AgreementSupport {
-        crate::extension::AgreementSupport::landing(inliers.sqrt(), self.mean_reach, self.config.planar_pose_graph)
+        crate::extension::AgreementSupport::landing(
+            inliers.sqrt(),
+            self.mean_reach,
+            self.config.planar_pose_graph,
+        )
     }
     /// A yank-gate rejection; with `closure_commonality` on it keeps its single fit's measurement, so commonality can
     /// still send it to GNC.
-    pub(crate) fn yank_rejected(&self, diag: ClosureCandidateDiag, timing: TimingStats, icp: &IcpResult) -> ClosureSearchResult {
+    pub(crate) fn yank_rejected(
+        &self,
+        diag: ClosureCandidateDiag,
+        timing: TimingStats,
+        icp: &IcpResult,
+    ) -> ClosureSearchResult {
         let mut result = rejected(diag, "yank_confidence_reject", timing);
         if self.config.closure_commonality {
             let (rotation, translation) = self.measured(&icp.rotation, &icp.translation);
-            result.rejected_measurement = self.measured_noise(icp).map(|noise| (rotation, translation, icp.inlier_mean_square(), noise));
+            result.rejected_measurement = self
+                .measured_noise(icp)
+                .map(|noise| (rotation, translation, icp.inlier_mean_square(), noise));
         }
         result
     }
@@ -377,7 +445,12 @@ impl ClosureSearch {
         self.measured_onto(self.target_idx, rotation, translation)
     }
     /// `measured` in keyframe `target_idx`'s frame (the target or a look-alike place).
-    pub(crate) fn measured_onto(&self, target_idx: usize, rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
+    pub(crate) fn measured_onto(
+        &self,
+        target_idx: usize,
+        rotation: &Mat3,
+        translation: &Vec3,
+    ) -> (Mat3, Vec3) {
         let (source, target) = (
             &self.key_poses.get(self.diag.source_id),
             &self.key_poses.get(target_idx),
@@ -420,7 +493,15 @@ impl ClosureSearch {
         let samples = self.config.closure_likelihood_width_samples;
         if !self.config.closure_likelihood_visibility {
             let tree_points = KdTree::build(target);
-            return connection_fit::likelihood_ratio(&moved, target, &tree_points, self.mean_reach, inliers, samples, None);
+            return connection_fit::likelihood_ratio(
+                &moved,
+                target,
+                &tree_points,
+                self.mean_reach,
+                inliers,
+                samples,
+                None,
+            );
         }
         let views: Vec<connection_fit::RangeImage> = target_ids
             .iter()
@@ -434,7 +515,15 @@ impl ClosureSearch {
                 ))
             })
             .collect();
-        connection_fit::likelihood_ratio(&moved, target, tree, self.mean_reach, inliers, samples, Some(&views))
+        connection_fit::likelihood_ratio(
+            &moved,
+            target,
+            tree,
+            self.mean_reach,
+            inliers,
+            samples,
+            Some(&views),
+        )
     }
 
     /// The ICP cache key suffix: what besides the pair changes a cloud computation's result.
@@ -471,7 +560,10 @@ impl ClosureSearch {
 
 impl GscPgo {
     /// Send every closure search's cloud computations through `cache` (recording, or answering from a recording).
-    pub fn set_icp_cache(&mut self, cache: Arc<dyn crate::closure_check::alignment_memo::AlignmentCache>) {
+    pub fn set_icp_cache(
+        &mut self,
+        cache: Arc<dyn crate::closure_check::alignment_memo::AlignmentCache>,
+    ) {
         self.icp_cache = Some(cache);
     }
 
@@ -599,7 +691,14 @@ impl GscPgo {
         };
         let (source, target) = (diag.source_id, diag.target_id as usize);
         self.record_search(diag);
-        self.commit_closure_with_noise(source, target, rotation_offset, translation_offset, score, noise);
+        self.commit_closure_with_noise(
+            source,
+            target,
+            rotation_offset,
+            translation_offset,
+            score,
+            noise,
+        );
         for member in common {
             self.commit_common(member);
         }

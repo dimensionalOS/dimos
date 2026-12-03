@@ -22,10 +22,10 @@ use std::time::Instant;
 
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3;
+use dimos_gsc_pgo::offline::memory2::{self, for_each_scan, read_odometry, OdomRow, Rigid};
 use dimos_gsc_pgo::pointcloud;
 use dimos_gsc_pgo::publish::write_keyframes;
 use rusqlite::Connection;
-use dimos_gsc_pgo::offline::memory2::{self, for_each_scan, read_odometry, OdomRow, Rigid};
 
 mod args;
 mod inputs;
@@ -152,8 +152,9 @@ fn run() -> Result<(), String> {
                 } else {
                     Default::default()
                 };
-            let cache =
-                std::sync::Arc::new(dimos_gsc_pgo::offline::icp_cache::IcpCache::new(*mode, entries));
+            let cache = std::sync::Arc::new(dimos_gsc_pgo::offline::icp_cache::IcpCache::new(
+                *mode, entries,
+            ));
             pgo.set_icp_cache(cache.clone());
             Some(cache)
         }
@@ -251,30 +252,29 @@ fn run() -> Result<(), String> {
                     }
                 };
                 let mut recording_start = None;
-                feed_error =
-                    for_each_scan(&connection, &args.lidar_stream, args.until_s, |scan| {
-                        let Some((cloud_with_pose, ts)) = prepare(scan)? else {
-                            return Ok(());
-                        };
-                        let offset = ts - *recording_start.get_or_insert(ts);
-                        if let Some(wait) = std::time::Duration::from_secs_f64(offset.max(0.0))
-                            .checked_sub(wall_start.elapsed())
-                        {
-                            std::thread::sleep(wait);
-                        }
-                        let mut queued = queue.lock().expect("queue");
-                        queued.0.push_back((cloud_with_pose, ts, Instant::now()));
-                        if live_queue > 0 && queued.0.len() > live_queue as usize {
-                            // overflow keeps only the newest scan, as the module does
-                            scans_dropped += queued.0.len() - 1;
-                            let newest = queued.0.pop_back();
-                            queued.0.clear();
-                            queued.0.extend(newest);
-                        }
-                        drop(queued);
-                        arrived.notify_one();
-                        Ok(())
-                    });
+                feed_error = for_each_scan(&connection, &args.lidar_stream, args.until_s, |scan| {
+                    let Some((cloud_with_pose, ts)) = prepare(scan)? else {
+                        return Ok(());
+                    };
+                    let offset = ts - *recording_start.get_or_insert(ts);
+                    if let Some(wait) = std::time::Duration::from_secs_f64(offset.max(0.0))
+                        .checked_sub(wall_start.elapsed())
+                    {
+                        std::thread::sleep(wait);
+                    }
+                    let mut queued = queue.lock().expect("queue");
+                    queued.0.push_back((cloud_with_pose, ts, Instant::now()));
+                    if live_queue > 0 && queued.0.len() > live_queue as usize {
+                        // overflow keeps only the newest scan, as the module does
+                        scans_dropped += queued.0.len() - 1;
+                        let newest = queued.0.pop_back();
+                        queued.0.clear();
+                        queued.0.extend(newest);
+                    }
+                    drop(queued);
+                    arrived.notify_one();
+                    Ok(())
+                });
                 queue.lock().expect("queue").1 = true;
                 arrived.notify_all();
             });
@@ -314,7 +314,11 @@ fn run() -> Result<(), String> {
         // run's end of data, not finish()
         if args.stationary_tail_s > 0.0 {
             if let Some((last, last_scan_ts)) = last_scan.take() {
-                let period = if scans_processed > 1 { (last_ts - first_ts) / (scans_processed - 1) as f64 } else { 0.1 };
+                let period = if scans_processed > 1 {
+                    (last_ts - first_ts) / (scans_processed - 1) as f64
+                } else {
+                    0.1
+                };
                 let tail_started = Instant::now();
                 let mut repeats = 0usize;
                 while (repeats as f64) * period < args.stationary_tail_s {
@@ -327,7 +331,8 @@ fn run() -> Result<(), String> {
                     let ts = last_scan_ts + repeats as f64 * period;
                     let mut scan = last.clone();
                     let seconds = ts.floor() as i32;
-                    scan.pose.set_time(seconds, ((ts - seconds as f64) * 1e9) as u32);
+                    scan.pose
+                        .set_time(seconds, ((ts - seconds as f64) * 1e9) as u32);
                     let step_started = Instant::now();
                     if recorder.add_scan(&mut pgo, &scan, ts) {
                         pgo.step_closure_search(false);
@@ -374,12 +379,20 @@ fn run() -> Result<(), String> {
                 next_fix += 1;
             }
             while next_sighting < sightings.len() && sightings[next_sighting].0 <= ts {
-                let (_, sighting, time, landmark, rotation, position, information) = sightings[next_sighting];
+                let (_, sighting, time, landmark, rotation, position, information) =
+                    sightings[next_sighting];
                 match sighting {
-                    Some(sighting) => {
-                        pgo.replace_landmark_factor(sighting, time, landmark, rotation, position, information)
+                    Some(sighting) => pgo.replace_landmark_factor(
+                        sighting,
+                        time,
+                        landmark,
+                        rotation,
+                        position,
+                        information,
+                    ),
+                    None => {
+                        pgo.add_landmark_factor(time, landmark, rotation, position, information)
                     }
-                    None => pgo.add_landmark_factor(time, landmark, rotation, position, information),
                 }
                 next_sighting += 1;
             }
@@ -402,14 +415,19 @@ fn run() -> Result<(), String> {
     let stationary = args.stationary_tail_s > 0.0;
     if stationary && !args.live {
         if let Some((last, last_scan_ts)) = last_scan.take() {
-            let period = if scans_processed > 1 { (last_ts - first_ts) / (scans_processed - 1) as f64 } else { 0.1 };
+            let period = if scans_processed > 1 {
+                (last_ts - first_ts) / (scans_processed - 1) as f64
+            } else {
+                0.1
+            };
             let tail_scans = (args.stationary_tail_s / period).ceil() as usize;
             let mut keyframes = 0usize;
             for i in 1..=tail_scans {
                 let ts = last_scan_ts + i as f64 * period;
                 let mut scan = last.clone();
                 let seconds = ts.floor() as i32;
-                scan.pose.set_time(seconds, ((ts - seconds as f64) * 1e9) as u32);
+                scan.pose
+                    .set_time(seconds, ((ts - seconds as f64) * 1e9) as u32);
                 let step_started = Instant::now();
                 if recorder.add_scan(&mut pgo, &scan, ts) {
                     keyframes += 1;
@@ -488,8 +506,11 @@ fn run() -> Result<(), String> {
         Some(cache) => {
             if cache.mode == dimos_gsc_pgo::offline::icp_cache::Mode::Record {
                 let (_, path) = args.icp_cache.as_ref().unwrap();
-                std::fs::write(path, dimos_gsc_pgo::offline::icp_cache::to_bytes(&cache.entries()))
-                    .map_err(|e| format!("write {path:?}: {e}"))?;
+                std::fs::write(
+                    path,
+                    dimos_gsc_pgo::offline::icp_cache::to_bytes(&cache.entries()),
+                )
+                .map_err(|e| format!("write {path:?}: {e}"))?;
             }
             (
                 cache.hits.load(std::sync::atomic::Ordering::Relaxed),
@@ -550,7 +571,11 @@ fn run() -> Result<(), String> {
         keyframe_gnc_ms: recorder.keyframe_gnc_ms,
         scan_thread_ms: recorder.scan_thread_ms,
         pressure_calls: pgo.pressure_calls().to_vec(),
-        job_ratios: pgo.job_ratios().iter().map(|&(kind, ratio)| (kind.to_string(), ratio)).collect(),
+        job_ratios: pgo
+            .job_ratios()
+            .iter()
+            .map(|&(kind, ratio)| (kind.to_string(), ratio))
+            .collect(),
         timing_records: pgo.timing_records().iter().map(|r| r.to_json()).collect(),
         runtime_profile: pgo
             .runtime_profile()
@@ -560,7 +585,10 @@ fn run() -> Result<(), String> {
                     name.to_string(),
                     ratio,
                     jobs,
-                    coefficients.into_iter().map(|(f, v)| (f.to_string(), v)).collect(),
+                    coefficients
+                        .into_iter()
+                        .map(|(f, v)| (f.to_string(), v))
+                        .collect(),
                 )
             })
             .collect(),
@@ -574,7 +602,13 @@ fn run() -> Result<(), String> {
         gate_counts,
         commonality: {
             let (passes, committed, seconds, calls, buffers) = pgo.commonality_stats();
-            CommonalityStats { passes, committed, seconds, call_seconds: calls.to_vec(), call_buffer: buffers.to_vec() }
+            CommonalityStats {
+                passes,
+                committed,
+                seconds,
+                call_seconds: calls.to_vec(),
+                call_buffer: buffers.to_vec(),
+            }
         },
         closure_diagnostics,
         graph_error,
@@ -582,7 +616,13 @@ fn run() -> Result<(), String> {
         keyframe_odometry: (0..pgo.key_poses().len())
             .map(|k| {
                 let fixed = pgo.key_poses().fixed(k);
-                std::array::from_fn(|i| if i < 9 { fixed.rotation_local[i / 3][i % 3] } else { fixed.translation_local[i - 9] })
+                std::array::from_fn(|i| {
+                    if i < 9 {
+                        fixed.rotation_local[i / 3][i % 3]
+                    } else {
+                        fixed.translation_local[i - 9]
+                    }
+                })
             })
             .collect(),
         simplify: pgo.simplify_stats(),
@@ -627,8 +667,11 @@ fn run() -> Result<(), String> {
             .to_string()
         })
         .collect();
-    std::fs::write(&overshoots_path, lines.iter().map(|l| format!("{l}\n")).collect::<String>())
-        .map_err(|e| format!("write {overshoots_path:?}: {e}"))?;
+    std::fs::write(
+        &overshoots_path,
+        lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+    )
+    .map_err(|e| format!("write {overshoots_path:?}: {e}"))?;
 
     let speed = &output.speed;
     let parts: Vec<String> = speed
@@ -673,7 +716,11 @@ fn run() -> Result<(), String> {
     {
         let mut ms: Vec<f32> = output.scan_thread_ms.clone();
         ms.sort_by(f32::total_cmp);
-        let at = |q: f64| ms.get(((ms.len() as f64 - 1.0) * q).round() as usize).copied().unwrap_or(f32::NAN);
+        let at = |q: f64| {
+            ms.get(((ms.len() as f64 - 1.0) * q).round() as usize)
+                .copied()
+                .unwrap_or(f32::NAN)
+        };
         eprintln!(
             "pgo-eval: scan thread work per scan (waits left out): median {:.3} ms, p99 {:.3} ms, max {:.1} ms over {} scans",
             at(0.5),
@@ -684,9 +731,15 @@ fn run() -> Result<(), String> {
     }
     // each LET's largest measured/estimated scans and the suggested deterministic_config to paste (diagnostics only)
     {
-        let ratios: Vec<String> =
-            output.runtime_profile.iter().map(|(name, ratio, jobs, _)| format!("{name} {ratio:.2} ({jobs} jobs)")).collect();
-        eprintln!("pgo-eval: LET measured / estimated scans, largest: {}", ratios.join(", "));
+        let ratios: Vec<String> = output
+            .runtime_profile
+            .iter()
+            .map(|(name, ratio, jobs, _)| format!("{name} {ratio:.2} ({jobs} jobs)"))
+            .collect();
+        eprintln!(
+            "pgo-eval: LET measured / estimated scans, largest: {}",
+            ratios.join(", ")
+        );
         eprintln!(
             "pgo-eval: suggested deterministic_config: {}",
             serde_json::to_string(&pgo.suggested_deterministic_config()).unwrap_or_default()

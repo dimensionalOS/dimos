@@ -21,7 +21,8 @@ fn odometry_drift_is_a_random_walk_in_distance_and_turn_and_starts_the_next_run_
     let config = Config {
         robot_calibration: dimos_gsc_pgo::gsc_pgo::RobotCalibration {
             odometry_error_estimate: dimos_gsc_pgo::gsc_pgo::OdometryErrorEstimateTable {
-                xy_per_sqrt_m: 0.01, xy_per_sqrt_rad: 0.02,
+                xy_per_sqrt_m: 0.01,
+                xy_per_sqrt_rad: 0.02,
                 ..Default::default()
             },
             ..Default::default()

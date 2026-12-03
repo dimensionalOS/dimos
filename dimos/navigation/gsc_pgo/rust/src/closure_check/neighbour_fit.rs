@@ -66,10 +66,18 @@ impl GscPgo {
         let samples = search.config.closure_likelihood_width_samples;
         let source_tree = KdTree::build(&source_cloud);
         let thickness = [
-            crate::closure_check::connection_fit::noise_and_spacing(&source_cloud, &source_tree, samples).0,
-            crate::closure_check::connection_fit::noise_and_spacing(&target_cloud, &tree, samples).0,
+            crate::closure_check::connection_fit::noise_and_spacing(
+                &source_cloud,
+                &source_tree,
+                samples,
+            )
+            .0,
+            crate::closure_check::connection_fit::noise_and_spacing(&target_cloud, &tree, samples)
+                .0,
         ];
-        search.surface_variance.set(thickness[0].powi(2) + thickness[1].powi(2));
+        search
+            .surface_variance
+            .set(thickness[0].powi(2) + thickness[1].powi(2));
         let grid = search.single_fit_target_grid();
         let inliers = search.inlier_squared_distance(grid);
         let params = IcpParams {
@@ -91,12 +99,25 @@ impl GscPgo {
         );
         let structure = crate::closure_check::connection_fit::fit_structure_on()
             .then(|| {
-                let moved = crate::pointcloud::transform_cloud(&source_cloud, &icp.rotation, &icp.translation);
-                crate::closure_check::connection_fit::fit_structure(&moved, &target_cloud, &tree, &params)
+                let moved = crate::pointcloud::transform_cloud(
+                    &source_cloud,
+                    &icp.rotation,
+                    &icp.translation,
+                );
+                crate::closure_check::connection_fit::fit_structure(
+                    &moved,
+                    &target_cloud,
+                    &tree,
+                    &params,
+                )
             })
             .flatten();
-        let (rotation, translation) = search.measured_onto(source - 1, &icp.rotation, &icp.translation);
-        let target = (search.key_poses.rotation(source - 1), search.key_poses.position(source - 1));
+        let (rotation, translation) =
+            search.measured_onto(source - 1, &icp.rotation, &icp.translation);
+        let target = (
+            search.key_poses.rotation(source - 1),
+            search.key_poses.position(source - 1),
+        );
         let information = crate::closure_check::alignment_memo::closure_information(
             &icp.information?,
             (&target.0, &target.1),

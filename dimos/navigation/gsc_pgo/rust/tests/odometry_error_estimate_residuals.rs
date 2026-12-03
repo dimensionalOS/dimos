@@ -14,8 +14,8 @@
 
 //! `odometry_error_estimate_evidence` recovers odometry noise stated 25x too high (xy) and 7x too low (yaw).
 
-use dimos_gsc_pgo::solve::{solve, Edge, GncBentState, SolveConfig};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::solve::{solve, Edge, GncBentState, SolveConfig};
 
 mod common;
 use common::normal;

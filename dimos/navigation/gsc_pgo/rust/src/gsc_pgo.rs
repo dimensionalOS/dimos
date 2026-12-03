@@ -43,7 +43,8 @@ pub use crate::config::{
     ClosureSources, Config, DeterministicConfig, Mode, OdometryErrorEstimateTable, RobotCalibration,
 };
 pub use crate::diagnostics::{
-    ClosureCandidateDiag, ClosureEdgeEvent, ClosureEdgeState, ClosureLatency, CLOSURE_EDGE_RECORD_BYTES,
+    ClosureCandidateDiag, ClosureEdgeEvent, ClosureEdgeState, ClosureLatency,
+    CLOSURE_EDGE_RECORD_BYTES,
 };
 pub use crate::extension::PendingExtension;
 pub use crate::keyframes::{planar, CloudWithPose, KeyPoseWithCloud, PoseWithTime};

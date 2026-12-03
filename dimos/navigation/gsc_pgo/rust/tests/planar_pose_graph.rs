@@ -18,8 +18,8 @@
 use std::sync::Arc;
 
 use dimos_gsc_pgo::gsc_pgo::{ClosureSources, CloudWithPose, Config, GscPgo, PoseWithTime};
-use dimos_gsc_pgo::solve::landmarks::LandmarkSighting;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::solve::landmarks::LandmarkSighting;
 
 const TAG: Vec3 = [-3.0, -4.5, 0.5];
 
@@ -165,7 +165,8 @@ fn planar() -> Config {
         odometry_error_estimate_from_lidar_range: false,
         robot_calibration: dimos_gsc_pgo::gsc_pgo::RobotCalibration {
             odometry_error_estimate: dimos_gsc_pgo::gsc_pgo::OdometryErrorEstimateTable {
-                xy_per_sqrt_m: 0.05, yaw_per_sqrt_m: 0.01,
+                xy_per_sqrt_m: 0.05,
+                yaw_per_sqrt_m: 0.01,
                 ..Default::default()
             },
             ..Default::default()
@@ -178,7 +179,12 @@ fn planar() -> Config {
 fn is_level(rotation: &Mat3, translation: &Vec3) -> bool {
     translation[2] == 0.0
         && rotation[2][2] == 1.0
-        && [rotation[0][2], rotation[1][2], rotation[2][0], rotation[2][1]] == [0.0; 4]
+        && [
+            rotation[0][2],
+            rotation[1][2],
+            rotation[2][0],
+            rotation[2][1],
+        ] == [0.0; 4]
 }
 
 /// Every keyframe's raw (odometry) and corrected (solved) pose is level; returns how many were solved.
@@ -208,7 +214,10 @@ fn a_rocking_climbing_odometry_closes_a_level_loop() {
     assert!(
         !closures.is_empty(),
         "outcomes: {:?}",
-        pgo.closure_diagnostics().iter().map(|d| d.outcome).collect::<Vec<_>>()
+        pgo.closure_diagnostics()
+            .iter()
+            .map(|d| d.outcome)
+            .collect::<Vec<_>>()
     );
     for i in 0..closures.len() {
         let closure = closures.fixed(i);
@@ -219,9 +228,16 @@ fn a_rocking_climbing_odometry_closes_a_level_loop() {
             closure.translation_offset
         );
     }
-    assert!(odometry.last().unwrap()[2] - odometry[0][2] > 1.0, "the odometry climbed");
+    assert!(
+        odometry.last().unwrap()[2] - odometry[0][2] > 1.0,
+        "the odometry climbed"
+    );
     let keyframes = pgo.key_poses().len();
-    assert_eq!(assert_level(&pgo), keyframes, "the closure's solve placed every keyframe");
+    assert_eq!(
+        assert_level(&pgo),
+        keyframes,
+        "the closure's solve placed every keyframe"
+    );
     let end = pgo.key_poses().position(keyframes - 1);
     let start = pgo.key_poses().position(0);
     let odometry_gap = mat3::norm(&mat3::sub(odometry.last().unwrap(), &odometry[0]));
@@ -243,7 +259,11 @@ fn world_positions_high_above_and_landmarks_alone_keep_it_level() {
     );
     assert_eq!(pgo.committed_closures().len(), 0);
     let keyframes = pgo.key_poses().len();
-    assert_eq!(assert_level(&pgo), keyframes, "the inputs' solve placed every keyframe");
+    assert_eq!(
+        assert_level(&pgo),
+        keyframes,
+        "the inputs' solve placed every keyframe"
+    );
     let closed_gap = mat3::norm(&mat3::sub(
         &pgo.key_poses().position(keyframes - 1),
         &pgo.key_poses().position(0),

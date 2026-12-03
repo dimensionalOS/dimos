@@ -24,7 +24,10 @@ impl ClosureSearch {
     /// Fill in the yank / confidence gate's fields for a candidate ICP has scored.
     pub(crate) fn score_candidate(&self, diag: &mut ClosureCandidateDiag) {
         // yank = Mahalanobis innovation against graph covariance plus the closure's translation covariance
-        let covariance = mat3::add_mat(&diag.innovation_covariance, &diag.closure_translation_covariance);
+        let covariance = mat3::add_mat(
+            &diag.innovation_covariance,
+            &diag.closure_translation_covariance,
+        );
         diag.yank_stdevs = yank_stdevs(&diag.innovation, &covariance);
         // the ratio is the evidence: confidence = 1 - e^-evidence, none for a ratio that favours a misfit
         diag.confidence = 1.0 - (-diag.likelihood_ratio.max(0.0)).exp();
@@ -46,10 +49,13 @@ impl ClosureSearch {
     /// rejected hard pullers: a Gaussian kernel of one yank sd (the yank's own noise unit), and Laplace's rule of
     /// succession (uniform prior) on the share kept.
     pub(crate) fn keep_rate(&self, yank_stdevs: f64) -> f64 {
-        let (kept, judged) = self.judged_yanks.iter().fold((0.0, 0.0), |(kept, judged), &(z, was_kept)| {
-            let weight = (-0.5 * (z - yank_stdevs).powi(2)).exp();
-            (kept + weight * was_kept as u8 as f64, judged + weight)
-        });
+        let (kept, judged) =
+            self.judged_yanks
+                .iter()
+                .fold((0.0, 0.0), |(kept, judged), &(z, was_kept)| {
+                    let weight = (-0.5 * (z - yank_stdevs).powi(2)).exp();
+                    (kept + weight * was_kept as u8 as f64, judged + weight)
+                });
         (kept + 1.0) / (judged + 2.0)
     }
 
@@ -64,8 +70,12 @@ impl ClosureSearch {
     ) -> Option<f64> {
         let noise = self.measured_noise(icp)?;
         let rotation = self.key_poses.rotation(place);
-        let block: mat3::Mat3 = std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
-        let closure = mat3::mat_mul(&mat3::mat_mul(&rotation, &block), &mat3::transpose(&rotation));
+        let block: mat3::Mat3 =
+            std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+        let closure = mat3::mat_mul(
+            &mat3::mat_mul(&rotation, &block),
+            &mat3::transpose(&rotation),
+        );
         let measured = self.measured_onto(place, &icp.rotation, &icp.translation).1;
         let current = self.measured_onto(place, &mat3::identity(), &[0.0; 3]).1;
         let v = mat3::mat_vec(&rotation, &mat3::sub(&measured, &current));
@@ -84,13 +94,15 @@ impl ClosureSearch {
             return Vec::new();
         }
         let started = std::time::Instant::now();
-        diag.look_alike_places = self.count_places(f64::INFINITY, diag, look_alikes, error_estimate_sums);
+        diag.look_alike_places =
+            self.count_places(f64::INFINITY, diag, look_alikes, error_estimate_sums);
         let seeds = self.seeds_of(diag, look_alikes, error_estimate_sums);
         // the count's own LET charge, once its work is known (the fast match's hold grows by it before the job lands)
         let (scored, checks) = look_alikes.work();
         (diag.look_alike_scored, diag.look_alike_place_checks) = (scored, checks);
         let config = &self.config.deterministic_config;
-        diag.look_alike_count_estimate_scans = config.look_alike_count_scans_per_candidate * scored as f64
+        diag.look_alike_count_estimate_scans = config.look_alike_count_scans_per_candidate
+            * scored as f64
             + config.look_alike_count_scans_per_place_check * checks as f64;
         diag.look_alike_count_s = started.elapsed().as_secs_f64();
         if let Some(progress) = &self.progress {
@@ -117,10 +129,24 @@ impl ClosureSearch {
             // the place the target is at is the hypothesis under test, not a look-alike of it
             .filter(|&place| !self.same_place(sums, place, self.target_idx))
             .map(|keyframe| {
-                let shift = similarity_discovery::best_distance(&query, &self.key_poses.descriptor(keyframe)).1;
-                let rotation = mat3::rot_z(similarity_discovery::yaw_from_shift(shift, self.scan_context_config.n_sectors));
-                let translation = mat3::sub(&self.key_poses.position(keyframe), &mat3::mat_vec(&rotation, &source_position));
-                crate::extension::LookAlikeSeed { keyframe, rotation, translation }
+                let shift = similarity_discovery::best_distance(
+                    &query,
+                    &self.key_poses.descriptor(keyframe),
+                )
+                .1;
+                let rotation = mat3::rot_z(similarity_discovery::yaw_from_shift(
+                    shift,
+                    self.scan_context_config.n_sectors,
+                ));
+                let translation = mat3::sub(
+                    &self.key_poses.position(keyframe),
+                    &mat3::mat_vec(&rotation, &source_position),
+                );
+                crate::extension::LookAlikeSeed {
+                    keyframe,
+                    rotation,
+                    translation,
+                }
             })
             .collect()
     }
@@ -134,7 +160,11 @@ impl ClosureSearch {
         error_estimate_sums: &mut Option<Vec<crate::loop_overlap::Sums>>,
     ) -> usize {
         let sums = error_estimate_sums.get_or_insert_with(|| {
-            crate::loop_overlap::odometry_error_estimate_sums(&self.key_poses, &self.config, diag.learned_odometry_error_estimate)
+            crate::loop_overlap::odometry_error_estimate_sums(
+                &self.key_poses,
+                &self.config,
+                diag.learned_odometry_error_estimate,
+            )
         });
         look_alikes.count_past(
             limit,
@@ -147,8 +177,16 @@ impl ClosureSearch {
 
     /// Two matching keyframes are one place if the odometry between them could have drifted that far apart.
     fn same_place(&self, sums: &[crate::loop_overlap::Sums], a: usize, b: usize) -> bool {
-        let cutoff = crate::loop_overlap::chi2_inverse_3dof(self.config.closure_gnc_inlier_probability);
-        crate::loop_overlap::could_be_same_place(&self.key_poses, sums, a, b, self.config.closure_search_radius, cutoff)
+        let cutoff =
+            crate::loop_overlap::chi2_inverse_3dof(self.config.closure_gnc_inlier_probability);
+        crate::loop_overlap::could_be_same_place(
+            &self.key_poses,
+            sums,
+            a,
+            b,
+            self.config.closure_search_radius,
+            cutoff,
+        )
     }
 }
 
@@ -158,7 +196,9 @@ pub(crate) fn yank_stdevs(innovation: &mat3::Vec3, covariance: &mat3::Mat3) -> f
     match mat3::inverse(covariance) {
         Some(inverse) if innovation.iter().all(|x| x.is_finite()) => {
             let iv = mat3::mat_vec(&inverse, innovation);
-            (innovation[0] * iv[0] + innovation[1] * iv[1] + innovation[2] * iv[2]).max(0.0).sqrt()
+            (innovation[0] * iv[0] + innovation[1] * iv[1] + innovation[2] * iv[2])
+                .max(0.0)
+                .sqrt()
         }
         _ => f64::INFINITY,
     }
@@ -171,7 +211,10 @@ pub(crate) fn place_cost(config: &crate::config::Config, yank_stdevs: f64, keep_
     } else {
         0.0
     };
-    yank_evidence(yank_stdevs / config.closure_yank_gate_width, config.yank_slack) + record
+    yank_evidence(
+        yank_stdevs / config.closure_yank_gate_width,
+        config.yank_slack,
+    ) + record
 }
 
 /// Evidence cost of a `z`-stdev yank with drift scale s log-uniform in [1, drift_range]: ln N(0) - ln N(z), where
@@ -224,14 +267,33 @@ mod yank_evidence_tests {
                 (-3.0 * ln_s - z * z / (2.0 * (2.0 * ln_s).exp())).exp()
             };
             let simpson = (0..=steps)
-                .map(|i| f(i) * if i == 0 || i == steps { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 })
+                .map(|i| {
+                    f(i) * if i == 0 || i == steps {
+                        1.0
+                    } else if i % 2 == 1 {
+                        4.0
+                    } else {
+                        2.0
+                    }
+                })
                 .sum::<f64>();
             simpson * top / steps as f64 / 3.0
         };
-        for (z, range) in [(1e-3, 100.0), (0.5, 100.0), (3.0, 100.0), (30.0, 100.0), (79.0, 100.0), (2.0, 1.5), (300.0, 100.0)] {
+        for (z, range) in [
+            (1e-3, 100.0),
+            (0.5, 100.0),
+            (3.0, 100.0),
+            (30.0, 100.0),
+            (79.0, 100.0),
+            (2.0, 1.5),
+            (300.0, 100.0),
+        ] {
             let expected = (integral(0.0, range) / integral(z, range)).ln();
             let got = yank_evidence(z, range);
-            assert!((got - expected).abs() < 1e-8 * expected.max(1.0), "{z} {range}: {got} vs {expected}");
+            assert!(
+                (got - expected).abs() < 1e-8 * expected.max(1.0),
+                "{z} {range}: {got} vs {expected}"
+            );
         }
     }
 }

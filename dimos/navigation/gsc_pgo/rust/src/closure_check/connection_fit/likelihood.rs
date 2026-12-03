@@ -22,7 +22,11 @@ use crate::pointcloud::{KdTree, NearestIndex};
 
 /// (median local thickness, median NN spacing) in meters over about `samples` evenly strided points: a point's thickness
 /// is the sd along the least-spread direction of its `SURFACE_PATCH` nearest points (at least the 3 a plane needs).
-pub fn noise_and_spacing(cloud: &[[f32; 3]], tree: &impl NearestIndex, samples: usize) -> (f64, f64) {
+pub fn noise_and_spacing(
+    cloud: &[[f32; 3]],
+    tree: &impl NearestIndex,
+    samples: usize,
+) -> (f64, f64) {
     let step = (cloud.len() / samples.max(1)).max(1);
     let (mut thickness, mut gaps) = (Vec::new(), Vec::new());
     for p in cloud.iter().step_by(step) {
@@ -178,7 +182,10 @@ pub fn likelihood_ratio(
     let source_tree = KdTree::build(source);
     let (source_noise, source_gap) = noise_and_spacing(source, &source_tree, samples);
     let (target_noise, target_gap) = noise_and_spacing(target, target_tree, samples);
-    let magnitude = (source.iter().map(|p| p.iter().map(|&v| (v as f64).powi(2)).sum::<f64>()).sum::<f64>()
+    let magnitude = (source
+        .iter()
+        .map(|p| p.iter().map(|&v| (v as f64).powi(2)).sum::<f64>())
+        .sum::<f64>()
         / source.len() as f64)
         .sqrt();
     let width = source_noise
@@ -193,7 +200,9 @@ pub fn likelihood_ratio(
             let squared = target_tree.nearest(p)?.1 as f64;
             let d = match visible {
                 Some(views) => {
-                    if squared > inlier_squared_distance && !views.iter().any(|v| v.sees_through(p, width)) {
+                    if squared > inlier_squared_distance
+                        && !views.iter().any(|v| v.sees_through(p, width))
+                    {
                         return None;
                     }
                     squared.sqrt().min(reach)
@@ -206,5 +215,9 @@ pub fn likelihood_ratio(
     if ratios.is_empty() {
         return (f64::NEG_INFINITY, 0, width);
     }
-    (ratios.iter().sum::<f64>() / ratios.len() as f64, ratios.len(), width)
+    (
+        ratios.iter().sum::<f64>() / ratios.len() as f64,
+        ratios.len(),
+        width,
+    )
 }

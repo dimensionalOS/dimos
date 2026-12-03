@@ -21,15 +21,36 @@ impl GscPgo {
     /// Add a scan's range to the running range estimate and, when it updates, set the odometry error estimate it implies.
     pub(crate) fn follow_lidar_range(&mut self, cloud: &[[f32; 3]]) {
         let range = crate::odometry_error_estimate::lidar_range::scan_range(cloud);
-        let Some(range_m) = self.lidar_range.add(range, &self.config.robot_calibration.lidar_range) else {
+        let Some(range_m) = self
+            .lidar_range
+            .add(range, &self.config.robot_calibration.lidar_range)
+        else {
             return;
         };
-        let [xy, z, yaw, tilt] = self.config.robot_calibration.lidar_range.odometry_error_estimate_at(range_m);
+        let [xy, z, yaw, tilt] = self
+            .config
+            .robot_calibration
+            .lidar_range
+            .odometry_error_estimate_at(range_m);
         let c = &mut self.config;
-        [c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m, c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad] = xy;
-        [c.robot_calibration.odometry_error_estimate.z_per_sqrt_m, c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad] = z;
-        [c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m, c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad] = yaw;
-        [c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m, c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad] = tilt;
+        [
+            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
+            c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
+        ] = xy;
+        [
+            c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
+            c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
+        ] = z;
+        [
+            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
+            c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
+        ] = yaw;
+        [
+            c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
+            c.robot_calibration
+                .odometry_error_estimate
+                .tilt_per_sqrt_rad,
+        ] = tilt;
     }
 
     /// The lidar range estimate (m) the odometry error estimate follows, once known.
@@ -38,13 +59,29 @@ impl GscPgo {
     }
 
     /// The stated odometry error estimate in use (per source xy, z, yaw, tilt: [per sqrt m, per sqrt rad]).
-    pub fn config_odometry_error_estimate(&self) -> crate::odometry_error_estimate::lidar_range::OdometryErrorEstimate {
+    pub fn config_odometry_error_estimate(
+        &self,
+    ) -> crate::odometry_error_estimate::lidar_range::OdometryErrorEstimate {
         let c = &self.config;
         [
-            [c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m, c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad],
-            [c.robot_calibration.odometry_error_estimate.z_per_sqrt_m, c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad],
-            [c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m, c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad],
-            [c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m, c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_rad],
+            [
+                c.robot_calibration.odometry_error_estimate.xy_per_sqrt_m,
+                c.robot_calibration.odometry_error_estimate.xy_per_sqrt_rad,
+            ],
+            [
+                c.robot_calibration.odometry_error_estimate.z_per_sqrt_m,
+                c.robot_calibration.odometry_error_estimate.z_per_sqrt_rad,
+            ],
+            [
+                c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_m,
+                c.robot_calibration.odometry_error_estimate.yaw_per_sqrt_rad,
+            ],
+            [
+                c.robot_calibration.odometry_error_estimate.tilt_per_sqrt_m,
+                c.robot_calibration
+                    .odometry_error_estimate
+                    .tilt_per_sqrt_rad,
+            ],
         ]
     }
 
@@ -97,7 +134,8 @@ impl GscPgo {
                 // any redundancy measures it (the prior keeps a weak one near the stated estimate)
                 if r > 0.0 && sum.is_finite() {
                     // the solve whitens at the stated estimate, so the residuals' ln scale is 0
-                    let (dispatched, prior_sd) = (0.0, self.learned_odometry_error_estimate_prior()[c]);
+                    let (dispatched, prior_sd) =
+                        (0.0, self.learned_odometry_error_estimate_prior()[c]);
                     ln_odometry[c] = crate::odometry_error_estimate::residual_ln_ratio(
                         sum, r, dispatched, c, prior_sd,
                     );

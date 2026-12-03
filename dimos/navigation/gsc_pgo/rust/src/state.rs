@@ -73,7 +73,8 @@ pub struct GscPgo {
     /// Per finished solve: dispatched keyframes, newest keyframe time, seconds on its thread.
     pub(crate) solve_records: Vec<(usize, f64, f64)>,
     /// The merge (`schedule::adoption`): job out, solve waiting, worker, and whether it runs inline (end of data).
-    pub(crate) merge_job: Option<crate::schedule::adoption::AdoptionJob<crate::schedule::adoption::Merged>>,
+    pub(crate) merge_job:
+        Option<crate::schedule::adoption::AdoptionJob<crate::schedule::adoption::Merged>>,
     pub(crate) merge_waiting: Option<crate::solve::adoption::FinishedSolve>,
     pub(crate) merge_pool: Option<crate::schedule::closure_search::SearchPool>,
     pub(crate) adoption_inline: bool,
@@ -106,7 +107,8 @@ pub struct GscPgo {
     pub(crate) overshoot_records: Vec<crate::schedule::OvershootRecord>,
     pub(crate) last_overshoot_warning: Option<f64>,
     /// Dispatched, unlanded closure searches in order, the next order number, advancing-scan times since the oldest's dispatch, the pool.
-    pub(crate) closure_searches: std::collections::VecDeque<crate::schedule::closure_search::SearchJob>,
+    pub(crate) closure_searches:
+        std::collections::VecDeque<crate::schedule::closure_search::SearchJob>,
     pub(crate) search_order: u64,
     pub(crate) search_scan_times: std::collections::VecDeque<f64>,
     pub(crate) search_scan_base: usize,

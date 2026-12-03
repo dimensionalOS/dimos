@@ -59,7 +59,10 @@ pub struct CloudWithPose {
 
 /// `planar_pose_graph`: a pose on the floor plane (x, y, yaw; z, roll and pitch dropped).
 pub fn planar(rotation: &Mat3, translation: &Vec3) -> (Mat3, Vec3) {
-    (mat3::yaw_and_tilt(rotation).0, [translation[0], translation[1], 0.0])
+    (
+        mat3::yaw_and_tilt(rotation).0,
+        [translation[0], translation[1], 0.0],
+    )
 }
 /// A keyframe: its local and global poses, time, and body-frame cloud.
 #[derive(Debug, Clone)]
@@ -130,8 +133,10 @@ impl GscPgo {
         for corner in 0..8 {
             let pick = |axis: usize| if corner >> axis & 1 == 0 { low[axis] } else { high[axis] } as f64;
             let body = [pick(0), pick(1), pick(2)];
-            self.scan_box_corners
-                .push(mat3::add(&mat3::mat_vec(&pose.rotation, &body), &pose.translation));
+            self.scan_box_corners.push(mat3::add(
+                &mat3::mat_vec(&pose.rotation, &body),
+                &pose.translation,
+            ));
         }
     }
     /// The box, in the keyframe frame `pose`, around the scan corners noted since the last keyframe (taken).
@@ -259,7 +264,8 @@ impl GscPgo {
         // scan context descriptor and ring key (empty without a cloud); a non-positive max range is set once from the first cloud
         if let Some(cloud) = &cloud {
             if self.scan_context_config.max_range_m <= 0.0 {
-                let auto_range = similarity_discovery::auto_max_range(cloud, self.config.scan_reach_share);
+                let auto_range =
+                    similarity_discovery::auto_max_range(cloud, self.config.scan_reach_share);
                 if auto_range > 0.0 {
                     self.scan_context_config.max_range_m = auto_range;
                     eprintln!(
@@ -280,8 +286,14 @@ impl GscPgo {
         // placed by the current correction (`KeyFrames::global` rides it on the odometry pose when read)
         let scan_box = self.take_scan_box(pose);
         self.key_poses.push(
-            crate::store::KeyFixed::new(pose.rotation, pose.translation, pose.second, stored, Arc::new(descriptor))
-                .with_scan_box(scan_box),
+            crate::store::KeyFixed::new(
+                pose.rotation,
+                pose.translation,
+                pose.second,
+                stored,
+                Arc::new(descriptor),
+            )
+            .with_scan_box(scan_box),
         );
         self.simplify_step();
     }
@@ -321,7 +333,8 @@ pub(crate) fn reseen(previous: &[ReseenPoint], scan: &[ReseenPoint]) -> Vec<bool
             .collect();
     }
     let index = |v: f32| (v as f64 / cell).floor() as i64;
-    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
+    let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
+        std::collections::HashMap::new();
     for (i, q) in previous.iter().enumerate() {
         grid.entry(q.odom.map(index)).or_default().push(i);
     }
@@ -338,8 +351,9 @@ pub(crate) fn reseen(previous: &[ReseenPoint], scan: &[ReseenPoint]) -> Vec<bool
             };
             let sides = [side(0), side(1), side(2)];
             (0..8).any(|corner: usize| {
-                let key: [i64; 3] =
-                    std::array::from_fn(|axis| home[axis] + ((corner >> axis) & 1) as i64 * sides[axis]);
+                let key: [i64; 3] = std::array::from_fn(|axis| {
+                    home[axis] + ((corner >> axis) & 1) as i64 * sides[axis]
+                });
                 grid.get(&key).is_some_and(|near| {
                     near.iter().any(|&i| {
                         let q = &previous[i];
@@ -379,31 +393,54 @@ mod reseen_tests {
         for origin in [[0.0, 0.0, 0.0], [512.3, -487.9, 3.1]] {
             let mut state = 7u64;
             let mut uniform = move || {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 (state >> 11) as f64 / (1u64 << 53) as f64
             };
             let points: Vec<[f32; 3]> = (0..4000)
                 .map(|_| std::array::from_fn(|k| (origin[k] + 30.0 * (uniform() - 0.5)) as f32))
                 .collect();
             let (first, second) = (
-                (mat3::rot_z(0.3), [origin[0] + 0.5, origin[1] - 1.0, origin[2] + 0.2]),
-                (mat3::rot_z(1.9), [origin[0] - 2.0, origin[1] + 0.7, origin[2] + 0.3]),
+                (
+                    mat3::rot_z(0.3),
+                    [origin[0] + 0.5, origin[1] - 1.0, origin[2] + 0.2],
+                ),
+                (
+                    mat3::rot_z(1.9),
+                    [origin[0] - 2.0, origin[1] + 0.7, origin[2] + 0.3],
+                ),
             );
             let previous = placed(&seen_from(&points, &first.0, &first.1), &first.0, &first.1);
             // re-sent: the even points; new: a point 1 mm off each odd one
             let next: Vec<[f32; 3]> = points
                 .iter()
                 .enumerate()
-                .map(|(i, p)| if i % 2 == 0 { *p } else { [p[0] + 1e-3, p[1], p[2]] })
+                .map(|(i, p)| {
+                    if i % 2 == 0 {
+                        *p
+                    } else {
+                        [p[0] + 1e-3, p[1], p[2]]
+                    }
+                })
                 .collect();
-            let scan = placed(&seen_from(&next, &second.0, &second.1), &second.0, &second.1);
+            let scan = placed(
+                &seen_from(&next, &second.0, &second.1),
+                &second.0,
+                &second.1,
+            );
             let seen = reseen(&previous, &scan);
             let missed = (0..next.len()).filter(|i| i % 2 == 0 && !seen[*i]).count();
             let false_copies = (0..next.len()).filter(|i| i % 2 == 1 && seen[*i]).count();
             assert_eq!((missed, false_copies), (0, 0), "origin {origin:?}");
             // the copies are not bit-identical, so the tolerance is doing the work
-            let differ = (0..next.len()).filter(|i| i % 2 == 0 && scan[*i].odom != previous[*i].odom).count();
-            assert!(differ > next.len() / 10, "origin {origin:?}: {differ} copies differ");
+            let differ = (0..next.len())
+                .filter(|i| i % 2 == 0 && scan[*i].odom != previous[*i].odom)
+                .count();
+            assert!(
+                differ > next.len() / 10,
+                "origin {origin:?}: {differ} copies differ"
+            );
         }
     }
 }

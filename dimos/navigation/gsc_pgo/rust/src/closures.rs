@@ -47,7 +47,14 @@ impl GscPgo {
         score: f64,
     ) {
         let noise = Noise::isotropic(score).expect("a committed closure's variance is positive");
-        self.commit_closure_with_noise(source_id, target_id, rotation_offset, translation_offset, score, noise);
+        self.commit_closure_with_noise(
+            source_id,
+            target_id,
+            rotation_offset,
+            translation_offset,
+            score,
+            noise,
+        );
     }
 
     /// Commit a closure that passed every gate, at its fit's `noise`; the next `update` starts a solve with it.
@@ -61,7 +68,8 @@ impl GscPgo {
         noise: Noise,
     ) {
         // a closure committed directly (no search) has no search confidence or yank recorded
-        let (fit_confidence, yank_stdevs) = self.committed_stats.take().unwrap_or((f64::NAN, f64::NAN));
+        let (fit_confidence, yank_stdevs) =
+            self.committed_stats.take().unwrap_or((f64::NAN, f64::NAN));
         let (rotation_offset, translation_offset) = if self.config.planar_pose_graph {
             planar(&rotation_offset, &translation_offset)
         } else {

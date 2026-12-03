@@ -15,9 +15,9 @@
 //! A finished solve reaches the graph via a logical-execution-time merge job (changed verdicts off-thread, then swap in),
 //! which keeps only the newest waiting solve.
 
+use crate::gsc_pgo::GscPgo;
 use crate::schedule::closure_search::SearchPool;
 use crate::schedule::hold_scans;
-use crate::gsc_pgo::GscPgo;
 use crate::solve::adoption::FinishedSolve;
 use std::sync::{Arc, Condvar, Mutex};
 

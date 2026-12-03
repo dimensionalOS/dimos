@@ -56,7 +56,8 @@ pub(crate) struct SolveDispatch {
     pub(crate) priors: usize,
     pub(crate) sightings: usize,
     /// The stated odometry error estimate its odometry edges were weighed with (it follows the lidar range).
-    pub(crate) odometry_error_estimate: crate::odometry_error_estimate::lidar_range::OdometryErrorEstimate,
+    pub(crate) odometry_error_estimate:
+        crate::odometry_error_estimate::lidar_range::OdometryErrorEstimate,
 }
 
 /// When a solve was dispatched, its estimated cost and when it was seen finished (scans).
@@ -133,7 +134,8 @@ impl GscPgo {
             .count() as f64;
         let d = &config.deterministic_config;
         let estimate_raw_scans = if closure_index.is_empty() {
-            d.solve_closure_free_scans_scale * (keyframes as f64).powf(d.solve_closure_free_keyframe_power)
+            d.solve_closure_free_scans_scale
+                * (keyframes as f64).powf(d.solve_closure_free_keyframe_power)
         } else {
             d.solve_scans_scale
                 * (keyframes as f64).powf(d.solve_keyframe_power)
@@ -165,7 +167,10 @@ impl GscPgo {
     }
     /// Whether the solve has nothing left to do: none running, no merge out, nothing arrived since the newest solve.
     pub fn solve_idle(&self) -> bool {
-        self.solving.is_none() && !self.adoption_busy() && self.heat_held.is_none() && !self.unsolved()
+        self.solving.is_none()
+            && !self.adoption_busy()
+            && self.heat_held.is_none()
+            && !self.unsolved()
     }
     /// Whether a closure or a world position arrived after the newest solve started.
     pub(crate) fn unsolved(&self) -> bool {
@@ -212,12 +217,20 @@ impl GscPgo {
                 .into_iter()
                 .unzip()
         } else {
-            ((0..closure_count).collect(), closure_edges(self.committed_closures.iter()))
+            (
+                (0..closure_count).collect(),
+                closure_edges(self.committed_closures.iter()),
+            )
         };
         // pass groups by keyframe (a simplified solve's node ids are not keyframes)
         let ends: Vec<(usize, usize)> = closure_index
             .iter()
-            .map(|&i| (self.committed_closures.fixed(i).target_id, self.committed_closures.fixed(i).source_id))
+            .map(|&i| {
+                (
+                    self.committed_closures.fixed(i).target_id,
+                    self.committed_closures.fixed(i).source_id,
+                )
+            })
             .collect();
         let closures = pass_grouped(&closures, &ends, config);
         // keyframe 0 pins the map; the rest start from the odometry, riding its correction
@@ -270,8 +283,12 @@ impl GscPgo {
                 .into_iter()
                 .filter_map(|sighting| {
                     let (node, offset) = self.simplify.place(sighting.keyframe);
-                    (offset.1 == [0.0; 3] && offset.0 == mat3::identity())
-                        .then_some(LandmarkSighting { keyframe: node, ..sighting })
+                    (offset.1 == [0.0; 3] && offset.0 == mat3::identity()).then_some(
+                        LandmarkSighting {
+                            keyframe: node,
+                            ..sighting
+                        },
+                    )
                 })
                 .collect();
             (odometry, priors, sightings, landmark_ids)
@@ -293,12 +310,18 @@ impl GscPgo {
                 && self.learned_evidence_requested,
             // or from the accepted graph (newer keyframes riding its correction), where it already fits
             seed_start: if config.solve_seed_from_accepted {
-                node_keyframes.iter().map(|&k| self.key_poses.global(k)).collect()
+                node_keyframes
+                    .iter()
+                    .map(|&k| self.key_poses.global(k))
+                    .collect()
             } else {
                 Vec::new()
             },
             seed_closure_weights: if config.solve_seed_gnc_verdicts {
-                closure_index.iter().map(|&i| self.committed_closures.weight(i)).collect()
+                closure_index
+                    .iter()
+                    .map(|&i| self.committed_closures.weight(i))
+                    .collect()
             } else {
                 Vec::new()
             },
@@ -314,7 +337,10 @@ impl GscPgo {
         let (estimate_raw_scans, estimate_scans) = self.solve_estimate_scans(m, &closure_index);
         let handed = (
             closure_index.len(),
-            closure_index.iter().filter(|&&i| self.committed_closures.weight(i) <= 0.5).count(),
+            closure_index
+                .iter()
+                .filter(|&&i| self.committed_closures.weight(i) <= 0.5)
+                .count(),
         );
         // a simplified solve's nodes expand back to every keyframe (and its closures to every committed one) on its thread
         let expansion = simplified.then(|| crate::solve::graph_simplify::Expansion {

@@ -23,8 +23,12 @@ use dimos_gsc_pgo::mat3;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let (run, out) = (std::path::Path::new(&args[1]), std::path::Path::new(&args[2]));
-    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(run.join("a.json")).unwrap()).unwrap();
+    let (run, out) = (
+        std::path::Path::new(&args[1]),
+        std::path::Path::new(&args[2]),
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(run.join("a.json")).unwrap()).unwrap();
     let mut config_json = json["config"]["pgo"].clone();
     if config_json.is_null() {
         config_json = json["config"].clone();
@@ -40,7 +44,12 @@ fn main() {
     }
     let config: Config = serde_json::from_value(config_json).unwrap();
     let bytes = std::fs::read(run.join("a.kf")).unwrap();
-    let values: Vec<f64> = bytes.as_chunks::<8>().0.iter().map(|c| f64::from_le_bytes(*c)).collect();
+    let values: Vec<f64> = bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| f64::from_le_bytes(*c))
+        .collect();
     let rows: Vec<[f64; 15]> = values.as_chunks::<15>().0.to_vec();
     // the accepted searches in landing order, paired with the committed closures (same order)
     let accepted: Vec<&serde_json::Value> = json["closure_diagnostics"]
@@ -50,7 +59,11 @@ fn main() {
         .filter(|d| d["outcome"] == "accepted")
         .collect();
     let committed = json["committed_closure_edges"].as_array().unwrap();
-    assert_eq!(accepted.len(), committed.len(), "accepted searches vs committed closures");
+    assert_eq!(
+        accepted.len(),
+        committed.len(),
+        "accepted searches vs committed closures"
+    );
     let scans = json["scans_processed"].as_u64().unwrap() as usize;
     let per_keyframe = scans as f64 / rows.len() as f64;
     let started = std::time::Instant::now();
@@ -64,12 +77,18 @@ fn main() {
         let until = ((((k + 1) as f64) * per_keyframe).round() as usize).max(scan + 1);
         let mut first = true;
         while scan < until {
-            let made = pgo.add_key_pose(&CloudWithPose { cloud: None, pose: pose.clone() });
+            let made = pgo.add_key_pose(&CloudWithPose {
+                cloud: None,
+                pose: pose.clone(),
+            });
             assert!(!first || made, "keyframe {k} was not due");
             first = false;
             scan += 1;
             while next_closure < accepted.len()
-                && accepted[next_closure]["scan_index_finished"].as_u64().unwrap() as usize <= scan
+                && accepted[next_closure]["scan_index_finished"]
+                    .as_u64()
+                    .unwrap() as usize
+                    <= scan
                 && committed[next_closure]["source_id"].as_u64().unwrap() as usize <= k
             {
                 let e = &committed[next_closure];
@@ -92,7 +111,10 @@ fn main() {
     for (k, row) in rows.iter().enumerate() {
         let (rotation, position) = pgo.key_poses().global(k);
         let [qw, qx, qy, qz] = mat3::quat_from_mat(&rotation);
-        for v in row[..8].iter().chain(&[position[0], position[1], position[2], qx, qy, qz, qw]) {
+        for v in row[..8]
+            .iter()
+            .chain(&[position[0], position[1], position[2], qx, qy, qz, qw])
+        {
             kf.extend_from_slice(&v.to_le_bytes());
         }
     }

@@ -24,14 +24,20 @@ impl GscPgo {
     /// The heat decayed to the current scan.
     fn cooled_heat(&mut self) -> f64 {
         let scans = self.scans_seen.saturating_sub(self.heat_scan);
-        self.heat *= self.config.graph_change_heat_decay_per_scan.powi(scans.min(i32::MAX as usize) as i32);
+        self.heat *= self
+            .config
+            .graph_change_heat_decay_per_scan
+            .powi(scans.min(i32::MAX as usize) as i32);
         self.heat_scan = self.scans_seen;
         self.heat
     }
     /// How far a solve moves the published pose: its newest keyframe, solved vs as the map now places it (m).
     fn jump(&self, finished: &FinishedSolve) -> f64 {
         let newest = finished.keyframes - 1;
-        mat3::norm(&mat3::sub(&finished.solution.positions[newest], &self.key_poses.position(newest)))
+        mat3::norm(&mat3::sub(
+            &finished.solution.positions[newest],
+            &self.key_poses.position(newest),
+        ))
     }
     /// A finished solve: let through if the heat allows (always at the end of the data), else held as the newest one.
     pub(crate) fn offer_heat(&mut self, finished: FinishedSolve) -> bool {

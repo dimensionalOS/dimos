@@ -15,10 +15,10 @@
 //! O(1)-snapshot stores for the off-scan-thread jobs: `Appended<T>` (append-only chunked arena read without locks),
 //! `KeyFrames`/`Closures` (fixed data appended; the adopted solve's poses/weights swapped in as an `Arc`).
 
+use crate::candidates::similarity_discovery::Descriptor;
 use crate::gsc_pgo::{CommittedClosure, KeyPoseWithCloud};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::PointCloud;
-use crate::candidates::similarity_discovery::Descriptor;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -93,7 +93,11 @@ impl<T> Appended<T> {
         self.len == 0
     }
     pub fn get(&self, index: usize) -> &T {
-        assert!(index < self.len, "index {index} past the {} appended", self.len);
+        assert!(
+            index < self.len,
+            "index {index} past the {} appended",
+            self.len
+        );
         self.arena.get(index)
     }
     pub fn last(&self) -> Option<&T> {
@@ -144,7 +148,10 @@ impl KeyFixed {
             translation_local,
             time,
             scan_box: EMPTY_BOX,
-            heavy: Mutex::new(Heavy { body_cloud, descriptor }),
+            heavy: Mutex::new(Heavy {
+                body_cloud,
+                descriptor,
+            }),
             removed_at: AtomicU64::new(u64::MAX),
         }
     }
@@ -155,7 +162,14 @@ impl KeyFixed {
 }
 
 /// A box with nothing in it: min +inf, max -inf.
-pub const EMPTY_BOX: [f32; 6] = [f32::INFINITY, f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+pub const EMPTY_BOX: [f32; 6] = [
+    f32::INFINITY,
+    f32::INFINITY,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    f32::NEG_INFINITY,
+    f32::NEG_INFINITY,
+];
 
 /// The newest adopted solve's global poses (the first `rotations.len()` keyframes), built on its thread.
 #[derive(Default)]
@@ -262,7 +276,10 @@ impl KeyFrames {
     /// `release` the keyframe once no one else holds it.
     pub(crate) fn remove(&mut self, k: usize) -> Arc<()> {
         self.removals += 1;
-        self.fixed.get(k).removed_at.store(self.removals, Ordering::Release);
+        self.fixed
+            .get(k)
+            .removed_at
+            .store(self.removals, Ordering::Release);
         std::mem::replace(&mut self.guard, Arc::new(()))
     }
     /// Free a removed keyframe's cloud and descriptor (no snapshot that could read them is left).
@@ -277,14 +294,22 @@ impl KeyFrames {
     pub fn iter(&self) -> impl Iterator<Item = KeyPoseWithCloud> + '_ {
         (0..self.len()).map(|k| self.get(k))
     }
-    pub fn range(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = KeyPoseWithCloud> + '_ {
+    pub fn range(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = KeyPoseWithCloud> + '_ {
         range.map(|k| self.get(k))
     }
     pub(crate) fn push(&mut self, fixed: KeyFixed) {
         self.fixed.push(fixed);
     }
     /// Adopt a solve's poses (its first keyframes) and the correction the rest ride on: an `Arc` swap.
-    pub(crate) fn adopt(&mut self, solved: Arc<SolvedPoses>, ride_rotation: Mat3, ride_translation: Vec3) {
+    pub(crate) fn adopt(
+        &mut self,
+        solved: Arc<SolvedPoses>,
+        ride_rotation: Mat3,
+        ride_translation: Vec3,
+    ) {
         self.solved = solved;
         self.ride_rotation = ride_rotation;
         self.ride_translation = ride_translation;
@@ -361,9 +386,15 @@ mod arena_tests {
         assert_eq!((locate(1), locate(2), locate(3)), ((1, 0), (1, 1), (2, 0)));
         for index in 1..5000usize {
             let ((a, i), (b, j)) = (locate(index - 1), locate(index));
-            assert!((b == a && j == i + 1) || (b == a + 1 && j == 0 && i + 1 == 1 << a), "{index}");
+            assert!(
+                (b == a && j == i + 1) || (b == a + 1 && j == 0 && i + 1 == 1 << a),
+                "{index}"
+            );
         }
-        assert_eq!(locate(usize::MAX - 1), (usize::BITS as usize - 1, (1 << (usize::BITS - 1)) - 1));
+        assert_eq!(
+            locate(usize::MAX - 1),
+            (usize::BITS as usize - 1, (1 << (usize::BITS - 1)) - 1)
+        );
         let mut sequence = Appended::default();
         for k in 0..3000usize {
             sequence.push(k * 7);

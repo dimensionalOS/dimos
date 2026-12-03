@@ -39,8 +39,7 @@ impl UncertaintyRange {
         UncertaintyRange {
             low: config.barely_fail_uncertainty_range,
             high: config.barely_pass_uncertainty_range,
-            steps: rounds
-                * (1.0 / (1.0 - pressure)).powf(config.decisive_pressure_rate.max(0.0)),
+            steps: rounds * (1.0 / (1.0 - pressure)).powf(config.decisive_pressure_rate.max(0.0)),
         }
     }
     /// (low, high) after `step` extension steps (0: the single scan).

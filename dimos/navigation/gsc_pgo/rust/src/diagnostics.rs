@@ -199,7 +199,11 @@ pub struct RoundDifference {
 }
 
 impl ClosureCandidateDiag {
-    pub(crate) fn new(source_id: usize, source_time: f64, source_xyz: Vec3) -> ClosureCandidateDiag {
+    pub(crate) fn new(
+        source_id: usize,
+        source_time: f64,
+        source_xyz: Vec3,
+    ) -> ClosureCandidateDiag {
         ClosureCandidateDiag {
             outcome: "no_candidate",
             source_id,

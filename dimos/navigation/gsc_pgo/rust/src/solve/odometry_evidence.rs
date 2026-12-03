@@ -15,14 +15,16 @@
 //! What a solve's residuals say about the odometry error estimate (Förstner variance components), and the kept
 //! closures' pairwise-consistent core (PCM) that evidence is read from.
 
-use faer::Mat;
 use faer::sparse::SparseColMat;
+use faer::Mat;
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::solve::edges::Edge;
 use crate::solve::gnc::{SolveConfig, Unary};
 use crate::solve::landmarks::Sighting;
-use crate::solve::levenberg_marquardt::{damping_diagonal, normal_equations, Factor, Pattern, LEAST_DAMPING};
+use crate::solve::levenberg_marquardt::{
+    damping_diagonal, normal_equations, Factor, Pattern, LEAST_DAMPING,
+};
 use crate::solve::residuals::{linearize, ClosureLinearized, Linearized, State};
 
 /// The noise source (xy, z, yaw, roll/pitch) of each odometry residual component [rotation x, y, z, translation x, y, z].
@@ -59,8 +61,7 @@ pub(crate) fn odometry_error_estimate_evidence(
         &vec![0.0; unary.len()],
         &vec![0.0; sightings.len()],
     )?;
-    let linear: Vec<Linearized> =
-        odometry.iter().map(|e| linearize(e, state)).collect();
+    let linear: Vec<Linearized> = odometry.iter().map(|e| linearize(e, state)).collect();
     let mut evidence = [(0.0, 0.0); 6];
     for (e, (r, _, _)) in odometry.iter().zip(&linear) {
         for k in 0..6 {
@@ -269,7 +270,8 @@ pub fn consistent_closures(
             mat3::mat_mul(&mat3::mat_mul(rotation, block), &mat3::transpose(rotation))
         };
         // B moves q by R_from δt + (R_to δφ) x (q - B.to): its translation, swung rotation and their cross-covariance
-        let swing = mat3::mat_mul(&mat3::skew(&mat3::sub(&q, &b_to.1)), &b_to.0).map(|row| row.map(|v| -v));
+        let swing =
+            mat3::mat_mul(&mat3::skew(&mat3::sub(&q, &b_to.1)), &b_to.0).map(|row| row.map(|v| -v));
         let cross = mat3::mat_mul(
             &mat3::mat_mul(&chain[b.from].0, &b.covariance_block(3, 0)),
             &mat3::transpose(&swing),
@@ -277,7 +279,10 @@ pub fn consistent_closures(
         let covariance = [
             rotate(&chain[a.from].0, &a.covariance_block(3, 3)),
             rotate(&chain[b.from].0, &b.covariance_block(3, 3)),
-            around(&mat3::sub(&q, &b_to.1), &rotate(&b_to.0, &b.covariance_block(0, 0))),
+            around(
+                &mat3::sub(&q, &b_to.1),
+                &rotate(&b_to.0, &b.covariance_block(0, 0)),
+            ),
             cross,
             mat3::transpose(&cross),
             stretch(a.from, b.from, &q),

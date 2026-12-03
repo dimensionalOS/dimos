@@ -304,7 +304,10 @@ impl Worker {
             }
             let mut ratios = serde_json::Map::new();
             for (name, ratio, jobs, _) in pgo.runtime_profile() {
-                ratios.insert(name.into(), serde_json::json!({ "measured_over_estimated_max": ratio, "jobs": jobs }));
+                ratios.insert(
+                    name.into(),
+                    serde_json::json!({ "measured_over_estimated_max": ratio, "jobs": jobs }),
+                );
             }
             fields.insert("let_measured".into(), serde_json::Value::Object(ratios));
             self.log("odometry_drift", ts, serde_json::Value::Object(fields));

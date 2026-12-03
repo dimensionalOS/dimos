@@ -103,7 +103,9 @@ impl SearchPool {
         }
     }
     pub(crate) fn send(&self, work: Work) {
-        self.jobs.send(work).expect("closure search workers stopped");
+        self.jobs
+            .send(work)
+            .expect("closure search workers stopped");
     }
 }
 
@@ -181,7 +183,10 @@ impl GscPgo {
             || !self.verification_buffer.is_empty()
     }
     fn jobs_of(&self, kind: JobKind) -> usize {
-        self.closure_searches.iter().filter(|job| job.kind == kind).count()
+        self.closure_searches
+            .iter()
+            .filter(|job| job.kind == kind)
+            .count()
     }
     /// Move the waiting proposal into the scan-context buffer.
     pub(crate) fn buffer_waiting_proposal(&mut self) {
@@ -192,7 +197,9 @@ impl GscPgo {
     }
     /// Free workers take the best buffered entries, then each buffer drops its worst past its size.
     pub(crate) fn fill_workers(&mut self) {
-        while self.jobs_of(JobKind::FastMatch) < self.config.fast_match_workers && !self.sc_buffer.is_empty() {
+        while self.jobs_of(JobKind::FastMatch) < self.config.fast_match_workers
+            && !self.sc_buffer.is_empty()
+        {
             // lowest scan-context distance, ties by arrival
             let best = (0..self.sc_buffer.len())
                 .min_by(|&a, &b| {
@@ -246,15 +253,30 @@ impl GscPgo {
     /// Index of the verification entry to drop (`drop_verification`), against the committed closures' ends.
     fn verification_drop(&self) -> usize {
         let committed: Vec<(usize, usize)> = (0..self.committed_closures.len())
-            .map(|i| (self.committed_closures.fixed(i).target_id, self.committed_closures.fixed(i).source_id))
+            .map(|i| {
+                (
+                    self.committed_closures.fixed(i).target_id,
+                    self.committed_closures.fixed(i).source_id,
+                )
+            })
             .collect();
-        drop_verification(&self.verification_entries(), &committed, 2 * self.config.target_half_range(1))
+        drop_verification(
+            &self.verification_entries(),
+            &committed,
+            2 * self.config.target_half_range(1),
+        )
     }
     /// Each buffered verification's (odds, dispatch order, (target, source)).
     fn verification_entries(&self) -> Vec<(f64, u64, (usize, usize))> {
         self.verification_buffer
             .iter()
-            .map(|(pending, order)| (pending.odds, *order, (pending.search.target_idx, pending.diag.source_id)))
+            .map(|(pending, order)| {
+                (
+                    pending.odds,
+                    *order,
+                    (pending.search.target_idx, pending.diag.source_id),
+                )
+            })
             .collect()
     }
     fn dispatch_closure_search(&mut self, kind: JobKind) {
@@ -263,7 +285,8 @@ impl GscPgo {
         };
         let progress = Arc::new(SearchProgress::default());
         search.progress = Some(progress.clone());
-        let (estimate_raw_scans, source_points, target_points) = self.fast_match_estimate_raw_scans(&search);
+        let (estimate_raw_scans, source_points, target_points) =
+            self.fast_match_estimate_raw_scans(&search);
         search.diag.dispatch_source_points = source_points;
         search.diag.dispatch_target_points = target_points;
         let finish = progress.clone();
@@ -276,7 +299,11 @@ impl GscPgo {
         self.push_job(kind, progress, order, estimate_raw_scans, 0.0);
     }
     /// `order`: its fast match's dispatch number.
-    fn dispatch_verification(&mut self, mut pending: Box<crate::gsc_pgo::PendingExtension>, order: u64) {
+    fn dispatch_verification(
+        &mut self,
+        mut pending: Box<crate::gsc_pgo::PendingExtension>,
+        order: u64,
+    ) {
         let progress = Arc::new(SearchProgress::default());
         pending.search.progress = Some(progress.clone());
         pending.diag.verification_scan_index_dispatched = self.scans_seen;
@@ -285,9 +312,20 @@ impl GscPgo {
         let workers = self.config.verification_workers;
         self.verification_pool
             .get_or_insert_with(|| SearchPool::new(workers, "gsc-verification"))
-            .send(Box::new(move || finish.finish(SearchStage::Done(pending.run()))));
-        let estimate_raw_scans = self.config.deterministic_config.verification_scans_fixed_overhead;
-        self.push_job(JobKind::Verification, progress, order, estimate_raw_scans, earlier_s);
+            .send(Box::new(move || {
+                finish.finish(SearchStage::Done(pending.run()))
+            }));
+        let estimate_raw_scans = self
+            .config
+            .deterministic_config
+            .verification_scans_fixed_overhead;
+        self.push_job(
+            JobKind::Verification,
+            progress,
+            order,
+            estimate_raw_scans,
+            earlier_s,
+        );
     }
     fn push_job(
         &mut self,
@@ -355,7 +393,10 @@ impl GscPgo {
                 .iter()
                 .position(|job| job.order == order && job.kind as u8 == kind)
                 .expect("a due job is out");
-            let job = self.closure_searches.remove(index).expect("index found above");
+            let job = self
+                .closure_searches
+                .remove(index)
+                .expect("index found above");
             self.land_closure_search(job);
         }
         self.trim_search_scan_times();
@@ -366,7 +407,10 @@ impl GscPgo {
         let (rounds, _) = job.progress.snapshot();
         let estimate_scans = job.estimate_scans(rounds);
         let estimate_raw_scans = job.estimate_raw_scans(rounds);
-        let mut stage = job.progress.take_stage().expect("a landing job has finished");
+        let mut stage = job
+            .progress
+            .take_stage()
+            .expect("a landing job has finished");
         let handed_on_s = match &stage {
             SearchStage::Extend(pending) => Some(pending.fast_s),
             SearchStage::Done(_) => None,
@@ -390,16 +434,31 @@ impl GscPgo {
             .map(|time| time - job.dispatch_time);
         // a fast match's look-alike count is its own estimate: each part's ratio against its own charge
         if job.kind == JobKind::FastMatch {
-            let (count_s, count_scans) = (diag.look_alike_count_s, diag.look_alike_count_estimate_scans);
+            let (count_s, count_scans) = (
+                diag.look_alike_count_s,
+                diag.look_alike_count_estimate_scans,
+            );
             let inputs = vec![
                 ("source_points", diag.dispatch_source_points as f64),
                 ("target_points", diag.dispatch_target_points as f64),
-                ("map_keyframes", if diag.cost_lookup_s > 0.0 { diag.map_keyframes as f64 } else { 0.0 }),
+                (
+                    "map_keyframes",
+                    if diag.cost_lookup_s > 0.0 {
+                        diag.map_keyframes as f64
+                    } else {
+                        0.0
+                    },
+                ),
                 ("handed_on", handed_on_s.is_some() as u8 as f64),
                 ("look_alike_fits", diag.look_alike_fits as f64),
                 ("icp_s", diag.cost_icp_s),
             ];
-            self.record_job_ratio("fast_match", seconds - count_s, job.estimate_raw_scans, inputs);
+            self.record_job_ratio(
+                "fast_match",
+                seconds - count_s,
+                job.estimate_raw_scans,
+                inputs,
+            );
             if count_s > 0.0 {
                 let inputs = vec![
                     ("scored", diag.look_alike_scored as f64),
@@ -440,23 +499,27 @@ impl GscPgo {
                 ("target_points", diag.dispatch_target_points as f64),
                 ("map_keyframes", diag.map_keyframes as f64),
                 ("look_alike_scored", diag.look_alike_scored as f64),
-                ("look_alike_place_checks", diag.look_alike_place_checks as f64),
+                (
+                    "look_alike_place_checks",
+                    diag.look_alike_place_checks as f64,
+                ),
             ];
             if job.kind == JobKind::Verification {
                 inputs.push(("rounds", rounds as f64));
                 inputs.push(("look_alike_fits", diag.look_alike_fits as f64));
             }
-            self.overshoot_records.push(crate::schedule::OvershootRecord {
-                stage,
-                keyframe: diag.source_id,
-                data_time: self.newest_scan_time(),
-                inputs,
-                estimate_raw_scans,
-                hold_scans: estimate_scans,
-                measured_s: seconds,
-                spanned_s: spanned.unwrap_or(f64::NAN),
-                wait_s: job.waited_s.get(),
-            });
+            self.overshoot_records
+                .push(crate::schedule::OvershootRecord {
+                    stage,
+                    keyframe: diag.source_id,
+                    data_time: self.newest_scan_time(),
+                    inputs,
+                    estimate_raw_scans,
+                    hold_scans: estimate_scans,
+                    measured_s: seconds,
+                    spanned_s: spanned.unwrap_or(f64::NAN),
+                    wait_s: job.waited_s.get(),
+                });
             let count = if job.kind == JobKind::Verification {
                 self.verification_overshoots += 1;
                 self.verification_overshoots
@@ -482,7 +545,12 @@ impl GscPgo {
     }
     /// Drop the scan times older than every out job's dispatch.
     fn trim_search_scan_times(&mut self) {
-        let Some(oldest) = self.closure_searches.iter().map(|job| job.dispatch_scan).min() else {
+        let Some(oldest) = self
+            .closure_searches
+            .iter()
+            .map(|job| job.dispatch_scan)
+            .min()
+        else {
             self.search_scan_times.clear();
             return;
         };
@@ -496,10 +564,17 @@ impl GscPgo {
         let config = &self.config;
         let resolution = config.submap_resolution;
         let points = |k: usize| {
-            search.key_poses.get(k)
+            search
+                .key_poses
+                .get(k)
                 .body_cloud
                 .as_ref()
-                .map_or(0, |body| self.keyframe_clouds.get(k, body).voxelized(resolution).len())
+                .map_or(0, |body| {
+                    self.keyframe_clouds
+                        .get(k, body)
+                        .voxelized(resolution)
+                        .len()
+                })
         };
         let (source_idx, target_idx) = (search.diag.source_id, search.target_idx);
         let half_range = config.target_half_range(1);
@@ -511,37 +586,63 @@ impl GscPgo {
         let (source, target) = (source_points.max(1) as f64, target_points.max(2) as f64);
         // lookup grows with the map (none when no scan-context lookup ran)
         let lookup = if search.diag.cost_lookup_s > 0.0 {
-            config.deterministic_config.fast_match_scans_per_keyframe * search.diag.map_keyframes as f64
+            config.deterministic_config.fast_match_scans_per_keyframe
+                * search.diag.map_keyframes as f64
         } else {
             0.0
         };
         let scans = config.deterministic_config.fast_match_scans_fixed_overhead
             + lookup
             + config.deterministic_config.fast_match_scans_per_point * (source + target)
-            + config.deterministic_config.fast_match_scans_per_source_point * source;
+            + config
+                .deterministic_config
+                .fast_match_scans_per_source_point
+                * source;
         (scans, source_points, target_points)
     }
-
 }
 
 /// Index of the entry (odds, dispatch order, ends) with the highest odds, earlier dispatch winning ties.
 fn best_verification(entries: &[(f64, u64, (usize, usize))]) -> usize {
     (0..entries.len())
-        .max_by(|&a, &b| entries[a].0.total_cmp(&entries[b].0).then(entries[b].1.cmp(&entries[a].1)))
+        .max_by(|&a, &b| {
+            entries[a]
+                .0
+                .total_cmp(&entries[b].0)
+                .then(entries[b].1.cmp(&entries[a].1))
+        })
         .expect("not empty")
 }
 
 /// Index of the entry to drop from a full verification buffer: first one whose pass group is already represented (by a
 /// committed closure or another buffered entry, `edges::in_pass_group_of` at `span`), since the solve counts the whole
 /// group as one measurement and it adds none; among those, or among all if none, the lowest odds, later dispatch first.
-fn drop_verification(entries: &[(f64, u64, (usize, usize))], committed: &[(usize, usize)], span: usize) -> usize {
+fn drop_verification(
+    entries: &[(f64, u64, (usize, usize))],
+    committed: &[(usize, usize)],
+    span: usize,
+) -> usize {
     let represented = |i: usize| {
-        let others: Vec<(usize, usize)> =
-            committed.iter().copied().chain(entries.iter().enumerate().filter(|&(k, _)| k != i).map(|(_, e)| e.2)).collect();
+        let others: Vec<(usize, usize)> = committed
+            .iter()
+            .copied()
+            .chain(
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter(|&(k, _)| k != i)
+                    .map(|(_, e)| e.2),
+            )
+            .collect();
         span > 0 && crate::solve::edges::in_pass_group_of(entries[i].2, &others, span)
     };
     let lowest = |pool: &mut dyn Iterator<Item = usize>| {
-        pool.min_by(|&a, &b| entries[a].0.total_cmp(&entries[b].0).then(entries[b].1.cmp(&entries[a].1)))
+        pool.min_by(|&a, &b| {
+            entries[a]
+                .0
+                .total_cmp(&entries[b].0)
+                .then(entries[b].1.cmp(&entries[a].1))
+        })
     };
     lowest(&mut (0..entries.len()).filter(|&i| represented(i)))
         .or_else(|| lowest(&mut (0..entries.len())))
@@ -555,7 +656,12 @@ mod verification_buffer_tests {
     /// The queue takes the highest log posterior odds first (whatever the old single-scan ratio said), earlier on ties.
     #[test]
     fn verification_runs_the_likeliest_place_first() {
-        let entries = [(2.5, 1, (100, 900)), (7.0, 2, (300, 950)), (7.0, 3, (500, 990)), (-1.0, 4, (700, 999))];
+        let entries = [
+            (2.5, 1, (100, 900)),
+            (7.0, 2, (300, 950)),
+            (7.0, 3, (500, 990)),
+            (-1.0, 4, (700, 999)),
+        ];
         assert_eq!(best_verification(&entries), 1);
     }
 
@@ -566,13 +672,25 @@ mod verification_buffer_tests {
         let span = 10;
         // entry 0 is new (no closure near both its ends); entry 1 sits in a committed closure's pass group
         let committed = [(304, 948)];
-        let entries = [(-1.0, 1, (100, 900)), (6.0, 2, (300, 950)), (3.0, 3, (700, 999))];
+        let entries = [
+            (-1.0, 1, (100, 900)),
+            (6.0, 2, (300, 950)),
+            (3.0, 3, (700, 999)),
+        ];
         assert_eq!(drop_verification(&entries, &committed, span), 1);
         // two buffered matches of one pass pair represent each other: the less likely one goes
-        let paired = [(4.0, 1, (100, 900)), (2.0, 2, (105, 906)), (-3.0, 3, (700, 999))];
+        let paired = [
+            (4.0, 1, (100, 900)),
+            (2.0, 2, (105, 906)),
+            (-3.0, 3, (700, 999)),
+        ];
         assert_eq!(drop_verification(&paired, &[], span), 1);
         // no group represented: the lowest odds, the later one on a tie
-        let separate = [(4.0, 1, (100, 900)), (-2.0, 2, (300, 950)), (-2.0, 3, (700, 999))];
+        let separate = [
+            (4.0, 1, (100, 900)),
+            (-2.0, 2, (300, 950)),
+            (-2.0, 3, (700, 999)),
+        ];
         assert_eq!(drop_verification(&separate, &[], span), 2);
         // a closure that shares only one end is another pass group
         assert_eq!(drop_verification(&entries, &[(304, 200)], span), 0);
