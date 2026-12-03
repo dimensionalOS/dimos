@@ -31,14 +31,15 @@ def source_dirs() -> dict[Path, str]:
     bin/pyo3-extensions, bin/fetch-test-data and web/topic-runtime/export_source.py.
     """
     return {
-        DIMOS_PROJECT_ROOT / "dimos": "dimos",
+        **dict.fromkeys(dimos_dirs(), "dimos"),
         DIMOS_PROJECT_ROOT / "experimental" / "gateway": "experimental.gateway",
     }
 
 
 def dimos_dirs() -> list[Path]:
     """The folders whose files are imported as `dimos.*`."""
-    return [folder for folder, package in source_dirs().items() if package == "dimos"]
+    roots = [DIMOS_PROJECT_ROOT / "dimos", *sorted(DIMOS_PROJECT_ROOT.glob("python/*/dimos"))]
+    return [root for root in roots if root.is_dir()]
 
 
 def python_files() -> list[tuple[Path, Path]]:
