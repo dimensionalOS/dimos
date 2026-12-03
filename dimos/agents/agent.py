@@ -46,7 +46,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
 from dimos.core.rpc_client import RPCClient
-from dimos.core.stream import In
+from dimos.core.stream import In, Out
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.sequential_ids import SequentialIds
 
@@ -103,6 +103,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
     config: AgentConfig
 
     agent_input: In[HumanMessage]
+    agent_output: Out[AIMessage]
 
     # Injected when the blueprint has an McpServer.
     _mcp_server: McpServerSpec | None = None
@@ -443,6 +444,9 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         while self._artifacts and not self._stop_event.is_set():
             self._call_model(state_graph, self._artifacts.pop(0))
         self._artifacts.clear()  # images left unseen when the agent stopped mid-turn
+        answer = self._history[-1]
+        if isinstance(answer, AIMessage):
+            self.agent_output.publish(answer)
         if self._message_queue.empty():
             self.agent_idle.publish(True)
         return self._history[turn_start:]
