@@ -40,6 +40,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import functools
 import json
+from pathlib import Path
 import threading
 import time
 from typing import TYPE_CHECKING, Any, Literal
@@ -177,6 +178,8 @@ class M20ControllerConfig(NativeModuleConfig):
     controller_config: str = ""
     # policy: the extracted rl_deploy ONNX policies on the board ("" = ~/.cache/dimos/m20_policies)
     policy_dir: str = ""
+    # the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
+    hardware_dir: str = str(Path(__file__).parents[1] / "assets")
     # policy: seconds without a new command before the velocity is zeroed, over the TOML's
     # safety.command_timeout_s (0 keeps the TOML's; the native config takes no None)
     command_timeout_s: float = Field(default=0.0, ge=0.0)

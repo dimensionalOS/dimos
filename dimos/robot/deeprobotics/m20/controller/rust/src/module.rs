@@ -88,6 +88,8 @@ pub struct Config {
     controller_config: String,
     /// policy: the directory of the extracted rl_deploy ONNX policies; empty is ~/.cache/dimos/m20_policies.
     policy_dir: String,
+    /// the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
+    hardware_dir: String,
     /// policy: seconds without a new command before the velocity is zeroed, over the TOML's
     /// safety.command_timeout_s; 0 (unset) keeps the TOML's.
     #[validate(range(min = 0.0))]
@@ -606,7 +608,8 @@ impl M20Controller {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64());
-        let file = crate::hardware_files::reply(uri, ts);
+        let file =
+            crate::hardware_files::reply(std::path::Path::new(&self.config.hardware_dir), uri, ts);
         if let Err(error) = self.hardware_file_response.publish(&file).await {
             warn!(%error, uri, "cannot publish hardware_file_response");
         }
@@ -1318,7 +1321,7 @@ mod tests {
             "mode": "owner", "socket_path": "", "interface": "eth1", "charge_enable": false,
             "frame_id": "base_link",
             "silence_warning_s": 5.0, "progress_log_replies": 5000, "policy": true, "allow_gains": false,
-            "controller_config": "", "policy_dir": "",
+            "controller_config": "", "policy_dir": "", "hardware_dir": "",
             "command_timeout_s": command_timeout_s, "gait": 0x3002, "charge_manager_toml": "",
             "status_log_height_step_m": 0.01, "cmd_vel_limits": [2.0, 1.0, 2.0], "command_ready_hz": 10.0,
         });
