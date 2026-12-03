@@ -112,14 +112,23 @@ repos:
         name: Doclinks
         always_run: true
         pass_filenames: false
-        entry: python -m dimos.cli.doclinks docs/
+        entry: bin/doclinks docs/
         language: system
         files: ^docs/.*\.md$
         exclude: ^docs/node_modules/
 
       - id: filter-commit-message
         name: Filter generated signatures from commit message
-        entry: python -m dimos.utils.commit_message
+        # Run by path: dimos is not installed in the hook's environment. The file moves
+        # to the first place, and .github/workflows/ci.yml looks in the same two.
+        entry: |
+          bash -c '
+            for policy in python/dimos-core/dimos/utils/commit_message.py dimos/utils/commit_message.py; do
+              if [ -f "$policy" ]; then exec python "$policy" "$@"; fi
+            done
+            echo "commit_message.py is in neither place." >&2
+            exit 1
+          ' --
         language: python
         stages: [commit-msg]
 

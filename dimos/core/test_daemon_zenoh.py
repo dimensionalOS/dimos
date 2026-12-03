@@ -38,6 +38,8 @@ import time
 
 import pytest
 
+from dimos.utils.testing.install import link_dimos
+
 _CLIENT = """
 from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 
@@ -81,11 +83,10 @@ def test_daemon_serves_coordinator_ping_over_zenoh(tmp_path: Path, blueprint: st
     if blueprint == "demo-mcp-stress-test":
         # Exercise a dotenv-only registry path without reading/writing the
         # developer's .env. The CLI reads the temporary working directory's file.
-        (tmp_path / "dimos").symlink_to(Path(__file__).resolve().parents[1])
         (tmp_path / ".env").write_text(f"XDG_STATE_HOME={env.pop('XDG_STATE_HOME')}\n")
         env.pop("PYTEST_VERSION", None)
         env["HOME"] = str(tmp_path / "home")
-        env["PYTHONPATH"] = os.pathsep.join([str(tmp_path), env.get("PYTHONPATH", "")])
+        env["PYTHONPATH"] = os.pathsep.join([link_dimos(tmp_path), env.get("PYTHONPATH", "")])
         cwd = tmp_path
     # File, not pipe: the daemon's forkserver inherits the CLI's stdout/stderr
     # and holds them open forever, so a pipe would block subprocess.run.

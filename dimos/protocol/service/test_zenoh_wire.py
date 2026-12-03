@@ -15,14 +15,14 @@
 """Native modules read the session off the launch line, fully resolved."""
 
 import json
-from pathlib import Path
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.zenohservice import ALL_INTERFACES, ZenohConfig
 
 # One owner for the wire shape. The Rust suite parses these same files into
 # SessionSettings, so a field either side renames fails one of the two suites.
-_GOLDENS = Path(__file__).parents[3] / "native" / "rust" / "dimos-module" / "tests" / "fixtures"
+_GOLDENS = DIMOS_PROJECT_ROOT / "native" / "rust" / "dimos-module" / "tests" / "fixtures"
 
 
 def _golden(name: str) -> dict[str, object]:
@@ -73,7 +73,7 @@ def test_lcm_sends_no_session_settings() -> None:
 
 def test_the_cpp_suite_reads_the_same_fixtures() -> None:
     """native/cpp keeps a copy: a nix build of that directory sees nothing outside it."""
-    cpp = Path(__file__).parents[3] / "native" / "cpp" / "tests" / "fixtures"
+    cpp = DIMOS_PROJECT_ROOT / "native" / "cpp" / "tests" / "fixtures"
     assert sorted(p.name for p in _GOLDENS.iterdir()) == sorted(p.name for p in cpp.iterdir())
     for golden in _GOLDENS.iterdir():
         assert (cpp / golden.name).read_bytes() == golden.read_bytes(), golden.name

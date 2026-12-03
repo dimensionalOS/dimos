@@ -18,9 +18,9 @@ import argparse
 import ast
 from collections.abc import Iterator
 from pathlib import Path
-import subprocess
 
 from dimos.codebase_checks.import_paths import is_type_checking, module_name, resolve_from
+from dimos.codebase_checks.sources import python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.packages import MODULE_OWNERS, REQUIRES
 
@@ -35,26 +35,6 @@ def owner(module: str) -> str | None:
             return MODULE_OWNERS[module]
         module = module.rpartition(".")[0]
     return None
-
-
-def python_files() -> list[Path]:
-    """The Python files git does not ignore, untracked ones included, that exist on disk."""
-    output = subprocess.check_output(
-        [
-            "git",
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            "dimos/*.py",
-            "experimental/gateway/*.py",
-        ],
-        cwd=DIMOS_PROJECT_ROOT,
-    )
-    paths = [Path(path.decode()) for path in output.split(b"\0") if path]
-    return [path for path in paths if (DIMOS_PROJECT_ROOT / path).is_file()]
 
 
 def required_packages(package: str) -> set[str]:
@@ -81,17 +61,18 @@ def runtime_imports(node: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
             yield from runtime_imports(child)
 
 
-def crossings(files: list[Path], package: str | None = None) -> set[str]:
-    modules = {module_name(path) for path in files}
-    modules.update(".".join(parent.parts) for path in files for parent in path.parents)
+def crossings(files: list[tuple[Path, Path]], package: str | None = None) -> set[str]:
+    """Each crossing as `<file> -> <module>`. `files` is what `python_files` returns."""
+    modules = {module_name(name) for _, name in files}
+    modules.update(".".join(parent.parts) for _, name in files for parent in name.parents)
     allowed = {name: required_packages(name) for name in REQUIRES}
     result = set()
-    for path in files:
-        module = module_name(path)
+    for path, name in files:
+        module = module_name(name)
         source = owner(module)
         if source is None or (package and package != source):
             continue
-        tree = ast.parse((DIMOS_PROJECT_ROOT / path).read_bytes(), filename=str(path))
+        tree = ast.parse(path.read_bytes(), filename=str(path))
         for node in runtime_imports(tree):
             if isinstance(node, ast.ImportFrom):
                 base = resolve_from(module, path.name == "__init__.py", node.level, node.module)
@@ -104,7 +85,7 @@ def crossings(files: list[Path], package: str | None = None) -> set[str]:
             for target in targets:
                 dest = owner(target)
                 if dest and dest not in allowed[source]:
-                    result.add(f"{path.as_posix()} -> {target}")
+                    result.add(f"{name.as_posix()} -> {target}")
     return result
 
 
@@ -116,9 +97,9 @@ def main() -> None:
     package = f"dimos-{args.package}"
     files = python_files()
     if args.files:
-        for path in sorted(files):
-            if owner(module_name(path)) == package:
-                print(path.as_posix())
+        for path, name in files:
+            if owner(module_name(name)) == package:
+                print(path.relative_to(DIMOS_PROJECT_ROOT).as_posix())
     else:
         for line in sorted(crossings(files, package)):
             print(line)
