@@ -35,34 +35,51 @@ def test_the_wire_config_has_every_rust_field() -> None:
 def test_what_the_native_process_publishes_reaches_the_python_side(mocker) -> None:
     """The native publishes on its outputs' zenoh keys from another session; Out.subscribe() alone never sees that."""
     import json
+    import threading
 
     from dimos.core.native_module import NativeModule
     from dimos.core.transport import ZenohTransport
     from dimos.msgs.std_msgs.String import String
     from dimos.robot.deeprobotics.m20.controller.module import M20Controller
-    from dimos.utils.testing.waiting import wait_until
 
     mocker.patch.object(NativeModule, "start", lambda self: None)
-    keys = {
-        name: f"test/m20_controller_watch/{name}"
-        for name in ("controller_state", "controller_report")
-    }
+    received = {"controller_state": threading.Event(), "controller_report": threading.Event()}
+    for name, handler in (
+        ("controller_state", "_on_controller_state"),
+        ("controller_report", "_on_controller_report"),
+    ):
+        original = getattr(M20Controller, handler)
+
+        def handled(self, msg, original=original, event=received[name]) -> None:  # type: ignore[no-untyped-def]
+            original(self, msg)
+            event.set()
+
+        mocker.patch.object(M20Controller, handler, handled)
+    keys = {name: f"test/m20_controller_watch/{name}" for name in received}
     with M20Controller(mode="owner") as module:
         for name, key in keys.items():
             module.set_transport(name, ZenohTransport(key, String))
         module.start()
         status = json.dumps({"state": "RlControl", "gait": "0x1001"})
-        native_state = ZenohTransport(keys["controller_state"], String)
-        native_status = ZenohTransport(keys["controller_report"], String)
-
-        def arrived() -> bool:
-            native_state.publish(String("RlControl"))
-            native_status.publish(String(status))
-            return (
-                module.controller_status() == "RlControl"
-                and module.status().get("gait") == "0x1001"
+        native = {name: ZenohTransport(key, String) for name, key in keys.items()}
+        for transport in native.values():
+            transport.start()
+            # publish only once the module's subscriber is known, so the one message is not lost
+            matched = threading.Event()
+            probe = transport.zenoh.session.declare_publisher(transport.channel)
+            listener = probe.declare_matching_listener(
+                lambda status, matched=matched: status.matching and matched.set()
             )
-
-        wait_until(arrived, timeout=5.0, interval=0.05)
-        native_state.stop()
-        native_status.stop()
+            if probe.matching_status.matching:
+                matched.set()
+            matched.wait()
+            listener.undeclare()
+            probe.undeclare()
+        native["controller_state"].publish(String("RlControl"))
+        native["controller_report"].publish(String(status))
+        for event in received.values():
+            event.wait()
+        assert module.controller_status() == "RlControl"
+        assert module.status().get("gait") == "0x1001"
+        for transport in native.values():
+            transport.stop()
