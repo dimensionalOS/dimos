@@ -23,14 +23,14 @@ import time
 from dimos.manipulation.sdk import MotionError
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.robot.manipulators.xarm.bar_sort.policy import (
+from dimos.robot.manipulators.xarm.bar_sort.config import (
     LOG,
     MAX_NUDGES,
     OBS_POSE,
     RESULTS,
     ArmStoppedError,
-    Policy,
 )
+from dimos.robot.manipulators.xarm.bar_sort.policy import Policy
 from dimos.robot.manipulators.xarm.bar_sort.scene import SORT_FAR, SORT_NEAR, add_scene, wire_cuts
 
 COLS = (
