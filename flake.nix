@@ -310,7 +310,6 @@
           { vals.pkg=pkgs.cyclonedds; flags.ldLibraryGroup=true; flags.packageConfGroup=true; }
 
           ### Python packages: what uv.lock doesn't record (forPython: the packages it's for)
-          # libraries their wheels link
           { vals.forPython=[ "open3d-unofficial-arm" ]; vals.pythonLib=[ pkgs.gfortran.cc.lib pkgs.zstd ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           # the x86_64 wheel ships an optional TBB threading layer
           { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
