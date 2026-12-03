@@ -46,7 +46,7 @@ dimos --replay run unitree-go2-temporal-memory
 humancli
 ```
 
-The standalone `temporal-memory` component is registered in `all_blueprints.py`
+The standalone `temporal-memory` component is registered in `dimos/registry/perception.py`
 and can be composed with any camera source:
 
 ```python

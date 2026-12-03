@@ -133,7 +133,7 @@ closest example: `openyam/` or `makermods_metal/` (one arm, one bus) or `openarm
     `planner(...)` and `gripper_tasks` (which maps each planning group to its gripper task). The CAN selector lives
     on the connection, so users pass `--can-port` (or `--left-can-port` and `--right-can-port`); `--simulation`
     swaps in `MockJointConnection`, and so does a `SIMULATION` environment variable or `.env` entry. Register
-    blueprints by regenerating `dimos/robot/all_blueprints.py` with
+    blueprints by regenerating `dimos/registry/arms.py` with
     `pytest dimos/robot/test_all_blueprints_generation.py` (outside CI it rewrites the file, then fails until you
     stage it). The scanner registers only a plain top-level assignment to a public name (no leading `_`, no type
     annotation) whose value is an `autoconnect(...)` call or ends in `.blueprint`, `.remappings`, `.transports`,
@@ -557,7 +557,7 @@ tolerance, and command tracking.
 
 ## Step 4: Register Blueprints
 
-The blueprint registry in `dimos/robot/all_blueprints.py` is **auto-generated** by scanning the codebase for blueprint declarations. After adding your blueprints:
+The blueprint registry is **auto-generated** by scanning the codebase for blueprint declarations. Each package has its own list in `dimos/registry/`, and the arms are in `dimos/registry/arms.py`. After adding your blueprints:
 
 1. Run the generation test to update the registry:
    ```bash
@@ -594,5 +594,5 @@ Files to modify:
 
 Verification:
 
-- [ ] `pytest dimos/robot/test_all_blueprints_generation.py` passes (regenerates `all_blueprints.py`)
+- [ ] `pytest dimos/robot/test_all_blueprints_generation.py` passes (regenerates `dimos/registry/arms.py`)
 - [ ] `dimos run coordinator-yourarm` starts successfully
