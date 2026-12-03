@@ -2,7 +2,7 @@
 
 Start with the [official installer](/docs/installation/index.md) in developer mode to provision system, Python, test, and lint dependencies.
 
-`uv run` syncs the project deps + `tests` group on demand, so the default test suite needs no upfront install: `uv run pytest --numprocesses=auto dimos` (xdist parallelizes across cores).
+`uv run` syncs the project deps + `tests` group on demand, so the default test suite needs no upfront install: `uv run pytest --numprocesses=auto` (xdist parallelizes across cores).
 
 Before the first run:
 
@@ -53,10 +53,10 @@ Self-hosted tests are marked with `@pytest.mark.self_hosted` (they need LFS, ROS
 This is the same as:
 
 ```bash
-pytest --numprocesses=auto dimos
+pytest --numprocesses=auto
 ```
 
-The default `addopts` in `pyproject.toml` includes a `-m` filter that excludes `self_hosted`, so plain `pytest dimos` runs only the default suite; `--numprocesses=auto` parallelizes across cores via pytest-xdist.
+The default `addopts` in `pyproject.toml` includes a `-m` filter that excludes `self_hosted`, so plain `pytest` runs only the default suite; `--numprocesses=auto` parallelizes across cores via pytest-xdist.
 
 ### Self-hosted tests
 
@@ -64,7 +64,7 @@ The default `addopts` in `pyproject.toml` includes a `-m` filter that excludes `
 ./bin/pytest-slow
 ```
 
-(Shortcut for `pytest -m 'not self_hosted_large' dimos`: runs the default suite *and* self-hosted tests, excluding only `self_hosted_large`.)
+(Shortcut for `pytest -m 'not self_hosted_large'`: runs the default suite *and* self-hosted tests, excluding only `self_hosted_large`.)
 
 Before running tests it calls `bin/build-test-natives`, which builds any missing native test dependencies. It uses `cargo`, `npm` and `nix` when they are installed, and warns about the ones that are missing.
 
@@ -85,6 +85,16 @@ pytest -m self_hosted dimos/path/to/test_something.py
 ## Testing on a fresh Ubuntu install
 
 Installation CI runs `scripts/test-install.sh` in fresh Ubuntu 22.04/24.04/26.04 containers on x86_64 and ARM64. On a pull request, library mode builds and installs a wheel from the PR's source distribution. Developer mode installs the checkout. Both render the Go2 graph without an audio server. To check the latest published PyPI package, run the **Test installation script** workflow manually. See [local installation checks](#test-a-checkout-locally).
+
+## Configuration
+
+pytest always runs with the root `pyproject.toml` as its config, from any working directory. Without a path argument it collects the folders in `testpaths`.
+
+No other `pyproject.toml` of the [planned package workspace](/docs/development/packages.md) gets a `[tool.pytest.ini_options]` table. A package with its own table becomes the rootdir and hides the tests of its siblings.
+
+Shared fixtures and collection hooks live in the `conftest.py` at the repository root. They apply to every collected test.
+
+The root run skips a folder with its own `pyproject.toml`, such as the projects below `native/python/`. Those have their own environment and their own pytest run. The packages directly below `python/` are the exception: they are workspace members, and the root run collects them.
 
 ## Writing tests
 
