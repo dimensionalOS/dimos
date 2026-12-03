@@ -28,6 +28,7 @@ from dimos.robot.get_all_blueprints import class_name_to_registry_key
 
 # The blueprints and the modules of one package, each by its name.
 Registry = tuple[dict[str, str], dict[str, str]]
+REGISTRY_FOLDER = REGISTRY.rpartition(".")[2]
 
 IGNORED_FILES: set[str] = {
     "dimos/robot/all_blueprints.py",
@@ -63,7 +64,7 @@ _EXCLUDED_MODULE_NAMES = {
 
 
 def test_all_blueprints_is_current() -> None:
-    folders = [root / REGISTRY.split(".")[1] for root in dimos_dirs()]
+    folders = [root / REGISTRY_FOLDER for root in dimos_dirs()]
     registries = _scan_for_blueprints(dimos_dirs())
     generated = {
         path: _generate_registry_content(*registry) for path, registry in registries.items()
@@ -222,7 +223,7 @@ def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
         package = owner(module_name)
         if package is None:
             raise ValueError(f"No package owns {module_name}. See docs/development/packages.md.")
-        registry_file = root / REGISTRY.split(".")[1] / f"{package.removeprefix('dimos-')}.py"
+        registry_file = root / REGISTRY_FOLDER / f"{package.removeprefix('dimos-')}.py"
         all_blueprints, all_modules = registries.setdefault(registry_file, ({}, {}))
 
         for var_name in blueprint_vars:
