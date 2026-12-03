@@ -12,15 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! rl_deploy's state machine (decoded from v1.5.8; SPEC.md): passive (idle) -> stand_up -> rl_control (runner by gait
-//! code, after a stand-in policy on some gaits) -> lie_down, and joint_damping on request or on a fault (stale state,
-//! joint beyond its range, a policy error). Mirrors dimos/simulation/m20_policy_sim/controller.py. One `tick`
-//! per 1 ms control step.
+//! rl_deploy v1.5.8's state machine (SPEC.md; mirrors m20_policy_sim/controller.py): passive -> stand_up -> rl_control -> lie_down, joint_damping on request or fault; one `tick` per 1 ms.
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-use crate::config::{tile, Config, Robot, StandIn, WheelHold, JOINTS};
+use crate::config::{tile, Config, JointSet, Robot, StandIn, WheelHold, JOINTS};
 use crate::policy::{PolicyRequest, PolicyService};
 use crate::runner::Targets;
 use crate::types::{roll_pitch, JointCommand, RobotState, Target, UserCommand};
@@ -51,9 +48,7 @@ pub enum State {
 /// rl_deploy's basic flat gait (its entry fallback and the overheat rest's).
 pub const GAIT_BASIC_FLAT: u32 = 0x1001;
 
-/// rl_deploy's MotionInfo height (GetBodyHeight 0x170cc0, f32 like it): each leg's wheel contact (FK with the hip
-/// offset, the shank extended by the wheel radius) below its hip, rotated by the IMU roll and pitch (yaw zeroed), its z
-/// accumulated in f64 with weight 0.25.
+/// rl_deploy's MotionInfo height (GetBodyHeight 0x170cc0, f32): mean of each leg's wheel contact (FK, shank + wheel radius) below its hip, rotated by IMU roll and pitch.
 pub fn motion_info_height(robot: &Robot, q: &[f64; JOINTS], roll: f32, pitch: f32) -> f32 {
     let (f8, l1, l2) = (
         robot.hip_offset as f32,
@@ -108,6 +103,9 @@ pub fn imu_roll_pitch(s: &RobotState) -> (f32, f32) {
 /// The gait that enters RL control straight from Idle (basic_server's aligningBodyPosture, SixAxisStand).
 pub const ALIGN_GAIT: u32 = 0xf003;
 
+/// The gait code rl_control's stand-in policy runs as (rl_deploy's update_policy_ptr).
+pub const STAND_IN_GAIT: u32 = 0xf001;
+
 /// safety.finite_commands (ours): non-finite axes / velocity -> 0, axes clipped, non-finite params dropped.
 pub fn finite_command(cmd: &UserCommand) -> UserCommand {
     let zero = |v: f64| if v.is_finite() { v } else { 0.0 };
@@ -151,9 +149,7 @@ pub fn leg_pose_for_height(robot: &Robot, h: f64, hipx: f64) -> [f64; JOINTS] {
     ]
 }
 
-/// rl_deploy's cubic (GetCubicSplinePos, and StandUpState / LieDownState::Run's copies of it; aarch64 disassembly):
-/// the coefficients' numerators in f32 with its fused multiply-adds, each coefficient rounded to f32, the polynomial
-/// in f64, the position and velocity rounded to f32. Holds p1 (velocity 0) from `total` on.
+/// rl_deploy's cubic (GetCubicSplinePos and its StandUp / LieDown copies): f32 FMA numerators, f32 coefficients, f64 polynomial, f32 result; holds p1 after `total`.
 pub fn vendor_cubic(p0: f32, v0: f32, p1: f32, t: f32, total: f32) -> (f32, f32) {
     if t >= total {
         return (p1, 0.0);
@@ -171,8 +167,7 @@ pub fn vendor_cubic(p0: f32, v0: f32, p1: f32, t: f32, total: f32) -> (f32, f32)
     (q, (v0 as f64 + dq) as f32)
 }
 
-/// rl_deploy's leg IK for a hip-to-wheel height (StandUpState's, in f32 with its FMAs and f64 acos): hipy, knee,
-/// each clamped to the front leg's range. `hh`: h x h as it has it (LieDownState folds 0.03 x 0.03 at compile time).
+/// rl_deploy's StandUpState leg IK for a hip-to-wheel height (f32 FMAs, f64 acos), clamped to the front leg's range; `hh` = h x h (LieDown folds 0.03 x 0.03).
 fn vendor_leg_ik(robot: &Robot, h: f32, hh: Option<f32>) -> (f32, f32) {
     let (l1, l2) = (robot.thigh_length as f32, robot.shank_length as f32);
     let clamp = |q: f32, k: usize| {
@@ -212,8 +207,7 @@ fn vendor_pose(hipx: f32, hipy: f32, knee: f32) -> [f32; JOINTS] {
     ]
 }
 
-/// rl_deploy's stand-up / lie-down phase 1 (t <= total): each joint's cubic from the entry (q, dq) to `goal`; the
-/// wheels' velocity 0.
+/// rl_deploy's stand-up / lie-down phase 1 (t <= total): each joint's cubic from the entry (q, dq) to `goal`, wheels at velocity 0.
 fn vendor_phase_one(
     goal: &[f32; JOINTS],
     q0: &[f64; JOINTS],
@@ -225,7 +219,11 @@ fn vendor_phase_one(
     for i in 0..JOINTS {
         let (q, dq) = vendor_cubic(q0[i] as f32, dq0[i] as f32, goal[i], t, total);
         c.q[i] = q as f64;
-        c.dq[i] = if i % 4 == 3 { 0.0 } else { dq as f64 };
+        c.dq[i] = if JointSet::Wheels.indices().contains(&i) {
+            0.0
+        } else {
+            dq as f64
+        };
     }
 }
 
@@ -249,7 +247,7 @@ pub fn tilt_fault(target: Target, gait: u32, roll: f32, pitch: f32) -> Option<St
         Target::Passive => (0.349066, 0.349066),
         Target::Stand => (0.7854, 0.7854),
         Target::RlControl => {
-            if gait & 0xff00 == 0x2000 || gait == 0xf003 {
+            if gait & 0xff00 == 0x2000 || gait == ALIGN_GAIT {
                 return None;
             }
             (0.7854, if gait == 0x1002 { 1.5708 } else { 1.134464 })
@@ -267,10 +265,7 @@ pub fn tilt_fault(target: Target, gait: u32, roll: f32, pitch: f32) -> Option<St
     })
 }
 
-/// rl_deploy's driver faults (SafeController::Run): every tick, any driver status word other than 1 (none when the
-/// source reports no status words); every 1000 ticks (after the first 1000), the temperatures, latched per joint:
-/// a motor at 120 deg C or more until it is below 100, a driver at 100 or more until it is below 80; the fault
-/// holds while any is latched.
+/// rl_deploy's driver faults (SafeController::Run): status word != 1 every tick; temperatures every 1000 ticks, latched (motor 120 -> 100 deg C, driver 100 -> 80).
 #[derive(Debug, Clone, Default)]
 pub struct DriverWatch {
     ticks: u32,
@@ -316,11 +311,7 @@ impl DriverWatch {
     }
 }
 
-/// rl_deploy's joint-data checks (SafeController::IsJointDataNormal, 0x1773a8, on every 1 ms SafeController tick):
-/// per joint, a run of 31 readings with a NaN in its position, velocity or torque; a run of 51 readings identical to
-/// the one before (a frozen motor; all 16 joints); a run of 31 hip / knee positions more than 0.1 + 0.14 rad past
-/// the range (ControlParameters' front-leg range, mirrored per leg as it builds it; f32 limits, f64 sums). A count
-/// restarts when its condition stops, and the fault with it.
+/// rl_deploy's IsJointDataNormal (0x1773a8, every 1 ms): per joint 31 NaN readings, 51 frozen readings, or 31 hip/knee positions 0.24 rad past range; resets when the condition stops.
 #[derive(Debug, Clone)]
 pub struct JointWatch {
     previous: Option<[[f32; 3]; JOINTS]>,
@@ -382,7 +373,7 @@ impl JointWatch {
             } else {
                 0
             };
-            if i % 4 != 3 {
+            if !JointSet::Wheels.indices().contains(&i) {
                 let q = v[0] as f64;
                 let past =
                     self.upper[i] as f64 + 0.1 + 0.14 < q || q < self.lower[i] as f64 - 0.1 - 0.14;
@@ -621,8 +612,7 @@ impl Controller {
 
     /// Recomputed every tick like rl_deploy's SafeController (a fault clears when its cause does).
     fn check_faults(&mut self, s: &RobotState, cmd: &UserCommand) -> Option<String> {
-        // rl_deploy's SafeController faults on the driver status words and temperatures, the joint data and the tilt
-        // only (IMU staleness and NaN set status bits it publishes, not the fault byte), from its first tick
+        // SafeController faults only on drivers, joint data and tilt (IMU staleness and NaN only set status bits), from its first tick
         let drivers = self.driver_watch.check(s, &self.cfg.robot.joint_names);
         let joints = self.joint_watch.check(s, &self.cfg.robot.joint_names);
         if !self.fault_checks {
@@ -645,12 +635,7 @@ impl Controller {
         drivers.or(joints).or(imu).or(replies).or(tilt)
     }
 
-    /// rl_deploy's tilt fault (SafeController::Run, 0x183980, every 1 ms, no debounce): |roll| or |pitch| of the IMU's
-    /// own angles (f32 rad, as HandlerIMU converts them; else from the orientation) above a limit that depends on the
-    /// target state and gait in its UserCommand: idle (0) 0.349066 rad, stand-up (1) 0.7854, rl_control (0x11) roll
-    /// 0.7854 and pitch 1.134464 (1.5708 on 0x1002), none on 0x2xxx (Extre) and 0xf003, none in any other state
-    /// (joint damping, lie-down). Its target is the operator's, except that joint damping replaces it (rl_deploy's
-    /// states write 2 on a fault) and rl_control's gait is the one rl_control runs (stand-ins 0xf001).
+    /// rl_deploy's tilt fault (SafeController::Run 0x183980, no debounce) on the IMU's own angles; joint damping replaces the target, and rl_control's stand-in counts as gait 0xf001.
     fn tilt_fault(&self, s: &RobotState, cmd: &UserCommand) -> Option<String> {
         let (roll, pitch) = imu_roll_pitch(s);
         let target = if self.state == State::JointDamping {
@@ -662,7 +647,7 @@ impl Controller {
         };
         let gait = if self.state == State::RlControl {
             if self.stand_in.is_some() {
-                0xf001
+                STAND_IN_GAIT
             } else {
                 self.gait
             }
@@ -1007,8 +992,7 @@ impl Controller {
         self.time = time;
     }
 
-    /// Seconds in the state for the stand-up / lie-down splines and limits: with f32_state_clock an f32, rl_deploy's
-    /// f32(stamp) - f32(entry stamp) (f32_state_clock_from_start) or f32(stamp - entry stamp); else control ticks.
+    /// Seconds in the state for the stand-up / lie-down splines: rl_deploy's f32 clock (per f32_state_clock / f32_state_clock_from_start) or control ticks.
     fn spline_time(&self) -> f64 {
         if self.cfg.timing.f32_state_clock && self.cfg.timing.f32_state_clock_from_start {
             (self.stamp as f32 - self.enter_stamp as f32) as f64
@@ -1090,7 +1074,7 @@ impl Controller {
                 (c.q[i], c.dq[i]) = cubic(self.enter_q[i], self.enter_dq[i], target, 0.0, t, total);
             }
             // the wheels' position targets follow the spline to 0 too (kp 0); their velocity targets stay 0
-            for i in (3..JOINTS).step_by(4) {
+            for &i in JointSet::Wheels.indices() {
                 c.dq[i] = 0.0;
             }
             return c;
@@ -1110,7 +1094,7 @@ impl Controller {
                 *dq = (n - q) / self.dt;
             }
         }
-        for i in (3..JOINTS).step_by(4) {
+        for &i in JointSet::Wheels.indices() {
             c.q[i] = 0.0;
             c.dq[i] = 0.0;
         }
@@ -1153,7 +1137,7 @@ impl Controller {
         let goal = leg_pose_for_height(&self.cfg.robot, p.lie_height, p.hipx);
         for (i, &target) in goal.iter().enumerate() {
             (c.q[i], c.dq[i]) = cubic(self.enter_q[i], self.enter_dq[i], target, 0.0, t, total);
-            if i % 4 == 3 {
+            if JointSet::Wheels.indices().contains(&i) {
                 c.dq[i] = 0.0;
             }
         }
@@ -1204,8 +1188,8 @@ impl Controller {
             self.rest_ticks = 0;
             self.rest_hot = true;
             self.stand_in = None;
-            self.gait = 0xf001;
-            self.target_gait = 0xf001;
+            self.gait = STAND_IN_GAIT;
+            self.target_gait = STAND_IN_GAIT;
             return;
         }
         let body = self
@@ -1235,8 +1219,13 @@ impl Controller {
         let Some(ss) = &self.cfg.states.rl_control.safe_switch else {
             return true;
         };
-        let rim =
-            (3..JOINTS).step_by(4).map(|i| s.dq[i]).sum::<f64>() / 4.0 * ss.still.wheel_radius_m;
+        let rim = JointSet::Wheels
+            .indices()
+            .iter()
+            .map(|&i| s.dq[i])
+            .sum::<f64>()
+            / JointSet::Wheels.indices().len() as f64
+            * ss.still.wheel_radius_m;
         let settle_below = ss.settle_below_m_s;
         // a policy step's speed drop under this is not slowing
         let drop = ss.settle_decel_m_s2 * self.cfg.timing.policy_decimation as f64 * self.dt;
@@ -1255,13 +1244,14 @@ impl Controller {
     /// The legs' mean hip-to-axle depth (two-link FK) is above the stand-up's crouch height: the robot is up.
     fn legs_up(&self, s: &RobotState) -> bool {
         let (l1, l2) = (self.cfg.robot.thigh_length, self.cfg.robot.shank_length);
-        let depth: f64 = (0..4)
+        let legs = JointSet::Wheels.indices().len();
+        let depth: f64 = (0..legs)
             .map(|leg| {
                 let (hipx, hipy, knee) = (s.q[4 * leg], s.q[4 * leg + 1], s.q[4 * leg + 2]);
                 (l1 * hipy.cos() + l2 * (hipy + knee).cos()) * hipx.cos()
             })
             .sum::<f64>()
-            / 4.0;
+            / legs as f64;
         depth > self.cfg.states.stand_up.crouch_height
     }
 
@@ -1272,7 +1262,13 @@ impl Controller {
         };
         let st = &ss.still;
         // the wheels' mean rim speed: the body rolling (step_move's stepping in place spins them either way)
-        let rim = (3..JOINTS).step_by(4).map(|i| s.dq[i]).sum::<f64>() / 4.0 * st.wheel_radius_m;
+        let rim = JointSet::Wheels
+            .indices()
+            .iter()
+            .map(|&i| s.dq[i])
+            .sum::<f64>()
+            / JointSet::Wheels.indices().len() as f64
+            * st.wheel_radius_m;
         let wheels = rim.abs() < st.wheel_m_s;
         let rate = s.gyro.iter().map(|g| g * g).sum::<f64>().sqrt() < st.gyro_rad_s;
         wheels && rate
@@ -1325,7 +1321,7 @@ impl Controller {
             return true;
         };
         let legs = (0..JOINTS)
-            .filter(|i| i % 4 != 3)
+            .filter(|i| !JointSet::Wheels.indices().contains(i))
             .all(|i| s.dq[i].abs() < ss.lie_leg_rad_s);
         let rolled_out = self.settled(s);
         // planted legs too: a body still stepping is not stopped
@@ -1380,7 +1376,7 @@ impl Controller {
             Some(si) => {
                 // runs as gait 0xf001, written over the gait slot: a gait sent meanwhile is lost (update_policy_ptr)
                 let mut params = si.params().clone();
-                params.insert("gait".into(), 0xf001 as f64);
+                params.insert("gait".into(), STAND_IN_GAIT as f64);
                 let out = (si.spec.runner.clone(), params);
                 si.elapsed += self.dt;
                 if si.done() {
@@ -1418,7 +1414,7 @@ impl Controller {
                     // a bridge started this tick runs from this tick (ours; no tick of the gait's runner first)
                     Some(si) if si.bridge => {
                         let mut params = si.params().clone();
-                        params.insert("gait".into(), 0xf001 as f64);
+                        params.insert("gait".into(), STAND_IN_GAIT as f64);
                         si.elapsed += self.dt;
                         (si.spec.runner.clone(), params)
                     }
@@ -1427,14 +1423,12 @@ impl Controller {
             }
         };
         if self.runner.as_deref() != Some(wanted.as_str()) {
-            // rl_deploy's policy thread keeps its 50 Hz cadence through a switch (robot, 2026-11-24); a fresh
-            // rl_control steps at once
+            // rl_deploy's policy thread keeps its 50 Hz cadence through a switch (robot, 2026-11-24); a fresh rl_control steps at once
             if self.runner.is_none() {
                 self.since_offer = self.cfg.timing.policy_decimation;
                 self.gain_scale = 1.0;
             }
-            // rl_deploy hands the last runner's action over to the new one (OnExit / OnEnter) and starts its history
-            // and command slew over
+            // rl_deploy hands the last action to the new runner (OnExit / OnEnter) and restarts its history and command slew
             self.switch_pending = true;
             self.runner = Some(wanted.clone());
             self.activate_pending = true;
@@ -1512,7 +1506,7 @@ impl Controller {
             .copied()
             .unwrap_or(([0.0; JOINTS], [0.0; JOINTS]));
         // legs only: on the robot NaviCharge's x1.3 start-up gains left the wheels' kd at 0.6
-        for i in (0..JOINTS).filter(|i| i % 4 != 3) {
+        for i in (0..JOINTS).filter(|i| !JointSet::Wheels.indices().contains(i)) {
             kp[i] *= self.gain_scale;
             kd[i] *= self.gain_scale;
         }
@@ -1525,7 +1519,7 @@ impl Controller {
             // after a gait switch the previous runner's targets bridge until the new runner's first step lands
             Some(t) => {
                 c.q = t.q;
-                for (k, i) in (3..JOINTS).step_by(4).enumerate() {
+                for (k, &i) in JointSet::Wheels.indices().iter().enumerate() {
                     c.dq[i] = t.wheel_velocity[k];
                 }
                 if let Some((from, elapsed)) = &mut self.blend_from {
@@ -1541,7 +1535,7 @@ impl Controller {
                     } else {
                         1.0
                     };
-                    for i in (0..JOINTS).filter(|i| i % 4 != 3) {
+                    for i in (0..JOINTS).filter(|i| !JointSet::Wheels.indices().contains(i)) {
                         c.q[i] = from[i] + (c.q[i] - from[i]) * k;
                     }
                     *elapsed += self.dt;
@@ -1553,7 +1547,7 @@ impl Controller {
             // until the first policy step lands: hold the pose rl_control started from
             None => c.q = self.enter_q,
         }
-        for i in (3..JOINTS).step_by(4) {
+        for &i in JointSet::Wheels.indices() {
             c.kp[i] = 0.0;
             c.q[i] = 0.0;
         }
@@ -1577,7 +1571,7 @@ impl Controller {
             self.wheel_hold = None;
             return;
         }
-        let wheels: Vec<usize> = (3..JOINTS).step_by(4).collect();
+        let wheels = JointSet::Wheels.indices();
         if zc.cancel_wheel_drift {
             let mean = wheels.iter().map(|&i| c.dq[i]).sum::<f64>() / wheels.len() as f64;
             for &i in &wheels {
