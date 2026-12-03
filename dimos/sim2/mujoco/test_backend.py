@@ -35,8 +35,6 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.frames import usd_frame_names, usd_with_frame_names
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2 import sim as sim_protocol
 from dimos.sim2.mujoco import sim as mujoco_sim
 from dimos.sim2.mujoco.backend import MujocoBackend
@@ -57,6 +55,8 @@ from dimos.sim2.sim import (
     sim,
     world_action,
 )
+from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 SCENE = Path(__file__).parent / "assets" / "scene.usda"
 # The toy's base sits here in its own USD, so a spot for it is offset by this much.
