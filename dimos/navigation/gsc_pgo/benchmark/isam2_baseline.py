@@ -64,11 +64,17 @@ EDGE = np.dtype(
     ]
 )
 COMMITTED, REJECTED, APPLIED = 2, 5, 6
+# a pose's degrees of freedom (rotation, translation): the size of every factor's covariance
+POSE_DOF = 6
+# the first keyframe's prior: pins the map's origin to the odometry's
+ANCHOR_SIGMA = 1e-6
+# an odometry step's variance floor: keeps a standing-still step's covariance invertible
+MIN_VARIANCE = 1e-12
 
 
 def to_gtsam_frame(cov: np.ndarray, rotation: np.ndarray) -> np.ndarray:
     """GSC's residual has translation in the from-frame; GTSAM's between-factor has it in the measurement's frame."""
-    j = np.eye(6)
+    j = np.eye(POSE_DOF)
     j[3:, 3:] = rotation.T
     framed: np.ndarray = j @ cov @ j.T
     return framed
@@ -138,7 +144,7 @@ def main() -> None:
     commit_ts = [lat["commit"][1] for lat in a["closure_latency"]]
     assert len(odometry) == len(kf) and len(closures) == len(commit_ts)
     width = args.kernel_width or float(
-        np.sqrt(chi2.ppf(config.get("closure_gnc_inlier_probability", 0.95), 6))
+        np.sqrt(chi2.ppf(config.get("closure_gnc_inlier_probability", 0.95), POSE_DOF))
     )
     kernel = (
         gtsam.noiseModel.mEstimator.Huber
@@ -220,7 +226,7 @@ def main() -> None:
             if k == 0:
                 graph.add(
                     gtsam.PriorFactorPose3(
-                        0, odometry[0], gtsam.noiseModel.Isotropic.Sigma(6, 1e-6)
+                        0, odometry[0], gtsam.noiseModel.Isotropic.Sigma(POSE_DOF, ANCHOR_SIGMA)
                     )
                 )
                 values.insert(0, odometry[0])
@@ -230,7 +236,7 @@ def main() -> None:
                 turn = float(np.linalg.norm(gtsam.Rot3.Logmap(step.rotation())))
                 xy, z, yaw, tilt = odometry_variances(stated, distance, turn)
                 cov = to_gtsam_frame(
-                    np.diag(np.maximum([tilt, tilt, yaw, xy, xy, z], 1e-12)),
+                    np.diag(np.maximum([tilt, tilt, yaw, xy, xy, z], MIN_VARIANCE)),
                     step.rotation().matrix(),
                 )
                 graph.add(

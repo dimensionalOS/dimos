@@ -82,6 +82,8 @@ GROUPS = {
     ],
 }
 COUNT = "look_alike_count"
+# the solve shape's parameters: its scale and its powers on keyframes, closures, rejected, GNC rounds
+SOLVE_SHAPE_PARAMETERS = 5
 
 
 def scale_for(ratios: list[float], allowed: int) -> float:
@@ -241,8 +243,10 @@ def main() -> None:
             ]
             for r in solves
         ]
-    ).reshape(-1, 5)
-    shape_fit = len(solves) > 5 and np.linalg.matrix_rank(X) == 5
+    ).reshape(-1, SOLVE_SHAPE_PARAMETERS)
+    shape_fit = (
+        len(solves) > SOLVE_SHAPE_PARAMETERS and np.linalg.matrix_rank(X) == SOLVE_SHAPE_PARAMETERS
+    )
     if shape_fit:
         (
             (
@@ -298,7 +302,7 @@ def main() -> None:
         )
     if not shape_fit and solves:
         print(
-            f"solve shape kept from {used.name}: {len(solves)} solves cannot determine its 5 parameters"
+            f"solve shape kept from {used.name}: {len(solves)} solves cannot determine its {SOLVE_SHAPE_PARAMETERS} parameters"
         )
     print(
         f"look-alike count shape (scans): {per_candidate:.3e} per candidate, {per_check:.3e} per check, from {len(counts)} counts"

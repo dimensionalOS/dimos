@@ -167,8 +167,7 @@ def run_one(
     command = [str(pgo_eval), "--db", str(db), "--odom-stream", recording["odom"]]
     command += ["--lidar-stream", recording["lidar"], *FIXED_ARGS]
     if nondeterministic:
-        # a real robot running as fast as possible: scans at their recorded times, every job on the real worker pools
-        # as soon as it is done (mode fast: no holds); the stationary tail runs in real time until the pipeline is idle
+        # a real robot as fast as possible: recorded scan times, real worker pools, no holds, a real-time stationary tail
         command.append("--live")
     log(f"{out}: {' '.join(command)}")
     with open(out / "a.log", "w") as stdout, open(out / "run.log", "w") as stderr:

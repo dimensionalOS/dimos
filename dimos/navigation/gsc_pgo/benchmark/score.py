@@ -59,6 +59,8 @@ GT_SPAN_SLACK_S = 1.0
 CLOSURE_OFF_M = 10.0
 # tag sightings this far apart start a new visit
 VISIT_GAP_S = 20.0
+# the tf frame AprilTag sightings are in (dimos' optical-frame convention: +z out of the lens)
+TAG_CAMERA_FRAME = "camera_optical"
 
 
 def read_states(path: Path) -> list[tuple[float, np.ndarray]]:
@@ -321,7 +323,7 @@ def tag_spread(
     with SqliteStore(path=str(db)) as store:
         odom = _poses(store, odom_stream)
         mount_rotation, mount_translation = chain(
-            db, _child_frame(store, odom_stream), "camera_optical"
+            db, _child_frame(store, odom_stream), TAG_CAMERA_FRAME
         )
         april_tags: Stream[Any] = store.stream("raw_april_tags")
         sightings = [
