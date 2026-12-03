@@ -147,10 +147,7 @@ fn process_fragment(
 
     // First fragment carries the channel name
     let channel = if fragment_no == 0 {
-        let channel_end = match buf[offset..].iter().position(|&b| b == 0) {
-            Some(pos) => offset + pos,
-            None => return None,
-        };
+        let channel_end = offset + buf[offset..].iter().position(|&b| b == 0)?;
         let ch = String::from_utf8_lossy(&buf[offset..channel_end]).into_owned();
         offset = channel_end + 1;
         Some(ch)
@@ -277,19 +274,17 @@ impl Lcm {
         Ok(())
     }
 
-    /// Receive one LCM message asynchronously.
-    ///
-    /// Waits until a complete message arrives, reassembling fragments if necessary.
+    /// Wait for the next complete LCM message, reassembling fragments.
     pub async fn recv(&self) -> io::Result<ReceivedMessage> {
         let mut buf = vec![0u8; MAX_DATAGRAM_SIZE];
         loop {
             let (n, sender) = self.socket.recv_from(&mut buf).await?;
             let pkt = &buf[..n];
 
-            if pkt.len() < 4 {
+            if pkt.len() < size_of::<u32>() {
                 continue;
             }
-            let magic = BigEndian::read_u32(&pkt[0..4]);
+            let magic = BigEndian::read_u32(pkt);
 
             if magic == MAGIC_SHORT {
                 if let Some(msg) = Self::decode_small(pkt)? {
@@ -310,10 +305,10 @@ impl Lcm {
             return Ok(None);
         }
         let channel_start = SHORT_HEADER_SIZE;
-        let channel_end = match buf[channel_start..].iter().position(|&b| b == 0) {
-            Some(pos) => channel_start + pos,
-            None => return Ok(None),
+        let Some(pos) = buf[channel_start..].iter().position(|&b| b == 0) else {
+            return Ok(None);
         };
+        let channel_end = channel_start + pos;
         let channel = String::from_utf8_lossy(&buf[channel_start..channel_end]).into_owned();
         let data = buf[channel_end + 1..].to_vec();
         Ok(Some(ReceivedMessage { channel, data }))
@@ -504,11 +499,9 @@ mod tests {
 #[cfg(test)]
 mod loopback_tests {
     use super::{Lcm, LcmOptions};
-    use tokio::time::Duration;
 
-    const TIMEOUT: Duration = Duration::from_secs(2);
-
-    async fn recv_channel(receiver: &mut Lcm, channel: &str) -> Vec<u8> {
+    // The receiver has joined the group when with_options returns, so publishing first is safe.
+    async fn recv_channel(receiver: &Lcm, channel: &str) -> Vec<u8> {
         loop {
             let msg = receiver.recv().await.unwrap();
             if msg.channel == channel {
@@ -517,104 +510,48 @@ mod loopback_tests {
         }
     }
 
+    async fn round_trip(channel: &str, payload: &[u8]) -> Vec<u8> {
+        let sender = Lcm::with_options(LcmOptions::default()).await.unwrap();
+        let receiver = Lcm::with_options(LcmOptions::default()).await.unwrap();
+        sender.publish(channel, payload).await.unwrap();
+        recv_channel(&receiver, channel).await
+    }
+
     #[tokio::test]
     async fn test_small_message_round_trip() {
-        let sender = Lcm::with_options(LcmOptions::default()).await.unwrap();
-        let mut receiver = Lcm::with_options(LcmOptions::default()).await.unwrap();
-        let payload = b"hello lcm transport".to_vec();
-        let expected = payload.clone();
-
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            sender.publish("SMALL_TRIP", &payload).await.unwrap();
-        });
-
-        tokio::time::timeout(TIMEOUT, async {
-            assert_eq!(recv_channel(&mut receiver, "SMALL_TRIP").await, expected);
-        })
-        .await
-        .expect("timed out waiting for SMALL_TRIP");
+        let payload = b"hello lcm transport";
+        assert_eq!(round_trip("SMALL_TRIP", payload).await, payload);
     }
 
     #[tokio::test]
     async fn test_binary_payload_round_trip() {
-        let sender = Lcm::with_options(LcmOptions::default()).await.unwrap();
-        let mut receiver = Lcm::with_options(LcmOptions::default()).await.unwrap();
         let payload: Vec<u8> = (0u8..=255).collect();
-        let expected = payload.clone();
-
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            sender.publish("BIN_TRIP", &payload).await.unwrap();
-        });
-
-        tokio::time::timeout(TIMEOUT, async {
-            assert_eq!(recv_channel(&mut receiver, "BIN_TRIP").await, expected);
-        })
-        .await
-        .expect("timed out waiting for BIN_TRIP");
+        assert_eq!(round_trip("BIN_TRIP", &payload).await, payload);
     }
 
     #[tokio::test]
     async fn test_publish_raw_bytes_and_receive() {
-        let sender = Lcm::with_options(LcmOptions::default()).await.unwrap();
-        let mut receiver = Lcm::with_options(LcmOptions::default()).await.unwrap();
-
-        let raw = vec![0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03];
-        let expected = raw.clone();
-
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            sender.publish("RAW_TEST", &raw).await.unwrap();
-        });
-
-        tokio::time::timeout(TIMEOUT, async {
-            assert_eq!(recv_channel(&mut receiver, "RAW_TEST").await, expected);
-        })
-        .await
-        .expect("timed out waiting for RAW_TEST");
+        let raw = [0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03];
+        assert_eq!(round_trip("RAW_TEST", &raw).await, raw);
     }
 
     #[tokio::test]
     async fn test_empty_payload_round_trip() {
-        let sender = Lcm::with_options(LcmOptions::default()).await.unwrap();
-        let mut receiver = Lcm::with_options(LcmOptions::default()).await.unwrap();
-
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            sender.publish("EMPTY_TEST", &[]).await.unwrap();
-        });
-
-        tokio::time::timeout(TIMEOUT, async {
-            assert!(recv_channel(&mut receiver, "EMPTY_TEST").await.is_empty());
-        })
-        .await
-        .expect("timed out waiting for EMPTY_TEST");
+        assert!(round_trip("EMPTY_TEST", &[]).await.is_empty());
     }
 
     #[tokio::test]
     async fn test_multiple_sequential_messages() {
         let sender = Lcm::with_options(LcmOptions::default()).await.unwrap();
         let receiver = Lcm::with_options(LcmOptions::default()).await.unwrap();
-
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            for i in 0u8..5 {
-                sender.publish("MULTI_TEST", &[i]).await.unwrap();
-            }
-        });
-
-        tokio::time::timeout(TIMEOUT, async {
-            let mut received = Vec::new();
-            while received.len() < 5 {
-                let msg = receiver.recv().await.unwrap();
-                if msg.channel == "MULTI_TEST" {
-                    received.push(msg.data[0]);
-                }
-            }
-            assert_eq!(received, vec![0, 1, 2, 3, 4]);
-        })
-        .await
-        .expect("timed out waiting for MULTI_TEST");
+        let sent: Vec<u8> = (0u8..5).collect();
+        for i in &sent {
+            sender.publish("MULTI_TEST", &[*i]).await.unwrap();
+        }
+        let mut received = Vec::new();
+        while received.len() < sent.len() {
+            received.push(recv_channel(&receiver, "MULTI_TEST").await[0]);
+        }
+        assert_eq!(received, sent);
     }
 }
