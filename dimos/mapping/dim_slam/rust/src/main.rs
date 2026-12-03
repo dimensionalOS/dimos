@@ -297,7 +297,7 @@ struct DimSlam {
     body_placed: bool,
     unmasked_scans_dropped: u64,
     /// Per lidar frame: its newest sweep's stamp (ns) and the time between its sweeps (s), to tell when it's behind.
-    sweep_clock: std::collections::HashMap<String, (i64, f64)>,
+    sweep_clock: std::collections::HashMap<String, SweepClock>,
     /// Sweeps skipped because a newer one of the same lidar was already out (the filter had fallen behind).
     stale_sweeps_skipped: u64,
     /// Which input frame sends the most messages, to publish with when publish_with is unset.
@@ -532,30 +532,20 @@ impl DimSlam {
 
     /// Skips (warning) a sweep whose lidar's next sweep is already out: keeping up beats queueing; IMU is never skipped.
     fn behind_on(&mut self, frame_id: &str, stamp_ns: i64) -> bool {
-        let previous = self.sweep_clock.get(frame_id).copied();
-        let period_s = match previous {
-            Some((last_ns, period_s)) if stamp_ns > last_ns => {
-                let gap_s = (stamp_ns - last_ns) as f64 / 1e9;
-                if period_s > 0.0 {
-                    period_s.min(gap_s)
-                } else {
-                    gap_s
-                }
-            }
-            Some((_, period_s)) => period_s,
-            None => 0.0,
-        };
-        self.sweep_clock
-            .insert(frame_id.to_string(), (stamp_ns, period_s));
         let age = age_s(stamp_ns);
-        // one sweep to collect this one, one more and the next is out already
-        if period_s <= 0.0 || age <= 2.0 * period_s {
+        let clock = self.sweep_clock.entry(frame_id.to_string()).or_default();
+        let Some((usual_age, period_s)) = clock.record(stamp_ns, age) else {
+            return false;
+        };
+        // a sweep a whole period older than this lidar's usual latency: its next sweep is already out
+        if age <= usual_age + period_s {
             return false;
         }
         self.stale_sweeps_skipped += 1;
         dim_slam::warn_throttled!(
             frame = %frame_id,
             age_s = age,
+            usual_age_s = usual_age,
             sweep_s = period_s,
             skipped = self.stale_sweeps_skipped,
             "dim_slam is behind: sweep skipped, a newer one of this lidar is already out",
@@ -698,6 +688,35 @@ impl DimSlam {
         if let Some(slam) = lock(&self.slam).as_ref() {
             slam.report();
         }
+    }
+}
+
+/// One lidar's sweep period and its usual latency (the lowest age of its last FrameRates::WINDOW sweeps).
+#[derive(Default)]
+struct SweepClock {
+    last_ns: Option<i64>,
+    period_s: f64,
+    ages: std::collections::VecDeque<f64>,
+}
+
+impl SweepClock {
+    /// Records a sweep (stamp, age on arrival); its lidar's usual age and sweep period once both are known.
+    fn record(&mut self, stamp_ns: i64, age_s: f64) -> Option<(f64, f64)> {
+        if let Some(last_ns) = self.last_ns.filter(|last| stamp_ns > *last) {
+            let gap_s = (stamp_ns - last_ns) as f64 / 1e9;
+            self.period_s = if self.period_s > 0.0 {
+                self.period_s.min(gap_s)
+            } else {
+                gap_s
+            };
+        }
+        self.last_ns = Some(self.last_ns.map_or(stamp_ns, |last| last.max(stamp_ns)));
+        self.ages.push_back(age_s);
+        if self.ages.len() > FrameRates::WINDOW {
+            self.ages.pop_front();
+        }
+        let usual = self.ages.iter().copied().fold(f64::INFINITY, f64::min);
+        (self.period_s > 0.0 && usual.is_finite()).then_some((usual, self.period_s))
     }
 }
 
@@ -879,7 +898,23 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::FrameRates;
+    use super::{FrameRates, SweepClock};
+
+    #[test]
+    fn a_sweep_is_behind_only_a_period_past_its_lidars_usual_latency() {
+        let mut clock = SweepClock::default();
+        // 0.1 s sweeps that always arrive 0.21 s after their stamp: slow transport, never behind
+        let mut usual = None;
+        for i in 0..20i64 {
+            usual = clock.record(i * 100_000_000, 0.21);
+        }
+        let (usual_age, period_s) = usual.unwrap();
+        assert!((usual_age - 0.21).abs() < 1e-9 && (period_s - 0.1).abs() < 1e-9);
+        assert!(!(0.21 > usual_age + period_s));
+        // one arriving 0.35 s old: its next sweep is already out
+        let (usual_age, period_s) = clock.record(20 * 100_000_000, 0.35).unwrap();
+        assert!(0.35 > usual_age + period_s);
+    }
 
     #[test]
     fn the_frame_with_most_of_the_window_wins_and_old_messages_age_out() {
