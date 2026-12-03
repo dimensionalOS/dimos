@@ -28,10 +28,10 @@ use lcm_msgs::std_msgs::{Header, Time};
 
 const NS_PER_SEC: i64 = 1_000_000_000;
 const BYTES_PER_POINT: i32 = 12;
-/// Livox drivers' intensity range is 0..255 (Livox PointCloud2 format).
-const LIVOX_INTENSITY_MAX: f32 = 255.0;
-/// Deskewed cloud layout: f32 x, y, z, intensity at 0/4/8/12, u8 lidar at 16 padded to 4 bytes.
-const DESKEWED_POINT_STEP: usize = 20;
+/// Livox drivers write intensity as a u8 reflectivity carried in an f32.
+const LIVOX_INTENSITY_MAX: f32 = u8::MAX as f32;
+/// Deskewed cloud layout: f32 x, y, z, intensity, then the u8 lidar padded to an f32's width.
+const DESKEWED_POINT_STEP: usize = 5 * std::mem::size_of::<f32>();
 
 fn stamp_to_ns(header: &Header) -> i64 {
     header.stamp.sec as i64 * NS_PER_SEC + header.stamp.nsec as i64
