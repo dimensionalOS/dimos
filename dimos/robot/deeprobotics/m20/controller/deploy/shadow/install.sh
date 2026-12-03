@@ -1,11 +1,5 @@
 #!/bin/bash
-# m20_shadow on AOS: the Rust controller in dry-run beside rl_deploy (it never sends; see src/shadow/mod.rs).
-# Temporary units in /run/systemd/system (gone after a reboot), CPUs 1-3 at nice 10, a guard that stops it if
-# rl_deploy's "send Data update timeout" count rises faster than its background rate.
-#
-#   install.sh install DIR   copy DIR's m20_shadow, m20_controller.toml, shadow.toml, policies/ into place, add units
-#   install.sh start | stop | status | uninstall
-#   stop by hand:            sudo systemctl stop m20-shadow-guard m20-shadow
+# The dry-run m20_shadow beside rl_deploy on AOS as reboot-temporary units (see usage below; src/shadow/mod.rs)
 set -euo pipefail
 home=/var/opt/robot/data/m20_shadow
 units=/run/systemd/system

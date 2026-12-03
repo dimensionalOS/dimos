@@ -1,10 +1,4 @@
-// The vendor toolchain, to check src/dock against: docker run -it ubuntu:20.04 (arm64), apt-get install g++ libpcl-dev
-// (g++ 9.4.0-1ubuntu1~20.04.2, PCL 1.10, glibc 2.31: reflective_column_node's own).
-// reflective_column_node's ProcessPointCloudData rebuilt from its decompile on the real PCL and libm:
-//   g++ -O2 -ffp-contract=off -std=c++14 -I/usr/include/pcl-1.10 -I/usr/include/eigen3 reflective_column_harness.cpp \
-//     -lpcl_filters -lpcl_segmentation -lpcl_search -lpcl_kdtree -lpcl_common -lflann_cpp -lboost_system
-// Input: sweeps of u32 n + n x f32 (x, y, z, intensity) in the front lidar's frame; output: a line per sweep with every
-// logged value at full precision (argv[2] = a sweep index prints its transformed, voxel and outlier-removal clouds).
+// reflective_column_node's ProcessPointCloudData from its decompile; build in arm64 ubuntu:20.04 (apt libpcl-dev): g++ -O2 -ffp-contract=off -std=c++14 -I/usr/include/pcl-1.10 -I/usr/include/eigen3 reflective_column_harness.cpp -lpcl_filters -lpcl_segmentation -lpcl_search -lpcl_kdtree -lpcl_common -lflann_cpp -lboost_system
 #include <pcl/point_types.h>
 #include <pcl/point_cloud.h>
 #include <pcl/filters/voxel_grid.h>

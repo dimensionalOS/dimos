@@ -315,10 +315,6 @@ def int_sample(serialized: bytes, t_ns: int) -> int | None:
     return int(value)
 
 
-def iso(t_ns: int) -> str:
-    return datetime.datetime.fromtimestamp(t_ns / 1e9).strftime("%Y-%m-%d %H:%M:%S.%f")
-
-
 LOG_LINE = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.(\d{3})\.(\d{3})\]\s*(.*)$")
 
 
@@ -639,7 +635,15 @@ def main() -> None:
         table = csv.writer(out)
         table.writerow(["t_ns", "time", "source", "event", "detail"])
         for t_ns, source, event, detail in events:
-            table.writerow([t_ns, iso(t_ns), source, event, detail])
+            table.writerow(
+                [
+                    t_ns,
+                    datetime.datetime.fromtimestamp(t_ns / 1e9).strftime("%Y-%m-%d %H:%M:%S.%f"),
+                    source,
+                    event,
+                    detail,
+                ]
+            )
     by_source = collections.Counter(event[1] for event in events)
     print(
         f"timeline.csv: {len(events)} events ({', '.join(f'{k} {v}' for k, v in sorted(by_source.items()))}); "

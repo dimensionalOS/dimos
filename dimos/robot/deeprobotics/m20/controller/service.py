@@ -63,14 +63,13 @@ def ports() -> tuple[dict[str, type], dict[str, type]]:
     return inputs, outputs
 
 
-def service_transport(port: str, msg_type: type) -> ZenohTransport[Any]:
-    return ZenohTransport(SERVICE_PREFIX + port, msg_type)
-
-
 def launch_line(config: M20ControllerConfig) -> str:
     """The JSON line the service's native process reads on stdin (NativeModule's, with the service's topics)."""
     inputs, outputs = ports()
-    topics = {name: service_transport(name, t).channel for name, t in {**inputs, **outputs}.items()}
+    topics = {
+        name: ZenohTransport(SERVICE_PREFIX + name, t).channel
+        for name, t in {**inputs, **outputs}.items()
+    }
     blob = {
         "topics": topics,
         "config": config.to_config_dict(),
@@ -105,8 +104,9 @@ class M20ControllerClient(M20ControllerApi, Module):
     @rpc
     def start(self) -> None:
         inputs, outputs = ports()
-        self._service = {
-            name: service_transport(name, t) for name, t in {**inputs, **outputs}.items()
+        self._service: dict[str, ZenohTransport[Any]] = {
+            name: ZenohTransport(SERVICE_PREFIX + name, t)
+            for name, t in {**inputs, **outputs}.items()
         }
         super().start()
         # the run's inputs go to the service, the service's outputs come into the run
@@ -132,7 +132,7 @@ class M20ControllerClient(M20ControllerApi, Module):
         self._service[port].publish(msg)
 
     def _watch(self, port: str, callback: Callable[[Any], None]) -> Callable[[], None]:
-        return self._service[port].subscribe(callback)  # type: ignore[no-any-return]
+        return self._service[port].subscribe(callback)
 
 
 def main(argv: list[str] | None = None) -> int:
