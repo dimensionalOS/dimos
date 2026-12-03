@@ -22,19 +22,9 @@ from pathlib import Path
 from dimos.codebase_checks.import_paths import is_type_checking, module_name, resolve_from
 from dimos.codebase_checks.sources import python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.core.packages import MODULE_OWNERS, REQUIRES
+from dimos.core.packages import REQUIRES, owner
 
 WHITELIST = Path(__file__).with_name("package_boundaries_whitelist.txt")
-
-
-def owner(module: str) -> str | None:
-    if module == "dimos":
-        return MODULE_OWNERS["dimos.__init__"]
-    while module:
-        if module in MODULE_OWNERS:
-            return MODULE_OWNERS[module]
-        module = module.rpartition(".")[0]
-    return None
 
 
 def required_packages(package: str) -> set[str]:
