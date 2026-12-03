@@ -26,9 +26,9 @@ from dimos.core.transport_factory import make_transport
 from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
-from dimos.robot.assets.usd_utils.assets import asset_hash, is_asset_hash, rename_assets
-from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.assets import asset_hash, is_asset_hash, rename_assets
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 logger = setup_logger()
 

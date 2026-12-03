@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.robot.assets.usd_utils.pxr import (
+from dimos.utils.usd_utils.pxr import (
     Prim,
     Stage,
     frame_path,
