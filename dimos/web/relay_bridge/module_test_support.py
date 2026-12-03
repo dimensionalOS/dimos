@@ -43,6 +43,21 @@ FAKE_INFO_RTC = RelayInfo(
 )
 
 
+# Every fake below notifies this after it changes, so a test can wait on the change itself.
+CHANGED = threading.Condition()
+
+
+def notify_changed() -> None:
+    with CHANGED:
+        CHANGED.notify_all()
+
+
+def wait_for(cond: Callable[[], Any]) -> None:
+    """Block until a fake's change makes `cond` true; no time limit (pytest-timeout bounds a hang)."""
+    with CHANGED:
+        CHANGED.wait_for(cond)
+
+
 class FakePublisher:
     """RtcPublisher stand-in: records the handshake and the frames fed. The
     connection "fails" through `accept_error`, and is "lost" once connected
@@ -109,6 +124,7 @@ class FakeWriter:
     ) -> None:
         self.offers.append((payload, meta))
         self.tss.append(ts)
+        notify_changed()
 
 
 class FakeClient:
@@ -158,10 +174,12 @@ class FakeClient:
         ts: float | None = None,
     ) -> int:
         self.frames.append((ch, bytes(payload), delivery, meta))
+        notify_changed()
         return 1
 
     def send_control_frame(self, msg: Msg) -> int:
         self.control_frames.append(msg)
+        notify_changed()
         return 1
 
     async def control_messages(self) -> AsyncIterator[Msg | DataFrame]:
@@ -182,6 +200,7 @@ class FakeClient:
     async def close(self) -> None:
         self.close_count += 1
         self.closed.set()
+        notify_changed()
 
 
 class FakeTransport:
@@ -196,13 +215,16 @@ class FakeTransport:
 
     def subscribe(self, cb: Callable[[Any], Any], stream: Any = None) -> Callable[[], None]:
         self.subscribers.append(cb)
+        notify_changed()
 
         def unsubscribe() -> None:
             self.unsubscribe_attempts += 1
+            notify_changed()
             if self.unsubscribe_error is not None:
                 raise self.unsubscribe_error
             self.subscribers.remove(cb)
             self.unsubscribed += 1
+            notify_changed()
 
         return unsubscribe
 
@@ -212,6 +234,7 @@ class FakeTransport:
 
     def stop(self) -> None:  # called by In.stop() during module close
         self.subscribers.clear()
+        notify_changed()
 
 
 class FakeRelay:
@@ -247,7 +270,7 @@ def flush_loop(module: RelayBridgeModule) -> None:
     assert loop is not None
     flushed = threading.Event()
     loop.call_soon_threadsafe(flushed.set)
-    assert flushed.wait(timeout=5.0)
+    flushed.wait()
 
 
 def patch_relay(
@@ -279,6 +302,7 @@ def make_bridge(
     async def fake_connect(url: str, role: str, **kwargs: Any) -> FakeClient:
         error = hello_errors[len(clients)] if len(clients) < len(hello_errors) else None
         clients.append(FakeClient(hello_error=error))
+        notify_changed()
         return clients[-1]
 
     patch_relay(monkeypatch, fake_connect, info)
@@ -342,6 +366,7 @@ def start_authored(
 
     async def fake_connect(url: str, role: str, **kwargs: Any) -> FakeClient:
         clients.append(FakeClient())
+        notify_changed()
         return clients[-1]
 
     patch_relay(monkeypatch, fake_connect)

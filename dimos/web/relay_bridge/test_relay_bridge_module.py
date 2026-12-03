@@ -68,6 +68,7 @@ from dimos.web.relay_bridge.module_test_support import (
     odometry_transport,
     patch_relay,
     push,
+    wait_for,
     wait_until,
 )
 from dimos.web.relay_bridge.pacing import passes_rate_gate, passes_sampling_gate
@@ -176,23 +177,23 @@ def test_start_registers_but_subscribes_nothing(bridge) -> None:
 def test_subs_snapshot_toggles_subscriptions(bridge) -> None:
     module, clients = bridge
     push(module, clients[0], Subs(chs=["odometry"], n=1))
-    assert wait_until(lambda: len(odometry_transport(module).subscribers) == 1)
+    wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
     assert image_transport(module).subscribers == []
 
     # A stale (already-seen n) snapshot must be ignored; the later one proves it was handled.
     push(module, clients[0], Subs(chs=[], n=1))
     push(module, clients[0], Subs(chs=["odometry", "color_image"], n=2))
-    assert wait_until(lambda: len(image_transport(module).subscribers) == 1)
+    wait_for(lambda: len(image_transport(module).subscribers) == 1)
     assert odometry_transport(module).unsubscribed == 0
 
     push(module, clients[0], Subs(chs=[], n=3))
-    assert wait_until(lambda: odometry_transport(module).subscribers == [])
+    wait_for(lambda: odometry_transport(module).subscribers == [])
 
 
 def test_unknown_channels_in_snapshot_are_ignored(bridge) -> None:
     module, clients = bridge
     push(module, clients[0], Subs(chs=["mystery", "odometry"], n=1))
-    assert wait_until(lambda: len(odometry_transport(module).subscribers) == 1)
+    wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
     assert image_transport(module).subscribers == []
 
 
@@ -208,14 +209,12 @@ def test_encode_paths_and_max_hz_gate(bridge, monkeypatch) -> None:
     )
     interval = module._min_interval["odometry"]
     push(module, client, Subs(chs=["color_image", "odometry"], n=1))
-    assert wait_until(
-        lambda: image_transport(module).subscribers and odometry_transport(module).subscribers
-    )
+    wait_for(lambda: image_transport(module).subscribers and odometry_transport(module).subscribers)
 
     pose = Odometry(ts=42.5, pose=Pose(Vector3(1.5, -2.5, 0.25), Quaternion(0.0, 0.0, 0.0, 1.0)))
     odometry_transport(module).publish(pose)
     assert module.encoded["odometry"] == 1
-    assert wait_until(lambda: len(client.frames) == 1)
+    wait_for(lambda: len(client.frames) == 1)
     ch, payload, delivery, _ = client.frames[0]
     assert (ch, delivery) == ("odometry", "reliable")
     decoded = json.loads(payload)
@@ -224,7 +223,7 @@ def test_encode_paths_and_max_hz_gate(bridge, monkeypatch) -> None:
     image = Image.from_numpy(np.zeros((8, 12, 3), dtype=np.uint8))
     image_transport(module).publish(image)
     assert module.encoded["color_image"] == 1
-    assert wait_until(lambda: client.writers["color_image"].offers)
+    wait_for(lambda: client.writers["color_image"].offers)
     jpeg, meta = client.writers["color_image"].offers[0]
     assert jpeg[:2] == b"\xff\xd8"  # JPEG magic: TurboJPEG really encoded
     assert meta == {"w": 12, "h": 8}
@@ -239,7 +238,7 @@ def test_encode_paths_and_max_hz_gate(bridge, monkeypatch) -> None:
     # After the interval passes, encoding resumes.
     clock[0] += interval
     odometry_transport(module).publish(pose)
-    assert wait_until(lambda: module.encoded["odometry"] == count + 2)
+    assert module.encoded["odometry"] == count + 2
 
 
 def test_default_image_gate_preserves_mujoco_video_rate() -> None:
@@ -541,17 +540,17 @@ def test_manifest_omits_pose_binding_when_odom_unwired(monkeypatch) -> None:
 def test_session_loss_stops_encoders_and_reconnects(bridge) -> None:
     module, clients = bridge
     push(module, clients[0], Subs(chs=["odometry"], n=5))
-    assert wait_until(lambda: odometry_transport(module).subscribers)
+    wait_for(lambda: odometry_transport(module).subscribers)
 
     kill_session(module, clients[0])
     # Encoders stop the moment the session dies (no consumer = no work) ...
-    assert wait_until(lambda: odometry_transport(module).subscribers == [])
+    wait_for(lambda: odometry_transport(module).subscribers == [])
     # ... and the supervisor dials a fresh session with a reset n horizon,
     # closing the dead client first (else its UDP socket leaks until GC).
-    assert wait_until(lambda: len(clients) == 2)
+    wait_for(lambda: len(clients) == 2)
     assert clients[0].close_count >= 1
     push(module, clients[1], Subs(chs=["odometry"], n=1))
-    assert wait_until(lambda: len(odometry_transport(module).subscribers) == 1)
+    wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
 
 
 def test_encode_started_in_old_session_is_not_sent_to_replacement(
@@ -562,7 +561,7 @@ def test_encode_started_in_old_session_is_not_sent_to_replacement(
 
     def blocking_encode(msg: PoseStamped) -> bytes:
         encode_started.set()
-        assert release_encode.wait(timeout=5.0)
+        release_encode.wait()
         return b"old-session-frame"
 
     module, clients = make_bridge(monkeypatch)
@@ -585,30 +584,30 @@ def test_encode_started_in_old_session_is_not_sent_to_replacement(
     )
     try:
         push(module, clients[0], Subs(chs=["odometry"], n=1))
-        assert wait_until(lambda: len(odometry_transport(module).subscribers) == 1)
+        wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
 
         publisher.start()
-        assert encode_started.wait(timeout=5.0)
+        encode_started.wait()
         kill_session(module, clients[0])
-        assert wait_until(lambda: len(clients) == 2)
+        wait_for(lambda: len(clients) == 2)
         flush_loop(module)
 
         release_encode.set()
-        publisher.join(timeout=5.0)
+        publisher.join()
         assert not publisher.is_alive()
         flush_loop(module)
 
         assert clients[1].frames == []
     finally:
         release_encode.set()
-        publisher.join(timeout=5.0)
+        publisher.join()
         stop_module(module)
 
 
 def test_stop_unsubscribes_and_closes(bridge) -> None:
     module, clients = bridge
     push(module, clients[0], Subs(chs=["color_image", "odometry"], n=1))
-    assert wait_until(lambda: image_transport(module).subscribers)
+    wait_for(lambda: image_transport(module).subscribers)
 
     image_tr, odom_tr = image_transport(module), odometry_transport(module)
     module.stop()
@@ -719,9 +718,9 @@ def test_stop_survives_dead_task(monkeypatch) -> None:
     relay = FakeRelay(running=True)
     module, clients = make_bridge(monkeypatch, relay=relay)
     try:
-        assert crashed.wait(timeout=5.0)
+        crashed.wait()
         push(module, clients[0], Subs(chs=["color_image", "odometry"], n=1))
-        assert wait_until(lambda: image_transport(module).subscribers)
+        wait_for(lambda: image_transport(module).subscribers)
 
         image_tr, odom_tr = image_transport(module), odometry_transport(module)
         stop_module(module)
@@ -739,15 +738,15 @@ def test_unsubscribe_failure_does_not_skip_other_cleanup_or_leak_into_new_sessio
     color = image_transport(module)
     odom = odometry_transport(module)
     push(module, clients[0], Subs(chs=["color_image", "odometry"], n=1))
-    assert wait_until(lambda: len(color.subscribers) == 1 and len(odom.subscribers) == 1)
+    wait_for(lambda: len(color.subscribers) == 1 and len(odom.subscribers) == 1)
     old_session = module._session
     assert old_session is not None
     color.unsubscribe_error = RuntimeError("unsubscribe failed")
 
     kill_session(module, clients[0])
-    assert wait_until(lambda: color.unsubscribe_attempts == 1)
-    assert wait_until(lambda: odom.unsubscribed == 1)
-    assert wait_until(lambda: len(clients) == 2)
+    wait_for(lambda: color.unsubscribe_attempts == 1)
+    wait_for(lambda: odom.unsubscribed == 1)
+    wait_for(lambda: len(clients) == 2)
     assert old_session.unsubs == {}
 
     color.publish(Image.from_numpy(np.zeros((8, 12, 3), dtype=np.uint8)))
@@ -766,12 +765,12 @@ def test_unwired_input_is_not_advertised_or_subscribed(monkeypatch) -> None:
         assert manifest["layout"] is None
 
         push(module, clients[0], Subs(chs=["color_image", "odometry"], n=1))
-        assert wait_until(lambda: len(odometry_transport(module).subscribers) == 1)
+        wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
         assert module._session is not None
         assert "color_image" not in module._session.unsubs
         assert len(clients) == 1  # supervisor alive, session not recycled
         push(module, clients[0], Subs(chs=[], n=2))
-        assert wait_until(lambda: odometry_transport(module).subscribers == [])
+        wait_for(lambda: odometry_transport(module).subscribers == [])
     finally:
         stop_module(module)
 
@@ -784,8 +783,11 @@ def test_composition_channel_allowlist_filters_bound_inputs(monkeypatch) -> None
         assert [channel["ch"] for channel in manifest["channels"]] == ["odometry"]
 
         push(module, clients[0], Subs(chs=["color_image"], n=1))
-        assert wait_until(lambda: module._session is not None and module._session.last_n == 1)
+        # The later snapshot's subscribe proves the first one was handled.
+        push(module, clients[0], Subs(chs=["odometry"], n=2))
+        wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
         assert image_transport(module).subscribers == []
+        assert image_transport(module).unsubscribed == 0
     finally:
         stop_module(module)
 
@@ -901,12 +903,12 @@ def test_advertised_unwired_channel_is_not_probed(monkeypatch) -> None:
             "global_costmap",
         ]
         push(module, clients[0], Subs(chs=["color_image", "odometry", "global_costmap"], n=1))
-        assert wait_until(lambda: len(odometry_transport(module).subscribers) == 1)
+        wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
         assert module._session is not None
         assert set(module._session.unsubs) == {"odometry"}
         assert len(clients) == 1  # supervisor alive, no reconcile crash
         push(module, clients[0], Subs(chs=[], n=2))
-        assert wait_until(lambda: odometry_transport(module).subscribers == [])
+        wait_for(lambda: odometry_transport(module).subscribers == [])
     finally:
         stop_module(module)
 
@@ -1181,10 +1183,10 @@ def test_supervisor_survives_reconcile_error(bridge, monkeypatch) -> None:
 
     monkeypatch.setattr(module, "_reconcile", flaky)
     push(module, clients[0], Subs(chs=["odometry"], n=1))
-    assert wait_until(lambda: len(clients) == 2)
+    wait_for(lambda: len(clients) == 2)
     assert clients[0].close_count >= 1
     push(module, clients[1], Subs(chs=["odometry"], n=1))
-    assert wait_until(lambda: len(odometry_transport(module).subscribers) == 1)
+    wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
 
 
 def test_port_conflict_fails_before_build(monkeypatch) -> None:
