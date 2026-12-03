@@ -27,7 +27,7 @@ get_loop), which corrupts pytest-asyncio's function-scoped loop teardown.
 """
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address
@@ -309,7 +309,7 @@ def test_full_session_flow_and_lazy_encode(
                 viewer,
                 lambda fs: any(f.header.ch == "odometry" for f in fs)
                 and any(f.header.ch == "color_image" for f in fs),
-                timeout=15.0,
+                timeout=None,
             )
             odom = next(f for f in frames if f.header.ch == "odometry")
             pose = json.loads(odom.payload)
@@ -323,23 +323,38 @@ def test_full_session_flow_and_lazy_encode(
 
             # Unsub color_image: the bridge must stop encoding it entirely
             # while odom (still subscribed) keeps flowing.
+            session = bridge._session
+            assert session is not None
+            unsubscribed = threading.Event()
+            session.unsubs = _SignalingUnsubs(session.unsubs, unsubscribed)
             viewer.send_control(Unsub(ch="color_image"))
-            deadline = time.monotonic() + 10
-            while (
-                bridge._session is not None
-                and "color_image" in bridge._session.unsubs
-                and time.monotonic() < deadline
-            ):
-                await asyncio.sleep(0.05)
-            assert bridge._session is not None
-            assert "color_image" not in bridge._session.unsubs, "bridge never heard the unsub"
+            await asyncio.to_thread(unsubscribed.wait)
+            assert "color_image" not in session.unsubs
 
+            # The publisher sends an image right after each odometry, so more
+            # odometry frames mean more images reached the unsubscribed bridge.
             encoded_before = bridge.encoded["color_image"]
-            await asyncio.sleep(0.5)  # publisher keeps publishing the whole time
+            await collect_until(
+                viewer,
+                lambda fs: sum(f.header.ch == "odometry" for f in fs) >= 5,
+                timeout=None,
+            )
             assert bridge.encoded["color_image"] == encoded_before
-            assert "odometry" in bridge._session.unsubs
+            assert "odometry" in session.unsubs
 
     asyncio.run(flow())
+
+
+class _SignalingUnsubs(dict[str, Callable[[], None]]):
+    """A session's live subscriptions that set `removed` when one is dropped."""
+
+    def __init__(self, live: dict[str, Callable[[], None]], removed: threading.Event) -> None:
+        super().__init__(live)
+        self.removed = removed
+
+    def __delitem__(self, ch: str) -> None:
+        super().__delitem__(ch)
+        self.removed.set()
 
 
 class _CostmapPublisher:
@@ -455,26 +470,31 @@ def test_costmap_replay_reflects_publishes_while_unwatched(bridge: RelayBridgeMo
 
 
 def test_relay_child_death_respawns_and_recovers(
-    respawn_bridge: RelayBridgeModule, publisher: _Publisher
+    respawn_bridge: RelayBridgeModule, publisher: _Publisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bridge = respawn_bridge
     assert bridge._relay is not None and bridge._relay._process is not None
     assert bridge._relay_info is not None
     old_wt_url = bridge._relay_info.wt_url
+    # Only a registered session comes back from a connect; the bridge makes it
+    # its _session right after, so this marks the reconnect.
+    real_connect = bridge._connect_and_hello
+    new_sessions: list[Any] = []
+    reconnected = threading.Event()
+
+    async def connect_and_signal() -> Any:
+        session = await real_connect()
+        new_sessions.append(session)
+        reconnected.set()
+        return session
+
+    monkeypatch.setattr(bridge, "_connect_and_hello", connect_and_signal)
     bridge._relay._process.kill()  # SIGKILL: no CONNECTION_CLOSE reaches the bridge
 
     # The child watchdog notices, the supervisor respawns the relay (new QUIC
     # port + cert), rediscovers it through /api/info and reconnects.
-    def rediscovered() -> bool:
-        info = bridge._relay_info
-        return info is not None and info.wt_url != old_wt_url
-
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if rediscovered() and bridge._relay.poll() is None and _session_live(bridge):
-            break
-        time.sleep(0.1)
-    assert rediscovered(), "relay child was never respawned"
+    reconnected.wait()
+    assert bridge._relay_info.wt_url != old_wt_url, "relay child was never respawned"
 
     async def flow() -> None:
         # A fresh viewer attaches to the new relay and frames flow again.
@@ -482,11 +502,12 @@ def test_relay_child_death_respawns_and_recovers(
             await viewer.hello()
             await attach_viewer(viewer, ROBOT_ID, ["odometry"])
             frames = await collect_until(
-                viewer, lambda fs: any(f.header.ch == "odometry" for f in fs), timeout=15.0
+                viewer, lambda fs: any(f.header.ch == "odometry" for f in fs), timeout=None
             )
             assert any(f.header.ch == "odometry" for f in frames)
 
     asyncio.run(flow())
+    assert bridge._session is new_sessions[0]
 
 
 # Teleop e2e: viewer datagrams -> relay lease gate -> bridge publishes.

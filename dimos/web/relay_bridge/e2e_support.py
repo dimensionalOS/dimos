@@ -102,9 +102,9 @@ async def wait_subs(
 async def collect_until(
     viewer: RelayClient,
     done: Callable[[list[DataFrame]], bool],
-    timeout: float = 10.0,
+    timeout: float | None = 10.0,
 ) -> list[DataFrame]:
-    """Consume viewer frames until ``done`` succeeds or the timeout expires."""
+    """Consume viewer frames until ``done`` succeeds or the timeout expires (None: no limit)."""
     frames: list[DataFrame] = []
 
     async def consume() -> None:
