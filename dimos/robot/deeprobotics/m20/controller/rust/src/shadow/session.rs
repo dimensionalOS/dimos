@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A recorded session (ecan_capture record.sh: ecan.pcapng, net.pcap, journal.log) as shadow input, in time order:
-//! the same engine and log as live, for checking the shadow against the replay on the Mac.
+//! A recorded session (ecan_capture record.sh) as time-ordered shadow input, to check the shadow against the replay.
 
 use std::path::Path;
 
@@ -48,8 +47,7 @@ fn u32_le(b: &[u8], i: usize) -> u32 {
     }
 }
 
-/// (time ns, direction flags, packet) per enhanced packet block of a pcapng file; a truncated or malformed block
-/// ends the read.
+/// (time ns, direction flags, packet) per enhanced packet block of a pcapng; a truncated or malformed block ends it.
 pub fn pcapng(bytes: &[u8]) -> Result<Vec<(u64, u32, &[u8])>> {
     let mut out = Vec::new();
     let mut at = 0usize;

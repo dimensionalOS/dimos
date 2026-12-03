@@ -63,6 +63,8 @@ impl TapReader {
 impl Drop for TapReader {
     fn drop(&mut self) {
         // the shim stops streaming once the socket file is gone
-        let _ = std::fs::remove_file(&self.path);
+        if let Err(e) = std::fs::remove_file(&self.path) {
+            eprintln!("shadow: removing {}: {e}", self.path.display());
+        }
     }
 }

@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The shadow log: "M20SHDW1", a u32 header length, a JSON header, then one fixed 716-byte little-endian record per
-//! control cycle (read by dimos.simulation.m20_policy_sim.shadow_summary). Files rotate at file_mb; the oldest go
-//! once the directory passes max_total_mb.
-//!
-//! record: u64 t_ns | u32 flags (1 ours valid, 2 ours enable, 4 rl enable, 8 policy step, 16 imu valid) |
-//! u16 rl control word | u8 state | u8 runner | u32 gait | u32 reserved | f32 quat 4, gyro 3, accel 3, q 16, dq 16 |
-//! f32 axes 3 | f32 ours kp 16, q 16, kd 16, dq 16 | f32 rl kp 16, q 16, kd 16, dq 16
+//! The shadow log (read by m20_policy_sim.shadow_summary): MAGIC, u32 header length, JSON header, a Record per cycle.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -147,8 +141,10 @@ impl Logger {
             if path == current {
                 continue;
             }
-            let _ = std::fs::remove_file(path);
-            total -= len;
+            match std::fs::remove_file(path) {
+                Ok(()) => total -= len,
+                Err(e) => eprintln!("shadow log: removing {}: {e}", path.display()),
+            }
         }
         Ok(())
     }
