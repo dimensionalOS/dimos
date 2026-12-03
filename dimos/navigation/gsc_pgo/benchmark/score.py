@@ -25,15 +25,18 @@ error, else rigid). live = at each keyframe's creation, the map then published i
 + scale) and the robot (the newest keyframe) is scored, so a correct loop landing is not penalised.
 """
 
+from collections.abc import Callable, Iterator, Sequence
 from functools import cache
 import json
 from pathlib import Path
 import re
+from typing import Any
 
 import numpy as np
 from scipy.spatial.transform import Rotation as R, Slerp
 
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.stream import Stream
 
 # a.kf: ts, raw xyz + xyzw, corrected xyz + xyzw per keyframe
 KEYFRAME = np.dtype([("ts", "<f8"), ("raw", "<f8", 7), ("corrected", "<f8", 7)])
@@ -68,7 +71,7 @@ def read_states(path: Path) -> list[tuple[float, np.ndarray]]:
     return states
 
 
-def _unique(rows: list) -> np.ndarray:
+def _unique(rows: Sequence[tuple[float, ...]]) -> np.ndarray:
     a = np.array(rows, dtype=float)
     return a[np.unique(a[:, 0], return_index=True)[1]]
 
@@ -81,7 +84,8 @@ def _interp(a: np.ndarray, ts: np.ndarray) -> tuple[R, np.ndarray]:
 
 def _poses(store: SqliteStore, stream: str) -> np.ndarray:
     rows = []
-    for o in store.stream(stream).order_by("ts"):
+    poses: Stream[Any] = store.stream(stream)
+    for o in poses.order_by("ts"):
         p = o.data.pose if hasattr(o.data, "pose") and hasattr(o.data.pose, "position") else o.data
         q = p.orientation
         rows.append((o.ts, p.position.x, p.position.y, p.position.z, q.x, q.y, q.z, q.w))
@@ -93,11 +97,12 @@ def _child_frame(store: SqliteStore, stream: str) -> str:
 
 
 @cache
-def _static_tf(db: str) -> dict:
+def _static_tf(db: str) -> dict[tuple[str, str], tuple[R, np.ndarray]]:
     """Every tf edge's first sample, both ways: (from, to) -> (rotation, translation) of `to` in `from`."""
-    edges: dict = {}
+    edges: dict[tuple[str, str], tuple[R, np.ndarray]] = {}
     with SqliteStore(path=db) as store:
-        for message in store.stream("tf").order_by("ts"):
+        tf: Stream[Any] = store.stream("tf")
+        for message in tf.order_by("ts"):
             for tr in message.data.transforms:
                 parent, child = tr.frame_id.lstrip("/"), tr.child_frame_id.lstrip("/")
                 if (parent, child) not in edges:
@@ -131,11 +136,14 @@ def chain(db: Path, source: str, target: str) -> tuple[R, np.ndarray]:
     return paths[target]
 
 
-def _correction(spec: dict, db: Path):
+def _correction(
+    spec: dict[str, Any], db: Path
+) -> tuple[np.ndarray | dict[str, np.ndarray], str] | None:
     """(table or {corrected, odom} tables, description) for one gt spec, or None when the recording lacks it."""
     with SqliteStore(path=str(db)) as store:
         if "tf" in spec:
             parent, child = spec["tf"]
+            tf: Stream[Any] = store.stream("tf")
             rows = [
                 (
                     m.ts,
@@ -144,7 +152,7 @@ def _correction(spec: dict, db: Path):
                     t.translation.z,
                     *(getattr(t.rotation, k) for k in "xyzw"),
                 )
-                for m in store.stream("tf").tags(child_frame=child).order_by("ts")
+                for m in tf.tags(child_frame=child).order_by("ts")
                 for t in m.data.transforms
                 if t.frame_id.lstrip("/") == parent and t.child_frame_id.lstrip("/") == child
             ]
@@ -176,7 +184,7 @@ def _correction(spec: dict, db: Path):
 
 
 def gt_positions(
-    specs: list[dict], db: Path, ts: np.ndarray, raw: np.ndarray
+    specs: list[dict[str, Any]], db: Path, ts: np.ndarray, raw: np.ndarray
 ) -> tuple[np.ndarray, str] | None:
     """(N, 3) GT xyz per keyframe (NaN outside GT's span) and where it came from, or None without GT."""
     found = next((f for f in (_correction(s, db) for s in specs) if f is not None), None)
@@ -206,7 +214,9 @@ def gt_positions(
     return out, description
 
 
-def fit(estimate: np.ndarray, target: np.ndarray, with_scale: bool):
+def fit(
+    estimate: np.ndarray, target: np.ndarray, with_scale: bool
+) -> tuple[Callable[[np.ndarray], np.ndarray], float]:
     """Rigid (with_scale: similarity) least-squares fit of estimate onto target: (map, scale)."""
     a_mean, b_mean = estimate.mean(0), target.mean(0)
     u, s, vt = np.linalg.svd((estimate - a_mean).T @ (target - b_mean))
@@ -216,7 +226,9 @@ def fit(estimate: np.ndarray, target: np.ndarray, with_scale: bool):
     return (lambda x: scale * (rotation @ (x - a_mean).T).T + b_mean), scale
 
 
-def fit_yaw(estimate: np.ndarray, target: np.ndarray, with_scale: bool):
+def fit_yaw(
+    estimate: np.ndarray, target: np.ndarray, with_scale: bool
+) -> Callable[[np.ndarray], np.ndarray]:
     """Gravity-aligned fit (yaw + shift, with_scale: + scale) of estimate onto target."""
     a, b = estimate.mean(0), target.mean(0)
     pa, pb = estimate[:, :2] - a[:2], target[:, :2] - b[:2]
@@ -231,7 +243,9 @@ def fit_yaw(estimate: np.ndarray, target: np.ndarray, with_scale: bool):
     return lambda x: scale * (rotation @ (x - a).T).T + b
 
 
-def _published(states: list, kf: np.ndarray):
+def _published(
+    states: list[tuple[float, np.ndarray]], kf: np.ndarray
+) -> Iterator[tuple[float, int, R, np.ndarray, np.ndarray]]:
     """Per published state: (ts, newest keyframe, its correction rotation and shift, every keyframe's position then)."""
     raw = kf["raw"][:, :3]
     pos = raw.copy()
@@ -254,7 +268,9 @@ def _published(states: list, kf: np.ndarray):
         )
 
 
-def live_error(kf: np.ndarray, states: list, gt: np.ndarray, with_scale: bool) -> dict:
+def live_error(
+    kf: np.ndarray, states: list[tuple[float, np.ndarray]], gt: np.ndarray, with_scale: bool
+) -> dict[str, Any]:
     ok = np.isfinite(gt[:, 0])
     raw = kf["raw"][:, :3]
     published = list(_published(states, kf))
@@ -277,19 +293,25 @@ def live_error(kf: np.ndarray, states: list, gt: np.ndarray, with_scale: bool) -
         robot.append(e[-1])
         whole_map.append(np.median(e))
         minute.append(int((kf["ts"][k] - kf["ts"][0]) // 60))
-    robot, minute = np.array(robot), np.array(minute)
+    robot_m, minutes = np.array(robot), np.array(minute)
     return {
-        "robot_median_m": round(float(np.median(robot)), 3),
-        "robot_p95_m": round(float(np.percentile(robot, 95)), 3),
+        "robot_median_m": round(float(np.median(robot_m)), 3),
+        "robot_p95_m": round(float(np.percentile(robot_m, 95)), 3),
         "map_median_m": round(float(np.median(whole_map)), 3),
         "fit": "yaw+shift+scale" if with_scale else "yaw+shift",
         "per_minute": [
-            [int(m), round(float(np.median(robot[minute == m])), 2)] for m in np.unique(minute)
+            [int(m), round(float(np.median(robot_m[minutes == m])), 2)] for m in np.unique(minutes)
         ],
     }
 
 
-def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving: list[int]) -> dict:
+def tag_spread(
+    kf: np.ndarray,
+    states: list[tuple[float, np.ndarray]],
+    db: Path,
+    odom_stream: str,
+    moving: list[int],
+) -> dict[str, Any]:
     """AprilTag agreement: each tag's visits (one median position per visit) should land on one spot. Per tag, the RMS
     distance of its visit positions to their centroid; mean over tags seen on 2+ visits (m, lower = tighter).
       raw    every visit through the odometry alone
@@ -301,15 +323,15 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
         mount_rotation, mount_translation = chain(
             db, _child_frame(store, odom_stream), "camera_optical"
         )
+        april_tags: Stream[Any] = store.stream("raw_april_tags")
         sightings = [
-            (o.ts, int(o.tags["marker_id"]), o.data.position)
-            for o in store.stream("raw_april_tags").order_by("ts")
+            (o.ts, int(o.tags["marker_id"]), o.data.position) for o in april_tags.order_by("ts")
         ]
     raw_rotation = R.from_quat(kf["raw"][:, 3:])
     final_rotation = R.from_quat(kf["corrected"][:, 3:]) * raw_rotation.inv()
     final_translation = kf["corrected"][:, :3] - final_rotation.apply(kf["raw"][:, :3])
     # every published state's graph as a correction per keyframe it holds, in time order
-    graphs = []
+    graphs: list[tuple[np.ndarray, R, np.ndarray]] = []
     for _, rec in states:
         ids = rec["id"].astype(int)
         delta = R.from_quat(rec["dq"].astype(float))
@@ -321,7 +343,7 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
         graphs.append((kf["ts"][ids][order], rotation[order], translation[order]))
     graph_ts = np.array([s[0] for s in states])
 
-    def through(state, ts, xyz):
+    def through(state: int, ts: float, xyz: np.ndarray) -> np.ndarray:
         """xyz (raw world) at ts through published state `state`'s nearest keyframe (state < 0: none yet)."""
         if state < 0:
             return xyz
@@ -329,10 +351,12 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
         i = min(int(np.searchsorted(times, ts)), len(times) - 1)
         if i > 0 and ts - times[i - 1] < times[i] - ts:
             i -= 1
-        return rotation[i].apply(xyz) + translation[i]
+        moved: np.ndarray = rotation[i].apply(xyz) + translation[i]
+        return moved
 
-    def visits(rows):
-        out, last = [], None
+    def visits(rows: list[tuple[float, np.ndarray]]) -> list[list[tuple[float, np.ndarray]]]:
+        out: list[list[tuple[float, np.ndarray]]] = []
+        last: float | None = None
         for ts, xyz in rows:
             if last is None or ts - last > VISIT_GAP_S:
                 out.append([])
@@ -340,14 +364,14 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
             last = ts
         return out
 
-    def rms(centers):
-        centers = np.array(centers)
-        return float(np.sqrt(np.mean(np.sum((centers - centers.mean(0)) ** 2, axis=1))))
+    def rms(centers: list[np.ndarray]) -> float:
+        points = np.array(centers)
+        return float(np.sqrt(np.mean(np.sum((points - points.mean(0)) ** 2, axis=1))))
 
     ts = np.array([t for t, _, _ in sightings])
     keep = np.array([m not in moving for _, m, _ in sightings], bool)
     keep &= (ts >= max(odom[0, 0], kf["ts"][0])) & (ts <= min(odom[-1, 0], kf["ts"][-1]))
-    ts, ids = ts[keep], [m for (_, m, _), k in zip(sightings, keep, strict=True) if k]
+    ts, marker_ids = ts[keep], [m for (_, m, _), k in zip(sightings, keep, strict=True) if k]
     camera = np.array([[p.x, p.y, p.z] for (_, _, p), k in zip(sightings, keep, strict=True) if k])
     body_rotation, body_translation = _interp(odom, ts)
     raw = (body_rotation * mount_rotation).apply(camera) + body_rotation.apply(mount_translation)
@@ -356,19 +380,25 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
     final += np.stack([np.interp(ts, kf["ts"], final_translation[:, k]) for k in range(3)], 1)
     newest = np.searchsorted(graph_ts, ts) - 1
     belief = [through(n, t, xyz) for n, t, xyz in zip(newest, ts, raw, strict=True)]
-    positions: dict = {"raw": {}, "final": {}, "belief": {}}
+    positions: dict[str, dict[int, list[tuple[float, np.ndarray]]]] = {
+        "raw": {},
+        "final": {},
+        "belief": {},
+    }
     for name, xyzs in (("raw", raw), ("final", final), ("belief", belief)):
-        for t, marker_id, xyz in zip(ts, ids, xyzs, strict=True):
+        for t, marker_id, xyz in zip(ts, marker_ids, xyzs, strict=True):
             positions[name].setdefault(marker_id, []).append((t, xyz))
 
-    def spread(by_tag, live=False):
-        per_tag = {}
+    def spread(
+        by_tag: dict[int, list[tuple[float, np.ndarray]]], live: bool = False
+    ) -> dict[str, Any]:
+        per_tag: dict[int, tuple[int, float]] = {}
         for marker_id, rows in by_tag.items():
             vs = visits(rows)
             if live:
                 spreads = []
                 for k in range(1, len(vs)):
-                    newest = np.searchsorted(graph_ts, vs[k][-1][0]) - 1
+                    newest = int(np.searchsorted(graph_ts, vs[k][-1][0])) - 1
                     spreads.append(
                         rms(
                             [
@@ -402,9 +432,9 @@ def tag_spread(kf: np.ndarray, states: list, db: Path, odom_stream: str, moving:
     }
 
 
-def summarize(log: str) -> dict:
+def summarize(log: str) -> dict[str, Any]:
     """The run's size, speed and per-job overshoots from pgo-eval's stderr."""
-    summary: dict = {}
+    summary: dict[str, Any] = {}
     if m := re.search(
         r"(\d+) scans, (\d+) keyframes, (\d+) closures, ([\d.]+)s data in ([\d.]+)s", log
     ):
@@ -422,7 +452,7 @@ def summarize(log: str) -> dict:
     return summary
 
 
-def score_run(run: Path, recording: dict, db: Path | None) -> dict:
+def score_run(run: Path, recording: dict[str, Any], db: Path | None) -> dict[str, Any]:
     """Every score of one run dir (a.kf, a.kf.closures, a.json, solve.jsonl, run.log, summary.json)."""
     kf = np.fromfile(run / "a.kf", KEYFRAME)
     states = read_states(run / "a.kf.closures")
@@ -437,7 +467,7 @@ def score_run(run: Path, recording: dict, db: Path | None) -> dict:
         else []
     )
     adopted = [s for s in solves if s.get("converged")]
-    out = {
+    out: dict[str, Any] = {
         "summary": (
             json.loads((run / "summary.json").read_text())
             if (run / "summary.json").is_file()

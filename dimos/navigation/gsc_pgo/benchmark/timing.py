@@ -31,6 +31,7 @@ Measured on the machine the battery ran on; another machine's timing is only wha
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from scipy.stats import mannwhitneyu, norm
@@ -48,7 +49,7 @@ def jobs(run_dir: Path) -> dict[str, list[tuple[float, dict[str, float]]]]:
         "pressure": [],
     }
 
-    def finite(v) -> bool:
+    def finite(v: object) -> bool:
         return isinstance(v, (int, float)) and math.isfinite(v)
 
     for d in a.get("closure_diagnostics", []):
@@ -134,27 +135,29 @@ def distribution(seconds: list[float]) -> dict[str, float]:
     }
 
 
-def compare(battery: Path) -> dict:
+def compare(battery: Path) -> dict[str, Any]:
     """Per stage over the maps both sides ran: each side's distribution and exponents, and the flags."""
     maps = sorted(
         p.name
         for p in (battery / "cand").iterdir()
         if (p / "a.json").is_file() and (battery / "base" / p.name / "a.json").is_file()
     )
-    pooled = {side: {} for side in ("cand", "base")}
-    map_of = {side: {} for side in ("cand", "base")}
+    pooled: dict[str, dict[str, list[tuple[float, dict[str, float]]]]] = {
+        side: {} for side in ("cand", "base")
+    }
+    map_of: dict[str, dict[str, list[str]]] = {side: {} for side in ("cand", "base")}
     for side in pooled:
         for m in maps:
             for stage, rows in jobs(battery / side / m).items():
                 pooled[side].setdefault(stage, []).extend(rows)
                 map_of[side].setdefault(stage, []).extend([m] * len(rows))
-    out = {"maps": maps, "stages": {}}
+    out: dict[str, Any] = {"maps": maps, "stages": {}}
     bound = norm.ppf(1 - FALSE_FLAG_RATE)
     for stage in pooled["cand"]:
         cand, base = pooled["cand"].get(stage, []), pooled["base"].get(stage, [])
         if not cand or not base:
             continue
-        entry = {
+        entry: dict[str, Any] = {
             "cand": distribution([r[0] for r in cand]),
             "base": distribution([r[0] for r in base]),
             "cand_scaling": scaling(cand, map_of["cand"][stage]),
@@ -191,7 +194,7 @@ def implied_by(timing_files: dict[str, Path]) -> dict[str, dict[str, float]]:
     }
 
 
-def print_report(report: dict, implied: dict[str, dict[str, float]]) -> None:
+def print_report(report: dict[str, Any], implied: dict[str, dict[str, float]]) -> None:
     print(
         f"timing, cand vs base, measured on this battery's machine over {len(report['maps'])} maps both ran"
     )

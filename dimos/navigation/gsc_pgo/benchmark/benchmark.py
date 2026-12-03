@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Any
 
 from dimos.constants import CACHE_DIR
 from dimos.navigation.gsc_pgo.benchmark import overshoots, timing as timing_report
@@ -126,13 +127,14 @@ def dataset(name: str, overrides: dict[str, Path], data_dir: Path) -> Path | Non
     return out
 
 
-def json_arg(text: str) -> dict:
+def json_arg(text: str) -> dict[str, Any]:
     """A json object given inline or as a file path."""
-    return (
+    obj: dict[str, Any] = (
         json.loads(text)
         if text.lstrip().startswith("{")
         else json.loads(Path(text).expanduser().read_text())
     )
+    return obj
 
 
 def parse_timing(text: str | None) -> tuple[str | None, dict[str, str]]:
@@ -143,7 +145,7 @@ def parse_timing(text: str | None) -> tuple[str | None, dict[str, str]]:
     return None, dict(pair.split("=", 1) for pair in text.split(","))
 
 
-def side_config(timing: str, overlay: str, files: dict[str, str]) -> dict:
+def side_config(timing: str, overlay: str, files: dict[str, str]) -> dict[str, Any]:
     """config.json | the timing estimates (mac, jetson or a json file; `files` replaces a name) | the overlay."""
     timing_file = files.get(timing) or (
         str(HERE / f"{timing}.json") if timing in ("mac", "jetson") else timing
@@ -153,10 +155,10 @@ def side_config(timing: str, overlay: str, files: dict[str, str]) -> dict:
 
 def run_one(
     pgo_eval: Path,
-    recording: dict,
+    recording: dict[str, Any],
     db: Path,
     out: Path,
-    config: dict,
+    config: dict[str, Any],
     timing: str,
     nondeterministic: bool = False,
 ) -> None:
@@ -255,7 +257,7 @@ def score(args: argparse.Namespace) -> None:
     log(f"wrote {path}")
 
 
-def print_table(scores: dict) -> None:
+def print_table(scores: dict[str, Any]) -> None:
     """One row per map and side: GT error, tag spread, closures, overshoots, speed."""
     columns = {
         "final med": ("gt", "final", "median_m"),
@@ -269,7 +271,7 @@ def print_table(scores: dict) -> None:
         "x real": ("summary", "x_real"),
     }
 
-    def cell(entry: dict, path: tuple) -> str:
+    def cell(entry: dict[str, Any] | None, path: tuple[str, ...]) -> str:
         for key in path:
             entry = entry.get(key) if isinstance(entry, dict) else None
         return "-" if entry is None else str(entry)

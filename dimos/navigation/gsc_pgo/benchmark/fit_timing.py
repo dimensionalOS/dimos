@@ -47,10 +47,12 @@ debug_log, then pass the recording.
       debug_log messages; each source file is one run
 """
 
+from collections.abc import Iterable
 import json
 import math
 from pathlib import Path
 import sys
+from typing import Any
 
 import numpy as np
 from scipy.optimize import nnls
@@ -88,7 +90,9 @@ def scale_for(ratios: list[float], allowed: int) -> float:
     return ordered[allowed] if allowed < len(ordered) else 0.0
 
 
-def record(job: str, measured: float, estimate: float, inputs: dict | None = None) -> dict:
+def record(
+    job: str, measured: float, estimate: float, inputs: dict[str, float] | None = None
+) -> dict[str, Any]:
     return {
         "job": job,
         "measured_scans": measured,
@@ -97,7 +101,7 @@ def record(job: str, measured: float, estimate: float, inputs: dict | None = Non
     }
 
 
-def legacy_records(a: dict, run_dir: Path) -> list[dict]:
+def legacy_records(a: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
     """A run from before timing_records: job_ratios (as measured/1), look-alike counts from closure_diagnostics, solves
     from solve.jsonl (the estimate's inputs as dispatch logged them)."""
     rate = a["scans_processed"] / a["data_duration_s"]
@@ -143,9 +147,9 @@ def legacy_records(a: dict, run_dir: Path) -> list[dict]:
     return out
 
 
-def debug_log_records(lines) -> list[dict]:
+def debug_log_records(lines: Iterable[str]) -> list[dict[str, Any]]:
     """Timing records from debug_log messages (JSON strings, kind "timing")."""
-    out = []
+    out: list[dict[str, Any]] = []
     for text in lines:
         try:
             m = json.loads(text)
@@ -156,9 +160,9 @@ def debug_log_records(lines) -> list[dict]:
     return out
 
 
-def load_runs(sources: list[Path]) -> dict[str, list[dict]]:
+def load_runs(sources: list[Path]) -> dict[str, list[dict[str, Any]]]:
     """Run name -> its timing records, from runs dirs, recording .db files and debug_log .jsonl files."""
-    runs: dict[str, list[dict]] = {}
+    runs: dict[str, list[dict[str, Any]]] = {}
     for src in sources:
         if src.is_dir():
             for a_path in sorted(src.glob("cand/*/a.json")):
@@ -176,18 +180,18 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict]]:
                 )
         elif src.suffix == ".db":
             from dimos.memory.store.sqlite import SqliteStore
+            from dimos.memory.stream import Stream
 
             with SqliteStore(path=str(src)) as store:
-                runs[src.stem] = debug_log_records(
-                    o.data.data for o in store.stream("debug_log").order_by("ts")
-                )
+                debug_log: Stream[Any] = store.stream("debug_log")
+                runs[src.stem] = debug_log_records(o.data.data for o in debug_log.order_by("ts"))
         else:
             runs[src.stem] = debug_log_records(src.read_text().splitlines())
     return {name: recs for name, recs in runs.items() if recs}
 
 
-def solve_estimate(c: dict, i: dict) -> float:
-    return (
+def solve_estimate(c: dict[str, float], i: dict[str, float]) -> float:
+    return float(
         c["solve_scans_scale"]
         * i["keyframes"] ** c["solve_keyframe_power"]
         * (1 + i["closures"]) ** c["solve_closure_power"]
@@ -252,7 +256,7 @@ def main() -> None:
         ) = np.linalg.lstsq(X, np.log([r["measured_scans"] for r in solves]), rcond=None)
         old["solve_scans_scale"] = math.exp(ln_scale)
 
-    def ratio(r: dict) -> float:
+    def ratio(r: dict[str, Any]) -> float:
         i = r["inputs"]
         if r["job"] == COUNT:
             charge = per_candidate * i["scored"] + per_check * i["place_checks"]
@@ -262,7 +266,7 @@ def main() -> None:
             charge = r["estimate_scans"]
         return r["measured_scans"] / charge if charge > 0 else math.nan
 
-    ratios = {m: {g: [] for g in GROUPS} for m in runs}
+    ratios: dict[str, dict[str, list[float]]] = {m: {g: [] for g in GROUPS} for m in runs}
     for m, recs in runs.items():
         for r in recs:
             x = ratio(r)

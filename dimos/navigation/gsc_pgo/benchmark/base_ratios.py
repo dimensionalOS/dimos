@@ -36,7 +36,7 @@ for a_path in sorted(runs.glob("*/a.json")):
     rate = a["scans_processed"] / a["data_duration_s"]
     ratios = []
 
-    def fin(v):
+    def fin(v: object) -> bool:
         return isinstance(v, (int, float)) and math.isfinite(v)
 
     for d in a["closure_diagnostics"]:

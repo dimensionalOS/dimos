@@ -33,8 +33,9 @@ from pathlib import Path
 import shutil
 import struct
 import time
+from typing import Any
 
-import gtsam
+import gtsam  # type: ignore[import-not-found,import-untyped]
 import numpy as np
 from scipy.spatial.transform import Rotation
 from scipy.stats import chi2
@@ -65,17 +66,23 @@ EDGE = np.dtype(
 COMMITTED, REJECTED, APPLIED = 2, 5, 6
 
 
-def to_gtsam_frame(cov, rotation):
+def to_gtsam_frame(cov: np.ndarray, rotation: np.ndarray) -> np.ndarray:
     """GSC's residual has translation in the from-frame; GTSAM's between-factor has it in the measurement's frame."""
     j = np.eye(6)
     j[3:, 3:] = rotation.T
-    return j @ cov @ j.T
+    framed: np.ndarray = j @ cov @ j.T
+    return framed
 
 
-def shared_scans(a, b, half):
+def shared_scans(a: tuple[int, int], b: tuple[int, int], half: int) -> float:
     """solve::shared_scans: correlation of two closures' errors from the scans they share (ends = target, source)."""
-    window = lambda t: (max(t - half, 0), t + half)  # noqa: E731
-    inside = lambda k, w: w[0] <= k <= w[1]  # noqa: E731
+
+    def window(t: int) -> tuple[int, int]:
+        return (max(t - half, 0), t + half)
+
+    def inside(k: int, w: tuple[int, int]) -> bool:
+        return w[0] <= k <= w[1]
+
     wa, wb = window(a[0]), window(b[0])
     overlap = max(0, min(wa[1], wb[1]) + 1 - max(wa[0], wb[0]))
     a_alone, b_alone = not inside(a[1], wa), not inside(b[1], wb)
@@ -85,16 +92,19 @@ def shared_scans(a, b, half):
         + (b_alone and inside(b[1], wa))
         + (a[1] == b[1] and a_alone and b_alone)
     )
-    size = lambda w, alone: w[1] - w[0] + 1 + alone  # noqa: E731
-    return both / np.sqrt(size(wa, a_alone) * size(wb, b_alone))
+
+    def size(w: tuple[int, int], alone: bool) -> int:
+        return w[1] - w[0] + 1 + alone
+
+    return float(both / np.sqrt(size(wa, a_alone) * size(wb, b_alone)))
 
 
-def odometry_variances(stated, distance, turn):
+def odometry_variances(stated: list[list[float]], distance: float, turn: float) -> list[float]:
     """solve::motion_variances: (xy, z, yaw, tilt) of one keyframe step."""
     return [per_m * per_m * distance + per_rad * per_rad * turn for per_m, per_rad in stated]
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -146,14 +156,20 @@ def main():
         + [(t, 1, i) for i, t in enumerate(commit_ts)]
     )
     isam = gtsam.ISAM2(gtsam.ISAM2Params())
-    estimate = None
-    added, factor_index, ends, scales, gaussian = 0, {}, [], {}, {}
+    estimate: Any = None
+    added = 0
+    factor_index: dict[int, int] = {}
+    ends: list[tuple[int, tuple[int, int]]] = []
+    scales: dict[int, float] = {}
+    gaussian: dict[int, Any] = {}
     heard = np.zeros((0, 12))
-    states, edge_records, update_s = [], [], []
+    states: list[tuple[float, np.ndarray]] = []
+    edge_records: list[tuple[float, int, int, float]] = []
+    update_s: list[float] = []
     weights = [float("nan")] * len(closures)
-    shown = [None] * len(closures)
+    shown: list[int | None] = [None] * len(closures)
 
-    def closure_factor(i, scale):
+    def closure_factor(i: int, scale: float) -> Any:
         c = closures[i]
         rotation = np.array(c["rotation"])
         noise = gtsam.noiseModel.Gaussian.Covariance(
@@ -165,13 +181,13 @@ def main():
             c["target_id"], c["source_id"], measured, gtsam.noiseModel.Robust.Create(kernel, noise)
         )
 
-    def weight(i):
+    def weight(i: int) -> float:
         """The kernel's weight at the closure's whitened residual norm (its Mahalanobis distance) now."""
         f = isam.getFactorsUnsafe().at(factor_index[i])
         whitened = gaussian[i].whiten(f.unwhitenedError(estimate))
         return float(kernel.weight(np.linalg.norm(whitened)))
 
-    def update(graph, values, remove):
+    def update(graph: Any, values: Any, remove: list[int]) -> Any:
         nonlocal estimate
         started = time.perf_counter()
         result = isam.update(graph, values, remove)
@@ -179,7 +195,7 @@ def main():
         update_s.append(time.perf_counter() - started)
         return result
 
-    def publish(ts, last=False):
+    def publish(ts: float, last: bool = False) -> None:
         """pgo-eval's dump: a state once any keyframe moved past the event thresholds since last published."""
         nonlocal heard
         poses = gtsam.utilities.extractPose3(estimate)[:added]
@@ -197,7 +213,8 @@ def main():
                 edge_records.append((ts, i, state, w))
 
     for ts, kind, idx in events:
-        graph, values, remove = gtsam.NonlinearFactorGraph(), gtsam.Values(), []
+        graph, values = gtsam.NonlinearFactorGraph(), gtsam.Values()
+        remove: list[int] = []
         if kind == 0:
             k = idx
             if k == 0:
@@ -209,8 +226,8 @@ def main():
                 values.insert(0, odometry[0])
             else:
                 step = odometry[k - 1].between(odometry[k])
-                distance = np.linalg.norm(step.translation())
-                turn = np.linalg.norm(gtsam.Rot3.Logmap(step.rotation()))
+                distance = float(np.linalg.norm(step.translation()))
+                turn = float(np.linalg.norm(gtsam.Rot3.Logmap(step.rotation())))
                 xy, z, yaw, tilt = odometry_variances(stated, distance, turn)
                 cov = to_gtsam_frame(
                     np.diag(np.maximum([tilt, tilt, yaw, xy, xy, z], 1e-12)),
@@ -255,11 +272,23 @@ def main():
     write_run(run, out, a, kf, states, edge_records, weights, args, width, update_s)
 
 
-def quaternions(poses):
-    return Rotation.from_matrix(poses[:, :9].reshape(-1, 3, 3)).as_quat()  # x, y, z, w
+def quaternions(poses: np.ndarray) -> np.ndarray:
+    xyzw: np.ndarray = Rotation.from_matrix(poses[:, :9].reshape(-1, 3, 3)).as_quat()  # x, y, z, w
+    return xyzw
 
 
-def write_run(run, out, a, kf, states, edge_records, weights, args, width, update_s):
+def write_run(
+    run: Path,
+    out: Path,
+    a: dict[str, Any],
+    kf: np.ndarray,
+    states: list[tuple[float, np.ndarray]],
+    edge_records: list[tuple[float, int, int, float]],
+    weights: list[float],
+    args: argparse.Namespace,
+    width: float,
+    update_s: list[float],
+) -> None:
     out.mkdir(parents=True, exist_ok=True)
     final = states[-1][1]
     corrected = kf.copy()

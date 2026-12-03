@@ -18,9 +18,10 @@ job that ran past its hold: stage, keyframe, data time, size inputs, estimate vs
 from collections import Counter
 import json
 from pathlib import Path
+from typing import Any
 
 
-def read(run_dir: Path) -> list[dict] | None:
+def read(run_dir: Path) -> list[dict[str, Any]] | None:
     """A run's overshoot records, or None for a run from before pgo-eval wrote them."""
     path = run_dir / "overshoots.jsonl"
     if not path.is_file():
@@ -28,7 +29,7 @@ def read(run_dir: Path) -> list[dict] | None:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def summary(records: list[dict], worst: int) -> dict:
+def summary(records: list[dict[str, Any]], worst: int) -> dict[str, Any]:
     """Per-stage counts, the summed wait, and the `worst` records by wait (then by measured / spanned)."""
     ranked = sorted(
         records,
@@ -42,7 +43,7 @@ def summary(records: list[dict], worst: int) -> dict:
     }
 
 
-def describe(record: dict) -> str:
+def describe(record: dict[str, Any]) -> str:
     """One line: stage, where, what it was sized by, estimate vs measured, the wait."""
     inputs = ", ".join(f"{k} {v:g}" for k, v in record["inputs"].items())
     return (
@@ -52,7 +53,7 @@ def describe(record: dict) -> str:
     )
 
 
-def print_report(scores: dict) -> None:
+def print_report(scores: dict[str, Any]) -> None:
     """Per map and side: overshoots per stage, the wait they caused, and the worst few with their locations."""
     for key in sorted(scores, key=lambda k: (k.split("/", 1)[1], k)):
         report = scores[key].get("overshoot_records")
