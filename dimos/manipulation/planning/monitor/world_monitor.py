@@ -73,6 +73,8 @@ class WorldMonitor:
         # Keep renderer mutations and periodic publishes ordered.  Cancellation is
         # deliberately issued outside this lock so it can interrupt an animation.
         self._visualization_lock = threading.RLock()
+        # Obstacles a robot link carries: drawn where the robot has them.
+        self._carried: set[str] = set()
         self._prepared_model: PreparedRobotModel | None = None
         self._planning_groups = PlanningGroupRegistry()
         self._state_monitor: RobotStateMonitor | None = None
@@ -141,6 +143,8 @@ class WorldMonitor:
         """Remove an obstacle."""
         with self._lock:
             removed = self._world.remove_obstacle(obstacle_id)
+            if removed:
+                self._carried.discard(obstacle_id)
             if removed and self._visualization is not None:
                 try:
                     self._visualization.remove_vis_obstacle(obstacle_id)
@@ -151,12 +155,30 @@ class WorldMonitor:
     def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
         """Carry an obstacle on a robot link as it is now, e.g. an object in the gripper."""
         with self._lock:
-            return self._world.attach_obstacle(obstacle_id, link, touch_links)
+            attached = self._world.attach_obstacle(obstacle_id, link, touch_links)
+            if attached:
+                self._carried.add(obstacle_id)
+            return attached
 
     def detach_obstacle(self, obstacle_id: str) -> bool:
         """Leave an attached obstacle where it is now, static again."""
         with self._lock:
-            return self._world.detach_obstacle(obstacle_id)
+            detached = self._world.detach_obstacle(obstacle_id)
+            if detached:
+                self._carried.discard(obstacle_id)
+                self._show_obstacle_pose(obstacle_id)
+            return detached
+
+    def _show_obstacle_pose(self, obstacle_id: str) -> None:
+        """Draw an obstacle where the world has it now; call under ``self._lock``."""
+        if self._visualization is None:
+            return
+        try:
+            pose = self._world.get_obstacle_pose(obstacle_id)
+            if pose is not None:
+                self._visualization.update_vis_obstacle_pose(obstacle_id, pose)
+        except Exception:
+            logger.exception("Obstacle visualization update failed for '%s'", obstacle_id)
 
     def update_obstacle_pose(self, obstacle_id: str, pose: PoseStamped) -> bool:
         """Update an obstacle through the authoritative planning-world mutation path."""
@@ -184,6 +206,7 @@ class WorldMonitor:
         """Remove all obstacles."""
         with self._lock:
             self._world.clear_obstacles()
+            self._carried.clear()
             if self._obstacle_monitor is not None:
                 self._obstacle_monitor.clear_tracking()
             if self._visualization is not None:
@@ -569,6 +592,10 @@ class WorldMonitor:
         if self._visualization is not None:
             with self._visualization_lock:
                 self._visualization.update_state(self.visualization_state_frame())
+            # Obstacles a link carries move with the robot.
+            with self._lock:
+                for obstacle_id in self._carried:
+                    self._show_obstacle_pose(obstacle_id)
 
     def cancel_preview_animation(self) -> None:
         """Cancel active visualization preview animation."""

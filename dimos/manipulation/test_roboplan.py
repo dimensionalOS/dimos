@@ -802,7 +802,7 @@ def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
     robot_config: RobotModelConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tool"})
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
     world = _make_world(fake_roboplan, robot_config)
     pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
     for name in ("table", "held"):
@@ -814,10 +814,10 @@ def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
     scene = world._scene
     # Static obstacles are not checked against each other.
     assert scene.collision_settings[("held", "table")] is False
-    link = "tool"
+    link = "tcp"
 
-    assert world.attach_obstacle("held", link, ["finger"])
-    assert scene.attached["held"] == (link, ["finger"])
+    assert world.attach_obstacle("held", link, ["link3"])
+    assert scene.attached["held"] == (link, ["link3"])
     assert scene.collision_settings[("held", "table")] is True
     assert not world.attach_obstacle("held", link)
     assert not world.attach_obstacle("missing", link)
@@ -840,6 +840,93 @@ def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
     assert "held" not in scene.attached
 
 
+def test_attach_rejects_an_unknown_link_and_leaves_the_world_usable(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+
+    with pytest.raises(ValueError, match="no_such_link"):
+        world.attach_obstacle("held", "no_such_link")
+    with pytest.raises(ValueError, match="no_such_finger"):
+        world.attach_obstacle("held", "tcp", ["no_such_finger"])
+    assert "held" not in world._scene.attached
+    assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]
+
+
+def test_a_released_obstacle_stays_checked_against_one_still_carried(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    link = "tcp"
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    for name in ("left", "right", "table"):
+        world.add_obstacle(
+            Obstacle(
+                name=name, obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1)
+            )
+        )
+    scene = world._scene
+    assert world.attach_obstacle("left", link)
+    assert world.attach_obstacle("right", link)
+    scene.collision_settings.clear()
+
+    assert world.detach_obstacle("left")
+    assert scene.collision_settings == {("left", "table"): False}
+
+
+def test_a_carried_obstacle_reports_where_the_link_has_it(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    names = list(robot_config.joint_names)
+    link = "tcp"
+    start = PoseStamped(frame_id="world", position=[0.5, 0.0, 0.0])
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=start, dimensions=(0.1,) * 3)
+    )
+
+    def x_of(obstacle_pose: PoseStamped | None) -> float:
+        assert obstacle_pose is not None
+        return float(obstacle_pose.position.x)
+
+    def scene_x() -> float:
+        with world.scratch_context() as ctx:
+            return float(np.sum(world._full_scene_q(ctx)))
+
+    # The fake link sits at x = the sum of the joint positions.
+    world.sync_from_joint_state(JointState(name=names, position=[0.2, 0.3]))
+    before = scene_x()
+    assert world.attach_obstacle("held", link)
+    assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5)
+
+    world.sync_from_joint_state(JointState(name=names, position=[0.4, 0.5]))
+    moved = scene_x() - before
+    assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5 + moved)
+    assert x_of(world.get_obstacles()[0].pose) == pytest.approx(0.5 + moved)
+    # A carried obstacle is where the link has it: it cannot be placed or replaced.
+    assert not world.update_obstacle_pose("held", start)
+    assert not world.update_obstacle(world.get_obstacles()[0])
+
+    assert world.detach_obstacle("held")
+    assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5 + moved)
+    world.sync_from_joint_state(JointState(name=names, position=[0.0, 0.0]))
+    assert x_of(world.get_obstacles()[0].pose) == pytest.approx(0.5 + moved)
+    assert world.get_obstacle_pose("missing") is None
+
+
 def test_attach_and_detach_place_the_obstacle_at_the_live_state(
     fake_roboplan: None,
     robot_config: RobotModelConfig,
@@ -847,7 +934,7 @@ def test_attach_and_detach_place_the_obstacle_at_the_live_state(
 ) -> None:
     # A collision check leaves the scene's joints at the pose it checked; attach
     # and detach must still place the object against the link at the live state.
-    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tool"})
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
     world = _make_world(fake_roboplan, robot_config)
     names = list(robot_config.joint_names)
     pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
@@ -866,7 +953,7 @@ def test_attach_and_detach_place_the_obstacle_at_the_live_state(
             return live
 
     live = live_scene_q([0.2, 0.3])
-    assert world.attach_obstacle("held", "tool")
+    assert world.attach_obstacle("held", "tcp")
     np.testing.assert_allclose(scene.attached_at["held"], live)
 
     live = live_scene_q([0.4, -0.1])
@@ -879,7 +966,7 @@ def test_attach_needs_a_live_joint_state(
     robot_config: RobotModelConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tool"})
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
     world = _import_roboplan_world(fake_roboplan).RoboPlanWorld()
     world.load_model(prepare_robot_model(robot_config))
     world.finalize()
@@ -889,7 +976,7 @@ def test_attach_needs_a_live_joint_state(
     )
 
     with pytest.raises(RuntimeError, match="No live joint state"):
-        world.attach_obstacle("held", "tool")
+        world.attach_obstacle("held", "tcp")
     assert "held" not in world._scene.attached
     # Nothing changed, so the world stays usable.
     assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]

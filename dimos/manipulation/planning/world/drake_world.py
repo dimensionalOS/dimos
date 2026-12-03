@@ -647,6 +647,12 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             for obs_id in obstacle_ids:
                 self.remove_obstacle(obs_id)
 
+    def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
+        """Where an obstacle is; None if there is no such obstacle."""
+        with self._lock:
+            data = self._obstacles.get(obstacle_id)
+            return None if data is None else deepcopy(data.obstacle.pose)
+
     def get_obstacles(self) -> list[Obstacle]:
         """Get all obstacles currently in the world."""
         with self._lock:

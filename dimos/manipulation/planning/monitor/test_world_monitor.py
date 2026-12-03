@@ -85,6 +85,16 @@ class FakeWorld:
     def clear_obstacles(self) -> None:
         return None
 
+    def attach_obstacle(self, obstacle_id, link, touch_links=()):
+        return True
+
+    def detach_obstacle(self, obstacle_id):
+        return True
+
+    def get_obstacle_pose(self, obstacle_id):
+        self.calls.append(("get_obstacle_pose", obstacle_id))
+        return PoseStamped(frame_id="world", position=[float(len(self.calls)), 0.0, 0.0])
+
     def get_obstacles(self):
         return []
 
@@ -314,6 +324,28 @@ def test_world_monitor_forwards_successful_native_obstacle_id() -> None:
     # The native fake returns its owned identifier; the monitor must not derive one.
     assert monitor.add_obstacle(obstacle) == "obstacle-1"  # type: ignore[arg-type]
     assert fake_viz.calls[-1] == ("add_vis_obstacle", "obstacle-1", obstacle)
+
+
+def test_world_monitor_draws_a_carried_obstacle_where_the_robot_has_it() -> None:
+    visualization = FakeViz()
+    monitor = world_monitor_module.WorldMonitor(world=FakeWorld(), visualization=visualization)  # type: ignore[arg-type]
+    monitor.get_current_joint_state = lambda: None  # type: ignore[method-assign]
+
+    def drawn() -> list[str]:
+        return [call[1] for call in visualization.calls if call[0] == "update_vis_obstacle_pose"]
+
+    monitor.update_visualization_state()
+    assert drawn() == []
+
+    assert monitor.attach_obstacle("held", "ee")
+    monitor.update_visualization_state()
+    assert drawn() == ["held"]
+
+    # Left where it is: drawn there once, then no longer followed.
+    assert monitor.detach_obstacle("held")
+    assert drawn() == ["held", "held"]
+    monitor.update_visualization_state()
+    assert drawn() == ["held", "held"]
 
 
 def test_obstacle_monitor_routes_mutations_through_parent_world_monitor(

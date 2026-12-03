@@ -96,6 +96,10 @@ class WorldSpec(Protocol):
         """Leave an attached obstacle where it is. Returns True if detached."""
         ...
 
+    def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
+        """Where an obstacle is now, also while a link carries it. None if unknown."""
+        ...
+
     def update_obstacle_pose(self, obstacle_id: str, pose: PoseStamped) -> bool:
         """Update only an obstacle pose. Returns True if updated."""
         ...
