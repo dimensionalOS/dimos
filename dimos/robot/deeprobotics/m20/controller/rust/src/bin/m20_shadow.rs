@@ -145,7 +145,13 @@ fn main() -> Result<()> {
         .log
         .clone()
         .unwrap_or_else(|| PathBuf::from(&scfg.log_dir));
-    let logger = Logger::new(&log_dir, &header, scfg.file_mb, scfg.max_total_mb)?;
+    let logger = Logger::new(
+        &log_dir,
+        &header,
+        scfg.file_mb,
+        scfg.max_total_mb,
+        scfg.write_buffer_bytes,
+    )?;
     let runners = RunnerSet::load(&cfg, &args.policies)?;
     let mut engine = Engine::new(cfg.clone(), scfg.clone(), runners, logger);
     if let Some(dir) = &args.session {

@@ -13,6 +13,10 @@ sniff_interfaces = ["lo", "eth0", "eth2"]
 imu_port = 7441
 dds_port_range = [7400, 7700]
 max_pending_cycles = 20000
+# sample ids remembered to drop the copies each DDS sample sends to its several readers: raise it if copies get through
+dedup_window = 4096
+# the log file's write buffer (bytes): bigger means fewer disk writes, more lost if the board loses power
+write_buffer_bytes = 1048576
 imu_sample_bytes = 56
 command_timeout_s = 0.15
 journal_unit = "rl_deploy"
