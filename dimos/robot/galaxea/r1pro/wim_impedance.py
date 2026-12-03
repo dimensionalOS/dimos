@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Robot-side JoyLo connection for a WIM node in arm_impedance mode."""
+"""Robot-side JoyLo connections for arm impedance: a WIM node, or the r1pro-control driver."""
 
 from __future__ import annotations
 
@@ -113,3 +113,35 @@ class R1ProWimImpedanceConnection(_R1ProConnection):
         self.write(
             {f"{joint}/position": value for joint, value in zip((*TORSO, *ARMS), q, strict=True)}
         )
+
+
+class R1ProDriverImpedanceConnection(_R1ProConnection):
+    """The grippers and the chassis through HDAS, beside the r1pro-control driver.
+
+    The driver takes the coordinator's motor_command for the arms and the torso and
+    reports those joints itself. This module sends HDAS only the gripper and chassis
+    part of each command and reports only the grippers and the chassis, so nothing on
+    ROS moves the arms or the torso and JoyLo pauses when the driver stops reporting.
+    Its start waits 5 s for HDAS arm readings, which it ignores.
+    """
+
+    motor_command: In[DynamicJointState]
+
+    def _subscribe_commands(self) -> None:
+        self.register_disposable(
+            Disposable(
+                self.motor_command.subscribe(
+                    lambda msg: self.command(dynamic_joint_state_to_values(msg))
+                )
+            )
+        )
+
+    def write(self, values: Values) -> None:
+        super().write(
+            {k: v for k, v in values.items() if k.rsplit("/", 1)[0] not in (*ARMS, *TORSO)}
+        )
+
+    def _on_feedback_torso(self, msg: Any, _topic: Any) -> None:
+        pass
+
+    _on_feedback_left = _on_feedback_right = _on_feedback_torso

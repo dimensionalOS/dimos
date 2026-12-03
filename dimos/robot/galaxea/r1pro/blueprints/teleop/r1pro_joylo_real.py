@@ -54,6 +54,7 @@ def make_joylo_real(
     enable_wrist_color: bool = True,
     webxr: bool = False,
     impedance: bool = False,
+    arm_driver: bool = False,
     arm_rate: float = 0.75,
     arm_ceiling: float = 1.0,
     tracking_speed: float = 1.0,
@@ -61,10 +62,15 @@ def make_joylo_real(
     """Compose hardware control with an explicit owner for odometry and wrist video.
 
     Args:
+        impedance: The arms follow the leaders as springs, through the WIM node.
+        arm_driver: With impedance, the r1pro-control driver moves the arms and the
+            torso instead, over Zenoh; HDAS keeps the grippers and the chassis.
         arm_rate: Fastest each arm joint follows its target at start, in rad/s.
         arm_ceiling: Highest arm_rate the operator may set while running, in rad/s.
         tracking_speed: Speed cap sent to the robot's own joint tracker, in rad/s.
     """
+    if arm_driver and not impedance:
+        raise ValueError("arm_driver needs impedance=True")
     declaration = _declaration.model_copy(
         update={"publish_odom_tf": publish_odom_tf, "tracking_speed": tracking_speed}
     )
@@ -72,9 +78,12 @@ def make_joylo_real(
     connection_type: type[_R1ProConnection] = R1ProConnection
     if impedance:
         from dimos.robot.galaxea.r1pro.impedance import joylo_impedance_task
-        from dimos.robot.galaxea.r1pro.wim_impedance import R1ProWimImpedanceConnection
+        from dimos.robot.galaxea.r1pro.wim_impedance import (
+            R1ProDriverImpedanceConnection,
+            R1ProWimImpedanceConnection,
+        )
 
-        arm_task = joylo_impedance_task(arm_rate)
+        arm_task = joylo_impedance_task(arm_rate, arm_driver=arm_driver)
         declaration = declaration.model_copy(
             update={
                 "joint_commands": {
@@ -85,7 +94,9 @@ def make_joylo_real(
                 "max_damping": arm_task.params["damping"],
             }
         )
-        connection_type = R1ProWimImpedanceConnection
+        connection_type = (
+            R1ProDriverImpedanceConnection if arm_driver else R1ProWimImpedanceConnection
+        )
     connection: Blueprint | MetaBlueprint = connection_type.blueprint(**declaration.model_dump())
     if enable_wrist_color:
         # The connection no longer carries wrist video: each D405's colour comes
@@ -114,3 +125,5 @@ def make_joylo_real(
 
 
 r1pro_joylo_real = autoconnect(make_joylo_real())
+# The arms and the torso through the r1pro-control driver, the grippers and the chassis through HDAS.
+r1pro_joylo_driver = autoconnect(make_joylo_real(impedance=True, arm_driver=True))

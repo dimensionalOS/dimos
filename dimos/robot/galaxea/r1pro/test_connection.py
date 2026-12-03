@@ -338,3 +338,27 @@ def test_physical_assembly_parses_body_resources_without_hardware(name, monkeypa
     assert not {"r1pro/base_x", "r1pro/base_y", "r1pro/base_yaw"} & set(source.joint_names)
     for task in config.tasks:
         assert "yaw_joint" not in task.params
+
+
+def test_driver_connection_never_moves_arms_or_torso_over_ros(fake_ros, monkeypatch):
+    from dimos.robot.galaxea.r1pro.wim_impedance import R1ProDriverImpedanceConnection
+
+    monkeypatch.setattr(connection_module, "_FEEDBACK_DISCOVERY_TIMEOUT_S", 0.0)
+    module = R1ProDriverImpedanceConnection(
+        boot_vendor_stack=False, deadman_timeout_s=DEADMAN_S, sensor_stats_interval_s=0.0
+    )
+    r = Rig(fake_ros, module)  # type: ignore[arg-type]
+    try:
+        r.start()  # HDAS reports the arms and torso too; the driver's readings are the ones used.
+        r.feed_grippers(left=20.0)
+        batch = {f"{j}/position": 0.05 for j in R1PRO_UPPER_BODY_JOINTS}
+        batch |= {"r1pro/left_gripper/position": 0.05, f"{R1PRO_BASE_JOINTS[0]}/velocity": 0.2}
+        module.write(batch)
+        module.halt()
+        assert r.joint_targets() == {}
+        assert [msg.twist.linear.x for msg in r.speeds()] == [0.2, 0.0]
+        assert list(r.jaws("left")[-1].position) == [50.0]
+        wait_until(lambda: bool(r.jaw_readings()), timeout=5.0)
+        assert not any(set(msg.name) & set(R1PRO_UPPER_BODY_JOINTS) for msg in r.readings())
+    finally:
+        module.stop()

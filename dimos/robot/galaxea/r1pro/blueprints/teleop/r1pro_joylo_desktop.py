@@ -105,13 +105,16 @@ def _external_camera() -> Blueprint:
     )
 
 
-def make_joylo_desktop(*, recording: bool = False, impedance: bool = False) -> MetaBlueprint:
+def make_joylo_desktop(
+    *, recording: bool = False, impedance: bool = False, arm_driver: bool = False
+) -> MetaBlueprint:
     """Hardware teleop: control and cameras on the robot, leaders and Joy-Cons here.
 
     Args:
         recording: Add the recorder and episode monitor on the robot, and the
             laptop's external camera. The run then needs --recorder.recording
             (a new folder on the robot) and --episodes.task.
+        impedance, arm_driver: As in make_joylo_real.
     """
     collection = r1pro_collection(
         wrist_shape=HARDWARE_WRIST_SHAPE, extra_inputs={"external_color": CompressedImage}
@@ -131,6 +134,7 @@ def make_joylo_desktop(*, recording: bool = False, impedance: bool = False) -> M
                 enable_wrist_color=True,
                 webxr=not impedance,
                 impedance=impedance,
+                arm_driver=arm_driver,
                 arm_rate=_ARM_RATE,
                 arm_ceiling=_ARM_CEILING,
                 tracking_speed=_TRACKING_SPEED,
@@ -149,3 +153,4 @@ r1pro_openarm_joylo_real = autoconnect(make_joylo_desktop())
 r1pro_openarm_joylo_collect = autoconnect(make_joylo_desktop(recording=True))
 
 r1pro_openarm_joylo_impedance = autoconnect(make_joylo_desktop(impedance=True))
+r1pro_openarm_joylo_driver = autoconnect(make_joylo_desktop(impedance=True, arm_driver=True))

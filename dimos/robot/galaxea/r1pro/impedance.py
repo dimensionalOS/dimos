@@ -17,19 +17,36 @@
 from dimos.control.coordinator import TaskConfig
 from dimos.robot.galaxea.r1pro.joylo import ARMS
 
+# The arm spring for the r1pro-control driver, per joint J1 to J7, the same on both arms.
+_DRIVER_SPRING = {
+    "stiffness": (150.0, 150.0, 90.0, 150.0, 20.0, 20.0, 20.0),  # N·m/rad
+    "damping": (16.0, 16.0, 4.0, 8.0, 1.0, 1.0, 1.0),  # N·m·s/rad
+    "max_torque": (12.0, 12.0, 7.0, 7.0, 3.0, 3.0, 3.0),  # N·m
+}
+# The arm spring for the WIM node and the simulation, the same on every joint.
+_WIM_SPRING = {"stiffness": 45.0, "damping": 6.0, "max_torque": 2.0}
 
-def joylo_impedance_task(arm_rate: float) -> TaskConfig:
-    """JoyLo profile with a fixed arm spring and a 2 Nm spring torque cap."""
+
+def joylo_impedance_task(arm_rate: float, *, arm_driver: bool = False) -> TaskConfig:
+    """JoyLo's arm follower: each arm joint is pulled toward its leader's angle by a spring.
+
+    Args:
+        arm_rate: Fastest each arm joint's target moves, in rad/s.
+        arm_driver: Use the spring for the r1pro-control driver. Otherwise every joint
+            gets 45 N·m/rad, 6 N·m·s/rad and at most 2 N·m from the spring.
+    """
+    if arm_driver:
+        spring = {
+            key: dict(zip(ARMS, per_joint * 2, strict=True))
+            for key, per_joint in _DRIVER_SPRING.items()
+        }
+    else:
+        spring = {key: dict.fromkeys(ARMS, value) for key, value in _WIM_SPRING.items()}
     return TaskConfig(
         name="leader_impedance",
         type="joint_impedance",
         joint_names=list(ARMS),
         priority=10,
         stream_bind={"joint_command": "leader_joint_command"},
-        params={
-            "stiffness": dict.fromkeys(ARMS, 45.0),
-            "damping": dict.fromkeys(ARMS, 6.0),
-            "max_torque": dict.fromkeys(ARMS, 2.0),
-            "velocity_limits": dict.fromkeys(ARMS, arm_rate),
-        },
+        params={**spring, "velocity_limits": dict.fromkeys(ARMS, arm_rate)},
     )
