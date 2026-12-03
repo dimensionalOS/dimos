@@ -18,7 +18,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from threading import Event, Lock, Thread
-from typing import Any
+from typing import Any, ClassVar
 
 from dimos_lcm.world_msgs import WorldObservations
 
@@ -40,6 +40,8 @@ class MujocoSimConfig(ModuleConfig):
 
 class MujocoSim(SimWorld):
     config: MujocoSimConfig
+    # It steps in real time: a sensor sharing its GIL holds a step up, and the time it was late is dropped.
+    dedicated_worker: ClassVar[bool] = True
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
