@@ -15,7 +15,7 @@
 import ast
 from pathlib import Path
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.codebase_checks.sources import python_files
 
 
 def _is_underscore(target: ast.expr) -> bool:
@@ -35,25 +35,23 @@ def _binds_underscore(node: ast.AST) -> bool:
 
 
 def find_underscore_assignments() -> list[tuple[Path, int]]:
-    """Return (file, line_number) for every `_ = ...` binding under dimos/."""
-    dimos_dir = DIMOS_PROJECT_ROOT / "dimos"
+    """Return (file, line_number) for every `_ = ...` binding."""
     hits: list[tuple[Path, int]] = []
-    for path in sorted(dimos_dir.rglob("*.py")):
+    for path, name in python_files():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if _binds_underscore(node):
-                hits.append((path, node.lineno))
+                hits.append((name, node.lineno))
     return hits
 
 
 def test_no_underscore_assignment():
     """Fail if any file assigns to a bare `_`."""
-    dimos_dir = DIMOS_PROJECT_ROOT / "dimos"
     hits = find_underscore_assignments()
     if hits:
-        listing = "\n".join(f"  - {p.relative_to(dimos_dir)}:{lineno}" for p, lineno in hits)
+        listing = "\n".join(f"  - {p}:{lineno}" for p, lineno in hits)
         raise AssertionError(
-            f"Found assignment(s) to `_` in dimos/:\n{listing}\n\n"
+            f"Found assignment(s) to `_`:\n{listing}\n\n"
             "Assigning to `_` is not allowed: it hides an unused variable instead "
             "of removing it. Delete the variable. If you only need the "
             "expression's side effect, evaluate it directly with a call "
