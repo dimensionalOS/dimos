@@ -419,6 +419,8 @@ _m20_real = autoconnect(
 ).global_config(
     n_workers=5,
     transport="zenoh",
+    # zenoh shared memory off: with it, big messages (sweeps, maps, RPC replies) were dropped silently between boards
+    zenoh_shm=False,
 )
 
 
