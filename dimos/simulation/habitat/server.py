@@ -472,6 +472,7 @@ _ZENOH_KEYS = {
     "interface": "scouting/multicast/interface",
     "gossip": "scouting/gossip/enabled",
     "connect_timeout_ms": "connect/timeout_ms",
+    "shm": "transport/shared_memory/enabled",
 }
 # Empty means zenoh's own default.
 _ZENOH_DEFAULTED_WHEN_EMPTY = ("connect", "listen", "scout_addr", "connect_timeout_ms")

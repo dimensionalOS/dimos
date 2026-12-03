@@ -22,7 +22,7 @@ use crate::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::{native_config, Module, Output};
 use tracing::{info, warn};
 
-use crate::capture::{fourcc, Capture};
+use crate::capture::{fourcc, Capture, Failure};
 use crate::clock::{driver_clocks, wall_s, CaptureClock};
 use crate::jpeg::encode_packed_422;
 
@@ -84,6 +84,7 @@ fn run(config: &Config, output: &Output<CompressedImage>, runtime: &tokio::runti
         Err(error) => return warn!(%error, "bad fourcc, not capturing"),
     };
     let mut warned = false;
+    let mut hardware = config.hardware;
     loop {
         match Capture::open(
             &config.device,
@@ -91,13 +92,16 @@ fn run(config: &Config, output: &Output<CompressedImage>, runtime: &tokio::runti
             config.height as u32,
             code,
             config.fps,
-            config.hardware,
+            hardware,
             config.jpeg_quality as i32,
         ) {
             Ok(capture) => {
                 warned = false;
                 info!(device = %config.device, hardware = capture.is_hardware(), "streaming");
-                pump(config, code, capture, output, runtime);
+                // An encoder that failed would fail again after every reopen, so the CPU encodes from here on.
+                if pump(config, code, capture, output, runtime) {
+                    hardware = false;
+                }
             }
             Err(error) if !warned => {
                 warn!(device = %config.device, %error, "cannot open; is the vendor camera node holding it? retrying");
@@ -109,14 +113,15 @@ fn run(config: &Config, output: &Output<CompressedImage>, runtime: &tokio::runti
     }
 }
 
-/// Reads, encodes and publishes until the device stops delivering.
+/// Reads, encodes and publishes until the device stops delivering. Returns whether the hardware encoder is what
+/// failed.
 fn pump(
     config: &Config,
     code: u32,
     mut capture: Capture,
     output: &Output<CompressedImage>,
     runtime: &tokio::runtime::Handle,
-) {
+) -> bool {
     let mut clock = CaptureClock::new(driver_clocks(), wall_s);
     let (width, height) = (config.width as usize, config.height as usize);
     let (mut timeouts, mut seq) = (0, 0i32);
@@ -127,12 +132,18 @@ fn pump(
             Ok(None) => {
                 timeouts += 1;
                 if timeouts >= MAX_TIMEOUTS {
-                    return warn!(device = %config.device, "stopped delivering frames; reopening");
+                    warn!(device = %config.device, "stopped delivering frames; reopening");
+                    return false;
                 }
                 continue;
             }
-            Err(error) => {
-                return warn!(device = %config.device, %error, "capture failed; reopening")
+            Err(Failure::Device(error)) => {
+                warn!(device = %config.device, %error, "capture failed; reopening");
+                return false;
+            }
+            Err(Failure::Encoder(error)) => {
+                warn!(device = %config.device, %error, "hardware JPEG failed; reopening on the CPU");
+                return true;
             }
         };
         timeouts = 0;
@@ -153,7 +164,10 @@ fn pump(
             encode_s += started.elapsed().as_secs_f64();
             match encoded {
                 Ok(jpeg) => jpeg,
-                Err(error) => return warn!(%error, "cannot encode this format; stopping"),
+                Err(error) => {
+                    warn!(%error, "cannot encode this format; stopping");
+                    return false;
+                }
             }
         };
         let message = CompressedImage {

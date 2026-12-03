@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from dimos.protocol.tf.utils import check_frame_path
-from dimos.robot.assets.usd_utils.assets import repointed_arc
-from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr, unused_name
+from dimos.utils.usd_utils.assets import repointed_arc
+from dimos.utils.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr, unused_name
 
 _LIST_OP_FIELDS = ("addedItems", "prependedItems", "appendedItems", "deletedItems", "orderedItems")
 

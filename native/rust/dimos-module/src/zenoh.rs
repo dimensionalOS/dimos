@@ -43,7 +43,7 @@ enum Mode {
 }
 
 /// The session settings python sends on the launch line. It owns every value
-/// and resolves every derived one, so no field here has a default.
+/// and resolves every derived one, so only shm has a default.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionSettings {
@@ -55,6 +55,13 @@ struct SessionSettings {
     gossip: bool,
     interface: String,
     connect_timeout_ms: u64,
+    // Sent only when off, so it defaults to on.
+    #[serde(default = "shm_on")]
+    shm: bool,
+}
+
+fn shm_on() -> bool {
+    true
 }
 
 /// A setting as the JSON text zenoh's config setter takes.
@@ -92,6 +99,7 @@ impl SessionSettings {
                 "transport/shared_memory/transport_optimization/pool_size",
                 json_text(&SHM_POOL_BYTES),
             ),
+            ("transport/shared_memory/enabled", json_text(&self.shm)),
         ];
         // Empty means the stock multicast group. A moved group is a private
         // discovery bus, which is how parallel sessions on one host stay apart.
@@ -346,6 +354,7 @@ mod tests {
             "gossip": false,
             "interface": "lo",
             "connect_timeout_ms": 1000,
+            "shm": true,
         });
         let session_map = session.as_object_mut().unwrap();
         for (key, value) in overrides.as_object().expect("an object of overrides") {
@@ -383,6 +392,7 @@ mod tests {
         assert!(!settings.gossip);
         assert_eq!(settings.interface, "lo");
         assert_eq!(settings.connect_timeout_ms, 2000);
+        assert!(settings.shm);
     }
 
     #[test]
@@ -396,6 +406,7 @@ mod tests {
         assert!(settings.gossip);
         assert_eq!(settings.interface, "auto");
         assert_eq!(settings.connect_timeout_ms, 0);
+        assert!(!settings.shm);
     }
 
     #[test]
@@ -581,6 +592,39 @@ mod tests {
 
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(peer.info().links().await.next().is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shm_switch_decides_whether_a_link_uses_shared_memory() {
+        for shm in [true, false] {
+            let endpoint = free_endpoint();
+            let open = |mode, connect: &[&str], listen: &[&str]| {
+                let mut session = topology(mode, connect, listen);
+                session["shm"] = serde_json::json!(shm);
+                let config = settings(session)
+                    .zenoh_config()
+                    .expect("valid settings apply");
+                ::zenoh::open(config)
+            };
+            let _router = open("router", &[], &[&endpoint])
+                .await
+                .expect("open router");
+            let peer = open("peer", &[&endpoint], &[]).await.expect("open peer");
+            let events = peer
+                .info()
+                .transport_events_listener()
+                .history(true)
+                .await
+                .expect("listen for transports");
+            let linked = loop {
+                let event = events.recv_async().await.expect("transport event");
+                if event.kind() == ::zenoh::sample::SampleKind::Put {
+                    break event;
+                }
+            };
+
+            assert_eq!(linked.transport().is_shm(), shm, "shm setting {shm}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
