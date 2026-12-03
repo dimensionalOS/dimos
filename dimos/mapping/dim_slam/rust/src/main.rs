@@ -565,8 +565,27 @@ impl DimSlam {
         let Some(slam) = self.slam.as_mut() else {
             return;
         };
+        let deskewed_clouds = slam.take_deskewed();
+        // the pose first, so a cloud's consumers find the tf at its stamp when the cloud lands
+        if let Some(estimate) = slam.maybe_publish() {
+            let every = self.config.stats_every_scans as usize;
+            if every > 0 {
+                self.stats.pose_ages.push(age_s(estimate.timestamp_ns));
+                // a camera-only run has no scans to report on: its poses report as often
+                if self.stats.pose_ages.len() >= every && self.stats.scans == 0 {
+                    self.log_stats();
+                }
+            }
+            self.odometry
+                .publish(&to_odometry_msg(&estimate))
+                .await
+                .ok();
+            if self.config.publish_tf {
+                self.tf.publish(&[to_transform(&estimate)]).await.ok();
+            }
+        }
         let masking = self.config.body_mask.enabled;
-        for deskewed in slam.take_deskewed() {
+        for deskewed in deskewed_clouds {
             if masking && !self.body_placed {
                 self.unmasked_scans_dropped += 1;
                 continue;
@@ -584,24 +603,6 @@ impl DimSlam {
                 }
             };
             self.deskewed_cloud.publish(&msg).await.ok();
-        }
-        let Some(estimate) = slam.maybe_publish() else {
-            return;
-        };
-        let every = self.config.stats_every_scans as usize;
-        if every > 0 {
-            self.stats.pose_ages.push(age_s(estimate.timestamp_ns));
-            // a camera-only run has no scans to report on: its poses report as often
-            if self.stats.pose_ages.len() >= every && self.stats.scans == 0 {
-                self.log_stats();
-            }
-        }
-        self.odometry
-            .publish(&to_odometry_msg(&estimate))
-            .await
-            .ok();
-        if self.config.publish_tf {
-            self.tf.publish(&[to_transform(&estimate)]).await.ok();
         }
     }
 
