@@ -858,7 +858,7 @@ module = ["pyarrow", "pyarrow.*"]
 follow_imports = "skip"
 
 [tool.pytest.ini_options]
-testpaths = ["dimos", "experimental/gateway/tests"]
+testpaths = ["dimos", "experimental/gateway/tests", "python"]
 # Import each test file under its real dotted name. Without this, importlib mode builds
 # the parent modules from the test folder and hides a package that spans two source trees.
 # pytest tries the shorter names first, so collecting dimos/visualization/rerun/ also
