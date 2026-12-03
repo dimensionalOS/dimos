@@ -17,6 +17,8 @@
 import os
 from pathlib import Path
 
+from dimos.constants import DIMOS_PROJECT_ROOT
+
 # Overrides where the web tree is looked up. An override is served as-is:
 # auto-building it would run its build tooling with full permissions, so the
 # cockpit build additionally requires the opt-in below (see build_allowed()).
@@ -38,7 +40,7 @@ def find_web_dir() -> Path:
             return env_dir
         tried.append(f"{WEB_DIR_ENV_VAR}={env_dir}")
 
-    checkout = Path(__file__).resolve().parents[3] / "web"
+    checkout = DIMOS_PROJECT_ROOT / "web"
     if _is_web_dir(checkout):
         return checkout
     tried.append(str(checkout))
