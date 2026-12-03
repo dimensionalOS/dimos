@@ -476,6 +476,7 @@ class PickAndPlaceModule(Module):
         y: float,
         z: float,
         planning_group: PlanningGroupID | None = None,
+        orientation: list[float] | None = None,
     ) -> SkillResult:
         """Place the held object at an explicit planning-frame position.
 
@@ -484,17 +485,30 @@ class PickAndPlaceModule(Module):
             y: Planning-frame Y coordinate in meters.
             z: Planning-frame Z coordinate in meters.
             planning_group: Gripper-capable pose group; omitted only when unambiguous.
+            orientation: Tool orientation at the place, quaternion [x, y, z, w] in
+                the planning frame; omitted keeps the orientation of the grasp.
         """
         target = f"({x:.2f}, {y:.2f}, {z:.2f})"
         if self._selected_grasp is None or not self._holding_object:
             return SkillResult(
                 f"Not holding any object; nothing was placed at {target}. Use pick_object first."
             )
+        rotation = self._selected_grasp.orientation
+        if orientation is not None:
+            quaternion = np.asarray(orientation, dtype=float)
+            norm = float(np.linalg.norm(quaternion))
+            if quaternion.shape != (4,) or not np.isfinite(norm) or norm == 0.0:
+                return SkillResult(
+                    f"The given orientation {orientation} is not a rotation; expected a "
+                    f"non-zero quaternion [x, y, z, w]. Nothing was placed at {target}."
+                )
+            # The pre-place offset is rotated by this quaternion, which must be unit length.
+            rotation = Quaternion(*(quaternion / norm))
         group = self._gripper_group(planning_group)
         place = PoseStamped(
             frame_id=self.config.planning_frame,
             position=Vector3(x, y, z),
-            orientation=self._selected_grasp.orientation,
+            orientation=rotation,
         )
         preplace = self._offset_pose(place, self.config.pregrasp_offset)
         if blocked := self._move(preplace, group):
