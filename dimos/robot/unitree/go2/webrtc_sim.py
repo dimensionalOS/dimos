@@ -40,7 +40,6 @@ from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.frames import usd_frame_pose
 from dimos.robot.unitree.go2.connection import _camera_info_static
 from dimos.robot.unitree.go2.constants import CMD_VEL_TIMEOUT
 from dimos.sim2.l1 import L1Voxels, SimL1Config
@@ -53,6 +52,7 @@ from dimos.sim2.view_sensor import ViewSensor
 from dimos.simulation.sensors.lidar import Raycaster
 from dimos.utils.data import get_data
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.frames import usd_frame_pose
 
 logger = setup_logger()
 

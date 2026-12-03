@@ -24,8 +24,6 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.dimsim.backend import WORLD_DIR, DimSimBackend
 from dimos.sim2.dimsim.room import ROOM
 from dimos.sim2.dimsim.sim import DimSimSim
@@ -38,6 +36,8 @@ from dimos.sim2.sim import (
     WorldMirror,
     compose_usds,
 )
+from dimos.utils.usd_utils.assets import resolve_usd_assets
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 TIMESTEP = 0.02
 # The room's spawn point the bot mounts on, and so the bot's namespace and robot id.

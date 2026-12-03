@@ -59,7 +59,7 @@ class MujocoView:
         # Held while the view is built, so each reader of the scene below shares its parsed layers instead of reparsing them.
         stage = None
         if Path(scene).suffix.lower() in USD_SUFFIXES:
-            from dimos.robot.assets.usd_utils.pxr import load_pxr
+            from dimos.utils.usd_utils.pxr import load_pxr
 
             stage = load_pxr().Usd.Stage.Open(str(scene))
         spec = compile_world(scene, ids=self._robots)
