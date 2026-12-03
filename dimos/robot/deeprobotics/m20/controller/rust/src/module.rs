@@ -1090,7 +1090,6 @@ fn run_policy(_: &Config, _: Latest, _: Arc<Shared>, _: Publishers) {
     warn!("the policy on the motor bus needs Linux (the vendor motor-bus socket)");
 }
 
-/// The controller config in force: the TOML with the module's own fields over it.
 /// Where m20tool setup unpacks the M20 walking policies on AOS.
 pub const BOARD_POLICY_DIR: &str = "/var/opt/robot/data/m20_policies";
 
@@ -1106,6 +1105,7 @@ pub fn policy_dir(configured: &str) -> std::path::PathBuf {
         .join(".cache/dimos/m20_policies")
 }
 
+/// The controller config in force: the TOML with the module's own fields over it.
 pub fn controller_config(config: &Config) -> anyhow::Result<crate::config::Config> {
     let mut cfg = load_controller_config(&config.controller_config)?;
     cfg.ecan.interface = config.interface.clone();
