@@ -112,7 +112,7 @@ repos:
         name: Doclinks
         always_run: true
         pass_filenames: false
-        entry: python -m dimos.cli.doclinks docs/
+        entry: bin/doclinks docs/
         language: system
         files: ^docs/.*\.md$
         exclude: ^docs/node_modules/

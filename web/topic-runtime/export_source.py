@@ -73,6 +73,8 @@ def export(output: Path) -> None:
                 "run",
                 "-A",
                 "relay/build_runtime.ts",
+                "--deno-pin",
+                str(checkout / deno_pin),
                 "--output",
                 str(source),
             ],
