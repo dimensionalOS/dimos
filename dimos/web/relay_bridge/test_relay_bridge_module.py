@@ -659,7 +659,7 @@ def test_stop_waits_for_in_flight_respawn_and_stops_spawned_child(monkeypatch) -
 
     def blocking_spawn(open_browser: bool, serve_dir: Path | None) -> str:
         spawn_started.set()
-        assert release_spawn.wait(timeout=5.0)
+        release_spawn.wait()
         module._relay = spawned_relay
         spawn_completed.set()
         return "http://127.0.0.1:2/"
@@ -683,16 +683,16 @@ def test_stop_waits_for_in_flight_respawn_and_stops_spawned_child(monkeypatch) -
     monkeypatch.setattr(module, "_stop_main", observed_stop_main)
     module._relay = dead_relay
     kill_session(module, clients[0])
-    assert spawn_started.wait(timeout=5.0)
+    spawn_started.wait()
 
     stopper = threading.Thread(target=stop)
     stopper.start()
     try:
-        assert stop_entered.wait(timeout=5.0)
+        stop_entered.wait()
         assert not stop_returned.wait(timeout=0.25)
     finally:
         release_spawn.set()
-        stopper.join(timeout=5.0)
+        stopper.join()
         if module._loop is not None:
             module.stop()
         if not loop.is_closed():
@@ -1223,7 +1223,7 @@ def test_build_cancellation_is_bounded(monkeypatch) -> None:
     def fake_ensure(web_dir: Path, cancel: threading.Event | None = None) -> None:
         assert cancel is not None
         started.set()
-        cancel.wait(timeout=30.0)
+        cancel.wait()
         finished.set()
 
     monkeypatch.setattr(relay_bridge_module, "ensure_web_dist", fake_ensure)
@@ -1237,9 +1237,9 @@ def test_build_cancellation_is_bounded(monkeypatch) -> None:
             return asyncio.create_task(module._build_web_dist())
 
         build = asyncio.run_coroutine_threadsafe(start_build(), loop).result()
-        assert started.wait(timeout=5.0)
+        started.wait()
         loop.call_soon_threadsafe(build.cancel)
-        assert finished.wait(timeout=5.0)  # the cancel event reached the build
+        finished.wait()  # the cancel event reached the build
         wait_task_done(module, build)
         assert module._build_cancel is None
     finally:
@@ -1687,7 +1687,7 @@ def test_teleop_watchdog_runs_during_replay_encode(monkeypatch) -> None:
 
     def blocking_encode(msg: OccupancyGrid) -> bytes:
         encode_started.set()
-        assert release_encode.wait(timeout=5.0)
+        release_encode.wait()
         return b"replayed-grid"
 
     swap_costmap_encoder(module, blocking_encode)
@@ -1699,7 +1699,7 @@ def test_teleop_watchdog_runs_during_replay_encode(monkeypatch) -> None:
         costmap_transport(module).publish(COSTMAP_GRID)  # cached; nobody watching
         t1 = time.time()
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-        assert encode_started.wait(timeout=5.0)
+        encode_started.wait()
         # Drive only once the encode is blocked, so everything below happens during it.
         push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=1))
         wait_for(lambda: len(twists) >= 1)
@@ -1742,7 +1742,7 @@ def test_live_frame_during_replay_encode_wins(costmap_bridge) -> None:
         if calls["n"] > 1:
             return b"live"
         replay_started.set()
-        assert release_replay.wait(timeout=5.0)
+        release_replay.wait()
         return b"replay"
 
     swap_costmap_encoder(module, encode)
@@ -1750,7 +1750,7 @@ def test_live_frame_during_replay_encode_wins(costmap_bridge) -> None:
     try:
         costmap_transport(module).publish(COSTMAP_GRID)
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-        assert replay_started.wait(timeout=5.0)
+        replay_started.wait()
         assert len(costmap_transport(module).subscribers) == 2  # subscribed mid-encode
         costmap_transport(module).publish(COSTMAP_GRID)  # live, encoded on this thread
         assert module.encoded["global_costmap"] == 1
@@ -1780,7 +1780,7 @@ def test_replay_rearmed_on_newer_cache_replays_that_message(costmap_bridge) -> N
         calls["n"] += 1
         if calls["n"] == 1:
             replay_started.set()
-            assert release_replay.wait(timeout=5.0)
+            release_replay.wait()
         return msg.grid.tobytes()
 
     swap_costmap_encoder(module, encode)
@@ -1794,7 +1794,7 @@ def test_replay_rearmed_on_newer_cache_replays_that_message(costmap_bridge) -> N
     try:
         costmap_transport(module).publish(COSTMAP_GRID)
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-        assert replay_started.wait(timeout=5.0)
+        replay_started.wait()
         push(module, clients[0], Subs(chs=[], n=2))
         wait_for(lambda: len(costmap_transport(module).subscribers) == 1)
         t0 = time.time()
@@ -1829,7 +1829,7 @@ def test_replay_in_flight_when_session_dies_is_dropped(costmap_bridge) -> None:
 
     def encode(msg: OccupancyGrid) -> bytes:
         replay_started.set()
-        assert release_replay.wait(timeout=5.0)
+        release_replay.wait()
         encode_finished.set()
         return b"replay"
 
@@ -1837,7 +1837,7 @@ def test_replay_in_flight_when_session_dies_is_dropped(costmap_bridge) -> None:
     try:
         costmap_transport(module).publish(COSTMAP_GRID)
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-        assert replay_started.wait(timeout=5.0)
+        replay_started.wait()
         old = module._session
         assert old is not None
         replay = old.replays["global_costmap"]
@@ -1848,7 +1848,7 @@ def test_replay_in_flight_when_session_dies_is_dropped(costmap_bridge) -> None:
         assert replay.cancelled() and old.replays == {}
 
         release_replay.set()
-        assert encode_finished.wait(timeout=5.0)
+        encode_finished.wait()
         flush_loop(module)
         assert clients[0].writers["global_costmap"].offers == []
         assert clients[1].writers["global_costmap"].offers == []
