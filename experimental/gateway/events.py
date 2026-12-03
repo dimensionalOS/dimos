@@ -247,14 +247,16 @@ async def watch_blueprints(
     changed: Callable[[list[str], list[str]], None],
     debounce_ms: int = constants.FILE_EVENT_DEBOUNCE_MS,
 ) -> None:
-    """Re-lists the blueprints after dimos/robot's sources or site-packages' installs change."""
+    """Re-lists the blueprints after dimos/robot's sources, the generated registry or site-packages' installs change."""
     wake = asyncio.Event()
     # the served checkout holds dimos/ at its root, or one per package below python/
-    robot_dirs = [dimos_dir / "dimos" / "robot", *dimos_dir.glob("python/*/dimos/robot")]
+    source_dirs = [dimos_dir / "dimos", *dimos_dir.glob("python/*/dimos")]
+    # dimos/registry holds the generated lists of names (an older checkout has them in dimos/robot/all_blueprints.py)
+    blueprint_dirs = [source / name for source in source_dirs for name in ("robot", "registry")]
     # site-packages is watched one level deep: a recursive watch of a venv can exhaust inotify's watches
     watchers = [
         asyncio.create_task(
-            set_on_changes(wake, robot_dirs, is_blueprint_source, debounce_ms=debounce_ms)
+            set_on_changes(wake, blueprint_dirs, is_blueprint_source, debounce_ms=debounce_ms)
         ),
         asyncio.create_task(
             set_on_changes(
