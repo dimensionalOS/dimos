@@ -89,7 +89,10 @@ class WorldSpec(Protocol):
         ...
 
     def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
-        """Carry an obstacle on a robot link as it is now. Returns True if attached."""
+        """Carry an obstacle on a robot link as it is now. Returns True if attached.
+
+        False also means the world cannot attach; the obstacle then stays static.
+        """
         ...
 
     def detach_obstacle(self, obstacle_id: str) -> bool:

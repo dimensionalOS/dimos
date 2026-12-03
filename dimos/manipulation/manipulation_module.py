@@ -1473,6 +1473,10 @@ class ManipulationModule(Module):
 
         Plans then keep the object, too, clear of everything else. ``touch_links`` are
         links that may touch it, such as the fingers holding it.
+
+        Attach it only after lifting it clear: while it still touches another
+        obstacle (the table, a pile), every plan starts in collision. False on a
+        planner that cannot attach (Drake); the object is then not checked.
         """
         if self._world_monitor is None:
             return False

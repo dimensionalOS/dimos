@@ -190,6 +190,9 @@ class RoboPlanWorld:
         (static obstacles are not checked against each other); it may touch ``link``
         and ``touch_links``, such as the fingers holding it. False if there is no such
         obstacle or it is already attached.
+
+        Attach it only once it is clear of the other obstacles: an object still
+        touching one puts every plan's start in collision.
         """
         with self._lock:
             self._require_finalized()
