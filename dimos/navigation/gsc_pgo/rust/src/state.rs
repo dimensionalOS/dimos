@@ -119,8 +119,6 @@ pub struct GscPgo {
     pub(crate) sc_dropped: usize,
     pub(crate) verification_dropped: usize,
     pub(crate) verification_overshoots: usize,
-    /// The medium-loop buffer (`closure_medium_buffer`).
-    pub(crate) medium_buffer: crate::medium_buffer::MediumBuffer,
     /// Commonality's rolling buffer (`closure_commonality`).
     pub(crate) commonality: crate::commonality::Commonality,
     pub(crate) closure_search_overshoots: usize,

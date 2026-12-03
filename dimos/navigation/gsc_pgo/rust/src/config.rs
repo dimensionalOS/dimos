@@ -90,6 +90,11 @@ pub enum ClosureSources {
     InputsOnly,
 }
 
+/// Commonality's cost on the R1 Jetson (scans: fixed, per buffer loop): the Mac calibration (p99 over 430 calls on
+/// huge_fastlio + gir2_pointlio: 2.923e-4 fixed, 4.542e-6 per loop) times the Jetson/Mac ratio of the pressure LET (2.77),
+/// the closest single-threaded small-arithmetic job (`benchmark/jetson.json`).
+pub const COMMONALITY_JETSON_SCANS: [f64; 2] = [8.098e-4, 1.258e-5];
+
 /// Deterministic-mode job estimates in scans (a job holds `ceil(estimate)`, at least one); defaults are the R1 Jetson fit.
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -133,6 +138,10 @@ pub struct DeterministicConfig {
     pub pressure_scans_fixed_overhead: f64,
     pub pressure_scans_per_keyframe: f64,
     pub pressure_scans_per_closure: f64,
+    /// Commonality (`commonality`): fixed, and per loop in its rolling buffer. Run inline when a search lands, so it holds
+    /// nothing; its measured/estimated ratio goes into the runtime profile like the jobs' (calibration, overshoot reports).
+    pub commonality_scans_fixed_overhead: f64,
+    pub commonality_scans_per_buffer_loop: f64,
 }
 
 impl Default for DeterministicConfig {
@@ -165,6 +174,8 @@ impl Default for DeterministicConfig {
             pressure_scans_fixed_overhead: 0.0007777038336858567,
             pressure_scans_per_keyframe: 8.708997476399469e-06,
             pressure_scans_per_closure: 1.2578234731596874e-05,
+            commonality_scans_fixed_overhead: COMMONALITY_JETSON_SCANS[0],
+            commonality_scans_per_buffer_loop: COMMONALITY_JETSON_SCANS[1],
         }
     }
 }
@@ -251,15 +262,8 @@ pub struct Config {
     /// single scan is not worth extending. Both ends close to 1 over the extension's rounds.
     pub barely_fail_uncertainty_range: f64,
     pub barely_pass_uncertainty_range: f64,
-    /// Medium-loop buffer (`medium_buffer`): a loop the yank gate rejects at a single-scan ratio (evidence / bar) of at
-    /// least `closure_medium_fraction` is held instead of dropped, and released to GNC once a loop that passes the gate
-    /// in its group (sources and targets each within the mean scan reach along the odometry) puts it past its bar.
-    pub closure_medium_buffer: bool,
-    /// The share of its bar a yank-rejected loop's single scan must reach to be held. A first attempt (0.5, halfway to
-    /// the bar); Jeff asked for other principled release rules later.
-    pub closure_medium_fraction: f64,
     /// Commonality (`commonality`): judge the loops of the last scan reach of travel as one hypothesis, so loops the
-    /// yank gate rejects alone reach GNC when they all ask for the same move. Meant to replace the medium-loop buffer.
+    /// yank gate rejects alone reach GNC when they all ask for the same move. If you're limited in compute, turn this off.
     pub closure_commonality: bool,
     /// How much the pressure keeps the uncertainty range wide: its narrowing is stretched by 1 / (1 - pressure)^this.
     /// Rule: 1 stretches it by 1 / (1 - pressure), the odds-like factor by which an unclosed loop being near makes a
@@ -421,9 +425,6 @@ impl Config {
         if !(self.closure_yank_gate_width > 0.0) {
             return Err(format!("closure_yank_gate_width must be > 0 (got {})", self.closure_yank_gate_width));
         }
-        if !(self.closure_medium_fraction >= 0.0) {
-            return Err(format!("closure_medium_fraction must be >= 0 (got {})", self.closure_medium_fraction));
-        }
         if self.closure_likelihood_width_samples == 0 {
             return Err("closure_likelihood_width_samples must be > 0".to_string());
         }
@@ -456,6 +457,8 @@ impl Config {
             ("pressure_scans_fixed_overhead", self.deterministic_config.pressure_scans_fixed_overhead),
             ("pressure_scans_per_keyframe", self.deterministic_config.pressure_scans_per_keyframe),
             ("pressure_scans_per_closure", self.deterministic_config.pressure_scans_per_closure),
+            ("commonality_scans_fixed_overhead", self.deterministic_config.commonality_scans_fixed_overhead),
+            ("commonality_scans_per_buffer_loop", self.deterministic_config.commonality_scans_per_buffer_loop),
             ("solve_scans_scale", self.deterministic_config.solve_scans_scale),
             ("solve_closure_free_scans_scale", self.deterministic_config.solve_closure_free_scans_scale),
         ];
@@ -515,9 +518,7 @@ impl Default for Config {
             closure_agreement_ruler_m: 0.15_f64.sqrt(),
             barely_fail_uncertainty_range: 0.05,
             barely_pass_uncertainty_range: 3.0,
-            closure_medium_buffer: true,
-            closure_medium_fraction: 0.5,
-            closure_commonality: false,
+            closure_commonality: true,
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
             solve_seed_from_accepted: true,

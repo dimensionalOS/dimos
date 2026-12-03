@@ -99,8 +99,6 @@ pub(crate) struct EvalOutput {
     pub(crate) loop_overlap: Vec<(f64, LoopOverlap, usize)>,
     /// Count of closure-search outcomes by gate name (accepted + each reject gate).
     pub(crate) gate_counts: BTreeMap<String, usize>,
-    /// The medium-loop buffer (`closure_medium_buffer`): loops held, released to GNC, still held at the end, wall seconds.
-    pub(crate) medium_buffer: MediumBufferStats,
     /// Commonality (`closure_commonality`): passes, loops committed, wall seconds, and each judged loop's wall seconds.
     pub(crate) commonality: CommonalityStats,
     /// One record per closure-search evaluation (accepted + rejected): each gate's metric and the source/target locations.
@@ -133,15 +131,7 @@ pub(crate) struct CommonalityStats {
     pub(crate) committed: usize,
     pub(crate) seconds: f64,
     pub(crate) call_seconds: Vec<f32>,
-}
-
-/// `GscPgo::medium_buffer_stats` by name.
-#[derive(Serialize)]
-pub(crate) struct MediumBufferStats {
-    pub(crate) held: usize,
-    pub(crate) released: usize,
-    pub(crate) still_held: usize,
-    pub(crate) seconds: f64,
+    pub(crate) call_buffer: Vec<u32>,
 }
 
 /// Seconds and how many times faster than real (data seconds / seconds) one part of the work runs.

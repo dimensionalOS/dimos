@@ -34,7 +34,7 @@ mod recorder;
 
 use args::{load_config, parse_args, unique_frame, BODY_FRAME};
 use inputs::{read_landmark_sightings, read_world_positions};
-use output::{CommittedClosureEdge, CommonalityStats, EvalOutput, MediumBufferStats, Speed};
+use output::{CommittedClosureEdge, CommonalityStats, EvalOutput, Speed};
 use recorder::Recorder;
 
 /// Latest odom sample at or before `ts` (as the module pairs scans); `cursor` only advances, so call in time order.
@@ -572,13 +572,9 @@ fn run() -> Result<(), String> {
         speed,
         loop_overlap: recorder.loop_overlap,
         gate_counts,
-        medium_buffer: {
-            let (held, released, still_held, seconds) = pgo.medium_buffer_stats();
-            MediumBufferStats { held, released, still_held, seconds }
-        },
         commonality: {
-            let (passes, committed, seconds, calls) = pgo.commonality_stats();
-            CommonalityStats { passes, committed, seconds, call_seconds: calls.to_vec() }
+            let (passes, committed, seconds, calls, buffers) = pgo.commonality_stats();
+            CommonalityStats { passes, committed, seconds, call_seconds: calls.to_vec(), call_buffer: buffers.to_vec() }
         },
         closure_diagnostics,
         graph_error,
@@ -704,13 +700,12 @@ fn run() -> Result<(), String> {
         pgo.buffer_drops().1,
         pgo.closure_search_wait_s(),
     );
-    if config.pgo.closure_medium_buffer {
-        let stats = &output.medium_buffer;
+    if config.pgo.closure_commonality {
+        let stats = &output.commonality;
         eprintln!(
-            "pgo-eval: medium-loop buffer: {} loops held, {} released to GNC, {} still held at the end ({:.1} ms)",
-            stats.held,
-            stats.released,
-            stats.still_held,
+            "pgo-eval: commonality: {} passes, {} loops sent to GNC ({:.1} ms)",
+            stats.passes,
+            stats.committed,
             1000.0 * stats.seconds,
         );
     }

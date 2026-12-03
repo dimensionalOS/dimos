@@ -181,11 +181,6 @@ pub struct ClosureCandidateDiag {
     pub likelihood_ratio: f64,
     pub extended_likelihood_ratio: f64,
     pub likelihood_width: f64,
-    /// Medium-loop buffer (`medium_buffer`): held instead of dropped, released to GNC later, and the yank (stdevs) it
-    /// was released at; NaN unless released.
-    pub medium_held: bool,
-    pub medium_released: bool,
-    pub medium_release_yank_stdevs: f64,
     /// Commonality (`commonality`): committed to GNC because the loops around it ask for the same move.
     pub commonality_committed: bool,
 }
@@ -308,9 +303,6 @@ impl ClosureCandidateDiag {
             agreement_evidence: 0.0,
             likelihood_ratio: f64::NAN,
             extended_likelihood_ratio: f64::NAN,
-            medium_held: false,
-            medium_released: false,
-            medium_release_yank_stdevs: f64::NAN,
             commonality_committed: false,
             likelihood_width: f64::NAN,
         }

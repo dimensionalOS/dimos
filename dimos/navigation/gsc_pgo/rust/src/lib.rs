@@ -22,7 +22,6 @@ pub mod keyframes;
 pub mod candidates;
 pub mod closure_check;
 pub mod yank_gate;
-pub mod medium_buffer;
 pub mod commonality;
 pub mod uncertainty_range;
 pub mod extension;

@@ -108,8 +108,6 @@ impl SharedF64 {
 pub struct ClosureSearchResult {
     pub(crate) diag: ClosureCandidateDiag,
     pub(crate) accepted: Option<(Mat3, Vec3, f64, Noise)>,
-    /// A medium loop's measurement, in `accepted`'s form, for the medium-loop buffer to hold (`yank_rejected`).
-    pub(crate) medium: Option<(Mat3, Vec3, f64, Noise)>,
     /// A yank-rejected loop's measurement for commonality (`closure_commonality`).
     pub(crate) rejected_measurement: Option<(Mat3, Vec3, f64, Noise)>,
     pub(crate) timing: TimingStats,
@@ -152,7 +150,6 @@ pub(crate) fn rejected(
     ClosureSearchResult {
         diag,
         accepted: None,
-        medium: None,
         rejected_measurement: None,
         timing,
     }
@@ -365,14 +362,10 @@ impl ClosureSearch {
     pub(crate) fn agreement_support(&self, inliers: f64) -> crate::extension::AgreementSupport {
         crate::extension::AgreementSupport::landing(inliers.sqrt(), self.mean_reach, self.config.planar_pose_graph)
     }
-    /// A yank-gate rejection at single-scan `ratio` (evidence / bar); with `closure_medium_buffer` on, one at
-    /// `closure_medium_fraction` or more keeps its single fit's measurement for the medium-loop buffer.
-    pub(crate) fn yank_rejected(&self, diag: ClosureCandidateDiag, timing: TimingStats, ratio: f64, icp: &IcpResult) -> ClosureSearchResult {
+    /// A yank-gate rejection; with `closure_commonality` on it keeps its single fit's measurement, so commonality can
+    /// still send it to GNC.
+    pub(crate) fn yank_rejected(&self, diag: ClosureCandidateDiag, timing: TimingStats, icp: &IcpResult) -> ClosureSearchResult {
         let mut result = rejected(diag, "yank_confidence_reject", timing);
-        if self.config.closure_medium_buffer && ratio >= self.config.closure_medium_fraction {
-            let (rotation, translation) = self.measured(&icp.rotation, &icp.translation);
-            result.medium = self.measured_noise(icp).map(|noise| (rotation, translation, icp.inlier_mean_square(), noise));
-        }
         if self.config.closure_commonality {
             let (rotation, translation) = self.measured(&icp.rotation, &icp.translation);
             result.rejected_measurement = self.measured_noise(icp).map(|noise| (rotation, translation, icp.inlier_mean_square(), noise));
@@ -583,7 +576,6 @@ impl GscPgo {
         let ClosureSearchResult {
             mut diag,
             accepted,
-            medium,
             rejected_measurement,
             timing,
         } = result;
@@ -592,12 +584,6 @@ impl GscPgo {
         self.timing.icp_s += timing.icp_s;
         self.timing.extended_icp_s += timing.extended_icp_s;
         self.timing.search_s += timing.search_s;
-        // the medium-loop buffer's loops this one releases (none off, or for a loop that did not pass)
-        let released = if self.config.closure_medium_buffer {
-            self.medium_buffer_admit(&mut diag, medium)
-        } else {
-            Vec::new()
-        };
         // the loops commonality now sends to GNC (none off)
         let common = if self.config.closure_commonality {
             self.commonality_admit(&diag, rejected_measurement)
@@ -614,9 +600,6 @@ impl GscPgo {
         let (source, target) = (diag.source_id, diag.target_id as usize);
         self.record_search(diag);
         self.commit_closure_with_noise(source, target, rotation_offset, translation_offset, score, noise);
-        for release in released {
-            self.commit_released(release);
-        }
         for member in common {
             self.commit_common(member);
         }

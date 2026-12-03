@@ -210,6 +210,8 @@ impl GscPgo {
                     "pressure_scans_fixed_overhead" => &mut suggested.pressure_scans_fixed_overhead,
                     "pressure_scans_per_keyframe" => &mut suggested.pressure_scans_per_keyframe,
                     "pressure_scans_per_closure" => &mut suggested.pressure_scans_per_closure,
+                    "commonality_scans_fixed_overhead" => &mut suggested.commonality_scans_fixed_overhead,
+                    "commonality_scans_per_buffer_loop" => &mut suggested.commonality_scans_per_buffer_loop,
                     _ => continue,
                 };
                 *slot = value;
@@ -230,7 +232,7 @@ impl GscPgo {
             values.into_iter().filter(|v| v.is_finite()).max_by(f64::total_cmp).unwrap_or(f64::NAN)
         };
         let c = &self.config;
-        let groups: [ProfileGroup; 6] = [
+        let groups: [ProfileGroup; 7] = [
             ("fast_match", vec![
                 ("fast_match_scans_fixed_overhead", c.deterministic_config.fast_match_scans_fixed_overhead),
                 ("fast_match_scans_per_keyframe", c.deterministic_config.fast_match_scans_per_keyframe),
@@ -255,6 +257,10 @@ impl GscPgo {
                 ("pressure_scans_fixed_overhead", c.deterministic_config.pressure_scans_fixed_overhead),
                 ("pressure_scans_per_keyframe", c.deterministic_config.pressure_scans_per_keyframe),
                 ("pressure_scans_per_closure", c.deterministic_config.pressure_scans_per_closure),
+            ]),
+            ("commonality", vec![
+                ("commonality_scans_fixed_overhead", c.deterministic_config.commonality_scans_fixed_overhead),
+                ("commonality_scans_per_buffer_loop", c.deterministic_config.commonality_scans_per_buffer_loop),
             ]),
         ];
         groups

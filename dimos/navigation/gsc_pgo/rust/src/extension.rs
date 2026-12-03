@@ -87,7 +87,7 @@ impl PendingExtension {
         );
         timing.extended_icp_s += t0.elapsed().as_secs_f64() - search.debug_io_s.take();
         let Some(extended) = extended else {
-            return search.yank_rejected(diag, timing, ratio, &icp);
+            return search.yank_rejected(diag, timing, &icp);
         };
         // the closure measurement comes from the extended alignment, which saw more of both places
         let (rotation_offset, translation_offset) =
@@ -103,7 +103,6 @@ impl PendingExtension {
         ClosureSearchResult {
             diag,
             accepted: Some((rotation_offset, translation_offset, score, noise)),
-            medium: None,
             rejected_measurement: None,
             timing,
         }

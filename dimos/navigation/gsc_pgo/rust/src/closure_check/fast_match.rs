@@ -307,7 +307,7 @@ impl ClosureSearch {
             || evidence * self.config.closure_extended_icp_max_keyframes as f64 >= single_required;
         // outside the uncertainty range the single scan decides; inside it the match is extended until it does
         if ratio <= low || (ratio < 1.0 && !reachable) {
-            return SearchStage::Done(self.yank_rejected(diag, timing, ratio, &icp));
+            return SearchStage::Done(self.yank_rejected(diag, timing, &icp));
         }
         // a pass stands only with no look-alike place; else the extension weighs each look-alike's own fit and prior from
         // the single scans on (`extended_icp`, step 0), where their fits are charged to the verification estimate
@@ -332,7 +332,6 @@ impl ClosureSearch {
         SearchStage::Done(ClosureSearchResult {
             diag,
             accepted: Some((rotation_offset, translation_offset, score, noise)),
-            medium: None,
             rejected_measurement: None,
             timing,
         })

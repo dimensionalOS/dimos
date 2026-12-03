@@ -20,6 +20,8 @@
     "look_alike_count_scans_per_candidate": 0.0020231882158850854,
     "look_alike_count_scans_per_place_check": 0.00031514213752815594,
     "parallel_fit_width": 18.0,
-    "solve_rounds_power": 0.31163344881504346
+    "solve_rounds_power": 0.31163344881504346,
+    "commonality_scans_fixed_overhead": 0.0002923,
+    "commonality_scans_per_buffer_loop": 4.542e-06
   }
 }

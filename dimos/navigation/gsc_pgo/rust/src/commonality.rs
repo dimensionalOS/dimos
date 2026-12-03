@@ -68,6 +68,7 @@ pub struct Commonality {
     /// Wall seconds in commonality, in all and per judged loop (diagnostics only; no decision reads them).
     pub(crate) seconds: f64,
     pub(crate) call_seconds: Vec<f32>,
+    pub(crate) call_buffer: Vec<u32>,
 }
 
 /// Running sums of a set of strings: count, start sum, end sum, sum of start x end (outer), sum of end x end (outer).
@@ -167,9 +168,9 @@ pub(crate) fn member_shares(starts: &[Vec3], ends: &[Vec3], noise: &Mat3) -> Vec
 
 impl GscPgo {
     /// Commonality's passes, committed loops, wall seconds, and each judged loop's wall seconds (`closure_commonality`).
-    pub fn commonality_stats(&self) -> (usize, usize, f64, &[f32]) {
+    pub fn commonality_stats(&self) -> (usize, usize, f64, &[f32], &[u32]) {
         let c = &self.commonality;
-        (c.passes, c.committed_total, c.seconds, &c.call_seconds)
+        (c.passes, c.committed_total, c.seconds, &c.call_seconds, &c.call_buffer)
     }
     /// Keyframe `k`'s odometry path length from the first keyframe (m).
     fn commonality_arc(&mut self, k: usize) -> f64 {
@@ -259,6 +260,11 @@ impl GscPgo {
         let seconds = started.elapsed().as_secs_f64();
         commonality.seconds += seconds;
         commonality.call_seconds.push(seconds as f32);
+        commonality.call_buffer.push(window.len() as u32);
+        let costs = &self.config.deterministic_config;
+        let estimate =
+            costs.commonality_scans_fixed_overhead + costs.commonality_scans_per_buffer_loop * window.len() as f64;
+        self.record_job_ratio("commonality", seconds, estimate, vec![("buffer_loops", window.len() as f64)]);
         out
     }
     /// Commit a loop commonality admitted like any closure that passed the gate.
