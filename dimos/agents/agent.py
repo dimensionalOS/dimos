@@ -133,6 +133,9 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         self._stop_event = Event()
         self._artifacts = []  # images the tools of the turn in progress returned
         self._http_client = requests.Session()
+        # Reduce errors caused by POST requests failing as the server closes
+        # a keep-alive connection by never reusing the connection.
+        self._http_client.headers["Connection"] = "close"
         self._seq_ids = SequentialIds()
         self._tool_stream_cleanup = None
         self._mcp_url: str | None = None
