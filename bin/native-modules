@@ -595,12 +595,10 @@ def flake_dirs() -> list[str]:
 def _checks_of(build_dir: str) -> frozenset[str] | None:
     """The names under `checks.<system>`, or None if the flake declares none for this system; an eval failure raises."""
     system = current_system()
-    # Read the flake as `nix build path:.` does; builtins.getFlake "path:…" can serve a stale copy.
+    # Read the flake as `nix build .` does; builtins.getFlake can serve a stale copy.
     apply = f'c: if c ? "{system}" then builtins.attrNames c."{system}" else null'
     names = json.loads(
-        _run(
-            ["nix", "eval", "--json", "path:.#checks", "--apply", apply], REPO_ROOT / build_dir
-        ).stdout
+        _run(["nix", "eval", "--json", ".#checks", "--apply", apply], REPO_ROOT / build_dir).stdout
     )
     return None if names is None else frozenset(names)
 
@@ -615,7 +613,8 @@ def check_one(build_dir: str, check: str) -> tuple[str, bool, str]:
             f"{build_dir} declares no {check} check: every flake declares checks.<system>.lint"
             " and checks.<system>.tests, a no-op when there is nothing to run"
         )
-    attr = f"path:.#checks.{current_system()}.{check}"
+    # `.` (the git repo) rather than `path:.`: native/rust's checks read dimos/messages, outside its directory.
+    attr = f".#checks.{current_system()}.{check}"
     _log(f"START: {check} {build_dir}: {attr}")
     _run(["nix", "build", "-L", attr, "--no-link"], REPO_ROOT / build_dir)
     return build_dir, False, f"DONE:  {check} {build_dir}"

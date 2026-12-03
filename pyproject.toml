@@ -776,6 +776,7 @@ module = [
     "cel_expr_python.*",
     "cyclonedds",
     "cyclonedds.*",
+    "lcm_msgs.*",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",

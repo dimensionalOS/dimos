@@ -15,10 +15,9 @@
         pkgs = nixpkgs.legacyPackages.${system};
 
         # dimos-module-macros embeds dimos/messages/*.lcm (its build.rs reads ../../../dimos/messages).
-        src = nix-filter.lib {
+        src = pkgs.lib.fileset.toSource {
           root = ../..;
-          include = [ (nix-filter.lib.inDirectory "native/rust") (nix-filter.lib.inDirectory "dimos/messages") ];
-          exclude = [ "native/rust/target" "native/rust/build" "native/rust/result" ];
+          fileset = pkgs.lib.fileset.unions [ ./. ../../dimos/messages ];
         };
 
         crateOf = name:
@@ -32,7 +31,11 @@
               buildRustCrateForPkgs = cratePkgs: crate:
                 # stabby-macros writes the builder's core count (NUM_JOBS) into its code; one value makes every machine's copy match.
                 (cratePkgs.buildRustCrate.override {
-                  defaultCrateOverrides = cratePkgs.defaultCrateOverrides // { stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; }; };
+                  defaultCrateOverrides = cratePkgs.defaultCrateOverrides // {
+                    stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; };
+                    # Its build.rs reads ../../../dimos/messages, so it builds from the whole tree rather than its own folder.
+                    dimos-module-macros = _: { inherit src; workspace_member = "native/rust/dimos-module-macros"; };
+                  };
                 }) (crate // pkgs.lib.optionalAttrs
                   (mode != null && pkgs.lib.hasPrefix "dimos-module" crate.crateName)
                   ({
