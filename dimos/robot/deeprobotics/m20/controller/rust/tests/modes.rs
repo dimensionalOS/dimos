@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Tap mode and owner mode give the same messages for the same frames: the moving-session cut (joint states,
-//! commands, battery) once as the shim's stream delivers it and once as the owner's Bus hands it over.
+//! Tap mode and owner mode give the same messages for the same moving-session frames.
 
 use m20_controller::publish::frames::FrameHandler;
 use m20_ecan::tap::{read_capture, TapRecord};

@@ -12,19 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The dock sequence against the vendor's on the 2026-11-24 recording (NOS 05:50-05:52 CST: an undock from charging,
-//! the operator driving, a dock, the charge confirmed; ~/datasets/m20/dock_rec_20261124): what charge_manager wrote to
-//! rl_deploy on the wire (/MOTION_STATE, /GAIT, /CHARGE_CMD steer, /BATTERY_CHARGE_ENABLE: RTPS in the NOS DDS
-//! capture) against what [`Docking`] writes, fed what charge_manager was fed: rl_deploy's /MOTION_INFO and
-//! /BATTERY_DATA as they arrived on NOS, the ChargeEnable service calls and obstacle readings as its log has them, and
-//! the dock poses of our detector on the front Airy's sweeps that reflective_column_node processed, at the time it
-//! published each. One 1 kHz tick per ms of the NOS clock.
-//!
-//! Fixtures (tests/fixtures, cut from the recording): dock_rec_20261124_dds.txt.gz (every user DDS sample of
-//! charge_manager and rl_deploy, tools/dds_samples.py), dock_rec_20261124_sweeps.txt.gz (our detector on each sweep
-//! reflective_column_node logged, made and checked against the capture by `sweeps_are_the_detector_on_the_capture`
-//! when ~/datasets/m20/dock_rec_20261124 is present; M20_REGEN=1 rewrites it), charge_manager_20261124_dock_rec.log.gz,
-//! reflective_column_node_20261124.log.gz (the vendor's logs).
+//! [`Docking`] fed charge_manager's inputs from the 2026-11-24 undock and dock writes what charge_manager wrote.
 
 mod common;
 
@@ -39,8 +27,7 @@ use m20_controller::state_machine::State;
 /// What our detector found on a sweep: reflective_column_node's position as ours computes it, and our dock pose.
 type SweepPose = ([f64; 3], DockPose);
 
-/// The replay's tick 0 on the NOS clock (Unix s): charge_manager's charging loop wrote a charge-enable then
-/// (1795470616.210740 on the wire), the last before the undock's request.
+/// Tick 0 (NOS Unix s): charge_manager's last charge-enable on the wire before the undock's request.
 const T0: f64 = 1795470616.21074;
 /// The replay's end: the DDS capture's.
 const T_END: f64 = 1795470712.5;
@@ -71,8 +58,7 @@ fn read_gz(path: &PathBuf) -> String {
 
 // ------------------------------------------------------------------------------------------------- the wire (CDR)
 
-/// One DDS sample: NOS capture time (Unix s), writer GUID (prefix + entity), serialized payload after its 4-byte
-/// encapsulation header (little-endian CDR).
+/// One DDS sample: NOS capture time (Unix s), writer GUID, little-endian CDR payload past its encapsulation header.
 struct Sample {
     t: f64,
     prefix: String,
@@ -109,8 +95,7 @@ fn u32_at(d: &[u8], o: usize) -> u32 {
     u32::from_le_bytes(d[o..o + 4].try_into().unwrap())
 }
 
-/// dr_msgs Steer, MotionState, Gait (a MetaType header: u64 frame_id, i32 sec, u32 nsec, then the value) and
-/// StdMsgInt32 as charge_manager wrote them.
+/// charge_manager's Steer, MotionState, Gait (MetaType header: u64 frame_id, i32 sec, u32 nsec) and StdMsgInt32 writes.
 fn vendor_writes(all: &[Sample]) -> Vec<(f64, Write)> {
     all.iter()
         // after the write at T0 (the replay starts from it)
@@ -146,8 +131,7 @@ fn motion_info(all: &[Sample]) -> Vec<(f64, i32, u32)> {
         .collect()
 }
 
-/// rl_deploy's /BATTERY_DATA as charge_manager's BatteryStatusCallback reads it (mos_detection on, current_detection
-/// off): (time, packs with a battery level, of those with the charge MOS (bit 0) on).
+/// /BATTERY_DATA as BatteryStatusCallback reads it: (time, packs with a level, of those with charge MOS bit 0 on).
 fn battery(all: &[Sample]) -> Vec<(f64, u8, u8)> {
     all.iter()
         .filter(|s| s.prefix == RL_DEPLOY && s.entity == BATTERY_DATA)
@@ -210,9 +194,7 @@ fn numbers(line: &str) -> Vec<f64> {
     out
 }
 
-/// What charge_manager's log has that the replay feeds: the ChargeEnable calls (time, command), the obstacle check's
-/// readings (time, m), the undock's goal from the dock before ("mInitX" while undocking) and its detector service calls
-/// (time each returned).
+/// charge_manager's logged inputs: ChargeEnable calls, obstacle readings (m), the undock's "mInitX" goal, detector calls.
 struct CmLog {
     requests: Vec<(f64, i32)>,
     /// when it took a pose (logged it, or found the dock with it)
@@ -260,8 +242,7 @@ fn cm_log() -> CmLog {
     log
 }
 
-/// One sweep reflective_column_node processed: when its last line was logged (it publishes then), its step 1 time,
-/// and the position it logged ("一次计算--雷达位置": x, y, yaw), if any.
+/// A reflective_column_node sweep: last-line time (when it publishes), step 1 time, logged "雷达位置" (x, y, yaw).
 struct RcSweep {
     t_step1: f64,
     t_done: f64,
@@ -299,8 +280,7 @@ fn rc_log() -> Vec<RcSweep> {
     out
 }
 
-/// When reflective_column_node answered each of charge_manager's service calls (its log's "ServiceCallback 处理完成";
-/// charge_manager has the reply ~0.35 ms later).
+/// Each "ServiceCallback 处理完成" time (charge_manager has the reply ~0.35 ms later).
 fn service_replies() -> Vec<f64> {
     read_gz(&fixture("reflective_column_node_20261124.log.gz"))
         .lines()
@@ -311,8 +291,7 @@ fn service_replies() -> Vec<f64> {
 
 // ------------------------------------------------------------------------------------------------ the dock poses
 
-/// Our detector on one sweep reflective_column_node logged: (its log's step 1 time, capture time, reflective_column_
-/// node's position as ours computes it, our dock pose), Rust's shortest round-trip decimals.
+/// Our detector on a logged sweep: step 1 time, capture time, the vendor position and our dock pose (round-trip decimals).
 #[derive(Debug, Clone, PartialEq)]
 struct Sweep {
     t_step1: f64,
@@ -358,8 +337,7 @@ fn printed(ours: f64, logged: f64) -> bool {
     format!("{ours:.6}").parse::<f64>().unwrap() == logged
 }
 
-/// Our detector's position on every sweep reflective_column_node logged (the committed sweeps) is the one it logged,
-/// as it prints it (%f), and found / not found the same.
+/// On every logged sweep our position prints (%f) as reflective_column_node's, found or not the same.
 #[test]
 fn every_logged_position_is_ours_as_printed() {
     let rc = rc_log();
@@ -387,8 +365,7 @@ fn every_logged_position_is_ours_as_printed() {
     );
 }
 
-/// The detector on the capture (when present) gives the committed sweeps, bit for bit, and reflective_column_node's
-/// logged position on each, as it prints it. M20_REGEN=1 writes them.
+/// The capture (when present) gives the committed sweeps bit for bit (M20_REGEN=1 rewrites them).
 #[test]
 fn sweeps_are_the_detector_on_the_capture() {
     use m20_controller::dock::detector::{Detection, Detector};
@@ -542,8 +519,7 @@ fn ulps(a: f32, b: f32) -> u32 {
     (key(a) as i64 - key(b) as i64).unsigned_abs() as u32
 }
 
-/// The replay: Docking fed the recorded inputs at their NOS times, one tick per ms from T0; its writes with their times.
-/// `start_point`: the undock's goal from the dock before the recording.
+/// Docking's timed writes, fed the recorded inputs one tick per ms from T0, `start_point` the undock's goal.
 fn replay(start_point: [f32; 3]) -> Vec<(f64, Write)> {
     replay_traced(start_point).0
 }
@@ -569,10 +545,7 @@ fn replay_traced(
         .0;
     let mut docking = Docking::new(&cfg, true, Some(&vendor));
     docking.record_writes();
-    // charging since the dock before the recording: its start point as the undock logs it, restoring rl_control on
-    // basic_stair (0x3003, "mInitRobotGaitStatus_ :0x3003")
-    // replay-only input: charge_manager's state from a dock before the recording (that run's mInit and
-    // mInitRobotGaitStatus_ 0x3003, from its log); the recording's own dock derives ours (its test below)
+    // replay-only: charging from a dock before the recording (its logged mInit and mInitRobotGaitStatus_ 0x3003)
     docking.resume_charging(start_point, (17, 0x3003));
     let tick_of = |t: f64| ((t - T0) * 1000.0).ceil().max(0.0) as u64;
     let mut view = View::default();
@@ -593,8 +566,7 @@ fn replay_traced(
     if let Some(&(_, s, g)) = infos.iter().rev().find(|i| i.0 <= T0) {
         set_view(&mut view, s, g);
     }
-    // the poses: each found sweep, when charge_manager took it (logged it), else when reflective_column_node logged
-    // its last line for it (published it)
+    // each found sweep's pose when charge_manager logged it, else when reflective_column_node published it
     let poses: Vec<(u64, DockPose)> = sweeps
         .iter()
         .zip(&rc)
@@ -689,9 +661,7 @@ fn steers_off(ours: &[(f64, Write)], theirs: &[(f64, Write)]) -> usize {
         .count()
 }
 
-/// The undock's goal (the start point of the dock before the recording, charge_manager's f32) is in its log only to 6
-/// decimals: of the f32 x values that print as logged, the one the undock's steers imply (fewest steers off). Its y and
-/// yaw enter only steers clamped at their limits here.
+/// The logged (6-decimal) goal's f32 x that fewest undock steers miss; y and yaw only reach clamped steers here.
 fn start_point(theirs: &[(f64, Write)]) -> [f32; 3] {
     let logged = cm_log().start_point;
     let mut best = (usize::MAX, logged);
@@ -713,8 +683,7 @@ fn start_point(theirs: &[(f64, Write)]) -> [f32; 3] {
     best.1
 }
 
-/// The dock confirms the charge on the tick charge_manager did ("获取电流成功，上桩成功") and is charging on its tick
-/// ("state:1 -> 2", after its detector's close).
+/// The charge is confirmed ("上桩成功") and charging ("state:1 -> 2") on charge_manager's ticks.
 #[test]
 fn the_charge_is_confirmed_on_charge_managers_tick() {
     let theirs = vendor_writes(&samples());
@@ -725,8 +694,7 @@ fn the_charge_is_confirmed_on_charge_managers_tick() {
         .find(|l| l.contains("获取电流成功"))
         .and_then(log_time)
         .unwrap();
-    // the charge check ends (ConfirmCharge left, for the detector's close) on charge_manager's tick; charging (its
-    // charging loop) once the detector replied, as charge_manager's state 1 -> 2
+    // ConfirmCharge ends on charge_manager's tick; charging starts once the detector replied (its state 1 -> 2)
     let left: Vec<f64> = phases
         .windows(2)
         .filter(|w| w[0].1 == Phase::ConfirmCharge)
@@ -796,8 +764,7 @@ fn the_dock_and_undock_write_what_charge_manager_wrote() {
         }
         panic!("write {i} differs");
     }
-    // every write the same, in the same order (steers within 4 f32 ULPs); now the times: each within 1 ms of the
-    // vendor's (its 1 ms cycle)
+    // same writes in order (steers within 4 ULPs); now each time within the vendor's 1 ms cycle
     let mut table: std::collections::BTreeMap<Kind, (usize, f64, u32, f64)> = Default::default();
     for (i, ((ta, a), (tb, b))) in ours.iter().zip(&theirs).enumerate() {
         let e = table.entry(kind(a)).or_default();
@@ -828,8 +795,7 @@ fn log_text() -> String {
     read_gz(&fixture("charge_manager_20261124_dock_rec.log.gz"))
 }
 
-/// The recording's own dock derives the start point charge_manager logged ("mInitX:0.906093,mInitY:-0.001405,
-/// mInitYaw:-0.058511"), from the poses alone.
+/// The recording's dock derives charge_manager's logged start point (mInitX 0.906093) from the poses alone.
 #[test]
 fn the_dock_derives_charge_managers_start_point() {
     let theirs = vendor_writes(&samples());

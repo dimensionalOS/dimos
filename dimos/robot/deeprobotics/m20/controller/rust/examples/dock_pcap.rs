@@ -12,12 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The dock detector on a recorded capture of the front Airy (tcpdump of its MSOP / DIFOP multicast), one JSON line
-//! per sweep: capture time, found, the robot in the dock frame (out from the posts m, y m, yaw rad), the posts'
-//! spacing and reflective_column_node's own position (x, y, yaw). Compare with charge_manager's log by
-//! dimos/simulation/m20_policy_sim/dock_compare.py, or with reflective_column_node's by tests/vendor_replay.rs.
-//!
-//!     cargo run --release --example dock_pcap -- CAPTURE.pcap > sweeps.jsonl
+//! The dock detector on a front-Airy pcap, one JSON line per sweep (for dock_compare.py): `dock_pcap -- CAPTURE.pcap`
 
 use m20_controller::dock::detector::{Detection, Detector};
 use robosense_airy::{Decoder, DecoderConfig};
@@ -46,7 +41,9 @@ fn main() -> anyhow::Result<()> {
     });
     for g in datagrams.iter().filter(|g| g.dst == FRONT_GROUP) {
         if g.dst_port == FRONT_DIFOP {
-            let _ = decoder.decode_difop(&g.payload);
+            if let Err(e) = decoder.decode_difop(&g.payload) {
+                eprintln!("dock_pcap: bad DIFOP packet: {e}");
+            }
             continue;
         }
         if g.dst_port != FRONT_MSOP {

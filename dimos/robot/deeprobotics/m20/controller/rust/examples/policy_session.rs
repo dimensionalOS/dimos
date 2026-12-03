@@ -12,15 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Every policy step of a recorded session against rl_deploy's, closed loop (each runner's last action is its own
-//! previous output): the runners fed what rl_deploy's were (the ECAN reply before the step, the IMU as
-//! RLControlState::UpdateRobotObservation held it, the accelerometer through its 20-tick mean), rl_control entries and
-//! gait switches as rl_deploy runs them (OnEnter / OnExit), their leg motor targets and wheel velocity commands against
-//! what rl_deploy sent. Within Tolerance (env knobs), per runner; every step that misses is written to OUT (tsv).
-//!
-//!     M20_ONNXRUNTIME=libonnxruntime.so.1.20.0 cargo run --release --example policy_session -- SESSION.bin [OUT.tsv]
-//!
-//! SESSION.bin: tools/policy_steps.py session. --teacher: rl_deploy's previous action as the last action instead.
+//! A session's policy steps, closed loop, against rl_deploy's targets: `policy_session -- SESSION.bin [OUT.tsv]`
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -91,7 +83,7 @@ fn ulps(a: f32, b: f32) -> u32 {
     (key(a) as i64 - key(b) as i64).unsigned_abs() as u32
 }
 
-/// A match: within `micro` millionths, or `ulps` f32 steps (the float differences of the same math done in another order).
+/// Within `micro` millionths or `ulps` f32 steps (same math, another order).
 #[derive(Clone, Copy)]
 struct Tolerance {
     micro: i64,

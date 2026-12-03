@@ -12,17 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Does any command make the robot freak out? The controller and its policies (lockstep, one tick of latency) against
-//! the MuJoCo sim (server.py): every gait code to every other from each start state, every motion command at those
-//! moments, rapid toggles, out-of-range / NaN / inf commands, stale commands and usage-mode changes, each scored on
-//! falls, faults, joint-limit contact, target jumps, torque saturation, body rate and policy-clamp hits.
-//!
-//! `cargo test --release --test robustness -- --ignored matrix --nocapture` writes ROBUSTNESS.tsv.gz (one row per case).
-//! M20_ROBUSTNESS_FILTER (comma-separated substrings of the case name) narrows it; M20_ROBUSTNESS_FULL=1 starts every
-//! case from lying (stand-up, the 0x1001 stand-in, basic_flat) instead of standing on navi_charge, for validation;
-//! M20_ROBUSTNESS_VENDOR=1 runs rl_deploy's behavior (Config::rl_deploy); M20_ROBUSTNESS_WORKERS sets the parallel
-//! sims; M20_ROBUSTNESS_OUT the table's path. The regression tests below run the cases the controller once failed. Needs the extracted policies and a sim Python (M20_SIM_PYTHON); skips
-//! otherwise.
+//! Does any command make the sim robot freak out? `matrix` writes ROBUSTNESS.tsv.gz (M20_ROBUSTNESS_* knobs below).
 
 mod common;
 
@@ -42,9 +32,7 @@ use m20_controller::runner::joint_limits;
 use m20_controller::state_machine::{Controller, State};
 use m20_controller::types::{JointCommand, Target, UserCommand};
 
-// ------------------------------------------------------------------------------------------------- what is a freak-out
-// The calm runs' extremes (family "baseline": every runner standing and walking at each start state's speed) set these
-// with margin; ROBUSTNESS.md lists the baseline values.
+// what is a freak-out: the calm "baseline" runs' extremes plus margin (ROBUSTNESS.md lists them)
 
 /// a held body tilted past this (rad) has fallen over
 const FALL_TILT_RAD: f64 = 1.0;
@@ -52,8 +40,7 @@ const FALL_TILT_RAD: f64 = 1.0;
 const STUMBLE_TILT_DEG: f64 = 30.0;
 /// a joint this close to its range (rad) is on its stop
 const LIMIT_MARGIN_RAD: f64 = 0.01;
-/// a leg position target moving more than this between two ticks (rad) is a jump: walking at the full command the
-/// policies' own steps reach 1.2 rad (basic_flat, axes (1, -1, 1)), a calm walk 0.6
+/// a leg target moving more than this per tick (rad) is a jump (a full-command walk reaches 1.2, a calm one 0.6)
 const JUMP_RAD: f64 = 1.5;
 /// a leg joint torque-saturated for this long in a row (ms) is a struggle
 const SATURATION_MS: u64 = 100;
@@ -230,8 +217,7 @@ fn full_mode() -> bool {
     std::env::var("M20_ROBUSTNESS_FULL").is_ok_and(|v| v == "1")
 }
 
-/// The setup to standing in gait `a`: forced navi_charge (or, in full mode, the lying setup's stand-up and stand-in),
-/// `a` at 1 s.
+/// Standing in gait `a` at 1 s, from forced navi_charge (full mode: from lying).
 fn standing(a: u32) -> (Script, Setup) {
     let full = full_mode();
     let mut s = Script::new(0.0);
