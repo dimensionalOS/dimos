@@ -1574,7 +1574,7 @@ impl Controller {
         let wheels = JointSet::Wheels.indices();
         if zc.cancel_wheel_drift {
             let mean = wheels.iter().map(|&i| c.dq[i]).sum::<f64>() / wheels.len() as f64;
-            for &i in &wheels {
+            for &i in wheels {
                 c.dq[i] -= mean;
             }
         }
