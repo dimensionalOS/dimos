@@ -65,6 +65,10 @@ pub struct ShadowConfig {
     pub dds_port_range: [u16; 2],
     /// cycles held for processing at most; past it the oldest are dropped (counted) so memory stays bounded
     pub max_pending_cycles: usize,
+    /// sample ids remembered for dropping the duplicates (each sample reaches a few readers within microseconds)
+    pub dedup_window: usize,
+    /// the log file's write buffer (bytes)
+    pub write_buffer_bytes: usize,
     pub imu_sample_bytes: usize,
     pub command_writers: Vec<CommandWriter>,
     pub command_timeout_s: f64,

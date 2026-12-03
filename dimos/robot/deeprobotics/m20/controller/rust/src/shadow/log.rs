@@ -85,6 +85,7 @@ pub struct Logger {
     file_bytes: u64,
     max_total: u64,
     buf: Vec<u8>,
+    write_buffer_bytes: usize,
 }
 
 impl Logger {
@@ -93,6 +94,7 @@ impl Logger {
         header_json: &serde_json::Value,
         file_mb: u64,
         max_total_mb: u64,
+        write_buffer_bytes: usize,
     ) -> Result<Logger> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let json = serde_json::to_vec(header_json)?;
@@ -107,6 +109,7 @@ impl Logger {
             file_bytes: file_mb.saturating_mul(1 << 20),
             max_total: max_total_mb.saturating_mul(1 << 20),
             buf: Vec::with_capacity(RECORD_SIZE),
+            write_buffer_bytes,
         })
     }
 
@@ -121,7 +124,7 @@ impl Logger {
             n += 1;
             path = self.dir.join(format!("{t_ns}_{n}.m20shadow"));
         }
-        let mut f = BufWriter::with_capacity(1 << 20, File::create(&path)?);
+        let mut f = BufWriter::with_capacity(self.write_buffer_bytes, File::create(&path)?);
         f.write_all(&self.header)?;
         self.file = Some(f);
         self.written = 0;
@@ -200,7 +203,7 @@ mod tests {
     fn rotation_in_the_same_ns_keeps_the_earlier_file() {
         let dir = std::env::temp_dir().join(format!("m20shadow_log_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut log = Logger::new(&dir, &serde_json::json!({}), 0, 1 << 20).unwrap();
+        let mut log = Logger::new(&dir, &serde_json::json!({}), 0, 1 << 20, 1 << 20).unwrap();
         let s = RobotState::default();
         let c = JointCommand::default();
         for _ in 0..3 {

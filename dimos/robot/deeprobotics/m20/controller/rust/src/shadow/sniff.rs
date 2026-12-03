@@ -95,12 +95,10 @@ fn u32_at(d: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-/// Sample ids remembered for duplicate drops (each sample reaches a few readers within microseconds).
-const DEDUP_WINDOW: usize = 4096;
-
 pub struct Parser {
     imu_port: u16,
     imu_bytes: usize,
+    dedup_window: usize,
     writers: Vec<([u8; 4], CommandWriter)>,
     seen_imu: HashSet<(u32, u32)>,
     seen_steer: HashSet<([u8; 4], [u8; 8])>,
@@ -116,6 +114,7 @@ impl Parser {
         Ok(Parser {
             imu_port: cfg.imu_port,
             imu_bytes: cfg.imu_sample_bytes,
+            dedup_window: cfg.dedup_window,
             writers,
             seen_imu: HashSet::new(),
             seen_steer: HashSet::new(),
@@ -146,7 +145,7 @@ impl Parser {
                 }
                 let stamp = (sec, nsec);
                 if self.seen_imu.insert(stamp) {
-                    if self.seen_imu.len() > DEDUP_WINDOW {
+                    if self.seen_imu.len() > self.dedup_window {
                         self.seen_imu.clear();
                         self.seen_imu.insert(stamp);
                     }
@@ -165,7 +164,7 @@ impl Parser {
             if data.len() < 24 || !self.seen_steer.insert((entity, sn)) {
                 continue;
             }
-            if self.seen_steer.len() > DEDUP_WINDOW {
+            if self.seen_steer.len() > self.dedup_window {
                 self.seen_steer.clear();
             }
             let f = f32s(&data[20..]);
