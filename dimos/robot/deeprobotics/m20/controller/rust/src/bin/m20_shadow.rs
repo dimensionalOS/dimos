@@ -95,7 +95,7 @@ fn parse_args() -> Result<Args> {
     let mut a = Args {
         config: PathBuf::from("m20_controller.toml"),
         shadow: PathBuf::from("shadow.toml"),
-        policies: policy_dir(&std::env::var("M20_POLICY_DIR").unwrap_or_default()),
+        policies: policy_dir(""),
         session: None,
         log: None,
     };

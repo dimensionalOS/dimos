@@ -114,7 +114,7 @@ fn main() -> Result<()> {
     );
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut config = manifest.join("m20_controller.toml");
-    let mut policies = policy_dir(&std::env::var("M20_POLICY_DIR").unwrap_or_default());
+    let mut policies = policy_dir("");
     while let Some(flag) = args.next() {
         let value = args
             .next()
