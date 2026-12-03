@@ -144,8 +144,8 @@ class SpawnPoint:
     """A spawn point: its frame (its prim path without the leading "/") and the box it accepts, in its own frame."""
 
     frame: str
-    low: tuple[float, float, float]
-    high: tuple[float, float, float]
+    low: tuple[float, ...]
+    high: tuple[float, ...]
 
     @property
     def name(self) -> str:
@@ -159,18 +159,13 @@ def register_spawn_schema() -> None:
     Plug.Registry().RegisterPlugins(str(_SCHEMA))
 
 
-def is_spawn_point(prim: Prim) -> bool:
-    """Whether ``prim`` applies DimosSpawnAPI, whether or not the schema was registered in time."""
-    return applies_api(prim, SPAWN_API)
-
-
 def spawn_points(stage: Stage) -> list[SpawnPoint]:
     """Every spawn point of ``stage``, each with the volume its guide children bound."""
     pxr = load_pxr()
     cache = pxr.UsdGeom.BBoxCache(pxr.Usd.TimeCode.Default(), [pxr.UsdGeom.Tokens.guide])
     points = []
     for prim in stage.Traverse():
-        if not is_spawn_point(prim):
+        if not applies_api(prim, SPAWN_API):
             continue
         volumes = [
             child
@@ -188,7 +183,9 @@ def spawn_points(stage: Stage) -> list[SpawnPoint]:
             box.UnionWith(cache.ComputeRelativeBound(volume, prim).ComputeAlignedRange())
         points.append(
             SpawnPoint(
-                str(prim.GetPath())[1:], _float_triple(box.GetMin()), _float_triple(box.GetMax())
+                str(prim.GetPath())[1:],
+                tuple(map(float, box.GetMin())),
+                tuple(map(float, box.GetMax())),
             )
         )
     return points
@@ -252,8 +249,10 @@ def check_spawn_fits(root_usd: str, mounted: Sequence[tuple[str, str]]) -> None:
             continue
         low, high = size
         if any(
-            low[i] < spot.low[i] - _FIT_SLACK or high[i] > spot.high[i] + _FIT_SLACK
-            for i in range(3)
+            low_i < spot_low - _FIT_SLACK or high_i > spot_high + _FIT_SLACK
+            for low_i, high_i, spot_low, spot_high in zip(
+                low, high, spot.low, spot.high, strict=True
+            )
         ):
             too_big.append(
                 f"{frame}: takes {_box(spot.low, spot.high)}, what is mounted there spans {_box(low, high)}"
@@ -275,10 +274,6 @@ def _bound(pxr: Pxr, usd: str) -> tuple[tuple[float, ...], tuple[float, ...]] | 
     if box.IsEmpty():
         return None
     return tuple(box.GetMin()), tuple(box.GetMax())
-
-
-def _float_triple(vector: Any) -> tuple[float, float, float]:
-    return float(vector[0]), float(vector[1]), float(vector[2])
 
 
 def _box(low: Iterable[float], high: Iterable[float]) -> str:

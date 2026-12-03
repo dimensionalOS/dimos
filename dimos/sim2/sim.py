@@ -59,6 +59,8 @@ PATH = "path"
 REFUSED = "refused"
 _BODY = "_body"
 _JOINT = "_joint"
+# What a joint's state holds, in order.
+_JOINT_STATE = ("position", "velocity", "effort")
 
 
 def cbor_key_value(entity: int, key: str, value: Any) -> CborKeyValue:
@@ -309,8 +311,10 @@ class WorldMirror:
         with self.lock:
             members = [self.entities[i] for i in self.joint_ids(robot) if i in self.entities]
             names = [m.path.removeprefix(f"{robot}/") for m in members]
-            rows = [m.joint if m.joint is not None else np.zeros(3) for m in members]
-        return names, np.array(rows, dtype=np.float64).reshape(-1, 3)
+            rows = [
+                m.joint if m.joint is not None else np.zeros(len(_JOINT_STATE)) for m in members
+            ]
+        return names, np.array(rows, dtype=np.float64).reshape(-1, len(_JOINT_STATE))
 
     async def ready(self) -> None:
         """Until it has a frame of the world, taking the world as it is if its first frame went out before it listened."""
@@ -341,7 +345,7 @@ async def _sleep_until(due: float) -> None:
     """Until wall time ``due``, in short sleeps (macOS lets a background process's sleep overrun by several times its length), yielding to the loop at least once so a loop that is behind never starves the loop's other tasks."""
     await asyncio.sleep(0)
     while (remaining := due - time.time()) > 0:
-        await asyncio.sleep(min(max(remaining / 8, 0.0005), 0.5))
+        await asyncio.sleep(remaining / 8)
 
 
 # The robots in a world.
