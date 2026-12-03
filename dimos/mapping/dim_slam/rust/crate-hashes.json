@@ -1,9 +1,7 @@
 {
-  "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#dim_slam@0.1.0": "sha256-LhwHAmb3I8RqJXCS9BScRhZ9yRkoJi8IkfOAIOePnRg=",
+  "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#dim_slam@0.1.0": "sha256-1k7BlI/MxP22vkwJL8yeqe2hA/gDHLVL1FNPHiy6JVo=",
   "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#dimos-lcm@0.1.0": "sha256-GGkx4Mn6NYP6KZecmoRLKGWIih/+y8OgNn12DeXX6n8=",
   "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#lcm-msgs@0.1.0": "sha256-GGkx4Mn6NYP6KZecmoRLKGWIih/+y8OgNn12DeXX6n8=",
   "git+https://github.com/dimensionalOS/dimos?rev=294473c5908e78de0402e62b5f3c8e6882d7a470#dimos-module-macros@0.1.0": "sha256-ge9nmnJca2lm40MkO9M89BiSvpMI1jzCMl2FCasdF48=",
-  "git+https://github.com/dimensionalOS/dimos?rev=294473c5908e78de0402e62b5f3c8e6882d7a470#dimos-module@0.1.0": "sha256-ge9nmnJca2lm40MkO9M89BiSvpMI1jzCMl2FCasdF48=",
-  "git+https://github.com/jeff-hykin/usd-hardware-compose-rust?rev=32a9e572c72d88a03f738ed4fa50a37d9d49f122#usd-hardware-compose@0.1.0": "sha256-LPz3MzD/69lBrSi+E7NiW5iKmzcwCbynt+kVB20rdK8=",
-  "git+https://github.com/jeff-hykin/usd-point-mask-rust?rev=39b8614909899dab0c33462f4cd2a1a0381efa51#usd-point-mask@0.1.0": "sha256-KjeyeKbZWm7B0reIeUMzjQBq8RT6dfWIAExKXnz9GYw="
+  "git+https://github.com/dimensionalOS/dimos?rev=294473c5908e78de0402e62b5f3c8e6882d7a470#dimos-module@0.1.0": "sha256-ge9nmnJca2lm40MkO9M89BiSvpMI1jzCMl2FCasdF48="
 }
