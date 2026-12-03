@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Robot state in, joint commands out, operator commands; all in robot joint order
-//! (fl, fr, hl, hr x hipx, hipy, knee, wheel).
+//! Robot state in, joint commands out, operator commands; robot joint order (fl, fr, hl, hr x hipx, hipy, knee, wheel).
 
 use std::collections::BTreeMap;
 
@@ -36,11 +35,9 @@ pub struct RobotState {
     pub height_map: Option<Vec<f64>>,
     /// seconds, monotonic, from the hardware
     pub stamp: f64,
-    /// the IMU's own roll / pitch / yaw (degrees, f32) when the source has them (yesense's ImuData): the gravity
-    /// observation is then rl_deploy's f32 rotation of them ([`vendor_projected_gravity`]), not `quat`'s
+    /// yesense's roll / pitch / yaw (deg) if present: gravity then comes from [`vendor_projected_gravity`], not `quat`
     pub imu_rpy_deg: Option<[f32; 3]>,
-    /// the drivers' status words and motor / driver temperatures (deg C) when the source has them (the motor bus):
-    /// rl_deploy's SafeController faults on them
+    /// the drivers' status words and temperatures (deg C) from the motor bus, which rl_deploy's SafeController checks
     pub drivers: Option<Drivers>,
     /// how old the IMU sample in this state is (s), when the source knows
     pub imu_age_s: Option<f64>,
@@ -99,8 +96,7 @@ pub struct UserCommand {
     /// force a runner by name (for runners no gait code selects)
     #[serde(default)]
     pub runner: Option<String>,
-    /// counts the operator's motion and gait commands: a change says this command asks for a new target or gait
-    /// (velocity-only commands keep it), which is what cancels a docking sequence
+    /// counts motion / gait commands (not velocity-only ones); a change cancels a docking sequence
     #[serde(default)]
     pub motion_seq: u64,
     /// counts gait commands: a gait sent again (same code) is a new write into rl_deploy's gait slot
@@ -135,10 +131,7 @@ pub fn projected_gravity(q: &[f64; 4]) -> [f64; 3] {
     [-r[2][0], -r[2][1], -r[2][2]]
 }
 
-/// rl_deploy's gravity observation from yesense's roll / pitch / yaw (degrees), in its f32 arithmetic:
-/// EcanHardwareInterface::HandlerIMU's radians f32(f64(f32(deg / 180)) x pi); RLControlState::UpdateRobotObservation's
-/// Eigen AngleAxis(yaw, Z) x AngleAxis(pitch, Y) x AngleAxis(roll, X) (glibc sincosf of half angles, its NEON quaternion
-/// product with fused multiply-adds) and toRotationMatrix; the runners' R^T (0, 0, -1) = -(R20, R21, R22).
+/// rl_deploy's gravity from yesense's roll / pitch / yaw (deg), bit for bit (Eigen ZYX AngleAxis product, NEON FMAs).
 pub fn vendor_projected_gravity(rpy_deg: [f32; 3]) -> [f32; 3] {
     let rad = |d: f32| ((d / 180.0) as f64 * std::f64::consts::PI) as f32;
     let [r, p, y] = rpy_deg.map(rad);
@@ -200,12 +193,13 @@ pub fn tilt(q: &[f64; 4]) -> f64 {
     (-projected_gravity(q)[2]).clamp(-1.0, 1.0).acos()
 }
 
-/// rl_deploy's accelerometer filter (RLControlState::UpdateRobotObservation, every rl_control tick): each tick's
-/// sample into a 20-slot ring (zeros at start), the observation is the ring's mean, in f32: Eigen's sum over the slots
-/// in ring order (four lanes, two accumulators, then the lanes pairwise) / 20.
+/// rl_deploy's accelerometer ring length
+const ACCEL_RING: usize = 20;
+
+/// rl_deploy's accelerometer filter: the mean of a 20-slot ring (zeros at start), summed in Eigen's f32 lane order.
 #[derive(Debug, Clone, Default)]
 pub struct AccelAverage {
-    ring: [[f32; 20]; 3],
+    ring: [[f32; ACCEL_RING]; 3],
     next: usize,
 }
 
@@ -215,7 +209,7 @@ impl AccelAverage {
         for (c, ring) in self.ring.iter_mut().enumerate() {
             ring[self.next] = accel[c] as f32;
         }
-        self.next = (self.next + 1) % 20;
+        self.next = (self.next + 1) % ACCEL_RING;
         let mut out = [0.0; 3];
         for (c, v) in self.ring.iter().enumerate() {
             let lanes = |a: usize| [v[a], v[a + 1], v[a + 2], v[a + 3]];
@@ -226,7 +220,7 @@ impl AccelAverage {
             p1 = add(p1, lanes(12));
             p0 = add(p0, p1);
             p0 = add(p0, lanes(16));
-            out[c] = (((p0[0] + p0[1]) + (p0[2] + p0[3])) / 20.0) as f64;
+            out[c] = (((p0[0] + p0[1]) + (p0[2] + p0[3])) / ACCEL_RING as f32) as f64;
         }
         out
     }

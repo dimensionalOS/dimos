@@ -311,7 +311,13 @@ pub fn motion_items(r: &RobotView) -> MotionItems<'static> {
             remain_mile: 0.0,
         },
         motors: PerJoint {
-            values: std::array::from_fn(|i| if i % 4 == 3 { r.dq[i] } else { r.q[i] }),
+            values: std::array::from_fn(|i| {
+                if crate::config::is_wheel(i) {
+                    r.dq[i]
+                } else {
+                    r.q[i]
+                }
+            }),
             suffix: "",
         },
     }

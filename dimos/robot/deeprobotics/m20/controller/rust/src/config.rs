@@ -20,7 +20,17 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
-pub const JOINTS: usize = 16;
+pub const LEGS: usize = 4;
+/// hipx, hipy, knee, wheel
+pub const JOINTS_PER_LEG: usize = 4;
+pub const JOINTS: usize = LEGS * JOINTS_PER_LEG;
+/// the joints that are not wheels
+pub const LEG_JOINTS: usize = LEGS * (JOINTS_PER_LEG - 1);
+
+/// Whether joint `i` (robot order) is a wheel, the last of each leg.
+pub fn is_wheel(i: usize) -> bool {
+    i % JOINTS_PER_LEG == JOINTS_PER_LEG - 1
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
@@ -145,8 +155,7 @@ pub struct AlignConfig {
 /// How the policies are evaluated.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Inference {
-    /// the ONNX Runtime library (libonnxruntime.so) to run them with, as rl_deploy does (its numerics to the bit),
-    /// when it is there (rl_deploy's own on AOS); missing or empty: tract. $M20_ONNXRUNTIME overrides.
+    /// libonnxruntime.so to run them bit-exact with rl_deploy (missing or empty: tract; $M20_ONNXRUNTIME overrides)
     #[serde(default)]
     pub onnxruntime: String,
 }
@@ -156,8 +165,7 @@ pub struct Robot {
     pub joint_names: Vec<String>,
     pub joint_lower: Vec<f64>,
     pub joint_upper: Vec<f64>,
-    /// rl_deploy's PolicyRunnerBase::limit_goal_pos_vel ranges (f32, per joint, robot order): hip / knee position
-    /// targets and wheel velocity targets
+    /// rl_deploy's limit_goal_pos_vel ranges (f32, robot order): hip / knee positions, wheel velocities
     pub policy_limit_lower: Vec<f64>,
     pub policy_limit_upper: Vec<f64>,
     /// limit_goal_pos_vel widens the hipx range by this fraction of its width at each end
@@ -182,12 +190,10 @@ pub struct Robot {
 pub struct Timing {
     pub control_hz: f64,
     pub policy_decimation: u64,
-    /// stand-up / lie-down time as rl_deploy keeps it: the hardware stamp (s since the bus opened) cast to f32, now
-    /// minus entry (its splines step at the f32 resolution of that stamp); false: control ticks
+    /// stand-up / lie-down time as rl_deploy's f32 hardware stamp minus entry (steps at its resolution); false: ticks
     #[serde(default)]
     pub f32_state_clock: bool,
-    /// true: that f32 is rl_deploy's seconds since start, so the splines coarsen with uptime (1/16 s steps after 6 days,
-    /// its stand-up / lie-down stutter); false: seconds since the state's entry, the same arithmetic without the steps
+    /// true: that f32 counts from start, so splines coarsen with uptime (rl_deploy's stutter); false: from state entry
     #[serde(default)]
     pub f32_state_clock_from_start: bool,
     /// ours: the gait clocks' f32 counters restart at each period's wrap (rl_deploy's grows, losing f32 resolution)
@@ -716,19 +722,14 @@ pub struct Ecan {
     pub enable_control_word: u16,
     pub kp_scale: f64,
     pub kd_scale: f64,
-    // controller joint angle = direction * (motor angle - offset), hips and knees wrapped into (-pi, pi]; defaults are
-    // the vendor calibration (m20-ecan `Calibration::m20`), checked on the robot through a stand-up
+    // joint = direction * (motor - offset), hips / knees wrapped to (-pi, pi]; defaults: vendor calibration
     pub position_offset: Vec<f64>,
     pub direction: Vec<f64>,
-    // send the BMS charge-enable request (0xb3) when m20-battery's rule asks, in place of the next joint commands
-    // (rl_deploy's way); off by default
+    // send the BMS charge-enable request (0xb3) in place of the next joint commands, as rl_deploy does
     pub charge_enable: bool,
-    // backend "bus" only: let commands carrying kp / kd onto the motor bus. Off (the default) every such command goes
-    // out as rl_deploy's sitting command (all gains zero), so the controller cannot move the robot. Never turn it on
-    // on the robot without an operator's go.
+    // bus only: let kp / kd onto the motor bus (off: all gains zero, it cannot move); needs an operator's go on a robot
     pub allow_gains: bool,
-    // backend "bus" only: stream every frame sent and received here, in the ecan_tap.so shim's format, so the dimos
-    // controller module (tap mode) publishes joint state and batteries as it does beside rl_deploy; empty = off
+    // bus only: stream every frame here in ecan_tap.so's format so the module's tap mode publishes; empty = off
     pub tap_socket: String,
 }
 
@@ -925,7 +926,7 @@ impl Config {
             }
             tile(&r.kp, JOINTS).with_context(|| format!("runner {name} kp"))?;
             tile(&r.kd, JOINTS).with_context(|| format!("runner {name} kd"))?;
-            tile(&r.action.leg_scale, 12)
+            tile(&r.action.leg_scale, LEG_JOINTS)
                 .with_context(|| format!("runner {name} action.leg_scale"))?;
             if let Some(g) = &r.gait_clock {
                 let gains = [g.frequency, g.wz_gain, g.vx_gain, g.vy_gain];

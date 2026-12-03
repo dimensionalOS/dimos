@@ -12,15 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The eth1 motor bus (ECAN) wire format as pure byte codecs: no sockets, nothing that can reach the bus. The
-//! sending backend (hardware::ecan, feature "ecan") and the passive shadow (feature "shadow") both build on this.
-//!
-//! One raw Ethernet frame (ethertype 0x4452) per 1 ms tick: a 10-byte header and 16 x 24-byte JointUnit commands;
-//! the board answers ~250 us later with 40 bytes of (unused, zero) IMU data and 16 JointUnit states.
+//! The eth1 motor bus (ECAN) wire format as pure byte codecs (no sockets), shared by hardware::ecan and the shadow.
 
 use anyhow::{bail, Result};
 
-use crate::config::{tile, Ecan, JOINTS};
+use crate::config::{is_wheel, tile, Ecan, JOINTS, JOINTS_PER_LEG, LEGS};
 use crate::types::{JointCommand, RobotState};
 
 // protocol constants of the ECAN wire format (decoded from captures, scratchpad ecan/NOTES.md and SPEC.md)
@@ -34,8 +30,7 @@ pub const CODE_STATE: u8 = 0x21;
 pub const B3_COMMAND: u8 = 1;
 pub const STATE_IMU_BYTES: usize = 40;
 
-/// The vendor calibration (DeepRoboticsLab/sdk_deploy m20_interface.hpp init_pos_offset, as m20-ecan has it):
-/// URDF angle = motor angle x direction + offset; per joint fl, fr, hl, hr x hipx, hipy, knee, wheel.
+/// sdk_deploy's init_pos_offset (deg): URDF angle = motor angle x direction + offset, robot order.
 pub const VENDOR_OFFSET_DEG: [f64; JOINTS] = [
     -25., -131., 160., 0., 25., -131., 160., 0., -25., 131., -160., 0., 25., 131., -160., 0.,
 ];
@@ -51,8 +46,7 @@ pub fn vendor_calibration() -> (Vec<f64>, Vec<f64>) {
     (offset, VENDOR_DIRECTION.to_vec())
 }
 
-/// rl_deploy's joint angle from a motor angle (EcanHardwareInterface::Handler, its FMA): f32(deg / 180 x pi +
-/// motor x direction), the sum in f64; hips and knees left as they are (rl_deploy does not wrap them).
+/// rl_deploy's joint angle from a motor angle (EcanHardwareInterface::Handler's FMA, unwrapped), bit for bit.
 pub fn vendor_joint_position(i: usize, motor: f32) -> f32 {
     let deg = VENDOR_OFFSET_DEG[i] as f32 as f64;
     (deg / 180.0).mul_add(
@@ -61,8 +55,7 @@ pub fn vendor_joint_position(i: usize, motor: f32) -> f32 {
     ) as f32
 }
 
-/// rl_deploy's motor angle for a joint target (EcanHardwareInterface::SetJointCommand): (q - offset) x direction in
-/// f32, its offset f32(f32(deg / 180) x pi).
+/// rl_deploy's motor angle for a joint target (EcanHardwareInterface::SetJointCommand), bit for bit.
 pub fn vendor_motor_position(i: usize, q: f32) -> f32 {
     let offset = ((VENDOR_OFFSET_DEG[i] as f32 / 180.0) as f64 * std::f64::consts::PI) as f32;
     (q - offset) * VENDOR_DIRECTION[i] as f32
@@ -70,8 +63,9 @@ pub fn vendor_motor_position(i: usize, q: f32) -> f32 {
 
 /// Joint index (robot order) of a unit: can_ch = leg 0..3, can_id = 2 hipx, 3 hipy, 4 knee, 5 wheel.
 pub fn joint_index(can_ch: u8, can_id: u16) -> Option<usize> {
-    if can_ch < 4 && (2..=5).contains(&can_id) {
-        Some(can_ch as usize * 4 + (can_id as usize - 2))
+    let first = 2;
+    if (can_ch as usize) < LEGS && (first..first + JOINTS_PER_LEG as u16).contains(&can_id) {
+        Some(can_ch as usize * JOINTS_PER_LEG + (can_id - first) as usize)
     } else {
         None
     }
@@ -113,11 +107,12 @@ impl Mapping {
         } else {
             self.direction[i] * (motor - self.offset[i])
         };
-        if self.vendor && (i % 4 == 3 || (-std::f64::consts::PI < q && q <= std::f64::consts::PI)) {
+        if self.vendor && (is_wheel(i) || (-std::f64::consts::PI < q && q <= std::f64::consts::PI))
+        {
             return q;
         }
         // single-turn hip / knee encoders: the (-pi, pi] branch, as the vendor picks at startup; wheels accumulate
-        if i % 4 == 3 {
+        if is_wheel(i) {
             q
         } else {
             (q + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
@@ -250,8 +245,7 @@ pub struct SentCommand {
     pub word: u16,
 }
 
-/// The joint command of a sent frame, or None if it is not one. An enable frame (raw zeros) comes back with
-/// enable = true and zeros, like the controller's own enable command.
+/// The joint command of a sent frame, or None; an enable frame comes back as enable = true with zeros.
 pub fn decode_command(frame: &[u8], ethertype: u16, map: &Mapping) -> Result<Option<SentCommand>> {
     let Some(payload) = joint_payload(frame, ethertype, CODE_COMMAND, JOINTS * JOINT_UNIT)? else {
         return Ok(None);

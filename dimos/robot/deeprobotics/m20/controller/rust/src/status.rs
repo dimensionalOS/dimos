@@ -16,7 +16,7 @@
 
 use serde::Serialize;
 
-use crate::config::{Config, JOINTS};
+use crate::config::{is_wheel, Config, JOINTS};
 use crate::dock::docking::Status as DockStatus;
 use crate::dock::obstacle;
 use crate::rt::Tick;
@@ -91,7 +91,7 @@ impl ControllerStatus {
     ) -> ControllerStatus {
         let c = tick.controller;
         let wheel = cfg.dock.obstacle.wheel_radius_m;
-        let holds = (0..JOINTS).any(|i| i % 4 != 3 && tick.command.kp[i] > 0.0);
+        let holds = (0..JOINTS).any(|i| !is_wheel(i) && tick.command.kp[i] > 0.0);
         let round = |h: f64| (h * 1e4).round() / 1e4;
         let gait = if c.state == State::RlControl {
             c.gait()
