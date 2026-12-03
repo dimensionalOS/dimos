@@ -74,6 +74,9 @@ NOS_SLAM_CPUS = (4, 5)
 # NOS's last big core: the Airy drivers (the vendor's isolcpus keeps everything else off it); the router takes core 6
 NOS_LIDAR_CPUS = (7,)
 
+# s per Airy sweep: the vendor's 10 Hz spin
+AIRY_SWEEP_S = 0.1
+
 # The navigation stack's map voxel (m), the planner's wall clearance (m), and its viz rate (Hz) and sweep (cells).
 VOXEL_SIZE_M = 0.08
 WALL_CLEARANCE_M = 0.07
