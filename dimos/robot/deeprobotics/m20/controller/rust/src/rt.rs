@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The 1 kHz loop: command in, state machine tick, one hardware exchange, pace to the next millisecond.
-//! Sleeps are absolute-deadline clock_nanosleep retried on EINTR (a signal never ends the loop or the process);
-//! an overrun skips ahead instead of bursting to catch up. Policy inference lives on its own thread
-//! (crate::policy) and is never waited on.
+//! The 1 kHz loop: command, state machine tick, one hardware exchange, absolute-deadline sleep (EINTR retried, overruns skip ahead); inference is never waited on.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, TryLockError};
@@ -206,8 +203,7 @@ fn sleep_until(deadline: Instant, slack: Duration) {
     }
 }
 
-/// Run until `stop` is set. On stop the loop sends `shutdown_ticks` joint-damping commands, so the motors are never
-/// left holding the last position target.
+/// Run until `stop`; then send `shutdown_ticks` joint-damping commands so the motors never keep holding the last position target.
 #[allow(clippy::too_many_arguments)]
 pub fn run<H: Hardware + ?Sized>(
     cfg: &Config,
@@ -325,14 +321,19 @@ pub fn run<H: Hardware + ?Sized>(
                 .unwrap_or([0.0; crate::config::JOINTS]),
             ..Default::default()
         };
+        let mut failed = 0u64;
         for _ in 0..cfg.safety.shutdown_damping_ticks {
-            let _ = hardware.exchange(&damp);
+            if hardware.exchange(&damp).is_err() {
+                failed += 1;
+            }
             if pacing == Pacing::Realtime {
                 sleep_until(deadline, slack);
                 deadline += period;
             }
         }
-        anyhow::bail!("the controller panicked; the joints were damped");
+        anyhow::bail!(
+            "the controller panicked; the joints were damped ({failed} damping exchanges failed)"
+        );
     }
     let lie_ticks = (cfg.safety.shutdown_lie_down_max_s / cfg.control_dt()) as u64;
     for _ in 0..lie_ticks {
@@ -391,11 +392,12 @@ mod try_read_tests {
     fn a_poisoned_lock_is_still_read() {
         let (lock, skips) = (Arc::new(Mutex::new(3)), AtomicU64::new(0));
         let poisoner = lock.clone();
-        let _ = std::thread::spawn(move || {
+        let joined = std::thread::spawn(move || {
             let _guard = poisoner.lock().unwrap();
             panic!("a receiver panics holding the lock");
         })
         .join();
+        assert!(joined.is_err());
         assert!(lock.is_poisoned());
         assert_eq!(try_read(&lock, &skips, |v| *v), Some(3));
         assert_eq!(skips.load(Ordering::Relaxed), 0);
@@ -516,7 +518,7 @@ mod shutdown_tests {
         };
         let mut policy = Hold(None);
         let mut lay = false;
-        let _ = run(
+        let result = run(
             &cfg,
             &mut hw,
             &mut c,
@@ -526,6 +528,7 @@ mod shutdown_tests {
             &stop,
             |_, _| {},
         );
+        result.expect("the loop runs to its stop");
         // the transitions after the stop request: a lie-down, then the damping
         for (_, _, to) in &c.transitions {
             lay |= *to == State::LieDown;
@@ -597,7 +600,7 @@ mod shutdown_tests {
             stop: &never,
         };
         let mut faults = Vec::new();
-        let _ = run(
+        let result = run(
             &cfg,
             &mut hw,
             &mut c,
@@ -616,6 +619,7 @@ mod shutdown_tests {
                 }
             },
         );
+        result.expect("the loop runs to its stop");
         (c.transitions.iter().map(|t| t.2).collect(), faults)
     }
 
