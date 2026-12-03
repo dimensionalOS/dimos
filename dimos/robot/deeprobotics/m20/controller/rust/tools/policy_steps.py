@@ -129,7 +129,7 @@ def session(
     cfg = load_config()
     cfg["ecan_enable_word"] = 2
     if "M20_STEER_TIMEOUT_S" in os.environ:
-        replay.COMMAND_TIMEOUT_S = float(os.environ["M20_STEER_TIMEOUT_S"])
+        cfg["safety"]["command_timeout_s"] = float(os.environ["M20_STEER_TIMEOUT_S"])
     s = replay.load_session(Path(session_dir), Path(cache))
     # a command takes effect COMMAND_LEAD_S before the step's row: rl_deploy's Run copies UserCommand at the start of
     # the tick that reads the reply before the step (row - 1), and a DDS sample reaches UserCommand ~0.5 ms after the
@@ -156,13 +156,13 @@ def session(
             + struct.pack("<II", g["start"], g["end"])
         )
     out += struct.pack("<I", len(steps))
-    # rl_deploy's policy thread keeps a 20-tick cadence and reads the state when it wakes; a command that reached the
-    # bus a tick or two late was computed from the state of its on-time tick
+    # a step nearer its on-time tick than the next was computed from the state of its on-time tick (late on the bus)
+    period = cfg["timing"]["policy_decimation"]
     state_rows, cadence = [], None
     for x in steps:
         row = x["row"]
-        late = (row - cadence) % 20 if cadence is not None else 0
-        if late > 3 or x["reset"] or cadence is None:
+        late = (row - cadence) % period if cadence is not None else 0
+        if late >= period / 2 or x["reset"] or cadence is None:
             late = 0
         cadence = row - late
         state_rows.append(cadence - 1)

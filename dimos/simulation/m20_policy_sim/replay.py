@@ -96,10 +96,6 @@ STATE_NAMES = {
     "joint_damping": "joint_damping",
 }
 STAND_IN_GAIT = 0xF001
-# NAV_CMD stops counting after this long without a sample (rl_deploy's /STEER timeout)
-# rl_deploy's MonitorSteer zeroes the velocity when neither steer channel updated in 150 ms, polling every 10 ms:
-# 150-160 ms after the last sample (the sessions match from 155 ms)
-COMMAND_TIMEOUT_S = 0.155
 
 
 # ---------------------------------------------------------------------------------------------------- session input
@@ -411,7 +407,8 @@ def build_plan(
                 )
         prev_gait = gait
         nav = last_before(s.events["nav"], t)
-        fresh = nav and t - nav[0] <= COMMAND_TIMEOUT_S
+        # NAV_CMD stops counting after rl_deploy's /STEER timeout (m20_controller.toml's safety.command_timeout_s)
+        fresh = nav and t - nav[0] <= cfg["safety"]["command_timeout_s"]
         vel = np.array(nav[1:4]) if fresh else np.zeros(3)
         metric = bool(nav[7]) if fresh else False
         if nav_normalized is not None:
@@ -480,7 +477,11 @@ def add_teacher_actions(s: Session, cfg: dict[str, Any], steps: list[PlanEntry])
     """One-step mode: each step after the first of a run gets rl_deploy's previous action as its last action."""
     for k, st in enumerate(steps):
         prev = steps[k - 1] if k else None
-        if prev is not None and prev["runner"] == st["runner"] and st["row"] - prev["row"] <= 40:
+        # the same run: at most one policy step missed since the last
+        same_run = (
+            st["row"] - prev["row"] <= 2 * cfg["timing"]["policy_decimation"] if prev else False
+        )
+        if prev is not None and prev["runner"] == st["runner"] and same_run:
             st["last_action"] = recorded_action(
                 s, cfg["runners"][st["runner"]], st["row"] - 1
             ).tolist()
@@ -622,6 +623,7 @@ def compare(
     segments: list[PlanEntry],
     steps: list[PlanEntry],
     cfg: dict[str, Any],
+    exact_rad: float,
 ) -> list[dict[str, Any]]:
     rec = s.rec
     rec_enable = rec["word"][:, 0] == cfg["ecan_enable_word"]
@@ -674,7 +676,7 @@ def compare(
         worst = np.abs(dq_err[:, legs]).max(1)
         e["q_worst_joint_median"] = float(np.median(worst).round(5))
         e["q_worst_joint_p95"] = float(np.percentile(worst, 95).round(5))
-        e["exact"] = float(np.mean(worst < 1e-4))
+        e["exact"] = float(np.mean(worst < exact_rad))
         w_err = ours["dq"][rows][:, IS_WHEEL] - rec["dq_cmd"][rows][:, IS_WHEEL]
         e["wheel_dq_rms"] = np.sqrt(np.mean(w_err**2, 0)).round(4).tolist()
         e["wheel_dq_max"] = np.abs(w_err).max(0).round(4).tolist()
@@ -696,14 +698,14 @@ def write_page(
     report: list[dict[str, Any]],
     path: Path,
     title: str,
+    every: int,
     summary: str = "",
     name: str = "",
     also: list[Path] | None = None,
 ) -> None:
-    """Interactive time plot: recorded vs our q_cmd per joint (50 Hz), wheel velocity targets, kp; earlier replays'
-    page.json (in `also`) become more sessions on the same page."""
+    """Interactive time plot of every `every`-th row (recorded vs ours); `also`'s page.json add sessions."""
     also = also or []
-    rows = np.arange(0, len(s.t), 20)
+    rows = np.arange(0, len(s.t), every)
     t = (s.t[rows] - s.t[0]).round(3).tolist()
     series = {"t": t, "joints": JOINT_NAMES, "recorded": {}, "ours": {k: {} for k in ours}}
     for j, name in enumerate(JOINT_NAMES):
@@ -758,10 +760,10 @@ label{font-weight:600} select{font-size:14px;margin-left:6px}
 <div id="summary"></div>
 <div><label for="joint">Joint</label><select id="joint"></select></div>
 <div id="plot"></div>
-<p>rl_deploy's command (solid) vs ours, sampled at 50 Hz. Legs: position target (rad); wheels: velocity target (rad/s).
+<p>rl_deploy's command (solid) vs ours, sampled at the policy rate (50 Hz). Legs: position target (rad); wheels: velocity target (rad/s).
 Lines on top of each other is the goal.</p>
 <p>Per segment: the worst joint's typical (median) and 95th-percentile position-target error in rad, the share of ticks
-within 0.0001 rad, the worst wheel velocity-target RMS (rad/s), and the share of ticks whose kp / kd match exactly.
+within --exact-rad, the worst wheel velocity-target RMS (rad/s), and the share of ticks whose kp / kd match exactly.
 Lower errors and 1.000 shares are better.</p>
 <div class="wrap"><table><thead><tr><th>segment</th><th>start (s)</th><th>ticks</th><th>median</th><th>p95</th><th>exact</th><th>wheel RMS</th><th>kp / kd match</th><th>impl</th></tr></thead><tbody id="rows"></tbody></table></div>
 </main>
@@ -813,6 +815,12 @@ def main() -> None:
     parser.add_argument(
         "--also", type=Path, nargs="*", default=[], help="earlier replay --out dirs to include"
     )
+    parser.add_argument(
+        "--exact-rad",
+        type=float,
+        default=1e-4,
+        help="a tick counts as exact when its worst position target is this close (rad)",
+    )
     args = parser.parse_args()
     cfg = load_config()
     cfg["ecan_enable_word"] = 2
@@ -833,7 +841,7 @@ def main() -> None:
         results["rust one-step"] = load_rust(args.out / "rust" / "out.bin", len(s.t))
     report = []
     for impl, o in results.items():
-        for e in compare(s, o, segments, steps, cfg):
+        for e in compare(s, o, segments, steps, cfg, args.exact_rad):
             e["impl"] = impl
             report.append(e)
     (args.out / "report.json").write_text(json.dumps(report, indent=1))
@@ -851,6 +859,7 @@ def main() -> None:
         report,
         args.out / "replay.html",
         "M20 rl_deploy replay",
+        cfg["timing"]["policy_decimation"],
         summary,
         name=args.name or args.session.name,
         also=args.also,

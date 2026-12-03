@@ -71,13 +71,17 @@ class Session:
         self.height_map: dict[str, Any] | None = None
         self.rng: np.random.Generator | None = None
         self.seed: int | None = None
-        self.world = World(Terrain(), torque_limit=np.tile(cfg["robot"]["torque_limit"], 4))
+        self.world = World(
+            Terrain(), torque_limit=np.tile(cfg["robot"]["torque_limit"], 4), cfg=cfg
+        )
         self.reset({})
 
     def reset(self, req: dict[str, Any]) -> None:
         terrain = Terrain(**req.get("terrain", {}))
         if terrain != self.world.terrain:
-            self.world = World(terrain, torque_limit=np.tile(self.cfg["robot"]["torque_limit"], 4))
+            self.world = World(
+                terrain, torque_limit=np.tile(self.cfg["robot"]["torque_limit"], 4), cfg=self.cfg
+            )
         pose = req.get("pose", "lie")
         if pose == "lie":
             pose = leg_pose_for_height(

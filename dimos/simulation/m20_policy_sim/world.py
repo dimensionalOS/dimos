@@ -24,14 +24,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import re
+from typing import Any
 
 import mujoco
 import numpy as np
 
+from dimos.simulation.m20_policy_sim.config import load_config
 from dimos.simulation.m20_policy_sim.controller import JointCommand
 from dimos.simulation.m20_policy_sim.runner import RobotState
-
-WHEEL_RADIUS = 0.09
 
 
 def m20_mjcf_path() -> str:
@@ -61,6 +61,14 @@ class Terrain:
     # slope: the ground tilted by slope_deg about the axis slope_yaw_deg turns from world y (0: uphill along +x)
     slope_deg: float = 0.0
     slope_yaw_deg: float = 0.0
+    # height_map_nav's grid spacing (m), which the vendor never states: change it once it is known
+    height_map_spacing_m: float = 0.05
+    # the sim lidar's reach (m): longer sees farther walls, at more ray cost
+    lidar_range_m: float = 30.0
+    # 0-255 intensity of a retro-reflector: keep above dock.detector.min_intensity so the detector keeps it
+    reflector_intensity: float = 250.0
+    # 0-255 intensity of anything else: keep below dock.detector.min_intensity so the detector drops it
+    plain_intensity: float = 30.0
     # MuJoCo's noslip passes (0: off): a held wheel's soft contact creeps several cm in 15 s on a 15 deg slope, 0 with these
     noslip_iterations: int = 0
 
@@ -115,11 +123,6 @@ def terrain_xml(t: Terrain) -> str:
     return "\n".join(geoms)
 
 
-# lidar_scan's surfaces: a retro-reflector returns this intensity (Airy's 0-255 reflectivity), anything else REFLECTIVITY
-REFLECTOR_INTENSITY = 250.0
-REFLECTIVITY = 30.0
-
-
 def rotation_rpy(roll: float, pitch: float, yaw: float) -> np.ndarray:
     """R = Rz(yaw) Ry(pitch) Rx(roll), as tf's roll-pitch-yaw."""
     cr, sr, cp, sp, cy, sy = (
@@ -141,16 +144,23 @@ def rotation_rpy(roll: float, pitch: float, yaw: float) -> np.ndarray:
 
 class World:
     def __init__(
-        self, terrain: Terrain | None = None, torque_limit: np.ndarray | None = None
+        self,
+        terrain: Terrain | None = None,
+        torque_limit: np.ndarray | None = None,
+        cfg: dict[str, Any] | None = None,
     ) -> None:
+        cfg = cfg or load_config()
         self.terrain = terrain or Terrain()
+        # the wheel radius charge_manager adds to the body height
+        self.wheel_radius = cfg["dock"]["obstacle"]["wheel_radius_m"]
         xml = open(m20_mjcf_path()).read()
         xml = re.sub(r'<mesh name="[^"]*" file="[^"]*"\s*/>', "", xml)
         xml = re.sub(r'<geom type="mesh"[^>]*/>', "", xml)
         xml = xml.replace('meshdir="../meshes/"', "")
         xml = xml.replace("</worldbody>", terrain_xml(self.terrain) + "\n</worldbody>", 1)
         self.model = mujoco.MjModel.from_xml_string(xml)
-        self.model.opt.timestep = 0.001
+        # one physics step per control tick
+        self.model.opt.timestep = 1.0 / cfg["timing"]["control_hz"]
         self.model.opt.noslip_iterations = self.terrain.noslip_iterations
         self.data = mujoco.MjData(self.model)
         self.torque_lo = self.model.actuator_ctrlrange[:, 0].copy()
@@ -173,7 +183,7 @@ class World:
         d.qpos[2] = 1.0
         mujoco.mj_forward(self.model, d)
         lowest = min(
-            min(d.xpos[b][2] for b in self.wheel_bodies) - WHEEL_RADIUS,
+            min(d.xpos[b][2] for b in self.wheel_bodies) - self.wheel_radius,
             d.xpos[self.base][2] - 0.12,
         )
         d.qpos[2] -= lowest - 0.002
@@ -231,8 +241,6 @@ class World:
         self,
         rows: int,
         cols: int,
-        spacing_x: float,
-        spacing_y: float,
         offset: float,
         max_gap: float,
         fill: float,
@@ -246,10 +254,11 @@ class World:
         w, x, y, z = d.qpos[3:7]
         yaw = np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
         c, s = np.cos(yaw), np.sin(yaw)
-        xs = (np.arange(rows) - (rows - 1) / 2) * spacing_x
+        spacing = self.terrain.height_map_spacing_m
+        xs = (np.arange(rows) - (rows - 1) / 2) * spacing
         if front_first:
             xs = xs[::-1]
-        ys = (np.arange(cols) - (cols - 1) / 2) * spacing_y
+        ys = (np.arange(cols) - (cols - 1) / 2) * spacing
         image = np.zeros((rows, cols))
         geomid = np.zeros(1, np.int32)
         group = np.array([1, 0, 0, 0, 0, 0], np.uint8)  # group 0 = floor and terrain
@@ -274,7 +283,6 @@ class World:
         azimuths_deg: np.ndarray,
         range_noise_m: float,
         rng: np.random.Generator,
-        max_range_m: float = 30.0,
     ) -> np.ndarray:
         """One sweep of a spinning lidar mounted on base_link at (mount_xyz, mount_rpy), in the lidar's own frame (an
         Airy's: z the spin axis, elevation measured from its x-y plane toward +z): rows of x, y, z, intensity. Only the
@@ -304,13 +312,15 @@ class World:
             dist,
             None,
             n,
-            max_range_m,
+            self.terrain.lidar_range_m,
         )
         hit = (geomid >= 0) & (dist > 0)
         names = [self.model.geom(int(g)).name for g in geomid[hit]]
         intensity = np.array(
             [
-                REFLECTOR_INTENSITY if name.startswith("reflector") else REFLECTIVITY
+                self.terrain.reflector_intensity
+                if name.startswith("reflector")
+                else self.terrain.plain_intensity
                 for name in names
             ]
         )
