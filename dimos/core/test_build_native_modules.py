@@ -37,6 +37,7 @@ from typing import NamedTuple
 
 import pytest
 
+from dimos.codebase_checks.sources import python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 _SCRIPT_PATH = DIMOS_PROJECT_ROOT / "bin" / "native-modules"
@@ -103,27 +104,28 @@ def _own_default(node: ast.ClassDef, field: str) -> tuple[str, str | None]:
 def _scan_all_config_classes() -> list[_ClassDef]:
     """Every class in production dimos code, nested ones included."""
     classes = []
-    for dirpath, dirnames, filenames in os.walk(DIMOS_PROJECT_ROOT / "dimos"):
-        dirnames[:] = sorted(d for d in dirnames if d not in _SCRIPT.IGNORED_DIRS)
-        for filename in sorted(filenames):
-            if not filename.endswith(".py") or filename.startswith(_SCRIPT._SKIP_PREFIXES):
-                continue
-            path = Path(dirpath) / filename
-            rel = path.relative_to(DIMOS_PROJECT_ROOT).as_posix()
-            for node in ast.walk(ast.parse(path.read_text(), filename=rel)):
-                if isinstance(node, ast.ClassDef):
-                    kind, command = _own_default(node, "build_command")
-                    source_kind, _ = _own_default(node, "source_dir")
-                    classes.append(
-                        _ClassDef(
-                            rel,
-                            node.name,
-                            _base_names(node),
-                            command,
-                            kind,
-                            source_kind != "absent",
-                        )
+    for path, name in python_files():
+        if (
+            name.parts[0] != "dimos"
+            or path.name.startswith(_SCRIPT._SKIP_PREFIXES)
+            or _SCRIPT.IGNORED_DIRS.intersection(name.parts)
+        ):
+            continue
+        rel = path.relative_to(DIMOS_PROJECT_ROOT).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(), filename=rel)):
+            if isinstance(node, ast.ClassDef):
+                kind, command = _own_default(node, "build_command")
+                source_kind, _ = _own_default(node, "source_dir")
+                classes.append(
+                    _ClassDef(
+                        rel,
+                        node.name,
+                        _base_names(node),
+                        command,
+                        kind,
+                        source_kind != "absent",
                     )
+                )
     return classes
 
 

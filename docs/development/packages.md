@@ -81,3 +81,18 @@ needs an exact file and imported module in the
 [whitelist](/dimos/codebase_checks/package_boundaries_whitelist.txt).
 Remove the entry when its last matching import disappears. Source and test debt
 are listed separately. Review each optional sibling entry under rule 9.
+
+## Finding the code
+
+The code will sit in one `dimos/` folder per package, so no code may assume where that
+folder is.
+
+- The repository root is `DIMOS_PROJECT_ROOT` from `dimos.constants`. Do not compute it from
+  `dimos.__file__` or from `Path(__file__).parents[N]`. A path that stays inside the file's own
+  package is fine.
+- A file of the `dimos` package can be in any folder of `dimos.__path__`. Look in each.
+- A check that walks the tree takes its files from
+  [`dimos/codebase_checks/sources.py`](/dimos/codebase_checks/sources.py). Whitelists and
+  messages name a file by its path as imported, such as `dimos/core/module.py`. That path
+  does not change when the file moves to another package folder.
+- The scripts in `bin/` cannot import dimOS. Each repeats the list of folders from that file.

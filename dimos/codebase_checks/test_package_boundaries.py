@@ -15,12 +15,13 @@
 from pathlib import Path
 
 from dimos.codebase_checks.import_paths import module_name
-from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, owner, python_files
+from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, owner
+from dimos.codebase_checks.sources import python_files
 
 
 def test_package_boundaries() -> None:
     files = python_files()
-    errors = [f"No package owns {path}" for path in files if owner(module_name(path)) is None]
+    errors = [f"No package owns {name}" for _, name in files if owner(module_name(name)) is None]
     actual = crossings(files)
     whitelist = {
         line for line in WHITELIST.read_text().splitlines() if line and not line.startswith("#")
