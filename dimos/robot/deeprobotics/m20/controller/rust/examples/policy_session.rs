@@ -16,7 +16,7 @@
 //! previous output): the runners fed what rl_deploy's were (the ECAN reply before the step, the IMU as
 //! RLControlState::UpdateRobotObservation held it, the accelerometer through its 20-tick mean), rl_control entries and
 //! gait switches as rl_deploy runs them (OnEnter / OnExit), their leg motor targets and wheel velocity commands against
-//! what rl_deploy sent. Within 1e-6 or 4 f32 ULPs, per runner; every step that misses is written to OUT (tsv).
+//! what rl_deploy sent. Within Tolerance (env knobs), per runner; every step that misses is written to OUT (tsv).
 //!
 //!     M20_ONNXRUNTIME=libonnxruntime.so.1.20.0 cargo run --release --example policy_session -- SESSION.bin [OUT.tsv]
 //!
@@ -91,8 +91,24 @@ fn ulps(a: f32, b: f32) -> u32 {
     (key(a) as i64 - key(b) as i64).unsigned_abs() as u32
 }
 
-fn close(a: f32, b: f32) -> bool {
-    (a - b).abs() <= 1e-6 || ulps(a, b) <= 4
+/// A match: within `micro` millionths, or `ulps` f32 steps (the float differences of the same math done in another order).
+#[derive(Clone, Copy)]
+struct Tolerance {
+    micro: i64,
+    ulps: i64,
+}
+
+impl Tolerance {
+    fn from_env() -> Tolerance {
+        Tolerance {
+            micro: knob("M20_MATCH_URAD", 1),
+            ulps: knob("M20_MATCH_ULPS", 4),
+        }
+    }
+
+    fn close(self, a: f32, b: f32) -> bool {
+        (a - b).abs() as f64 <= self.micro as f64 * 1e-6 || ulps(a, b) as i64 <= self.ulps
+    }
 }
 
 /// rl_deploy's action from what it sent (legs_by_type_then_wheels or per_leg), for --teacher.
@@ -161,6 +177,7 @@ fn knob(name: &str, default: i64) -> i64 {
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let teacher = args.iter().any(|a| a == "--teacher");
+    let tolerance = Tolerance::from_env();
     let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     let path = files
         .first()
@@ -342,7 +359,7 @@ fn main() -> Result<()> {
         for i in (0..JOINTS).filter(|i| i % 4 != 3) {
             let ours = vendor_motor_position(i, targets.q[i] as f32);
             let e = (ours - step.motor[i]).abs();
-            if !close(ours, step.motor[i]) {
+            if !tolerance.close(ours, step.motor[i]) {
                 leg_ok = false;
             }
             if e > leg_err || e.is_nan() {
@@ -357,7 +374,7 @@ fn main() -> Result<()> {
                 wheel_err = (ours - step.wheel_dq[w]).abs();
                 wheel_pair = (ours, step.wheel_dq[w]);
             }
-            wheel_ok &= close(ours, step.wheel_dq[w]);
+            wheel_ok &= tolerance.close(ours, step.wheel_dq[w]);
         }
         max_leg = max_leg.max(leg_err);
         let t = tally.entry(step.runner.clone()).or_default();

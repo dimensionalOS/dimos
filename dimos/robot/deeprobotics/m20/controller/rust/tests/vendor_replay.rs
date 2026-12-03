@@ -103,7 +103,7 @@ fn the_real_charge_manager_toml_loads_as_charge_manager_reads_it() {
 #[test]
 fn the_recorded_vendor_dock_and_undock_replay_exactly() {
     let r = run("charge_manager_20261121_dock.log.gz");
-    assert_eq!(r.mismatch_count, 0, "{:#?}", r.mismatches);
+    assert!(r.mismatches.is_empty(), "{:#?}", r.mismatches);
     assert_eq!((r.docks, r.undocks), (1, 1));
     assert!(r.sends > 100, "{r:?}");
 }
@@ -111,7 +111,7 @@ fn the_recorded_vendor_dock_and_undock_replay_exactly() {
 #[test]
 fn retries_and_the_give_up_replay_exactly() {
     let r = run("charge_manager_20261106_retries.log.gz");
-    assert_eq!(r.mismatch_count, 0, "{:#?}", r.mismatches);
+    assert!(r.mismatches.is_empty(), "{:#?}", r.mismatches);
     assert!(r.docks >= 1 && r.undocks >= 1, "{r:?}");
 }
 
