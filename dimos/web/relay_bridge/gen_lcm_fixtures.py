@@ -64,7 +64,7 @@ Q = Quaternion(0.0, 0.0, 0.6, 0.8)  # unit, exact doubles
 
 def _header(frame_id: str, seq: int = 0) -> Any:
     # Fresh instances: the generated constructors share one default header.
-    stamp = LcmTime(sec=int(TS), nsec=500_000_000)
+    stamp = LcmTime(sec=int(TS), nsec=round(TS % 1 * 1e9))
     return LcmHeader(seq=seq, stamp=stamp, frame_id=frame_id)
 
 
@@ -93,7 +93,7 @@ def build_messages() -> list[tuple[str, Any]]:
         height=1,
         width=2,
         fields=[
-            LcmPointField(name=axis, offset=4 * i, datatype=7, count=1)
+            LcmPointField(name=axis, offset=4 * i, datatype=LcmPointField.FLOAT32, count=1)
             for i, axis in enumerate("xyz")
         ],
         is_bigendian=False,
@@ -170,7 +170,7 @@ def build_messages() -> list[tuple[str, Any]]:
             ),
         ),
         # int64 beyond 2^53: a lossy decoder cannot reproduce it
-        ("int64", LcmInt64(data=-9007199254740993)),
+        ("int64", LcmInt64(data=-(2**53 + 1))),
     ]
 
 
