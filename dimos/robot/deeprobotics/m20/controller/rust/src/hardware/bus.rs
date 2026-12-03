@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The controller on m20-ecan's bus owner (the one the dimos controller module runs): rl_deploy's startup
-//! in `read_state`, then one frame per tick. Gains go out only with `allow_gains`; without it every command that
-//! holds a joint becomes rl_deploy's sitting command, so the controller can run but not move the robot. Every frame
-//! sent and received is handed to `sink` (joint state / battery publishing), and the charge rule runs on them.
+//! On m20-ecan's bus owner: rl_deploy's startup, then a frame per tick; without `allow_gains` every hold sits.
 
 #[cfg(target_os = "linux")]
 use std::time::Duration;
@@ -36,7 +33,7 @@ use m20_ecan::{startup, Calibration, Direction, JointId};
 use super::ecan::ImuSource;
 #[cfg(target_os = "linux")]
 use super::Hardware;
-use crate::config::JOINTS;
+use crate::config::{is_wheel, JOINTS};
 use crate::types::{JointCommand, RobotState};
 
 /// A frame seen on the bus, for whoever publishes: CLOCK_REALTIME ns, direction, Ethernet frame.
@@ -117,7 +114,7 @@ pub fn robot_state(
             drivers.driver_temperature_c[i] = j.driver_temperature_c;
             let q = crate::frames::vendor_joint_position(i, j.position);
             // single-turn hip / knee encoders into (-pi, pi] (only ever off when the encoder wraps)
-            s.q[i] = if i % 4 == 3 || (-std::f32::consts::PI < q && q <= std::f32::consts::PI) {
+            s.q[i] = if is_wheel(i) || (-std::f32::consts::PI < q && q <= std::f32::consts::PI) {
                 q as f64
             } else {
                 calibration.urdf_position(j.joint, j.position) as f64
@@ -213,9 +210,7 @@ impl BusHardware {
         self.battery = Some(crate::battery::BatteryFeed::new(cfg));
     }
 
-    /// A charge-enable request from the dock sequence (charge_manager's /BATTERY_CHARGE_ENABLE 1), as rl_deploy sends
-    /// it: 3 frames on the next 3 ticks in place of whatever command they had (stand, lie-down or enable frames).
-    /// Nothing unless built with charge_enable.
+    /// A dock charge-enable request (/BATTERY_CHARGE_ENABLE 1): rl_deploy's 3 frames over the next 3 ticks.
     pub fn request_charge_enable(&mut self) {
         // none during a joint zeroing: the owner would send it in place of a Disable frame
         if self.charge.is_some() && self.zero.is_none() {
@@ -297,8 +292,7 @@ impl BusHardware {
         }
     }
 
-    /// Send one tick and take what came back; the joint state of this tick's reply if it arrived in time.
-    /// A charge-enable frame went out (the board answers none: no reply is waited for).
+    /// Send one tick and take its reply's joint state if in time (a charge-enable frame waits for none).
     fn step(
         &mut self,
         commands: Option<&[m20_ecan::JointCommand]>,
@@ -409,8 +403,7 @@ impl Hardware for BusHardware {
         if self.zero.is_some() {
             return self.zero_tick();
         }
-        // a requested charge-enable frame goes out in place of this tick's command (the owner swaps it in only for a
-        // command that holds nothing)
+        // a requested charge-enable frame replaces this tick's command (swapped in only for a no-hold command)
         let cmd = if self.charge_ticks > 0 {
             self.charge_ticks -= 1;
             &JointCommand::default()

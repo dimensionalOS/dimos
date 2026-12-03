@@ -12,18 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The M20's eth1 motor bus (ECAN), as rl_deploy's libecanmaster drives it (decoded from captures; see
-//! scratchpad notes summarized in dimos/simulation/m20_policy_sim/SPEC.md). Implemented, never run on the robot.
-//!
-//! One raw Ethernet frame (ethertype 0x4452) per 1 ms tick: a 10-byte header and 16 x 24-byte JointUnit commands;
-//! the board answers ~250 us later with 40 bytes of (unused, zero) IMU data and 16 JointUnit states. The vendor
-//! kernel routes these through a private path selected by the 0x80000000 send/recv flag. Body orientation comes
-//! from a separate IMU (the yesense), through [ImuSource].
+//! The M20's eth1 motor bus as rl_deploy's libecanmaster drives it (m20_policy_sim/SPEC.md); never run on the robot.
 
 use anyhow::{bail, Result};
 
 use super::Hardware;
-use crate::config::{Ecan, JOINTS};
+use crate::config::{is_wheel, Ecan, JOINTS};
 use crate::types::{JointCommand, RobotState};
 
 pub use crate::frames::*;
@@ -228,9 +222,7 @@ pub struct EcanBus {
     charge: Option<Charge>,
 }
 
-/// The charge-enable request on this bus: requests from the dock sequence (charge_manager's /BATTERY_CHARGE_ENABLE,
-/// which rl_deploy turns into frames with no rule of its own) and, unless turned off, m20-battery's rule fed by the
-/// board's battery frames and the legs' gains.
+/// The bus's charge-enable: dock requests (/BATTERY_CHARGE_ENABLE) and, unless off, m20-battery's rule.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Charge {
     rule: m20_battery::charge::ChargeEnabler,
@@ -255,15 +247,16 @@ impl Charge {
         self.rule_on = on;
     }
 
-    /// One request (rl_deploy, per /BATTERY_CHARGE_ENABLE 1): 3 frames on the next 3 ticks, in place of their joint
-    /// commands (a request during a burst restarts it).
+    /// One request (rl_deploy, per /BATTERY_CHARGE_ENABLE 1): 3 frames on the next 3 ticks; one mid-burst restarts it.
     pub fn request(&mut self) {
         self.pending = m20_battery::charge::FRAMES_PER_REQUEST;
     }
 
     /// Note the command about to go out; a switch to no position gain on any leg is a lie-down.
     pub fn on_command(&mut self, cmd: &JointCommand) {
-        let passive = (0..JOINTS).filter(|i| i % 4 != 3).all(|i| cmd.kp[i] == 0.0);
+        let passive = (0..JOINTS)
+            .filter(|&i| !is_wheel(i))
+            .all(|i| cmd.kp[i] == 0.0);
         if passive && !self.legs_passive {
             self.rule.lay_down();
         }
@@ -332,8 +325,7 @@ impl EcanBus {
         })
     }
 
-    /// A charge-enable request from the dock sequence (charge_manager writing /BATTERY_CHARGE_ENABLE 1): 3 frames on
-    /// the next 3 ticks. Off (no frames) unless [ecan] charge_enable.
+    /// A dock charge-enable request (/BATTERY_CHARGE_ENABLE 1): 3 frames over the next 3 ticks if charge_enable.
     pub fn request_charge_enable(&mut self) {
         if let Some(charge) = self.charge.as_mut() {
             charge.request();
