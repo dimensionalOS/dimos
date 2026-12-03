@@ -49,6 +49,7 @@ import pytest
 import requests
 import zenoh
 
+from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.transport import pLCMTransport
@@ -256,12 +257,12 @@ def test_second_run_keeps_first_relay_alive(unused_tcp_port_factory, same_port) 
 
         # Drain every reply so the health check cannot race a stray start()
         # still tearing down the first relay after the second has replied.
-        # Zenoh rejects a query with no time limit, so this one keeps its bound.
+        # Zenoh rejects a query with no time limit, so this one gets the hung-test bound.
         querier = second.rpc.session.declare_querier(
             f"dimos/rpc/{second.remote_name}/start",
             target=zenoh.QueryTarget.ALL,
             consolidation=zenoh.ConsolidationMode.NONE,
-            timeout=10,
+            timeout=HUNG_TEST_TIMEOUT,
         )
         cleanup.callback(querier.undeclare)
         # Query only once this session has discovered the new module's queryable.

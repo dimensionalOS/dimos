@@ -93,7 +93,11 @@ class TeleopClock:
         self.requested += 1
         loop = self._loop
         if loop is not None:
-            loop.call_soon_threadsafe(lambda: self._wake is not None and self._wake.set())
+            loop.call_soon_threadsafe(self._set_wake)
+
+    def _set_wake(self) -> None:
+        if self._wake is not None:
+            self._wake.set()
 
     def step(self, seconds: float) -> None:
         """Advance the clock, and let the deadman check it."""
