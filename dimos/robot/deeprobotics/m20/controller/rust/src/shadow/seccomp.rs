@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A seccomp filter for the shadow process (aarch64 Linux): sendto / sendmsg / sendmmsg / socket / connect fail for
-//! every thread, and write / writev / pwrite* fail on the listed descriptors (its input sockets). Installed after
-//! the inputs are open, for all threads at once (TSYNC), so a send path cannot exist even by mistake.
+//! A seccomp filter (aarch64 Linux, all threads via TSYNC): any send, socket or connect fails, and writes on input fds.
 
 use anyhow::Result;
 

@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The body IMU and the velocity commands, read off DDS without joining it: a receive-only packet socket per
-//! interface (IPv4 only), RTPS DATA submessages picked by port / size (IMU) or writer entity id (commands).
-//! The motor bus carries no IPv4, and the seccomp filter (seccomp.rs) refuses any send or write on these sockets.
+//! The body IMU and velocity commands read off DDS without joining it: a receive-only packet socket per interface.
 
 use std::collections::HashSet;
 #[cfg(target_os = "linux")]
@@ -259,10 +257,7 @@ pub mod socket {
             k,
         };
         let j = |code: u16, k: u32, jt: u8, jf: u8| libc::sock_filter { code, jt, jf, k };
-        // ldb [9]; jeq 17 ? next : drop; ldh [6]; jset 0x1fff ? drop : next; ldxb 4*([0]&0xf); ldh [x+2];
-        // jge lo ? next : drop; jgt hi ? drop : accept
-        // 0 ldb [9]; 1 not UDP -> 8; 2 ldh [6]; 3 fragment -> 8; 4 ldxb 4*([0]&0xf); 5 ldh [x+2];
-        // 6 below lo -> 8; 7 above hi -> 8 else 9; 8 drop; 9 accept
+        // 0-1 UDP, 2-3 unfragmented, 4-5 dst port (ldxb 4*([0]&0xf); ldh [x+2]), 6-7 in [lo, hi] -> 9 accept, 8 drop
         let mut prog = [
             s(0x30, 9),
             j(0x15, 17, 0, 6),
@@ -294,8 +289,7 @@ pub mod socket {
         Ok(())
     }
 
-    /// Wait up to timeout_ms (-1: until a packet) on all sniffers; call f(packet) for each one received. EINTR
-    /// just returns (the caller polls again).
+    /// Wait up to timeout_ms (-1: forever) on all sniffers, f(packet) for each; EINTR just returns (the caller polls).
     pub fn poll_all(
         sniffers: &[Sniffer],
         timeout_ms: i32,

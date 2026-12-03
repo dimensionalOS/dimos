@@ -12,15 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Shadow (dry-run) mode: run the controller next to rl_deploy on the robot from passive inputs only and log what
-//! it would have sent beside what rl_deploy sent, every cycle. Built only with the "shadow" feature and without
-//! "ecan", so the motor-bus transport is not in the binary at all; on Linux it also installs a seccomp filter that
-//! makes every send / write on its sockets fail.
-//!
-//! Inputs: the ecan_tap.so shim's live stream (rl_deploy's received joint states and sent commands, unix datagram),
-//! the body IMU and the velocity commands sniffed off DDS (receive-only packet socket), and rl_deploy's state / gait
-//! log (journalctl). Mirrors dimos.simulation.m20_policy_sim.replay, which settled every rule here against a
-//! recording.
+//! Shadow (dry-run) mode: the controller beside rl_deploy from passive inputs only, mirroring m20_policy_sim.replay.
 
 pub mod config;
 pub mod engine;

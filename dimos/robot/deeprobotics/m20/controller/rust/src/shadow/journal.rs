@@ -70,8 +70,7 @@ fn state_name(to: &str) -> String {
     .to_string()
 }
 
-/// A state transition from rl_deploy's own log file ("[2026-11-20 18:17:06.048.410] [INFO  ] [Trans]  ------------>
-/// start_damping"); its stamps are local time, `utc_offset_s` east of UTC. The file keeps what the journal may drop.
+/// A state transition from rl_deploy's own log (stamps local, `utc_offset_s` east of UTC); it keeps what journal drops.
 pub fn parse_log_line(line: &str, utc_offset_s: i64) -> Option<(f64, Event)> {
     let rest = line.strip_prefix('[')?;
     let (stamp, rest) = rest.split_once(']')?;
@@ -125,7 +124,9 @@ impl LogFollower {
     pub fn stop(mut self) {
         self.stop.take();
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            if t.join().is_err() {
+                eprintln!("shadow: the rl_deploy log follower panicked");
+            }
         }
     }
 }
@@ -136,8 +137,7 @@ fn epoch_s() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Follow rl_deploy's log file (tail -F waits for a file not there yet), state transitions to `tx`; `history`
-/// lines of each day's file are read back first.
+/// Follow rl_deploy's log file like tail -F, transitions to `tx`, after `history` lines of each day's file.
 pub fn follow_log(
     pattern: &str,
     utc_offset_s: i64,
@@ -179,11 +179,17 @@ pub fn follow_log(
             // wakes at the local midnight (the next day's file) or when stopped
             let woke = stop_rx.recv_timeout(Duration::from_secs(left));
             if let Some(c) = child.as_mut() {
-                let _ = c.kill();
-                let _ = c.wait();
+                if let Err(e) = c.kill() {
+                    eprintln!("shadow: killing tail: {e}");
+                }
+                if let Err(e) = c.wait() {
+                    eprintln!("shadow: reaping tail: {e}");
+                }
             }
             if let Some(r) = reader {
-                let _ = r.join();
+                if r.join().is_err() {
+                    eprintln!("shadow: the rl_deploy log reader panicked");
+                }
             }
             if woke != Err(RecvTimeoutError::Timeout) {
                 return;
@@ -222,9 +228,7 @@ pub fn iso_seconds(s: &str) -> Option<f64> {
     Some((days * 86400 + h * 3600 + mi * 60 - off) as f64 + sec)
 }
 
-/// Follow the unit's journal from now on (journalctl -f waits on the journal, no polling); events go to `tx`. The
-/// child is returned so it can be killed.
-/// The last `history` lines come first, so the current state and gait are known at start.
+/// Follow the unit's journal (journalctl -f, the last `history` lines first) into `tx`; returns the child to kill.
 pub fn follow(unit: &str, history: usize, tx: Sender<(f64, Event)>) -> Result<Child> {
     let mut child = Command::new("journalctl")
         .args([
