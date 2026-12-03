@@ -155,6 +155,7 @@ def main():
         # after a cycle with no pick, look once from the other side; 12-02: after a second, from
         # farther out (two bars at the far tape edge, half out of view, ended a run as stuck)
         p.look_far = (res == "empty" and empties == 1) or (res == "skip" and skips % 3 == 2)
+        p.look_far, p.edge_far = p.look_far or p.edge_far, False
         p.look_alt = res == "skip" and skips % 3 == 1
         # 12-02: two bars flush side by side: neither has room for a finger. Slide one over
         # (user OK), at most MAX_NUDGES a run, then look again with the refusals forgotten.

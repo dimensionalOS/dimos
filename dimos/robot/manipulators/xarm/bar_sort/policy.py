@@ -426,6 +426,7 @@ class Policy:
                 }
         self.failed = []  # (x, y, r, cycle, placed then): bars just missed, skipped a while
         self.n_placed = 0
+        self.look_far = self.edge_far = False
         self.k = 0
         self.holding = False
         self.last_ends = None
@@ -648,7 +649,7 @@ class Policy:
 
     def look(self, tag):
         alt = getattr(self, "look_alt", False)
-        far = getattr(self, "look_far", False)
+        far = self.look_far
         self.to_look(OBS_FAR if far else OBS_ALT if alt else OBS_POSE)
         self.rec["look_alt"] = alt
         rgb, xyz = world_cloud(self.app, settle=0.3)
@@ -1036,7 +1037,7 @@ class Policy:
         # 12-02: the last call's other candidates, on a fresh photo from the same pose: if one
         # still passes depth and reach, no picker call this cycle
         spares, self.spares = getattr(self, "spares", []), []
-        if spares and not getattr(self, "look_alt", False) and not getattr(self, "look_far", False):
+        if spares and not getattr(self, "look_alt", False) and not self.look_far:
             for j, cand in enumerate(spares):
                 bar, why = self.check_cand(cand, rgb, xyz, f"{k * 10:02d}_r{j}")
                 if bar is not None and self.reachable(bar) is None:
@@ -1188,6 +1189,14 @@ class Policy:
         bar, err = bar_from_ends(xyz, ans["ends"])
         if err:
             return None, err
+        # 12-03: an end at the photo's edge: 5 of 12 such picks missed (3 slips this run)
+        H, W = xyz.shape[:2]
+        if (
+            not self.look_far
+            and min(min(u, v, W - 1 - u, H - 1 - v) for u, v in bar["ends_px"]) < 8
+        ):
+            self.edge_far = True
+            return None, "an end is at the photo's edge (more may be out of view): far look first"
         x0, x1, y0, y1 = CLUTTER_INNER
         if not (x0 < bar["cx"] < x1 and y0 < bar["cy"] < y1):
             return None, "that bar is outside the clutter basket (already sorted): never pick it"
