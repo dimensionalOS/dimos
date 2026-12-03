@@ -14,6 +14,7 @@
 
 
 from collections.abc import Iterable
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -23,6 +24,7 @@ from dimos.utils.data import _initialize_git_lfs, _is_lfs_pointer_file, get_proj
 
 if TYPE_CHECKING:
     from dimos.robot.assets.model import UsdModel
+    from dimos.utils.usd_utils.pxr import Layer, Pxr
 
 # An asset path as usda writes one.
 _ASSET_PATH = re.compile(r"@([^@\n]+)@")
@@ -41,6 +43,28 @@ def pull_model_assets(model: "UsdModel") -> None:
     source = model.source_path
     if source is not None and source.suffix == ".usda":
         pull_usd_assets([source.read_text()], root=source.parent)
+
+
+def pull_usd_layers(pxr: "Pxr", root: "Layer") -> None:
+    """Fetch the Git LFS pointers ``root`` reaches, a layer at a time, so each nested layer is its content before it is opened."""
+    from dimos.utils.usd_utils.assets import URL_PATTERN
+
+    queue, seen = [root], set()
+    while queue:
+        layer = queue.pop()
+        named: list[str] = []
+        pxr.UsdUtils.ModifyAssetPaths(layer, lambda name, named=named: named.append(name) or name)
+        paths = {
+            Path(os.path.normpath(layer.ComputeAbsolutePath(name)))
+            for name in named
+            if name and not URL_PATTERN.match(name)
+        }
+        present = [path for path in paths if path.is_file()]
+        pull_lfs_files(present)
+        for path in present:
+            if path not in seen and pxr.Sdf.FileFormat.FindByExtension(path.suffix[1:]):
+                seen.add(path)
+                queue.append(pxr.Sdf.Layer.FindOrOpen(str(path)))
 
 
 def pull_lfs_files(paths: Iterable[Path]) -> None:
