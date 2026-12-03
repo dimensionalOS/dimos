@@ -916,7 +916,7 @@ mod tests {
         }
         let (usual_age, period_s) = usual.unwrap();
         assert!((usual_age - 0.21).abs() < 1e-9 && (period_s - 0.1).abs() < 1e-9);
-        assert!(!(0.21 > usual_age + period_s));
+        assert!(0.21 <= usual_age + period_s);
         // one arriving 0.35 s old: its next sweep is already out
         let (usual_age, period_s) = clock.record(20 * 100_000_000, 0.35).unwrap();
         assert!(0.35 > usual_age + period_s);
