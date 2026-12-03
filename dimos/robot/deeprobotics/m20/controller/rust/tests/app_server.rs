@@ -18,9 +18,7 @@ mod common;
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use m20_controller::app_commands::{error, Links};
 use m20_controller::app_frame::{decode_datagram, Frame, Stream};
@@ -31,25 +29,8 @@ use m20_controller::operator::Operator;
 use m20_controller::types::Target;
 use serde_json::Value;
 
-/// The 1 kHz loop's snapshots, one report tick every TICK.
-const TICK: Duration = Duration::from_millis(10);
-
-struct FakeLoop {
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Drop for FakeLoop {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-/// The TOML's server on loopback, on ports the OS picks, its ticks from a fake loop.
-fn server() -> (AppServer, Arc<Operator>, AppServerConfig, FakeLoop) {
+/// The TOML's server on loopback, on ports the OS picks; the test gives it the 1 kHz loop's ticks.
+fn server() -> (AppServer, Arc<Operator>, AppServerConfig, Arc<Snapshots>) {
     let mut cfg = common::config().app_server;
     cfg.bind = "127.0.0.1".into();
     cfg.udp_port = 0;
@@ -65,19 +46,7 @@ fn server() -> (AppServer, Arc<Operator>, AppServerConfig, FakeLoop) {
         joint_zero: Arc::default(),
     };
     let server = AppServer::start(&cfg, links).unwrap();
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = stop.clone();
-    let thread = std::thread::spawn(move || {
-        while !flag.load(Ordering::Relaxed) {
-            snapshots.offer_robot(RobotView::default());
-            std::thread::sleep(TICK);
-        }
-    });
-    let fake = FakeLoop {
-        stop,
-        thread: Some(thread),
-    };
-    (server, operator, cfg, fake)
+    (server, operator, cfg, snapshots)
 }
 
 /// m20tool's commandFrame: the JSON with the float fields written with a decimal point.
@@ -92,57 +61,73 @@ fn device(frame: &Frame) -> Value {
     serde_json::from_slice::<Value>(&frame.payload).unwrap()["PatrolDevice"].clone()
 }
 
-/// UDP frames until `want` matches one or the time runs out.
-fn udp_until(sock: &UdpSocket, wait: Duration, want: impl Fn(&Frame) -> bool) -> Option<Frame> {
-    let end = Instant::now() + wait;
+fn recv(sock: &UdpSocket) -> Frame {
     let mut buf = vec![0u8; 65536];
-    while Instant::now() < end {
-        if let Ok(n) = sock.recv(&mut buf) {
-            if let Some(f) = decode_datagram(&buf[..n]).filter(&want) {
-                return Some(f);
-            }
+    loop {
+        let n = sock.recv(&mut buf).unwrap();
+        if let Some(f) = decode_datagram(&buf[..n]) {
+            return f;
         }
     }
-    None
+}
+
+/// A heartbeat, once its reply is back (the server reads a socket's datagrams in order, so all before it are handled).
+fn heartbeat(sock: &UdpSocket, id: u16) -> Frame {
+    sock.send(&command(100, 100, "{}", id)).unwrap();
+    loop {
+        let f = recv(sock);
+        if f.message_id == id {
+            return f;
+        }
+    }
+}
+
+/// One tick of the loop, once the server has handled it: the frames `watcher` got up to that tick's motion report.
+fn tick(snapshots: &Snapshots, watcher: &UdpSocket) -> Vec<Frame> {
+    snapshots.offer_robot(RobotView::default());
+    let mut frames = Vec::new();
+    loop {
+        let f = recv(watcher);
+        let motion = f.message_id == 0 && device(&f)["Command"] == 4;
+        frames.push(f);
+        if motion {
+            return frames;
+        }
+    }
 }
 
 #[test]
 fn a_udp_client_s_heartbeat_gets_reports_until_it_stops() {
-    let (srv, operator, cfg, _loop) = server();
+    let (srv, operator, cfg, snapshots) = server();
     let app = UdpSocket::bind("127.0.0.1:0").unwrap();
-    app.set_read_timeout(Some(Duration::from_millis(20)))
-        .unwrap();
     app.connect(srv.udp_addr).unwrap();
-    app.send(&command(100, 100, "{}", 9)).unwrap();
-    let reply = udp_until(&app, Duration::from_secs(1), |f| device(f)["Type"] == 100).unwrap();
-    // a heartbeat each check, as the app sends them
-    let beat = app.try_clone().unwrap();
-    let beating = Arc::new(AtomicBool::new(true));
-    let still = beating.clone();
-    let beats = std::thread::spawn(move || {
-        while still.load(Ordering::Relaxed) {
-            let _ = beat.send(&command(100, 100, "{}", 11));
-            std::thread::sleep(TICK * 5);
-        }
-    });
+    let reply = heartbeat(&app, 9);
     let d = device(&reply);
     assert_eq!(
         (d["Type"].as_i64(), d["Command"].as_i64()),
         (Some(100), Some(100))
     );
     assert_eq!(d["Items"]["ErrorCode"], 0);
-    // the 10 Hz motion report, then the 2 Hz basic one
     assert_eq!(reply.message_id, 9);
-    let motion = udp_until(&app, Duration::from_secs(1), |f| device(f)["Command"] == 4).unwrap();
+    // the motion report each tick, the basic one every slow_report_every-th
+    let first = tick(&snapshots, &app);
+    let motion = first.last().unwrap();
     // pushed reports carry message id 0 and the heartbeat's header bytes
     assert_eq!(
         (motion.message_id, motion.from_type, motion.format),
         (0, 1, 1)
     );
-    assert!(device(&motion)["Items"]["MotionStatus"].is_object());
-    let basic = udp_until(&app, Duration::from_secs(1), |f| device(f)["Command"] == 6).unwrap();
-    assert!(device(&basic)["Items"]["BasicStatus"].is_object());
-    // a Steer reaches the operator (normalized, as the app's joystick)
+    assert!(device(motion)["Items"]["MotionStatus"].is_object());
+    let mut reports = first;
+    for _ in 1..=cfg.slow_report_every {
+        reports.extend(tick(&snapshots, &app));
+    }
+    let basic = reports
+        .iter()
+        .find(|f| device(f)["Command"] == 6)
+        .expect("no basic report in slow_report_every ticks");
+    assert!(device(basic)["Items"]["BasicStatus"].is_object());
+    // a Steer reaches the operator (normalized, as the app's joystick), taken without a reply
     app.send(&command(
         2,
         21,
@@ -150,56 +135,68 @@ fn a_udp_client_s_heartbeat_gets_reports_until_it_stops() {
         10,
     ))
     .unwrap();
-    // taken without a reply
-    let end = Instant::now() + Duration::from_secs(1);
-    let c = loop {
-        if let Some(c) = operator.take() {
-            break c;
-        }
-        assert!(Instant::now() < end, "the steer never reached the operator");
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    heartbeat(&app, 11);
+    let c = operator
+        .take()
+        .expect("the steer never reached the operator");
     assert_eq!((c.velocity, c.steer), (Some([0.5, 0.0, -0.25]), true));
-    assert_eq!(srv.clients.live().len(), 1, "kept by its heartbeats");
-    beating.store(false, Ordering::Relaxed);
-    beats.join().unwrap();
-    // silent past two heartbeat checks: dropped (the fake loop's ticks may lag under load), no more reports
-    let end = Instant::now() + TICK * (30 * cfg.heartbeat_check_every as u32);
-    while !srv.clients.live().is_empty() {
-        assert!(Instant::now() < end, "a silent client was never dropped");
-        std::thread::sleep(TICK);
+    // kept by a heartbeat each tick across two checks
+    let watcher = UdpSocket::bind("127.0.0.1:0").unwrap();
+    watcher.connect(srv.udp_addr).unwrap();
+    for _ in 0..2 * cfg.heartbeat_check_every {
+        heartbeat(&app, 11);
+        heartbeat(&watcher, 12);
+        tick(&snapshots, &watcher);
     }
-    while app.recv(&mut [0u8; 65536]).is_ok() {}
-    assert!(udp_until(&app, Duration::from_millis(300), |_| true).is_none());
+    assert_eq!(srv.clients.live().len(), 2, "kept by its heartbeats");
+    // silent past two heartbeat checks (the watcher's heartbeats keep it): dropped
+    let app_addr = app.local_addr().unwrap();
+    for _ in 0..2 * cfg.heartbeat_check_every {
+        heartbeat(&watcher, 12);
+        tick(&snapshots, &watcher);
+    }
+    assert_eq!(
+        srv.clients.live(),
+        [watcher.local_addr().unwrap()],
+        "a silent client was never dropped"
+    );
+    assert!(!srv.clients.live().contains(&app_addr));
+    // no more reports: once the watcher has the next tick's, the app has every report it will ever get
+    heartbeat(&watcher, 12);
+    tick(&snapshots, &watcher);
+    app.set_nonblocking(true).unwrap();
+    let mut buf = vec![0u8; 65536];
+    while app.recv(&mut buf).is_ok() {}
+    heartbeat(&watcher, 12);
+    tick(&snapshots, &watcher);
+    assert!(app.recv(&mut buf).is_err(), "a report after the drop");
     srv.stop();
 }
 
 #[test]
 fn a_tcp_client_s_split_and_merged_frames_are_answered_on_its_stream() {
-    let (srv, operator, _, _loop) = server();
+    let (srv, operator, _, _snapshots) = server();
     let mut app = TcpStream::connect(srv.tcp_addr).unwrap();
-    app.set_read_timeout(Some(Duration::from_millis(50)))
-        .unwrap();
+    app.set_nodelay(true).unwrap();
     let mut wire = command(100, 100, "{}", 1);
     wire.extend(command(2, 22, r#"{"MotionParam":1}"#, 2));
     wire.extend(command(2, 23, r#"{"GaitParam":8194}"#, 3));
     let (a, b) = wire.split_at(20);
+    // two writes, the first ending inside a frame
     app.write_all(a).unwrap();
-    std::thread::sleep(Duration::from_millis(30));
     app.write_all(b).unwrap();
     let mut stream = Stream::default();
     let mut replies = Vec::new();
-    let end = Instant::now() + Duration::from_secs(2);
     let mut buf = vec![0u8; 65536];
-    while replies.len() < 3 && Instant::now() < end {
-        if let Ok(n) = app.read(&mut buf) {
-            let frames = stream.push(&buf[..n]);
-            replies.extend(
-                frames
-                    .into_iter()
-                    .filter(|f| (1..=3).contains(&f.message_id)),
-            );
-        }
+    while replies.len() < 3 {
+        let n = app.read(&mut buf).unwrap();
+        assert!(n > 0, "the server closed before answering");
+        let frames = stream.push(&buf[..n]);
+        replies.extend(
+            frames
+                .into_iter()
+                .filter(|f| (1..=3).contains(&f.message_id)),
+        );
     }
     let codes: Vec<_> = replies
         .iter()
