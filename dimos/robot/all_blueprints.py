@@ -20,35 +20,26 @@ a folder without being installed.
 """
 
 import importlib
-from importlib.metadata import PackageNotFoundError, version
 import pkgutil
 
-from dimos.core.packages import REGISTRY, owner
+from dimos.core.packages import REGISTRY, installed_version, owner
 
 
 class MixedVersionsError(RuntimeError):
     """Two dimos packages of this install have different versions."""
 
 
-def _installed_version(distribution: str | None) -> str | None:
-    """None when it is not installed. A bare checkout has no distribution at all."""
-    try:
-        return version(distribution) if distribution else None
-    except PackageNotFoundError:
-        return None
-
-
 def _merge() -> tuple[dict[str, str], dict[str, str]]:
     blueprints: dict[str, str] = {}
     modules: dict[str, str] = {}
     core = owner(__name__)
-    core_version = _installed_version(core)
+    core_version = installed_version(core)
     for info in pkgutil.iter_modules(importlib.import_module(REGISTRY).__path__):
         name = f"{REGISTRY}.{info.name}"
         # The packages are released together and pin each other exactly, but pip only
         # warns when one of them is replaced by another version.
         package = owner(name)
-        package_version = _installed_version(package) if core_version else None
+        package_version = installed_version(package) if core_version else None
         if package_version and package_version != core_version:
             raise MixedVersionsError(
                 f"{package} {package_version} does not match {core} {core_version}. "
