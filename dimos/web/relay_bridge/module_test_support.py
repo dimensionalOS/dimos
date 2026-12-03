@@ -26,11 +26,12 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from dimos.web.relay_bridge import relay_bridge_module
+from dimos.web.relay_bridge import relay_bridge_module, teleop
 from dimos.web.relay_bridge.protocol import PROTOCOL_VERSION, DataFrame, IceServer, Msg, RtcTrack
 from dimos.web.relay_bridge.relay_bridge_module import RelayBridgeModule
 from dimos.web.relay_bridge.wt_client import RelayClient, RelayInfo
@@ -64,6 +65,48 @@ class NotifyingList(list[Any]):
     def append(self, item: Any) -> None:
         super().append(item)
         notify_changed()
+
+
+class TeleopClock:
+    """The teleop clock, stepped by the test; the deadman's poll returns only when the test ticks it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 1000.0
+        self.requested = 0  # poll returns the test allowed
+        self.served = 0  # poll returns that happened
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._wake: asyncio.Event | None = None
+
+        async def ticked_poll(seconds: float) -> None:
+            while self.served >= self.requested:
+                self._loop = asyncio.get_running_loop()
+                self._wake = asyncio.Event()
+                await self._wake.wait()
+            self.served += 1
+            notify_changed()
+
+        monkeypatch.setattr(teleop, "time", SimpleNamespace(monotonic=lambda: self.now))
+        monkeypatch.setattr(teleop, "asyncio", SimpleNamespace(sleep=ticked_poll))
+
+    def tick(self) -> None:
+        """Let the deadman's poll return once, so it checks the clock."""
+        self.requested += 1
+        loop = self._loop
+        if loop is not None:
+            loop.call_soon_threadsafe(lambda: self._wake is not None and self._wake.set())
+
+    def step(self, seconds: float) -> None:
+        """Advance the clock, and let the deadman check it."""
+        self.now += seconds
+        self.tick()
+
+    def watchdog_checked(self) -> None:
+        """Wait until the deadman has run one full check at the current time."""
+        start = self.served
+        self.tick()
+        self.tick()
+        # The second poll returning means the check after the first one finished.
+        wait_for(lambda: self.served >= start + 2)
 
 
 def wait_task_done(module: RelayBridgeModule, task: asyncio.Future[Any]) -> None:
@@ -156,6 +199,9 @@ class FakeClient:
         self.control_frames: list[Msg] = []
         self.close_count = 0
         self.keepalive_started = False
+        # Relay pushes sent by the test, and how many the bridge has finished handling.
+        self.pushed = 0
+        self.handled = 0
 
     async def hello(
         self,
@@ -209,6 +255,9 @@ class FakeClient:
                     get.cancel()
             if get in done:
                 yield get.result()
+                # The consumer asked for the next one, so it finished handling this one.
+                self.handled += 1
+                notify_changed()
                 continue
             return
 
@@ -339,6 +388,7 @@ def make_bridge(
 def push(module: RelayBridgeModule, client: FakeClient, msg: Msg | DataFrame) -> None:
     """Deliver a relay push onto the module's own event loop (queue affinity)."""
     assert module._loop is not None
+    client.pushed += 1
     module._loop.call_soon_threadsafe(client.control_msgs.put_nowait, msg)
 
 

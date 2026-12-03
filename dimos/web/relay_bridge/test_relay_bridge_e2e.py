@@ -61,16 +61,15 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.rpc_utils import deserialize_exception
+from dimos.web.relay_bridge import teleop
 from dimos.web.relay_bridge.config import RelayBridgeConfig, default_manifest
 from dimos.web.relay_bridge.e2e_support import (
-    arm_teleop,
-    attach_viewer,
     collect_until,
     stop_module,
     take_teleop,
     watch_robot,
 )
-from dimos.web.relay_bridge.module_test_support import wait_until
+from dimos.web.relay_bridge.module_test_support import TeleopClock, flush_loop
 from dimos.web.relay_bridge.protocol import (
     Stop as WireStop,
     TeleopStart,
@@ -93,14 +92,14 @@ COSTMAP_GRID = OccupancyGrid(
 )
 COSTMAP_CELLS = bytes([255, 0, 50, 100, 0, 255])
 _LISTENER = """
+import signal
 import socket
-import time
 
 listener = socket.socket()
 listener.bind(("127.0.0.1", 0))
 listener.listen()
 print(listener.getsockname()[1], flush=True)
-time.sleep(60)
+signal.pause()
 """
 
 
@@ -131,7 +130,7 @@ class _Publisher:
 
     def close(self) -> None:
         self.stop.set()
-        self._thread.join(timeout=2)
+        self._thread.join()
         self.odometry.stop()
         self.image.stop()
 
@@ -222,11 +221,7 @@ def test_local_relay_port_collision_does_not_kill_listener() -> None:
         if module is not None:
             module.stop()
         listener.terminate()
-        try:
-            listener.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            listener.kill()
-            listener.wait(timeout=5)
+        listener.wait()
         if listener.stdout is not None:
             listener.stdout.close()
 
@@ -248,7 +243,7 @@ def test_second_run_keeps_first_relay_alive(unused_tcp_port_factory, same_port) 
         )
         cleanup.callback(first.stop_rpc_client)
         first.start()
-        assert requests.get(url, timeout=5).status_code == 200
+        assert requests.get(url).status_code == 200
 
         second_manager = WorkerManagerPython(g=config)
         cleanup.callback(second_manager.stop)
@@ -261,26 +256,26 @@ def test_second_run_keeps_first_relay_alive(unused_tcp_port_factory, same_port) 
 
         # Drain every reply so the health check cannot race a stray start()
         # still tearing down the first relay after the second has replied.
-        def start_second() -> list[zenoh.Reply]:
-            return list(
-                second.rpc.session.get(
-                    f"dimos/rpc/{second.remote_name}/start",
-                    payload=encode(([], {})),
-                    target=zenoh.QueryTarget.ALL,
-                    consolidation=zenoh.ConsolidationMode.NONE,
-                    timeout=10,
-                )
-            )
-
-        # Like ZenohRPC, reissue the query until this session has discovered the
-        # new queryable. No reply means that no module received the call.
-        deadline = time.monotonic() + 10
-        replies = start_second()
-        while not replies and time.monotonic() < deadline:
-            time.sleep(0.05)
-            replies = start_second()
+        # Zenoh rejects a query with no time limit, so this one keeps its bound.
+        querier = second.rpc.session.declare_querier(
+            f"dimos/rpc/{second.remote_name}/start",
+            target=zenoh.QueryTarget.ALL,
+            consolidation=zenoh.ConsolidationMode.NONE,
+            timeout=10,
+        )
+        cleanup.callback(querier.undeclare)
+        # Query only once this session has discovered the new module's queryable.
+        matched = threading.Event()
+        listener = querier.declare_matching_listener(
+            lambda status: matched.set() if status.matching else None
+        )
+        cleanup.callback(listener.undeclare)
+        if querier.matching_status.matching:
+            matched.set()
+        matched.wait()
+        replies = list(querier.get(payload=encode(([], {}))))
         assert first_manager.health_check()
-        assert requests.get(url, timeout=5).status_code == 200
+        assert requests.get(url).status_code == 200
         assert len(replies) == 1
         if same_port:
             assert replies[0].err is not None
@@ -288,13 +283,10 @@ def test_second_run_keeps_first_relay_alive(unused_tcp_port_factory, same_port) 
             assert str(error) == f"cannot start local relay: port {port} is unavailable"
         else:
             assert replies[0].ok is not None
-            assert (
-                requests.get(f"http://127.0.0.1:{second_port}/api/info", timeout=5).status_code
-                == 200
-            )
+            assert requests.get(f"http://127.0.0.1:{second_port}/api/info").status_code == 200
 
         second_manager.stop()
-        assert requests.get(url, timeout=5).status_code == 200
+        assert requests.get(url).status_code == 200
 
 
 @pytest.mark.flaky(reruns=1)
@@ -323,10 +315,7 @@ def test_full_session_flow_and_lazy_encode(
 
             # Unsub color_image: the bridge must stop encoding it entirely
             # while odom (still subscribed) keeps flowing.
-            session = bridge._session
-            assert session is not None
-            unsubscribed = threading.Event()
-            session.unsubs = _SignalingUnsubs(session.unsubs, unsubscribed)
+            session, unsubscribed = _signal_unsubs(bridge)
             viewer.send_control(Unsub(ch="color_image"))
             await asyncio.to_thread(unsubscribed.wait)
             assert "color_image" not in session.unsubs
@@ -352,6 +341,33 @@ class _SignalingUnsubs(dict[str, Callable[[], None]]):
         self.removed.set()
 
 
+def _signal_unsubs(bridge: RelayBridgeModule) -> tuple[Any, threading.Event]:
+    """Swap the live session's subscriptions for a signaling copy, on the loop that mutates them."""
+    session = bridge._session
+    assert session is not None and bridge._loop is not None
+    removed = threading.Event()
+
+    def swap() -> None:
+        session.unsubs = _SignalingUnsubs(session.unsubs, removed)
+
+    bridge._loop.call_soon_threadsafe(swap)
+    flush_loop(bridge)
+    return session, removed
+
+
+class _NotifyingCache(dict[str, Any]):
+    """The bridge's raw message cache, notifying `changed` on every store."""
+
+    def __init__(self, cache: dict[str, Any], changed: threading.Condition) -> None:
+        super().__init__(cache)
+        self.changed = changed
+
+    def __setitem__(self, ch: str, value: Any) -> None:
+        super().__setitem__(ch, value)
+        with self.changed:
+            self.changed.notify_all()
+
+
 class _CostmapPublisher:
     """Stoppable costmap publisher: the resend tests must prove a frame
     arrives with no producer running, so it cannot ride the always-on
@@ -374,7 +390,7 @@ class _CostmapPublisher:
 
     def close(self) -> None:
         self.stop.set()
-        self._thread.join(timeout=2)
+        self._thread.join()
         self.transport.stop()
 
 
@@ -382,11 +398,9 @@ async def _watch_costmap(bridge: RelayBridgeModule, expected_cells: bytes = COST
     """Attach a fresh viewer, wait for one costmap frame, return that frame."""
     async with await _viewer(bridge) as viewer:
         await viewer.hello()
-        await attach_viewer(viewer, ROBOT_ID, ["global_costmap"])
+        await watch_robot(viewer, ROBOT_ID, ["global_costmap"])
         frames = await collect_until(
-            viewer,
-            lambda fs: any(f.header.ch == "global_costmap" for f in fs),
-            timeout=15.0,
+            viewer, lambda fs: any(f.header.ch == "global_costmap" for f in fs)
         )
         frame = next(f for f in frames if f.header.ch == "global_costmap")
         assert frame.header.delivery == "latest"
@@ -403,15 +417,10 @@ async def _watch_costmap(bridge: RelayBridgeModule, expected_cells: bytes = COST
 
 def _wait_costmap_unsubscribed(bridge: RelayBridgeModule) -> None:
     """Wait until the relay reported the shrunken sub set and encoding stopped."""
-    deadline = time.monotonic() + 10
-    while (
-        bridge._session is not None
-        and "global_costmap" in bridge._session.unsubs
-        and time.monotonic() < deadline
-    ):
-        time.sleep(0.05)
-    assert bridge._session is not None
-    assert "global_costmap" not in bridge._session.unsubs, "bridge never heard the unsub"
+    session, removed = _signal_unsubs(bridge)
+    while "global_costmap" in session.unsubs:
+        removed.wait()
+        removed.clear()
 
 
 def test_costmap_full_grid_arrives_and_resends_on_subscribe(bridge: RelayBridgeModule) -> None:
@@ -444,16 +453,19 @@ def test_costmap_replay_reflects_publishes_while_unwatched(bridge: RelayBridgeMo
         origin=Pose(-1.25, 2.5, 0.0),
         ts=43.0,
     )
+    changed = threading.Condition()
+    bridge._last_msg = _NotifyingCache(bridge._last_msg, changed)
+
+    def holds_grid_b() -> bool:
+        cached = bridge._last_msg.get("global_costmap")
+        return cached is not None and cached[0].grid[0, 0] == 100
+
     t0 = time.time()
     publisher = _CostmapPublisher(grid_b)
     publisher.start()
     try:
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            cached = bridge._last_msg.get("global_costmap")
-            if cached is not None and cached[0].grid[0, 0] == 100:
-                break
-            time.sleep(0.05)
+        with changed:
+            changed.wait_for(holds_grid_b)
     finally:
         publisher.close()
     t1 = time.time()
@@ -544,50 +556,44 @@ def teleop_bridge() -> Iterator[RelayBridgeModule]:
             transport.stop()
 
 
-async def _until(cond, what: str, timeout: float = 10.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if cond():
-            return
-        await asyncio.sleep(0.02)
-    raise TimeoutError(what)
+class _TwistLog:
+    """The bridge's published tele_cmd_vel twists; until() wakes on each one."""
 
+    def __init__(self, bridge: RelayBridgeModule) -> None:
+        self.twists: list[Twist] = []
+        self._changed = threading.Condition()
+        bridge.tele_cmd_vel.subscribe(self._append)
 
-async def _drive(viewer: RelayClient, seq: int, stop: asyncio.Event, vx: float = 0.5) -> int:
-    """Send nonzero twists at ~20 Hz until stopped; returns the last seq used."""
-    while not stop.is_set():
-        seq += 1
-        try:
-            viewer.send_control(WireTwist(vx=vx, vy=0.0, wz=0.0, seq=seq, ts=time.time()))
-        except Exception:
-            break  # dead relay: sends are best-effort, the watchdog owns safety
-        await asyncio.sleep(0.05)
-    return seq
+    def _append(self, twist: Twist) -> None:
+        with self._changed:
+            self.twists.append(twist)
+            self._changed.notify_all()
+
+    async def until(self, cond: Callable[[list[Twist]], bool]) -> None:
+        def wait() -> None:
+            with self._changed:
+                self._changed.wait_for(lambda: cond(self.twists))
+
+        await asyncio.to_thread(wait)
 
 
 def test_teleop_drive_and_estop(teleop_bridge: RelayBridgeModule) -> None:
     bridge = teleop_bridge
-    twists: list[Twist] = []
-    bridge.tele_cmd_vel.subscribe(twists.append)
+    log = _TwistLog(bridge)
 
     async def flow() -> None:
         async with await _viewer(bridge) as viewer:
             await viewer.hello()
-            await attach_viewer(viewer, ROBOT_ID, [])
-            await arm_teleop(viewer)
+            await watch_robot(viewer, ROBOT_ID, [])
+            await take_teleop(viewer)
 
-            stop = asyncio.Event()
-            driver = asyncio.create_task(_drive(viewer, 0, stop))
-            await _until(lambda: any(not t.is_zero() for t in twists), "no twist published")
+            viewer.send_control(WireTwist(vx=0.5, vy=0.0, wz=0.0, seq=1, ts=0.0))
+            await log.until(lambda twists: any(not t.is_zero() for t in twists))
 
-            # E-stop: the stop datagram publishes an unconditional zero.
-            stop.set()
-            seq = await driver
-            marker = len(twists)
-            viewer.send_control(WireStop(seq=seq + 1, ts=time.time()))
-            await _until(
-                lambda: len(twists) > marker and twists[-1].is_zero(), "no zero after stop"
-            )
+            # E-stop: the stop message publishes an unconditional zero.
+            marker = len(log.twists)
+            viewer.send_control(WireStop(seq=2, ts=0.0))
+            await log.until(lambda twists: len(twists) > marker and twists[-1].is_zero())
 
     asyncio.run(flow())
 
@@ -617,59 +623,29 @@ def deadman_bridge() -> Iterator[tuple[RelayProcess, RelayBridgeModule]]:
 
 
 def test_teleop_relay_kill_deadman_deadline(
-    deadman_bridge: tuple[RelayProcess, RelayBridgeModule],
+    deadman_bridge: tuple[RelayProcess, RelayBridgeModule], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     relay, bridge = deadman_bridge
-    twists: list[Twist] = []
-    bridge.tele_cmd_vel.subscribe(twists.append)
+    clock = TeleopClock(monkeypatch)
+    log = _TwistLog(bridge)
 
     async def flow() -> None:
         async with await _viewer(bridge) as viewer:
             await viewer.hello()
-            await attach_viewer(viewer, ROBOT_ID, [])
-            await arm_teleop(viewer)
+            await watch_robot(viewer, ROBOT_ID, [])
+            await take_teleop(viewer)
 
-            stop = asyncio.Event()
-            driver = asyncio.create_task(_drive(viewer, 0, stop))
-            await _until(lambda: any(not t.is_zero() for t in twists), "no twist published")
+            viewer.send_control(WireTwist(vx=0.5, vy=0.0, wz=0.0, seq=1, ts=0.0))
+            await log.until(lambda twists: any(not t.is_zero() for t in twists))
 
-            marker = len(twists)
+            marker = len(log.twists)
             assert relay._process is not None
-            killed_at = time.monotonic()
             relay._process.kill()
-            await _until(
-                lambda: len(twists) > marker and twists[-1].is_zero(),
-                "no zero after relay kill (deadman broken?)",
-                timeout=5.0,
-            )
-            # The deadline enforces the deadman itself: watchdogMs 300
-            # (default) + _TELEOP_POLL_S 0.05 + CI scheduling margin.
-            assert time.monotonic() - killed_at < 1.0
-            stop.set()
-            await driver
+            # Silence past the default window: the robot gets a zero without waiting out a real window.
+            clock.step(2 * teleop._TELEOP_PARAM_DEFAULTS["watchdogMs"] / 1000)
+            await log.until(lambda twists: len(twists) > marker and twists[-1].is_zero())
 
     asyncio.run(flow())
-
-
-class _TwistLog:
-    """The bridge's published tele_cmd_vel twists; until() wakes on each one."""
-
-    def __init__(self, bridge: RelayBridgeModule) -> None:
-        self.twists: list[Twist] = []
-        self._changed = threading.Condition()
-        bridge.tele_cmd_vel.subscribe(self._append)
-
-    def _append(self, twist: Twist) -> None:
-        with self._changed:
-            self.twists.append(twist)
-            self._changed.notify_all()
-
-    async def until(self, cond: Callable[[list[Twist]], bool]) -> None:
-        def wait() -> None:
-            with self._changed:
-                self._changed.wait_for(lambda: cond(self.twists))
-
-        await asyncio.to_thread(wait)
 
 
 @pytest.mark.flaky(reruns=1)
@@ -734,26 +710,42 @@ def test_external_relay_restart_reattaches() -> None:
     ready = relay.start()
     bridge = _external_bridge(ready.open_url)
     restarted: RelayProcess | None = None
+    lost = threading.Event()
+    reattached = threading.Event()
+    real_reconnect = bridge._reconnect
+    real_connect = bridge._connect_and_hello
+
+    async def reconnect_after_loss() -> Any:
+        lost.set()  # the supervisor tore the lost session down and starts reconnecting
+        return await real_reconnect()
+
+    async def connect_and_signal() -> Any:
+        session = await real_connect()
+        reattached.set()
+        return session
+
     try:
         bridge.start()
         assert bridge._relay_info is not None and bridge._relay_info.wt_url == ready.wt_url
+        bridge._reconnect = reconnect_after_loss  # type: ignore[method-assign]
+        bridge._connect_and_hello = connect_and_signal  # type: ignore[method-assign]
 
         relay.stop()  # SIGTERM: the relay closes the session before exiting
-        assert wait_until(lambda: bridge._session is None, timeout=10.0), "session loss unnoticed"
+        lost.wait()
+        assert bridge._session is None
         restarted = RelayProcess(port=ready.http_port)
         ready2 = restarted.start()
         assert ready2.wt_url != ready.wt_url
 
-        def reattached() -> bool:
-            info = bridge._relay_info
-            return info is not None and info.wt_url == ready2.wt_url and _session_live(bridge)
-
-        assert wait_until(reattached, timeout=30.0), "bridge never reattached"
+        reattached.wait()
+        flush_loop(bridge)  # the supervisor adopts the session in the same loop step
+        assert bridge._relay_info is not None and bridge._relay_info.wt_url == ready2.wt_url
+        assert _session_live(bridge)
 
         async def flow() -> None:
             async with await _viewer(bridge) as viewer:
                 await viewer.hello()
-                await attach_viewer(viewer, ROBOT_ID, [])  # its manifest proves registration
+                await watch_robot(viewer, ROBOT_ID, [])  # its manifest proves registration
 
         asyncio.run(flow())
     finally:
@@ -877,12 +869,11 @@ def test_start_waits_out_robot_id_conflict_on_relay(monkeypatch: pytest.MonkeyPa
     try:
         first.start()
         starter.start()
-        assert conflict_seen.wait(timeout=10.0), "no conflict seen"
+        conflict_seen.wait()
         assert starter.is_alive() and not _session_live(second)
         stop_module(first)
         first_stopped = True
-        starter.join(timeout=15.0)
-        assert not starter.is_alive(), "second bridge never registered"
+        starter.join()
         assert _session_live(second)
     finally:
         stop_module(second)

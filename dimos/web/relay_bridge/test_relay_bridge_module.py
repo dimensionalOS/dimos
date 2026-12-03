@@ -52,7 +52,7 @@ from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.simulation.mujoco.constants import VIDEO_FPS
-from dimos.web.relay_bridge import builtin_codecs, relay_bridge_module, teleop
+from dimos.web.relay_bridge import builtin_codecs, relay_bridge_module
 from dimos.web.relay_bridge.config import RelayBridgeConfig, default_manifest, resolve_robot_info
 from dimos.web.relay_bridge.e2e_support import stop_module
 from dimos.web.relay_bridge.manifest import ManifestError, parse_manifest
@@ -61,6 +61,7 @@ from dimos.web.relay_bridge.module_test_support import (
     FakeRelay,
     FakeTransport,
     NotifyingList,
+    TeleopClock,
     costmap_transport,
     flush_loop,
     image_transport,
@@ -1159,11 +1160,16 @@ def test_reconnect_gives_up_on_discovery_error(monkeypatch) -> None:
         raise ProtocolError("relay speaks protocol v99, this bridge speaks v5")
 
     try:
+        assert module._loop is not None
+
+        async def supervisor_task() -> asyncio.Task[Any]:
+            return next(t for t in asyncio.all_tasks() if t.get_coro().__name__ == "_supervise")
+
+        supervisor = asyncio.run_coroutine_threadsafe(supervisor_task(), module._loop).result()
         monkeypatch.setattr(relay_bridge_module, "fetch_relay_info", bad_fetch)
         kill_session(module, clients[0])
-        wait_for(lambda: len(fetches) == 1)
-        time.sleep(0.1)  # several pauses' worth: a retry loop would show here
-        flush_loop(module)
+        # Supervision ends rather than retrying, so the supervisor task finishes.
+        wait_task_done(module, supervisor)
         assert (len(fetches), len(clients), module._session) == (1, 1, None)
     finally:
         stop_module(module)
@@ -1368,10 +1374,9 @@ def teleop_bridge(monkeypatch, request):
         stop_module(module)
 
 
-def settle(module: RelayBridgeModule) -> None:
-    """Give queued teleop handling time to run before a negative assert."""
-    flush_loop(module)
-    time.sleep(0.03)
+def settle(module: RelayBridgeModule, clients: list[FakeClient]) -> None:
+    """Wait until the bridge has handled every pushed relay message, before a negative assert."""
+    wait_for(lambda: all(client.handled >= client.pushed for client in clients))
     flush_loop(module)
 
 
@@ -1396,32 +1401,36 @@ def test_teleop_seq_guard_drops_stale_within_live_stream(teleop_bridge) -> None:
     push(module, clients[0], wire_twist(0.9, 0.0, 0.0, seq=4))  # reordered: dropped
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=6))
     wait_for(lambda: len(twists) == 2)
-    settle(module)
+    settle(module, clients)
     assert [t.linear.x for t in twists] == [0.1, 0.2]
 
 
 @pytest.mark.parametrize("teleop_bridge", [_TELEOP_TEST_WATCHDOG_MS], indirect=True)
-def test_teleop_watchdog_deadline_and_high_water_survives_silence(teleop_bridge) -> None:
+def test_teleop_watchdog_deadline_and_high_water_survives_silence(
+    teleop_bridge, monkeypatch
+) -> None:
     module, clients, twists = teleop_bridge
+    clock = TeleopClock(monkeypatch)
+    window = _TELEOP_TEST_WATCHDOG_MS / 1000
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=100))
     wait_for(lambda: len(twists) >= 1)
-    started = time.monotonic()
-    # Silence while driving: the deadman publishes exactly one zero, within
-    # the watchdog window plus its poll granularity (margin covers the 10 ms
-    # thread scheduling).
+    # Silence inside the window: the deadman checks and stays quiet.
+    clock.step(0.9 * window)
+    clock.watchdog_checked()
+    assert len(twists) == 1
+    # Past the window: exactly one zero.
+    clock.step(0.2 * window)
     wait_for(lambda: len(twists) == 2)
-    elapsed = time.monotonic() - started
     assert twists[1].is_zero()
-    deadline = _TELEOP_TEST_WATCHDOG_MS / 1000 + teleop._TELEOP_POLL_S + 0.5
-    assert elapsed < deadline, f"deadman zero took {elapsed:.3f}s (deadline {deadline:.3f}s)"
-    time.sleep(3 * _TELEOP_TEST_WATCHDOG_MS / 1000)
-    settle(module)
+    clock.step(3 * window)
+    clock.watchdog_checked()
+    settle(module, clients)
     assert len(twists) == 2  # no repeated idle zeros
     # The high-water mark survives silence: a delayed lower-seq twist from
     # the same lease stays dead, while the paused holder resumes with a
     # rising seq.
     push(module, clients[0], wire_twist(0.9, 0.0, 0.0, seq=99))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=101))
     wait_for(lambda: len(twists) >= 3)
@@ -1433,13 +1442,13 @@ def test_teleop_zero_only_on_release_edge(teleop_bridge) -> None:
     # Idle zeros never publish (MovementManager cancels a nav goal on every
     # teleop message, so a parked cockpit must stay silent).
     push(module, clients[0], wire_twist(0.0, 0.0, 0.0, seq=1))
-    settle(module)
+    settle(module, clients)
     assert twists == []
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=2))
     push(module, clients[0], wire_twist(0.0, 0.0, 0.0, seq=3))
     push(module, clients[0], wire_twist(0.0, 0.0, 0.0, seq=4))  # release burst repeat
     wait_for(lambda: len(twists) == 2)
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     assert twists[1].is_zero()
 
@@ -1461,7 +1470,7 @@ def test_teleop_stop_blocks_stale_reordered_twist(teleop_bridge) -> None:
     wait_for(lambda: len(twists) == 2)
     # A pre-e-stop twist arriving late must not restart the robot.
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=8))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=11))
     wait_for(lambda: len(twists) == 3)
@@ -1475,7 +1484,7 @@ def test_teleop_lease_end_zeroes_once_and_resets_seq(teleop_bridge) -> None:
     wait_for(lambda: len(twists) == 2)
     assert twists[1].is_zero()
     push(module, clients[0], WireTeleopStop(gen=1))  # repeat: dead on the gen gate
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     # The next holder's lease (relay bumps by exactly 1) starts a fresh seq
     # space immediately.
@@ -1490,12 +1499,13 @@ def test_teleop_session_drop_zeroes(teleop_bridge) -> None:
     kill_session(module, clients[0])
     wait_for(lambda: len(twists) == 2 and twists[1].is_zero())
     wait_for(lambda: len(clients) == 2)  # supervisor reconnected
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
 
 
-def test_teleop_lease_end_blocks_stale_gen_twist_permanently(teleop_bridge) -> None:
+def test_teleop_lease_end_blocks_stale_gen_twist_permanently(teleop_bridge, monkeypatch) -> None:
     module, clients, twists = teleop_bridge
+    clock = TeleopClock(monkeypatch)
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=50))
     wait_for(lambda: len(twists) == 1)
     push(module, clients[0], WireTeleopStop(gen=1))
@@ -1503,10 +1513,10 @@ def test_teleop_lease_end_blocks_stale_gen_twist_permanently(teleop_bridge) -> N
     # Past the watchdog window, delayed twists from the released lease must
     # stay dead regardless of seq: a reordered pre-stop command must never
     # restart the robot after a stop.
-    time.sleep(2 * _TELEOP_TEST_WATCHDOG_MS / 1000)
+    clock.step(2 * _TELEOP_TEST_WATCHDOG_MS / 1000)
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=51))
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=999))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     # The next lease is admitted immediately.
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=1, gen=2))
@@ -1520,7 +1530,7 @@ def test_teleop_stale_gen_estop_is_void(teleop_bridge) -> None:
     wait_for(lambda: len(twists) == 1)
     # An e-stop from a voided lease must not blip the current holder.
     push(module, clients[0], WireStop(seq=999, ts=time.time(), gen=1))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 1
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=11, gen=2))
     wait_for(lambda: len(twists) == 2)
@@ -1536,7 +1546,7 @@ def test_teleop_start_adopts_new_gen_and_zeroes_lost_stop(teleop_bridge) -> None
     push(module, clients[0], WireTeleopStart(gen=2))
     wait_for(lambda: len(twists) == 2 and twists[1].is_zero())
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=51))  # old lease
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=1, gen=2))
     wait_for(lambda: len(twists) == 3)
@@ -1544,7 +1554,7 @@ def test_teleop_start_adopts_new_gen_and_zeroes_lost_stop(teleop_bridge) -> None
     # high-water: the holder's own reordered twist stays dead.
     push(module, clients[0], WireTeleopStart(gen=2))
     push(module, clients[0], wire_twist(0.9, 0.0, 0.0, seq=1, gen=2))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 3
 
 
@@ -1557,7 +1567,7 @@ def test_teleop_estop_does_not_lower_high_water(teleop_bridge) -> None:
     push(module, clients[0], WireStop(seq=10, ts=time.time(), gen=1))
     wait_for(lambda: len(twists) == 2 and twists[1].is_zero())
     push(module, clients[0], wire_twist(0.9, 0.0, 0.0, seq=11))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=13))
     wait_for(lambda: len(twists) == 3)
@@ -1571,7 +1581,7 @@ def test_teleop_stale_lease_end_does_not_blip_new_holder(teleop_bridge) -> None:
     # The previous lease's stop arrives late: it must neither zero nor
     # reset the current lease's state.
     push(module, clients[0], WireTeleopStop(gen=1))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 1
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=6, gen=2))
     wait_for(lambda: len(twists) == 2)
@@ -1586,7 +1596,7 @@ def test_teleop_genless_messages_ignored(teleop_bridge) -> None:
     push(module, clients[0], WireStop(seq=2, ts=time.time()))
     push(module, clients[0], WireTeleopStart())
     push(module, clients[0], WireTeleopStop())
-    settle(module)
+    settle(module, clients)
     assert twists == []
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=1))
     wait_for(lambda: len(twists) == 1)
@@ -1599,7 +1609,7 @@ def test_teleop_ignored_without_a_teleop_channel(bridge) -> None:
     module.tele_cmd_vel.subscribe(twists.append)
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=1))
     push(module, clients[0], WireStop(seq=2, ts=time.time(), gen=1))
-    settle(module)
+    settle(module, clients)
     assert twists == []
 
 
@@ -1690,6 +1700,7 @@ def test_teleop_watchdog_runs_during_replay_encode(monkeypatch) -> None:
         release_encode.wait()
         return b"replayed-grid"
 
+    clock = TeleopClock(monkeypatch)
     swap_costmap_encoder(module, blocking_encode)
     twists: list[Twist] = NotifyingList()
     module.tele_cmd_vel.subscribe(twists.append)
@@ -1703,16 +1714,11 @@ def test_teleop_watchdog_runs_during_replay_encode(monkeypatch) -> None:
         # Drive only once the encode is blocked, so everything below happens during it.
         push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=1))
         wait_for(lambda: len(twists) >= 1)
-        started = time.monotonic()
-        # Silence while driving, with the replay encode still blocked: the
-        # deadman zero lands within the window (same bound as the plain
-        # watchdog test) instead of after the encode.
+        # Silence past the window with the replay encode still blocked: the deadman still zeroes.
+        clock.step(1.1 * _TELEOP_TEST_WATCHDOG_MS / 1000)
         wait_for(lambda: len(twists) == 2)
-        elapsed = time.monotonic() - started
         assert not release_encode.is_set()
         assert twists[1].is_zero()
-        deadline = _TELEOP_TEST_WATCHDOG_MS / 1000 + teleop._TELEOP_POLL_S + 0.5
-        assert elapsed < deadline, f"deadman zero took {elapsed:.3f}s during a replay encode"
         push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=2))
         wait_for(lambda: len(twists) >= 3)
         assert twists[2].linear.x == 0.3
