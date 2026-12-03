@@ -94,15 +94,13 @@ pub struct Config {
     focal_length_px: f64,
     #[validate(range(min = 1))]
     focal_length_width_px: i64,
-    /// The lenses' distortion, as CameraInfo names it: `plumb_bob` (k1, k2, p1, p2, k3), `rational_polynomial`
-    /// (k1, k2, p1, p2, k3, k4, k5, k6), or `equidistant` / `fisheye` / `kannala_brandt` (k1..k4)
+    /// CameraInfo distortion model: `plumb_bob`, `rational_polynomial`, or `equidistant` / `fisheye` / `kannala_brandt`
     #[validate(custom(function = "valid_model"))]
     distortion_model: String,
     distortion_coefficients: Vec<f64>,
     /// Undistort every frame before encoding (rust encoder only); CameraInfo then describes the deskewed frames
     deskew: bool,
-    /// `pinhole` (straight lines stay straight), `cylindrical` or `equirectangular` (wide views without the black
-    /// wedges a pinhole needs)
+    /// `pinhole` (lines stay straight), `cylindrical` or `equirectangular` (full fisheye width, no black wedges)
     #[validate(custom(function = "valid_projection"))]
     deskew_projection: String,
     /// Deskewed frame size; 0 keeps the capture's

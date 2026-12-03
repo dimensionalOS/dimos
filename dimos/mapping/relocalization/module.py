@@ -114,8 +114,7 @@ class Config(ModuleConfig):
     live_voxel_m: float = 0.1
     # ... match kept live points within this xy distance (m) of the robot; 0 matches them all
     match_radius_m: float = 30.0
-    # ... lidar_live_map: attempt only once a scan from each of these frames joined the live map since the last attempt
-    # (a rig whose lidars publish separately attempts once per sweep, not once per lidar); empty attempts on every scan
+    # ... lidar_live_map: attempt once each of these frames added a scan (one attempt per rig sweep); empty: every scan
     attempt_after_frames: list[str] = []
     # ... and only on every Nth such sweep (a count, not a timer); 1 attempts on every one
     attempt_every_sweeps: int = Field(default=1, ge=1)

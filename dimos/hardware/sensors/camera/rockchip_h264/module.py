@@ -52,8 +52,7 @@ class RockchipH264CamerasConfig(NativeModuleConfig):
     fps: int = Field(default=30, ge=1, le=120)
     bitrate_bps: int = Field(default=4_000_000, ge=100_000, le=50_000_000)
     gop: int = Field(default=30, ge=1, le=600)
-    # "rust" (default): in-process, the rockchip-h264 crate driving the RK3588's JPEG decoder and H.264 encoder directly.
-    # "gstreamer" (fallback): a gst-launch child per camera (the vendor mpp plugin, which leaks a dmabuf fd per frame).
+    # "rust": RK3588's hardware JPEG decoder + H.264 encoder in-process; "gstreamer": fallback (its mpp plugin leaks a dmabuf fd per frame).
     encoder: Literal["rust", "gstreamer"] = "rust"
     # Camera centers in base_link, and their turn about z (the rear one looks back).
     front_camera_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -63,25 +62,19 @@ class RockchipH264CamerasConfig(NativeModuleConfig):
     # The lenses' focal length at focal_length_width_px wide, scaled to each stream's width.
     focal_length_px: float = Field(default=607.0, gt=0.0)
     focal_length_width_px: int = Field(default=1280, ge=1)
-    # The lenses' distortion as CameraInfo names it: "plumb_bob" (k1, k2, p1, p2, k3), "rational_polynomial"
-    # (k1, k2, p1, p2, k3, k4, k5, k6) or "equidistant" (fisheye, k1..k4; also "fisheye" / "kannala_brandt"), at the
-    # focal length above. Uncalibrated: the lenses are fisheyes, and a plumb-line fit to one rear
-    # frame gives equidistant, focal 486 px at 1280 wide, k1..k4 = 0 (an estimate, not a calibration).
+    # CameraInfo distortion model (uncalibrated; a plumb-line fit to one rear frame gave equidistant, focal 486 px at 1280 wide, k1..k4 = 0).
     distortion_model: Literal[
         "plumb_bob", "rational_polynomial", "equidistant", "fisheye", "kannala_brandt"
     ] = "plumb_bob"
     distortion_coefficients: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0, 0.0])
-    # Undistort every frame on the robot before encoding (rust encoder only). CameraInfo then describes the
-    # deskewed frames: their new pinhole matrix, no distortion, the same frame_id.
+    # Undistort frames before encoding (rust encoder only); CameraInfo then describes the undistorted frames.
     deskew: bool = False
-    # "pinhole" keeps straight lines straight; "cylindrical" / "equirectangular" keep vertical lines straight and fit
-    # the fisheyes' whole width without the black wedges a pinhole needs.
+    # "pinhole" keeps all lines straight; "cylindrical"/"equirectangular" keep verticals straight and fit the fisheyes' full width.
     deskew_projection: Literal["pinhole", "cylindrical", "equirectangular"] = "pinhole"
     # Deskewed frame size; 0 keeps the capture's.
     deskew_width: int = Field(default=0, ge=0)
     deskew_height: int = Field(default=0, ge=0)
-    # 0 keeps only what every edge of the frame saw (no black borders, crops the most), 1 the whole field of view
-    # (40% black on the M20's fisheyes). 0.5 keeps most of the view with black only past the lens' own edge (16%).
+    # 0 crops to no black borders, 1 keeps the whole view (40% black on the M20), 0.5 black only past the lens edge (16%).
     deskew_balance: float = Field(default=0.5, ge=0.0, le=1.0)
     deskew_interpolation: Literal["bilinear", "nearest"] = "bilinear"
     retry_s: float = Field(default=2.0, ge=0.1, le=60.0)

@@ -45,8 +45,7 @@ pub fn camera_transforms(name: &str, xyz: [f64; 3], yaw_rad: f64, ts: f64) -> [T
     ]
 }
 
-/// The capture's camera: centered, its focal length scaled from one calibrated at `focal_length_width_px` wide, and
-/// the lens distortion as configured.
+/// The capture's camera: centered, focal length scaled from one calibrated at `focal_length_width_px` wide.
 pub fn intrinsics(
     width: u32,
     height: u32,
@@ -83,9 +82,7 @@ pub fn camera_info(camera: &Intrinsics, frame_id: &str, ts: f64) -> CameraInfo {
     )
 }
 
-/// The CameraInfo of deskewed frames: no lens distortion. A pinhole output is a plain `plumb_bob` with zero
-/// coefficients; a cylindrical or equirectangular one names its projection in `distortion_model` (no standard
-/// CameraInfo model covers them), with K holding its angular scale and center.
+/// Deskewed CameraInfo: pinhole is zero-coefficient `plumb_bob`; cylindrical/equirectangular (no standard model) name their projection, K = angular scale and center.
 pub fn rectified_camera_info(camera: &Output, frame_id: &str, ts: f64) -> CameraInfo {
     let (model, d) = match camera.projection {
         Projection::Pinhole => (Model::PlumbBob.name(), vec![0.0; 5]),
@@ -102,7 +99,6 @@ pub fn rectified_camera_info(camera: &Output, frame_id: &str, ts: f64) -> Camera
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn info(
     width: u32,
     height: u32,

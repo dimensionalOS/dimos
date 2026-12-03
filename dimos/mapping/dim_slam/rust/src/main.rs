@@ -426,7 +426,7 @@ impl DimSlam {
     }
 
     async fn handle_joint_state(&mut self, msg: JointState) {
-        let stamp_ns = msg.header.stamp.sec as i64 * 1_000_000_000 + msg.header.stamp.nsec as i64;
+        let stamp_ns = stamp_of(&msg.header);
         let positions: Vec<(String, f64)> = msg.name.into_iter().zip(msg.position).collect();
         self.refresh_body();
         if self.unplaced_body.is_some() {
@@ -500,7 +500,7 @@ impl DimSlam {
     }
 
     async fn handle_lidar(&mut self, msg: PointCloud2) {
-        let stamp_ns = msg.header.stamp.sec as i64 * 1_000_000_000 + msg.header.stamp.nsec as i64;
+        let stamp_ns = stamp_of(&msg.header);
         if self.behind_on(&msg.header.frame_id, stamp_ns) {
             return;
         }
@@ -633,7 +633,9 @@ impl DimSlam {
                     }
                 }
             };
-            self.deskewed_cloud.publish(&msg).await.ok();
+            if let Err(error) = self.deskewed_cloud.publish(&msg).await {
+                dim_slam::warn_throttled!(%error, "deskewed cloud not published");
+            }
         }
     }
 
@@ -784,9 +786,13 @@ async fn publish_pose(
     publish_tf: bool,
     estimate: &dim_slam::OdometryEstimate,
 ) {
-    odometry.publish(&to_odometry_msg(estimate)).await.ok();
+    if let Err(error) = odometry.publish(&to_odometry_msg(estimate)).await {
+        dim_slam::warn_throttled!(%error, "odometry not published");
+    }
     if publish_tf {
-        tf.publish(&[to_transform(estimate)]).await.ok();
+        if let Err(error) = tf.publish(&[to_transform(estimate)]).await {
+            dim_slam::warn_throttled!(%error, "odometry transform not published");
+        }
     }
 }
 
