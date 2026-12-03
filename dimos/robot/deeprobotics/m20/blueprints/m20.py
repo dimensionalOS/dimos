@@ -408,8 +408,8 @@ _m20_real = autoconnect(
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # the robot's links on tf and its model for viewers, from whichever joint state the run has, as m20
     UrdfManager.blueprint(model=M20_MODEL),
-    # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map every 2nd cloud keeps m20's one per sweep
-    m20_nav_stack(lidar="deskewed_cloud", emit_every=2),
+    # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
+    m20_nav_stack(lidar="deskewed_cloud", emit_every=1),
     # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
     m20_relocalization(
         lidar="deskewed_cloud",
