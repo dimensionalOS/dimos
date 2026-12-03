@@ -16,9 +16,7 @@ import ast
 from collections.abc import Iterable, Iterator
 
 from dimos.codebase_checks.import_paths import is_type_checking
-from dimos.constants import DIMOS_PROJECT_ROOT
-
-DIMOS_DIR = DIMOS_PROJECT_ROOT / "dimos"
+from dimos.codebase_checks.sources import python_files
 
 # Importing any of these at module level loads a heavyweight native library into
 # every process that transitively imports the module - including worker
@@ -57,9 +55,9 @@ def _heavy_import(node: ast.Import | ast.ImportFrom) -> str | None:
 
 
 def find_eager_heavy_imports() -> dict[str, list[tuple[int, str]]]:
-    """Map of dimos-relative file path -> [(line, module)] for eager heavy imports."""
+    """Map of file path as imported -> [(line, module)] for eager heavy imports."""
     hits: dict[str, list[tuple[int, str]]] = {}
-    for path in sorted(DIMOS_DIR.rglob("*.py")):
+    for path, name in python_files():
         if path.name.startswith("test_") or path.name == "conftest.py":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -68,7 +66,7 @@ def find_eager_heavy_imports() -> dict[str, list[tuple[int, str]]]:
                 continue
             module = _heavy_import(node)
             if module is not None:
-                hits.setdefault(str(path.relative_to(DIMOS_DIR)), []).append((node.lineno, module))
+                hits.setdefault(name.as_posix(), []).append((node.lineno, module))
     return hits
 
 
@@ -77,7 +75,7 @@ def test_heavy_imports_are_inline() -> None:
     hits = find_eager_heavy_imports()
     if hits:
         listing = "\n".join(
-            f"  - dimos/{f}:{line}: `{module}`"
+            f"  - {f}:{line}: `{module}`"
             for f, lines in sorted(hits.items())
             for line, module in lines
         )

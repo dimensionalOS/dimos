@@ -31,8 +31,9 @@ import psutil
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+import dimos
 from dimos.core.run_registry import RunEntry, get_most_recent, stop_entry
+from dimos.utils.testing.install import link_dimos
 from experimental.gateway import launches, shared_config
 from experimental.gateway.introspect import IntrospectError, run_child
 from experimental.gateway.routes import active as active_routes
@@ -584,7 +585,7 @@ def test_relaunch_accepts_a_saved_null_global_option(
 def test_replace_validates_checkout_dotenv_and_honors_launch_environment(
     client: TestClient, checkout: Path, launch_targets: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (checkout / "dimos").symlink_to(DIMOS_PROJECT_ROOT / "dimos")
+    monkeypatch.setenv("PYTHONPATH", link_dimos(checkout))
     monkeypatch.delenv("PYTEST_VERSION", raising=False)
     monkeypatch.delenv("DEMOCALCULATORSKILL__DEFAULT_RPC_TIMEOUT", raising=False)
     launch_targets.side_effect = run_child
@@ -730,7 +731,7 @@ def camera_module(checkout: Path) -> Path:
     extend = "from pkgutil import extend_path\n__path__ = extend_path(__path__, __name__)\n"
     (robot / "__init__.py").write_text(extend)
     # dimos.constants imports names from dimos/__init__.py, so the stand-in keeps the real one.
-    real = (DIMOS_PROJECT_ROOT / "dimos" / "__init__.py").read_text()
+    real = (Path(dimos.__path__[0]) / "__init__.py").read_text()
     (robot.parent / "__init__.py").write_text(real + extend)
     (robot / "all_blueprints.py").write_text(
         'all_blueprints = {}\nall_modules = {"demo": "dimos.robot.camera.Camera"}\n'

@@ -1,0 +1,60 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Where the first-party Python code is.
+
+Every check that walks the tree asks here. A check with its own idea of the folders
+keeps passing after code moves, because it no longer sees the moved files.
+"""
+
+from pathlib import Path
+import subprocess
+
+from dimos.constants import DIMOS_PROJECT_ROOT
+
+
+def source_dirs() -> dict[Path, str]:
+    """Every folder that holds first-party code, with the package its files are imported as.
+
+    The scripts that cannot import this repeat the dimos folders: bin/native-modules,
+    bin/pyo3-extensions, bin/fetch-test-data and web/topic-runtime/export_source.py.
+    """
+    return {
+        DIMOS_PROJECT_ROOT / "dimos": "dimos",
+        DIMOS_PROJECT_ROOT / "experimental" / "gateway": "experimental.gateway",
+    }
+
+
+def dimos_dirs() -> list[Path]:
+    """The folders whose files are imported as `dimos.*`."""
+    return [folder for folder, package in source_dirs().items() if package == "dimos"]
+
+
+def python_files() -> list[tuple[Path, Path]]:
+    """Every first-party Python file that git does not ignore, untracked ones included.
+
+    Each comes with its path as imported, such as `dimos/core/module.py`. That path stays
+    the same when the file's source folder moves, so whitelists and messages use it.
+    """
+    files = []
+    for folder, package in source_dirs().items():
+        output = subprocess.check_output(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py"],
+            cwd=folder,
+        )
+        for name in sorted(output.decode().split("\0")):
+            # A file deleted from the working tree is still in the index.
+            if name and (folder / name).is_file():
+                files.append((folder / name, Path(*package.split("."), name)))
+    return files

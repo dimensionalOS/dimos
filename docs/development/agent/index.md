@@ -139,7 +139,7 @@ The loader starts or reuses `RelayBridgeModule`, which owns stream discovery, co
 The harness and terminal each open a Web SDK session using the nullable `inventory.environment.relay` endpoint.
 The terminal receives previews directly from the relay. Module diagnostics use the normal rotating run logs,
 read with `dimos log`. Meaningful module alerts use `notify()` and arrive live over MCP.
-The build resolves web SDK sources through [web-aliases.mjs](/dimos/agents/web-aliases.mjs), and the test runner loads those sources
+The build resolves web SDK sources through [web-aliases.ts](/dimos/agents/web-aliases.ts), and the test runner loads those sources
 through [test/web-sdk.mjs](/dimos/agents/test/web-sdk.mjs). See [agent setup](/docs/usage/agent.md#set-up-and-start-the-agent).
 
 ## Where to start reading

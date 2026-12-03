@@ -19,7 +19,8 @@ import pytest
 
 from dimos.codebase_checks import package_boundaries
 from dimos.codebase_checks.import_paths import module_name
-from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, owner, python_files
+from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, owner
+from dimos.codebase_checks.sources import python_files
 
 # A small map for the checker's own tests. Core owns one folder inside mapping, and
 # robots reaches mapping and core only through navigation.
@@ -161,19 +162,19 @@ CASES = [
 def test_crossings(
     name: str, source: str, expected: set[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(package_boundaries, "DIMOS_PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(package_boundaries, "MODULE_OWNERS", OWNERS)
     monkeypatch.setattr(package_boundaries, "REQUIRES", REQUIRES)
     sources = {name: dedent(source), **dict.fromkeys(EMPTY_MODULES, "")}
     for file, text in sources.items():
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / file).write_text(text)
-    assert crossings([Path(file) for file in sources]) == {f"{name} -> {t}" for t in expected}
+    files = [(tmp_path / file, Path(file)) for file in sources]
+    assert crossings(files) == {f"{name} -> {t}" for t in expected}
 
 
 def test_package_boundaries() -> None:
     files = python_files()
-    errors = [f"No package owns {path}" for path in files if owner(module_name(path)) is None]
+    errors = [f"No package owns {name}" for _, name in files if owner(module_name(name)) is None]
     actual = crossings(files)
     whitelist = {
         line for line in WHITELIST.read_text().splitlines() if line and not line.startswith("#")

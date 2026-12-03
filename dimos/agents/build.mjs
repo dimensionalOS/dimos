@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { webAliases } from "#dimos/agents/web-aliases.mjs";
+import { webAliases } from "#dimos/agents/web-aliases.ts";
 
 const { metafile, outputFiles } = await build({
   entryPoints: { cli: "cli/main.ts" },
@@ -33,7 +33,7 @@ for (const file of outputFiles) await rename(`${file.path}.tmp`, file.path);
 const read = new Set([
   ...Object.keys(metafile.inputs),
   "build.mjs",
-  "web-aliases.mjs",
+  "web-aliases.ts",
   "package.json",
   "package-lock.json",
 ]);

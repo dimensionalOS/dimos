@@ -13,20 +13,110 @@
 # limitations under the License.
 
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
 import pytest
 
-from dimos import DIMOS_PROJECT_ROOT
+import dimos
+from dimos.utils.testing.install import link_dimos
+
+_PACKAGE_DIR = Path(dimos.__path__[0])
+
+
+def _run(code: str, tmp_path: Path, *path: Path) -> str:
+    """Run `code` in a new interpreter that looks for dimos in `path` first."""
+    env = os.environ | {"PYTHONPATH": os.pathsep.join(map(str, path))}
+    return subprocess.check_output([sys.executable, "-c", code], cwd=tmp_path, env=env, text=True)
+
+
+@pytest.mark.parametrize(
+    ("package_dir", "git_dir", "root", "is_checkout"),
+    [
+        ("repo/dimos", "repo", "repo", True),
+        ("repo/python/dimos-core/dimos", "repo", "repo", True),
+        ("site-packages/dimos", None, "site-packages", False),
+        (
+            "repo/.venv/lib/python3.12/site-packages/dimos",
+            "repo",
+            "repo/.venv/lib/python3.12/site-packages",
+            False,
+        ),
+    ],
+    ids=["checkout", "workspace-member", "wheel", "venv-in-another-repository"],
+)
+def test_project_root_is_the_checkout_or_the_install_folder(
+    tmp_path: Path, package_dir: str, git_dir: str | None, root: str, is_checkout: bool
+) -> None:
+    package = tmp_path / package_dir
+    package.mkdir(parents=True)
+    shutil.copy(_PACKAGE_DIR / "__init__.py", package)
+    if git_dir:
+        (tmp_path / git_dir / ".git").mkdir()
+
+    result = _run(
+        "import json, dimos\nprint(json.dumps([str(dimos.DIMOS_PROJECT_ROOT), dimos.IS_CHECKOUT]))",
+        tmp_path,
+        package.parent,
+    )
+
+    assert json.loads(result) == [str(tmp_path / root), is_checkout]
+
+
+def test_other_packages_of_the_install_are_merged_but_a_second_copy_is_not(
+    tmp_path: Path,
+) -> None:
+    member = tmp_path / "member/dimos"
+    member.mkdir(parents=True)
+    (member / "from_a_member.py").touch()
+    copy = tmp_path / "copy/dimos"
+    copy.mkdir(parents=True)
+    (copy / "__init__.py").touch()
+    (copy / "from_a_copy.py").touch()
+
+    result = _run(
+        "import importlib.util as u\n"
+        "print(*(u.find_spec(f'dimos.from_a_{name}') is not None for name in ('member', 'copy')))",
+        tmp_path,
+        _PACKAGE_DIR.parent,
+        copy.parent,
+        member.parent,
+    )
+
+    assert result.split() == ["True", "False"]
+
+
+def test_editable_members_come_from_the_selected_checkout(tmp_path: Path) -> None:
+    paths = []
+    for name in ("active", "other"):
+        repo = tmp_path / name
+        core = repo / "python/dimos-core/dimos"
+        member = repo / "python/dimos-extra/dimos"
+        core.mkdir(parents=True)
+        member.mkdir(parents=True)
+        (repo / ".git").touch()  # A linked worktree has a .git file.
+        shutil.copy(_PACKAGE_DIR / "__init__.py", core)
+        (member / f"{name}_member.py").touch()
+        paths.extend([core.parent, member.parent])
+
+    result = _run(
+        "from importlib.util import find_spec\n"
+        "print(*(find_spec('dimos.' + n) is not None for n in ('active_member', 'other_member')))",
+        tmp_path,
+        *paths,
+    )
+
+    assert result.split() == ["True", "False"]
 
 
 @pytest.mark.parametrize("checkout", [True, False], ids=["checkout", "installed"])
 def test_working_files_use_the_checkout_or_state_directory(
     tmp_path: Path, checkout: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "dimos").symlink_to(DIMOS_PROJECT_ROOT / "dimos")
+    monkeypatch.setenv("PYTHONPATH", link_dimos(tmp_path))
     if checkout:
         (tmp_path / ".git").mkdir()
     state_home = tmp_path / "state"
