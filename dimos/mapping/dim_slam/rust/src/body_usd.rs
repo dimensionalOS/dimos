@@ -35,6 +35,13 @@ pub struct SessionSettings {
     gossip: bool,
     interface: String,
     connect_timeout_ms: u64,
+    /// zenoh shared memory, as the module's own session has it (absent: zenoh's default, on)
+    #[serde(default = "shm_default")]
+    shm: bool,
+}
+
+fn shm_default() -> bool {
+    true
 }
 
 impl SessionSettings {
@@ -55,6 +62,7 @@ impl SessionSettings {
         if !self.listen.is_empty() {
             inserts.push(("listen/endpoints", json_text(&self.listen)));
         }
+        inserts.push(("transport/shared_memory/enabled", json_text(&self.shm)));
         if self.connect_timeout_ms > 0 {
             inserts.push(("connect/timeout_ms", json_text(&self.connect_timeout_ms)));
         }
@@ -198,6 +206,23 @@ mod tests {
         assert_eq!(
             config.get_json("connect/endpoints").unwrap(),
             r#"["tcp/127.0.0.1:7447"]"#
+        );
+        // shared memory follows the launch's shm, sent only when off
+        assert_eq!(
+            config.get_json("transport/shared_memory/enabled").unwrap(),
+            "true"
+        );
+        let off: SessionSettings = serde_json::from_value(serde_json::json!({
+            "mode": "client", "connect": [], "listen": [], "multicast": false,
+            "scout_addr": "", "gossip": false, "interface": "auto", "connect_timeout_ms": 0, "shm": false,
+        }))
+        .unwrap();
+        assert_eq!(
+            off.zenoh_config()
+                .unwrap()
+                .get_json("transport/shared_memory/enabled")
+                .unwrap(),
+            "false"
         );
     }
 }
