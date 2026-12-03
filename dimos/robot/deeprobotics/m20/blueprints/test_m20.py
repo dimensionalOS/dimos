@@ -268,14 +268,11 @@ def test_nothing_takes_cmd_vel_unless_a_walker_is_chosen_and_the_controller_neve
     assert tap.get("mode", "tap") == "tap" and not tap.get("policy", False)
 
 
-def test_one_local_map_and_one_relocalization_per_sweep_of_both_lidars() -> None:
-    """Each Airy publishes its own cloud per sweep, so the ray tracer emits every 2nd and the relocalizer waits for both."""
+def test_a_local_map_per_cloud_and_one_relocalization_per_sweep_of_both_lidars() -> None:
+    """Each Airy publishes its own cloud per sweep: the ray tracer emits a local map per cloud (none waits for the next), and the relocalizer waits for both."""
     atoms = {atom.name: atom for atom in _solid().active_blueprints}
     m20_atoms = {atom.name: atom for atom in _VENDOR_NAV.solidify().active_blueprints}
-    assert (
-        atoms["raytracingvoxelmap"].kwargs["emit_every"]
-        == 2 * m20_atoms["raytracingvoxelmap"].kwargs["emit_every"]
-    )
+    assert atoms["raytracingvoxelmap"].kwargs["emit_every"] == 1
     lidar_frames = {
         atoms[name].kwargs["frame_id"] for name in ("front_lidar/airy", "rear_lidar/airy")
     }
