@@ -27,7 +27,6 @@ import socket
 import threading
 import time
 from typing import Any, cast
-import urllib.error
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
@@ -142,7 +141,8 @@ def causes(error: BaseException | None) -> Iterator[BaseException]:
 def classify(error: BaseException) -> tuple[str, str]:
     chain = list(causes(error))
     status = next(
-        (cause.code for cause in chain if isinstance(cause, urllib.error.HTTPError)), None
+        (cause.response.status_code for cause in chain if isinstance(cause, requests.HTTPError)),
+        None,
     )
     text = str(error) or type(error).__name__
     if isinstance(error, FileNotFoundError):
@@ -152,7 +152,8 @@ def classify(error: BaseException) -> tuple[str, str]:
     if status in (402, 413, 507):
         return "quota", f"Your Dimensional cloud storage quota doesn't allow this upload: {text}"
     if any(
-        isinstance(cause, TimeoutError | ConnectionError | urllib.error.URLError) for cause in chain
+        isinstance(cause, TimeoutError | ConnectionError | requests.RequestException)
+        for cause in chain
     ):
         return "network", f"Couldn't reach Dimensional cloud: {text}"
     return "failed", text
