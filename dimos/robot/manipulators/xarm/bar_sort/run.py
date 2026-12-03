@@ -173,6 +173,7 @@ def main():
             # look with the refusals forgotten (other ends, other bars) before stopping
             p.log(step="fresh_try", note="three empty cycles: forgetting refusals once")
             p.run_refused = []
+            p.failed = []
             fresh_try = True
             skips = 0
         elif skips >= 3:

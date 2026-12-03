@@ -150,6 +150,8 @@ HAND_LINKS = [
 ]  # may touch the held bar
 SIDE_GAP = 0.007  # counter: both sides of a straight grasp this much below the bar's top
 ANGLED_TRIES = 12  # angled grasps planned per bar, best first
+FAILED_FREE = 0.10  # a missed bar is tried again once a bar this near it is placed, m
+PATH_BLOCKED = 0.5  # angled grasp refused when this share of both closing paths is above the tip
 ANGLES_DEG = (
     0,
     15,
@@ -331,6 +333,21 @@ def angled_grasps(bar, xyz, opening):
             tip0 = max(
                 bar["top"] - GRASP_DEPTH, bar["floor"] + FLOOR_CLEAR, max(sides) - SIDE_CONTACT
             )
+            # 12-03: a flush neighbour on both sides: one finger landed on it (2 of 6 angled
+            # misses on saved looks, 1 of 12 good angled picks refused); nudge them apart instead
+            if not CLUTTER_WALLS:
+                blocked = []
+                for sgn in (1, -1):
+                    rel = np.stack([X - mid[0], Y - mid[1]], -1)
+                    a_ = sgn * (rel @ cdir)
+                    m = (
+                        (a_ > (hi - lo) / 2 + 0.007)
+                        & (a_ < opening / 2 + 0.015)
+                        & (np.abs(rel @ perp) < 0.012)
+                    )
+                    blocked.append(float((Z[m] > tip0 + 0.005).mean()) if m.sum() > 20 else 0.0)
+                if min(blocked) > PATH_BLOCKED:
+                    continue
             # deep first; else shallow, the knuckles riding above the rail (12-01: a bar flush
             # along a rim had no grasp with the knuckles at rail height)
             for tip in (tip0, max(tip0, RAIL_TOP - KNUCKLE_UP)):
@@ -1160,12 +1177,10 @@ class Policy:
         x0, x1, y0, y1 = CLUTTER_INNER
         if not (x0 < bar["cx"] < x1 and y0 < bar["cy"] < y1):
             return None, "that bar is outside the clutter basket (already sorted): never pick it"
-        for fx, fy, r, k0, n0 in self.failed:
-            if (
-                math.hypot(bar["cx"] - fx, bar["cy"] - fy) < r
-                and self.k - k0 <= 2
-                and self.n_placed - n0 < 2
-            ):
+        # 12-03: refused until a bar near it is moved (a miss after 2 cycles hit the same
+        # neighbour again); the run loop's fresh try forgets them when nothing else is left
+        for fx, fy, r, _k0, _n0 in self.failed:
+            if math.hypot(bar["cx"] - fx, bar["cy"] - fy) < r:
                 return (
                     None,
                     "missed it just now (likely pinned under a neighbour): another bar first",
@@ -1611,6 +1626,9 @@ class Policy:
         )
         if not in_hand:
             return "lost"  # it left the fingers on the way: the next look shows where
+        self.failed = [
+            f for f in self.failed if math.hypot(bar["cx"] - f[0], bar["cy"] - f[1]) > FAILED_FREE
+        ]  # its neighbour is gone: try it again
         return "placed" if seen else "unseen"
 
 
