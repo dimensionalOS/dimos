@@ -211,12 +211,8 @@ def is_asset_hash(version: object) -> bool:
     return bool(version) and _HASH_PATTERN.match(str(version)) is not None
 
 
-_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:/")
-
-
-def is_url(asset: str) -> bool:
-    """Whether an asset path is a URL (omniverse://...) rather than a file."""
-    return _URL.match(asset) is not None
+# A URL (omniverse://...) rather than a file path.
+URL_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:/")
 
 
 def files_version(file_hashes: Mapping[str, str]) -> str:
