@@ -78,7 +78,7 @@ def g1_sim_rerun_config() -> dict[str, Any]:
 
 g1_sim_nav = autoconnect(
     vis_module(viewer_backend=global_config.viewer, rerun_config=g1_sim_rerun_config()),
-    # the world stands in for the Mid-360, Point-LIO, the joint reader and the walking controller
+    # the world stands in for the Mid-360, Point-LIO and the robot's connection
     SimG1World.blueprint().remappings([(SimG1World, "joint_state", "coordinator_joint_state")]),
     UrdfManager.blueprint(model=G1_TF_MODEL, root_frame=G1_LIDAR_FRAME),
     g1_nav_stack(SIM_G1),
