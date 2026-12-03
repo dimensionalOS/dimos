@@ -4,7 +4,7 @@ After=rl_deploy.service
 
 [Service]
 WorkingDirectory=/var/opt/robot/data/m20_shadow
-ExecStart=/var/opt/robot/data/m20_shadow/bin/m20_shadow --config m20_controller.toml --shadow shadow.toml --policies policies
+ExecStart=/var/opt/robot/data/m20_shadow/bin/m20_shadow --config m20_controller.toml --shadow shadow.toml
 # off rl_deploy's real-time cores (4-7)
 CPUAffinity=1 2 3
 Nice=10

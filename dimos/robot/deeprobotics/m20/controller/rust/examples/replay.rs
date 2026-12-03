@@ -22,7 +22,7 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
 use m20_controller::config::{Config, JOINTS};
-use m20_controller::policy::{PolicyRequest, RunnerSet};
+use m20_controller::policy::{policy_dir, PolicyRequest, RunnerSet};
 use m20_controller::state_machine::{Controller, State};
 use m20_controller::types::{JointCommand, RobotState, Target, UserCommand};
 
@@ -114,12 +114,7 @@ fn main() -> Result<()> {
     );
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut config = manifest.join("m20_controller.toml");
-    let mut policies = PathBuf::from(std::env::var("M20_POLICY_DIR").unwrap_or_else(|_| {
-        format!(
-            "{}/.cache/dimos/m20_policies",
-            std::env::var("HOME").unwrap_or_default()
-        )
-    }));
+    let mut policies = policy_dir(&std::env::var("M20_POLICY_DIR").unwrap_or_default());
     while let Some(flag) = args.next() {
         let value = args
             .next()

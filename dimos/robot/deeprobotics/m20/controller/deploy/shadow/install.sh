@@ -7,10 +7,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 case "${1:-status}" in
 install)
     src="${2:?install DIR}"
-    mkdir -p "$home/bin" "$home/policies" "$home/log"
+    mkdir -p "$home/bin" "$home/log"
     install -m 755 "$src/m20_shadow" "$home/bin/m20_shadow"
     install -m 644 "$src/m20_controller.toml" "$src/shadow.toml" "$home/"
-    cp "$src"/policies/*.onnx "$home/policies/"
     install -m 755 "$here/guard.sh" "$home/bin/guard.sh"
     install -m 644 "$here/m20-shadow.service" "$here/m20-shadow-guard.service" "$units/"
     systemctl daemon-reload

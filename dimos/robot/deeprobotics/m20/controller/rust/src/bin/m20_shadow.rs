@@ -32,7 +32,7 @@ use serde_json::json;
 
 use m20_controller::config::Config;
 use m20_controller::frames::{decode_command, decode_state, Mapping};
-use m20_controller::policy::RunnerSet;
+use m20_controller::policy::{policy_dir, RunnerSet};
 use m20_controller::shadow::config::ShadowConfig;
 use m20_controller::shadow::engine::{Engine, STATES};
 use m20_controller::shadow::log::{Logger, RECORD_SIZE};
@@ -95,12 +95,7 @@ fn parse_args() -> Result<Args> {
     let mut a = Args {
         config: PathBuf::from("m20_controller.toml"),
         shadow: PathBuf::from("shadow.toml"),
-        policies: PathBuf::from(std::env::var("M20_POLICY_DIR").unwrap_or_else(|_| {
-            format!(
-                "{}/.cache/dimos/m20_policies",
-                std::env::var("HOME").unwrap_or_default()
-            )
-        })),
+        policies: policy_dir(&std::env::var("M20_POLICY_DIR").unwrap_or_default()),
         session: None,
         log: None,
     };

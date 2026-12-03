@@ -22,7 +22,7 @@ use anyhow::{Context, Result};
 
 use m20_controller::config::{Config, JOINTS};
 use m20_controller::frames::{vendor_motor_position, VENDOR_DIRECTION, VENDOR_OFFSET_DEG};
-use m20_controller::policy::{PolicyRequest, RunnerSet};
+use m20_controller::policy::{policy_dir, PolicyRequest, RunnerSet};
 use m20_controller::types::{AccelAverage, RobotState};
 
 struct Reader(Vec<u8>, usize);
@@ -243,12 +243,7 @@ fn main() -> Result<()> {
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let cfg = Config::load(&manifest.join("m20_controller.toml"))?;
-    let policies = PathBuf::from(std::env::var("M20_POLICY_DIR").unwrap_or_else(|_| {
-        format!(
-            "{}/.cache/dimos/m20_policies",
-            std::env::var("HOME").unwrap_or_default()
-        )
-    }));
+    let policies = policy_dir(&std::env::var("M20_POLICY_DIR").unwrap_or_default());
     let mut runners = RunnerSet::load(&cfg, &policies)?;
     // M20_DUMP=DIR: each step's network inputs and rl_deploy's output, DIR/<row>.bin
     let dump = std::env::var("M20_DUMP").ok().map(PathBuf::from);
