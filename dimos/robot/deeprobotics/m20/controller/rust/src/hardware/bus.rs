@@ -33,6 +33,7 @@ use m20_ecan::{startup, Calibration, Direction, JointId};
 use super::ecan::ImuSource;
 #[cfg(target_os = "linux")]
 use super::Hardware;
+pub use super::ReplyLag;
 use crate::config::{is_wheel, JOINTS};
 use crate::types::{JointCommand, RobotState};
 
@@ -67,32 +68,12 @@ pub fn motor_commands(
         .collect()
 }
 
-/// rl_deploy's reply lag: the state a tick computes from is the newest reply received before the previous send.
-#[derive(Debug, Clone, Default)]
-pub struct ReplyLag<T> {
-    newest: Option<T>,
-    at_send: Option<T>,
-}
-
 /// Whether a board frame arrived whole (its ECAN checksum matches); non-ECAN frames pass.
 pub fn board_frame_intact(frame: &[u8]) -> bool {
     match m20_ecan::frame::Frame::parse_ethernet(frame) {
         Ok(f) => f.checksum_ok(),
         Err(m20_ecan::FrameError::NotEcan { .. }) => true,
         Err(_) => false,
-    }
-}
-
-impl<T: Clone> ReplyLag<T> {
-    /// A reply came in.
-    pub fn reply(&mut self, s: T) {
-        self.newest = Some(s);
-    }
-
-    /// A command goes out: the state the next tick computes from (the newest reply before this send).
-    pub fn send(&mut self) -> Option<T> {
-        self.at_send = self.newest.clone();
-        self.at_send.clone()
     }
 }
 

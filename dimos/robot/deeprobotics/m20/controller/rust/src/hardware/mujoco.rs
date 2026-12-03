@@ -42,7 +42,7 @@ pub struct MujocoSim {
     stream: TcpStream,
     /// the motor bus's timing: joints from the newest reply before the previous send, the IMU the newest (default on)
     pub reply_lag: bool,
-    lag: crate::hardware::bus::ReplyLag<RobotState>,
+    lag: super::ReplyLag<RobotState>,
     last: Option<RobotState>,
 }
 
