@@ -248,19 +248,7 @@ class ModuleBase(Configurable, CompositeResource):
         self._close_all_tools()
         self._close_rpc()
 
-        # Save into local variables to avoid race when stopping concurrently
-        # (from RPC and worker shutdown)
-        with self._loop_lock:
-            loop_thread = getattr(self, "_loop_thread", None)
-            loop = getattr(self, "_loop", None)
-
-            if loop_thread:
-                if loop_thread.is_alive():
-                    if loop:
-                        loop.call_soon_threadsafe(loop.stop)
-                    loop_thread.join(timeout=self._loop_thread_timeout)
-                self._loop = None
-                self._loop_thread = None
+        self._close_loop()
 
         if self._tf is not None:
             self._tf.dispose()
@@ -271,6 +259,44 @@ class ModuleBase(Configurable, CompositeResource):
         for attr in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
             attr.stop()
             attr.owner = None
+
+    def _rollback_start(self) -> None:
+        """Release startup resources while keeping RPC available to return the error."""
+        self._stop_main()
+        disposables, self._disposables = self._disposables, None
+        if disposables is not None:
+            # A finalizer may itself fail. Release the remaining resources and
+            # let the caller receive the original startup exception.
+            for resource in disposables.to_list():
+                try:
+                    disposables.remove(resource)
+                except Exception:
+                    logger.exception("Resource cleanup failed during startup rollback")
+            disposables.dispose()
+        # A caller running on the owned loop still needs it to handle the
+        # exception and may retry on the same module.
+        if self._loop_thread is not threading.current_thread():
+            self._close_loop()
+
+    def _close_loop(self) -> None:
+        # Save into local variables to avoid race when stopping concurrently
+        # (from RPC and worker shutdown)
+        with self._loop_lock:
+            loop_thread = getattr(self, "_loop_thread", None)
+            loop = getattr(self, "_loop", None)
+
+            if loop_thread:
+                if loop_thread is not threading.current_thread() and loop_thread.is_alive():
+                    if loop:
+                        loop.call_soon_threadsafe(loop.stop)
+                    loop_thread.join(timeout=self._loop_thread_timeout)
+                # Once detached, spawn() cannot enqueue behind the shutdown task.
+                with self._module_closed_lock:
+                    self._loop = None
+                    self._loop_thread = None
+                if loop_thread is threading.current_thread() and loop is not None:
+                    shutdown = loop.create_task(_finish_owned_tasks(self._loop_thread_timeout))
+                    shutdown.add_done_callback(lambda _: loop.stop())
 
     def _close_all_tools(self) -> None:
         with self._tools_lock:
@@ -570,10 +596,11 @@ class ModuleBase(Configurable, CompositeResource):
         nothing ever reads `.result()`.
         """
 
-        loop = self._loop
-        if loop is None or not loop.is_running():
-            raise RuntimeError(f"{type(self).__name__}._loop is not running")
-        future = asyncio.run_coroutine_threadsafe(coro, loop)
+        with self._module_closed_lock:
+            loop = self._loop
+            if loop is None or not loop.is_running():
+                raise RuntimeError(f"{type(self).__name__}._loop is not running")
+            future = asyncio.run_coroutine_threadsafe(coro, loop)
         future.add_done_callback(self._log_async_handler_error)
         return future
 
@@ -939,6 +966,25 @@ def is_module_type(value: object) -> TypeGuard[type[Module]]:
         return inspect.isclass(value) and issubclass(value, Module)
     except Exception:
         return False
+
+
+async def _finish_owned_tasks(timeout: float) -> None:
+    # Queued run_coroutine_threadsafe callbacks have now created their tasks.
+    loop = asyncio.get_running_loop()
+    shutdown = asyncio.current_task()
+    for cancel in (False, True):
+        deadline = loop.time() + timeout
+        # Tasks (including cancellation handlers) may start children before returning.
+        while True:
+            tasks = {task for task in asyncio.all_tasks() if task is not shutdown}
+            if not tasks:
+                return
+            if cancel:
+                for task in tasks:
+                    task.cancel()
+            _, pending = await asyncio.wait(tasks, timeout=max(0.0, deadline - loop.time()))
+            if pending or loop.time() >= deadline:
+                break
 
 
 def _logging_task_factory(
