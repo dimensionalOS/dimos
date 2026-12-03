@@ -69,7 +69,7 @@ Nothing stops a jog at the edge of the arm's reach or before the arm meets itsel
 
 ## Faults
 
-After a fault, a collision or a stop the arm takes no commands but still reports its joints; the log says why. Deal with the cause (drag the arm back inside its limits in the pendant's drag mode and leave that mode, release the emergency stop), then clear the errors and enable the arm from `uv run dimos shell`, without restarting:
+After a fault, a collision or a stop neither the arm nor the gripper takes commands, but the joints are still reported; the log says why. Deal with the cause (drag the arm back inside its limits in the pendant's drag mode and leave that mode, release the emergency stop), then clear the errors and enable the arm from `uv run dimos shell`, without restarting:
 
 ```python
 app.FR5Connection.clear_errors()

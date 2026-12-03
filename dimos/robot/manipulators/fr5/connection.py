@@ -264,6 +264,8 @@ class FR5Connection(ConnectionModule):
     def _check_gripper_ready(self) -> None:
         if not self._connected or self._stop_reader.is_set():
             raise RuntimeError("FR5 is stopped")
+        if self._fault is not None:
+            raise RuntimeError(self._fault)
         if time.monotonic() - self._measured_at > LINK_TIMEOUT_S:
             raise ConnectionError("FR5 joint feedback timed out")
         self._check_stops()
@@ -572,6 +574,7 @@ class FR5Connection(ConnectionModule):
     def _latch(self, error: Exception) -> None:
         """Take no more commands until clear_errors(), and log where the arm was, in degrees."""
         self._fault = f"{error}; call clear_errors() once it is safe"
+        self._gripper_request = None
         logger.warning(
             "FR5Connection fault",
             error=str(error),

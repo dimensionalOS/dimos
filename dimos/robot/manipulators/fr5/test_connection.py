@@ -693,12 +693,31 @@ def test_safety_stop_during_activation_drops_the_pending_move(
     rig.openings.publish(Float32(data=1))
     try:
         assert reset_started.wait(1)
+        rig.openings.publish(Float32(data=0))  # Queued behind the move in flight.
         rig.sdk.feedback.safety_stop1_state = 1
         wait_until(lambda: "safety stop" in (rig.arm.status().last_error or ""), timeout=1)
     finally:
         release.set()
-    wait_until(lambda: worker.spy_return_list == [None], timeout=1)
+    wait_until(lambda: not rig.arm._gripper_busy, timeout=1)
+    assert worker.spy_return_list == [None]
     controller.assert_called_once_with(_IP, "ActGripper", 1, 0, read_timeout_s=15.0)
+
+
+def test_a_latched_fault_holds_the_gripper_until_clear_errors(
+    rig: Rig, mocker: MockerFixture
+) -> None:
+    rig.arm.config.gripper = True
+    controller = mocker.patch.object(connection, "_rpc", return_value=0)
+    worker = mocker.spy(rig.arm, "_drive_gripper")
+    rig.sdk.feedback.rbtEnableState = 0
+    rig.arm.start()
+    wait_until(lambda: rig.arm.status().last_error is not None, timeout=1)
+
+    rig.openings.publish(Float32(data=0.0))
+    wait_until(lambda: worker.spy_return_list == [None], timeout=1)
+
+    controller.assert_not_called()
+    assert "clear_errors()" in (rig.arm.status().last_error or "")
 
 
 def test_simulation_cannot_open_a_hardware_connection(
