@@ -35,6 +35,8 @@ REAR_CAMERA_RTSP_URL = "rtsp://10.21.31.103:8554/video2"
 # The NOS bridge's watchdog, kCommandTimeoutS in drdds-zenoh-bridge.
 CMD_VEL_TIMEOUT_S = 0.4
 
+# The robot's body frame, the vendor URDF's root
+BASE_FRAME = "base_link"
 # The vendor LIO's odometry frame (base_link hangs off it), passed through by drdds-zenoh-bridge
 MAP_FRAME = "map"
 # The frame the ray tracer, planners and premap work in: relocalization places the premap in it
@@ -46,9 +48,7 @@ WORLD_FRAME = "world"
 FRONT_LIDAR_XYZ_M = (0.32028, 0.0, -0.013)
 REAR_LIDAR_XYZ_M = (-0.32028, 0.0, -0.013)
 
-# Lidar mount rotations in base_link (roll, pitch, yaw), from the vendor driver's
-# /opt/robot/share/node_driver/config/config.yaml (pitch -1.57079, yaw -3.14159 / 0):
-# each Airy's x axis points up and its z (spin) axis out its end of the body.
+# Lidar mounts (roll, pitch, yaw) from the vendor driver's node_driver/config/config.yaml: x up, the spin axis out its end.
 FRONT_LIDAR_RPY = (0.0, -math.pi / 2, math.pi)
 REAR_LIDAR_RPY = (0.0, -math.pi / 2, 0.0)
 FRONT_LIDAR_FRAME = "front_lidar"
@@ -62,16 +62,14 @@ REAR_LIDAR_IP = "10.21.33.202"
 FRONT_LIDAR_PORTS = (6691, 7781, 6681)
 REAR_LIDAR_PORTS = (6692, 7782, 6682)
 
-# The body IMU (Yesense on the AOS board's UART) in base_link: position from the vendor MJCF's imu_site, and
-# its turn as Deep Robotics' yesense_node undoes it (base_link axes = sensor x, -z, y: +90 deg about x).
+# The body IMU in base_link: position from the vendor MJCF's imu_site, turn as yesense_node undoes it (+90 deg about x).
 IMU_FRAME = "imu_link"
 IMU_XYZ_M = (0.0632, -0.0268, -0.0435)
 IMU_MOUNT_RPY_RAD = (math.pi / 2, 0.0, 0.0)
 # the M20 Yesense's output frame length (yesense_node's data_proc length)
 YESENSE_FRAME_BYTES = 0x31
 
-# NOS cores DimSLAM runs on in m20: two of its A76s (4-7, isolcpus, the vendor's real-time cores; its LIO and
-# rslidar use ~17% of each). NOS's Host and every other fragment stay on 0-3 (onboard/install_dimos_host.sh).
+# NOS cores for DimSLAM: two of its isolated A76s (4-7); the Host and everything else stay on 0-3 (install_dimos_host.sh).
 NOS_SLAM_CPUS = (4, 5)
 # NOS's last big core: the Airy drivers (the vendor's isolcpus keeps everything else off it); the router takes core 6
 NOS_LIDAR_CPUS = (7,)

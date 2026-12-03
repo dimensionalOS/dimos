@@ -31,6 +31,8 @@ import socket
 import threading
 import uuid
 
+import zenoh
+
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
@@ -87,11 +89,11 @@ def main(connect: str = "tcp/10.21.31.103:7447", wanted: int = 3, timeout: float
     received: list[str] = []
     done = threading.Event()
 
-    def on_sample(sample: object) -> None:
-        key = str(sample.key_expr)  # type: ignore[attr-defined]
+    def on_sample(sample: zenoh.Sample) -> None:
+        key = str(sample.key_expr)
         if "echoes" not in key:
             return
-        payload = sample.payload.to_bytes()  # type: ignore[attr-defined]
+        payload = sample.payload.to_bytes()
         try:
             text = String.lcm_decode(payload).data
         except Exception:

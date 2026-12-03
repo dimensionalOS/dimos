@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! m20_imu_record against a stand-in for yesense: a reliable rt/IMU_DATA writer (as the vendor's) on this machine
-//! publishes samples; the recorder's lines carry each one bit for bit. Both sides wait for discovery to match them,
-//! then each sample is written once the previous one's line is out.
+//! m20_imu_record against a stand-in reliable rt/IMU_DATA writer: after discovery matches, each sample is written once the previous line is out, and must come back bit for bit.
 
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;

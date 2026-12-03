@@ -126,7 +126,7 @@ def m20_nav_stack(
             worker_threads=2,
         ).remappings(
             [
-                (MLSPlannerNative, "global_map", "global_map_unused"),
+                (MLSPlannerNative, "global_map", "_global_map_unused"),
                 (MLSPlannerNative, "path", "planner_path"),
             ]
         ),
@@ -145,8 +145,7 @@ def m20_relocalization(
     return PremapModule.blueprint(
         world_frame=WORLD_FRAME,
         map_frame="premap",
-        # at 0.2 m live voxels a right office match scores ~0.5-0.7 and a wrong one ~0.25-0.35
-        # one core: a whole-premap search on every core starved MovementManager and the planners on GOS (98% CPU, 2026-11-21)
+        # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
         live_cloud="lidar",
@@ -170,6 +169,15 @@ def m20_relocalization(
     ).remappings([(PremapModule, "lidar", lidar)])
 
 
+_DIM_SLAM_UNUSED_INPUTS = (
+    "image",
+    "camera_info",
+    "depth_image",
+    "depth_camera_info",
+    "odom_sources",
+)
+
+
 def m20_dim_slam(
     lidar_frames: tuple[str, ...] = ("front_lidar", "rear_lidar"),
     imu_frames: tuple[str, ...] = ("rear_lidar",),
@@ -183,7 +191,7 @@ def m20_dim_slam(
         # no cameras: lidar-inertial only
         camera_mode=None,
         odom_frame_id=MAP_FRAME,
-        output_frame_id="base_link",
+        output_frame_id=constants.BASE_FRAME,
         # m^2: Point-LIO's 0.01 jittered 4 mm per scan at rest on the Airys; 0.05 steadied it to 1.1 mm
         lidars=[LidarConfig(frame_id=frame, point_variance=0.05) for frame in lidar_frames],
         # an Airy IMU at rest (90 s, 200 Hz): gyro variance ~5e-7 rad^2/s^2, accel ~1e-4 m^2/s^4 per axis
@@ -200,8 +208,7 @@ def m20_dim_slam(
         ],
         # a walking dog's body changes motion far slower than Point-LIO's handheld defaults allow
         process_noise=ProcessNoise(velocity=2.0, angular_velocity=100.0, specific_force=50.0),
-        # Point-LIO's starting covariance (variance 0.01 per block, biases 1e-3) and gravity, its 99% chi-squared gate
-        # on sources, and no runaway gate: what this filter was tuned with
+        # Point-LIO's starting covariance, gravity and 99% chi-squared source gate, no runaway gate: what this filter was tuned with
         initial_stds=InitialStds(
             position=math.sqrt(0.01),
             velocity=math.sqrt(0.01),
@@ -219,7 +226,12 @@ def m20_dim_slam(
         cpus=list(cpus),
         **overrides,
     ).remappings(
-        [(DimSlam, "odometry", "slam_odom"), (DimSlam, "joint_state", "coordinator_joint_state")]
+        [
+            (DimSlam, "odometry", "slam_odom"),
+            (DimSlam, "joint_state", "coordinator_joint_state"),
+            # lidar-inertial only: no cameras or other odometry feed these
+            *((DimSlam, unwired, f"_{unwired}") for unwired in _DIM_SLAM_UNUSED_INPUTS),
+        ]
     )
 
 
@@ -249,7 +261,7 @@ def _airy(
             msop_port=msop_port,
             difop_port=difop_port,
             imu_port=imu_port,
-            mount_parent_frame_id="base_link",
+            mount_parent_frame_id=constants.BASE_FRAME,
             mount_xyz=mount_xyz,
             mount_rpy=mount_rpy,
             # the vendor driver's config.yaml: 0.1 to 60 m, PTP-synced lidar clock (settings may narrow the range)
@@ -312,14 +324,8 @@ def _lidars(joints: str) -> MetaBlueprint:
     )
 
 
-def _dock_detector_on_nos() -> Blueprint:
-    """The controller's dock pose and obstacle check, beside the Airy drivers on NOS so their sweeps never leave it."""
-    return M20DockDetector.blueprint().hosted(tags=NOS)
-
-
 _m20_real = autoconnect(
-    # the body pose comes from the standing pose or the motor bus (the controller; in its default tap mode it needs
-    # rl_deploy with the ecan shim)
+    # the body pose from the standing pose or the motor bus (the controller's tap mode needs rl_deploy with the ecan shim)
     ChoiceAtom(
         name="M20Joints",
         default="standing",
@@ -330,10 +336,7 @@ _m20_real = autoconnect(
             "service": _lidars("service"),
         },
     ),
-    # who takes cmd_vel. off (default): nobody, nothing walks. rl_deploy: the vendor walking controller, through its
-    # REAL_STEER topic (needs rl_deploy running, basic_server stopped). controller: the M20 controller owns the motor
-    # bus (rl_deploy stopped) with its walking policy on; its gains stay off (allow_gains) until an operator turns them
-    # on, so it runs the state machine without moving anything. With M20Joints=controller it is the same module.
+    # who takes cmd_vel: nobody (off), rl_deploy over REAL_STEER (basic_server stopped), or the controller owning the bus (gains off until allowed)
     ChoiceAtom(
         name="M20Walker",
         default="off",
@@ -347,17 +350,17 @@ _m20_real = autoconnect(
                     # the vendor bridge's cmd_vel timeout (it resends at 10 Hz, so rl_deploy's 0.15 s never fires)
                     command_timeout_s=0.4,
                 ).hosted(tags=AOS),
-                # dock(): the reflector posts' pose from the front lidar
-                _dock_detector_on_nos(),
+                # dock(): the reflector posts' pose, beside the Airy drivers on NOS so their sweeps never leave it
+                M20DockDetector.blueprint().hosted(tags=NOS),
             ),
             # the controller as a board service (rust/service): a run that stops leaves the robot as it is, as rl_deploy
             "service": autoconnect(
-                M20ControllerClient.blueprint().hosted(tags=AOS), _dock_detector_on_nos()
+                M20ControllerClient.blueprint().hosted(tags=AOS),
+                M20DockDetector.blueprint().hosted(tags=NOS),
             ),
         },
     ),
-    # sniff: the vendor yesense_node's samples copied off its DDS traffic (needs it running); serial: the UART read
-    # directly (needs yesense_node stopped, it holds the port)
+    # sniff: yesense_node's samples copied off its DDS traffic (needs it running); serial: the UART (needs it stopped)
     ChoiceAtom(
         name="M20BodyImu",
         default="sniff",
@@ -366,8 +369,7 @@ _m20_real = autoconnect(
             # the Yesense on AOS's 16550 UART, at its mount on the M20
             "serial": YesenseImu.blueprint(
                 device="/dev/ttyS9",
-                # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls); read(2)
-                # gets none of them
+                # AOS's vendor kernel hands this UART's bytes only to syscall 0x1cb (what yesense_node calls), never read(2)
                 read_syscall=0x1CB,
                 # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
                 frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
@@ -382,10 +384,7 @@ _m20_real = autoconnect(
         name="M20Cameras",
         default="relay",
         choices={
-            # the AOS board's two cameras at their full 1080p30 MJPEG, at their centers in base_link from the Deep
-            # Robotics docs; the provisional M20/Whale focal length is at 1280 px wide (the vendor publishes no
-            # factory calibration) and the driver scales it to the stream's width (x1.5 at 1920); the bitrate is
-            # the 720p 4 Mb/s scaled by the pixel count (x2.25); no deskew
+            # AOS's two cameras at full 1080p30, centers from the Deep Robotics docs; bitrate is the 720p 4 Mb/s times the pixel ratio
             "relay": RockchipH264Cameras.blueprint(
                 width=1920,
                 height=1080,

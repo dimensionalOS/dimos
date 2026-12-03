@@ -179,8 +179,7 @@ impl Steering {
     }
 }
 
-/// What discovery says about REAL_STEER: the remote readers matched with this writer (rl_deploy's, when it runs),
-/// and the other writers (basic_server, a vendor bridge, another copy of this module).
+/// REAL_STEER's discovery: the remote readers matched with this writer (rl_deploy's) and the other writers (basic_server, a bridge, another copy).
 #[derive(Default)]
 pub struct Discovery {
     matched: HashSet<GUID>,

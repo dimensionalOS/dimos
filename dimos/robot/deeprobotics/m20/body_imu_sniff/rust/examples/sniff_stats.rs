@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `sniff_stats <interface> <participant> <seconds> [min_udp_bytes]`: run the capture alone and print the sample rate, the
-//! stamp-to-capture latency and the value ranges, for checking it against the vendor stream.
+//! `sniff_stats <interface> <participant> <seconds> [min_udp_bytes]`: the capture alone, printing rate, latency and value ranges to check against the vendor stream.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {

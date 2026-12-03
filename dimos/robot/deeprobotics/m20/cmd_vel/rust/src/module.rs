@@ -178,7 +178,11 @@ impl M20CmdVel {
         }
         self.commands = None;
         if let Some(thread) = self.thread.take() {
-            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+            match tokio::task::spawn_blocking(move || thread.join()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => warn!("the command thread panicked"),
+                Err(error) => warn!(%error, "cannot join the command thread"),
+            }
         }
     }
 
