@@ -15,7 +15,7 @@
 import ast
 from pathlib import Path
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.codebase_checks.sources import python_files
 
 
 def _is_all(target: ast.expr) -> bool:
@@ -31,25 +31,23 @@ def _defines_all(node: ast.AST) -> bool:
 
 
 def find_all_definitions() -> list[tuple[Path, int]]:
-    """Return (file, line_number) for every `__all__` binding under dimos/."""
-    dimos_dir = DIMOS_PROJECT_ROOT / "dimos"
+    """Return (file, line_number) for every `__all__` binding."""
     hits: list[tuple[Path, int]] = []
-    for path in sorted(dimos_dir.rglob("*.py")):
+    for path, name in python_files():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if _defines_all(node):
-                hits.append((path, node.lineno))
+                hits.append((name, node.lineno))
     return hits
 
 
 def test_no_all():
     """Fail if any file defines `__all__`."""
-    dimos_dir = DIMOS_PROJECT_ROOT / "dimos"
     hits = find_all_definitions()
     if hits:
-        listing = "\n".join(f"  - {p.relative_to(dimos_dir)}:{lineno}" for p, lineno in hits)
+        listing = "\n".join(f"  - {p}:{lineno}" for p, lineno in hits)
         raise AssertionError(
-            f"Found __all__ definition(s) in dimos/:\n{listing}\n\n"
+            f"Found __all__ definition(s):\n{listing}\n\n"
             "__all__ is not allowed. We don't use `from x import *`, so __all__ "
             "lists serve no purpose and are tedious to maintain. Remove them. For "
             "an import that exists purely to be re-exported, use `# noqa: F401`."

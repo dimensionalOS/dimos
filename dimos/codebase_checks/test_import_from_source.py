@@ -19,9 +19,8 @@ from pathlib import Path
 import re
 
 from dimos.codebase_checks.import_paths import module_name, resolve_from
+from dimos.codebase_checks.sources import python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
-
-DIMOS_DIR = DIMOS_PROJECT_ROOT / "dimos"
 
 _NOQA = re.compile(r"#\s*noqa(?::\s*(?P<codes>[A-Z0-9, ]+))?", re.IGNORECASE)
 
@@ -52,8 +51,8 @@ def _is_reexport(alias: ast.alias, stmt: ast.ImportFrom, lines: list[str]) -> bo
 
 def _build_index() -> dict[str, _Module]:
     modules: dict[str, _Module] = {}
-    for path in sorted(DIMOS_DIR.rglob("*.py")):
-        name = module_name(path.relative_to(DIMOS_PROJECT_ROOT))
+    for path, import_path in python_files():
+        name = module_name(import_path)
         modules[name] = _Module(name, path, path.name == "__init__.py")
     for mod in modules.values():
         lines = mod.path.read_text(encoding="utf-8").splitlines()
