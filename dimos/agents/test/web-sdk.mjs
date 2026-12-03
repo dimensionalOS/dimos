@@ -1,5 +1,5 @@
 import { registerHooks } from "node:module";
-import { webAliases } from "#dimos/agents/web-aliases.mjs";
+import { webAliases, webRoot } from "#dimos/agents/web-aliases.ts";
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 
@@ -9,7 +9,7 @@ registerHooks({
     return alias === undefined ? nextResolve(specifier, context) : { url: alias.href, shortCircuit: true };
   },
   load(url, context, nextLoad) {
-    if (!url.startsWith(new URL("../../../web/", import.meta.url).href) || !url.endsWith(".ts")) {
+    if (!url.startsWith(webRoot.href) || !url.endsWith(".ts")) {
       return nextLoad(url, context);
     }
     return {
