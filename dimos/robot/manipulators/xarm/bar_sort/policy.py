@@ -84,7 +84,7 @@ GHOST_AREA = (
 CLUTTER_INNER = (CLUTTER[0] + 0.01, CLUTTER[1] - 0.01, CLUTTER[2] + 0.01, CLUTTER[3] - 0.01)
 WAYPOINT_Z = 0.30  # retry height when a pose's IK collides
 TRAVEL_Z_FAR = 0.16  # carry height over the top basket (rod box above it)
-TRAVEL_Z = 0.22  # fingertips while carrying: bar bottom stays above rims
+TRAVEL_Z = 0.16  # fingertips while carrying: held bar bottom ~15 cm, 6 cm over the rails (8.5 cm); 12-03 speed: was 0.22
 PRE_DZ = 0.10  # above a grasp / place before the straight descent
 # 12-02: the blueprint's speed cap went 0.2 -> 0.35; moves near bars and rims run at NEAR
 # of it (0.21, as before), moves through open air at the full cap
@@ -685,15 +685,21 @@ class Policy:
             return None
         return tip
 
+    def angled(self, bar):
+        """The bar's angled grasps, worked out on first use."""
+        if bar.get("angled") is None:
+            bar["angled"] = angled_grasps(bar, bar["_xyz"], OPEN_MAX)[:ANGLED_TRIES]
+        return bar["angled"]
+
     def reachable(self, bar):
         """Plan only, with the target cut out of the map: each clear place along the bar,
         upright first, then leaning. Sets gx, gy, tip and tilt to the first that plans."""
         yaw = gripper_yaw(bar["yaw"])
-        if not bar.get("angled") and not any(
+        if not any(
             self.tilted_tip(bar, math.radians(t), sd, off) is not None
             for t in TILTS_DEG
             for off, _, _, sd in bar["clear_offsets"]
-        ):
+        ) and not self.angled(bar):
             return "no grasp height: fingers would press too deep on a neighbour"  # no map cuts, no planning
         # most likely first: small tilts, near the centre; a time budget per bar (12-01: a hard
         # bar took ~28 s, up to 180 plan calls, before the next candidate was tried)
@@ -752,7 +758,7 @@ class Policy:
                     msg = f"tilt {tilt_deg} offset {off:+.3f}: {str(r.message)[:70]}"
             # angled and corner grasps (upright), own budget
             t1 = time.time()
-            for score, gx, gy, gyaw, tip, dyaw, off in bar.get("angled", []):
+            for score, gx, gy, gyaw, tip, dyaw, off in self.angled(bar):
                 if time.time() - t1 > REACH_BUDGET:
                     break
                 for dz in (0.0, 0.03, 0.06, PRE_DZ):
@@ -1252,8 +1258,10 @@ class Policy:
                     clear.append((off, c, sides))
             if clear:
                 break
-        bar["angled"] = angled_grasps(bar, xyz, OPEN_MAX)[:ANGLED_TRIES]
-        if not clear and not bar["angled"]:
+        # 12-03 speed: angled grasps (~1-2 s a bar) only when needed: no straight grasp
+        # here, or none of them plans (reachable); same checks, same result
+        bar["_xyz"], bar["angled"] = xyz, None
+        if not clear and not self.angled(bar):
             self.note_nudge(bar, xyz)
             return (
                 None,
@@ -1290,7 +1298,7 @@ class Policy:
             for t in TILTS_DEG
             for o, _, _, sd in bar["clear_offsets"]
         ):
-            if not bar["angled"]:
+            if not self.angled(bar):
                 return None, "no grasp height: fingers would press too deep on a neighbour"
             bar["clear_offsets"] = []  # only angled grasps are left
         # how far the bar stands above what is beside it, best place along it: the most exposed goes first
@@ -1617,7 +1625,7 @@ class Policy:
         grip_at_place = 0.0 if self.dry else self.opening()
         in_hand = self.dry or grip_at_place > EMPTY_GRIP
         # 12-02 speed: a few mm open frees the bar; no need to wait for the full opening
-        self.grip(min(FINGER_OPEN, bar["W"] + 0.015), wait=0.5, settle=True)
+        self.grip(min(FINGER_OPEN, bar["W"] + 0.015), wait=0.3, settle=True)  # 12-03: was 0.5
         self.linear(tz - place_tip)  # straight back up to the carry height
         self.unhold()
         self.holding = False
