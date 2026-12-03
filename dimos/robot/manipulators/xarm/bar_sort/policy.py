@@ -219,7 +219,7 @@ def slot_of(n):
 
 
 PLACE_TIP_MIN = 0.030  # lowest release: floor wires at z ~0.005, bar bottom ~1.5 cm above them
-LAYERS = 3  # bars per slot, stacked: the user is fine with stacking (11-30); 3rd layer releases at 7.4 cm, under the 9.5 cm sort_inside cut
+LAYERS = 5  # bars per slot, stacked: 15 a row is full (user, 12-03); 5th layer releases at ~11.8 cm, inside the above_baskets cut
 LAYER_H = 0.022  # release this much higher per layer below: a bar lies ~2 cm high
 CAP = len(SLOT_Y) * LAYERS  # bars per row
 COLOUR_MATCH = 35.0  # Lab distance for "same type"
