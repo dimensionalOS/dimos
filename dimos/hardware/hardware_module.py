@@ -259,6 +259,8 @@ class HardwareModule(TfModule):
     tf_static: Out[TFMessage]
     # Set once its files are built and its USD passed the skeleton check (or the check is off).
     _hardware_files_ready: threading.Event
+    # Set on stop, so a skeleton check that finishes later announces nothing.
+    _hardware_files_stopped: threading.Event
 
     @classmethod
     def attach(cls, mount: Mount, **kwargs: Any) -> "Blueprint":
@@ -347,6 +349,8 @@ class HardwareModule(TfModule):
     def provide_hardware_files(self) -> None:
         """Answer hardware_file_request and announce root.usda once its USD passes the skeleton check, which runs in the background; start() does this once its streams are wired."""
         self._hardware_files_ready = threading.Event()
+        self._hardware_files_stopped = threading.Event()
+        self.register_disposable(Disposable(self._hardware_files_stopped.set))
         self.register_disposable(
             Disposable(self.hardware_file_request.subscribe(self._on_hardware_file_request))
         )
@@ -385,6 +389,8 @@ class HardwareModule(TfModule):
         except ImportError as error:
             logger.warning(f"{self.config.instance_name} provides no hardware files: {error}")
             files = None
+        if self._hardware_files_stopped.is_set():
+            return
         self._hardware_files_ready.set()
         if files is not None:
             self.hardware_file_response.publish(files.announcement())
@@ -403,7 +409,7 @@ class HardwareModule(TfModule):
 
         # Its prims under /<namespace> and files as paths on this machine; HardwareFiles makes them relative to provide them.
         source = self.config.usd.source_path
-        root = str(source.parent) if source is not None else ""
+        root = str(source.absolute().parent) if source is not None else ""
         names = hardware_frame_names(self.config.usd, self.config.tf_frames_local, self.mounts)
         named = usd_with_frame_names(
             resolve_usd_assets(self._base_usd.usd, root),
