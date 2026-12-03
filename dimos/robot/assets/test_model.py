@@ -21,6 +21,7 @@ from pytest_mock import MockerFixture
 
 from dimos.protocol.encode.cbor import decode, encode
 import dimos.robot.assets.model as robot_model
+from dimos.robot.assets.model import UsdModel
 from dimos.utils.data import LfsPath
 
 
@@ -817,3 +818,124 @@ def test_joint_velocity_limits_compose_with_loaded_renamed_views(tmp_path: Path)
     transferred_joint = decode(encode(limited)).load().get_joint("arm/slide")
     assert transferred_joint is not None
     assert transferred_joint.velocity == 0.2
+
+
+_ARM_USDA = """#usda 1.0
+(defaultPrim = "arm")
+def Xform "arm" {
+    def Xform "base" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "forearm" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+            double3 xformOp:translate = (0, 0, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def PhysicsRevoluteJoint "shoulder" {
+            uniform token physics:axis = "Z"
+            rel physics:body0 = </arm/base>
+            rel physics:body1 = </arm/base/forearm>
+            float physics:lowerLimit = -90
+            float physics:upperLimit = 90
+            point3f physics:localPos0 = (0, 0, 0.5)
+        }
+    }
+}
+"""
+
+
+def test_a_usd_model_file_is_only_read_when_its_layer_is_asked_for(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="RobotModel.from_file"):
+        UsdModel.from_file(tmp_path / "robot.urdf")
+    scene = tmp_path / "arm.usda"
+    model = UsdModel.from_file(scene)
+    with pytest.raises(FileNotFoundError, match="no USD file at"):
+        model.usd  # noqa: B018 - reading the property is what reads the file
+    scene.write_text(_ARM_USDA)
+    assert model.usd == _ARM_USDA
+    crate = tmp_path / "arm.usd"
+    crate.write_bytes(b"PXR-USDC\x00\x81\xff\xfe")
+    with pytest.raises(ValueError, match="export it as .usda"):
+        UsdModel.from_file(crate).usd  # noqa: B018 - reading the property is what reads the file
+
+    pytest.importorskip("pxr")
+    assert model.root_link == "arm/base"
+    (joint,) = model.joints
+    assert (joint.name, joint.type, joint.parent_link, joint.child_link) == (
+        "shoulder",
+        "revolute",
+        "arm/base",
+        "arm/base/forearm",
+    )
+    assert UsdModel.from_layer(_ARM_USDA, scene).source_path == scene
+    assert UsdModel.from_layer(_ARM_USDA).source_path is None
+
+
+def test_a_usd_model_names_prims_as_frames_and_says_which_tf_edges_move() -> None:
+    pytest.importorskip("pxr")
+    import numpy as np
+
+    from dimos.robot.assets.usd_utils.frames import usd_frame_pose
+
+    # Fixed joints, named frames and prim edges never move; a floating child keeps its rest pose.
+    body = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
+    bare = UsdModel.from_layer(f"""#usda 1.0
+(defaultPrim = "leg")
+def Xform "leg" {{
+    def Xform "world" {body} {{
+        def Xform "hip" {body} {{
+            def Xform "knee" {body} {{
+                double3 xformOp:translate = (0, 0, -0.3)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+                def Xform "foot" {body} {{
+                    double3 xformOp:translate = (0, 0, -0.3)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                    def Xform "toe" {{
+                        double3 xformOp:translate = (0.1, 0, 0.2)
+                        float3 xformOp:rotateXYZ = (0, 0, 90)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+                    }}
+                }}
+            }}
+        }}
+    }}
+    def PhysicsJoint "float" {{
+        rel physics:body0 = </leg/world>
+        rel physics:body1 = </leg/world/hip>
+    }}
+    def PhysicsRevoluteJoint "bend" {{
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </leg/world/hip>
+        rel physics:body1 = </leg/world/hip/knee>
+        point3f physics:localPos0 = (0, 0, -0.3)
+    }}
+    def PhysicsFixedJoint "ankle" {{
+        rel physics:body0 = </leg/world/hip/knee>
+        rel physics:body1 = </leg/world/hip/knee/foot>
+        point3f physics:localPos0 = (0, 0, -0.3)
+    }}
+}}
+""")
+    foot = "leg/world/hip/knee/foot"
+    toe = f"{foot}/toe"
+    assert toe not in bare.frame_names(), (
+        "a prim no body, spawn point or hardware names is no frame"
+    )
+    model = bare.with_named_frames([toe])
+    assert toe in model.frame_names()
+    pose = usd_frame_pose(model.usd, toe)
+    # The pose is above the scene's root: the foot hangs 0.6 below it.
+    np.testing.assert_allclose(pose[:3, 3], [0.1, 0.0, -0.4], atol=1e-6)
+    np.testing.assert_allclose(pose[:3, 0], [0.0, 1.0, 0.0], atol=1e-6)
+
+    static = {(edge.parent, edge.child): edge for edge in model.static_transforms()}
+    assert set(static) == {
+        ("leg", "leg/world"),
+        ("leg/world", "leg/world/hip"),
+        ("leg/world/hip/knee", foot),
+        (foot, toe),
+    }
+    np.testing.assert_allclose(static["leg/world/hip/knee", foot].translation, [0, 0, -0.3])
+    np.testing.assert_allclose(static[foot, toe].translation, [0.1, 0.0, 0.2], atol=1e-9)
+    (bend,) = model.moving_transforms({"bend": np.pi / 2})
+    assert (bend.parent, bend.child) == ("leg/world/hip", "leg/world/hip/knee")
+    np.testing.assert_allclose(bend.rotation, [0.0, np.sqrt(0.5), 0.0, np.sqrt(0.5)], atol=1e-9)
+    assert set(model.tf_edges) == {*static, (bend.parent, bend.child)}
+    assert "leg/world/hip" in model.tf_frames

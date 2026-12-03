@@ -50,7 +50,7 @@ namespace zenoh_detail {
 
 constexpr std::chrono::milliseconds CONNECT_POLL{50};
 
-/// Python resolves every value, so no field here has a default.
+/// Python resolves every value, so only shm has a default.
 struct SessionSettings {
     std::string mode;
     std::vector<std::string> connect;
@@ -60,6 +60,7 @@ struct SessionSettings {
     bool gossip = false;
     std::string interface;
     std::uint64_t connect_timeout_ms = 0;
+    bool shm = true;
 };
 
 template <class T>
@@ -105,10 +106,14 @@ inline std::optional<SessionSettings> settings_from_launch(const nlohmann::json&
     settings.gossip = require_field<bool>(object, "gossip");
     settings.interface = require_field<std::string>(object, "interface");
     settings.connect_timeout_ms = require_field<std::uint64_t>(object, "connect_timeout_ms");
+    // Sent only when off, so it defaults to on.
+    if (object.contains("shm")) {
+        settings.shm = require_field<bool>(object, "shm");
+    }
     // The rust settings deny unknown fields, so a version skew is loud here too.
     static const std::set<std::string> known = {"mode",       "connect", "listen",
                                                 "multicast",  "gossip",  "interface",
-                                                "scout_addr", "connect_timeout_ms"};
+                                                "scout_addr", "connect_timeout_ms", "shm"};
     for (const auto& entry : object.items()) {
         if (known.count(entry.key()) == 0) {
             throw std::runtime_error("zenoh session settings: unknown field '" + entry.key() +
@@ -130,6 +135,7 @@ inline ::zenoh::Config zenoh_config(const SessionSettings& settings) {
         {"scouting/multicast/enabled", nlohmann::json(settings.multicast).dump()},
         {"scouting/multicast/interface", nlohmann::json(settings.interface).dump()},
         {"scouting/gossip/enabled", nlohmann::json(settings.gossip).dump()},
+        {"transport/shared_memory/enabled", nlohmann::json(settings.shm).dump()},
     };
     // Empty means the stock group; a moved one is a private discovery bus.
     if (!settings.scout_addr.empty()) {
@@ -258,7 +264,6 @@ inline void await_connect(const ::zenoh::Session& session,
 /// Unset fields keep zenoh's defaults.
 struct ChannelQos {
     std::optional<::zenoh::CongestionControl> congestion_control;
-    std::optional<::zenoh::Locality> locality;
     std::optional<::zenoh::Reliability> reliability;
 };
 
@@ -291,14 +296,6 @@ inline std::unordered_map<std::string, ChannelQos> parse_channel_qos(
             qos.congestion_control = Z_CONGESTION_CONTROL_DROP;
         } else if (congestion_control == "block") {
             qos.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
-        }
-        const std::string locality = qos_field(fields, "locality");
-        if (locality == "session_local") {
-            qos.locality = Z_LOCALITY_SESSION_LOCAL;
-        } else if (locality == "remote") {
-            qos.locality = Z_LOCALITY_REMOTE;
-        } else if (locality == "any") {
-            qos.locality = Z_LOCALITY_ANY;
         }
         const std::string reliability = qos_field(fields, "reliability");
         if (reliability == "reliable") {
@@ -406,9 +403,6 @@ private:
             const zenoh_detail::ChannelQos& qos = it->second;
             if (qos.congestion_control.has_value()) {
                 options.congestion_control = *qos.congestion_control;
-            }
-            if (qos.locality.has_value()) {
-                options.allowed_destination = *qos.locality;
             }
             if (qos.reliability.has_value()) {
                 options.reliability = *qos.reliability;

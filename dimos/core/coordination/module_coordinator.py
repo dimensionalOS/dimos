@@ -906,7 +906,7 @@ def _coerce_transport_to_backend(transport: Transport[Any]) -> Transport[Any]:
 
     # Strip the zenoh namespace back to the logical name; the factory re-applies the right one.
     logical = next((raw[len(p) :] for p in (prefix, "dimos/") if raw.startswith(p)), raw)
-    return make_transport(logical, msg_type)
+    return make_transport(logical, msg_type, qos=is_zenoh and transport.cbor_encode()["qos"])
 
 
 def _materialize_transports(
@@ -1049,7 +1049,9 @@ def _run_configurators(blueprint: Blueprint) -> None:
     from dimos.protocol.service.system_configurator.lcm_config import lcm_configurators
     from dimos.protocol.service.system_configurator.zenoh_config import zenoh_configurators
 
-    lcm_checks = lcm_configurators() if global_config.transport == "lcm" else []
+    # DimSim talks LCM on a bus of its own whatever the stack's transport.
+    dimsim = global_config.simulation == "dimsim" and not global_config.replay
+    lcm_checks = lcm_configurators() if global_config.transport == "lcm" or dimsim else []
     zenoh_checks = zenoh_configurators() if global_config.transport == "zenoh" else []
     configurators = [*lcm_checks, *zenoh_checks, *blueprint.configurator_checks]
 
