@@ -260,8 +260,7 @@ fn a_hot_standstill_on_basic_flat_rests_once_until_moving() {
     assert_eq!(c.gait(), 0xf001);
 }
 
-/// The vendor's MotionInfo height on the robot (m20tool status, 11-24): 0.46 m walking on 0x3003, 0.10 m lying
-/// docked; ours from basic_stair's measured stance and the lie-down pose.
+/// Vendor's MotionInfo height (m20tool, 11-24): 0.46 m walking on 0x3003, 0.10 m docked; ours from basic_stair's stance and the lie-down pose.
 #[test]
 fn motion_info_height_is_get_body_height_s() {
     let cfg = config();
