@@ -14,7 +14,7 @@
 
 """The scene loader: a scene USD, its spawn points (DimosSpawnAPI prims), and overlaying every HardwareModule's USD onto it."""
 
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 import hashlib
@@ -99,7 +99,11 @@ def overlay_usds(root_usd: str, mounted: Sequence[tuple[str, str]]) -> str:
     root_layer = layer_from(pxr, root_usd, "the root", None)
     # Kept in a name: a sublayer is found by its identifier, and an anonymous layer lives only as long as its handle.
     mounted_layers = [(_without_physics_scenes(pxr, usd), frame) for usd, frame in mounted]
-    root_layer.subLayerPaths = [layer.identifier for layer, _ in mounted_layers]
+    # After the scene's own sublayers, which keep their opinions over the mounted parts'.
+    root_layer.subLayerPaths = [
+        *root_layer.subLayerPaths,
+        *(layer.identifier for layer, _ in mounted_layers),
+    ]
     flattened = UsdUtils.FlattenLayerStack(pxr.Usd.Stage.Open(root_layer))
     world = pxr.Usd.Stage.Open(flattened)
     for layer, frame in mounted_layers:
@@ -350,10 +354,6 @@ class SimScene(SimSensor):
     """Static hardware: a room whose spawn points are where robots, sensors and objects start. Its tf goes out stamped with wall time."""
 
     config: SimSceneConfig
-
-    async def main(self) -> AsyncIterator[None]:
-        self._world = self.mirror_world()
-        yield
 
     @cached_property
     def _static_edges(self) -> list[Transform]:

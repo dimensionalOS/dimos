@@ -840,12 +840,11 @@ def test_a_usd_that_is_not_a_skeleton_raises_saying_what_to_change(
         done.set()
 
     monkeypatch.setattr(threading, "excepthook", on_thread_error)
-    arm, _, replies = _providing(usd=UsdModel.from_layer(_HEAVY_ARM_USD))
+    arm, _, _ = _providing(usd=UsdModel.from_layer(_HEAVY_ARM_USD))
     try:
         done.wait()
         (error,) = raised
         assert re.search(r"arm's USD must be fixed[\s\S]*points on /arm/shell", str(error))
-        assert replies == []
     finally:
         arm.stop()
 
@@ -892,7 +891,7 @@ def test_its_files_are_held_back_until_its_usd_passes_the_check(
         arm.stop()
 
 
-def test_a_failed_check_raises_and_nothing_is_provided(
+def test_a_failed_check_raises_and_every_asker_hears_nothing_is_provided(
     checks: list[tuple[Future[list[str]], Any]],
 ) -> None:
     arm, requests, replies = _providing()
@@ -900,9 +899,11 @@ def test_a_failed_check_raises_and_nothing_is_provided(
         ((checked, on_fail),) = checks
         with pytest.raises(ValueError, match=r"arm's USD must be fixed[\s\S]*the report$"):
             on_fail("the report")
-        checked.set_result(["a problem"])
         requests.send(String(HARDWARE_USD))
         assert replies == []
+        checked.set_result(["a problem"])
+        requests.send(String(HARDWARE_USD))
+        assert [(reply.uri, reply.data) for reply in replies] == [(HARDWARE_USD, b"")] * 2
     finally:
         arm.stop()
 
@@ -923,7 +924,7 @@ def test_files_that_cannot_be_provided_after_the_check_raise(
         assert any(
             record.exc_info and "gone.usda" in str(record.exc_info[1]) for record in caplog.records
         )
-        assert replies == []
+        assert [(reply.uri, reply.data) for reply in replies] == [(HARDWARE_USD, b"")]
     finally:
         arm.stop()
 

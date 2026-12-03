@@ -270,6 +270,17 @@ def test_a_mounted_part_overlays_under_its_mount_welded_where_it_stands() -> Non
     assert not _welds(stage)
 
 
+def test_a_scene_keeps_what_its_own_sublayers_hold_once_parts_are_overlaid(tmp_path: Path) -> None:
+    (tmp_path / "shelf.usda").write_text('#usda 1.0\nover "toy" {\n    def Cube "shelf" {}\n}\n')
+    root = _toy_usd().replace(
+        '(defaultPrim = "toy")', f'(defaultPrim = "toy"\nsubLayers = [@{tmp_path / "shelf.usda"}@])'
+    )
+    marker = '#usda 1.0\n(defaultPrim = "marker")\ndef Xform "marker" {}\n'
+    stage = _stage(overlay_usds(root, [(usd_under_namespace(marker, _MOUNT), _MOUNT)]))
+    assert stage.GetPrimAtPath("/toy/shelf")
+    assert stage.GetPrimAtPath(f"/{_MOUNT}/marker")
+
+
 _SCENE = """#usda 1.0
 (defaultPrim = "room")
 def Xform "room" {}
