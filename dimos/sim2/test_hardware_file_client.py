@@ -25,10 +25,10 @@ from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.hardware.test_hardware_files import _FOREARM, _HULL, _robot
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
-from dimos.robot.assets.usd_utils.assets import asset_hash, resolve_usd_assets
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2 import hardware_file_client
 from dimos.sim2.hardware_file_client import fetch_hardware_files, hardware_file_topics
+from dimos.utils.usd_utils.assets import asset_hash, resolve_usd_assets
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 pytest.importorskip("pxr")
 
@@ -273,7 +273,7 @@ def test_each_copy_of_a_part_gets_its_own_files_even_when_declared_or_alike(
 
 
 def test_a_prim_naming_several_files_declares_each_one_ordered_by_path() -> None:
-    from dimos.robot.assets.usd_utils.assets import files_version
+    from dimos.utils.usd_utils.assets import files_version
 
     version = files_version({"/r/b.usdc": asset_hash(_FOREARM), "/r/a.obj": asset_hash(_HULL)})
     usd = f"""#usda 1.0
