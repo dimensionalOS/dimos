@@ -534,7 +534,7 @@ dependencies = [
 [[package]]
 name = "dim_slam"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#bf5415af4e5010e6449d4f8e0e71d602801a94f8"
+source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#374cffc88dbdf89d62b3082f4bb2c8d306d121c7"
 dependencies = [
  "cu_vslam_rs",
  "nalgebra",
@@ -647,7 +647,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3076,7 +3076,8 @@ dependencies = [
 [[package]]
 name = "usd-hardware-compose"
 version = "0.1.0"
-source = "git+https://github.com/jeff-hykin/usd-hardware-compose-rust?rev=32a9e572c72d88a03f738ed4fa50a37d9d49f122#32a9e572c72d88a03f738ed4fa50a37d9d49f122"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "006c24deeb62572369ed10bde9036caedfffa77b7fa7004e9cf3b27b19913485"
 dependencies = [
  "openusd",
  "tokio",
@@ -3086,7 +3087,8 @@ dependencies = [
 [[package]]
 name = "usd-point-mask"
 version = "0.1.0"
-source = "git+https://github.com/jeff-hykin/usd-point-mask-rust?rev=39b8614909899dab0c33462f4cd2a1a0381efa51#39b8614909899dab0c33462f4cd2a1a0381efa51"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9dce34ad996489951d5e89801286d05fa69f6ba7f3b8c5e7f552b1dfc02cce7"
 dependencies = [
  "openusd",
  "openusd-schemas",

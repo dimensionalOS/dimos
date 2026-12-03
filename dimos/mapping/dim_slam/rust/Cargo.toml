@@ -19,7 +19,7 @@ dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "294473c5
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 # the body mask's composed USD: every hardware module's USD at or below this module's namespace, over its own session
-usd-hardware-compose = { git = "https://github.com/jeff-hykin/usd-hardware-compose-rust", rev = "32a9e572c72d88a03f738ed4fa50a37d9d49f122" }
+usd-hardware-compose = "0.1"
 zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tcp"] }
 serde_json = "1"
 tracing = "0.1"
