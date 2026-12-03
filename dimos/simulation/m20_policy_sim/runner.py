@@ -28,6 +28,8 @@ from dimos.simulation.m20_policy_sim.config import (
     IS_HIPX,
     JOINT_SETS,
     JOINTS,
+    LEG_COUNT,
+    LEG_JOINTS,
     LEGS_BY_TYPE,
     LEGS_PER_LEG,
     WHEELS,
@@ -368,12 +370,12 @@ class Runner:
         a = np.zeros(JOINTS)
         if act["leg_mode"] == "absolute":
             idx = LEGS_PER_LEG if act["layout"] == "per_leg" else LEGS_BY_TYPE
-            pos = np.arange(JOINTS)[idx] if act["layout"] == "per_leg" else np.arange(12)
-            a[pos] = self.default[idx] / tile(act["leg_scale"], 12)
+            pos = np.arange(JOINTS)[idx] if act["layout"] == "per_leg" else np.arange(LEG_JOINTS)
+            a[pos] = self.default[idx] / tile(act["leg_scale"], LEG_JOINTS)
         self.last_action = a
         self.collected += 1
         q = self.default.copy()
-        return Targets(q=q, wheel_velocity=np.zeros(4), action=a, velocity_estimate=None)
+        return Targets(q=q, wheel_velocity=np.zeros(LEG_COUNT), action=a, velocity_estimate=None)
 
     def step(self, s: RobotState, axes: np.ndarray) -> Targets:
         self.update_command(np.asarray(axes, np.float64))
@@ -398,7 +400,7 @@ class Runner:
         else:
             leg_a, leg_idx, wheel_a = a[:12], LEGS_BY_TYPE, a[12:16]
         q = self.default.copy()
-        scale = tile(act["leg_scale"], 12)
+        scale = tile(act["leg_scale"], LEG_JOINTS)
         q[leg_idx] = scale * leg_a + (self.default[leg_idx] if act["leg_mode"] == "offset" else 0.0)
         wheel = act["wheel_scale"] * wheel_a
         if self.clamp_targets:

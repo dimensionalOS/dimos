@@ -47,6 +47,9 @@ JOINT_SETS = {
     "all_per_leg": ALL_PER_LEG,
 }
 IS_WHEEL = np.arange(JOINTS) % 4 == 3
+# one wheel per leg; the leg joints are the rest
+LEG_COUNT = len(WHEELS)
+LEG_JOINTS = len(LEGS_PER_LEG)
 IS_HIPX = np.arange(JOINTS) % 4 == 0
 
 

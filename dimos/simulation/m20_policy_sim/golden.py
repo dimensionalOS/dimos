@@ -25,7 +25,7 @@ import json
 
 import numpy as np
 
-from dimos.simulation.m20_policy_sim.config import load_config, policy_dir
+from dimos.simulation.m20_policy_sim.config import JOINTS, load_config, policy_dir
 from dimos.simulation.m20_policy_sim.runner import RobotState, Runner
 
 STEPS = 4
@@ -48,8 +48,8 @@ def main() -> None:
                 quat=quat,
                 gyro=rng.normal(0, 0.3, 3),
                 accel=np.array([0, 0, 9.81]) + rng.normal(0, 0.3, 3),
-                q=np.array(spec["default_pose"]) + rng.normal(0, 0.1, 16),
-                dq=rng.normal(0, 1.0, 16),
+                q=np.array(spec["default_pose"]) + rng.normal(0, 0.1, JOINTS),
+                dq=rng.normal(0, 1.0, JOINTS),
                 height_map=None if hm is None else rng.uniform(-0.2, 0.2, hm["rows"] * hm["cols"]),
             )
             axes = rng.uniform(-0.5, 0.5, 3)

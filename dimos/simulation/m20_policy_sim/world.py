@@ -50,8 +50,7 @@ class Terrain:
     steps: int = 1
     # dock: wall this far behind the start (m)
     dock_distance: float = 1.0
-    # charge_dock: the midpoint of the two reflector posts at (post_x, post_y) in the world, the dock's outward axis
-    # (pointing from the posts toward an arriving robot) at -x turned by post_yaw (rad); posts post_spacing apart (m)
+    # charge_dock: the posts' midpoint (m), outward axis -x turned by post_yaw (rad), posts post_spacing apart (m)
     post_x: float = 2.6
     post_y: float = 0.0
     post_yaw: float = 0.0

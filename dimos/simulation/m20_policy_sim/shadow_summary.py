@@ -31,7 +31,7 @@ from typing import Any
 
 import numpy as np
 
-from dimos.simulation.m20_policy_sim.config import load_config
+from dimos.simulation.m20_policy_sim.config import IS_WHEEL, load_config
 from dimos.simulation.m20_policy_sim.replay import JOINT_NAMES, clean, compose, gain_quant
 
 MAGIC = b"M20SHDW1"
@@ -106,7 +106,7 @@ def phases(header: dict[str, Any], rec: np.ndarray) -> list[tuple[str, int, int]
 
 
 def summarize(header: dict[str, Any], rec: np.ndarray, exact_rad: float) -> list[dict[str, Any]]:
-    legs = np.arange(16) % 4 != 3
+    legs = ~IS_WHEEL
     report = []
     t0 = rec["t_ns"][0]
     both = (rec["flags"] & FLAG_OURS) != 0
@@ -154,7 +154,7 @@ def page(header: dict[str, Any], rec: np.ndarray, report: list[dict[str, Any]], 
     t = ((rec["t_ns"][rows] - rec["t_ns"][0]) / 1e9).round(3).tolist()
     series = {"t": t, "joints": JOINT_NAMES, "recorded": {}, "ours": {"shadow": {}}}
     for j, name in enumerate(JOINT_NAMES):
-        field = DQ if j % 4 == 3 else Q
+        field = DQ if IS_WHEEL[j] else Q
         series["recorded"][name] = clean(rec["rl"][rows, field, j].astype(np.float64))
         ok = (rec["flags"][rows] & FLAG_OURS) != 0
         series["ours"]["shadow"][name] = clean(

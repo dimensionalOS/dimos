@@ -41,7 +41,7 @@ from typing import Any
 
 import numpy as np
 
-from dimos.simulation.m20_policy_sim.config import load_config
+from dimos.simulation.m20_policy_sim.config import LEG_COUNT, load_config
 from dimos.simulation.m20_policy_sim.controller import JointCommand, leg_pose_for_height
 from dimos.simulation.m20_policy_sim.runner import projected_gravity
 from dimos.simulation.m20_policy_sim.sequences import HEIGHT_MAP_GRID
@@ -72,7 +72,7 @@ class Session:
         self.rng: np.random.Generator | None = None
         self.seed: int | None = None
         self.world = World(
-            Terrain(), torque_limit=np.tile(cfg["robot"]["torque_limit"], 4), cfg=cfg
+            Terrain(), torque_limit=np.tile(cfg["robot"]["torque_limit"], LEG_COUNT), cfg=cfg
         )
         self.reset({})
 
@@ -80,7 +80,9 @@ class Session:
         terrain = Terrain(**req.get("terrain", {}))
         if terrain != self.world.terrain:
             self.world = World(
-                terrain, torque_limit=np.tile(self.cfg["robot"]["torque_limit"], 4), cfg=self.cfg
+                terrain,
+                torque_limit=np.tile(self.cfg["robot"]["torque_limit"], LEG_COUNT),
+                cfg=self.cfg,
             )
         pose = req.get("pose", "lie")
         if pose == "lie":

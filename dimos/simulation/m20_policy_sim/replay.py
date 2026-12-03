@@ -42,6 +42,7 @@ import numpy as np
 from dimos.simulation.m20_policy_sim.config import (
     IS_WHEEL,
     JOINTS,
+    LEG_JOINTS,
     load_config,
     policy_dir,
     runner_for_gait,
@@ -63,20 +64,14 @@ JOINT_NAMES = [
     for part in ("hipx", "hipy", "knee", "wheel")
 ]
 FIELDS = ("q", "dq", "q_cmd", "dq_cmd", "kp", "kd", "word")
-# the body IMU on the AOS board's DDS: a 56-byte sample (sec, nsec stamps, roll / pitch / yaw in degrees, gyro rad/s,
-# accelerometer m/s^2). In the 11-20 recordings it went to UDP 7441, a port that follows the reader's participant id,
-# so any port is taken (deduplicated by stamp)
+# the body IMU's 56-byte drdds sample (stamp, rpy deg, gyro, accel); its UDP port follows the reader's id, so any port is taken
 IMU_SAMPLE_BYTES = 56
-# velocity commands seen on the AOS board's DDS from NOS, by writer entity id: (x, y, yaw, z float index, metric).
-# The operator's /NAV_CMD (stamp, then x, y, yaw f32) is m/s and rad/s (rl_deploy's /REAL_STEER path, divided by the
-# gait's real_steer_divisor); the charge manager's steer (stamp, then x, y, z, roll, pitch, yaw f32) is normalized
-# axes (/STEER). Which is which was settled by this replay (the other reading doubles the error).
+# velocity writers by entity id (float indices, metric): /NAV_CMD in m/s, rad/s; charge_manager's /STEER as normalized axes (replay-settled)
 COMMAND_WRITERS = {
     "00000503": (0, 1, 2, None, None, None, True),
     "00000803": (0, 1, 5, 2, 3, 4, False),
 }
-# the stand gaits read /STEER as pose inputs (rl_deploy HandlerSteer): param <- scale x axis (x, y, z, roll, pitch, yaw);
-# 0xf001: yaw, -x, -y, roll, pitch, height = max(-z, 0); 0x3004: 7 yaw, -24 x, -18 y, height = max(-z, 0)
+# rl_deploy HandlerSteer: the stand gaits read /STEER as pose params (param <- scale x axis; height = max(-z, 0) on both)
 STEER_POSE = {
     0xF001: {
         "yaw": ("yaw", 1.0),
@@ -348,8 +343,7 @@ def build_plan(
             rl[first : seg["end"]] = True
             change[first] = True  # the first targets after the enable frames
     prev_runner, used, pose, prev_gait, stand_in_start = None, set(), {}, 0, 0.0
-    # a policy step that left the targets unchanged (a warming-up sequence runner) still happened: keep the 20-tick
-    # cadence between changes
+    # a policy step that left the targets unchanged (a warming-up runner) still happened: keep the 20-tick cadence
     rows = []
     period = cfg["timing"]["policy_decimation"]
     changes = np.where(change & rl)[0]
@@ -365,8 +359,7 @@ def build_plan(
         if gait == 0:
             continue
         runner = runner_for_gait(cfg, gait) or cfg["states"]["rl_control"]["fallback_runner"]
-        # rl_deploy logs the gait it was asked for even while it forces the stand-in ("protect to sixaxis gait!"):
-        # when the gains on the bus are the stand-in runner's and not the logged one's, the stand-in is running
+        # rl_deploy logs the asked-for gait even while forcing the stand-in: the bus gains being the stand-in's say it runs
         stand_in_runner = runner_for_gait(cfg, STAND_IN_GAIT)
         stand_in_for = None
         if (
@@ -379,8 +372,7 @@ def build_plan(
             gait, runner = STAND_IN_GAIT, stand_in_runner
         params: dict[str, float] = {}
         if gait == STAND_IN_GAIT:
-            # the stand-in's params come from the gait it hands over to: params for its first first_s, then
-            # settle_params until the handover
+            # the stand-in's params: the next gait's params for its first first_s, then its settle_params until handover
             if prev_gait != STAND_IN_GAIT:
                 stand_in_start = t
             handover = (
@@ -459,11 +451,11 @@ def recorded_action(s: Session, spec: dict[str, Any], row: int) -> np.ndarray:
     act = spec["action"]
     q, dq = s.rec["q_cmd"][row], s.rec["dq_cmd"][row]
     default = np.array(spec["default_pose"], np.float64)
-    scale = np.resize(np.asarray(act["leg_scale"], np.float64), 12)
+    scale = np.resize(np.asarray(act["leg_scale"], np.float64), LEG_JOINTS)
     base = default if act["leg_mode"] == "offset" else np.zeros(JOINTS)
     a = np.zeros(JOINTS)
     if act["layout"] == "per_leg":
-        legs = [i for i in range(JOINTS) if i % 4 != 3]
+        legs = [i for i in range(JOINTS) if not IS_WHEEL[i]]
         a[legs] = (q[legs] - base[legs]) / scale
         a[3::4] = dq[3::4] / act["wheel_scale"]
     else:
@@ -709,7 +701,7 @@ def write_page(
     t = (s.t[rows] - s.t[0]).round(3).tolist()
     series = {"t": t, "joints": JOINT_NAMES, "recorded": {}, "ours": {k: {} for k in ours}}
     for j, name in enumerate(JOINT_NAMES):
-        field_rec, field_ours = ("dq_cmd", "dq") if j % 4 == 3 else ("q_cmd", "q")
+        field_rec, field_ours = ("dq_cmd", "dq") if IS_WHEEL[j] else ("q_cmd", "q")
         series["recorded"][name] = clean(s.rec[field_rec][rows, j])
         for k, o in ours.items():
             series["ours"][k][name] = clean(o[field_ours][rows, j])
