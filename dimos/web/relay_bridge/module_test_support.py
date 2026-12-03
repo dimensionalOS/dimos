@@ -71,7 +71,9 @@ class TeleopClock:
     """The teleop clock, stepped by the test; the deadman's poll returns only when the test ticks it."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.now = 1000.0
+        self.now = (
+            time.monotonic()
+        )  # any nonzero start; the teleop code reads 0.0 as "nothing received"
         self.requested = 0  # poll returns the test allowed
         self.served = 0  # poll returns that happened
         self._loop: asyncio.AbstractEventLoop | None = None

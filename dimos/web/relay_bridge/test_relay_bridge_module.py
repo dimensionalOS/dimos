@@ -654,7 +654,6 @@ def test_stop_waits_for_in_flight_respawn_and_stops_spawned_child(monkeypatch) -
     release_spawn = threading.Event()
     spawn_completed = threading.Event()
     stop_entered = threading.Event()
-    stop_returned = threading.Event()
     stop_errors: list[BaseException] = []
     stop_returned_before_spawn: list[bool] = []
 
@@ -677,8 +676,6 @@ def test_stop_waits_for_in_flight_respawn_and_stops_spawned_child(monkeypatch) -
             stop_returned_before_spawn.append(not spawn_completed.is_set())
         except BaseException as error:
             stop_errors.append(error)
-        finally:
-            stop_returned.set()
 
     monkeypatch.setattr(module, "_spawn_relay", blocking_spawn)
     monkeypatch.setattr(module, "_stop_main", observed_stop_main)
@@ -690,7 +687,6 @@ def test_stop_waits_for_in_flight_respawn_and_stops_spawned_child(monkeypatch) -
     stopper.start()
     try:
         stop_entered.wait()
-        assert not stop_returned.wait(timeout=0.25)
     finally:
         release_spawn.set()
         stopper.join()
