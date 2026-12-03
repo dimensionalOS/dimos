@@ -319,3 +319,34 @@ impl Drop for ThreadedPolicy {
         }
     }
 }
+
+/// Where m20tool setup unpacks the M20 walking policies on AOS.
+pub const BOARD_POLICY_DIR: &str = "/var/opt/robot/data/m20_policies";
+
+/// `configured`, or when empty BOARD_POLICY_DIR, or ~/.cache/dimos/m20_policies where that is missing (off the robot).
+pub fn policy_dir(configured: &str) -> std::path::PathBuf {
+    if !configured.is_empty() {
+        return configured.into();
+    }
+    if std::path::Path::new(BOARD_POLICY_DIR).is_dir() {
+        return BOARD_POLICY_DIR.into();
+    }
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join(".cache/dimos/m20_policies")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_dir_is_the_configured_one_else_the_boards_else_the_home_cache() {
+        assert_eq!(policy_dir("/x/p"), std::path::PathBuf::from("/x/p"));
+        let default = policy_dir("");
+        if std::path::Path::new(BOARD_POLICY_DIR).is_dir() {
+            assert_eq!(default, std::path::PathBuf::from(BOARD_POLICY_DIR));
+        } else {
+            assert!(default.ends_with(".cache/dimos/m20_policies"));
+        }
+    }
+}

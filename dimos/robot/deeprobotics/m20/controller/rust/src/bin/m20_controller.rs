@@ -30,7 +30,7 @@ use m20_controller::config::Config;
 use m20_controller::hardware::ecan::{EcanBus, NoImu};
 use m20_controller::hardware::mujoco::MujocoSim;
 use m20_controller::hardware::Hardware;
-use m20_controller::policy::{InlinePolicy, PolicyService, RunnerSet, ThreadedPolicy};
+use m20_controller::policy::{policy_dir, InlinePolicy, PolicyService, RunnerSet, ThreadedPolicy};
 use m20_controller::rt::{self, Pacing};
 use m20_controller::state_machine::{Controller, State};
 
@@ -61,8 +61,7 @@ struct Args {
 fn parse_args() -> Result<Args> {
     let mut a = Args {
         config: PathBuf::from("m20_controller.toml"),
-        policies: PathBuf::from(std::env::var("HOME").unwrap_or_default())
-            .join(".cache/dimos/m20_policies"),
+        policies: policy_dir(""),
         backend: "mujoco".into(),
         sim: "127.0.0.1:43921".into(),
         script: None,

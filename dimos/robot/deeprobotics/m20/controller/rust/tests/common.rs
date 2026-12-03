@@ -42,14 +42,10 @@ pub fn config() -> Config {
     Config::load(&config_path()).expect("config")
 }
 
-/// The extracted policies (vendor IP, not committed), or None to skip.
+/// The M20 walking policies (not committed), or None to skip.
 pub fn policy_dir() -> Option<PathBuf> {
-    let dir = std::env::var("M20_POLICY_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_default())
-                .join(".cache/dimos/m20_policies")
-        });
+    let dir =
+        m20_controller::policy::policy_dir(&std::env::var("M20_POLICY_DIR").unwrap_or_default());
     if dir.join("policy_m20_50.onnx").exists() {
         Some(dir)
     } else {

@@ -26,7 +26,7 @@ for u in "${UNITS[@]}"; do
     fi
 done
 log "vendor units stopped; NOS router: $(on NOS 'systemctl is-active dimos-host-router.service')"
-on AOS "cd /var/opt/robot/data/dimos_host && sudo -u user .venv/bin/python -m dimos.robot.deeprobotics.m20.controller.service --policy-dir /var/opt/robot/data/m20_shadow/policies $gains > /var/opt/robot/data/m20_controller/launch.json && systemctl restart m20-controller.service" root
+on AOS "cd /var/opt/robot/data/dimos_host && sudo -u user .venv/bin/python -m dimos.robot.deeprobotics.m20.controller.service $gains > /var/opt/robot/data/m20_controller/launch.json && systemctl restart m20-controller.service" root
 log "m20-controller: $(on AOS 'systemctl is-active m20-controller.service') (gains ${gains:-off})"
 on AOS 'systemctl restart dimos-host.service' root
 sudo systemctl restart dimos-host.service

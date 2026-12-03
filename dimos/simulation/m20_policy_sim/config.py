@@ -32,8 +32,8 @@ CONFIG_PATH = (
     Path(__file__).resolve().parents[2]
     / "robot/deeprobotics/m20/controller/rust/m20_controller.toml"
 )
-# extract_policies.py writes here by default; M20_POLICY_DIR overrides
-DEFAULT_POLICY_DIR = Path("~/.cache/dimos/m20_policies").expanduser()
+# where m20tool setup unpacks the policies on the robot; off it, extract_policies.py's default
+BOARD_POLICY_DIR = Path("/var/opt/robot/data/m20_policies")
 
 JOINTS = 16
 LEGS_BY_TYPE = np.array([0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14])
@@ -54,7 +54,12 @@ IS_HIPX = np.arange(JOINTS) % 4 == 0
 
 
 def policy_dir() -> Path:
-    return Path(os.environ.get("M20_POLICY_DIR", DEFAULT_POLICY_DIR)).expanduser()
+    """M20_POLICY_DIR, else BOARD_POLICY_DIR on the robot, else ~/.cache/dimos/m20_policies."""
+    if os.environ.get("M20_POLICY_DIR"):
+        return Path(os.environ["M20_POLICY_DIR"]).expanduser()
+    if BOARD_POLICY_DIR.is_dir():
+        return BOARD_POLICY_DIR
+    return Path("~/.cache/dimos/m20_policies").expanduser()
 
 
 def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:

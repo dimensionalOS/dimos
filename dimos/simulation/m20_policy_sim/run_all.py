@@ -16,7 +16,7 @@
 
     python -m dimos.simulation.m20_policy_sim.run_all [--only name ...] [--json results.json]
 
-Policies are read from M20_POLICY_DIR (default ~/.cache/dimos/m20_policies); see extract_policies.py.
+Policies are read from config.policy_dir() (M20_POLICY_DIR, else the robot's, else ~/.cache/dimos/m20_policies); see extract_policies.py.
 """
 
 from __future__ import annotations

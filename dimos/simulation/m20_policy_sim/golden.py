@@ -14,7 +14,7 @@
 
 """Reference frames and targets from the Python runners (onnxruntime) for the Rust controller's tests.
 
-    python -m dimos.simulation.m20_policy_sim.golden   # writes $M20_POLICY_DIR/golden.json
+    python -m dimos.simulation.m20_policy_sim.golden   # writes config.policy_dir()/golden.json
 
 Derived from the vendor policies, so it lives next to them and is not committed.
 """

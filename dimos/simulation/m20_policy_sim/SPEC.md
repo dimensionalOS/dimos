@@ -16,7 +16,8 @@ binary off the AOS board (read-only), then:
 
     python -m dimos.simulation.m20_policy_sim.extract_policies rl_deploy ~/.cache/dimos/m20_policies
 
-`M20_POLICY_DIR` points both implementations elsewhere. 13 are referenced by the gait table; `policy_m20_38` and
+On the robot both implementations read `/var/opt/robot/data/m20_policies` (m20tool setup unpacks them there);
+`M20_POLICY_DIR` points them elsewhere. 13 are referenced by the gait table; `policy_m20_38` and
 `policy_m20_rough_6` are embedded but unused.
 
 ## Conventions

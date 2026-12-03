@@ -142,7 +142,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-gains", action="store_true", help="let commands with kp / kd reach the motors"
     )
-    parser.add_argument("--policy-dir", default="", help="the extracted rl_deploy ONNX policies")
+    parser.add_argument(
+        "--policy-dir",
+        default="",
+        help="the M20 walking policies ('' = /var/opt/robot/data/m20_policies, else ~/.cache/dimos/m20_policies)",
+    )
     parser.add_argument(
         "--controller-config", default="", help="an m20_controller.toml ('' = built in)"
     )
