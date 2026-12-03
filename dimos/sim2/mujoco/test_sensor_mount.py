@@ -22,12 +22,12 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.frames import usd_with_frame_names
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.scene import TOY, usd_layer
 from dimos.sim2.sim import SimulatedRobot, compose_usds
+from dimos.utils.usd_utils.frames import usd_with_frame_names
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 SCENE = Path(__file__).parent / "assets" / "scene.usda"
 # The toy's base sits here in its own USD, so the dog's frame is offset by this much.

@@ -29,7 +29,7 @@ logger = setup_logger()
 
 def apply_lights(spec: mujoco.MjSpec, scene: Path) -> int:
     """Light `spec` with the lights its stage authors; the number of MuJoCo lights added."""
-    from dimos.robot.assets.usd_utils.pxr import load_pxr
+    from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
     from pxr import UsdLux
@@ -116,7 +116,7 @@ def apply_lights(spec: mujoco.MjSpec, scene: Path) -> int:
 
 def dome_sky(scene: Path) -> NDArray[np.float32] | None:
     """The sky the stage's dome shows, as `add_sky` gives it the model but unclipped; None with no dome."""
-    from dimos.robot.assets.usd_utils.pxr import load_pxr
+    from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
     from pxr import UsdLux

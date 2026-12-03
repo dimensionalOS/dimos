@@ -22,7 +22,8 @@ import posixpath
 import re
 from typing import Any
 
-from dimos.robot.assets.usd_utils.pxr import (
+from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.pxr import (
     Layer,
     Prim,
     Pxr,
@@ -31,7 +32,6 @@ from dimos.robot.assets.usd_utils.pxr import (
     load_pxr,
     unused_name,
 )
-from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 

@@ -29,15 +29,15 @@ pytest.importorskip("pxr")
 pytestmark = pytest.mark.self_hosted
 
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
-from dimos.robot.assets.usd_utils.frames import usd_with_frame_names
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.robot.unitree.go2 import webrtc_sim
 from dimos.robot.unitree.go2.webrtc_sim import BODY, SERVOS, Go2WebRtcSim, Go2WebRtcSimConfig
 from dimos.sim2.mujoco.backend import MujocoBackend
 from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.scene import LOGISTICS, scene_usd
 from dimos.sim2.sim import JointCommand, SimulatedRobot, compose_usds
+from dimos.utils.usd_utils.assets import resolve_usd_assets
+from dimos.utils.usd_utils.frames import usd_with_frame_names
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 _SPOT = "logistics/spawns/go2"
 

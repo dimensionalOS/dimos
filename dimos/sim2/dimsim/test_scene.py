@@ -20,19 +20,19 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.dimsim.room import ROOM, DimSimRoom
 from dimos.sim2.dimsim.scene import stage_bodies
 from dimos.sim2.scene import scene_usd
 from dimos.sim2.sim import compose_usds
+from dimos.utils.usd_utils.assets import resolve_usd_assets
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 BOT = "dimsim_room/spawns/go2"
 BOT_USD = Path(__file__).parent / "assets" / "planar_bot.usda"
 
 
 def _bodies(usd: UsdModel, exclude: tuple[str, ...] = ()) -> dict[str, dict]:
-    from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
+    from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd.usd, "a scene", usd.asset_root))

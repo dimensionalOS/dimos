@@ -19,8 +19,8 @@ import threading
 import pytest
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.assets import asset_hash, files_version
-from dimos.robot.assets.usd_utils.skeleton import enforce_usd_is_skeleton, usd_skeleton_problems
+from dimos.utils.usd_utils.assets import asset_hash, files_version
+from dimos.utils.usd_utils.skeleton import enforce_usd_is_skeleton, usd_skeleton_problems
 
 pytest.importorskip("pxr")
 
@@ -284,7 +284,7 @@ _POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n
 
 def _as_lfs_pointers(monkeypatch: pytest.MonkeyPatch, files: dict[Path, bytes]) -> list[Path]:
     """``files`` left as Git LFS pointers, which a pull (faked here) turns back into their content; the paths pulled."""
-    from dimos.robot.assets.usd_utils import lfs
+    from dimos.utils.usd_utils import lfs
 
     for path, content in files.items():
         path.write_text(_POINTER.format(asset_hash(content).partition(":")[2], len(content)))
