@@ -612,7 +612,7 @@ known_first_party = ["dimos"]
 [tool.deptry.per_rule_ignores]
 # ROS, system bindings, vendor SDKs and in-tree native builds are installed
 # outside uv. Isaac imports come from the Isaac Sim application runtime;
-# dimos_msgs is a legacy optional message namespace guarded by ImportError.
+# lcm_msgs is the habitat server's own name for dimos/msgs/raw (it runs without dimos).
 # Ignore both codes so installing an external package cannot change the result.
 DEP001 = [
     "a1z",
@@ -628,7 +628,7 @@ DEP001 = [
     "habitat_sim",
     "hdas_msg",
     "isaacsim",
-    "dimos_msgs",
+    "lcm_msgs",
     "nav_msgs",
     "omni",
     "pyorbbecsdk",
@@ -652,7 +652,7 @@ DEP003 = [
     "habitat_sim",
     "hdas_msg",
     "isaacsim",
-    "dimos_msgs",
+    "lcm_msgs",
     "nav_msgs",
     "omni",
     "pyorbbecsdk",
@@ -776,7 +776,6 @@ module = [
     "cel_expr_python.*",
     "cyclonedds",
     "cyclonedds.*",
-    "dimos_msgs.*",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",
