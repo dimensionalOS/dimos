@@ -25,7 +25,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.core.introspection.module.info import ModuleInfo, RpcInfo, StreamInfo
+from dimos.core.introspection.module.info import ModuleInfo, ParamInfo, RpcInfo, StreamInfo
 from dimos.core.run_registry import RunEntry
 from dimos.porcelain.dimos import Dimos
 from experimental.gateway import launches, live
@@ -57,7 +57,15 @@ class FakeDimos:
         speaker = [
             RpcInfo("start"),
             RpcInfo("speak"),
-            RpcInfo("volume", documentation="Loudness."),
+            RpcInfo(
+                "volume",
+                params=[
+                    ParamInfo("level", "int", kind="POSITIONAL_OR_KEYWORD", annotation=int),
+                    ParamInfo("ramp", "float", "0.5", "KEYWORD_ONLY", annotation=float),
+                ],
+                return_type="bool",
+                documentation="Loudness.",
+            ),
             RpcInfo("get_config"),
         ]
         return [
@@ -162,7 +170,7 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
         }
     ]
     assert speaker["namespace"] == "robot0"
-    # every Module's own RPCs (start) are left out; volume isn't in the scan, so it has no params or skill flag
+    # every Module's own RPCs (start) are left out; volume isn't in the scan, so it has no skill flag
     assert [(rpc["name"], rpc["skill"], rpc["doc"]) for rpc in speaker["rpcs"]] == [
         ("speak", True, "Say something."),
         ("volume", None, "Loudness."),
@@ -187,6 +195,18 @@ def test_instances_carry_their_rpcs_and_streams(client: TestClient, dimos: dict[
     assert (
         client.get("/active/modules/robot0:speaker/streams").json()["streams"][0]["name"] == "odom"
     )
+
+
+def test_an_rpc_the_scan_never_saw_takes_its_signature_from_the_instance(
+    client: TestClient, dimos: dict[str, Any]
+) -> None:
+    rpcs = client.get("/active/modules/robot0:speaker/rpcs").json()["rpcs"]
+    volume = next(rpc for rpc in rpcs if rpc["name"] == "volume")
+    assert volume["params"] == [
+        {"name": "level", "type": "int", "default": None, "required": True, "choices": None},
+        {"name": "ramp", "type": "float", "default": "0.5", "required": False, "choices": None},
+    ]
+    assert volume["return_type"] == "bool"
 
 
 def test_an_rpc_is_called_on_one_instance(client: TestClient, dimos: dict[str, Any]) -> None:

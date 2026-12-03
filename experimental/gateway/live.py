@@ -135,8 +135,8 @@ class Live:
             return self._app
 
     def modules(self, scanned: dict[str, Any] | None) -> list[dict[str, Any]]:
-        """Each instance with its RPCs (doc, params and skill flag as the last scan found them) and streams."""
-        from experimental.gateway.introspect import base_rpcs
+        """Each instance with its RPCs (doc, params and skill flag as the last scan found them, else params from the instance itself) and streams."""
+        from experimental.gateway.introspect import base_rpcs, live_params
 
         app = self.app()
         by_class = {
@@ -152,7 +152,10 @@ class Live:
             }
             rpcs = [
                 {
-                    **known.get(rpc.name, {"params": None, "return_type": None, "skill": None}),
+                    **known.get(
+                        rpc.name,
+                        {"params": live_params(rpc), "return_type": rpc.return_type, "skill": None},
+                    ),
                     "name": rpc.name,
                     "module": module_id,
                     "doc": known.get(rpc.name, {}).get("doc") or rpc.documentation or "",
