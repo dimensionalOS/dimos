@@ -20,7 +20,7 @@
 //! the floats as Rust prints them (they read back bit for bit); it stops after --seconds or on SIGTERM / SIGINT. On the AOS board beside rl_deploy (rustdds has no shared
 //! memory, so yesense's Fast-DDS sends this reader UDP, which the recording's tcpdump also sees).
 //!
-//!   m20_imu_record --out imu.txt [--seconds 3600] [--domain 0]
+//!   m20_imu_record --out imu.txt [--seconds 3600] [--domain 0] [--depth 64] [--flush-every 2000]
 
 #![cfg_attr(
     not(test),
@@ -50,23 +50,34 @@ async fn main() {
     let seconds: f64 = arg("--seconds", 3600.0);
     let domain: u16 = arg("--domain", 0);
     let topic_name: String = arg("--topic", "rt/IMU_DATA".to_string());
+    // samples the reader holds while the file write lags: raise it if a slow disk drops samples
+    let depth: i32 = arg("--depth", 64);
+    // samples between saves to disk: lower it to see lines sooner, raise it for fewer writes
+    let flush_every: u64 = arg("--flush-every", 2000).max(1);
     if out.is_empty() {
         eprintln!(
-            "usage: m20_imu_record --out FILE [--seconds 3600] [--domain 0] [--topic rt/IMU_DATA]"
+            "usage: m20_imu_record --out FILE [--seconds 3600] [--domain 0] [--topic rt/IMU_DATA] [--depth 64] [--flush-every 2000]"
         );
         std::process::exit(2);
     }
-    if let Err(error) = record(&out, seconds, domain, &topic_name).await {
+    if let Err(error) = record(&out, seconds, domain, &topic_name, depth, flush_every).await {
         eprintln!("m20_imu_record: {error}");
         std::process::exit(1);
     }
 }
 
-async fn record(out: &str, seconds: f64, domain: u16, topic_name: &str) -> Result<(), String> {
+async fn record(
+    out: &str,
+    seconds: f64,
+    domain: u16,
+    topic_name: &str,
+    depth: i32,
+    flush_every: u64,
+) -> Result<(), String> {
     let qos = QosPolicyBuilder::new()
         .reliability(Reliability::BestEffort)
         .durability(Durability::Volatile)
-        .history(History::KeepLast { depth: 64 })
+        .history(History::KeepLast { depth })
         .build();
     let participant = DomainParticipant::new(domain).map_err(|e| format!("participant: {e:?}"))?;
     let topic = participant
@@ -92,7 +103,25 @@ async fn record(out: &str, seconds: f64, domain: u16, topic_name: &str) -> Resul
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| format!("SIGTERM handler: {e}"))?;
     eprintln!("recording {topic_name} to {out} for {seconds} s");
-    loop {
+    // nothing arrives before the reader has matched the writer: say when it has
+    let matched = async {
+        let mut events = samples.async_event_stream();
+        while let Some(event) = events.next().await {
+            if matches!(event, DataReaderStatus::SubscriptionMatched { .. }) {
+                return true;
+            }
+        }
+        false
+    };
+    let matched = tokio::select! {
+        matched = tokio::time::timeout(end.saturating_duration_since(Instant::now()), matched) => matches!(matched, Ok(true)),
+        _ = term.recv() => false,
+        _ = tokio::signal::ctrl_c() => false,
+    };
+    if matched {
+        eprintln!("matched a {topic_name} writer");
+    }
+    while matched {
         let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
             break;
@@ -133,7 +162,7 @@ async fn record(out: &str, seconds: f64, domain: u16, topic_name: &str) -> Resul
         )
         .map_err(|e| format!("{out}: {e}"))?;
         count += 1;
-        if count.is_multiple_of(2000) {
+        if count.is_multiple_of(flush_every) {
             file.flush().map_err(|e| format!("{out}: {e}"))?;
         }
     }
