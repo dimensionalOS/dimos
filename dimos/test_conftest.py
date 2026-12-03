@@ -102,3 +102,28 @@ def test_collection_skips_nested_projects_but_not_workspace_members(tmp_path: Pa
     assert "experimental/gateway/tests/test_it.py::test_it" in result.stdout
     assert "python/member/test_it.py::test_it" in result.stdout
     assert "isolated/test_it.py" not in result.stdout
+
+
+def test_collection_imports_a_package_split_across_source_trees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").symlink_to(DIMOS_PROJECT_ROOT / "pyproject.toml")
+    trees = {"root": tmp_path, "member": tmp_path / "python/member"}
+    for name, tree in trees.items():
+        package = tree / "split_package"
+        package.mkdir(parents=True)
+        (package / f"{name}.py").write_text("")
+        (package / f"test_{name}.py").write_text(
+            "from split_package import member, root\n\ndef test_it():\n    assert True\n"
+        )
+    # Installed packages put their source trees on the import path.
+    paths = os.pathsep.join(str(tree) for tree in trees.values())
+    monkeypatch.setenv("PYTHONPATH", paths, prepend=os.pathsep)
+
+    result = _collect(
+        tmp_path, "-o", "addopts=--import-mode=importlib", "-q", "split_package", "python"
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "split_package/test_root.py::test_it" in result.stdout
+    assert "python/member/split_package/test_member.py::test_it" in result.stdout
