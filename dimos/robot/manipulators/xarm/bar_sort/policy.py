@@ -44,7 +44,7 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.porcelain.dimos import Dimos
 from dimos.robot.manipulators.xarm.bar_sort.cap import world_cloud
-from dimos.robot.manipulators.xarm.bar_sort.detect import basket_floor, clear_for_fingers
+from dimos.robot.manipulators.xarm.bar_sort.detect import basket_floor, clear_for_fingers, pile_top
 from dimos.robot.manipulators.xarm.bar_sort.picker import (
     ask_api,
     ask_file,
@@ -227,6 +227,7 @@ PLACE_TIP_MIN = 0.030  # lowest release: floor wires at z ~0.005, bar bottom ~1.
 LAYERS = 5  # bars per slot, stacked: 15 a row is full (user, 12-03); 5th layer releases at ~11.8 cm, inside the above_baskets cut
 LAYER_H = 0.022  # release this much higher per layer below: a bar lies ~2 cm high
 CAP = len(SLOT_Y) * LAYERS  # bars per row
+PILE_MARGIN = 0.008  # release this much over the measured pile: it is a rough estimate
 PLACE_TIP_MAX = 0.14  # past a full row: release no higher than this, onto the pile (12-03)
 COLOUR_MATCH = 35.0  # Lab distance for "same type"
 
@@ -1419,6 +1420,7 @@ class Policy:
         self.k = k
         t0 = time.time()
         rgb, xyz = self.look(f"look_{k:02d}")
+        self.look_xyz = xyz  # the sort slots are in view too: their piles, for the release
         self.rec["look_s"] = round(time.time() - t0, 1)
         t1 = time.time()
         bar, why, reasons = self.choose(rgb, xyz, k)
@@ -1473,7 +1475,18 @@ class Policy:
         self.rec["place_shift"] = [round(dx, 3), round(dy, 3), round(math.degrees(pyaw))]
         floor = bar["floor"]
         base_tip = max(floor + PLACE_CLEAR + BAR_T - (bar["top"] - bar["tip"]), PLACE_TIP_MIN)
-        place_tip = base_tip + layer_lift(self.rows[row]["n"])
+        lift = PLACE_CLEAR + BAR_T - (bar["top"] - bar["tip"])  # fingertip over the rest surface
+
+        def release(sx, sy, n):
+            """12-03: just over the pile in the slot, measured on this cycle's look (the
+            fixed 2.2 cm a layer let go ~7 cm over piles that spread out); else the estimate."""
+            top = None if self.dry else pile_top(self.look_xyz, sx, sy)
+            if top is None:
+                return base_tip + layer_lift(n)
+            self.rec["pile_top"] = round(top, 3)
+            return float(np.clip(top + lift + PILE_MARGIN, base_tip, PLACE_TIP_MAX))
+
+        place_tip = release(sx, sy, self.rows[row]["n"])
         n_start = self.rows[row]["n"]
         # the target bar and the finger strips leave the planner's map while we grasp it
         self.run_refused = []  # a grasp moves the pile: earlier refusals may no longer hold
@@ -1600,7 +1613,7 @@ class Policy:
                     # never let go above the basket: that is a drop. Stop holding it.
                     raise MotionError("no slot in this row is reachable", e)
                 sy = slot_of(self.rows[row]["n"])[0]
-                sx, place_tip = ROW_X[row], base_tip + layer_lift(self.rows[row]["n"])
+                sx, place_tip = ROW_X[row], release(ROW_X[row], sy, self.rows[row]["n"])
         grip_at_place = 0.0 if self.dry else self.opening()
         in_hand = self.dry or grip_at_place > EMPTY_GRIP
         # 12-02 speed: a few mm open frees the bar; no need to wait for the full opening

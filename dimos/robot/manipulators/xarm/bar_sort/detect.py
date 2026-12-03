@@ -335,3 +335,12 @@ def best_bar(rgb, xyz, box, exclude=()):
                 b["tried"] = tried
                 return b
     return {"none": True, "tried": tried}
+
+
+def pile_top(xyz, sx, sy, min_px=300):
+    """Top of what lies in a sort slot (long along x), from a look photo: p90 height over the
+    slot's footprint; None when too little of it is in view. A rough estimate: bars that land
+    crooked spread out rather than stack (12-03: 3 a slot read only 1.5-3.5 cm)."""
+    X, Y, Z = xyz[..., 0], xyz[..., 1], xyz[..., 2]
+    m = ~np.isnan(Z) & (np.abs(X - sx) < 0.05) & (np.abs(Y - sy) < 0.015) & (Z < 0.2)
+    return float(np.percentile(Z[m], 90)) if m.sum() >= min_px else None
