@@ -544,7 +544,7 @@
         ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
         packages.sim = simApp { env = py.env; dataNames = [ "go2_sim" ]; };
         ## the go2 sim with the `.#go2` shell's packages (no rerun): `SIMULATION=mujoco nix run .#go2 -- unitree-go2`
-        packages.go2 = simApp { env = py.pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec; dataNames = [ "go2_sim" ]; };
+        packages.go2 = simApp { env = py.pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec; dataNames = [ "mujoco_sim" "mujoco_menagerie" "mujoco_office_555" ]; };
         apps.go2 = { type = "app"; program = "${self.packages.${system}.go2}/bin/dimos-sim"; };
         apps.sim = { type = "app"; program = "${self.packages.${system}.sim}/bin/dimos-sim"; };
         ## `nix run . -- <blueprint>`
