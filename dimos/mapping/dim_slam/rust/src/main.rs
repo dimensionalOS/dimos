@@ -156,10 +156,6 @@ struct DimSlamConfig {
     /// Publish every this many poses the filter makes (1 = all), for lidars split into short slices.
     #[validate(range(min = 1))]
     publish_every: u32,
-    /// Publish the estimate at the stamp of each input message with this frame_id ("": the frame with the most of the last 128 messages).
-    publish_with: String,
-    /// Or publish the estimate at the wall clock's now every this many seconds (0 off); never both.
-    publish_freq_sec: f64,
     warn_throttle_s: f64,
     /// Each scan deskewed onto `deskewed_cloud`.
     deskew: DeskewConfig,
@@ -283,8 +279,7 @@ struct DimSlam {
     #[config]
     config: DimSlamConfig,
 
-    /// Shared with the timed publisher (publish_freq_sec).
-    slam: SharedSlam,
+    slam: Option<DimSlamCore>,
     stats: Stats,
     /// The body, until tf places output_frame_id in its root link, and the joint states that came meanwhile.
     unplaced_body: Option<Body>,
@@ -300,8 +295,6 @@ struct DimSlam {
     sweep_clock: std::collections::HashMap<String, (i64, f64)>,
     /// Sweeps skipped because a newer one of the same lidar was already out (the filter had fallen behind).
     stale_sweeps_skipped: u64,
-    /// Which input frame sends the most messages, to publish with when publish_with is unset.
-    frame_rates: FrameRates,
 }
 
 impl DimSlam {
@@ -309,21 +302,7 @@ impl DimSlam {
         pin_to(&self.config.cpus);
         let slam = DimSlamCore::new(self.config.core());
         match slam {
-            Ok(slam) => {
-                *lock(&self.slam) = Some(slam);
-                if self.config.publish_freq_sec > 0.0 {
-                    if !self.config.publish_with.is_empty() {
-                        tracing::warn!(publish_with = %self.config.publish_with, "publish_with ignored: publish_freq_sec is set");
-                    }
-                    spawn_timed_publisher(
-                        self.slam.clone(),
-                        self.odometry.clone(),
-                        self.tf.clone(),
-                        self.config.publish_tf,
-                        self.config.publish_freq_sec,
-                    );
-                }
-            }
+            Ok(slam) => self.slam = Some(slam),
             Err(error) => {
                 tracing::error!(%error, "dim_slam config refused; every input is dropped")
             }
@@ -387,9 +366,7 @@ impl DimSlam {
 
     /// Hands the body to the filter once output_frame_id is placed in its root link (at once when they match).
     fn place_body(&mut self) {
-        let shared = self.slam.clone();
-        let mut guard = lock(&shared);
-        let (Some(body), Some(slam)) = (self.unplaced_body.as_ref(), guard.as_mut()) else {
+        let (Some(body), Some(slam)) = (self.unplaced_body.as_ref(), self.slam.as_mut()) else {
             return;
         };
         let root_from_output = if body.root_link() == self.config.output_frame_id {
@@ -431,7 +408,7 @@ impl DimSlam {
             self.place_body();
             return;
         }
-        if let Some(slam) = lock(&self.slam).as_mut() {
+        if let Some(slam) = self.slam.as_mut() {
             slam.push_joint_state(stamp_ns, positions);
         }
     }
@@ -440,8 +417,9 @@ impl DimSlam {
         if !self.cameras_on(&info.header.frame_id) {
             return;
         }
-        if let Some(slam) = lock(&self.slam).as_mut() {
-            slam.handle_camera_info(to_camera_model(info), &tf_lookup(&self.tf));
+        let Self { slam, tf, .. } = self;
+        if let Some(slam) = slam.as_mut() {
+            slam.handle_camera_info(to_camera_model(info), &tf_lookup(tf));
         }
     }
 
@@ -449,36 +427,35 @@ impl DimSlam {
         if !self.cameras_on(&img.header.frame_id) {
             return;
         }
-        let (frame_id, stamp_ns) = (img.header.frame_id.clone(), stamp_of(&img.header));
-        if let Some(slam) = lock(&self.slam).as_mut() {
-            slam.handle_image(to_image_frame(img), &tf_lookup(&self.tf));
+        let Self { slam, tf, .. } = self;
+        if let Some(slam) = slam.as_mut() {
+            slam.handle_image(to_image_frame(img), &tf_lookup(tf));
         }
-        self.publish(&frame_id, stamp_ns).await;
+        self.publish().await;
     }
 
     async fn handle_depth_image(&mut self, img: Image) {
         if !self.cameras_on(&img.header.frame_id) {
             return;
         }
-        let (frame_id, stamp_ns) = (img.header.frame_id.clone(), stamp_of(&img.header));
-        let cloud = match lock(&self.slam).as_mut() {
-            Some(slam) => slam.handle_depth_image(to_image_frame(img), &tf_lookup(&self.tf)),
-            None => return,
+        let Self { slam, tf, .. } = self;
+        let Some(slam) = slam.as_mut() else {
+            return;
         };
-        if let Some(cloud) = cloud {
+        if let Some(cloud) = slam.handle_depth_image(to_image_frame(img), &tf_lookup(tf)) {
             self.depth_cloud
                 .publish(&to_point_cloud2(&cloud))
                 .await
                 .ok();
         }
-        self.publish(&frame_id, stamp_ns).await;
+        self.publish().await;
     }
 
     async fn handle_depth_camera_info(&mut self, info: CameraInfo) {
         if !self.cameras_on(&info.header.frame_id) {
             return;
         }
-        if let Some(slam) = lock(&self.slam).as_mut() {
+        if let Some(slam) = self.slam.as_mut() {
             slam.handle_depth_camera_info(to_camera_model(info));
         }
     }
@@ -510,10 +487,11 @@ impl DimSlam {
         if self.unplaced_body.is_some() {
             self.place_body();
         }
-        match lock(&self.slam).as_mut() {
-            Some(slam) => slam.handle_cloud(&scan, &tf_lookup(&self.tf)),
-            None => return,
-        }
+        let Self { slam, tf, .. } = self;
+        let Some(slam) = slam.as_mut() else {
+            return;
+        };
+        slam.handle_cloud(&scan, &tf_lookup(tf));
         let took = start.elapsed().as_secs_f64();
         let stats = &mut self.stats;
         stats.scans += 1;
@@ -524,7 +502,7 @@ impl DimSlam {
         if self.config.stats_every_scans > 0 && stats.scans >= self.config.stats_every_scans {
             self.log_stats();
         }
-        self.publish(&msg.header.frame_id, stamp_ns).await;
+        self.publish().await;
     }
 
     /// Skips (warning) a sweep whose lidar's next sweep is already out: keeping up beats queueing; IMU is never skipped.
@@ -563,51 +541,33 @@ impl DimSlam {
     async fn handle_imu(&mut self, msg: Imu) {
         let sample = to_imu_sample(&msg);
         let (start, age) = (std::time::Instant::now(), age_s(sample.timestamp_ns));
-        match lock(&self.slam).as_mut() {
-            Some(slam) => slam.handle_imu(&sample, &tf_lookup(&self.tf)),
-            None => return,
-        }
+        let Self { slam, tf, .. } = self;
+        let Some(slam) = slam.as_mut() else {
+            return;
+        };
+        slam.handle_imu(&sample, &tf_lookup(tf));
         self.stats.imus += 1;
         self.stats.imu_s += start.elapsed().as_secs_f64();
         self.stats.imu_age_s += age;
-        self.publish(&msg.header.frame_id, sample.timestamp_ns)
-            .await;
+        self.publish().await;
     }
 
     async fn handle_odom_sources(&mut self, msg: Odometry) {
-        let estimate = to_estimate(&msg);
-        match lock(&self.slam).as_mut() {
-            Some(slam) => slam.handle_source(&estimate, &tf_lookup(&self.tf)),
-            None => return,
-        }
-        self.publish(&msg.header.frame_id, estimate.timestamp_ns)
-            .await;
+        let Self { slam, tf, .. } = self;
+        let Some(slam) = slam.as_mut() else {
+            return;
+        };
+        slam.handle_source(&to_estimate(&msg), &tf_lookup(tf));
+        self.publish().await;
     }
 
-    /// After a message: the estimate at its stamp if its frame is the one to publish with, then the deskewed clouds (so their tf is already out).
-    async fn publish(&mut self, frame_id: &str, stamp_ns: i64) {
-        let publishing = if self.config.publish_freq_sec > 0.0 {
-            false
-        } else if self.config.publish_with.is_empty() {
-            self.frame_rates.record(frame_id)
-        } else {
-            self.config.publish_with == frame_id
+    async fn publish(&mut self) {
+        let Some(slam) = self.slam.as_mut() else {
+            return;
         };
-        let (deskewed_clouds, pose) = {
-            let mut guard = lock(&self.slam);
-            let Some(slam) = guard.as_mut() else {
-                return;
-            };
-            // fused poses still go: only as the estimate at a message's stamp
-            slam.take_published();
-            let pose = if publishing {
-                slam.location_at(stamp_ns)
-            } else {
-                None
-            };
-            (slam.take_deskewed(), pose)
-        };
-        if let Some(estimate) = pose {
+        let deskewed_clouds = slam.take_deskewed();
+        // the pose first, so a cloud's consumers find the tf at its stamp when the cloud lands
+        if let Some(estimate) = slam.maybe_publish() {
             let every = self.config.stats_every_scans as usize;
             if every > 0 {
                 self.stats.pose_ages.push(age_s(estimate.timestamp_ns));
@@ -616,7 +576,13 @@ impl DimSlam {
                     self.log_stats();
                 }
             }
-            publish_pose(&self.odometry, &self.tf, self.config.publish_tf, &estimate).await;
+            self.odometry
+                .publish(&to_odometry_msg(&estimate))
+                .await
+                .ok();
+            if self.config.publish_tf {
+                self.tf.publish(&[to_transform(&estimate)]).await.ok();
+            }
         }
         let masking = self.config.body_mask.enabled;
         for deskewed in deskewed_clouds {
@@ -661,9 +627,7 @@ impl DimSlam {
             pose_age_ms_max = quantile_ms(pose_ages, 1.0),
             "input stats"
         );
-        let shared = self.slam.clone();
-        let guard = lock(&shared);
-        if let Some(slam) = guard.as_ref() {
+        if let Some(slam) = &self.slam {
             let mask = slam.body_mask_stats();
             if mask.scans + mask.unposed > 0
                 || self.unplaced_body.is_some()
@@ -688,109 +652,10 @@ impl DimSlam {
     }
 
     async fn report(&mut self) {
-        if let Some(slam) = lock(&self.slam).as_ref() {
+        if let Some(slam) = &self.slam {
             slam.report();
         }
     }
-}
-
-/// The frames of the last FrameRates::WINDOW input messages, and the frame that has the most of them.
-#[derive(Default)]
-struct FrameRates {
-    recent: std::collections::VecDeque<String>,
-    counts: std::collections::HashMap<String, usize>,
-    busiest: String,
-}
-
-impl FrameRates {
-    /// How many of the latest messages decide the busiest frame (Jeff's choice).
-    const WINDOW: usize = 128;
-
-    /// Records a message of `frame_id`; true when it is the busiest frame's (kept until another has strictly more).
-    fn record(&mut self, frame_id: &str) -> bool {
-        self.recent.push_back(frame_id.to_string());
-        *self.counts.entry(frame_id.to_string()).or_default() += 1;
-        if self.recent.len() > Self::WINDOW {
-            if let Some(oldest) = self.recent.pop_front() {
-                if let Some(count) = self.counts.get_mut(&oldest) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        self.counts.remove(&oldest);
-                    }
-                }
-            }
-        }
-        let count_of = |frame: &str| self.counts.get(frame).copied().unwrap_or(0);
-        if count_of(frame_id) > count_of(&self.busiest) {
-            self.busiest = frame_id.to_string();
-        }
-        self.busiest == frame_id
-    }
-}
-
-/// The estimator, shared by the handlers and the timed publisher.
-type SharedSlam = std::sync::Arc<std::sync::Mutex<Option<DimSlamCore>>>;
-
-/// The estimator, even after a holder panicked (its state is still the best there is).
-fn lock(slam: &SharedSlam) -> std::sync::MutexGuard<'_, Option<DimSlamCore>> {
-    slam.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// A message header's stamp, ns.
-fn stamp_of(header: &lcm_msgs::std_msgs::Header) -> i64 {
-    header.stamp.sec as i64 * 1_000_000_000 + header.stamp.nsec as i64
-}
-
-/// One pose on odometry, and on tf when publish_tf.
-async fn publish_pose(
-    odometry: &Output<Odometry>,
-    tf: &Tf,
-    publish_tf: bool,
-    estimate: &dim_slam::OdometryEstimate,
-) {
-    odometry.publish(&to_odometry_msg(estimate)).await.ok();
-    if publish_tf {
-        tf.publish(&[to_transform(estimate)]).await.ok();
-    }
-}
-
-/// Publishes the estimate at the wall clock's now every period_s, for as long as the module runs.
-fn spawn_timed_publisher(
-    slam: SharedSlam,
-    odometry: Output<Odometry>,
-    tf: Tf,
-    publish_tf: bool,
-    period_s: f64,
-) {
-    let period = match std::time::Duration::try_from_secs_f64(period_s) {
-        Ok(period) if !period.is_zero() => period,
-        _ => {
-            tracing::error!(
-                period_s,
-                "publish_freq_sec is not a usable period; the timed publisher is off"
-            );
-            return;
-        }
-    };
-    let mut ticks = tokio::time::interval(period);
-    // a late tick is skipped, not made up in a burst
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    tokio::spawn(async move {
-        loop {
-            ticks.tick().await;
-            // read before the lock: a scan holding it only delays the estimate, never moves its stamp
-            let now_ns = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos() as i64);
-            let estimate = lock(&slam)
-                .as_mut()
-                .and_then(|slam| slam.location_at(now_ns));
-            if let Some(estimate) = estimate {
-                publish_pose(&odometry, &tf, publish_tf, &estimate).await;
-            }
-        }
-    });
 }
 
 /// Pin the main thread (the filter's) alone to `cpus[0]`, every other thread (runtime, zenoh) to the rest.
@@ -860,36 +725,4 @@ fn age_s(stamp_ns: i64) -> f64 {
 #[tokio::main]
 async fn main() {
     run_with_transport::<DimSlam>().await;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::FrameRates;
-
-    #[test]
-    fn the_frame_with_most_of_the_window_wins_and_old_messages_age_out() {
-        let mut rates = FrameRates::default();
-        // a full window of lidar, then imu outnumbers it as lidar's messages age out
-        for _ in 0..FrameRates::WINDOW {
-            assert!(rates.record("lidar"));
-        }
-        let half = FrameRates::WINDOW / 2;
-        for _ in 0..half {
-            assert!(!rates.record("imu"));
-        }
-        assert!(rates.record("imu"));
-        assert!(!rates.record("lidar"));
-        assert!(rates.recent.len() == FrameRates::WINDOW);
-    }
-
-    #[test]
-    fn a_tie_keeps_the_frame_already_chosen() {
-        let mut rates = FrameRates::default();
-        assert!(rates.record("front"));
-        assert!(!rates.record("rear"));
-        for _ in 0..FrameRates::WINDOW {
-            assert!(rates.record("front"));
-            assert!(!rates.record("rear"));
-        }
-    }
 }
