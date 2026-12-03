@@ -70,6 +70,7 @@ _LATEST_WINS_TYPES = ("sensor_msgs.Image", "sensor_msgs.PointCloud2")
 # that is sent once.
 _NEVER_DROP_CHANNELS = (
     "agent_input",
+    "agent_output",
     "agent",
     "agent_idle",
     "command",
