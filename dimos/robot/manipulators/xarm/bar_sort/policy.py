@@ -397,6 +397,8 @@ class Policy:
         self.t0 = time.time()
 
     def save_rows(self):
+        if self.dry:
+            return  # 12-02: a dry run counted a place that never happened
         ROWS_FILE.write_text(
             json.dumps(
                 {
@@ -518,24 +520,20 @@ class Policy:
 
     def lift_traced(self, dz, k, watch):
         """Slip logging (12-01): when holding, retrace dz in steps and read the opening after
-        each, with a photo before the lift and one after the first step. Logging only: the
-        grasp, path and speeds are unchanged (the arm just stops between steps)."""
+        each. 12-02 speed: no photos (they cost ~1 s each), one stop after the slow first step."""
         if self.dry or not watch:
             return self.retrace(dz)
-        self.snap(f"closed_{k:02d}")
         trace = [(0.0, round(self.opening(), 4))]
         steps = [s for s in LIFT_STEPS if s < dz]
         steps.append(dz - sum(steps))
         up = 0.0
         try:
-            for i, s in enumerate(steps):
+            for s in steps:
                 # 12-01: a bar pressed against a neighbour slid out between 2 and 5 cm; the
                 # first part goes slowly so the neighbour lets go instead of pulling it out
                 self.retrace(s, LIFT_SLOW if up < 0.02 else None)
                 up += s
                 trace.append((round(up, 3), round(self.opening(), 4)))
-                if i == 0:
-                    self.snap(f"lift_{k:02d}")
         finally:
             self.log(step="lift_trace", trace=trace)
 
@@ -569,11 +567,17 @@ class Policy:
 
     # ---- perception ----
     def to_look(self, obs=None):
-        """Straight up to the look height, then straight across (12-01: the planner's
-        joint-space path from a slot to here swung toward a wall; the user stopped it)."""
+        """One planned move (12-02: the straight lines from the top basket failed every cycle
+        and fell back to this after a stop). If it is refused: straight up, then across."""
         obs = obs or OBS_POSE
         if self.dry:
             return self.pose(obs, 0.0, "look")
+        try:
+            return self.pose(obs, 0.0, "look")
+        except ArmStoppedError:
+            raise
+        except MotionError as e:
+            self.log(step="to_look_linear", why=str(e)[:100])
         try:
             p = self.arm.pose().position
             if obs[2] - p.z > 0.01:
@@ -594,8 +598,8 @@ class Policy:
         except ArmStoppedError:
             raise
         except MotionError as e:
-            self.log(step="to_look_planned", why=str(e)[:100])
-            self.pose(obs, 0.0, "look")
+            self.log(step="to_look_failed", why=str(e)[:100])
+            raise
 
     def look(self, tag):
         alt = getattr(self, "look_alt", False)
@@ -932,9 +936,12 @@ class Policy:
                 last = why
             # 12-02: bars resting on others (top 3 cm or more over the floor) slipped out in
             # 4 of 6 grasps, bars lying flat in 1 of 9: the flat ones first
+            # 12-02: angled grasps (no straight one clear) missed 6 of 29, the fingers landing on
+            # neighbours: bars with a straight grasp go first
             ok.sort(
                 key=lambda t: (
                     CLUTTER_WALLS and t[2]["rim_d"] < 0.07,
+                    not t[2].get("clear_offsets"),
                     t[2]["top"] - t[2]["floor"] >= RAISED,
                     -t[2]["exposure"],
                 )
@@ -1366,7 +1373,9 @@ class Policy:
             self.holding = held and not self.dry
             if held:
                 self.hold(bar)
-            self.lift_traced(PRE_DZ, k, held)
+            # 12-02 speed: held, straight up to the carry height in one go (was 10 cm, a stop,
+            # then a planned move up)
+            self.lift_traced(TRAVEL_Z - bar["tip"] if held and not self.dry else PRE_DZ, k, held)
             if held and not self.dry and self.opening() < EMPTY_GRIP:
                 self.log(
                     step="lift",
@@ -1409,12 +1418,8 @@ class Policy:
         # 12-02: the cuts stay until the bar is up (the held bar rides out of the map from
         # the grasp on). Straight up is open air: if the checked lift fails, lift unchecked.
         try:
-            try:
+            if self.dry:
                 self.pose((bar["gx"], bar["gy"], TRAVEL_Z), yaw, "lift", bar.get("tilt", 0.0))
-            except MotionError as e:
-                here = self.arm.pose().position
-                self.log(step="lift_unchecked", why=str(e)[:120], z=round(here.z, 3))
-                self.arm.move_linear(dz=TRAVEL_Z - here.z, check_collision=False, speed_scale=0.17)
         finally:
             self.box_filter.clear_box("target")
             self.clear_ghosts()
@@ -1458,7 +1463,7 @@ class Policy:
         self.linear(tz - place_tip)  # straight back up to the carry height
         self.unhold()
         self.holding = False
-        h_after = None if self.dry else self.slot_height(sx, sy, k)
+        h_after = None  # 12-02 speed: no photo of the slot (~1 s); the next look shows it
         # in the fingers at the release, over the slot: it is in the sort basket. The height
         # says whether it lies neatly on its layer (logged, not a failure)
         layer = slot_of(self.rows[row]["n"])[1]
@@ -1604,11 +1609,11 @@ def main():
         empties = empties + 1 if res == "empty" else 0
         # 12-02: a bar at the far tape edge was mostly out of view and the picker called the
         # area empty: before stopping, look once from farther out
-        p.look_far = res == "empty" and empties == 1
-        p.look_alt = res == "skip" and not getattr(
-            p, "look_alt", False
-        )  # after a cycle with no pick, look once from the other side
         skips = skips + 1 if res == "skip" else 0
+        # after a cycle with no pick, look once from the other side; 12-02: after a second, from
+        # farther out (two bars at the far tape edge, half out of view, ended a run as stuck)
+        p.look_far = (res == "empty" and empties == 1) or (res == "skip" and skips % 3 == 2)
+        p.look_alt = res == "skip" and skips % 3 == 1
         # 12-02: two bars flush side by side: neither has room for a finger. Slide one over
         # (user OK), at most MAX_NUDGES a run, then look again with the refusals forgotten.
         if res == "skip" and p.nudgeable is not None and nudges < MAX_NUDGES:
