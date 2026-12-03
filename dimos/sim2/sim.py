@@ -47,10 +47,10 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.lfs import pull_model_assets
 from dimos.spec.utils import Spec, get_protocol_method_signatures
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.safe_thread_map import safe_thread_map
+from dimos.utils.usd_utils.lfs import pull_model_assets
 
 # The world on the wire: observations a backend writes and every reader mirrors.
 
@@ -644,8 +644,8 @@ def compose_world(hardware: Sequence[RunningHardware]) -> UsdModel:
 
 def fetched_usd(namespace: str) -> str:
     """The USD of the HardwareModule in ``namespace``, fetched over its hardware_file streams, its files named where this machine keeps them."""
-    from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
     from dimos.sim2.hardware_file_client import fetch_hardware_files
+    from dimos.utils.usd_utils.assets import resolve_usd_assets
 
     local = fetch_hardware_files(namespace)
     return resolve_usd_assets(local.read_text(), str(local.parent))
@@ -653,11 +653,11 @@ def fetched_usd(namespace: str) -> str:
 
 def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
     """Overlay each (namespaced USD, its mount's tf frame) onto the one USD that is mounted on nothing, each moved under its mount's prim, refusing one too big for the spawn point it is on."""
-    from dimos.robot.assets.usd_utils.frames import world_frame_prims
-    from dimos.robot.assets.usd_utils.layers import usd_moved_under
-    from dimos.robot.assets.usd_utils.lfs import pull_usd_assets
-    from dimos.robot.assets.usd_utils.pxr import open_stage
     from dimos.sim2.scene import check_spawn_fits, overlay_usds
+    from dimos.utils.usd_utils.frames import world_frame_prims
+    from dimos.utils.usd_utils.layers import usd_moved_under
+    from dimos.utils.usd_utils.lfs import pull_usd_assets
+    from dimos.utils.usd_utils.pxr import open_stage
 
     roots = [usd for usd, attached_to in described if attached_to is None]
     if len(roots) != 1:

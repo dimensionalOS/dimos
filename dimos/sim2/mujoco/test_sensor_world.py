@@ -23,14 +23,14 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.frames import usd_with_frame_names
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.mujoco.sensor_mount import SensorMount, mount_sensor
 from dimos.sim2.mujoco.sensor_world import WorldView, open_view, robot_ids
 from dimos.sim2.mujoco.view import MujocoView
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.scene import TOY, layer_file
 from dimos.sim2.sim import ROBOT, WorldMirror, WorldWriter, compose_usds
+from dimos.utils.usd_utils.frames import usd_with_frame_names
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 SCENE = Path(__file__).parent / "assets" / "scene.usda"
 # The scene's frame the dog mounts on, and so the dog's namespace.
@@ -179,7 +179,7 @@ def test_a_sensor_does_not_see_the_housing_it_is_mounted_in() -> None:
 def test_a_view_reads_its_scene_from_one_parse(
     composed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dimos.robot.assets.usd_utils.pxr import load_pxr
+    from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
     open_stage, already_parsed = pxr.Usd.Stage.Open, []
