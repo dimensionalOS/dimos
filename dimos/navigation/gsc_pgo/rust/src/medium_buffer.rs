@@ -274,6 +274,7 @@ mod tests {
                     diag,
                     accepted: passed.then_some(measurement),
                     medium: (!passed).then_some(measurement),
+                    rejected_measurement: None,
                     timing: TimingStats::default(),
                 }
             };

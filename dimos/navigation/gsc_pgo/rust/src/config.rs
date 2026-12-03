@@ -258,6 +258,9 @@ pub struct Config {
     /// The share of its bar a yank-rejected loop's single scan must reach to be held. A first attempt (0.5, halfway to
     /// the bar); Jeff asked for other principled release rules later.
     pub closure_medium_fraction: f64,
+    /// Commonality (`commonality`): judge the loops of the last scan reach of travel as one hypothesis, so loops the
+    /// yank gate rejects alone reach GNC when they all ask for the same move. Meant to replace the medium-loop buffer.
+    pub closure_commonality: bool,
     /// How much the pressure keeps the uncertainty range wide: its narrowing is stretched by 1 / (1 - pressure)^this.
     /// Rule: 1 stretches it by 1 / (1 - pressure), the odds-like factor by which an unclosed loop being near makes a
     /// wrong verdict costlier; 0 = pressure does not matter.
@@ -514,6 +517,7 @@ impl Default for Config {
             barely_pass_uncertainty_range: 3.0,
             closure_medium_buffer: true,
             closure_medium_fraction: 0.5,
+            closure_commonality: false,
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
             solve_seed_from_accepted: true,

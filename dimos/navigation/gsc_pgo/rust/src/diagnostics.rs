@@ -186,6 +186,8 @@ pub struct ClosureCandidateDiag {
     pub medium_held: bool,
     pub medium_released: bool,
     pub medium_release_yank_stdevs: f64,
+    /// Commonality (`commonality`): committed to GNC because the loops around it ask for the same move.
+    pub commonality_committed: bool,
 }
 /// An extension round's alignment of the source minus the original single fit's (turn, shift; `Edge` order), both fits'
 /// raw covariances there summed, and the odometry drift between their clouds; the round's keyframe and the target-pass
@@ -309,6 +311,7 @@ impl ClosureCandidateDiag {
             medium_held: false,
             medium_released: false,
             medium_release_yank_stdevs: f64::NAN,
+            commonality_committed: false,
             likelihood_width: f64::NAN,
         }
     }

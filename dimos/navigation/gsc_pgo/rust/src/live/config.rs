@@ -70,6 +70,7 @@ config! {
     barely_pass_uncertainty_range: f64,
     closure_medium_buffer: bool,
     closure_medium_fraction: f64,
+    closure_commonality: bool,
     decisive_pressure_rate: f64,
     extension_cloud_spacing: f64,
     solve_seed_from_accepted: bool,

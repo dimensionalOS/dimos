@@ -110,6 +110,8 @@ pub struct ClosureSearchResult {
     pub(crate) accepted: Option<(Mat3, Vec3, f64, Noise)>,
     /// A medium loop's measurement, in `accepted`'s form, for the medium-loop buffer to hold (`yank_rejected`).
     pub(crate) medium: Option<(Mat3, Vec3, f64, Noise)>,
+    /// A yank-rejected loop's measurement for commonality (`closure_commonality`).
+    pub(crate) rejected_measurement: Option<(Mat3, Vec3, f64, Noise)>,
     pub(crate) timing: TimingStats,
 }
 
@@ -151,6 +153,7 @@ pub(crate) fn rejected(
         diag,
         accepted: None,
         medium: None,
+        rejected_measurement: None,
         timing,
     }
 }
@@ -370,6 +373,10 @@ impl ClosureSearch {
             let (rotation, translation) = self.measured(&icp.rotation, &icp.translation);
             result.medium = self.measured_noise(icp).map(|noise| (rotation, translation, icp.inlier_mean_square(), noise));
         }
+        if self.config.closure_commonality {
+            let (rotation, translation) = self.measured(&icp.rotation, &icp.translation);
+            result.rejected_measurement = self.measured_noise(icp).map(|noise| (rotation, translation, icp.inlier_mean_square(), noise));
+        }
         result
     }
     /// The closure measurement an alignment gives: the source keyframe moved by it, in the target's frame.
@@ -577,6 +584,7 @@ impl GscPgo {
             mut diag,
             accepted,
             medium,
+            rejected_measurement,
             timing,
         } = result;
         diag.scan_index_finished = self.scans_seen;
@@ -590,8 +598,17 @@ impl GscPgo {
         } else {
             Vec::new()
         };
+        // the loops commonality now sends to GNC (none off)
+        let common = if self.config.closure_commonality {
+            self.commonality_admit(&diag, rejected_measurement)
+        } else {
+            Vec::new()
+        };
         let Some((rotation_offset, translation_offset, score, noise)) = accepted else {
             self.record_search(diag);
+            for member in common {
+                self.commit_common(member);
+            }
             return;
         };
         let (source, target) = (diag.source_id, diag.target_id as usize);
@@ -599,6 +616,9 @@ impl GscPgo {
         self.commit_closure_with_noise(source, target, rotation_offset, translation_offset, score, noise);
         for release in released {
             self.commit_released(release);
+        }
+        for member in common {
+            self.commit_common(member);
         }
     }
 }

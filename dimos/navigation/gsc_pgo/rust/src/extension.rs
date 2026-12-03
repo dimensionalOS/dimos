@@ -104,6 +104,7 @@ impl PendingExtension {
             diag,
             accepted: Some((rotation_offset, translation_offset, score, noise)),
             medium: None,
+            rejected_measurement: None,
             timing,
         }
     }

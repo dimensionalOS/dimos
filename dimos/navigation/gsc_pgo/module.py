@@ -168,6 +168,9 @@ class PGOConfig(NativeModuleConfig):
     # of its group puts it past its bar (closure_medium_fraction 0.5 is a first attempt)
     closure_medium_buffer: bool = True
     closure_medium_fraction: float = 0.5
+    # commonality: the loops of the last scan reach of travel are judged as one hypothesis, so loops the yank gate
+    # rejects alone reach GNC when they all ask for the same move (meant to replace the medium-loop buffer)
+    closure_commonality: bool = False
     # uncertainty range narrows over extension steps, slowed by 1 / (1 - pressure)^this
     decisive_pressure_rate: float = 1.0
     # odometry distance between an extension's source clouds, as a fraction of mean scan reach
