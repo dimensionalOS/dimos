@@ -56,7 +56,8 @@
               runTests = true;
               testCrateFlags = [ "--list" ];
             };
-            tests = (buildOf (callWith "test")).override { runTests = true; };
+            # The Linux build sandbox has no multicast-capable interface, so the LCM loopback tests only run under plain `cargo test`.
+            tests = (buildOf (callWith "test")).override { runTests = true; testCrateFlags = [ "--skip" "lcm::multicast::loopback_tests" ]; };
           };
 
         module = crateOf "dimos-module";
