@@ -21,7 +21,7 @@ import posixpath
 
 from dimos.msgs.files.File import File
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.assets import is_url
+from dimos.utils.usd_utils.assets import URL_PATTERN
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_layers
 from dimos.utils.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 
@@ -43,7 +43,7 @@ class HardwareFiles:
             pxr.Sdf.AssetPath(root.identifier)
         )
         # A URL (omniverse://...) is not a file here, so it is neither served nor a failure.
-        unresolved = [name for name in unresolved if not is_url(name)]
+        unresolved = [name for name in unresolved if not URL_PATTERN.match(name)]
         if unresolved:
             raise ValueError(f"this hardware's USD names files that are not there: {unresolved}")
         # Every file named by every layer, assetInfo identifiers (the .obj a renderer draws) included.
@@ -109,4 +109,4 @@ def _named(pxr: Pxr, layer: Layer) -> list[str]:
         return name
 
     pxr.UsdUtils.ModifyAssetPaths(layer, record)
-    return [name for name in named if name and not is_url(name)]
+    return [name for name in named if name and not URL_PATTERN.match(name)]

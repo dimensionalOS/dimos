@@ -25,7 +25,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.assets import asset_hash, files_version, is_url, spec_asset_paths
+from dimos.utils.usd_utils.assets import URL_PATTERN, asset_hash, files_version, spec_asset_paths
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_layers
 from dimos.utils.usd_utils.pxr import Layer, Pxr, Spec, Stage, layer_from, load_pxr
 
@@ -197,13 +197,13 @@ def _physics_in_extras(
 def _resolved(layer: Layer, assets: Iterable[str]) -> list[str]:
     """The absolute paths of the files ``layer`` names: a URL (omniverse://...) is skipped, neither hashed nor checked."""
     named = list(assets)
-    skipped = [asset for asset in named if is_url(asset)]
+    skipped = [asset for asset in named if URL_PATTERN.match(asset)]
     if skipped:
         logger.debug(f"the skeleton check skips {len(skipped)} URL(s), such as {skipped[0]}")
     return [
         os.path.normpath(str(layer.ComputeAbsolutePath(asset)))
         for asset in named
-        if not is_url(asset)
+        if not URL_PATTERN.match(asset)
     ]
 
 
