@@ -62,7 +62,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(name = "m20_body_imu_sniff", setup = start)]
+#[module(setup = start)]
 pub struct M20BodyImuSniff {
     #[output(encode = Imu::encode)]
     imu: Output<Imu>,

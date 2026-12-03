@@ -131,7 +131,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(name = "rockchip_h264_cameras", setup = start)]
+#[module(setup = start)]
 pub struct RockchipH264Cameras {
     #[output(encode = CompressedVideo::encode)]
     front_camera: Output<CompressedVideo>,

@@ -72,7 +72,7 @@ struct Obstacles {
 }
 
 #[derive(Module)]
-#[module(name = "m20_dock_detector", setup = start)]
+#[module(setup = start)]
 pub struct M20DockDetector {
     #[input(decode = PointCloud2::decode, handler = on_lidar)]
     lidar: Input<PointCloud2>,

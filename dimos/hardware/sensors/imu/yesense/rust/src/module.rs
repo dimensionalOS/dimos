@@ -63,7 +63,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(name = "yesense_imu", setup = start)]
+#[module(setup = start)]
 pub struct YesenseImu {
     #[output(encode = Imu::encode)]
     imu: Output<Imu>,
