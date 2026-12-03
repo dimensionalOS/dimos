@@ -67,6 +67,8 @@ REAR_LIDAR_PORTS = (6692, 7782, 6682)
 IMU_FRAME = "imu_link"
 IMU_XYZ_M = (0.0632, -0.0268, -0.0435)
 IMU_MOUNT_RPY_RAD = (math.pi / 2, 0.0, 0.0)
+# the M20 Yesense's output frame length (yesense_node's data_proc length)
+YESENSE_FRAME_BYTES = 0x31
 
 # NOS cores DimSLAM runs on in m20: two of its A76s (4-7, isolcpus, the vendor's real-time cores; its LIO and
 # rslidar use ~17% of each). NOS's Host and every other fragment stay on 0-3 (onboard/install_dimos_host.sh).

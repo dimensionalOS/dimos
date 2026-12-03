@@ -120,7 +120,6 @@ def m20_nav_stack(
             start_z_offset_m=embodiment.base_height,
             wall_clearance_m=WALL_CLEARANCE_M,
             wall_buffer_m=0.85,
-            wall_buffer_weight=100.0,
             step_threshold_m=embodiment.steppable,
             viz_publish_hz=PLANNER_VIZ_HZ,
             viz_sweep_cells=PLANNER_VIZ_SWEEP_CELLS,
@@ -318,9 +317,6 @@ def _dock_detector_on_nos() -> Blueprint:
     return M20DockDetector.blueprint().hosted(tags=NOS)
 
 
-# the M20 Yesense's output frame (yesense_node's data_proc length 0x31)
-YESENSE_FRAME_BYTES = 0x31
-
 _m20_real = autoconnect(
     # the body pose comes from the standing pose or the motor bus (the controller; in its default tap mode it needs
     # rl_deploy with the ecan shim)
@@ -374,7 +370,7 @@ _m20_real = autoconnect(
                 # gets none of them
                 read_syscall=0x1CB,
                 # one frame per sync as yesense_node reads: a 256 B read waits to fill (5 frames, 25 ms bursts)
-                frame_sync_bytes=YESENSE_FRAME_BYTES,
+                frame_sync_bytes=constants.YESENSE_FRAME_BYTES,
                 frame_id=constants.IMU_FRAME,
                 imu_xyz=constants.IMU_XYZ_M,
                 mount_rpy_rad=constants.IMU_MOUNT_RPY_RAD,
@@ -393,13 +389,9 @@ _m20_real = autoconnect(
             "relay": RockchipH264Cameras.blueprint(
                 width=1920,
                 height=1080,
-                fps=30,
                 bitrate_bps=9_000_000,
                 front_camera_xyz=(0.37646, 0.0, 0.03738),
                 rear_camera_xyz=(-0.37646, 0.0, 0.03738),
-                focal_length_px=607.0,
-                focal_length_width_px=1280,
-                deskew=False,
             ).hosted(tags=AOS),
             "off": autoconnect(),
         },
