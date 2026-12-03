@@ -19,8 +19,10 @@ import pytest
 
 from dimos.codebase_checks import package_boundaries
 from dimos.codebase_checks.import_paths import module_name
-from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, owner
+from dimos.codebase_checks.package_boundaries import WHITELIST, crossings
 from dimos.codebase_checks.sources import python_files
+from dimos.core import packages
+from dimos.core.packages import owner
 
 # A small map for the checker's own tests. Core owns one folder inside mapping, and
 # robots reaches mapping and core only through navigation.
@@ -162,7 +164,7 @@ CASES = [
 def test_crossings(
     name: str, source: str, expected: set[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(package_boundaries, "MODULE_OWNERS", OWNERS)
+    monkeypatch.setattr(packages, "MODULE_OWNERS", OWNERS)
     monkeypatch.setattr(package_boundaries, "REQUIRES", REQUIRES)
     sources = {name: dedent(source), **dict.fromkeys(EMPTY_MODULES, "")}
     for file, text in sources.items():
