@@ -19,8 +19,8 @@ import sys
 
 import pytest
 
-from dimos import DIMOS_PROJECT_ROOT
 from dimos.hosted.config import DEFAULT_LISTEN, HostConfig, write_settings
+from dimos.utils.testing.install import link_dimos
 
 
 def test_a_host_is_closed_by_default() -> None:
@@ -61,10 +61,9 @@ def test_write_settings_refuses_what_a_host_would_not_start_with(
 def test_installed_host_config_persists_outside_the_package(tmp_path: Path) -> None:
     install = tmp_path / "site-packages"
     install.mkdir()
-    (install / "dimos").symlink_to(DIMOS_PROJECT_ROOT / "dimos")
     config_home = tmp_path / "config"
     env = {k: v for k, v in os.environ.items() if k not in {"PYTEST_VERSION", "HOST__NAME"}}
-    env.update(PYTHONPATH=str(install), XDG_CONFIG_HOME=str(config_home))
+    env.update(PYTHONPATH=link_dimos(install), XDG_CONFIG_HOME=str(config_home))
     command = [sys.executable, "-m", "dimos.cli.entry", "host", "config"]
 
     subprocess.run(
