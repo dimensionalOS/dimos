@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The docking core against charge_manager's own config and logs (NOS, copied to tests/fixtures): the real
-//! charge_manager.toml loads to the numbers charge_manager derives, and the recorded vendor dock and undock (2026-11-21)
-//! and a dock with two retries and a give-up (2026-11-06) replay pose for pose: every steer equal to the logged one to
-//! the log's 6 decimals, every event at the same pose.
+//! The docking core replays charge_manager's config and logged docks pose for pose, steers to the log's 6 decimals.
 
 mod common;
 
@@ -115,8 +112,7 @@ fn retries_and_the_give_up_replay_exactly() {
     assert!(r.docks >= 1 && r.undocks >= 1, "{r:?}");
 }
 
-/// reflective_column_node's output stage against its own log (2026-11-21, reduced to the lines it needs): every start
-/// fix it published after a restart and every position it dropped as a jump, sweep for sweep.
+/// The reflector filter publishes and drops sweep for sweep as reflective_column_node's 2026-11-21 log did.
 #[test]
 fn the_reflector_filter_publishes_and_drops_as_reflective_column_node_logged() {
     use m20_controller::dock::vendor::ReflectorFilter;

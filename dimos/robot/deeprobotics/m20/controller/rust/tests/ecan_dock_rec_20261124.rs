@@ -12,27 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The controller against rl_deploy on the 2026-11-24 vendor undock and dock (AOS ecan.pcapng: every frame rl_deploy
-//! and the motor board exchanged, 05:49:56-05:51:55 CST). Our Controller runs every recorded tick on the joint state
-//! rl_deploy computed that tick from (the newest reply before its previous send), stamped with rl_deploy's clock, and
-//! gets the commands rl_deploy got when it got them (rl_deploy.log: /MOTION_STATE, /GAIT). Each of its commands,
-//! encoded, is compared with rl_deploy's frame of that tick: every byte but the f32 targets equal, the targets within 4
-//! f32 ULPs (or 1e-6). The charge-enable requests (/BATTERY_CHARGE_ENABLE as they reached the AOS board) go through
-//! the bus's request rule; its frames must be rl_deploy's, byte for byte, on the same ticks.
-//!
-//! rl_deploy's stand-up / lie-down clock is f32(seconds since it started) (EcanHardwareInterface::Handler stamps each
-//! reply): 1.5 to 3 days that morning, so its splines stepped every 1/64 s. The capture cannot say when rl_deploy
-//! started; the phase of that clock (one number in [0, 1/64 s)) is fitted on the stand-up and must then hold, tick for
-//! tick, through the lie-down 61 s later.
-//!
-//! The body IMU went over shared memory that day (in no capture), so rl_control's policy targets cannot be compared:
-//! the policies run on an upright, still body, and only what does not depend on the IMU is compared in rl_control
-//! (gains, control words, the ticks the targets change: start-up gains, stand-ins, gait switches). That part needs
-//! the extracted policies (skipped, saying so, without them).
-//!
-//! Fixture: tests/fixtures/ecan_dock_rec_20261124.bin.gz (64 KB), windows of the capture (tools/ecan_windows.py): the
-//! stand-up to rl_control, the gait switches, the lie-down, every charge-enable burst. M20_DOCK_REC_ECAN=PATH (the
-//! whole aos/ecan.pcapng of ~/datasets/m20/dock_rec_20261124) runs the whole session instead.
+//! Our ECAN frames on rl_deploy's 2026-11-24 dock ticks: bytes equal, targets within 4 ULPs (policy targets skipped: no IMU).
 
 mod common;
 
@@ -49,13 +29,9 @@ use m20_controller::types::{JointCommand, RobotState, Target, UserCommand};
 use m20_ecan::{tap, Direction};
 
 const CST_NS: u64 = 8 * 3600 * 1_000_000_000;
-/// The one place rl_deploy's clock is not the capture's: at 05:51:26.725644 its loop sent 39 us late (every other send
-/// is at .xxx605 +-10 us) and its targets took the lie-down's 1/64 s step a tick early (its stamp is its own
-/// clock_gettime when the reply reaches it, which the capture cannot see). Those two ticks are reported, not failed.
+/// Two ticks where rl_deploy sent 39 us late and its own clock stepped a tick early: reported, not failed.
 const KNOWN_CLOCK_SLIP: [&str; 2] = ["05:51:26.725644", "05:51:26.726606"];
-/// A /BATTERY_CHARGE_ENABLE that reached the AOS board's NIC this long before a send is in that send's tick; later, in
-/// the next. Fitted on the capture: the 16 requests arrived 6 and 81 us (next tick) or 151 us and more (this tick)
-/// before a send, so rl_deploy decides between 81 and 151 us before it sends (its DDS delivery plus its loop's work).
+/// A charge-enable this long before a send is in its tick (fitted: requests at <=81 us went next tick, >=151 us this one).
 const DECIDE_NS: u64 = 116_000;
 /// The reference for rl_deploy's clock: 05:50:00 CST, on this capture's day.
 const CLOCK_REF: &str = "05:50:00";
@@ -89,9 +65,7 @@ fn capture() -> (Vec<Frame>, bool) {
     )
 }
 
-/// tools/ecan_windows.py's fixture back into frames: times to the microsecond; commands whole (their header the first
-/// command's with their sequence number, its checksum recomputed); replies whole in its full windows, else a 24-byte
-/// stand-in (a reply that carries no joint state: rl_deploy's stamp only).
+/// tools/ecan_windows.py's fixture back into frames (replies outside full windows as 24-byte stamp-only stand-ins).
 fn read_compact(path: &PathBuf) -> Vec<Frame> {
     use std::io::Read;
     let gz = std::fs::read(path).unwrap();
@@ -374,8 +348,7 @@ fn compare(ours: &[u8], theirs: &[u8], targets: bool, when: &str, r: &mut Report
     }
 }
 
-/// The policies, or None (rl_control is then not replayed). Each has run before, as rl_deploy's had (up 1.5 days):
-/// a sequence runner's history is full, so it infers from its first step instead of holding its warm-up pose.
+/// The policies (None: no rl_control), warmed up as rl_deploy's were after 1.5 days up (full history from step one).
 fn policies(cfg: &Config) -> Option<RunnerSet> {
     let mut runners = RunnerSet::load(cfg, &common::policy_dir()?).unwrap();
     let mut s = RobotState {
@@ -409,8 +382,7 @@ struct Replay {
     phase: f64,
 }
 
-/// A window of ticks to replay: the controller starts in `start` (lying since long before, or on rl_control with the
-/// gait in force), the comparison from `compare_from`.
+/// Ticks to replay: the controller starts in `start` (lying, or on rl_control in the gait), compared from `compare_from`.
 struct Window {
     from: u64,
     to: u64,
@@ -484,17 +456,14 @@ impl Replay {
                 if let Some(g) = w.before {
                     cmd0.gait = g;
                 }
-                // rl_control is entered on an entry gait (else rl_deploy protects to BasicFlat): on another, entered
-                // on NaviCharge as on the robot, then switched to it (the warm-up's 2 s are past its stand-in)
+                // a non-entry gait (rl_deploy would fall back to BasicFlat) is entered on NaviCharge, then switched to
                 let entry = &self.cfg.states.rl_control.entry_gaits;
                 let mut enter = cmd0.clone();
                 if !entry.contains(&cmd0.gait) {
                     enter.gait = 0x3001;
                 }
                 c.force(State::RlControl, &s0, &enter, false);
-                // the runner in force well past its start-up gains (as rl_deploy's was), its 50 Hz steps on
-                // rl_deploy's: an offer on warm-up tick j lands on tick j + 1, so the first target change in the
-                // window (i0) fixes the warm-up's length
+                // warm up past the start-up gains so the 50 Hz steps land on rl_deploy's (first target change i0)
                 let dec = self.cfg.timing.policy_decimation as usize;
                 let i0 = idx
                     .iter()
@@ -608,8 +577,7 @@ impl Replay {
     }
 }
 
-/// rl_deploy's clock phase: the one in [0, 1/64 s) under which its stand-up targets change exactly on the ticks its
-/// stamp's f32 changes (first and last of the best interval, 10 us steps).
+/// rl_deploy's f32 clock phase in [0, 1/64 s) under which its stand-up targets change on its stamp's steps.
 fn fit_phase(ticks: &[Tick], first: u64, windows: &[(u64, u64)]) -> f64 {
     let idx: Vec<usize> = (1..ticks.len())
         .filter(|&k| {
@@ -796,9 +764,7 @@ fn stand_up_and_lie_down_match_rl_deploy_tick_for_tick() {
     }
 }
 
-/// rl_control through the undock, the operator's gait switches and the dock (gains, control words, the ticks the
-/// targets change, stand-ins and start-up gains): one replay of the whole session from the capture, else a window per
-/// switch, each starting on rl_control with the gait in force before it (whose runner's gains bridge the switch).
+/// rl_control's gains, control words and target-change ticks through every gait switch match rl_deploy's.
 #[test]
 fn rl_control_gains_and_switches_match_rl_deploy() {
     let (rp, ticks, whole) = setup();
@@ -848,8 +814,7 @@ fn rl_control_gains_and_switches_match_rl_deploy() {
     assert!(ok, "rl_control differs from rl_deploy");
 }
 
-/// Every charge-enable request reached rl_deploy as 3 frames on the next 3 ticks; ours, through the bus's request
-/// rule, the same frames on the same ticks (lying: between them the all-zero command).
+/// Each charge-enable request becomes rl_deploy's 3 frames on the same 3 ticks.
 #[test]
 fn charge_enable_frames_match_rl_deploy() {
     let (rp, ticks, _) = setup();
@@ -887,8 +852,7 @@ fn charge_enable_frames_match_rl_deploy() {
     assert!(ok, "charge-enable frames differ from rl_deploy's");
 }
 
-/// Every joint command rl_deploy sent, decoded (rl_deploy's f32 calibration) and encoded again: the same bytes, the
-/// targets within 4 f32 ULPs.
+/// Every rl_deploy joint command decodes and re-encodes to its bytes (targets within 4 ULPs).
 #[test]
 fn every_rl_deploy_command_re_encodes() {
     let (rp, ticks, _) = setup();

@@ -12,12 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The controller against the MuJoCo sim (server.py), threaded policy and all: lie -> stand-up -> rl_control -> walk
-//! -> stop -> lie-down, without falling. The sim steps once per exchange and the script runs on controller time
-//! (ticks), so the walk tests are paced by step count with the policy worker held to one tick of latency: the same
-//! run on an idle or a loaded machine. The real-time variant (wall-clock pacing, the worker free-running, overruns
-//! counted) is `--ignored`, for an idle machine. Needs the extracted policies and a Python with mujoco and
-//! onnxruntime (M20_SIM_PYTHON, default ~/repos/dimos/.venv/bin/python); skips otherwise.
+//! Stand, walk, dock and lie down in the MuJoCo sim on controller time, without falling; skips without M20_SIM_PYTHON.
 
 mod common;
 
@@ -100,16 +95,14 @@ fn step(at: f64, target: Target, gait: u32, axes: [f64; 3]) -> ScriptStep {
     }
 }
 
-/// The threaded policy with its worker's answer always collected on the next tick: the robot's worker answers within
-/// a tick or two, and here a loaded machine cannot stretch that, so no offer is refused and none is late.
+/// The threaded policy collected on the next tick, so a loaded test machine never makes it late.
 struct Lockstep {
     inner: ThreadedPolicy,
     pending: bool,
 }
 
 impl PolicyService for Lockstep {
-    /// Never refused: the last answer was collected, so the worker is idle and only its lock can be briefly held
-    /// (between storing a result and waiting for the next request), which the real loop would retry a tick later.
+    /// Never refused: the worker is idle, its lock held only briefly (the real loop would retry a tick later).
     fn offer(&mut self, request: PolicyRequest) -> bool {
         while !self.inner.offer(request.clone()) {
             std::thread::yield_now();
@@ -292,8 +285,7 @@ fn check(mode: Mode, run: &Run, walk: (f64, f64), speed: f64, runner: &str) {
                 "policy steps {steps} of {expected:.0}"
             );
         }
-        // the Mac and the Python sim are not real-time: a tick that lands > 1 ms late counts as an overrun; the
-        // policy must still keep its 50 Hz in controller time
+        // a tick > 1 ms late is an overrun; the policy must still keep 50 Hz in controller time
         Mode::Realtime => {
             let overrun = stats.overruns as f64 / stats.ticks as f64;
             println!(
@@ -341,8 +333,7 @@ fn basic_flat(mode: Mode) {
     check(mode, &run, (13.0, 17.5), 0.5, "basic_flat");
 }
 
-/// M20Controller.standup(): rl_control on 0x1001, the navigation gait as soon as the state reads RlControl (held
-/// through the stand-in, so the stand-in hands over straight to the gait's runner), then 0.5 m/s forward for 5 s.
+/// M20Controller.standup() (rl_control on 0x1001, then the navigation gait), then 0.5 m/s forward for 5 s.
 fn standup_rpc(mode: Mode, gait: u32, runner: &str) {
     // M20Connection's timing: the gait at RL entry (lost in the stand-in), then its resend 5 s later (gait_seq 2)
     let resend = |at: f64, axes: [f64; 3]| {
@@ -462,9 +453,7 @@ impl DockScene {
     }
 }
 
-/// How the sim's batteries answer: the charge MOS comes on lying with the legs passive (when m20-battery's rule has
-/// sent the request) when base_link was within `contact` (m, x and y in the dock frame) of the docked point as the
-/// fine-tune ended (the sit began); never with `contact` None.
+/// The sim's charge MOS comes on when the fine-tune ended within `contact` (m) of the docked point (None: never).
 struct DockRun {
     scene: DockScene,
     contact: Option<[f64; 2]>,
@@ -477,9 +466,7 @@ struct DockResult {
     statuses: Vec<(f64, Status, [f64; 3])>,
     controller: Controller,
     trace: Vec<Sample>,
-    /// where charge_manager docks the sim robot (truth, m out): docked_x_m less the detector's x bias on the sim's
-    /// posts, measured before docking (reflective_column_node's centroid centres sit nearer the axes of the sim's
-    /// ideal cylinders than of the real posts, which docked_x_m was measured on)
+    /// true docked x (m): docked_x_m less the detector's bias on the sim's ideal posts, measured before docking
     docked_x: f64,
 }
 
@@ -740,12 +727,7 @@ fn entered(result: &DockResult, phase: Phase) -> Option<&(f64, Status, [f64; 3])
 fn dock_and_undock(scene: DockScene) {
     let cfg = common::config();
     let seq = &cfg.dock.sequence;
-    // where charging succeeds, from the real docks: charge_manager's delta at the end of the on-dock fine-tune
-    // ("已到达桩上", just before the sit and lie-down) was within 3.4 mm along the dock and 2.3 mm across on
-    // 2026-11-24 05:51:24 (-0.0034, +0.0023) and 2026-11-21 13:28:07 (+0.0027, -0.0002), and both charged; neither
-    // recording has a failed dock or the pose after lying. So the sim charges when the fine-tune ends within 1 cm of
-    // the docked point either way (the real successes with margin; where real charging stops working is not
-    // measured), and the sim's slide while sitting and lying (2-5 cm back) is not counted: the real one's is unknown.
+    // 1 cm: real docks charged ending within 3.4 mm (2026-11-21, 11-24); no failure was recorded to bound it
     let Some(result) = dock_run(DockRun {
         scene,
         contact: Some([0.01, 0.01]),
@@ -784,9 +766,7 @@ fn dock_and_undock(scene: DockScene) {
         last.2[2].to_degrees(),
         last.1
     );
-    // the fine point as charge_manager measured it, inside its delta + margin (what ends its fine approach), and the
-    // truth within that plus the sim detector's bias there: up to ~4 mm (the standing body's 1-2 deg of tilt through
-    // the lidar's 0.45 m above the posts, and beam quantization; the detector takes base_link as level)
+    // the measured fine point within delta + margin, the truth within ~4 mm more (body tilt through the lidar's height)
     let v = vendor();
     let delta = [
         v.delta_x as f64 / 1000.0,
@@ -851,8 +831,7 @@ fn dock_charge_undock_offset_other_side() {
     });
 }
 
-/// The charge MOS never comes on: lie down, stand, back to the staging point and retry (adjust_posture_times), then
-/// NoChargePlug_way = goBack: back off to where docking started.
+/// No charge: retry adjust_posture_times, then back off to where docking started (NoChargePlug_way = goBack).
 #[test]
 fn dock_without_charge_retries_then_backs_off() {
     let v = vendor();

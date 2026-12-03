@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! rl_deploy's faults (the controller's DriverWatch, JointWatch and tilt_fault) over every ECAN reply of a recorded
-//! session, with the state rl_deploy was in as the target and the gait it ran; every fault they would have raised is
-//! printed (rl_deploy raised none in these sessions).
-//!
-//!     cargo run --release --example fault_replay -- SESSION.bin ECAN_CAPTURE.pcapng
-//!
-//! SESSION.bin: tools/policy_steps.py session; ECAN_CAPTURE: the session's ecan.pcapng.
+//! Prints every fault rl_deploy's checks would raise on a recorded session: `fault_replay -- SESSION.bin ECAN.pcapng`
 
 use std::path::PathBuf;
 

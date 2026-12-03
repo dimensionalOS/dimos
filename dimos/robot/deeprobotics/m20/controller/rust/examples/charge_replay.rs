@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The docking core against charge_manager logs (NOS /var/opt/robot/log/*/charge_manager.*.log), one report per log:
-//!
-//!     cargo run --release --example charge_replay -- charge_manager.toml LOG...
+//! The docking core against NOS charge_manager logs, one report each: `charge_replay -- charge_manager.toml LOG...`
 
 use m20_controller::dock::vendor::{ChargeCore, ChargeManagerToml, ChargeParams};
 use m20_controller::dock::vendor_log::replay;

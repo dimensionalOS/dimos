@@ -12,20 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Our policy steps against rl_deploy's on the 2026-11-20 14:16 session (motor_data/m20_motor_session_20261120_141603:
-//! the ECAN capture and the net pcap with yesense's IMU samples): each step fed the joint state as the ECAN reply
-//! before it carried it, the last IMU sample before that reply, the operator's axes, and as last action the action
-//! rl_deploy's previous command implies; its leg motor targets against the ones rl_deploy sent, within 1e-6 or 4 f32
-//! ULPs. Windows: basic_stair, navi_charge and basic_flat walking runs, each after its first 5 steps (the history).
-//!
-//! rl_deploy infers with ONNX Runtime 1.20.0 on Linux aarch64 (1 intra-op thread, all graph optimizations); other
-//! builds differ in the last bits (macOS's by up to 4e-6, tract by up to 5e-5), so the test needs that library:
-//! the configured one ([inference] onnxruntime, where rl_deploy installs it) or M20_ONNXRUNTIME=path/to/
-//! libonnxruntime.so.1.20.0 (rl_deploy's deb has it), else it skips. M20_POLICY_TOLERANCE
-//! widens the tolerance to report how far another build is.
-//!
-//! Fixture: tests/fixtures/policy_20261120_141603.bin.gz, cut by tools/policy_steps.py (its layout there) from
-//! replay.py's plan of the session and examples/ecan_dump.rs's exact frames.
+//! Our policy steps match rl_deploy's 2026-11-20 leg targets within 4 ULPs; needs aarch64 ONNX Runtime 1.20.0, else skips.
 
 mod common;
 
@@ -120,8 +107,7 @@ fn ulps(a: f32, b: f32) -> u32 {
     (key(a) as i64 - key(b) as i64).unsigned_abs() as u32
 }
 
-/// rl_deploy's action from the targets it sent (its legs_by_type_then_wheels layout): legs (target - default) / leg
-/// scale, wheels velocity / wheel scale, in f32.
+/// rl_deploy's f32 action from its sent targets: legs (target - default) / leg scale, wheels velocity / wheel scale.
 fn implied_action(
     step: &Step,
     default: &[f64; JOINTS],

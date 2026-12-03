@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! dock::libm::sincosf against glibc 2.31's (aarch64, the boards' Ubuntu 20.04: rl_deploy's feet rotation calls it):
-//! tests/fixtures/sincosf_glibc231.bin.gz, 4000 f32 (x, sin, cos) with |x| < 120 (40k random draws in [-0.5, 0.5],
-//! [-4, 4] and [-150, 150] went through glibc 2.31 in an arm64 Ubuntu 20.04 container; every one below 120 matched).
+//! dock::libm::sincosf matches the boards' glibc 2.31 aarch64 on 4000 fixture inputs (|x| < 120).
 
 use std::io::Read;
 

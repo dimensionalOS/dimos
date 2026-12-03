@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Zero-command drift (ROBUSTNESS.md "Drift") against the MuJoCo sim: standing at a zero command the robot stays put
-//! with zero_command on and creeps with rl_deploy's behavior; a shove, a stop from walking and a start from rest; the
-//! same on 10-15 deg slopes, across and facing up, in every rolling gait; extre standing on the bridge.
-//! Needs the extracted policies and a sim Python (M20_SIM_PYTHON); skips otherwise.
+//! Zero-command drift in the MuJoCo sim (ROBUSTNESS.md "Drift"); skips without the policies and M20_SIM_PYTHON.
 
 mod common;
 

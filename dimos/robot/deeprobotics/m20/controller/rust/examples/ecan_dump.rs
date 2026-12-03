@@ -12,12 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An ECAN capture (m20-ecan tap) as flat records, exact as the frames carry them, for tools/policy_steps.py:
-//! cargo run --release --example ecan_dump -- CAPTURE OUT.bin
-//!
-//! per frame: u64 t_ns, u8 kind (0 state, 1 command, 2 other-to-board), then
-//!   state: 16 x (q, dq, tau) f32 (rl_deploy's joint space)
-//!   command: u16 word, 16 x (motor q, dq, tau) f32 raw + kp, kd i16 (joint order)
+//! An ECAN capture as exact flat records for tools/policy_steps.py (layout there): `ecan_dump -- CAPTURE OUT.bin`
 use m20_controller::config::Config;
 use m20_controller::frames::{decode_state, joint_index, Mapping};
 use m20_ecan::{tap, Direction};

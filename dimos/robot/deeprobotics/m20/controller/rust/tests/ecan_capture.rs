@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The ECAN backend against frames rl_deploy exchanged with the board on 2026-11-20 (moving session cut): the default
-//! mapping reads the measured pose like m20-ecan's calibration, re-encoding rl_deploy's commands reproduces them, and
-//! the charge rule plus encoder reproduce rl_deploy's charge-enable frames.
+//! The ECAN backend decodes, re-encodes and charge-enables like rl_deploy on its 2026-11-20 frames.
 
 use m20_controller::config::Ecan;
 use m20_controller::hardware::bus::board_frame_intact;

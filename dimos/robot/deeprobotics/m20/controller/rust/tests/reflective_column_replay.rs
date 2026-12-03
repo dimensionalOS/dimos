@@ -12,18 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The detector against reflective_column_node's own log on the same sweeps: a capture of the front Airy (tcpdump of
-//! its multicast) decoded as the vendor driver does it (robosense-airy's fused_multiply_add: rs_driver's GCC aarch64
-//! build to the bit), every sweep through the detector, each sweep the vendor logged paired with ours (by time, then by
-//! its logged post centres), and every logged value printed as the vendor prints it: the points after the voxel grid
-//! and outlier removal, each cluster's z / y ratio, the posts' point counts, their centres and the position and yaw.
-//!
-//! The captures (each skipped, saying so, when absent): ~/datasets/m20/recording_20261120_163604/lidar_raw.pcap
-//! (2026-11-20 16:36-16:38 CST: an undock and a dock from ~1.8 m), ~/datasets/m20/dock_rec_20261121/
-//! lidar_20261121_132117.pcap (2026-11-21 13:21-13:28: docks and undocks) and ~/datasets/m20/dock_rec_20261124/nos/
-//! lidar_20261124_054951.pcap (2026-11-24 05:50-05:52: an undock and a dock), against the logs cut from those days'
-//! (tests/fixtures). M20_DOCK_PCAP + M20_DOCK_RC_LOG (a raw /var/opt/robot/log/<day>/reflective_column_node.<day>.log,
-//! or .gz) run one other capture instead.
+//! Every value reflective_column_node logs, printed the same by our detector on the ~/datasets/m20 lidar captures.
 
 mod common;
 

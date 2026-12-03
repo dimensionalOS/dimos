@@ -12,11 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Open-loop replay of a recorded rl_deploy session (inputs prepared by dimos.simulation.m20_policy_sim.replay):
-//! state segments through the Controller forced into the recorded state, policy steps through the runners at the
-//! ticks rl_deploy's targets changed. Writes out.bin: per row 65 f32 (kp, q, kd, dq x 16, enable), NaN where idle.
-//!
-//!   cargo run --release --example replay -- DIR [--config m20_controller.toml] [--policies DIR]
+//! Open-loop replay of m20_policy_sim.replay's DIR into DIR/out.bin: `replay -- DIR [--config TOML] [--policies DIR]`
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -30,8 +26,9 @@ use m20_controller::policy::{PolicyRequest, RunnerSet};
 use m20_controller::state_machine::{Controller, State};
 use m20_controller::types::{JointCommand, RobotState, Target, UserCommand};
 
-const TICK: usize = 43;
-const OUT: usize = 65;
+/// ticks.bin row: stamp, quat, gyro, accel, q, dq; out.bin row: kp, q, kd, dq, enable
+const TICK: usize = 1 + 4 + 3 + 3 + 2 * JOINTS;
+const OUT: usize = 4 * JOINTS + 1;
 
 #[derive(Deserialize)]
 struct Segment {
