@@ -176,7 +176,7 @@ class M20ControllerConfig(NativeModuleConfig):
     allow_gains: bool = False
     # policy: an m20_controller.toml path on the board ("" = the one built into the binary)
     controller_config: str = ""
-    # policy: the extracted rl_deploy ONNX policies on the board ("" = ~/.cache/dimos/m20_policies)
+    # policy: the M20 walking policies (ONNX) ("" = /var/opt/robot/data/m20_policies, else ~/.cache/dimos/m20_policies)
     policy_dir: str = ""
     # the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
     hardware_dir: str = str(Path(__file__).parents[1] / "assets")

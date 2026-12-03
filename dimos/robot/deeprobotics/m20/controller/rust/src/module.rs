@@ -86,7 +86,7 @@ pub struct Config {
     allow_gains: bool,
     /// policy: an m20_controller.toml path; empty uses the one built in.
     controller_config: String,
-    /// policy: the directory of the extracted rl_deploy ONNX policies; empty is ~/.cache/dimos/m20_policies.
+    /// policy: the directory of the M20 walking policies (ONNX); empty is `policy_dir()`'s default.
     policy_dir: String,
     /// the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
     hardware_dir: String,
@@ -713,12 +713,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             return;
         }
     };
-    let policy_dir = if config.policy_dir.is_empty() {
-        std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
-            .join(".cache/dimos/m20_policies")
-    } else {
-        std::path::PathBuf::from(&config.policy_dir)
-    };
+    let policy_dir = policy_dir(&config.policy_dir);
     let runners = match RunnerSet::load(&cfg, &policy_dir) {
         Ok(runners) => runners,
         Err(error) => {
@@ -1096,6 +1091,21 @@ fn run_policy(_: &Config, _: Latest, _: Arc<Shared>, _: Publishers) {
 }
 
 /// The controller config in force: the TOML with the module's own fields over it.
+/// Where m20tool setup unpacks the M20 walking policies on AOS.
+pub const BOARD_POLICY_DIR: &str = "/var/opt/robot/data/m20_policies";
+
+/// `configured`, or when empty BOARD_POLICY_DIR, or ~/.cache/dimos/m20_policies where that is missing (off the robot).
+pub fn policy_dir(configured: &str) -> std::path::PathBuf {
+    if !configured.is_empty() {
+        return configured.into();
+    }
+    if std::path::Path::new(BOARD_POLICY_DIR).is_dir() {
+        return BOARD_POLICY_DIR.into();
+    }
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join(".cache/dimos/m20_policies")
+}
+
 pub fn controller_config(config: &Config) -> anyhow::Result<crate::config::Config> {
     let mut cfg = load_controller_config(&config.controller_config)?;
     cfg.ecan.interface = config.interface.clone();
@@ -1269,6 +1279,17 @@ fn run_owner(_: &Config, _: &Latest) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policy_dir_is_the_configured_one_else_the_boards_else_the_home_cache() {
+        assert_eq!(policy_dir("/x/p"), std::path::PathBuf::from("/x/p"));
+        let default = policy_dir("");
+        if std::path::Path::new(BOARD_POLICY_DIR).is_dir() {
+            assert_eq!(default, std::path::PathBuf::from(BOARD_POLICY_DIR));
+        } else {
+            assert!(default.ends_with(".cache/dimos/m20_policies"));
+        }
+    }
 
     #[test]
     fn the_loop_keeps_the_last_imu_and_command_while_a_receiver_holds_the_lock() {
