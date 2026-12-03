@@ -453,7 +453,7 @@ impl ChargeCore {
             return NoCharge::Exhausted;
         }
         a.retries_left -= 1;
-        a.k = 20;
+        a.k = self.seq.finetune_z_last;
         if self.params.retry_in_place {
             a.phase = 2;
         } else {

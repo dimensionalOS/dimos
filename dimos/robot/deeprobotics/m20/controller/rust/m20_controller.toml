@@ -868,6 +868,13 @@ power_on_ms = 6000
 # Open12vPower(1), so a write every 5 s (an undock asked for in the sleep waits for its end)
 charge_sleep_ms = 2000
 charge_wait_ms = 3000
+# bin PowerOnSelfTest (0x181c40): sleep(1) after Open12vPower(3), then DetectionCharge(5)
+self_test_pause_ms = 1000
+self_test_detect_ms = 5000
+# bin: the idle loop's 3 s wake (and DoExcepHandlingProcess's 3 s passes)
+idle_check_ms = 3000
+# bin PowerOnSelfTest: DetectionCharge(first_detection_current_timeout) up to 3 times near the dock
+charge_confirm_tries = 3
 # bin ObstacleDetection::Open: nanosleep 10 ms (0x20f2a0: 0 s, 10000000 ns) when it opens the check
 obstacle_open_ms = 10
 # bin StandUp2WideWalk: MotionState 1, sleep(2), MotionState 17 and Gait 0x3001, then the wait for 0x3001
