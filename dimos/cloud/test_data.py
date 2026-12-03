@@ -29,11 +29,10 @@ import tempfile
 import threading
 import time
 from typing import Any, Literal
-import urllib.error
-import urllib.request
 
 import pytest
 import requests
+import requests_mock
 import typer
 
 from dimos.cloud import cli, data as cd
@@ -642,26 +641,17 @@ def test_recordings_discovery_recurses_run_dirs(
     assert cd.recordings() == [db]
 
 
-def test_transport_maps_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_transport_maps_http_errors() -> None:
     """The Aug 2026 outage surfaced as `POST /v1/data/uploads: 500` — pin that a 5xx
     names the endpoint and status, and a 401 says how to fix it."""
-    from email.message import Message
-    import io
-
     t = HttpCloudRequest("https://api.test", "dimos_sk_x", timeout=1)
-
-    def raise_http(code: int) -> Callable[..., Any]:
-        def opener(req: Any, timeout: float) -> Any:
-            raise urllib.error.HTTPError(req.full_url, code, "err", Message(), io.BytesIO(b"boom"))
-
-        return opener
-
-    monkeypatch.setattr(urllib.request, "urlopen", raise_http(500))
-    with pytest.raises(RuntimeError, match=r"POST /v1/data/uploads: 500 boom"):
-        t.request("POST", "/v1/data/uploads", {})
-    monkeypatch.setattr(urllib.request, "urlopen", raise_http(401))
-    with pytest.raises(RuntimeError, match="dimos login"):
-        t.request("POST", "/v1/data/uploads", {})
+    with requests_mock.Mocker() as m:
+        m.post("https://api.test/v1/data/uploads", status_code=500, text="boom")
+        with pytest.raises(RuntimeError, match=r"POST /v1/data/uploads: 500 boom"):
+            t.request("POST", "/v1/data/uploads", {})
+        m.post("https://api.test/v1/data/uploads", status_code=401)
+        with pytest.raises(RuntimeError, match="dimos login"):
+            t.request("POST", "/v1/data/uploads", {})
 
 
 class PartStore(BaseHTTPRequestHandler):
@@ -681,6 +671,12 @@ class PartStore(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(reply)
 
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(self.server.stored)))
+        self.end_headers()
+        self.wfile.write(self.server.stored)
+
     def log_message(self, format: str, *args: Any) -> None:
         pass
 
@@ -689,6 +685,7 @@ class PartStoreServer(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), PartStore)
         self.puts: list[tuple[Any, str | None, bytes]] = []
+        self.stored = b""
         self.connections: list[socket.socket] = []
 
     def get_request(self) -> tuple[socket.socket, Any]:
@@ -759,6 +756,21 @@ def test_put_errors_keep_the_s3_error_code(part_store: PartStoreServer) -> None:
         match=r"^HTTP Error 400: Bad Request \(RequestTimeout: Idle connections will be closed\.\)$",
     ):
         t.put(f"http://127.0.0.1:{part_store.server_address[1]}/stalled", b"x")
+
+
+def test_download_saves_the_bytes_and_reports_progress(
+    part_store: PartStoreServer, tmp_path: Path
+) -> None:
+    part_store.stored = os.urandom((1 << 20) + 123)
+    t = HttpCloudRequest("https://api.test", "dimos_sk_x", timeout=5)
+    seen: list[tuple[int, int]] = []
+    t.download(
+        f"http://127.0.0.1:{part_store.server_address[1]}/file",
+        tmp_path / "wire",
+        lambda done, total: seen.append((done, total)),
+    )
+    assert (tmp_path / "wire").read_bytes() == part_store.stored
+    assert seen[-1] == (len(part_store.stored), len(part_store.stored))
 
 
 @pytest.mark.parametrize(
