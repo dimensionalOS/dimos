@@ -131,9 +131,7 @@ def session(
     if "M20_STEER_TIMEOUT_S" in os.environ:
         cfg["safety"]["command_timeout_s"] = float(os.environ["M20_STEER_TIMEOUT_S"])
     s = replay.load_session(Path(session_dir), Path(cache))
-    # a command takes effect COMMAND_LEAD_S before the step's row: rl_deploy's Run copies UserCommand at the start of
-    # the tick that reads the reply before the step (row - 1), and a DDS sample reaches UserCommand ~0.5 ms after the
-    # capture saw it (best fit, 14:16: 1.5-2 ms)
+    # rl_deploy copies UserCommand a tick before the step and DDS adds ~0.5 ms (best fit 1.5-2 ms)
     lead = float(os.environ.get("M20_COMMAND_LEAD_S", COMMAND_LEAD_S))
     s.events["nav"] = [(e[0] + lead, *e[1:]) for e in s.events["nav"]]
     segments, steps = replay.build_plan(s, cfg, 1, None, True)

@@ -1,7 +1,4 @@
-// The vendor toolchain, to check src/dock against: docker run -it ubuntu:20.04 (arm64), apt-get install g++ libpcl-dev
-// (g++ 9.4.0-1ubuntu1~20.04.2, PCL 1.10, glibc 2.31: reflective_column_node's own).
-// gcc -O2 -fno-builtin glibc_libm_fixtures.c -lm && ./a.out: tests/fixtures/glibc231_{atan2f,sinf}.bin (gzip them).
-// glibc 2.31 (Ubuntu 20.04 arm64) atan2f / sinf on deterministic inputs: little-endian u32 triples / pairs
+// glibc 2.31 atan2f / sinf fixtures, in an arm64 ubuntu:20.04: gcc -O2 -fno-builtin glibc_libm_fixtures.c -lm && ./a.out
 #include <math.h>
 #include <stdio.h>
 #include <stdint.h>

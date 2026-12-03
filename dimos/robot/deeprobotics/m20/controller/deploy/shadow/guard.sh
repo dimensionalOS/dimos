@@ -1,11 +1,5 @@
 #!/bin/bash
-# Stops m20-shadow if rl_deploy's "send Data update timeout" count (its log of a late 1 kHz cycle) rises faster than
-# its own background while the shadow runs. The background is measured from rl_deploy's log over the
-# guard_baseline_s before the guard starts (or before a restart's settle ends), so a rate that was already high
-# without the shadow does not stop it. Event-driven: it follows rl_deploy's log and judges on each line. A restart of
-# rl_deploy (its "start logging" banner, or a new MainPID seen on any event) re-measures, and the timeouts of its
-# first guard_settle_s are not counted (a fresh rl_deploy logs a burst while the bus comes up).
-#   guard.sh SHADOW_TOML     (guard_* values in it; decisions are also appended to guard_log)
+# guard.sh SHADOW_TOML: stop m20-shadow when rl_deploy's late-cycle timeouts outpace their pre-shadow background rate
 set -uo pipefail
 conf="${1:?shadow.toml}"
 val() {

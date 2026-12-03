@@ -73,8 +73,7 @@ restart_and_wait() {
     return 1
 }
 
-# a copy, not a second bind mount: with shared mount propagation the wrapper's bind would land on that one too
-# (the wrapper would then call itself); under $dir, not /run, which is noexec
+# a copy, not a bind (shared propagation would make the wrapper call itself); in $dir since /run is noexec
 real=$dir/m20tool-real
 wrapper=$dir/m20tool-wrapper
 mounted() { grep -q " $1 " /proc/self/mountinfo; }
@@ -129,8 +128,7 @@ record() {
         "udp port $basic_udp or tcp port $basic_tcp or udp port $note_port or (udp portrange $dds_ports)" \
         2> "$session/tcpdump.log" &
     tcpdump_pid=$!
-    # the body IMU rl_deploy reads (/IMU_DATA, shared memory since 2026-11-21): a passive DDS reader beside it, when
-    # its binary is here (cmd_vel/rust m20_imu_record, cross-built; it writes nothing to DDS)
+    # /IMU_DATA through a passive DDS reader (m20_imu_record, writes nothing) when its binary is here
     local imu_pid=""
     if [ -x "$dir/m20_imu_record" ]; then
         taskset -c 1-3 nice -n 10 "$dir/m20_imu_record" --out "$session/imu.txt" --seconds "$((seconds + 5))" \
@@ -162,8 +160,7 @@ record() {
     wait "$tcpdump_pid" 2>/dev/null || true
     tx1=$(cat /sys/class/net/eth1/statistics/tx_packets); rx1=$(cat /sys/class/net/eth1/statistics/rx_packets)
     mv "$(cat "$dir/latest_path")" "$session/ecan.pcapng"
-    # the policy inferences (ort_tap, in the same shim when built with it): its writer closes the file when it sees
-    # the enable file gone (within 50 ms)
+    # ort_tap's writer closes its file within 50 ms of the enable file going
     if [ -f "$dir/ort_latest_path" ]; then
         for _ in $(seq 1 20); do [ -f "$dir/ort_last_stats" ] && break; sleep 0.1; done
         [ -f "$(cat "$dir/ort_latest_path")" ] && mv "$(cat "$dir/ort_latest_path")" "$session/policy.bin"

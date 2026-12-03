@@ -43,7 +43,7 @@ import json
 from pathlib import Path
 import threading
 import time
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -180,15 +180,13 @@ class M20ControllerConfig(NativeModuleConfig):
     policy_dir: str = ""
     # the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
     hardware_dir: str = str(Path(__file__).parents[1] / "assets")
-    # policy: seconds without a new command before the velocity is zeroed, over the TOML's
-    # safety.command_timeout_s (0 keeps the TOML's; the native config takes no None)
+    # policy: seconds without a new command before velocity is zeroed (0 keeps the TOML's safety.command_timeout_s)
     command_timeout_s: float = Field(default=0.0, ge=0.0)
     # policy: the gait code rl_control is entered on (rl_deploy's accepted entry gaits; 0x1001 basic flat)
     gait: int = BASIC_FLAT_GAIT
     # standup(): the agile gait switched to once rl_control's stand-in is over (M20Connection's default is stairs)
     navigation_terrain: NavigationTerrain = "stairs"
-    # policy: the vendor's charge_manager.toml (docking reads it at startup); a board without it takes the copy
-    # M20DockDetector publishes from NOS
+    # policy: the vendor's charge_manager.toml read at startup (else the copy M20DockDetector publishes from NOS)
     charge_manager_toml: str = "/opt/robot/share/charge_manager/config/charge_manager.toml"
     # policy: log the status when the commanded body height moves this far (m); other changes always log
     status_log_height_step_m: float = Field(default=0.05, gt=0.0)
@@ -526,12 +524,6 @@ class M20ControllerApi(CompositeResource):
             dock = dict(self._dock_state)
         return str(dock.get("result")) if dock.get("error") else None
 
-    def _wait_charger(self, ready: Callable[[int | None], bool], timeout_s: float) -> bool:
-        return self._wait_status(lambda _: ready(self._charger()), timeout_s)
-
-    def _cancel_nav_goal(self) -> None:
-        self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
-
     def _on_planner_cmd_vel(self, _twist: Twist) -> None:
         # M20Connection drops velocity while docking or on the dock and cancels the goal (the controller drops it)
         if not self._charge_busy():
@@ -543,7 +535,7 @@ class M20ControllerApi(CompositeResource):
                 self._last_goal_cancel = now
         if cancel:
             logger.warning("M20 dropped velocity while docking or on the dock, cancelling the goal")
-            self._cancel_nav_goal()
+            self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
 
     def _dock_refusal(self) -> str | None:
         status = self._charger()
@@ -572,7 +564,7 @@ class M20ControllerApi(CompositeResource):
             raise RuntimeError(f"Not docking: {refusal}.")
         with self._state_lock:
             self._charge_job = "dock"
-        self._cancel_nav_goal()
+        self.goal.publish(cancel_goal(frame_id=WORLD_FRAME))
         try:
             failure, resume = self._watch_dock()
         finally:
@@ -624,7 +616,9 @@ class M20ControllerApi(CompositeResource):
 
     def _resume_navigation(self) -> str:
         """M20Connection's: navigation mode back once the robot is idle (idle switches it to Basic)."""
-        if not self._wait_charger(lambda s: s == CHARGE_IDLE, self.config.undock_timeout_s):
+        if not self._wait_status(
+            lambda _: self._charger() == CHARGE_IDLE, self.config.undock_timeout_s
+        ):
             return "The robot did not return to idle, so navigation mode was not restored."
         with self._state_lock:
             state = self._status.get("state")
@@ -696,10 +690,10 @@ class M20ControllerApi(CompositeResource):
             raise RuntimeError("Joint zeroing failed: the controller is not reporting its status.")
         self._send("motion_cmd", String(" ".join(["reset_joint_zero", *args])))
 
-        def over(s: dict[str, Any]) -> bool:
-            return bool(s.get("joint_zero", {}).get("finished", before) > before)
-
-        if not self._wait_status(over, self.config.joint_zero_timeout_s):
+        if not self._wait_status(
+            lambda s: bool(s.get("joint_zero", {}).get("finished", before) > before),
+            self.config.joint_zero_timeout_s,
+        ):
             raise RuntimeError(
                 f"Joint zeroing: no result after {self.config.joint_zero_timeout_s:.0f} s."
             )
@@ -735,7 +729,7 @@ class M20Controller(M20ControllerApi, NativeModule):
         transport = getattr(getattr(self, port), "_transport", None)
         if transport is None:
             return lambda: None
-        return transport.subscribe(callback)  # type: ignore[no-any-return]
+        return cast("Callable[[], None]", transport.subscribe(callback))
 
     def _collect_topics(self) -> dict[str, str]:
         # goal is published from Python only; the native refuses ports it doesn't declare
