@@ -41,8 +41,7 @@ pub struct Config {
     port_min: i64,
     #[validate(range(min = 1, max = 65535))]
     port_max: i64,
-    /// Datagrams shorter than this (UDP header included) are dropped in the kernel: RTPS heartbeats and acks
-    /// (132 bytes) and yesense_node's other 228-byte messages are smaller than an Imu sample (472).
+    /// Shorter datagrams (UDP header included) are dropped in the kernel: heartbeats/acks (132 B) and yesense_node's 228 B messages, under an Imu sample (472).
     #[validate(range(min = 0, max = 65535))]
     min_udp_bytes: i64,
     /// The frame the samples are published in, and its parent.

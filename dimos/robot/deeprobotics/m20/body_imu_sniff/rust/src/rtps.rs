@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Just enough RTPS to pull one participant's sensor_msgs/Imu samples out of captured UDP payloads: DATA
-//! submessages, the SPDP participant name, and the CDR Imu layout.
+//! Just enough RTPS (DATA submessages, the SPDP participant name, the CDR Imu layout) to pull one participant's Imu samples out of captured UDP.
 
 use std::collections::HashMap;
 
@@ -233,8 +232,7 @@ pub fn decode_imu_data(payload: &[u8]) -> Option<[f32; 3]> {
     Some([f(16)?, f(20)?, f(24)?])
 }
 
-/// Learns the named participant's GUID prefix from its SPDP announcements, then yields each of its Imu samples once
-/// (a sample sent to several readers arrives once per reader).
+/// Learns the named participant's GUID prefix from SPDP, then yields each Imu sample once (one sent to several readers arrives once per reader).
 #[derive(Debug)]
 pub struct Sniffer {
     participant: String,

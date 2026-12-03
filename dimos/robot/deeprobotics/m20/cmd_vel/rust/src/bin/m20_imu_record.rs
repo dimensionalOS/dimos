@@ -12,15 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Records the body IMU rl_deploy reads (yesense's rt/IMU_DATA, drdds ImuData, 200 Hz) for a replay: a best-effort,
-//! volatile reader (it writes nothing, never acknowledges, and the writer resends nothing to it), one line per sample:
-//!
-//!   receive_unix_ns frame_id sec nsec roll pitch yaw omega_x omega_y omega_z acc_x acc_y acc_z
-//!
-//! the floats as Rust prints them (they read back bit for bit); it stops after --seconds or on SIGTERM / SIGINT. On the AOS board beside rl_deploy (rustdds has no shared
-//! memory, so yesense's Fast-DDS sends this reader UDP, which the recording's tcpdump also sees).
-//!
-//!   m20_imu_record --out imu.txt [--seconds 3600] [--domain 0] [--depth 64] [--flush-every 2000]
+//! Records rt/IMU_DATA (what rl_deploy reads) on AOS as a best-effort reader that sends nothing, one bit-exact line per sample: receive_unix_ns frame_id sec nsec roll pitch yaw omega_xyz acc_xyz.
 
 #![cfg_attr(
     not(test),

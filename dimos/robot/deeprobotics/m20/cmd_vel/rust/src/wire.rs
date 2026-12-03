@@ -63,8 +63,7 @@ pub struct MotionInfo {
     pub remain_mile: f32,
 }
 
-/// `dr_msgs::msg::ImuData` (`drdds::msg::dds_::ImuData_`): the body IMU on IMU_DATA (yesense, 200 Hz), roll / pitch /
-/// yaw in degrees, gyro rad/s, accelerometer m/s^2, the stamp the driver's.
+/// `dr_msgs::msg::ImuData`: the body IMU on IMU_DATA (yesense, 200 Hz): roll/pitch/yaw deg, gyro rad/s, accel m/s^2, the driver's stamp.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct ImuData {
     pub header: Header,

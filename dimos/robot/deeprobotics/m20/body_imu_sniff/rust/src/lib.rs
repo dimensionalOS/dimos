@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The M20's body IMU sniffed passively off the vendor yesense_node's DDS samples (receive-only raw capture: no
-//! DDS participant, nothing sent, the serial port untouched).
+//! The M20's body IMU sniffed passively off yesense_node's DDS samples (raw receive-only capture, serial port untouched).
 
 #![cfg_attr(
     not(test),

@@ -12,12 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Receive-only raw captures (AF_PACKET) of RTPS datagrams on one interface, filtered in the kernel. They copy frames
-//! as tcpdump does: the vendor's sockets still get every datagram, and nothing is ever sent.
-//!
-//! Fast-DDS sends every SPDP announcement to the domain's multicast port (7400 for domain 0) as well as to each
-//! peer's even metatraffic port, and user data to odd ports (7411 + 2n). So one capture takes the multicast port to
-//! learn the participant's GUID prefix, and the other takes odd-port datagrams from that prefix only.
+//! Receive-only AF_PACKET captures (as tcpdump, nothing sent): one on Fast-DDS's SPDP multicast port learns the participant's GUID prefix, one takes its user data on odd ports (7411 + 2n).
 
 use std::ffi::CString;
 use std::io;
@@ -236,8 +231,7 @@ fn check(result: libc::c_int) -> io::Result<()> {
     }
 }
 
-/// Blocks until one of `captures` has a datagram or an error to report (a recv then returns it), or `timeout`
-/// passes (None: no timeout); returns their readiness in order, retrying on EINTR.
+/// Blocks until a capture has a datagram or error (None: no timeout), retrying on EINTR; returns each one's readiness.
 pub fn wait_readable<const N: usize>(
     captures: [&Capture; N],
     timeout: Option<Duration>,
@@ -438,7 +432,7 @@ mod tests {
             fd: ends[0],
             buffer: Vec::new(),
         };
-        let ready = wait_readable([&hung_up], Some(Duration::from_secs(5))).unwrap();
+        let ready = wait_readable([&hung_up], Some(Duration::ZERO)).unwrap();
         assert_eq!(ready, [true]);
     }
 
