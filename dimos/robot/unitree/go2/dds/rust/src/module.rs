@@ -27,8 +27,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::builtin_interfaces::Time as VideoTime;
 use crate::clock::HostClock;
+use crate::lcm_msgs::builtin_interfaces::Time as VideoTime;
 use crate::lcm_msgs::control_msgs::{DynamicJointState, InterfaceValue};
 use crate::lcm_msgs::foxglove_msgs::CompressedVideo;
 use crate::lcm_msgs::geometry_msgs::{
