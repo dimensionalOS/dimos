@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! m20_shadow: the controller in dry-run beside rl_deploy. It reads rl_deploy's joint frames from the ecan_tap.so
-//! shim's live stream, the IMU and commands off DDS, and rl_deploy's journal, and logs what it would send next to
-//! what rl_deploy sent, every cycle. Built without the "ecan" feature: no motor-bus transport is compiled in, and a
-//! seccomp filter makes every send / write on its sockets fail.
-//!
-//!   m20_shadow --config m20_controller.toml --shadow shadow.toml [--policies DIR]          (live, on AOS)
-//!   m20_shadow --config m20_controller.toml --shadow shadow.toml --session DIR --log DIR  (a recorded session)
+//! m20_shadow: the controller in dry-run beside rl_deploy, logging what it would send next to what rl_deploy sent.
 
 #![cfg_attr(
     not(test),
@@ -59,10 +53,9 @@ fn realtime_now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-#[cfg(target_os = "linux")]
 /// Pin every thread (they inherit it) to the configured CPUs and lower the priority.
+#[cfg(target_os = "linux")]
 fn place(scfg: &ShadowConfig) -> Result<()> {
-    #[cfg(target_os = "linux")]
     unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
         for &c in &scfg.cpus {
@@ -75,8 +68,6 @@ fn place(scfg: &ShadowConfig) -> Result<()> {
             bail!("setpriority: {}", std::io::Error::last_os_error());
         }
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = scfg;
     Ok(())
 }
 
@@ -87,6 +78,10 @@ fn cpu_seconds() -> f64 {
     let tv = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 * 1e-6;
     tv(u.ru_utime) + tv(u.ru_stime)
 }
+
+const USAGE: &str = "\
+m20_shadow --config m20_controller.toml --shadow shadow.toml [--policies DIR]          (live, on AOS)
+m20_shadow --config m20_controller.toml --shadow shadow.toml --session DIR --log DIR  (a recorded session)";
 
 struct Args {
     config: PathBuf,
@@ -119,7 +114,7 @@ fn parse_args() -> Result<Args> {
             "--session" => a.session = Some(value()?.into()),
             "--log" => a.log = Some(value()?.into()),
             "-h" | "--help" => {
-                println!("see the header of src/bin/m20_shadow.rs");
+                println!("{USAGE}");
                 std::process::exit(0);
             }
             other => bail!("unknown argument {other}"),
@@ -280,8 +275,12 @@ fn live(mut engine: Engine, map: Mapping, cfg: Config, scfg: ShadowConfig) -> Re
     }
     engine.drain(f64::INFINITY, true)?;
     engine.flush()?;
-    let _ = journal_child.kill();
-    let _ = journal_child.wait();
+    if let Err(e) = journal_child.kill() {
+        eprintln!("shadow: killing journalctl: {e}");
+    }
+    if let Err(e) = journal_child.wait() {
+        eprintln!("shadow: reaping journalctl: {e}");
+    }
     log_follower.stop();
     eprintln!("shadow: stopped");
     Ok(())
