@@ -64,9 +64,9 @@ _EXCLUDED_MODULE_NAMES = {
 
 def test_all_blueprints_is_current() -> None:
     folders = [root / REGISTRY.split(".")[1] for root in dimos_dirs()]
+    registries = _scan_for_blueprints(dimos_dirs())
     generated = {
-        path: _generate_registry_content(*registry)
-        for path, registry in _scan_for_blueprints(dimos_dirs()).items()
+        path: _generate_registry_content(*registry) for path, registry in registries.items()
     }
     current = {path: path.read_text() for folder in folders for path in folder.glob("*.py")}
 
@@ -100,15 +100,12 @@ def test_all_blueprints_is_current() -> None:
                 "Please commit the changes."
             )
 
-
-def test_merged_registry_holds_what_every_package_lists() -> None:
-    registries = _scan_for_blueprints(dimos_dirs()).values()
-
+    # The files are current, so the merged view has to hold what they list.
     assert merged.all_blueprints == {
-        name: path for blueprints, _ in registries for name, path in blueprints.items()
+        name: path for blueprints, _ in registries.values() for name, path in blueprints.items()
     }
     assert merged.all_modules == {
-        name: path for _, modules in registries for name, path in modules.items()
+        name: path for _, modules in registries.values() for name, path in modules.items()
     }
 
 

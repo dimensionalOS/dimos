@@ -17,10 +17,11 @@ from __future__ import annotations
 import sys
 
 import pytest
+import typer
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
 from dimos.robot.all_blueprints import all_blueprints
-from dimos.robot.get_all_blueprints import get_by_name, get_by_name_or_exit
+from dimos.robot.get_all_blueprints import MissingPackageError, get_by_name, get_by_name_or_exit
 
 
 def test_resolve_string_blueprint():
@@ -69,3 +70,47 @@ def test_registry_preserves_unresolved_choices(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setitem(all_blueprints, "test-mapping", f"{__name__}:mapping")
 
     assert lookup("test-mapping") is mapping
+
+
+@pytest.fixture
+def blueprint_importing(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Registers a blueprint whose file imports the given module, and returns its name."""
+
+    def register(imported: str) -> str:
+        (tmp_path / "blueprint_file.py").write_text(f"import {imported}\n")
+        monkeypatch.syspath_prepend(tmp_path)
+        monkeypatch.setitem(all_blueprints, "test-robot", "blueprint_file:blueprint")
+        return "test-robot"
+
+    return register
+
+
+def test_missing_package_is_named(blueprint_importing) -> None:
+    name = blueprint_importing("dimos.agents.not_there")
+
+    with pytest.raises(MissingPackageError) as error:
+        get_by_name(name)
+
+    assert str(error.value) == "blueprint test-robot needs dimos-agents: pip install dimos-agents"
+    assert error.value.name == "dimos.agents.not_there"
+
+
+def test_missing_package_is_printed_on_exit(blueprint_importing, capsys) -> None:
+    name = blueprint_importing("dimos.agents.not_there")
+
+    with pytest.raises(typer.Exit):
+        get_by_name_or_exit(name)
+
+    assert (
+        "blueprint test-robot needs dimos-agents: pip install dimos-agents"
+        in capsys.readouterr().err
+    )
+
+
+def test_missing_third_party_module_is_not_a_missing_package(blueprint_importing) -> None:
+    name = blueprint_importing("not_installed_here")
+
+    with pytest.raises(ModuleNotFoundError) as error:
+        get_by_name(name)
+
+    assert not isinstance(error.value, MissingPackageError)
