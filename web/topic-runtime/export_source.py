@@ -48,7 +48,7 @@ def export(output: Path) -> None:
         # and filesystem permissions cannot affect the source build.
         project = tomllib.loads((PROJECT / "pyproject.toml").read_text())
         includes = project["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
-        # relay/build_runtime.ts reads the Deno pin from the one folder that holds it.
+        # One dimos folder holds the Deno pin that relay/build_runtime.ts reads.
         (deno_pin,) = [
             f"{folder}/utils/deno.py"
             for folder in PACKAGE_DIRS
