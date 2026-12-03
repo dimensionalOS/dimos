@@ -83,7 +83,7 @@ def test_unset_gossip_pools_with_its_resolved_value(zenoh_defaults):
 def test_zenoh_knows_every_key_we_write():
     """Zenoh rejects an unknown config key, so a typo in ZENOH_KEYS fails here."""
     config = zenoh.Config()
-    wire = ZenohConfig().to_wire()
+    wire = ZenohConfig(shm=False).to_wire()
     assert set(wire) == set(ZENOH_KEYS)
     for name, value in wire.items():
         config.insert_json5(ZENOH_KEYS[name], json.dumps(value))
