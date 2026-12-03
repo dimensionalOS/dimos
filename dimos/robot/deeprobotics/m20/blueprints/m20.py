@@ -158,6 +158,8 @@ def m20_relocalization(
         # coarse enough that a robot that roams the office keeps ~10k points, not ~500k (a global search in seconds, not minutes)
         live_voxel_m=0.2,
         match_radius_m=15.0,
+        # dimSLAM poses come about once a sweep: two sweeps of slack, so a cloud that lands before its own pose still finds the last one
+        scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
         # a lost fix keeps refining by ICP and never falls back to a whole-premap search: that search pegged 4 GOS cores
         global_after_refusals=0,
         attempt_after_frames=attempt_after_frames or [],
