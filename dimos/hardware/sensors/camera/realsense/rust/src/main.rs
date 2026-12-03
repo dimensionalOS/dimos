@@ -58,6 +58,9 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(1);
 const OPTICAL_ROTATION: [f64; 4] = [-0.5, 0.5, -0.5, 0.5];
 // lcm-gen fingerprint of sensor_msgs.ImuInfo; it has no generated bindings.
 const IMU_INFO_FINGERPRINT: u64 = 0xe6aa5563f2a33280;
+// REP-118 depth units: 16UC1 carries millimetres; any other DepthUnits converts to 32FC1 metres.
+const MM_DEPTH_SCALE: f32 = 0.001;
+const DEPTH_SCALE_EPSILON: f32 = 1e-6;
 
 // ---- config, field for field with RealSenseCameraConfig ----
 
@@ -208,7 +211,6 @@ struct CameraInfos {
     depth: Option<CameraInfo>,
     infra1: Option<CameraInfo>,
     infra2: Option<CameraInfo>,
-    depth_scale: f32,
 }
 
 #[derive(Clone)]
@@ -375,6 +377,15 @@ fn with_ts(info: &CameraInfo, ts: f64) -> CameraInfo {
     out
 }
 
+fn frame_bytes<K>(frame: &ImageFrame<K>) -> &[u8] {
+    unsafe {
+        std::slice::from_raw_parts(
+            frame.get_data() as *const _ as *const u8,
+            frame.get_data_size(),
+        )
+    }
+}
+
 fn image<K>(
     frame: &ImageFrame<K>,
     encoding: &str,
@@ -382,12 +393,6 @@ fn image<K>(
     frame_id: &str,
     ts: f64,
 ) -> Image {
-    let data = unsafe {
-        std::slice::from_raw_parts(
-            frame.get_data() as *const _ as *const u8,
-            frame.get_data_size(),
-        )
-    };
     Image {
         header: header(frame_id, ts),
         height: frame.height() as i32,
@@ -395,7 +400,51 @@ fn image<K>(
         encoding: encoding.to_string(),
         is_bigendian: 0,
         step: (frame.width() * bytes_per_pixel) as i32,
-        data: data.to_vec(),
+        data: frame_bytes(frame).to_vec(),
+    }
+}
+
+fn is_millimetres(depth_scale: f32) -> bool {
+    (depth_scale - MM_DEPTH_SCALE).abs() < DEPTH_SCALE_EPSILON
+}
+
+fn depth_metres(raw: &[u8], depth_scale: f32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len() * 2);
+    for &pair in raw.as_chunks::<2>().0 {
+        let metres = u16::from_le_bytes(pair) as f32 * depth_scale;
+        out.extend_from_slice(&metres.to_le_bytes());
+    }
+    out
+}
+
+fn depth_image_from_raw(
+    raw: &[u8],
+    width: i32,
+    height: i32,
+    frame_id: &str,
+    ts: f64,
+    depth_scale: f32,
+) -> Image {
+    if is_millimetres(depth_scale) {
+        Image {
+            header: header(frame_id, ts),
+            height,
+            width,
+            encoding: "16UC1".to_string(),
+            is_bigendian: 0,
+            step: width * 2,
+            data: raw.to_vec(),
+        }
+    } else {
+        Image {
+            header: header(frame_id, ts),
+            height,
+            width,
+            encoding: "32FC1".to_string(),
+            is_bigendian: 0,
+            step: width * 4,
+            data: depth_metres(raw, depth_scale),
+        }
     }
 }
 
@@ -593,16 +642,25 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
     }
 
     // The IR imagers are the depth sensor, and it owns the emitter option.
-    let mut depth_scale = 0.001f32;
+    let mut depth_scale = MM_DEPTH_SCALE;
     if cfg.stream_depth() || cfg.enable_infrared {
         let sensors = pipeline.profile().device().sensors();
         if let Some(mut depth_sensor) = sensors
             .into_iter()
             .find(|s| s.extension() == Rs2Extension::DepthSensor)
         {
-            depth_scale = depth_sensor
-                .get_option(Rs2Option::DepthUnits)
-                .unwrap_or(depth_scale);
+            if cfg.stream_depth() {
+                match depth_sensor.get_option(Rs2Option::DepthUnits) {
+                    Some(scale) if scale.is_finite() && scale > 0.0 => {
+                        depth_scale = scale;
+                    }
+                    other => {
+                        tracing::warn!(
+                            "RealSense DepthUnits unavailable or invalid ({other:?}); assuming {MM_DEPTH_SCALE} m/step"
+                        );
+                    }
+                }
+            }
             if depth_sensor.supports_option(Rs2Option::EmitterEnabled) {
                 let _ = depth_sensor.set_option(
                     Rs2Option::EmitterEnabled,
@@ -610,6 +668,14 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
                 );
             }
         }
+    }
+    if cfg.stream_depth() {
+        let encoding = if is_millimetres(depth_scale) {
+            "16UC1"
+        } else {
+            "32FC1"
+        };
+        tracing::info!("RealSense depth: {depth_scale} m/step, encoding {encoding}");
     }
     if cfg.stream_color() {
         let sensors = pipeline.profile().device().sensors();
@@ -686,7 +752,6 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
         depth: depth_info,
         infra1: infra1_info,
         infra2: infra2_info,
-        depth_scale,
     });
 
     // Place every imager below camera_link, which sits on the depth imager.
@@ -805,7 +870,14 @@ fn capture_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs) {
             let _ = handle.block_on(outs.color_image.publish(img));
         }
         let depth_img = match (&depth, depth_ts) {
-            (Some(frame), Some(ts)) => Some(image(frame, "16UC1", 2, &depth_frame_id, ts)),
+            (Some(frame), Some(ts)) => Some(depth_image_from_raw(
+                frame_bytes(frame),
+                frame.width() as i32,
+                frame.height() as i32,
+                &depth_frame_id,
+                ts,
+                depth_scale,
+            )),
             _ => None,
         };
         if let (Some(img), true) = (&depth_img, cfg.enable_depth) {
@@ -919,14 +991,14 @@ fn pointcloud_thread(cfg: &Config, shared: &Shared, handle: &Handle, outs: &Outs
         // Copy out under the locks and release them before any work or sleep;
         // the capture thread takes both, and a std Mutex is not fair.
         let rgbd = shared.latest_rgbd.lock().unwrap().clone();
-        let infos = shared
+        let info = shared
             .infos
             .lock()
             .unwrap()
             .as_ref()
-            .map(|i| (i.color.clone(), i.depth_scale));
-        if let (Some(rgbd), Some((Some(info), depth_scale))) = (rgbd, infos) {
-            let cloud = rgbd_to_cloud(&rgbd, &info, depth_scale, stride, cfg.depth_trunc_m);
+            .and_then(|i| i.color.clone());
+        if let (Some(rgbd), Some(info)) = (rgbd, info) {
+            let cloud = rgbd_to_cloud(&rgbd, &info, stride, cfg.depth_trunc_m);
             let _ = handle.block_on(outs.pointcloud.publish(&cloud));
         }
         std::thread::sleep(period.saturating_sub(tick.elapsed()));
@@ -961,26 +1033,24 @@ fn empty_cloud(header: &Header) -> PointCloud2 {
     }
 }
 
-fn rgbd_to_cloud(
-    rgbd: &Rgbd,
-    info: &CameraInfo,
-    depth_scale: f32,
-    stride: usize,
-    depth_trunc_m: f32,
-) -> PointCloud2 {
+fn rgbd_to_cloud(rgbd: &Rgbd, info: &CameraInfo, stride: usize, depth_trunc_m: f32) -> PointCloud2 {
     let (fx, fy) = (info.K[0] as f32, info.K[4] as f32);
     let (cx, cy) = (info.K[2] as f32, info.K[5] as f32);
     let (w, h) = (rgbd.depth.width as usize, rgbd.depth.height as usize);
     let rgb = &rgbd.color.data;
-    if rgb.len() != w * h * 3 || rgbd.depth.data.len() != w * h * 2 {
+    let is_f32 = rgbd.depth.encoding == "32FC1";
+    let bytes_per_pixel = if is_f32 { 4 } else { 2 };
+    if rgb.len() != w * h * 3 || rgbd.depth.data.len() != w * h * bytes_per_pixel {
         // Unaligned depth, or streams at different resolutions.
         static WARNED: AtomicBool = AtomicBool::new(false);
         if !WARNED.swap(true, Ordering::Relaxed) {
             tracing::warn!(
-                "RealSense pointcloud needs color and depth at one resolution; got color {} bytes, depth {}x{}",
+                "RealSense pointcloud needs color and depth at one resolution; got color {} bytes, depth {}x{} ({}, {} bytes)",
                 rgb.len(),
                 rgbd.depth.width,
-                rgbd.depth.height
+                rgbd.depth.height,
+                rgbd.depth.encoding,
+                rgbd.depth.data.len()
             );
         }
         return empty_cloud(&rgbd.depth.header);
@@ -995,8 +1065,18 @@ fn rgbd_to_cloud(
     for v in (0..h).step_by(stride) {
         for u in (0..w).step_by(stride) {
             let i = v * w + u;
-            let z = u16::from_le_bytes([rgbd.depth.data[2 * i], rgbd.depth.data[2 * i + 1]]) as f32
-                * depth_scale;
+            let z = if is_f32 {
+                let o = 4 * i;
+                f32::from_le_bytes([
+                    rgbd.depth.data[o],
+                    rgbd.depth.data[o + 1],
+                    rgbd.depth.data[o + 2],
+                    rgbd.depth.data[o + 3],
+                ])
+            } else {
+                u16::from_le_bytes([rgbd.depth.data[2 * i], rgbd.depth.data[2 * i + 1]]) as f32
+                    * MM_DEPTH_SCALE
+            };
             if z <= 0.0 || z > depth_trunc_m {
                 continue;
             }
@@ -1411,6 +1491,113 @@ mod tests {
         assert_eq!(bytes.len(), 8 + msg.header.encoded_size() + 40);
         assert_eq!(&bytes[bytes.len() - 8..], &5.0f64.to_be_bytes());
     }
+
+    #[test]
+    fn depth_image_uses_rep118_units() {
+        let raw: Vec<u8> = [0u16, 1000u16]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+
+        let metres = depth_metres(&raw, 0.0001);
+        let decoded: Vec<f32> = metres
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| f32::from_le_bytes(b))
+            .collect();
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(decoded[0], 0.0);
+        assert!((decoded[1] - 0.1).abs() < 1e-6);
+
+        let mm = depth_image_from_raw(&raw, 2, 1, "cam", 1.0, 0.001);
+        assert_eq!(mm.encoding, "16UC1");
+        assert_eq!(mm.step, 4);
+        assert_eq!(mm.data, raw);
+
+        let near_mm = depth_image_from_raw(&raw, 2, 1, "cam", 1.0, 0.001 + 1e-7);
+        assert_eq!(near_mm.encoding, "16UC1");
+        assert_eq!(near_mm.step, 4);
+
+        let d405 = depth_image_from_raw(&raw, 2, 1, "cam", 1.0, 0.0001);
+        assert_eq!(d405.encoding, "32FC1");
+        assert_eq!(d405.step, 8);
+        assert_eq!(d405.data, metres);
+    }
+
+    #[test]
+    fn rgbd_to_cloud_matches_between_16uc1_and_32fc1() {
+        let (w, h) = (2i32, 2i32);
+        let color = Image {
+            header: header("cam", 1.0),
+            height: h,
+            width: w,
+            encoding: "rgb8".into(),
+            is_bigendian: 0,
+            step: w * 3,
+            data: vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
+        };
+        let raw_mm: Vec<u8> = [0u16, 1000, 2500, 6000]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let raw_d405: Vec<u8> = [0u16, 10000, 25000, 60000]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let info = camera_info(
+            &Rs2Intrinsics(realsense_sys::rs2_intrinsics {
+                width: w,
+                height: h,
+                ppx: 1.0,
+                ppy: 1.0,
+                fx: 500.0,
+                fy: 500.0,
+                model: realsense_sys::rs2_distortion_RS2_DISTORTION_NONE,
+                coeffs: [0.0; 5],
+            }),
+            "cam",
+        );
+
+        let cloud_16 = rgbd_to_cloud(
+            &Rgbd {
+                color: color.clone(),
+                depth: depth_image_from_raw(&raw_mm, w, h, "cam", 1.0, 0.001),
+            },
+            &info,
+            1,
+            5.0,
+        );
+        let cloud_32 = rgbd_to_cloud(
+            &Rgbd {
+                color,
+                depth: depth_image_from_raw(&raw_d405, w, h, "cam", 1.0, 0.0001),
+            },
+            &info,
+            1,
+            5.0,
+        );
+
+        assert_eq!(cloud_16.width, 2);
+        assert_eq!(cloud_32.width, 2);
+        assert_eq!(cloud_16.data.len(), 32);
+        assert_eq!(cloud_32.data.len(), 32);
+        for (a, b) in cloud_16
+            .data
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .zip(cloud_32.data.as_chunks::<16>().0)
+        {
+            for coord in 0..3 {
+                let o = coord * 4;
+                let va = f32::from_le_bytes([a[o], a[o + 1], a[o + 2], a[o + 3]]);
+                let vb = f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+                assert!((va - vb).abs() < 1e-5);
+            }
+            assert_eq!(&a[12..16], &b[12..16]);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1460,7 +1647,7 @@ mod bench {
         info.header.frame_id = "f".into();
         for stride in [1usize, 2, 3] {
             let t = std::time::Instant::now();
-            let cloud = rgbd_to_cloud(&rgbd, &info, 0.001, stride, 5.0);
+            let cloud = rgbd_to_cloud(&rgbd, &info, stride, 5.0);
             let build = t.elapsed();
             let t = std::time::Instant::now();
             let bytes = cloud.encode();
