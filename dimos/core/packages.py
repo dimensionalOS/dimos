@@ -14,6 +14,8 @@
 
 """Ownership and direct sibling requirements for the planned Python distributions."""
 
+from importlib.metadata import PackageNotFoundError, version
+
 # Every package lists its blueprints and modules in a file of this folder, named after it.
 REGISTRY = "dimos.registry"
 
@@ -157,3 +159,11 @@ def owner(module: str) -> str | None:
             return MODULE_OWNERS[module]
         module = module.rpartition(".")[0]
     return None
+
+
+def installed_version(distribution: str | None) -> str | None:
+    """None when it is not installed. A bare checkout has no distribution at all."""
+    try:
+        return version(distribution) if distribution else None
+    except PackageNotFoundError:
+        return None

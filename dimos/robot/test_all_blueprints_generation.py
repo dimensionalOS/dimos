@@ -21,7 +21,7 @@ import subprocess
 
 import pytest
 
-from dimos.codebase_checks.sources import dimos_dirs
+from dimos.codebase_checks import sources
 from dimos.core.packages import REGISTRY, owner
 from dimos.robot import all_blueprints as merged
 from dimos.robot.get_all_blueprints import class_name_to_registry_key
@@ -64,8 +64,9 @@ _EXCLUDED_MODULE_NAMES = {
 
 
 def test_all_blueprints_is_current() -> None:
-    folders = [root / REGISTRY_FOLDER for root in dimos_dirs()]
-    registries = _scan_for_blueprints(dimos_dirs())
+    roots = sources.dimos_dirs()
+    folders = [root / REGISTRY_FOLDER for root in roots]
+    registries = _scan_for_blueprints(roots)
     generated = {
         path: _generate_registry_content(*registry) for path, registry in registries.items()
     }
@@ -234,26 +235,19 @@ def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
         for class_name in module_vars:
             all_modules[class_name_to_registry_key(class_name)] = f"{module_name}.{class_name}"
 
-    # Blueprints take priority when names collide (e.g. a pre-configured
-    # blueprint named "mid360" vs the raw Mid360 Module class).
-    blueprint_names = {name for blueprints, _ in registries.values() for name in blueprints}
-    for _, all_modules in registries.values():
-        for key in blueprint_names & set(all_modules):
-            del all_modules[key]
+    owners: dict[str, Path] = {}
+    for registry_file, (blueprints, modules) in registries.items():
+        for name in sorted(blueprints.keys() | modules.keys()):
+            if name in owners:
+                raise ValueError(
+                    f"Two packages define {name!r}: {owners[name].stem} and {registry_file.stem}"
+                )
+            owners[name] = registry_file
+        # A package's configured blueprint takes precedence over its raw module.
+        for name in blueprints.keys() & modules.keys():
+            del modules[name]
 
-    # The merged registry has one entry per name, so a second package cannot reuse one.
-    for index, kind in enumerate(("blueprint", "module")):
-        owners: dict[str, Path] = {}
-        for registry_file, registry in registries.items():
-            for name in registry[index]:
-                if name in owners:
-                    raise ValueError(
-                        f"Two packages define the {kind} {name!r}: "
-                        f"{owners[name].stem} and {registry_file.stem}"
-                    )
-                owners[name] = registry_file
-
-    return {path: registry for path, registry in registries.items() if any(registry)}
+    return registries
 
 
 def _generate_registry_content(
@@ -416,7 +410,10 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
     }
 
 
-def test_each_package_lists_its_own_names_next_to_its_files(tmp_path: Path) -> None:
+def test_each_package_lists_its_own_names_next_to_its_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sources, "DIMOS_PROJECT_ROOT", tmp_path)
     root = tmp_path / "dimos"
     member = tmp_path / "python/dimos-mapping/dimos"
     for folder in (root / "robot/drone", root / "web", member / "mapping"):
@@ -427,7 +424,7 @@ def test_each_package_lists_its_own_names_next_to_its_files(tmp_path: Path) -> N
     (root / "web/server.py").write_text("class Server(Module): pass\n")
     (member / "mapping/voxels.py").write_text("voxels = Camera.blueprint()\n")
 
-    assert _scan_for_blueprints([root, member]) == {
+    assert _scan_for_blueprints(sources.dimos_dirs()) == {
         root / "registry/drone.py": (
             {"camera": "dimos.robot.drone.camera:camera", "fly": "dimos.robot.drone.camera:fly"},
             {},
@@ -437,11 +434,12 @@ def test_each_package_lists_its_own_names_next_to_its_files(tmp_path: Path) -> N
     }
 
 
-def test_a_name_that_two_packages_define_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("control_entry", ["shared = autoconnect()", "class Shared(Module): pass"])
+def test_a_name_that_two_packages_define_fails(tmp_path: Path, control_entry: str) -> None:
     root = tmp_path / "dimos"
-    for folder in ("mapping", "control"):
+    for folder, entry in (("mapping", "shared = autoconnect()"), ("control", control_entry)):
         (root / folder).mkdir(parents=True)
-        (root / folder / "blueprints.py").write_text("shared = autoconnect()\n")
+        (root / folder / "blueprints.py").write_text(entry)
 
     with pytest.raises(ValueError, match="'shared': control and mapping"):
         _scan_for_blueprints([root])

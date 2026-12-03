@@ -13,13 +13,16 @@
 # limitations under the License.
 
 import difflib
+from importlib import import_module
+from importlib.util import find_spec
 import re
+from types import ModuleType
 from typing import NoReturn
 
 import typer
 
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint
-from dimos.core.packages import owner
+from dimos.core.packages import REGISTRY, installed_version, owner
 from dimos.robot.all_blueprints import all_blueprints, all_modules
 from dimos.robot.external_blueprints import (
     ExternalBlueprintError,
@@ -45,7 +48,7 @@ class OptionalDependencyError(ImportError):
 
 
 class MissingPackageError(ModuleNotFoundError):
-    """A blueprint could not import because a dimos package is not installed."""
+    """A registry entry could not import because a dimos package is not installed."""
 
 
 def class_name_to_registry_key(class_name: str) -> str:
@@ -63,20 +66,26 @@ def _raise_unknown(name: str, candidates: list[str]) -> NoReturn:
     raise ValueError(msg)
 
 
+def _import_registered(module_path: str, entry: str) -> ModuleType:
+    try:
+        return import_module(module_path)
+    except ModuleNotFoundError as e:
+        package = owner(e.name or "")
+        if package is None or installed_version(package) is not None:
+            raise
+        # Source checkouts can provide the package without distribution metadata.
+        if find_spec(f"{REGISTRY}.{package.removeprefix('dimos-')}") is not None:
+            raise
+        raise MissingPackageError(
+            f"{entry} needs {package}: pip install {package}", name=e.name
+        ) from e
+
+
 def get_blueprint_by_name(name: str) -> Blueprint | MetaBlueprint:
     if name not in all_blueprints:
         _raise_unknown(name, list(all_blueprints.keys()))
     module_path, attr = all_blueprints[name].split(":")
-    try:
-        module = __import__(module_path, fromlist=[attr])
-    except ModuleNotFoundError as e:
-        # The import stops at the first module that is missing, so this is its package.
-        package = owner(e.name or "")
-        if package is None:
-            raise
-        raise MissingPackageError(
-            f"blueprint {name} needs {package}: pip install {package}", name=e.name
-        ) from e
+    module = _import_registered(module_path, f"blueprint {name}")
     return getattr(module, attr)  # type: ignore[no-any-return]
 
 
@@ -99,7 +108,7 @@ def get_module_by_name(name: str) -> Blueprint:
     if name not in all_modules:
         _raise_unknown(name, list(all_modules.keys()))
     module_path, class_name = all_modules[name].rsplit(".", 1)
-    python_module = __import__(module_path, fromlist=[class_name])
+    python_module = _import_registered(module_path, f"module {name}")
     return getattr(python_module, class_name).blueprint()  # type: ignore[no-any-return]
 
 
@@ -130,23 +139,22 @@ def _exit_with_error(message: str) -> NoReturn:
 
 
 def get_by_name_or_exit(name: str) -> Blueprint | MetaBlueprint:
-    if name in all_blueprints:
-        try:
-            return get_blueprint_by_name(name)
-        except MissingPackageError as exc:
-            _exit_with_error(str(exc))
-    elif name in all_modules:
-        return get_module_by_name(name)
-    elif is_namespaced_blueprint_name(name):
-        try:
-            return resolve_external_blueprint_by_name(name)
-        except ExternalBlueprintError as exc:
-            _exit_with_error(str(exc))
-    else:
+    if (
+        name not in all_blueprints
+        and name not in all_modules
+        and not is_namespaced_blueprint_name(name)
+    ):
         _fail_or_exit(name, all_names)
+    try:
+        return get_by_name(name)
+    except (MissingPackageError, ExternalBlueprintError) as exc:
+        _exit_with_error(str(exc))
 
 
 def get_module_by_name_or_exit(name: str) -> Blueprint:
     if name not in all_modules:
         _fail_or_exit(name, list(all_modules.keys()))
-    return get_module_by_name(name)
+    try:
+        return get_module_by_name(name)
+    except MissingPackageError as exc:
+        _exit_with_error(str(exc))
