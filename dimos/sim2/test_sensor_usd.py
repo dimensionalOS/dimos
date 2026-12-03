@@ -20,7 +20,7 @@ import pytest
 
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import HardwareModule
-from dimos.robot.assets.usd_utils.frames import usd_frame_names
+from dimos.utils.usd_utils.frames import usd_frame_names
 
 pytest.importorskip("pxr")
 

@@ -21,8 +21,8 @@ import posixpath
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.msgs.files.File import File
-from dimos.robot.assets.usd_utils.assets import publish_usd_assets
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.assets import publish_usd_assets
 
 logger = setup_logger()
 

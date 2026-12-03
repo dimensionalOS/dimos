@@ -36,9 +36,6 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.assets.usd_utils.frames import usd_frame_pose
-from dimos.robot.assets.usd_utils.lfs import pull_model_assets
-from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.sim2.mujoco.drives import usd_drives
 from dimos.sim2.sim import (
     JointCommand,
@@ -48,6 +45,9 @@ from dimos.sim2.sim import (
     world_action,
 )
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.frames import usd_frame_pose
+from dimos.utils.usd_utils.lfs import pull_model_assets
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 logger = setup_logger()
 

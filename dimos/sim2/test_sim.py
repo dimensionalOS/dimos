@@ -27,7 +27,6 @@ pytest.importorskip("pxr")
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2.scene import LOGISTICS, TOY, Logistics
 from dimos.sim2.sim import (
     HardwareSpec,
@@ -43,6 +42,7 @@ from dimos.sim2.sim import (
     sim,
     validate,
 )
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 # The logistics room's frame a dog mounts on, and so the dog's namespace.
 _SPOT = "logistics/dog"
