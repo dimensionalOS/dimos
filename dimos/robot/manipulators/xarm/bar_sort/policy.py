@@ -218,10 +218,16 @@ def slot_of(n):
     return SLOT_Y[n % len(SLOT_Y)], n // len(SLOT_Y)
 
 
+def layer_lift(n):
+    """Release height above the first layer for the n-th bar of a row; capped past a full row."""
+    return min(slot_of(n)[1] * LAYER_H, PLACE_TIP_MAX - PLACE_TIP_MIN)
+
+
 PLACE_TIP_MIN = 0.030  # lowest release: floor wires at z ~0.005, bar bottom ~1.5 cm above them
 LAYERS = 5  # bars per slot, stacked: 15 a row is full (user, 12-03); 5th layer releases at ~11.8 cm, inside the above_baskets cut
 LAYER_H = 0.022  # release this much higher per layer below: a bar lies ~2 cm high
 CAP = len(SLOT_Y) * LAYERS  # bars per row
+PLACE_TIP_MAX = 0.14  # past a full row: release no higher than this, onto the pile (12-03)
 COLOUR_MATCH = 35.0  # Lab distance for "same type"
 
 LOG = DATA / "runs" / time.strftime("%Y%m%d-%H%M%S")
@@ -1378,7 +1384,12 @@ class Policy:
                 return i, (ROW_X[i], SLOT_Y[0])
         open_rows = sorted((r["n"], i) for i, r in self.rows.items() if r["n"] < CAP)
         if not open_rows:
-            return None
+            # 12-03 (user): full rows never stop the sort while bars are left: its own row
+            # first, else the least filled, stacked on the pile
+            own = [i for i, r in self.rows.items() if r.get("label") == label]
+            i = own[0] if own else min((r["n"], i) for i, r in self.rows.items())[1]
+            self.log(step="past_full", label=label, row=i, n=self.rows[i]["n"])
+            return i, (ROW_X[i], slot_of(self.rows[i]["n"])[0])
         i = open_rows[0][1]
         self.log(step="overflow", label=label, row=i)
         return i, (ROW_X[i], slot_of(self.rows[i]["n"])[0])
@@ -1462,7 +1473,8 @@ class Policy:
         self.rec["place_shift"] = [round(dx, 3), round(dy, 3), round(math.degrees(pyaw))]
         floor = bar["floor"]
         base_tip = max(floor + PLACE_CLEAR + BAR_T - (bar["top"] - bar["tip"]), PLACE_TIP_MIN)
-        place_tip = base_tip + slot_of(self.rows[row]["n"])[1] * LAYER_H
+        place_tip = base_tip + layer_lift(self.rows[row]["n"])
+        n_start = self.rows[row]["n"]
         # the target bar and the finger strips leave the planner's map while we grasp it
         self.run_refused = []  # a grasp moves the pile: earlier refusals may no longer hold
         if not bar.pop("cut_live", False):
@@ -1584,11 +1596,11 @@ class Policy:
             if True:
                 self.log(step="place_blocked", row=row, slot=self.rows[row]["n"], err=str(e)[:160])
                 self.rows[row]["n"] += 1  # leave that slot empty, take the next one
-                if self.rows[row]["n"] >= CAP:
+                if self.rows[row]["n"] - n_start >= len(SLOT_Y):
                     # never let go above the basket: that is a drop. Stop holding it.
                     raise MotionError("no slot in this row is reachable", e)
-                sy, layer = slot_of(self.rows[row]["n"])
-                sx, place_tip = ROW_X[row], base_tip + layer * LAYER_H
+                sy = slot_of(self.rows[row]["n"])[0]
+                sx, place_tip = ROW_X[row], base_tip + layer_lift(self.rows[row]["n"])
         grip_at_place = 0.0 if self.dry else self.opening()
         in_hand = self.dry or grip_at_place > EMPTY_GRIP
         # 12-02 speed: a few mm open frees the bar; no need to wait for the full opening

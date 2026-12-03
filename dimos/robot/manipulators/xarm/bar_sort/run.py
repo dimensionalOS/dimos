@@ -24,12 +24,10 @@ from dimos.manipulation.sdk import MotionError
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.robot.manipulators.xarm.bar_sort.policy import (
-    CAP,
     LOG,
     MAX_NUDGES,
     OBS_POSE,
     RESULTS,
-    ROW_X,
     ArmStoppedError,
     Policy,
 )
@@ -182,9 +180,6 @@ def main():
         if res == "placed":
             fresh_try = False
             p.n_placed += 1
-        if all(r["n"] >= CAP for r in p.rows.values()) and len(p.rows) == len(ROW_X):
-            p.log(step="sort_basket_full")
-            break
         if res == "full" or empties >= 2:
             break
         if a.dry:
