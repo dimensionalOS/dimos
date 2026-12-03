@@ -12,25 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! reflective_column_node (NOS /opt/robot/share/charge_manager/bin, decompiled) on one sweep, step for step as its
-//! ProcessPointCloudData does it, in its float types:
-//!
-//! 1. ReciAndTransformPoints: the vendor driver's base_link points (its f64 transform of the lidar's, as f32) with
-//!    intensity above 230, in a box and a +-45 deg sector ahead; then a VoxelGrid of 1 cm and, on 20 points or more, a
-//!    RadiusOutlierRemoval ([`super::pcl`]: PCL 1.10's, point order and float sums as it has them).
-//! 2. PointsCloudClustering: Euclidean clusters of 5 cm, 30 points or more; FilterReflectiveColumn keeps those taller
-//!    than 1.8 x their width (z / y extent).
-//! 3. FindTargetRefleColu: the pair of posts whose centroids are nearest 0.4 m apart (within 0.18, 60-120 deg off the x
-//!    axis), the most lateral when several are found; FilterOutSuctionPoints keeps each post's points in front of its
-//!    centroid within 2 cm (y) / 8 cm (z) of it; CalculateCenter: their centroid, x pushed 0.045 x sin|atan2f(x, y)|.
-//! 4. calculateLidarPosition: base_link's position in the posts' frame (origin their midpoint, y along the low-y post
-//!    to the high-y one) and the yaw atan2(dx, dy) of that line: the pose reflective_column_node logs as "一次计算--雷达
-//!    位置" and its output stage ([`super::vendor::ReflectorFilter`], the docking's) filters and publishes.
-//!
-//! atan2f / sinf are glibc 2.31's ([`super::libm`]). A post left empty by FilterOutSuctionPoints is a miss here; the
-//! binary reads uninitialised stack there (never in its logs). [`Detector`] turns the pose into the dock's [`DockPose`]
-//! in base_link, placed so charge_manager's inputs from it (docking's target_pose) are the vendor's. Checked against the
-//! vendor's logs by tests/reflective_column_replay.rs and against the real PCL / libm by tools/.
+//! reflective_column_node's per-sweep dock pose, decompiled step for step in its float types (an empty post is a miss).
 
 use super::config::{DetectorConfig, DockConfig};
 use super::DockPose;
@@ -70,8 +52,7 @@ impl Mount {
     }
 }
 
-/// The vendor lidar driver's transform (rs_driver ENABLE_TRANSFORM: translation x Rz(yaw) x Ry(pitch) x Rx(roll) from
-/// its f32 parameters, applied in f64, the result cast to f32).
+/// The vendor lidar driver's transform (rs_driver ENABLE_TRANSFORM: f32 parameters, f64 math, f32 result).
 #[derive(Debug, Clone, Copy)]
 pub struct DriverTransform {
     rotation: [[f64; 3]; 3],
@@ -178,8 +159,7 @@ fn post_center(cloud: &[pcl::Point], push: f64) -> [f64; 2] {
     [s.mul_add(push, c[0] as f64), c[1] as f64]
 }
 
-/// calculateLidarPosition(a, b) with z = 0 (its z terms vanish exactly): u = (a - b) / |a - b|, s = a + b; base_link at
-/// x = (-uy sx + ux sy) / 2, y = (-ux sx - uy sy) / 2.
+/// calculateLidarPosition(a, b), z = 0: u = (a - b) / |a - b|, s = a + b; at (-uy sx + ux sy, -ux sx - uy sy) / 2.
 fn lidar_position(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     let d = [a[0] - b[0], a[1] - b[1]];
     let n2 = d[1] * d[1] + d[0] * d[0];
@@ -417,8 +397,7 @@ mod tests {
         }
     }
 
-    /// A world of vertical cylinders (x, y, radius, intensity) and a back wall, swept by an Airy-like lidar on the
-    /// front mount: 96 beams over 0-90 deg of elevation about the spin axis, 0.2 deg azimuth, Gaussian range noise.
+    /// Vertical cylinders and a back wall swept by an Airy-like front lidar (96 beams, 0.2 deg, Gaussian noise).
     fn sweep(
         posts: &[([f64; 2], f64, f32)],
         wall_x: Option<f64>,
@@ -521,8 +500,7 @@ mod tests {
         assert!((up[2] - (1.0 - 0.013)).abs() < 1e-5, "{up:?}");
     }
 
-    /// reflective_column_node's log of 2026-11-20 16:36:16.732 (docked): its post centres give its position to the
-    /// log's 6 decimals.
+    /// reflective_column_node's docked log of 2026-11-20 16:36:16.732: post centres give its position to 6 decimals.
     #[test]
     fn the_position_from_two_centres_is_the_logged_one() {
         let (lo, hi) = ([0.754140, -0.199226], [0.763291, 0.168756]);
@@ -535,8 +513,7 @@ mod tests {
         assert!((yaw - 0.024864).abs() < 2e-6, "{yaw}");
     }
 
-    /// The dock's pose gives charge_manager (docking's target_pose: docked_x_m minus the robot's x out, -y, yaw) the
-    /// vendor's position plus pubPose's 0.76, as reflective_column_node publishes it.
+    /// The dock's pose gives charge_manager the vendor's position plus pubPose's 0.76, as the vendor publishes it.
     #[test]
     fn charge_managers_inputs_are_the_vendors() {
         let dock = dock_cfg();
@@ -555,8 +532,7 @@ mod tests {
         }
     }
 
-    /// Synthetic sweeps over distances, lateral offsets and dock yaws (1 cm range noise): the dock lands within the
-    /// vendor's centroid method's own error of the posts' axes.
+    /// Synthetic sweeps (1 cm noise) over distance, offset and yaw land within the vendor centroid method's own error.
     #[test]
     fn finds_the_dock_on_synthetic_sweeps() {
         let detector = Detector::new(&dock_cfg());

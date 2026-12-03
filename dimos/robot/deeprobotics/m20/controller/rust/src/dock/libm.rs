@@ -12,38 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The glibc 2.31 float functions reflective_column_node calls (Ubuntu 20.04 arm64 libm.so.6), as that build computes
-//! them: sysdeps/ieee754/flt-32 e_atan2f.c / s_atanf.c (fdlibm) and s_sinf.c, with the fused multiply-adds GCC put in
-//! (read from its disassembly). The platform's own atan2f / sinf differ by an ulp now and then, which moves a post's
-//! centre by ~3 nm and so flips a printed sixth decimal.
+//! glibc 2.31 arm64 atan2f / atanf / sinf bit for bit (the platform's differ by an ulp, flipping a logged decimal).
 
-#[allow(clippy::excessive_precision)] // fdlibm's table as glibc writes it; each literal rounds to the same f32
+// fdlibm's tables, each glibc literal written as the shortest decimal of the same f32
 const ATAN_HI: [f32; 4] = [
-    4.6364760399e-01,
-    7.8539812565e-01,
-    9.8279368877e-01,
-    1.5707962513e+00,
+    0.4636476,
+    f32::from_bits(0x3f490fda), // pi/4 less an ulp
+    0.9827937,
+    f32::from_bits(0x3fc90fda), // pi/2 less an ulp
 ];
-#[allow(clippy::excessive_precision)] // fdlibm's table as glibc writes it; each literal rounds to the same f32
-const ATAN_LO: [f32; 4] = [
-    5.0121582440e-09,
-    3.7748947079e-08,
-    3.4473217170e-08,
-    7.5497894159e-08,
-];
-#[allow(clippy::excessive_precision)] // fdlibm's table as glibc writes it; each literal rounds to the same f32
+const ATAN_LO: [f32; 4] = [5.0121582e-09, 3.7748947e-08, 3.4473217e-08, 7.5497894e-08];
 const AT: [f32; 11] = [
-    3.3333334327e-01,
-    -2.0000000298e-01,
-    1.4285714924e-01,
-    -1.1111110449e-01,
-    9.0908870101e-02,
-    -7.6918758452e-02,
-    6.6610731184e-02,
-    -5.8335702866e-02,
-    4.9768779427e-02,
-    -3.6531571299e-02,
-    1.6285819933e-02,
+    0.33333334,
+    -0.2,
+    0.14285715,
+    -0.111111104,
+    0.09090887,
+    -0.07691876,
+    0.06661073,
+    -0.058335703,
+    0.04976878,
+    -0.03653157,
+    0.01628582,
 ];
 
 /// s_atanf.c's __atanf.
@@ -108,13 +98,10 @@ pub fn atanf(x: f32) -> f32 {
 }
 
 /// e_atan2f.c's __ieee754_atan2f.
-#[allow(clippy::excessive_precision)] // e_atan2f.c's constants as written; each literal rounds to the same f32
 pub fn atan2f(y: f32, x: f32) -> f32 {
-    const PI_O_4: f32 = 7.8539818525e-01;
-    const PI_O_2: f32 = 1.5707963705e+00;
-    const PI: f32 = 3.1415927410e+00;
-    const PI_LO: f32 = -8.7422776573e-08;
-    const TINY: f32 = 1.0e-30;
+    use std::f32::consts::{FRAC_PI_2 as PI_O_2, FRAC_PI_4 as PI_O_4, PI};
+    const PI_LO: f32 = -8.742278e-08;
+    const TINY: f32 = 1e-30;
     let (hx, hy) = (x.to_bits() as i32, y.to_bits() as i32);
     let (ix, iy) = (hx & 0x7fffffff, hy & 0x7fffffff);
     if ix > 0x7f800000 || iy > 0x7f800000 {

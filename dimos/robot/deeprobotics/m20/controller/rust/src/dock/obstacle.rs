@@ -12,11 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! charge_manager's obstacle check (ObstacleDetection<PointXYZ>, obstacle_count_method = "grid"), on base_link points:
-//! LidarCloudSegmentation keeps z in [charge_pile_h - body height, lidar_z_max], x in [0, lidar_x_max] looking
-//! forward or [-lidar_x_max, 0] looking back, |y| <= lidar_y_max, outside the body box (|x| < lidar_x_min and |y| <
-//! lidar_y_min); ObstacleDistanceGrid counts them in grid_size cells (indices truncated toward zero) and gives the
-//! distance from (+-lidar_x_min, 0) to the centre of the nearest cell holding grid_occu_num or more.
+//! charge_manager's grid obstacle check on base_link points: distance to the nearest cell of grid_occu_num points.
 
 use std::collections::BTreeMap;
 
@@ -102,17 +98,17 @@ where
     nearest
 }
 
-/// The body height for the obstacle check (MotionInfo.height): base_link above the wheel axles, averaged over the legs
-/// (each leg's axle depth below its hip through hipy and knee, tilted out by hipx), plus the wheel radius.
+/// The obstacle check's body height: base_link above the wheel axles, averaged over the legs, plus the wheel radius.
 pub fn body_height(robot: &Robot, q: &[f64], wheel_radius: f64) -> f64 {
     let (l1, l2) = (robot.thigh_length, robot.shank_length);
-    let depth: f64 = (0..4)
+    let legs = q.len() / 4;
+    let depth: f64 = (0..legs)
         .map(|leg| {
             let (hipx, hipy, knee) = (q[4 * leg], q[4 * leg + 1], q[4 * leg + 2]);
             (l1 * hipy.cos() + l2 * (hipy + knee).cos()) * hipx.cos()
         })
         .sum::<f64>()
-        / 4.0;
+        / legs as f64;
     depth + wheel_radius
 }
 

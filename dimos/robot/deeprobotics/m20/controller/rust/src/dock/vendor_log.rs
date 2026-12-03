@@ -12,11 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! [`super::vendor::ChargeCore`] against charge_manager's own log (NOS /var/opt/robot/log/*/charge_manager.*.log):
-//! every pose it logged ("mInitYaw" docking, "get Target position" undocking) goes into the core at the logged time,
-//! with the obstacle check's newest logged reading, its missed waits, its FinetuneStand start and its no-charge
-//! retries; the core's steer must equal the logged sendX / sendY / sendYaw / sendZ (to the log's 6 decimals) and its
-//! events the logged ones, pose for pose.
+//! Replays charge_manager's own log through [`super::vendor::ChargeCore`]: steer and events must match per pose.
 
 use super::vendor::{ChargeCore, Event, Failure, NoCharge, Outcome, TargetPose};
 
@@ -154,8 +150,7 @@ pub struct Report {
     pub max_steer_error: f32,
     /// every mismatch (time ms, what)
     pub mismatches: Vec<(f64, String)>,
-    /// poses that match only at the logged time +-1 ms: a time limit within a millisecond, which the log's wall clock
-    /// cannot place against charge_manager's steady clock
+    /// poses that match only at the logged time +-1 ms (the log's wall clock can't place a ms-close time limit)
     pub clock_phase: usize,
     /// poses whose logged send was cut off
     pub cut: usize,
@@ -218,8 +213,7 @@ fn event_line(e: &Event) -> Option<Line> {
     })
 }
 
-/// Logged numbers carry 6 decimals: a steer recomputed from logged (rounded) poses agrees to this (P + D of the
-/// rounding, the logged steer's own rounding, f32 accumulation).
+/// Tolerance for steers recomputed from 6-decimal logged poses (their rounding through P + D, plus f32 sums).
 const PRINTED: f32 = 3e-6;
 
 fn same(a: &Line, b: &Line) -> bool {
@@ -231,8 +225,7 @@ fn same(a: &Line, b: &Line) -> bool {
     }
 }
 
-/// Replay one log's text through `new()`'s core (a fresh one at every charge_manager start). The obstacle check's
-/// logged reading counts for `obstacle_hold_ms` (it logs only what it finds).
+/// Replay one log through `new()`'s core; a logged obstacle reading counts for `obstacle_hold_ms`.
 pub fn replay(text: &str, new: impl Fn() -> ChargeCore, obstacle_hold_ms: f64) -> Report {
     let mut core = new();
     let lines = parse(text);

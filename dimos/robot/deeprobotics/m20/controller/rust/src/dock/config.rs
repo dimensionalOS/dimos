@@ -25,15 +25,13 @@ pub struct DockConfig {
     pub sequence: SequenceConfig,
 }
 
-/// reflective_column_node's per-sweep numbers (it reads no config file; each is compiled in, at the address noted in
-/// m20_controller.toml), in the float type the binary compares them in.
+/// reflective_column_node's compiled-in per-sweep numbers, in the float type the binary compares them in.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DetectorConfig {
     /// the vendor lidar driver's front Airy transform into base_link (x y z m, roll pitch yaw rad; f32 as it reads them)
     pub driver_xyz: [f32; 3],
     pub driver_rpy: [f32; 3],
-    /// ReciAndTransformPoints: intensity above this, x in (x_min, x_max), |y| < y_max, z in (z_min, z_max) and
-    /// |atan2(y, x)| <= half_angle_rad
+    /// ReciAndTransformPoints: intensity above this, x/y/z in the box and |atan2(y, x)| <= half_angle_rad
     pub min_intensity: f32,
     pub x_min: f64,
     pub x_max: f32,
@@ -43,8 +41,7 @@ pub struct DetectorConfig {
     pub half_angle_rad: f64,
     /// VoxelGrid's leaf (m, all three axes)
     pub voxel_leaf: f32,
-    /// RadiusOutlierRemoval, on clouds of outlier_min_cloud points or more: a point with outlier_min_neighbors or
-    /// fewer within outlier_radius (m, itself included) is dropped
+    /// RadiusOutlierRemoval (clouds of outlier_min_cloud+): <= outlier_min_neighbors within outlier_radius m drops
     pub outlier_min_cloud: usize,
     pub outlier_radius: f32,
     pub outlier_min_neighbors: usize,
@@ -54,8 +51,7 @@ pub struct DetectorConfig {
     pub cluster_max: usize,
     /// FilterReflectiveColumn: a cluster is a post when its z extent over its y extent is above this
     pub column_min_ratio: f32,
-    /// FindTargetRefleColu: a pair's centroids post_spacing (m) apart within spacing_tolerance, their line's angle
-    /// (deg) strictly inside pair_angle_deg, the best pair kept below pair_max_off of the spacing
+    /// FindTargetRefleColu: post pair post_spacing m apart (+-spacing_tolerance), angle inside pair_angle_deg
     pub post_spacing: f64,
     pub spacing_tolerance: f64,
     pub pair_angle_deg: [f64; 2],
@@ -93,12 +89,10 @@ pub struct ObstacleConfig {
     pub body_height_step_m: f64,
 }
 
-/// The dock / undock sequence's numbers that charge_manager compiles in (charge_manager.toml has the rest, read at
-/// startup; see super::vendor).
+/// The dock / undock numbers charge_manager compiles in (charge_manager.toml has the rest; see super::vendor).
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct SequenceConfig {
-    /// gaits: NaviCharge (approach, undock), FinetuneStand, BasicFlat (NarrowWalk) and the gait restored after an
-    /// undock when no dock this run recorded one
+    /// gaits: NaviCharge, FinetuneStand, BasicFlat, and the one restored after an undock with no recorded dock
     pub approach_gait: u32,
     pub finetune_gait: u32,
     pub basic_flat_gait: u32,
@@ -121,8 +115,7 @@ pub struct SequenceConfig {
     /// undock: steer maxima (minima: ext_min_speed_*); the exit staging point counts as passed this far before it
     pub exit_max: [f32; 3],
     pub exit_staging_margin: f64,
-    /// FinetuneStand: z = k x step, k from 2 up to z_last; done inside delta after min_ms, or after max_ms; then z =
-    /// sit_z held sit_hold_ms before lying down
+    /// FinetuneStand: z = k x step for k up to z_last until inside delta (min_ms..max_ms); then sit_z for sit_hold_ms
     pub finetune_z_step: f64,
     pub finetune_z_last: u32,
     pub finetune_min_ms: u64,
@@ -143,8 +136,7 @@ pub struct SequenceConfig {
     pub pose_wait_ms: u64,
     /// rl_deploy zeroes the steer this long (ms) after the last one
     pub steer_timeout_ms: u64,
-    /// held still (ms): after the switch to NaviCharge (WideWalk), after a retry's stand-up, before the undock's gait
-    /// is restored
+    /// held still (ms): after switching to NaviCharge, after a retry's stand-up, before the undock's gait restore
     pub gait_settle_ms: u64,
     pub retry_settle_ms: u64,
     pub restore_ms: u64,
@@ -171,11 +163,9 @@ pub struct SequenceConfig {
     pub stand_gait_retry_ms: u64,
     /// the back-off kick is written this many times
     pub back_off_writes: u32,
-    /// a missed pose wait's next wait starts this long (us) after its end (charge_manager logging the miss and
-    /// stopping the robot)
+    /// after a missed pose wait, the next starts this long (us) later (charge_manager logs the miss and stops)
     pub pose_wait_overhead_us: u64,
-    /// wait for the detector's service replies (Docking::detector_replied) where charge_manager calls its detector
-    /// process; ours is no process, so off on the robot, on in replays that have the vendor detector's replies
+    /// wait for the detector's service replies as charge_manager does: off on the robot, on in vendor replays
     pub detector_service: bool,
     /// ours: a stand-up / gait switch / lie-down not done in this long (s) fails the sequence
     pub transition_limit_s: f64,
@@ -249,10 +239,10 @@ impl DockConfig {
         }
         if s.pose_wait_ms == 0
             || s.charge_sleep_ms == 0
-            || s.finetune_z_last < 3
+            || s.finetune_z_last <= super::vendor::FINETUNE_Z_FIRST
             || s.finetune_min_ms > s.finetune_max_ms
         {
-            bail!("dock.sequence: pose_wait_ms > 0, charge_sleep_ms > 0, finetune_z_last >= 3, finetune_min_ms <= finetune_max_ms");
+            bail!("dock.sequence: pose_wait_ms > 0, charge_sleep_ms > 0, finetune_z_last > FINETUNE_Z_FIRST, finetune_min_ms <= finetune_max_ms");
         }
         let finite = s
             .pid_x

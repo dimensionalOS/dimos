@@ -12,16 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! DeepRobotics charge_manager v4.0.30 and reflective_column_node (NOS /opt/robot/share/charge_manager/bin) as their
-//! decompiled code does it:
-//!
-//! - [`ChargeManagerToml`]: the vendor's own config file, read as `ChargeManager::GetParamValue` reads it, and
-//!   [`ChargeParams`], the numbers it derives from it (f32, in its units).
-//! - [`ChargeCore`]: `goToPileAction` / `exitPileAction`'s work per dock pose, in f32 with its fused multiply-adds, so
-//!   its steer matches the vendor's logged `sendX/sendY/sendYaw/sendZ` to the float. Everything that blocks in the
-//!   vendor (gait switches, sleeps, lying down, the charge check) is the caller's ([`super::docking`]).
-//! - [`ReflectorFilter`]: what reflective_column_node does to its per-sweep pose before publishing it (range gate,
-//!   15-sweep start filter, 0.8 m jump gate).
+//! charge_manager v4.0.30 and reflective_column_node as decompiled: config, per-pose core and output filter.
 
 use std::cmp::Ordering;
 
@@ -33,10 +24,8 @@ use super::config::{FilterConfig, SequenceConfig};
 /// The vendor's file on NOS.
 pub const CHARGE_MANAGER_TOML: &str = "/opt/robot/share/charge_manager/config/charge_manager.toml";
 
-/// charge_manager.toml as charge_manager reads it: every key it reads, in the type it reads it as (`toml::find_or<int>`
-/// for the mm / deg / "/1000" ones). A missing key is refused (the vendor falls back to a compiled-in default).
+/// charge_manager.toml as charge_manager reads it (every key, its type); a missing key is refused.
 #[derive(Debug, Clone, Deserialize)]
-#[allow(non_snake_case)]
 pub struct ChargeManagerToml {
     pub adjust_posture_times: i32,
     pub first_detection_current_timeout: i32,
@@ -54,19 +43,26 @@ pub struct ChargeManagerToml {
     pub min_speed_y: i32,
     pub min_speed_yaw: i32,
     pub pre_point_x: f32,
-    pub pre_exitPile_point_x: f32,
+    #[serde(rename = "pre_exitPile_point_x")]
+    pub pre_exit_pile_point_x: f32,
     pub back_way: String,
     pub exit_pile_distance_x: f32,
-    pub NoChargePlug_way: String,
-    pub RetryMethod_InPlace: bool,
+    #[serde(rename = "NoChargePlug_way")]
+    pub no_charge_plug_way: String,
+    #[serde(rename = "RetryMethod_InPlace")]
+    pub retry_method_in_place: bool,
     pub current_detection: bool,
     pub mos_detection: bool,
     pub all_battery_charge: bool,
-    pub DistanceCompensationX: f32,
-    pub ObstacleAvoidDis: f32,
-    pub ObstacleAvoid_enable: bool,
+    #[serde(rename = "DistanceCompensationX")]
+    pub distance_compensation_x: f32,
+    #[serde(rename = "ObstacleAvoidDis")]
+    pub obstacle_avoid_dis: f32,
+    #[serde(rename = "ObstacleAvoid_enable")]
+    pub obstacle_avoid_enable: bool,
     // ObstacleDetection::LoadParametersFromToml (doubles; lidar_z_min is read but replaced per cloud)
-    pub mOD_hz: f64,
+    #[serde(rename = "mOD_hz")]
+    pub m_od_hz: f64,
     pub lidar_z_max: f64,
     pub lidar_x_min: f64,
     pub lidar_y_min: f64,
@@ -85,10 +81,10 @@ impl ChargeManagerToml {
     pub fn parse(text: &str) -> Result<ChargeManagerToml> {
         let t: ChargeManagerToml = toml::from_str(text).context("parsing charge_manager.toml")?;
         // Start compares NoChargePlug_way with these two; anything else leaves a failed dock in goToPile for good
-        if !matches!(t.NoChargePlug_way.as_str(), "goBack" | "sitDown") {
+        if !matches!(t.no_charge_plug_way.as_str(), "goBack" | "sitDown") {
             bail!(
                 "charge_manager.toml NoChargePlug_way must be goBack or sitDown, is {:?}",
-                t.NoChargePlug_way
+                t.no_charge_plug_way
             );
         }
         // ProcessLatestCloud falls back to cluster on any other name; only grid is implemented here
@@ -188,15 +184,15 @@ impl ChargeParams {
                 per(t.ext_min_speed_yaw, 1000.0),
             ],
             pre_point_x: t.pre_point_x,
-            pre_exit_point_x: t.pre_exitPile_point_x,
+            pre_exit_point_x: t.pre_exit_pile_point_x,
             exit_pile_distance_x: t.exit_pile_distance_x,
             back_fixed: t.back_way == "fixed",
-            no_charge_go_back: t.NoChargePlug_way == "goBack",
-            retry_in_place: t.RetryMethod_InPlace,
+            no_charge_go_back: t.no_charge_plug_way == "goBack",
+            retry_in_place: t.retry_method_in_place,
             all_battery_charge: t.all_battery_charge,
-            compensation_x: (t.DistanceCompensationX as f64 / 100.0) as f32,
-            obstacle_avoid: t.ObstacleAvoid_enable,
-            obstacle_avoid_dis: t.ObstacleAvoidDis,
+            compensation_x: (t.distance_compensation_x as f64 / 100.0) as f32,
+            obstacle_avoid: t.obstacle_avoid_enable,
+            obstacle_avoid_dis: t.obstacle_avoid_dis,
         }
     }
 }
@@ -323,10 +319,20 @@ pub struct Outcome {
     pub start_point: Option<[f32; 3]>,
 }
 
+/// goToPileAction's uVar20: which leg of the approach it is on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Phase {
+    Staging,
+    Fine,
+    Finetune,
+}
+
+/// local_4a0's first value: FinetuneStand's z counter starts here.
+pub const FINETUNE_Z_FIRST: u32 = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Approach {
-    /// uVar20: 1 to the staging point, 2 to the fine point, 3 FinetuneStand
-    phase: u8,
+    phase: Phase,
     /// the start point is chosen (CVar21)
     started: bool,
     samples: u32,
@@ -426,11 +432,11 @@ impl ChargeCore {
         self.waits = 0;
         self.direction = Direction::Front;
         self.mode = Mode::Dock(Approach {
-            phase: 1,
+            phase: Phase::Staging,
             started: false,
             samples: 0,
             best: [100.0; 3],
-            k: 2,
+            k: FINETUNE_Z_FIRST,
             t0_ms: now_ms,
             obstacle_since_ms: 0,
             retries_left: self.params.retries,
@@ -455,9 +461,9 @@ impl ChargeCore {
         a.retries_left -= 1;
         a.k = self.seq.finetune_z_last;
         if self.params.retry_in_place {
-            a.phase = 2;
+            a.phase = Phase::Fine;
         } else {
-            a.phase = 1;
+            a.phase = Phase::Staging;
             self.direction = Direction::Back;
         }
         self.waits = 0;
@@ -472,8 +478,7 @@ impl ChargeCore {
         }
     }
 
-    /// exitPileAction once stood up: the goal (mInit), the limit from `now_ms`; returns the back-off steer it writes
-    /// five times before its loop.
+    /// exitPileAction once stood up: the goal and limit from `now_ms`; returns the back-off steer it writes 5 times.
     pub fn begin_exit(&mut self, now_ms: u64) -> Steer {
         self.reset_pids();
         if self.start_point == [0.0; 3] || self.params.back_fixed {
@@ -498,7 +503,7 @@ impl ChargeCore {
 
     /// A 200 ms wait passed without a pose.
     pub fn wait_timed_out(&mut self) -> Wait {
-        let finetune = matches!(self.mode, Mode::Dock(a) if a.phase == 3);
+        let finetune = matches!(self.mode, Mode::Dock(a) if a.phase == Phase::Finetune);
         self.waits += 1;
         let restart = self.waits >= self.params.restart_after_waits;
         Wait {
@@ -512,8 +517,7 @@ impl ChargeCore {
         self.waits = 0;
     }
 
-    /// One dock pose. `navigating`: on NaviCharge / FinetuneStand in rl_control; `obstacle`: the obstacle check's
-    /// nearest occupied cell (m) when it found one.
+    /// One dock pose; `navigating`: NaviCharge / FinetuneStand in rl_control; `obstacle`: nearest cell (m) if any.
     pub fn on_pose(
         &mut self,
         now_ms: u64,
@@ -596,7 +600,7 @@ impl ChargeCore {
             out.start_point = Some(a.best);
         }
         let d = [c.delta[0] as f64, c.delta[1] as f64, c.delta[2] as f64];
-        if a.phase == 3 {
+        if a.phase == Phase::Finetune {
             let z = (a.k as f64 * s.finetune_z_step) as f32;
             a.k += 1;
             if a.k > s.finetune_z_last - 1 {
@@ -636,7 +640,7 @@ impl ChargeCore {
         if a.t0_ms + s.approach_limit_ms < now {
             return Self::fail(true, Failure::ApproachTimeout);
         }
-        if a.phase == 2 {
+        if a.phase == Phase::Fine {
             if d[0] + s.fine_margin[0] <= x.abs() as f64
                 || d[1] + s.fine_margin[1] <= y.abs() as f64
                 || d[2] + s.fine_margin[2] <= yaw.abs() as f64
@@ -650,12 +654,12 @@ impl ChargeCore {
                     yaw: limit_speed(uyaw, s.fine_max[2], c.min_speed[2]),
                     z: 0.0,
                 });
-                a.k = 2;
+                a.k = FINETUNE_Z_FIRST;
             } else {
                 out.stop = true;
                 out.event = Some(Event::FineReached([x, y, yaw]));
-                a.phase = 3;
-                a.k = 2;
+                a.phase = Phase::Finetune;
+                a.k = FINETUNE_Z_FIRST;
                 a.t0_ms = now;
             }
         } else {
@@ -677,7 +681,7 @@ impl ChargeCore {
                 out.event = Some(Event::StagingReached);
                 self.pid[0].reset();
                 self.direction = Direction::Front;
-                a.phase = 2;
+                a.phase = Phase::Fine;
             }
         }
         a.obstacle_since_ms = 0;
@@ -782,9 +786,7 @@ impl ChargeCore {
     }
 }
 
-/// reflective_column_node's output stage: a sweep's lidar position (x, y in its post frame, m) and yaw kept only inside
-/// its range box; after a (re)start the first `start_sweeps` are held back and the next publishes the last of them
-/// within 3 sigma of their mean; then a sweep farther than `max_jump_m` from the one before is dropped.
+/// reflective_column_node's output stage: range box, a 3-sigma start filter over start_sweeps, then a jump gate.
 #[derive(Debug, Clone)]
 pub struct ReflectorFilter {
     cfg: FilterConfig,

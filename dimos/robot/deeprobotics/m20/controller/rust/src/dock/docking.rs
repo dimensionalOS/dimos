@@ -12,33 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! charge_manager's dock / undock sequence stepped once per control tick ([`Docking`]), and the command source that
-//! puts it in front of the operator's ([`DockingCommands`]). The per-pose decisions are [`super::vendor::ChargeCore`];
-//! this is what blocks in the vendor, as phases:
-//!
-//! Dock (DoChargeTask + goToPileAction): the detector restarts and FindTarget waits for its first pose; the obstacle
-//! check opens looking ahead (obstacle_open_ms); NaviCharge, held gait_settle_ms (WideWalk); the loop: the start point,
-//! the staging point, the fine point, every pose steering; FinetuneStand (setFineTuneStandMode); its loop of pose
-//! inputs; (0, 0, 0, sit_z) for sit_hold_ms; lie down; three charge-enables charge_sleep_ms apart (power_on_ms), then
-//! first_detection_current_timeout for every pack's charge MOS. Charging: a charge-enable every charge_wait_ms +
-//! charge_sleep_ms (an undock asked for in the sleep starts when it ends). No charge: stand on NaviCharge,
-//! retry_settle_ms, approach again (adjust_posture_times); used up, NoChargePlug_way: goBack stands, restarts the
-//! detector and undocks, sitDown stays lying.
-//!
-//! Undock (DoOverChargeTask + exitPileAction, only from charging or after a failure): charge-enable 0, the detector
-//! restarts and FindTarget waits (lying); the obstacle check opens looking back; stand (StandUp2WideWalk: stand,
-//! stand_rl_control_ms, rl_control and NaviCharge); the back-off kick; back off to the exit staging point and on to
-//! where docking started (back_way); the motion state docking started from, restore_ms, its gait, charge-enable 0.
-//!
-//! What charge_manager writes to rl_deploy (motion state, gait, steer, charge-enable) is written here as [`Write`]s at
-//! the same points, and the controller's command follows from them.
-//!
-//! In every loop a pose missing for pose_wait_ms stops the robot, and enough in a row restart the detector (a FindTarget
-//! that fails lies the robot down). A steer holds until the next or steer_timeout_ms (rl_deploy). Every time is
-//! counted in control ticks.
-//!
-//! Ours on top: refuses unless standing in rl_control with no fault and the stand-in over; a controller fault lies the
-//! robot down; an operator motion command ends it.
+//! charge_manager's dock / undock sequence per tick, before the operator's; ours: refuses unless standing healthy.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -186,9 +160,7 @@ pub const EXIT_PILE_TIMEOUT: u32 = 0x100a;
 /// ours (dock.sequence.abort_on_fault), not a charge_manager code: docking ended on a controller fault
 pub const CONTROLLER_FAULT: u32 = 0x10f0;
 
-/// What charge_manager writes to rl_deploy (DDS /MOTION_STATE, /GAIT, /CHARGE_CMD, /BATTERY_CHARGE_ENABLE), written by
-/// this sequence where and in the order charge_manager writes it; the commands it sends the controller follow from
-/// them. [`Docking::record_writes`] keeps them for comparing with a recording.
+/// What charge_manager writes to rl_deploy (motion state, gait, steer, charge-enable), in its order.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Write {
     MotionState(i32),
@@ -307,8 +279,7 @@ pub struct Docking {
     pose_seq: Option<u64>,
     /// the pose the detector's output stage published this tick
     published: Option<TargetPose>,
-    /// when the loop's 200 ms pose wait started (us of control time): a pose, or the last missed wait's end plus
-    /// charge_manager's own time logging and stopping
+    /// when the loop's 200 ms pose wait started (us): a pose, or the last miss's end plus charge_manager's overhead
     woke_at_us: u64,
     /// the last steer and the tick it went out
     steer: Option<(Steer, u64)>,
@@ -371,8 +342,7 @@ enum Startup {
 }
 
 impl Docking {
-    /// `charge_enabled`: the bus backend runs m20-battery's charge-enable rule (without it nothing can charge).
-    /// `vendor`: charge_manager.toml, once read (docking refuses until then).
+    /// `charge_enabled`: the bus runs m20-battery's charge-enable rule; `vendor`: charge_manager.toml once read.
     pub fn new(cfg: &Config, charge_enabled: bool, vendor: Option<&ChargeManagerToml>) -> Docking {
         let seq = cfg.dock.sequence;
         let runner = |gait: u32| cfg.runner_for_gait(gait).to_string();
@@ -516,8 +486,7 @@ impl Docking {
         false
     }
 
-    /// Idle: PowerOnSelfTest (0x181c40), then the idle loop's 3 s wakes or DoExcepHandlingProcess (0x17fdb0)
-    /// Returns whether it wrote a motion command (the error state's SitDown) that must reach the controller.
+    /// Idle: PowerOnSelfTest, then the idle loop or DoExcepHandlingProcess; true when it wrote a motion command.
     fn idle_step(&mut self, view: &View) -> bool {
         if self.phase != Phase::Idle {
             // a sequence (or a charge resumed across a restart) ends the self test and the error's retries
@@ -680,9 +649,7 @@ impl Docking {
         self.tick
     }
 
-    /// Charging on the dock as charge_manager was when a recording began: lying, charging, the undock's goal
-    /// `start_point` and the (motion state, gait) to restore after it from the dock before, and the charging loop's
-    /// last charge-enable written this tick (it sleeps charge_sleep_ms, waits charge_wait_ms, writes again).
+    /// Charging on the dock as charge_manager was when a recording began (undock goal, state to restore, last enable).
     pub fn resume_charging(&mut self, start_point: [f32; 3], restore: (i32, u32)) {
         if let Some(c) = self.core.as_mut() {
             c.set_start_point(start_point);
@@ -759,8 +726,7 @@ impl Docking {
         }
     }
 
-    /// charge_manager calls its detector process `n` times (DDS service, waiting for each reply), then `then`; without
-    /// detector_service (ours is no process to call) it goes on at once.
+    /// charge_manager calls its detector process `n` times then `then`; without detector_service it goes on at once.
     fn call_detector(&mut self, n: u32, then: AfterCalls) -> Option<Output> {
         if !self.seq.detector_service {
             return self.after_calls(then);
@@ -1050,8 +1016,7 @@ impl Docking {
         self.set_phase(Phase::FindTarget);
     }
 
-    /// StandUp2WideWalk: unless in rl_control, stand (MotionState 1), 2 s later rl_control and NaviCharge, then wait
-    /// for NaviCharge; in rl_control already it changes nothing.
+    /// StandUp2WideWalk: unless in rl_control, stand, 2 s later rl_control and NaviCharge, then wait for NaviCharge.
     fn stand_up(&mut self, next: Next, view: &View) {
         self.stand_at = None;
         self.gait_rewrites = 0;
@@ -1123,8 +1088,7 @@ impl Docking {
         self.advance(view)
     }
 
-    /// Take this tick's newest dock pose (with its sweep count), battery reading and obstacle reading (nearest
-    /// occupied cell, m, or none, with its count).
+    /// Take this tick's newest dock pose, battery reading and obstacle reading (nearest occupied cell, m), with counts.
     pub fn ingest(
         &mut self,
         pose: Option<(DockPose, u64)>,
@@ -1460,8 +1424,7 @@ impl Docking {
                 if !self.charge_cmd {
                     return Some(self.output(None));
                 }
-                // each pass (0x182630): no charge -> state 4 (0x1007), still waiting and writing this pass, the error's
-                // handling from the next; standing -> command 2, idle (from either state)
+                // each pass: no charge -> state 4 (0x1007), handled from the next pass; standing -> command 2, idle
                 if self.tick >= self.charge_sleep_until && !self.charge_checked {
                     self.charge_checked = true;
                     if self.charge_lost {
@@ -1570,8 +1533,7 @@ impl Docking {
             }
             Phase::Restore => {
                 if self.phase_ms() >= self.seq.restore_ms {
-                    // restoreInitRobotGaitStatus; the detector closed (exitPileAction's end, then CloseMarkProcess in
-                    // its main loop), Close24vPower
+                    // restoreInitRobotGaitStatus, the detector closed (CloseMarkProcess), Close24vPower
                     self.write(Write::Gait(self.restore_gait));
                     return self.call_detector(2, AfterCalls::Undocked);
                 }
@@ -1635,10 +1597,7 @@ pub struct DockFeed {
     pub idle_charge_enables: std::sync::atomic::AtomicU64,
 }
 
-/// The docking sequence in front of the operator's command source. While it drives, the operator's velocity-only
-/// commands are ignored (navigation keeps sending zeros) and a motion command (new motion_seq) cancels it and goes
-/// through. Afterwards the target and gait it left are kept under the operator's velocity commands until their next
-/// motion command, so a cmd_vel never re-applies an older stand request to a robot that docking laid down.
+/// Docking before the operator's commands: zero velocities ignored, a new motion_seq cancels; its target holds after.
 pub struct DockingCommands<C: CommandSource> {
     inner: C,
     pub docking: Docking,
@@ -1680,8 +1639,7 @@ impl<C: CommandSource> DockingCommands<C> {
             params.insert("yaw".to_string(), yaw);
             params.insert("height".to_string(), height);
         }
-        // charge_manager's /BATTERY_CHARGE_ENABLE this tick, for the bus (1: rl_deploy's 3 charge-enable frames), with
-        // its count so a command repeated after the sequence ends is not taken again
+        // this tick's /BATTERY_CHARGE_ENABLE for the bus, with its count so a repeat after the end is not taken again
         if let Some(v) = out.charge_enable {
             params.insert(CHARGE_ENABLE_PARAM.to_string(), v as f64);
             params.insert(
