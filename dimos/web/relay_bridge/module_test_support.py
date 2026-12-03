@@ -144,6 +144,7 @@ class FakePublisher:
 
     async def accept(self, answer_sdp: str) -> None:
         self.accepted = answer_sdp
+        notify_changed()
         if self.accept_error is not None:
             raise self.accept_error
 
@@ -153,6 +154,7 @@ class FakePublisher:
 
     def feed(self, ch: str, image: Any) -> bool:
         self.fed.append((ch, image))
+        notify_changed()
         if ch not in self.stalled:
             return False
         self.stalled.discard(ch)
@@ -160,6 +162,7 @@ class FakePublisher:
 
     async def close(self) -> None:
         self.closed += 1
+        notify_changed()
 
 
 def install_fake_publisher(monkeypatch: pytest.MonkeyPatch) -> list[FakePublisher]:
@@ -169,6 +172,7 @@ def install_fake_publisher(monkeypatch: pytest.MonkeyPatch) -> list[FakePublishe
 
     def factory(channels: Sequence[str]) -> FakePublisher:
         made.append(FakePublisher(channels))
+        notify_changed()
         return made[-1]
 
     monkeypatch.setattr(relay_bridge_module, "_make_rtc_publisher", factory)
@@ -219,6 +223,7 @@ class FakeClient:
     ) -> None:
         self.hello_args = (robot, manifest)
         self.hello_token = token
+        notify_changed()
         if self.hello_error is not None:
             raise self.hello_error
 
@@ -229,6 +234,7 @@ class FakeClient:
     def latest_writer(self, ch: str, *, stale_after: float = 0.5) -> FakeWriter:
         writer = FakeWriter()
         self.writers[ch] = writer
+        notify_changed()
         return writer
 
     def send_frame(
@@ -323,15 +329,6 @@ class FakeRelay:
     def stop(self) -> None:
         self.stops += 1
         self.running = False
-
-
-def wait_until(cond: Callable[[], bool], timeout: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if cond():
-            return True
-        time.sleep(0.01)
-    return cond()
 
 
 def flush_loop(module: RelayBridgeModule) -> None:

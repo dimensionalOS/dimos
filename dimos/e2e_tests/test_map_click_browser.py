@@ -14,7 +14,7 @@
 
 """Browser-to-bridge coverage for map clicks and path-driven cancellation."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import threading
 from typing import NamedTuple
 
@@ -31,7 +31,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.web.cockpit import Map2D, Map3D, Row, cockpit
 from dimos.web.relay_bridge.e2e_support import stop_module
 from dimos.web.relay_bridge.gen_costmap_fixtures import grid_msg
-from dimos.web.relay_bridge.module_test_support import wait_until
+from dimos.web.relay_bridge.module_test_support import NotifyingList, wait_for
 from dimos.web.relay_bridge.relay_bridge_module import RelayBridgeModule
 
 pytest.importorskip("playwright")
@@ -114,8 +114,8 @@ def chromium_page() -> Iterator[Page]:
 
 
 def test_click_to_goal_and_cancel(map_bridge: MapBridge, chromium_page: Page) -> None:
-    clicks: list[PointStamped] = []
-    stops: list[bool] = []
+    clicks: list[PointStamped] = NotifyingList()
+    stops: list[bool] = NotifyingList()
     map_bridge.module.register_disposable(
         Disposable(map_bridge.module.clicked_point.subscribe(clicks.append))
     )
@@ -134,7 +134,7 @@ def test_click_to_goal_and_cancel(map_bridge: MapBridge, chromium_page: Page) ->
         timeout=120_000,
     )
     chromium_page.click(CANVAS)
-    assert wait_until(lambda: len(clicks) == 1, timeout=15.0)
+    wait_for(lambda: len(clicks) == 1)
     assert clicks[0].x == pytest.approx(0.75, abs=0.01)
     assert clicks[0].y == pytest.approx(0.0, abs=0.01)
     assert clicks[0].frame_id == "world"
@@ -144,14 +144,14 @@ def test_click_to_goal_and_cancel(map_bridge: MapBridge, chromium_page: Page) ->
     map_bridge.path.publish(_path((0.3, -0.4), (0.75, 0.0), (1.2, 0.4)))
     expect(cancel).to_be_visible(timeout=30_000)
     cancel.click()
-    assert wait_until(lambda: stops == [True], timeout=15.0)
+    wait_for(lambda: stops == [True])
 
     map_bridge.path.publish(Path())
     expect(cancel).to_have_count(0, timeout=30_000)
 
 
 def test_voxel_and_ground_clicks_to_goals(map_bridge: MapBridge, chromium_page: Page) -> None:
-    clicks: list[PointStamped] = []
+    clicks: list[PointStamped] = NotifyingList()
     map_bridge.module.register_disposable(
         Disposable(map_bridge.module.clicked_point.subscribe(clicks.append))
     )
@@ -159,7 +159,7 @@ def test_voxel_and_ground_clicks_to_goals(map_bridge: MapBridge, chromium_page: 
     canvas = chromium_page.get_by_test_id("map3d-global_map-canvas")
     expect(canvas).to_have_attribute("data-voxels", "1", timeout=120_000)
     canvas.click()
-    assert wait_until(lambda: len(clicks) == 1, timeout=15.0)
+    wait_for(lambda: len(clicks) == 1)
     assert (clicks[0].x, clicks[0].y, clicks[0].z) == pytest.approx((2.5, 3.5, 0.0))
     assert clicks[0].frame_id == "world"
 
@@ -167,7 +167,7 @@ def test_voxel_and_ground_clicks_to_goals(map_bridge: MapBridge, chromium_page: 
     box = canvas.bounding_box()
     assert box is not None
     canvas.click(position={"x": 10, "y": box["height"] - 10})
-    assert wait_until(lambda: len(clicks) == 2, timeout=15.0)
+    wait_for(lambda: len(clicks) == 2)
     assert (clicks[1].x, clicks[1].y) != pytest.approx((2.5, 3.5))
     assert np.isfinite([clicks[1].x, clicks[1].y]).all()
     assert clicks[1].z == 0.0
@@ -184,6 +184,12 @@ def _path_pixels(canvas: Locator) -> int:
     return int(cv2.countNonZero(cv2.inRange(hsv, (50, 80, 80), (80, 255, 255))))
 
 
+def _wait_path_pixels(canvas: Locator, cond: Callable[[int], bool]) -> None:
+    # The path exists only as WebGL pixels (no DOM or Python event), so re-screenshot until it shows.
+    while not cond(_path_pixels(canvas)):
+        pass
+
+
 def test_3d_path_draws_and_clears(map_bridge: MapBridge, chromium_page: Page) -> None:
     chromium_page.goto(map_bridge.url)
     canvas = chromium_page.get_by_test_id("map3d-global_map-canvas")
@@ -191,7 +197,7 @@ def test_3d_path_draws_and_clears(map_bridge: MapBridge, chromium_page: Page) ->
     assert _path_pixels(canvas) == 0
 
     map_bridge.path.publish(_path((1.5, 3.0), (2.5, 3.5), (3.5, 3.0)))
-    assert wait_until(lambda: _path_pixels(canvas) > 20, timeout=15.0)
+    _wait_path_pixels(canvas, lambda pixels: pixels > 20)
     map_bridge.path.publish(Path())
-    assert wait_until(lambda: _path_pixels(canvas) == 0, timeout=15.0)
+    _wait_path_pixels(canvas, lambda pixels: pixels == 0)
     expect(chromium_page.locator('[role="alert"]')).to_have_count(0)
