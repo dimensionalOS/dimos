@@ -398,7 +398,9 @@ class Policy:
                     "rgb": v["rgb"],
                     "label": v.get("label", ""),
                 }
-        self.failed = []  # (x, y, r) discs to skip
+        self.failed = []  # (x, y, r, cycle, placed then): bars just missed, skipped a while
+        self.n_placed = 0
+        self.k = 0
         self.holding = False
         self.last_ends = None
         self.run_refused = []  # (ends, why) refused this run since the last grasp: the pile is unchanged, so tell the picker
@@ -557,6 +559,8 @@ class Policy:
         """With settle, return as soon as the fingers stop moving (at most wait s)."""
         if self.dry:
             return
+        target = float(np.clip(opening_m, 0, GRIPPER_MAX))
+        start = self.opening() if settle else 0.0
         self.arm.set_gripper_position(float(np.clip(opening_m / GRIPPER_MAX, 0, 1)))
         if not settle:
             time.sleep(wait)
@@ -566,7 +570,10 @@ class Policy:
         while time.time() - t0 < wait:
             now = self.opening()
             still = still + 1 if last is not None and abs(now - last) < 0.0005 else 0
-            if still >= 1:  # 12-02 speed: one still reading (was two)
+            # 12-02 speed: one still reading (was two); 12-02: but only once the fingers have
+            # moved (or 0.8 s passed): a close read "still" before it started, at full open
+            moved = abs(now - start) > 0.003 or abs(now - target) < 0.003
+            if still >= 1 and (moved or time.time() - t0 > 0.8):
                 return
             last = now
             time.sleep(0.1)
@@ -1080,6 +1087,16 @@ class Policy:
         x0, x1, y0, y1 = CLUTTER_INNER
         if not (x0 < bar["cx"] < x1 and y0 < bar["cy"] < y1):
             return None, "that bar is outside the clutter basket (already sorted): never pick it"
+        for fx, fy, r, k0, n0 in self.failed:
+            if (
+                math.hypot(bar["cx"] - fx, bar["cy"] - fy) < r
+                and self.k - k0 <= 2
+                and self.n_placed - n0 < 2
+            ):
+                return (
+                    None,
+                    "missed it just now (likely pinned under a neighbour): another bar first",
+                )
         bad = check_single(bar)
         draw_choice(rgb, bar, LOG / f"pick_{tag}_chosen.jpg", ok=bad is None)
         if bad:
@@ -1300,6 +1317,7 @@ class Policy:
 
     # ---- one pick and place ----
     def cycle(self, k):
+        self.k = k
         t0 = time.time()
         rgb, xyz = self.look(f"look_{k:02d}")
         self.rec["look_s"] = round(time.time() - t0, 1)
@@ -1434,7 +1452,12 @@ class Policy:
             self.grip(
                 bar["open"], wait=0.5
             )  # never wider than the planning model's gripper (6.6 cm)
-            self.failed.append((bar["cx"], bar["cy"], 0.03))
+            # 12-02: a bar pinned under a neighbour slid out and was tried again at once: skip it
+            # until two more bars are placed or two cycles pass, and tell the picker
+            self.failed.append((bar["cx"], bar["cy"], 0.03, k, self.n_placed))
+            self.run_refused.append(
+                (bar["ends_px"], "the gripper missed it just now; " + self.rec["why"])
+            )
             return "miss"
         # 12-02: the cuts stay until the bar is up (the held bar rides out of the map from
         # the grasp on). Straight up is open air: if the checked lift fails, lift unchecked.
@@ -1663,6 +1686,7 @@ def main():
             break
         if res == "placed":
             fresh_try = False
+            p.n_placed += 1
         if all(r["n"] >= CAP for r in p.rows.values()) and len(p.rows) == len(ROW_X):
             p.log(step="sort_basket_full")
             break
