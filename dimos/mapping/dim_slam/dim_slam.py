@@ -30,7 +30,7 @@ Outputs: ``odometry`` (and ``odom_frame_id`` -> ``output_frame_id`` on tf unless
 ``depth_cloud`` from depth images, and with ``deskew.enabled`` each lidar scan motion-corrected on
 ``deskewed_cloud``. With ``body_mask.enabled`` the robot's body is cut from (or labeled in) each deskewed scan: the
 native process fetches every hardware module's USD at or below its own namespace over zenoh (``usd-hardware-compose``,
-namespaces read off tf's frames), composes them as sim2 does, and ``joint_state`` poses the body at each scan's end. ``publish_every`` thins the odometry (a pose per lidar scan, IMU sample or measurement).
+namespaces read off tf's frames), composes them as sim2 does, and ``joint_state`` poses the body at each scan's end. Odometry and tf are the estimate at each message of ``publish_with``'s frame (default: the busiest input frame), or every ``publish_freq_sec``.
 
 Example, two lidars and one IMU::
 
@@ -76,7 +76,7 @@ class _Strict(BaseModel):
 
 # fields removed in dimSLAM v1.0, and what replaced each
 REMOVED_FIELDS = {
-    "publish_rate": "the filter publishes as its inputs move it, not on a timer; use publish_every to keep every Nth pose",
+    "publish_rate": "use publish_freq_sec (seconds between estimates) or publish_with (a frame to publish with)",
     "replay_buffer_seconds": "a late message is carried forward to the filter's instant by its own motion, so nothing is replayed",
 }
 
@@ -282,6 +282,10 @@ class DimSlamConfig(NativeModuleConfig):
     publish_tf: bool = True
     # publish every Nth pose the filter makes (it makes one per lidar scan, IMU sample or measurement)
     publish_every: int = Field(default=1, ge=1)
+    # publish the estimate at the stamp of each input message with this frame_id; "" picks the frame with the most of the last 128 messages
+    publish_with: str = ""
+    # or publish the estimate at the current time every this many seconds (0 off); never with publish_with
+    publish_freq_sec: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     # gate on source measurements, in squared Mahalanobis distance: >0 this times the row count, 0 none, <0 99% bound
     outlier_rejection_allowed_variance: float = 25.0
     # m: a pose farther than this from the origin is not published; 0 disables
@@ -384,6 +388,12 @@ class DimSlamConfig(NativeModuleConfig):
 
     # where the native process fetches the robot's USDs (set at start): the zenoh session, key prefix and namespace
     _body_mask_fetch: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _one_publish_pacing(self) -> DimSlamConfig:
+        if self.publish_with and self.publish_freq_sec > 0:
+            raise ValueError("set publish_with or publish_freq_sec, not both")
+        return self
 
     @model_validator(mode="after")
     def _body_mask_needs_deskew(self) -> DimSlamConfig:
