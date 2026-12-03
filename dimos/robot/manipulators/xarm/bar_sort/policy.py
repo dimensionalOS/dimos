@@ -276,7 +276,15 @@ def angled_grasps(bar, xyz, opening):
     # 12-02: on the counter, corner grasps took the crimped end and it pulled out (3 of 5
     # misses): the fingers close on the body, as far in from the ends as a straight grasp
     reach = bar["L"] / 2 - END_KEEP if not CLUTTER_WALLS else hL + 0.02
-    X, Y, Z = xyz[..., 0], xyz[..., 1], xyz[..., 2]
+    # 12-02 speed: only the points near the bar (the whole photo took ~0.5 s per bar)
+    P = xyz.reshape(-1, 3)
+    near = (
+        ~np.isnan(P[:, 2])
+        & (P[:, 2] < 0.25)
+        & (np.abs(P[:, 0] - c0[0]) < bar["L"] / 2 + 0.08)
+        & (np.abs(P[:, 1] - c0[1]) < bar["L"] / 2 + 0.08)
+    )
+    X, Y, Z = P[near, 0], P[near, 1], P[near, 2]
     x0, x1, y0, y1 = CLUTTER
     out = []
     for dyaw_deg in ANGLES_DEG:
@@ -299,6 +307,10 @@ def angled_grasps(bar, xyz, opening):
             chord = hi - lo
             if chord < 0.025 or chord > opening - 0.008:
                 continue
+            # 12-02: at an angle one finger lands nearer an end than off: a -30 deg grasp 3.4 cm
+            # off the middle held the crimp and the bar slid out on the lift
+            if not CLUTTER_WALLS and abs(off) + abs(cu) * opening / 2 > bar["L"] / 2 - END_KEEP:
+                continue
             mid = c0 + ax * off + cdir * (lo + hi) / 2
             sides = []
             for sgn in (1, -1):
@@ -306,7 +318,7 @@ def angled_grasps(bar, xyz, opening):
                 rel = np.stack([X - fc[0], Y - fc[1]], -1)
                 a_ = rel @ cdir
                 p_ = rel @ perp
-                m = (np.abs(a_) < 0.007) & (np.abs(p_) < 0.011) & ~np.isnan(Z) & (Z < 0.25)
+                m = (np.abs(a_) < 0.007) & (np.abs(p_) < 0.011)
                 sides.append(
                     float(np.percentile(Z[m], 90)) if m.sum() > 15 else 0.10
                 )  # 12-02: 75 missed a bar edge under the inner face
@@ -550,11 +562,11 @@ class Policy:
             time.sleep(wait)
             return
         t0, last, still = time.time(), None, 0
-        time.sleep(0.3)
+        time.sleep(0.25)
         while time.time() - t0 < wait:
             now = self.opening()
             still = still + 1 if last is not None and abs(now - last) < 0.0005 else 0
-            if still >= 2:
+            if still >= 1:  # 12-02 speed: one still reading (was two)
                 return
             last = now
             time.sleep(0.1)
@@ -606,7 +618,7 @@ class Policy:
         far = getattr(self, "look_far", False)
         self.to_look(OBS_FAR if far else OBS_ALT if alt else OBS_POSE)
         self.rec["look_alt"] = alt
-        rgb, xyz = world_cloud(self.app, settle=0.5)
+        rgb, xyz = world_cloud(self.app, settle=0.3)
         Image.fromarray(rgb).save(LOG / f"{tag}.jpg")
         np.save(LOG / f"{tag}_xyz.npy", xyz.astype(np.float32))
         return rgb, xyz
@@ -1384,7 +1396,8 @@ class Policy:
             # 12-02 speed: held, straight up to the carry height in one go (was 10 cm, a stop,
             # then a planned move up)
             self.lift_traced(TRAVEL_Z - bar["tip"] if held and not self.dry else PRE_DZ, k, held)
-            if held and not self.dry and self.opening() < EMPTY_GRIP:
+            self.lift_open = 0.0 if self.dry else self.opening()
+            if held and not self.dry and self.lift_open < EMPTY_GRIP:
                 self.log(
                     step="lift",
                     ok=False,
@@ -1467,11 +1480,17 @@ class Policy:
                 sx, place_tip = ROW_X[row], base_tip + layer * LAYER_H
         grip_at_place = 0.0 if self.dry else self.opening()
         in_hand = self.dry or grip_at_place > EMPTY_GRIP
-        self.grip(min(FINGER_OPEN, bar["W"] + 0.015), wait=1.0, settle=True)
+        # 12-02 speed: a few mm open frees the bar; no need to wait for the full opening
+        self.grip(min(FINGER_OPEN, bar["W"] + 0.015), wait=0.5, settle=True)
         self.linear(tz - place_tip)  # straight back up to the carry height
         self.unhold()
         self.holding = False
         h_after = None  # 12-02 speed: no photo of the slot (~1 s); the next look shows it
+        if not in_hand and self.lift_open > EMPTY_GRIP:
+            # 12-02: a bar hanging by its end reads as an empty grip at the place but still
+            # lands in the slot: only then look at the slot to tell
+            h_after = self.slot_height(sx, sy, k)
+            in_hand = h_after is not None and h_after > 0.01
         # in the fingers at the release, over the slot: it is in the sort basket. The height
         # says whether it lies neatly on its layer (logged, not a failure)
         layer = slot_of(self.rows[row]["n"])[1]

@@ -87,8 +87,8 @@ XARM_CAMERA_NEAR_CUT = RidingBox(
 # bars and basket rims at 0.6 of these caps, moves through open air at the full caps.
 BAR_SORT_TIMING = {
     "backend": "roboplan_toppra",
-    "velocity_scale": 0.35,
-    "acceleration_scale": 0.22,
+    "velocity_scale": 0.5,  # 12-02: 0.35 -> 0.5 once the stops between moves were cut
+    "acceleration_scale": 0.3,
     "max_blend_deviation": 0.02,
 }
 
