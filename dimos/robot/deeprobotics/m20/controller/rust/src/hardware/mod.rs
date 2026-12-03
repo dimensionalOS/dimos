@@ -44,3 +44,23 @@ pub trait Hardware: Send {
     /// End a running zeroing now (its last Disable frame).
     fn abort_joint_zero(&mut self) {}
 }
+
+/// rl_deploy's reply lag: the state a tick computes from is the newest reply received before the previous send.
+#[derive(Debug, Clone, Default)]
+pub struct ReplyLag<T> {
+    newest: Option<T>,
+    at_send: Option<T>,
+}
+
+impl<T: Clone> ReplyLag<T> {
+    /// A reply came in.
+    pub fn reply(&mut self, s: T) {
+        self.newest = Some(s);
+    }
+
+    /// A command goes out: the state the next tick computes from (the newest reply before this send).
+    pub fn send(&mut self) -> Option<T> {
+        self.at_send = self.newest.clone();
+        self.at_send.clone()
+    }
+}
