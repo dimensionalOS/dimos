@@ -68,7 +68,8 @@ def test_feedback_failure_disables_latches_and_blocks_commands(make_rig, boundar
 def test_nonfinite_feedback_disables(make_rig, boundary, field):
     module, _, _ = make_rig()
     getattr(boundary[0].groups["left_arm"], field)[0] = float("nan")
-    wait_until(lambda: module._fault is not None, timeout=2)
+    module._reader.join(timeout=10)
+    assert not module._reader.is_alive()
     assert "disable" in boundary[0].events
 
 
@@ -76,9 +77,10 @@ def test_gross_feedback_fault_disables_even_if_disable_fails(make_rig, boundary)
     module, _, _ = make_rig()
     boundary[0].disable_error = RuntimeError("unplugged")
     boundary[0].groups["left_arm"].q[0] = float("nan")
-    wait_until(lambda: module._fault is not None, timeout=2)
-    assert not module._arm.active
+    module._reader.join(timeout=10)
     boundary[0].disable_error = None
+    assert not module._reader.is_alive()
+    assert not module._arm.active
 
 
 def test_arm_modes_and_preflight_precede_enable(make_rig, boundary, mocker):
