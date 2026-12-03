@@ -88,8 +88,8 @@ The code will sit in one `dimos/` folder per package, so no code may assume wher
 folder is.
 
 - The repository root is `DIMOS_PROJECT_ROOT` from `dimos.constants`. Do not compute it from
-  `dimos.__file__` or from `Path(__file__).parents[N]`. A path that stays inside the file's own
-  package is fine.
+  the `__file__` of the package or from `Path(__file__).parents[N]`. A path that stays inside
+  the file's own package is fine.
 - A file of the `dimos` package can be in any folder of `dimos.__path__`. Look in each.
 - A check that walks the tree takes its files from
   [`dimos/codebase_checks/sources.py`](/dimos/codebase_checks/sources.py). Whitelists and

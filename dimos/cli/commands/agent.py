@@ -189,7 +189,7 @@ def _node_argv(args: list[str]) -> list[str]:
     existing build: the service starts the gateway at boot, where nothing should download
     packages, and stop and status must work while a gateway runs.
     """
-    # dimos.agents spans several source folders. One of them holds the Node package.
+    # dimos.agents can span several source folders. One of them holds the Node package.
     folders = [Path(folder) / "agents" for folder in dimos.__path__]
     package = next((folder for folder in folders if (folder / "package.json").exists()), None)
     if package is None:
