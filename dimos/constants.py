@@ -54,7 +54,9 @@ HARNESS_STATE_DIR = STATE_DIR / "harness"
 WRITE_ROOT = DIMOS_PROJECT_ROOT if IS_CHECKOUT else STATE_DIR
 
 LOG_DIR = WRITE_ROOT / "logs"
-RECORDINGS_DIR = WRITE_ROOT / "recordings"
+RECORDINGS_DIR = Path(
+    os.environ.get("DIMOS_RECORDINGS_DIR") or WRITE_ROOT / "recordings"
+).expanduser()
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"
