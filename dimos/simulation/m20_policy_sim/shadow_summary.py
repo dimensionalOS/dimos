@@ -31,6 +31,7 @@ from typing import Any
 
 import numpy as np
 
+from dimos.simulation.m20_policy_sim.config import load_config
 from dimos.simulation.m20_policy_sim.replay import JOINT_NAMES, clean, compose, gain_quant
 
 MAGIC = b"M20SHDW1"
@@ -104,7 +105,7 @@ def phases(header: dict[str, Any], rec: np.ndarray) -> list[tuple[str, int, int]
     return out
 
 
-def summarize(header: dict[str, Any], rec: np.ndarray) -> list[dict[str, Any]]:
+def summarize(header: dict[str, Any], rec: np.ndarray, exact_rad: float) -> list[dict[str, Any]]:
     legs = np.arange(16) % 4 != 3
     report = []
     t0 = rec["t_ns"][0]
@@ -142,13 +143,14 @@ def summarize(header: dict[str, Any], rec: np.ndarray) -> list[dict[str, Any]]:
             e["kd_match"] = float(
                 np.mean(np.all(on_bus(gain_quant(ours[:, KD])) == on_bus(rl[:, KD]), 1))
             )
-            e["exact_q"] = float(np.mean(np.abs(dq).max(1) < 1e-4))
+            e["exact_q"] = float(np.mean(np.abs(dq).max(1) < exact_rad))
         report.append(e)
     return report
 
 
 def page(header: dict[str, Any], rec: np.ndarray, report: list[dict[str, Any]], path: Path) -> None:
-    rows = np.arange(0, len(rec), 20)
+    # one point per policy step
+    rows = np.arange(0, len(rec), load_config()["timing"]["policy_decimation"])
     t = ((rec["t_ns"][rows] - rec["t_ns"][0]) / 1e9).round(3).tolist()
     series = {"t": t, "joints": JOINT_NAMES, "recorded": {}, "ours": {"shadow": {}}}
     for j, name in enumerate(JOINT_NAMES):
@@ -179,9 +181,15 @@ def main() -> None:
     parser.add_argument("logs", nargs="+", type=Path)
     parser.add_argument("--html", type=Path)
     parser.add_argument("--json", type=Path)
+    parser.add_argument(
+        "--exact-rad",
+        type=float,
+        default=1e-4,
+        help="a cycle counts as exact when its worst position target is this close (rad)",
+    )
     args = parser.parse_args()
     header, rec = load(args.logs)
-    report = summarize(header, rec)
+    report = summarize(header, rec, args.exact_rad)
     for e in report:
         if "q_rms" in e:
             print(

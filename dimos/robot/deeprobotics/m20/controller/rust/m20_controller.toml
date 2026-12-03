@@ -799,7 +799,7 @@ max_jump_m = 0.8
 [dock.obstacle]
 # driver: min_distance 0.2 on both Airys (the obstacle check reads the driver's merged /LIDAR/POINTS)
 min_lidar_range_m = 0.2
-# sim (world.py WHEEL_RADIUS): ObstacleDetection takes MotionInfo.height (rl_deploy's, not decoded); ours is base_link
+# sim (world.py reads it too): ObstacleDetection takes MotionInfo.height (rl_deploy's, not decoded); ours is base_link
 # above the wheel axles from the joints plus this
 wheel_radius_m = 0.09
 # ours: the body height crosses to the detector module (NOS) when it moves this far (m), not every 1 kHz tick
