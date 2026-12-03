@@ -8,7 +8,11 @@ cd "$REPO"
 export PATH=$REPO/.venv/bin:$PATH PYTHONPATH=$REPO URDFMANAGERPOINTCLEARING__PADDING_M=${PAD:-0.03}
 mkdir -p "$DATA/logs"
 # setsid: the run survives the shell that started it
-setsid nohup dimos run xarm6-bar-sort --xarmconnection.ip "${XARM_IP:-192.168.1.210}" > "$DATA/logs/run.log" 2>&1 < /dev/null & disown
+# Records the camera (colour, depth), joint states and TF of the whole session to
+# recordings/<run-id>/memory.db; RECORD=0 turns it off
+REC=()
+[ "${RECORD:-1}" = 1 ] && REC=(--record --record-topics "${RECORD_TOPICS:-color_image,depth_image,camera_info,coordinator_joint_state,tf}")
+setsid nohup dimos "${REC[@]}" run xarm6-bar-sort --xarmconnection.ip "${XARM_IP:-192.168.1.210}" > "$DATA/logs/run.log" 2>&1 < /dev/null & disown
 for _ in $(seq 90); do grep -q "Blueprint started" "$DATA/logs/run.log" 2>/dev/null && break; sleep 1; done
 sleep 6; python -m dimos.robot.manipulators.xarm.bar_sort.scene
 grep -E "\[err\]|Traceback" "$DATA/logs/run.log" | grep -v "has not reported" | tail -3
