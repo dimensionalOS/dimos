@@ -225,6 +225,9 @@ fn same(a: &Line, b: &Line) -> bool {
     }
 }
 
+/// How long a logged obstacle reading holds: the check logs only on a find, every 100 ms (mOD_hz 10) or 200 ms, plus slack.
+pub const OBSTACLE_HOLD_MS: f64 = 210.0;
+
 /// Replay one log through `new()`'s core; a logged obstacle reading counts for `obstacle_hold_ms`.
 pub fn replay(text: &str, new: impl Fn() -> ChargeCore, obstacle_hold_ms: f64) -> Report {
     let mut core = new();
