@@ -89,7 +89,12 @@ def scale_for(ratios: list[float], allowed: int) -> float:
 
 
 def record(job: str, measured: float, estimate: float, inputs: dict | None = None) -> dict:
-    return {"job": job, "measured_scans": measured, "estimate_scans": estimate, "inputs": inputs or {}}
+    return {
+        "job": job,
+        "measured_scans": measured,
+        "estimate_scans": estimate,
+        "inputs": inputs or {},
+    }
 
 
 def legacy_records(a: dict, run_dir: Path) -> list[dict]:
@@ -97,21 +102,44 @@ def legacy_records(a: dict, run_dir: Path) -> list[dict]:
     from solve.jsonl (the estimate's inputs as dispatch logged them)."""
     rate = a["scans_processed"] / a["data_duration_s"]
     has_solves = (run_dir / "solve.jsonl").is_file()
-    out = [record(kind, r, 1.0) for kind, r in a["job_ratios"]
-           if math.isfinite(r) and kind != COUNT and not (kind == "solve" and has_solves)]
-    out += [record(COUNT, d["look_alike_count_s"] * rate, math.nan,
-                   {"scored": d["look_alike_scored"], "place_checks": d["look_alike_place_checks"]})
-            for d in a["closure_diagnostics"] if d.get("look_alike_count_s", 0.0) > 0.0]
+    out = [
+        record(kind, r, 1.0)
+        for kind, r in a["job_ratios"]
+        if math.isfinite(r) and kind != COUNT and not (kind == "solve" and has_solves)
+    ]
+    out += [
+        record(
+            COUNT,
+            d["look_alike_count_s"] * rate,
+            math.nan,
+            {"scored": d["look_alike_scored"], "place_checks": d["look_alike_place_checks"]},
+        )
+        for d in a["closure_diagnostics"]
+        if d.get("look_alike_count_s", 0.0) > 0.0
+    ]
     if has_solves:
         rejected = rounds = 0.0
         for line in (run_dir / "solve.jsonl").read_text().splitlines():
             row = json.loads(line)
             if "solve_s" in row:
-                out.append(record("solve", row["solve_s"] * rate, math.nan, {
-                    "keyframes": row["dispatch_keyframes"], "closures": row.get("closures") or 0,
-                    "rejected": rejected, "rounds": rounds}))
+                out.append(
+                    record(
+                        "solve",
+                        row["solve_s"] * rate,
+                        math.nan,
+                        {
+                            "keyframes": row["dispatch_keyframes"],
+                            "closures": row.get("closures") or 0,
+                            "rejected": rejected,
+                            "rounds": rounds,
+                        },
+                    )
+                )
             if row.get("converged"):
-                rejected, rounds = (row.get("closures") or 0) - (row.get("kept") or 0), row.get("gnc_iterations") or 0
+                rejected, rounds = (
+                    (row.get("closures") or 0) - (row.get("kept") or 0),
+                    row.get("gnc_iterations") or 0,
+                )
     return out
 
 
@@ -139,22 +167,33 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict]]:
                     continue
                 a = json.loads(a_path.read_text())
                 runs[a_path.parent.name] = (
-                    [record(r["job"], r["measured_scans"], r["estimate_scans"], r.get("inputs")) for r in a["timing_records"]]
-                    if "timing_records" in a else legacy_records(a, a_path.parent)
+                    [
+                        record(r["job"], r["measured_scans"], r["estimate_scans"], r.get("inputs"))
+                        for r in a["timing_records"]
+                    ]
+                    if "timing_records" in a
+                    else legacy_records(a, a_path.parent)
                 )
         elif src.suffix == ".db":
             from dimos.memory.store.sqlite import SqliteStore
 
             with SqliteStore(path=str(src)) as store:
-                runs[src.stem] = debug_log_records(o.data.data for o in store.stream("debug_log").order_by("ts"))
+                runs[src.stem] = debug_log_records(
+                    o.data.data for o in store.stream("debug_log").order_by("ts")
+                )
         else:
             runs[src.stem] = debug_log_records(src.read_text().splitlines())
     return {name: recs for name, recs in runs.items() if recs}
 
 
 def solve_estimate(c: dict, i: dict) -> float:
-    return (c["solve_scans_scale"] * i["keyframes"] ** c["solve_keyframe_power"] * (1 + i["closures"]) ** c["solve_closure_power"]
-            * (1 + i["rejected"]) ** c["solve_rejected_power"] * (1 + i["rounds"]) ** c.get("solve_rounds_power", 1.0))
+    return (
+        c["solve_scans_scale"]
+        * i["keyframes"] ** c["solve_keyframe_power"]
+        * (1 + i["closures"]) ** c["solve_closure_power"]
+        * (1 + i["rejected"]) ** c["solve_rejected_power"]
+        * (1 + i["rounds"]) ** c.get("solve_rounds_power", 1.0)
+    )
 
 
 def main() -> None:
@@ -165,20 +204,52 @@ def main() -> None:
 
     # the count's shape: scans per candidate and per check, non-negative least squares over every count measured
     counts = [r for r in every if r["job"] == COUNT]
-    per_candidate, per_check = old["look_alike_count_scans_per_candidate"], old["look_alike_count_scans_per_place_check"]
+    per_candidate, per_check = (
+        old["look_alike_count_scans_per_candidate"],
+        old["look_alike_count_scans_per_place_check"],
+    )
     # a shape is refit only where the records determine it (more of them than its parameters, full rank); else the file's
-    count_rows = np.array([[r["inputs"]["scored"], r["inputs"]["place_checks"]] for r in counts], float).reshape(-1, 2)
+    count_rows = np.array(
+        [[r["inputs"]["scored"], r["inputs"]["place_checks"]] for r in counts], float
+    ).reshape(-1, 2)
     if len(counts) > 2 and np.linalg.matrix_rank(count_rows) == 2:
-        (per_candidate, per_check), _ = nnls(count_rows, np.array([r["measured_scans"] for r in counts]))
-        old["look_alike_count_scans_per_candidate"], old["look_alike_count_scans_per_place_check"] = per_candidate, per_check
+        (per_candidate, per_check), _ = nnls(
+            count_rows, np.array([r["measured_scans"] for r in counts])
+        )
+        (
+            old["look_alike_count_scans_per_candidate"],
+            old["look_alike_count_scans_per_place_check"],
+        ) = per_candidate, per_check
     # the solve's shape: log of each measured solve with closures on log keyframes, closures, rejected, GNC rounds
-    solves = [r for r in every if r["job"] == "solve" and r["inputs"].get("closures") and r["measured_scans"] > 0]
-    X = np.array([[1.0, math.log(r["inputs"]["keyframes"]), math.log1p(r["inputs"]["closures"]),
-                   math.log1p(r["inputs"]["rejected"]), math.log1p(r["inputs"]["rounds"])] for r in solves]).reshape(-1, 5)
+    solves = [
+        r
+        for r in every
+        if r["job"] == "solve" and r["inputs"].get("closures") and r["measured_scans"] > 0
+    ]
+    X = np.array(
+        [
+            [
+                1.0,
+                math.log(r["inputs"]["keyframes"]),
+                math.log1p(r["inputs"]["closures"]),
+                math.log1p(r["inputs"]["rejected"]),
+                math.log1p(r["inputs"]["rounds"]),
+            ]
+            for r in solves
+        ]
+    ).reshape(-1, 5)
     shape_fit = len(solves) > 5 and np.linalg.matrix_rank(X) == 5
     if shape_fit:
-        (ln_scale, old["solve_keyframe_power"], old["solve_closure_power"], old["solve_rejected_power"],
-         old["solve_rounds_power"]), *_ = np.linalg.lstsq(X, np.log([r["measured_scans"] for r in solves]), rcond=None)
+        (
+            (
+                ln_scale,
+                old["solve_keyframe_power"],
+                old["solve_closure_power"],
+                old["solve_rejected_power"],
+                old["solve_rounds_power"],
+            ),
+            *_,
+        ) = np.linalg.lstsq(X, np.log([r["measured_scans"] for r in solves]), rcond=None)
         old["solve_scans_scale"] = math.exp(ln_scale)
 
     def ratio(r: dict) -> float:
@@ -222,8 +293,12 @@ def main() -> None:
             f" x (1+rounds)^{old['solve_rounds_power']:.3f}, from {len(solves)} solves (before the scale below)"
         )
     if not shape_fit and solves:
-        print(f"solve shape kept from {used.name}: {len(solves)} solves cannot determine its 5 parameters")
-    print(f"look-alike count shape (scans): {per_candidate:.3e} per candidate, {per_check:.3e} per check, from {len(counts)} counts")
+        print(
+            f"solve shape kept from {used.name}: {len(solves)} solves cannot determine its 5 parameters"
+        )
+    print(
+        f"look-alike count shape (scans): {per_candidate:.3e} per candidate, {per_check:.3e} per check, from {len(counts)} counts"
+    )
     print()
     print("| LET | runs | jobs | median ratio | largest | scale (fit-run overshoots) |")
     print("|---|---|---|---|---|---|")
@@ -233,7 +308,9 @@ def main() -> None:
             continue
         over = sum(1 for r in allr if r > scales[g])
         runs_with = sum(1 for m in maps if ratios[m][g])
-        print(f"| {g} | {runs_with} | {len(allr)} | {allr[len(allr) // 2]:.3f} | {allr[-1]:.3f} | x{scales[g]:.3f} ({over}) |")
+        print(
+            f"| {g} | {runs_with} | {len(allr)} | {allr[len(allr) // 2]:.3f} | {allr[-1]:.3f} | x{scales[g]:.3f} ({over}) |"
+        )
     print()
     print("Leave-one-recording-out: each run's overshoots / jobs under the fit from the other runs")
     print("| map | " + " | ".join(GROUPS) + " | total |")
@@ -250,7 +327,11 @@ def main() -> None:
             total += over
             cells.append(f"{over} / {len(ratios[m][g])}")
         print(f"| {m} | " + " | ".join(cells) + f" | {total} |")
-    print("| all | " + " | ".join(f"{o} / {n}" for o, n in totals.values()) + f" | {sum(o for o, _ in totals.values())} |")
+    print(
+        "| all | "
+        + " | ".join(f"{o} / {n}" for o, n in totals.values())
+        + f" | {sum(o for o, _ in totals.values())} |"
+    )
 
 
 if __name__ == "__main__":
