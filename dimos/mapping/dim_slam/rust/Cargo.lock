@@ -534,7 +534,7 @@ dependencies = [
 [[package]]
 name = "dim_slam"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#857c68869b6765e3a60edaf5d327cbfd5efd627f"
+source = "git+https://github.com/dimensionalOS/dimSLAM?branch=beta#3968b2b41d40a709b53c4c2e6d32bc9c35e3cb4a"
 dependencies = [
  "cu_vslam_rs",
  "nalgebra",

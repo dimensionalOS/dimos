@@ -229,6 +229,8 @@ class DeskewConfig(_Strict):
     frame: Literal["output", "odom", "lidar"] = "output"
     # m: one point per cube of this side; 0 keeps every point
     voxel: float = Field(default=0.0, ge=0)
+    # deskew once the IMU passes a scan's end (poses past the filter's newest carried on by its velocities); off waits for the filter, up to a scan
+    ahead_of_filter: bool = False
 
 
 class BodyMaskConfig(_Strict):
