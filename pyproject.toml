@@ -859,6 +859,11 @@ follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["dimos", "experimental/gateway/tests"]
+# Import each test file under its real dotted name. Without this, importlib mode builds
+# the parent modules from the test folder and hides a package that spans two source trees.
+# pytest tries the shorter names first, so collecting dimos/visualization/rerun/ also
+# imports the installed rerun package.
+consider_namespace_packages = true
 env = [
   "GOOGLE_MAPS_API_KEY=AIzafake_google_key",
 ]
