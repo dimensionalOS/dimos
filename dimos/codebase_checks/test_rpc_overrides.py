@@ -28,11 +28,11 @@ from pathlib import Path
 import re
 
 from dimos.codebase_checks.import_paths import is_type_checking, module_name
+from dimos.codebase_checks.sources import python_files
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 ROOTS = {"dimos.core.module.Module", "dimos.core.module.ModuleBase"}
 MARKERS = {"rpc", "skill"}
-PYTHON_DIRS = ("dimos", "examples")
 FENCE = re.compile(r"^```(?:python|py)\b[^\n]*\n(.*?)^```", re.DOTALL | re.MULTILINE)
 
 
@@ -126,11 +126,13 @@ def _module_like(table: dict[str, _ClassDef]) -> set[str]:
 
 def _python_classes() -> dict[str, _ClassDef]:
     table: dict[str, _ClassDef] = {}
-    for directory in PYTHON_DIRS:
-        for path in sorted((DIMOS_PROJECT_ROOT / directory).rglob("*.py")):
-            module = module_name(path.relative_to(DIMOS_PROJECT_ROOT))
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            table.update(_classes_in(tree, module, path))
+    examples = [
+        (path, path.relative_to(DIMOS_PROJECT_ROOT))
+        for path in sorted((DIMOS_PROJECT_ROOT / "examples").rglob("*.py"))
+    ]
+    for path, name in python_files() + examples:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        table.update(_classes_in(tree, module_name(name), path))
     return table
 
 
