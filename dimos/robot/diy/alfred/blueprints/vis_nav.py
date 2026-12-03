@@ -136,7 +136,7 @@ def vis_nav(
                 ),
             ],
             # A wheeled base's velocity and turn rate change slowly between measurements.
-            process_noise=ProcessNoise(velocity=2.0, angular_velocity=30.0, specific_force=500.0),
+            process_noise=ProcessNoise(velocity=2.0, angular_velocity=30.0),
             # The CPU tracker's reported translation std starts above 1.0 and grows past 9
             # while driving normally, so no threshold separates good frames from bad.
             covariance_gate_translation_std=0.0,
