@@ -70,6 +70,22 @@ async def attach_viewer(
         viewer.send_control(Sub(ch=ch))
 
 
+async def watch_robot(viewer: RelayClient, robot_id: str, chs: Sequence[str]) -> None:
+    """attach_viewer for a robot already registered: one Watch on the viewer's reliable control stream, then its manifest."""
+    viewer.send_control(Watch(robotId=robot_id))
+    while not isinstance(await viewer._session.control_msgs.get(), Manifest):
+        pass
+    for ch in chs:
+        viewer.send_control(Sub(ch=ch))
+
+
+async def take_teleop(viewer: RelayClient) -> None:
+    """arm_teleop over the viewer's reliable control stream: one request, then its grant."""
+    viewer.send_control(TeleopStart())
+    while not isinstance(await viewer._session.control_msgs.get(), TeleopStarted):
+        pass
+
+
 async def arm_teleop(viewer: RelayClient, timeout: float = 10.0) -> None:
     """Acquire the robot's teleop lease (retrying: the Python viewer's control
     plane is datagrams, so the teleop_started ack can be lost)."""
@@ -102,7 +118,7 @@ async def wait_subs(
 async def collect_until(
     viewer: RelayClient,
     done: Callable[[list[DataFrame]], bool],
-    timeout: float | None = 10.0,
+    timeout: float | None = None,
 ) -> list[DataFrame]:
     """Consume viewer frames until ``done`` succeeds or the timeout expires (None: no limit)."""
     frames: list[DataFrame] = []

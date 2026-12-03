@@ -58,6 +58,20 @@ def wait_for(cond: Callable[[], Any]) -> None:
         CHANGED.wait_for(cond)
 
 
+class NotifyingList(list[Any]):
+    """A list a callback appends to from another thread, notifying CHANGED so wait_for sees it."""
+
+    def append(self, item: Any) -> None:
+        super().append(item)
+        notify_changed()
+
+
+def wait_task_done(module: RelayBridgeModule, task: asyncio.Future[Any]) -> None:
+    """Block until a task on the module loop finishes (done, failed or cancelled); no time limit."""
+    assert module._loop is not None
+    asyncio.run_coroutine_threadsafe(asyncio.wait({task}), module._loop).result()
+
+
 class FakePublisher:
     """RtcPublisher stand-in: records the handshake and the frames fed. The
     connection "fails" through `accept_error`, and is "lost" once connected
@@ -158,6 +172,7 @@ class FakeClient:
 
     def start_keepalive(self) -> None:
         self.keepalive_started = True
+        notify_changed()
 
     def latest_writer(self, ch: str, *, stale_after: float = 0.5) -> FakeWriter:
         writer = FakeWriter()

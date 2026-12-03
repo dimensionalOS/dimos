@@ -67,6 +67,8 @@ from dimos.web.relay_bridge.e2e_support import (
     attach_viewer,
     collect_until,
     stop_module,
+    take_teleop,
+    watch_robot,
 )
 from dimos.web.relay_bridge.module_test_support import wait_until
 from dimos.web.relay_bridge.protocol import (
@@ -302,14 +304,12 @@ def test_full_session_flow_and_lazy_encode(
     async def flow() -> None:
         async with await _viewer(bridge) as viewer:
             await viewer.hello()
-            # robots push carries the bridge's identity (drain until watch lands).
-            await attach_viewer(viewer, ROBOT_ID, ["odometry", "color_image"])
+            await watch_robot(viewer, ROBOT_ID, ["odometry", "color_image"])
 
             frames = await collect_until(
                 viewer,
                 lambda fs: any(f.header.ch == "odometry" for f in fs)
                 and any(f.header.ch == "color_image" for f in fs),
-                timeout=None,
             )
             odom = next(f for f in frames if f.header.ch == "odometry")
             pose = json.loads(odom.payload)
@@ -331,14 +331,9 @@ def test_full_session_flow_and_lazy_encode(
             await asyncio.to_thread(unsubscribed.wait)
             assert "color_image" not in session.unsubs
 
-            # The publisher sends an image right after each odometry, so more
-            # odometry frames mean more images reached the unsubscribed bridge.
+            # Each odometry is followed by an image, so more odometry means more unencoded images.
             encoded_before = bridge.encoded["color_image"]
-            await collect_until(
-                viewer,
-                lambda fs: sum(f.header.ch == "odometry" for f in fs) >= 5,
-                timeout=None,
-            )
+            await collect_until(viewer, lambda fs: sum(f.header.ch == "odometry" for f in fs) >= 5)
             assert bridge.encoded["color_image"] == encoded_before
             assert "odometry" in session.unsubs
 
@@ -476,8 +471,7 @@ def test_relay_child_death_respawns_and_recovers(
     assert bridge._relay is not None and bridge._relay._process is not None
     assert bridge._relay_info is not None
     old_wt_url = bridge._relay_info.wt_url
-    # Only a registered session comes back from a connect; the bridge makes it
-    # its _session right after, so this marks the reconnect.
+    # Only a registered session comes back from a connect, so this marks the reconnect.
     real_connect = bridge._connect_and_hello
     new_sessions: list[Any] = []
     reconnected = threading.Event()
@@ -500,9 +494,9 @@ def test_relay_child_death_respawns_and_recovers(
         # A fresh viewer attaches to the new relay and frames flow again.
         async with await _viewer(bridge) as viewer:
             await viewer.hello()
-            await attach_viewer(viewer, ROBOT_ID, ["odometry"])
+            await watch_robot(viewer, ROBOT_ID, ["odometry"])
             frames = await collect_until(
-                viewer, lambda fs: any(f.header.ch == "odometry" for f in fs), timeout=None
+                viewer, lambda fs: any(f.header.ch == "odometry" for f in fs)
             )
             assert any(f.header.ch == "odometry" for f in frames)
 
@@ -657,51 +651,60 @@ def test_teleop_relay_kill_deadman_deadline(
     asyncio.run(flow())
 
 
+class _TwistLog:
+    """The bridge's published tele_cmd_vel twists; until() wakes on each one."""
+
+    def __init__(self, bridge: RelayBridgeModule) -> None:
+        self.twists: list[Twist] = []
+        self._changed = threading.Condition()
+        bridge.tele_cmd_vel.subscribe(self._append)
+
+    def _append(self, twist: Twist) -> None:
+        with self._changed:
+            self.twists.append(twist)
+            self._changed.notify_all()
+
+    async def until(self, cond: Callable[[list[Twist]], bool]) -> None:
+        def wait() -> None:
+            with self._changed:
+                self._changed.wait_for(lambda: cond(self.twists))
+
+        await asyncio.to_thread(wait)
+
+
 @pytest.mark.flaky(reruns=1)
 def test_teleop_lease_exclusive_and_handover(teleop_bridge: RelayBridgeModule) -> None:
     bridge = teleop_bridge
-    twists: list[Twist] = []
-    bridge.tele_cmd_vel.subscribe(twists.append)
+    log = _TwistLog(bridge)
 
     async def flow() -> None:
         async with await _viewer(bridge) as second:
             await second.hello()
-            await attach_viewer(second, ROBOT_ID, [])
+            await watch_robot(second, ROBOT_ID, [])
             async with await _viewer(bridge) as holder:
                 await holder.hello()
-                await attach_viewer(holder, ROBOT_ID, [])
-                await arm_teleop(holder)
+                await watch_robot(holder, ROBOT_ID, [])
+                await take_teleop(holder)
 
-                # The second viewer is refused while the lease is held (the
-                # error reply lands in relay_error; retried because replies
-                # ride lossy datagrams).
-                async def held() -> bool:
-                    second.send_control(TeleopStart())
-                    await asyncio.sleep(0.1)
-                    error = second._session.relay_error
-                    return error is not None and error.code == "teleop_held"
+                # The relay refuses the second viewer with an error, which sets relay_error and welcomed.
+                second._session.welcomed.clear()
+                second.send_control(TeleopStart())
+                await second._session.welcomed.wait()
+                error = second._session.relay_error
+                assert error is not None and error.code == "teleop_held"
 
-                deadline = time.monotonic() + 10
-                while not await held():
-                    assert time.monotonic() < deadline, "teleop_held never reported"
+                # The holder drives; the bystander's twists are gated out (neither leg reads ts).
+                second.send_control(WireTwist(vx=9.0, vy=0.0, wz=0.0, seq=1, ts=0.0))
+                holder.send_control(WireTwist(vx=0.5, vy=0.0, wz=0.0, seq=1, ts=0.0))
+                await log.until(lambda twists: any(t.linear.x == 0.5 for t in twists))
+                assert all(t.linear.x != 9.0 for t in log.twists)
 
-                # The holder drives; the bystander's twists are gated out.
-                second.send_control(WireTwist(vx=9.0, vy=0.0, wz=0.0, seq=1, ts=time.time()))
-                holder.send_control(WireTwist(vx=0.5, vy=0.0, wz=0.0, seq=1, ts=time.time()))
-                await _until(lambda: any(not t.is_zero() for t in twists), "no twist published")
-                assert all(t.linear.x != 9.0 for t in twists)
-
-            # Holder disconnected mid-drive: the relay releases the lease and
-            # sends teleop_stop, so the bridge zeroes without waiting for the
-            # watchdog, and the second viewer can now arm and drive.
-            await _until(lambda: twists[-1].is_zero(), "no zero after holder disconnect")
-            await arm_teleop(second)
-            marker = len(twists)
-            second.send_control(WireTwist(vx=0.25, vy=0.0, wz=0.0, seq=1, ts=time.time()))
-            await _until(
-                lambda: len(twists) > marker and twists[-1].linear.x == 0.25,
-                "handover drive never published",
-            )
+            # The holder left: the relay releases the lease, the bridge zeroes, and the second viewer drives.
+            await log.until(lambda twists: twists[-1].is_zero())
+            await take_teleop(second)
+            marker = len(log.twists)
+            second.send_control(WireTwist(vx=0.25, vy=0.0, wz=0.0, seq=1, ts=0.0))
+            await log.until(lambda twists: len(twists) > marker and twists[-1].linear.x == 0.25)
 
     asyncio.run(flow())
 

@@ -194,19 +194,31 @@ def test_nothing_is_published_until_every_segment_has_reported(
 
 @pytest.mark.parametrize("publish_tf", [True, False])
 def test_measured_body_rates_and_independent_odometry(
-    rig: Callable[..., Rig], publish_tf: bool
+    rig: Callable[..., Rig], publish_tf: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     r = rig(publish_odom_tf=publish_tf)
     assert CHASSIS_FEEDBACK_TOPIC in r.fake.control.subs
     assert "/odom" not in r.fake.control.subs
-    first_ts = time.time()
+    # Pin the connection's wall clock so the stamps below are fresh without reading the clock.
+    ts = 1_750_000_000.0
+    monkeypatch.setattr(
+        connection_module,
+        "time",
+        SimpleNamespace(
+            time=lambda: ts,
+            monotonic=time.monotonic,
+            perf_counter=time.perf_counter,
+            sleep=time.sleep,
+        ),
+    )
+    first_ts = ts - 0.12
     r.fake.control.feed(CHASSIS_FEEDBACK_TOPIC, chassis_speed(0.4, 0.1, 0.0, first_ts))
     first = [s for s in r.readings() if list(s.name) == R1PRO_BASE_JOINTS][-1]
     assert first.ts == first_ts and list(first.position) == []
     assert list(first.velocity) == pytest.approx([0.4, 0.1, 0.0])
     assert r.ports["odometry"].sent == []
-    feed_chassis_interval(r.fake, turn=math.pi / 2)
-    ts = time.time()
+    # Starts before first_ts, so the anchor rebases instead of integrating the first sample.
+    feed_chassis_interval(r.fake, turn=math.pi / 2, now=ts - 0.05)
     previous = r.module._odom_last_ts
     assert previous is not None
     r.fake.control.feed(CHASSIS_FEEDBACK_TOPIC, chassis_speed(0.4, 0.1, 0.0, ts))

@@ -1017,11 +1017,11 @@ def test_lcm_channels_fit_the_control_payload_cap() -> None:
     channels = [
         # Not "odometry": that name is the map panel's odometry.json.v1 marker channel.
         Channel("raw_odometry", Odometry),
-        Channel("lidar", PointCloud2, max_hz=5.0),
+        Channel("lidar", PointCloud2),
         Channel("tf", TFMessage),
         Channel("joints", JointState),
         Channel("imu", Imu),
-        Channel("local_costmap", OccupancyGrid, max_hz=2.0),
+        Channel("local_costmap", OccupancyGrid),
     ]
     hello = Hello(
         v=PROTOCOL_VERSION,
@@ -1071,7 +1071,7 @@ def test_channel_ordering_builtins_then_customs_then_publish() -> None:
         layout=GO2_LAYOUT,
         channels=[
             Channel("human_input", str, dir="tx", encoding="text.json.v1", publish="shared"),
-            Channel("target_pose", PoseStamped, encoding="pose.json.v1", max_hz=5.0),
+            Channel("target_pose", PoseStamped, encoding="pose.json.v1"),
             Channel("ops_note", _OpsNote),
         ],
     )
