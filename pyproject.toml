@@ -105,7 +105,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "matplotlib>=3.7.1", # Rerun initializes point-cloud colormaps for all streams.
+    "matplotlib>=3.7.1", # control benchmark plots, SVG drawings (memory/vis) and occupancy-map images
     # Transport Protocols
     "dimos-lcm>=0.1.6",
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
@@ -136,7 +136,7 @@ dependencies = [
     "annotation-protocol>=1.4.0",
     "lazy_loader",
     "typing_extensions>=4.7; python_version < '3.13'",
-    "tomli>=2.0; python_version < '3.11'", # tomllib fallback (cli/bake/discovery.py)
+    "tomli>=2.0; python_version < '3.11'", # tomllib fallback (orchestration/loader.py)
     "plum-dispatch==2.5.7",
     "GitPython>=3.1.45",
     # Logging
@@ -160,10 +160,6 @@ dependencies = [
     # Used for calculating the occupancy map.
     "numba>=0.60.0", # First version supporting Python 3.12
     "llvmlite>=0.42.0", # Required by numba 0.60+
-    # TODO: rerun shouldn't be required but rn its in core (there is NO WAY to use dimos without rerun rn)
-    # remove this once rerun is optional in core
-    "rerun-sdk==0.32.0",
-    "dimos-viewer==0.32.0a2",
     "toolz>=1.1.0",
     "protobuf>=6.33.5,<7",
     "psutil>=7.0.0",
@@ -295,8 +291,9 @@ unitree = [
 
 unitree-dds = [
     "dimos[unitree]",
-    "unitree-sdk2py-dimos>=1.0.2",
-    "cyclonedds>=0.10.5",
+    # 1.0.4 is the first release whose messages match the robots' under cyclonedds 11.
+    "unitree-sdk2py-dimos>=1.0.4",
+    "cyclonedds>=11.1.0",
     "mcap>=1.2.0",  # decode Go2 DDS mcap recordings (go2 dds store)
 ]
 
@@ -379,7 +376,7 @@ drone = [
 ]
 
 dds = [
-    "cyclonedds>=0.10.5",
+    "cyclonedds>=11.1.0",
 ]
 
 webrtc = [
@@ -494,6 +491,9 @@ tests = [
     "python-can>=4",
     "unitree-webrtc-connect>=2.1.2",
     "viser[urdf]>=1.0.29; sys_platform != 'linux' or platform_machine != 'aarch64'",
+    # DDS tests. Not on Linux arm64: no wheels there, so it needs CycloneDDS built from
+    # source (docs/usage/transports/dds.md).
+    "cyclonedds>=11.1.0; sys_platform != 'linux' or platform_machine != 'aarch64'",
 
     {include-group = "project-deps"},
 ]
@@ -539,9 +539,7 @@ lint = [
 tests-self-hosted = [
     {include-group = "tests"},
     "dimos[manipulation,misc,unitree,yolo]",
-    # go2 dds store tests decode mcap (pure-Python). The full `unitree-dds` extra
-    # pulls `cyclonedds`, whose wheel needs a CycloneDDS C lib the ros-dev image
-    # doesn't expose to the build — and these tests never open a live DDS link.
+    # go2 dds store tests decode mcap (pure-Python).
     "mcap>=1.2.0",
     # Needed to compile the in-tree extensions.
     "pybind11>=2.12",
@@ -566,7 +564,7 @@ docs = {requires-python = ">=3.11"}
 required-version = ">=0.9.25"
 default-groups = ["tests"]
 exclude-newer = "7 days"
-exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, dimos-lcm = false, lcm = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, cel-expr-python = false }
+exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, dimos-lcm = false, lcm = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
 constraint-dependencies = [
     # TODO(PY311): drop this fork. onnxruntime(-gpu) 1.24 dropped cp310
     # wheels, so 3.10 environments resolve 1.23.x (matching what a 3.10
@@ -875,7 +873,7 @@ testpaths = ["dimos", "experimental/gateway/tests"]
 env = [
   "GOOGLE_MAPS_API_KEY=AIzafake_google_key",
 ]
-addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros -p dimos.sim2.pytest_plugin --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or bake_e2e or native_e2e)'"
+addopts = "--dist=loadfile --durations=10 --timeout=600 --timeout-method=thread -v -ra --showlocals --cov-report=xml -p no:launch_testing -p no:launch_ros -p dimos.sim2.pytest_plugin --import-mode=importlib --color=yes -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
