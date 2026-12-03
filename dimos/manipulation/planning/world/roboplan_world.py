@@ -197,7 +197,12 @@ class RoboPlanWorld:
                 return False
             scene = self._require_scene()
             allowed = tuple(touch_links)
+            live_q = self._live_scene_q()
             try:
+                # attachObject keeps the object where it is relative to the link at the
+                # scene's joint positions, which the last collision check or plan left
+                # anywhere: put the scene at the live robot state first.
+                scene.setJointPositions(live_q)
                 scene.attachObject(obstacle_id, link, list(allowed))
                 others = [
                     (obstacle_id, other)
@@ -219,7 +224,10 @@ class RoboPlanWorld:
             if obstacle_id not in self._attached:
                 return False
             scene = self._require_scene()
+            live_q = self._live_scene_q()
             try:
+                # As in attach_obstacle: "where it is now" is at the live robot state.
+                scene.setJointPositions(live_q)
                 scene.detachObject(obstacle_id)
                 others = [(obstacle_id, other) for other in self._obstacles if other != obstacle_id]
                 if others:
@@ -558,6 +566,14 @@ class RoboPlanWorld:
         return np.asarray(
             self._query_context(ctx).toFullJointPositions(group.name, q), dtype=np.float64
         )
+
+    def _live_scene_q(self) -> NDArray[np.float64]:
+        """Full scene joint positions at the live robot state; call under ``self._lock``."""
+        with self._state_lock:
+            if not self._has_authoritative_state:
+                raise RuntimeError("No live joint state yet: the robot pose is unknown")
+            ctx = RoboPlanContext(q=self._live_context.q.copy())
+        return self._full_scene_q(ctx)
 
     def _current_positions(
         self,

@@ -312,6 +312,48 @@ def test_real_touch_links_and_overlapping_obstacles(scalar_world):
         world.add_obstacle(cube("held", 1.05, touch_links=("hand",)))
 
 
+def test_real_attach_and_detach_use_the_live_state_not_the_last_checked_one(scalar_world):
+    world = scalar_world
+
+    def at(x: float) -> JointState:
+        return JointState(name=["slide"], position=[x])
+
+    def cube(name: str, x: float) -> Obstacle:
+        return Obstacle(
+            name=name,
+            obstacle_type=ObstacleType.BOX,
+            dimensions=(0.1, 0.1, 0.1),
+            pose=PoseStamped(frame_id="world", position=[x, 0, 0]),
+        )
+
+    def scene_q() -> np.ndarray:
+        with world.parametrization_model() as model:
+            return np.asarray(model.scene.getCurrentJointPositions())
+
+    # The arm's cube is at x = 1 + slide. The held cube sits 0.2 ahead of it.
+    world.add_obstacle(cube("held", 1.2))
+    # An edge check leaves the scene's joints at its start, away from the live 0.
+    world.check_edge_collision_free(at(0.5), at(0.6))
+    np.testing.assert_allclose(scene_q(), [0.5])
+    assert world.attach_obstacle("held", "arm")
+
+    # Carried 0.2 ahead of the arm: at slide 0.4 it reaches a cube at x = 1.6
+    # that the arm itself (at x = 1.4) does not touch.
+    world.add_obstacle(cube("probe", 1.6))
+    assert world.check_config_collision_free(at(0.0))
+    assert not world.check_config_collision_free(at(0.4))
+    assert world.remove_obstacle("probe")
+
+    # Carried to slide 0.3 (held at x = 1.5), then left there, though a check
+    # again left the scene's joints elsewhere.
+    world.sync_from_joint_state(at(0.3))
+    world.check_edge_collision_free(at(-0.5), at(-0.4))
+    np.testing.assert_allclose(scene_q(), [-0.5])
+    assert world.detach_obstacle("held")
+    assert not world.check_config_collision_free(at(0.5))
+    assert world.check_config_collision_free(at(-0.3))
+
+
 def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types, monkeypatch):
     world = scalar_world
     group = world.all_planning_group()

@@ -206,6 +206,9 @@ class FakeScene:
         self.geometry_shapes: dict[str, object] = {}
         self.collision_settings: dict[tuple[str, str], bool] = {}
         self.attached: dict[str, tuple[str, list[str]]] = {}
+        # The joint positions at attach and detach: RoboPlan places the object there.
+        self.attached_at: dict[str, np.ndarray] = {}
+        self.detached_at: dict[str, np.ndarray] = {}
         self.groups: dict[str, list[str]] = {}
         self.native_joint_names = self._read_joint_names(urdf)
         self.current_positions = np.zeros(len(self.native_joint_names), dtype=np.float64)
@@ -369,9 +372,11 @@ class FakeScene:
         if object_name not in self.geometry:
             raise RuntimeError(f"No geometry '{object_name}'")
         self.attached[object_name] = (parent_frame, list(allowed))
+        self.attached_at[object_name] = self.current_positions.copy()
 
     def detachObject(self, object_name: str) -> None:
         del self.attached[object_name]
+        self.detached_at[object_name] = self.current_positions.copy()
 
     def forwardKinematics(self, q: np.ndarray, frame_name: str, base_frame: str = "") -> np.ndarray:
         mat = np.eye(4)
@@ -833,6 +838,61 @@ def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
     assert world.attach_obstacle("held", link)
     assert world.remove_obstacle("held")
     assert "held" not in scene.attached
+
+
+def test_attach_and_detach_place_the_obstacle_at_the_live_state(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A collision check leaves the scene's joints at the pose it checked; attach
+    # and detach must still place the object against the link at the live state.
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tool"})
+    world = _make_world(fake_roboplan, robot_config)
+    names = list(robot_config.joint_names)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+    scene = world._scene
+    elsewhere = JointState(name=names, position=[-0.5] * len(names))
+
+    def live_scene_q(position: list[float]) -> np.ndarray:
+        world.sync_from_joint_state(JointState(name=names, position=position))
+        world.check_edge_collision_free(elsewhere, elsewhere)
+        with world.scratch_context() as ctx:
+            live = np.asarray(world._full_scene_q(ctx), dtype=np.float64)
+            assert not np.allclose(scene.getCurrentJointPositions(), live)
+            return live
+
+    live = live_scene_q([0.2, 0.3])
+    assert world.attach_obstacle("held", "tool")
+    np.testing.assert_allclose(scene.attached_at["held"], live)
+
+    live = live_scene_q([0.4, -0.1])
+    assert world.detach_obstacle("held")
+    np.testing.assert_allclose(scene.detached_at["held"], live)
+
+
+def test_attach_needs_a_live_joint_state(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tool"})
+    world = _import_roboplan_world(fake_roboplan).RoboPlanWorld()
+    world.load_model(prepare_robot_model(robot_config))
+    world.finalize()
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+
+    with pytest.raises(RuntimeError, match="No live joint state"):
+        world.attach_obstacle("held", "tool")
+    assert "held" not in world._scene.attached
+    # Nothing changed, so the world stays usable.
+    assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]
 
 
 def test_octree_obstacle_reaches_the_scene_as_occupied_cells(
