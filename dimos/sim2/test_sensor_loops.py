@@ -433,7 +433,6 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     from pathlib import Path
 
     from dimos.robot.assets.model import UsdModel
-    from dimos.robot.assets.usd_utils.layers import usd_under_namespace
     from dimos.sim2.scene import TOY, layer_file
     from dimos.sim2.sim import (
         ODOM_FRAME,
@@ -443,6 +442,7 @@ def _toy_world(sensor: Any, mount: str, monkeypatch: pytest.MonkeyPatch) -> Any:
         compose_usds,
         fetched_usd,
     )
+    from dimos.utils.usd_utils.layers import usd_under_namespace
 
     scene = Path(__file__).parent / "mujoco" / "assets" / "scene.usda"
     room = scene.read_text().replace(

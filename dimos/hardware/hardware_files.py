@@ -20,10 +20,10 @@ from pathlib import Path
 import posixpath
 
 from dimos.msgs.files.File import File
-from dimos.robot.assets.usd_utils.assets import is_url
-from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_layers
-from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.assets import is_url
+from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_layers
+from dimos.utils.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
 
 logger = setup_logger()
 
