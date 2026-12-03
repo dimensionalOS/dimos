@@ -255,6 +255,17 @@ class RoboPlanPlanner:
         try:
             with self._world.scratch_context() as ctx:
                 self._apply_selected_state(ctx, normalized_start)
+                if check_collision and not self._world.is_collision_free(ctx):
+                    # A checked path includes its start, so none can leave this pose.
+                    return PlanningResult(
+                        status=PlanningStatus.COLLISION_AT_START,
+                        planning_time=time.time() - started,
+                        message=(
+                            "The start pose is in collision, so no collision-checked "
+                            "straight-line move can leave it. Pass check_collision=False "
+                            "to back out."
+                        ),
+                    )
                 cartesian_path = self._build_cartesian_path(ctx, selection, targets)
                 trajectory = self._run_cartesian_planner(
                     ctx,

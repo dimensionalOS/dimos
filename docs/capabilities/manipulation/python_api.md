@@ -114,7 +114,8 @@ No frame transformations are performed.
 `move_linear(dx, dy, dz)` invokes the existing straight-translation primitive
 directly, in the world frame. It checks collisions by default, and rejects a
 colliding segment rather than finding a detour. Pass `check_collision=False` to
-skip the check.
+skip the check. A move that starts in collision is always rejected, so
+back out of contact with `check_collision=False`.
 
 | SDK call | Result |
 |---|---|
