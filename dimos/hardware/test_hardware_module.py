@@ -958,3 +958,41 @@ def test_given_usd_hashes_are_declared_on_the_prims_naming_those_files(tmp_path:
         assert given in arm.get_usd()
     finally:
         arm.stop()
+
+
+def test_a_check_that_finishes_after_stop_announces_nothing(
+    checks: list[tuple[Future[list[str]], Any]],
+) -> None:
+    arm, _, replies = _providing()
+    arm.stop()
+    ((checked, _),) = checks
+    checked.set_result([])
+    assert replies == []
+
+
+def test_a_usd_opened_by_a_relative_path_provides_its_referenced_files(
+    checks: list[tuple[Future[list[str]], Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "robot").mkdir()
+    (tmp_path / "robot" / "part.usda").write_text(
+        '#usda 1.0\n(defaultPrim = "part")\ndef Xform "part" {}\n'
+    )
+    (tmp_path / "robot" / "arm.usda").write_text(
+        _ARM_USD.replace(
+            'def Xform "arm" {', 'def Xform "arm" (prepend references = @part.usda@) {'
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    arm, requests, replies = _providing(
+        usd=UsdModel.from_file("robot/arm.usda"), check_usd_skeleton=False
+    )
+    try:
+        (announced,) = replies
+        assert b"part.usda" in announced.data
+        uri = re.search(rb"@([^@]*part\.usda)@", announced.data).group(1).decode()  # type: ignore[union-attr]
+        requests.send(String(uri))
+        assert b'def Xform "part"' in replies[-1].data
+    finally:
+        arm.stop()
