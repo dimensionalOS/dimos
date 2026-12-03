@@ -286,22 +286,6 @@ def return_type(function: Any) -> str | None:
     return str(getattr(annotation, "__name__", annotation)).replace("typing.", "")
 
 
-def live_params(rpc: Any) -> list[dict[str, Any]]:
-    """`params()`'s shape from a running instance's RpcInfo, for a class the scan never saw."""
-    return [
-        {
-            "name": param.name,
-            "type": param.type_name,
-            "default": param.default,
-            "required": param.default is None
-            and param.kind not in ("VAR_POSITIONAL", "VAR_KEYWORD"),
-            "choices": choices(param.annotation),
-        }
-        for param in rpc.params
-        if param.name not in ("self", "cls")
-    ]
-
-
 @functools.cache
 def base_rpcs() -> frozenset[str]:
     from dimos.core.module import Module
