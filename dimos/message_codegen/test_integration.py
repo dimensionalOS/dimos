@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from dimos_cdrgen.generate import generate
 import pytest
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.message_codegen import native_build
 
 
@@ -42,11 +43,10 @@ def test_sdk_discovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: 
     if layout != "absent":
         sdk.mkdir(parents=True)
         (sdk / "dimos_nativeConfig.cmake").write_text("")
-    monkeypatch.setattr(
-        native_build,
-        "find_spec",
-        lambda _: SimpleNamespace(submodule_search_locations=[str(package)]),
-    )
+    # The SDK is in the second source folder, to show that every one is searched.
+    folders = [str(tmp_path / "other/dimos"), str(package)]
+    monkeypatch.setattr(native_build, "dimos", SimpleNamespace(__path__=folders))
+    monkeypatch.setattr(native_build, "DIMOS_PROJECT_ROOT", tmp_path)
     toolchain = native_build.write_cmake_toolchain(prefix, tmp_path / "toolchain.cmake")
     text = toolchain.read_text()
     assert str(prefix) in text
@@ -163,7 +163,7 @@ Path(sys.argv[3]).write_text(str(prefix))
     )
     prefix = Path(prefix_file.read_text())
     toolchain = native_build.write_cmake_toolchain(prefix, tmp_path / "toolchain.cmake")
-    include = Path(__file__).resolve().parents[2] / "native/cpp/include"
+    include = DIMOS_PROJECT_ROOT / "native/cpp/include"
     (tmp_path / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.20)
 project(dimos_cdr_consumer LANGUAGES CXX)
 find_package(dimos_consumer CONFIG REQUIRED)

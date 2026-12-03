@@ -31,6 +31,7 @@ import click
 import typer
 from typer.core import TyperCommand, TyperGroup
 
+import dimos
 from dimos.cli.environment import DOTENV_KEYS_ENV, dotenv_keys
 from dimos.constants import CONFIG_DIR, DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.core.run_registry import REGISTRY_DIR
@@ -182,15 +183,18 @@ def _exec_node(args: list[str]) -> NoReturn:
 
 
 def _node_argv(args: list[str]) -> list[str]:
-    """`node <checkout>/dimos/agents/dist/cli.js ARGS`, once Node and the build can run it.
+    """`node <dimos.agents folder>/dist/cli.js ARGS`, once Node and the build can run it.
 
     First installs and builds whatever changed, except for gateway, stop and status, which run the
     existing build: the service starts the gateway at boot, where nothing should download
     packages, and stop and status must work while a gateway runs.
     """
-    package = DIMOS_PROJECT_ROOT / "dimos" / "agents"
-    if not (package / "package.json").exists():
-        _fail(f"dimos agent runs from a DimOS source checkout, and {package} has no package.json.")
+    # dimos.agents spans several source folders. One of them holds the Node package.
+    folders = [Path(folder) / "agents" for folder in dimos.__path__]
+    package = next((folder for folder in folders if (folder / "package.json").exists()), None)
+    if package is None:
+        tried = " or ".join(map(str, folders))
+        _fail(f"dimos agent runs from a DimOS source checkout, and {tried} has no package.json.")
     node = shutil.which("node")
     if node is None:
         _fail("dimos agent needs Node.js 24 or 26 on PATH, and there is no `node` on PATH.")

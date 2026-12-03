@@ -30,6 +30,7 @@ from typing import Any
 import structlog
 from structlog.processors import CallsiteParameter, CallsiteParameterAdder
 
+import dimos
 from dimos.constants import DIMOS_PROJECT_ROOT, LOG_DIR
 
 # Suppress noisy loggers
@@ -325,6 +326,17 @@ def _compact_console_processor(logger: Any, method_name: str, event_dict: Mappin
     return line
 
 
+def _logger_name(filename: str) -> str:
+    """Name a logger by its file. A dimos file has the same name in a checkout and in a wheel."""
+    path = Path(filename)
+    for folder in dimos.__path__:
+        if path.is_relative_to(folder):
+            return str("dimos" / path.relative_to(folder))
+    if path.is_relative_to(DIMOS_PROJECT_ROOT):
+        return str(path.relative_to(DIMOS_PROJECT_ROOT))
+    return filename
+
+
 def setup_logger(*, level: int | None = None) -> Any:
     """Set up a structured logger using structlog.
 
@@ -335,13 +347,7 @@ def setup_logger(*, level: int | None = None) -> Any:
         A configured structlog logger instance.
     """
 
-    name = sys._getframe(1).f_code.co_filename
-
-    # Convert absolute path to relative path
-    try:
-        name = str(Path(name).relative_to(DIMOS_PROJECT_ROOT))
-    except (ValueError, TypeError):
-        pass
+    name = _logger_name(sys._getframe(1).f_code.co_filename)
 
     log_file_path = _configure_structlog()
 

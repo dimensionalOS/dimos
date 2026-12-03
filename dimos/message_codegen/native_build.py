@@ -14,22 +14,23 @@
 
 """Add DimOS SDK discovery to the published CDR generator toolchain."""
 
-from importlib.util import find_spec
 import json
 from pathlib import Path
 
 from dimos_cdrgen.native_build import write_cmake_toolchain as library_toolchain
 
+import dimos
+from dimos.constants import DIMOS_PROJECT_ROOT
+
 
 def write_cmake_toolchain(prefix: Path, destination: Path) -> Path:
     """Export the library toolchain and retain optional DimOS SDK discovery."""
     result = library_toolchain(prefix, destination)
-    spec = find_spec("dimos")
-    if spec is not None and spec.submodule_search_locations:
-        package = Path(next(iter(spec.submodule_search_locations)))
-        for sdk in [package / "_native/cpp", package.parent / "native/cpp"]:
-            if (sdk / "dimos_nativeConfig.cmake").is_file():
-                with result.open("a") as output:
-                    output.write("list(APPEND CMAKE_PREFIX_PATH " + json.dumps(str(sdk)) + ")\n")
-                break
+    # A wheel holds the SDK inside the package. A checkout holds it at the repository root.
+    installed = [Path(folder) / "_native/cpp" for folder in dimos.__path__]
+    for sdk in [*installed, DIMOS_PROJECT_ROOT / "native/cpp"]:
+        if (sdk / "dimos_nativeConfig.cmake").is_file():
+            with result.open("a") as output:
+                output.write("list(APPEND CMAKE_PREFIX_PATH " + json.dumps(str(sdk)) + ")\n")
+            break
     return result

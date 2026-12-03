@@ -23,6 +23,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -509,3 +510,19 @@ raise RuntimeError("uncaught sentinel")
     output = result.stdout + result.stderr
     assert output.count("Traceback (most recent call last):") == 1
     assert output.count("RuntimeError: uncaught sentinel") == 1
+
+
+def test_logger_name_starts_at_the_dimos_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folders = [str(tmp_path / "python" / member / "dimos") for member in ("dimos-core", "dimos-x")]
+    monkeypatch.setattr(logging_config, "dimos", SimpleNamespace(__path__=folders))
+    monkeypatch.setattr(logging_config, "DIMOS_PROJECT_ROOT", tmp_path)
+
+    names = [
+        logging_config._logger_name(str(tmp_path / file))
+        for file in ("python/dimos-x/dimos/robot/a.py", "experimental/gateway/app.py")
+    ]
+
+    assert names == ["dimos/robot/a.py", "experimental/gateway/app.py"]
+    assert logging_config._logger_name("/elsewhere/script.py") == "/elsewhere/script.py"
