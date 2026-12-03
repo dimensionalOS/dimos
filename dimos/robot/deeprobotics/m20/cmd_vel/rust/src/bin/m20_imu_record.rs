@@ -121,9 +121,9 @@ async fn record(
     if matched {
         eprintln!("matched a {topic_name} writer");
     }
-    while matched {
+    loop {
         let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if !matched || left.is_zero() {
             break;
         }
         let next = tokio::select! {
