@@ -12,7 +12,7 @@ path = "src/main.rs"
 [workspace]
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "f9647b3e0e24db4975d9bda6f0af48c07f26d603" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "3ee707c2bea6e3dd0906e14176c173afaf9ebbf8" }
 realsense-rust = "1.3"
 realsense-sys = "2.56"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
