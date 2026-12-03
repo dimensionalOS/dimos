@@ -412,7 +412,7 @@ def test_every_registered_blueprint_is_annotated() -> None:
 
 
 def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> None:
-    manifest = yaml.safe_load((Path(__file__).parents[3] / "dimos.yaml").read_text())
+    manifest = yaml.safe_load((DIMOS_PROJECT_ROOT / "dimos.yaml").read_text())
     routes = client.get("/openapi.json").json()["paths"]
     served = {
         f"{method.upper()} {path.lstrip('/')}" for path, ops in routes.items() for method in ops
@@ -427,9 +427,7 @@ def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> N
     environment = {key: value for key, value in os.environ.items() if key != "PYTEST_VERSION"}
     check = [sys.executable, "-m", "experimental.gateway.provides", "--check"]
     rewrite = "python -m experimental.gateway.provides"
-    assert subprocess.run(check, env=environment, cwd=Path(__file__).parents[3]).returncode == 0, (
-        rewrite
-    )
+    assert subprocess.run(check, env=environment, cwd=DIMOS_PROJECT_ROOT).returncode == 0, rewrite
 
 
 def test_serve_refuses_a_socket_path_too_long_to_bind(tmp_path: Path) -> None:

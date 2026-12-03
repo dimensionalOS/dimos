@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from pathlib import Path
 import subprocess
 import sys
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
@@ -85,7 +85,7 @@ def test_isolated_python_rpc_refs_and_restart() -> None:
 
 
 def test_example_script_exits_after_printing_results() -> None:
-    repository = Path(__file__).parents[3]
+    repository = DIMOS_PROJECT_ROOT
 
     result = subprocess.run(
         [sys.executable, "-m", "dimos.experimental.isolated_python.example.run"],

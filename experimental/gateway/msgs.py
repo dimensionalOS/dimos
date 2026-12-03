@@ -26,6 +26,7 @@ import sys
 import tempfile
 from typing import Any
 
+import dimos
 from experimental.gateway.errors import ApiError
 
 if sys.version_info >= (3, 13):
@@ -33,19 +34,27 @@ if sys.version_info >= (3, 13):
 else:
     from typing_extensions import is_protocol
 
-DIMOS_DIR = Path(__file__).parents[2] / "dimos"
 RUNTIME_FILE = Path(__file__).parent / "assets" / "msgs" / "runtime.ts"
+
+
+def dimos_files(pattern: str) -> list[tuple[str, Path]]:
+    """The dimos files that match, from every source folder, each with its path as imported."""
+    return sorted(
+        (f"dimos/{path.relative_to(folder).as_posix()}", path)
+        for folder in map(Path, dimos.__path__)
+        for path in folder.glob(pattern)
+    )
 
 
 def message_classes() -> list[tuple[str, type[Any]]]:
     found = []
-    for path in sorted((DIMOS_DIR / "msgs").rglob("*.py")):
+    for file, path in dimos_files("msgs/**/*.py"):
         if path.name.startswith("test_") or path.name == "__init__.py":
             continue
         # The generated raw/ classes back the dimos ones; codegen/ is the tool that writes them.
-        if path.relative_to(DIMOS_DIR / "msgs").parts[0] in ("raw", "codegen"):
+        if file.split("/")[2] in ("raw", "codegen"):
             continue
-        module_name = ".".join(path.relative_to(DIMOS_DIR.parent).with_suffix("").parts)
+        module_name = file.removesuffix(".py").replace("/", ".")
         module = importlib.import_module(module_name)
         for name, value in vars(module).items():
             if (
@@ -54,7 +63,7 @@ def message_classes() -> list[tuple[str, type[Any]]]:
                 and callable(getattr(value, "lcm_encode", None))
                 and not is_protocol(value)
             ):
-                found.append((f"{path.relative_to(DIMOS_DIR.parent)}:{name}", value))
+                found.append((f"{file}:{name}", value))
     return found
 
 
@@ -224,10 +233,11 @@ def bundle_js(ts_text: str) -> str:
 
 def sources_hash() -> str:
     digest = hashlib.sha256()
-    sources = [Path(__file__), RUNTIME_FILE, sdk_decoder(), DIMOS_DIR / "web" / "lcm_codec.py"]
-    messages = sorted((DIMOS_DIR / "msgs").rglob("*.py"))  # includes the generated msgs/raw
-    for path in sources + messages:
-        digest.update(f"\0{path.relative_to(DIMOS_DIR.parent)}\0".encode() + path.read_bytes())
+    sources = [(path.name, path) for path in (Path(__file__), RUNTIME_FILE, sdk_decoder())]
+    # The msgs files include the generated msgs/raw.
+    sources += dimos_files("web/lcm_codec.py") + dimos_files("msgs/**/*.py")
+    for name, path in sources:
+        digest.update(f"\0{name}\0".encode() + path.read_bytes())
     return digest.hexdigest()[:16]
 
 
@@ -247,7 +257,7 @@ async def built_js(cache_dir: Path) -> Path:
             "-m",
             "experimental.gateway.msgs",
             str(target),
-            cwd=DIMOS_DIR.parent,
+            cwd=Path(__file__).parents[2],
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
