@@ -1,10 +1,12 @@
+import { fileURLToPath } from "node:url";
+import { webRoot } from "#dimos/agents/web-aliases.ts";
 import type { ChildProcess } from "node:child_process";
 import type { DimosInstall } from "#dimos/agents/harness/dimos/install.ts";
 import { after, before } from "node:test";
 import { createServer } from "node:net";
 import { createSocket } from "node:dgram";
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { parseDimosInstall } from "#dimos/agents/gateway/config/environment.ts";
 import { spawn } from "node:child_process";
@@ -162,7 +164,7 @@ export function dimosFixture(): () => TestDimos | null {
 
   before(
     async () => {
-      const checkout = resolve(import.meta.dirname, "..", "..", "..");
+      const checkout = fileURLToPath(new URL("../", webRoot));
       python = join(checkout, ".venv", "bin", "python");
       if (!existsSync(python)) return;
       scratch = await mkdtemp(join(tmpdir(), "dimos-agent-test-"));

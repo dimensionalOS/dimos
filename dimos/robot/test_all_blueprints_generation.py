@@ -22,6 +22,7 @@ import subprocess
 import pytest
 
 from dimos.codebase_checks.sources import dimos_dirs
+from dimos.robot import all_blueprints as registry
 from dimos.robot.get_all_blueprints import class_name_to_registry_key
 
 IGNORED_FILES: set[str] = {
@@ -68,7 +69,7 @@ def test_all_blueprints_is_current() -> None:
 
     generated_content = _generate_all_blueprints_content(all_blueprints, all_modules)
 
-    file_path = Path(__file__).with_name("all_blueprints.py")
+    file_path = Path(registry.__file__)
 
     if "CI" in os.environ:
         if not file_path.exists():
