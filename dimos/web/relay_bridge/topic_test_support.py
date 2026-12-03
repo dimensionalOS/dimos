@@ -18,7 +18,6 @@ import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager, suppress
 import json
-from pathlib import Path
 import threading
 import time
 from typing import Any, TypeVar
@@ -27,6 +26,7 @@ from dimos_lcm.sensor_msgs import Image
 import numpy as np
 import zenoh
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge.protocol import Msg
 from dimos.web.relay_bridge.relay_process import RelayReadyInfo
@@ -103,9 +103,7 @@ async def provider_connection(
 
 def camera_frame(seq: int, width: int = 320, height: int = 240) -> bytes:
     """An rgb8 Image whose picture moves with ``seq``, so an encoder has work."""
-    vectors = json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    vectors = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     vector = next(v for v in vectors if v["name"] == "color_rgb_boxed")
     message = Image.lcm_decode(bytes.fromhex(vector["lcm"]))
     message.header.seq = seq
