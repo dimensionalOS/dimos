@@ -379,6 +379,45 @@ fn cloud_message(frame_id: &str, scan: &Scan) -> PointCloud2 {
     }
 }
 
+/// Pin every thread of this process (the runtime's workers included) to `cpus`.
+#[cfg(target_os = "linux")]
+fn pin_to(cpus: &[usize]) {
+    if cpus.is_empty() {
+        return;
+    }
+    // SAFETY: a zeroed cpu_set_t is the empty set and CPU_SET writes within it
+    let set = unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        for &cpu in cpus {
+            libc::CPU_SET(cpu, &mut set);
+        }
+        set
+    };
+    let tids = std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten();
+    for tid in tids.filter_map(|t| t.file_name().to_str()?.parse::<libc::pid_t>().ok()) {
+        // SAFETY: set is a valid cpu_set_t of the size passed
+        if unsafe { libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &set) }
+            != 0
+        {
+            fatal(&format!(
+                "cannot pin to cpus {cpus:?}: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+    tracing::info!(?cpus, "pinned");
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pin_to(cpus: &[usize]) {
+    if !cpus.is_empty() {
+        tracing::warn!(?cpus, "cpus is Linux-only; ignored");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,44 +542,5 @@ mod tests {
         }
         config.mount_parent_frame_id = Nullable(None);
         assert!(mount_transform(&config, 12.5).is_none());
-    }
-}
-
-/// Pin every thread of this process (the runtime's workers included) to `cpus`.
-#[cfg(target_os = "linux")]
-fn pin_to(cpus: &[usize]) {
-    if cpus.is_empty() {
-        return;
-    }
-    // SAFETY: a zeroed cpu_set_t is the empty set and CPU_SET writes within it
-    let set = unsafe {
-        let mut set: libc::cpu_set_t = std::mem::zeroed();
-        for &cpu in cpus {
-            libc::CPU_SET(cpu, &mut set);
-        }
-        set
-    };
-    let tids = std::fs::read_dir("/proc/self/task")
-        .into_iter()
-        .flatten()
-        .flatten();
-    for tid in tids.filter_map(|t| t.file_name().to_str()?.parse::<libc::pid_t>().ok()) {
-        // SAFETY: set is a valid cpu_set_t of the size passed
-        if unsafe { libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &set) }
-            != 0
-        {
-            fatal(&format!(
-                "cannot pin to cpus {cpus:?}: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-    }
-    tracing::info!(?cpus, "pinned");
-}
-
-#[cfg(not(target_os = "linux"))]
-fn pin_to(cpus: &[usize]) {
-    if !cpus.is_empty() {
-        tracing::warn!(?cpus, "cpus is Linux-only; ignored");
     }
 }
