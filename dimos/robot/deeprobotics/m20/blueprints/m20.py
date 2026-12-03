@@ -213,6 +213,8 @@ def m20_dim_slam(
         # each sweep deskewed into its lidar's frame, body cut, one point per map voxel (full 1 MB sweeps flooded the ray tracer)
         deskew=DeskewConfig(enabled=True, frame="lidar", voxel=VOXEL_SIZE_M),
         body_mask=BodyMaskConfig(enabled=True),
+        # odometry and tf at 60 Hz (Jeff), each the estimate at the wall clock's now
+        publish_freq_sec=1 / 60,
         cpus=list(cpus),
         **overrides,
     ).remappings(
