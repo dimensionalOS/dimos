@@ -32,6 +32,8 @@ import numpy as np
 from dimos.simulation.m20_policy_sim.config import (
     IS_WHEEL,
     JOINTS,
+    LEG_COUNT,
+    LEG_JOINTS,
     policy_dir,
     runner_for_gait,
     tile,
@@ -133,7 +135,10 @@ class Controller:
         self.tick_count = 0
         self.runner: Runner | None = None
         # rl_deploy's last_leg_action_mid / last_wheel_action globals, and the runner they belong to
-        self.handover = {"legs": np.zeros(12, np.float32), "wheels": np.zeros(4, np.float32)}
+        self.handover = {
+            "legs": np.zeros(LEG_JOINTS, np.float32),
+            "wheels": np.zeros(LEG_COUNT, np.float32),
+        }
         self.current = self.cfg["states"]["rl_control"]["fallback_runner"]
         self.targets: Targets | None = None
         self.enter_q = np.zeros(JOINTS)
@@ -149,8 +154,8 @@ class Controller:
             np.array(self.robot["ik_lower"], np.float32),
             np.array(self.robot["ik_upper"], np.float32),
         )
-        lower, upper = np.zeros(16, np.float32), np.zeros(16, np.float32)
-        for leg in range(4):
+        lower, upper = np.zeros(JOINTS, np.float32), np.zeros(JOINTS, np.float32)
+        for leg in range(LEG_COUNT):
             for j in range(3):
                 mirror = leg % 2 == 1 if j == 0 else leg >= 2
                 lower[4 * leg + j], upper[4 * leg + j] = (
@@ -158,7 +163,7 @@ class Controller:
                 )
         self.watch_lower, self.watch_upper = lower, upper
         self.watch_prev: np.ndarray | None = None
-        self.watch_nan = self.watch_frozen = self.watch_range = np.zeros(16, np.int64)
+        self.watch_nan = self.watch_frozen = self.watch_range = np.zeros(JOINTS, np.int64)
         self.entry_raw_gait = 0
         self.policy_tick = 0
         self.enable_left = 0

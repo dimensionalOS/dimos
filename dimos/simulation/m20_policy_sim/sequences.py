@@ -24,7 +24,7 @@ from typing import Any, TypedDict
 
 import numpy as np
 
-from dimos.simulation.m20_policy_sim.config import runner_for_gait
+from dimos.simulation.m20_policy_sim.config import LEG_COUNT, runner_for_gait
 from dimos.simulation.m20_policy_sim.controller import (
     JointCommand,
     UserCommand,
@@ -144,7 +144,7 @@ def run_sequence(
     cfg: dict[str, Any], seq: Sequence, drive: Drive, world: World | None = None
 ) -> dict[str, Any]:
     world = world or World(
-        seq.terrain, torque_limit=np.tile(cfg["robot"]["torque_limit"], 4), cfg=cfg
+        seq.terrain, torque_limit=np.tile(cfg["robot"]["torque_limit"], LEG_COUNT), cfg=cfg
     )
     world.reset(leg_pose_for_height(cfg["robot"], cfg["states"]["lie_down"]["lie_height"], 0.0))
     spec = cfg["runners"][seq.runner]
