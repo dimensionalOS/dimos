@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dimos.robot.assets.usd_utils.pxr import Prim, Pxr, Stage, frame_name, layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import Prim, Pxr, Stage, frame_name, layer_from, load_pxr
 
 
 def usd_drives(usd: str, root: Path | str | None = None) -> dict[str, tuple[float, float, float]]:
