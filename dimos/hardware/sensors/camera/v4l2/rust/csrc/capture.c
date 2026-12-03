@@ -21,6 +21,7 @@
 #include <jpeglib.h>
 #include <nvbufsurface.h>
 #include <nvbufsurftransform.h>
+#include <setjmp.h>
 
 // L4T's libnvjpeg is loaded by hand: its jpeg_* symbols would otherwise collide with the libjpeg-turbo the
 // CPU path links, and binding to the wrong one silently mismatches this vendor-extended struct.
@@ -31,12 +32,26 @@ static struct {
     void (*mem_dest)(j_compress_ptr, unsigned char**, unsigned long*);
     void (*set_defaults)(j_compress_ptr);
     void (*set_quality)(j_compress_ptr, int, boolean);
-    void (*set_hardware)(j_compress_ptr, boolean, unsigned long, unsigned long, unsigned long);
+    void (*set_hardware)(j_compress_ptr, boolean, unsigned int, unsigned int, unsigned int);
     void (*start_compress)(j_compress_ptr, boolean);
     JDIMENSION (*write_raw_data)(j_compress_ptr, JSAMPIMAGE, JDIMENSION);
     void (*finish_compress)(j_compress_ptr);
     void (*destroy_compress)(j_compress_ptr);
 } nvjpeg;
+
+// libjpeg reports an error by calling error_exit, and its own ends the process. jpeg_failed returns to
+// `resume` instead.
+struct jpeg_failure {
+    struct jpeg_error_mgr base;  // first: the library hands error_exit a pointer to it
+    jmp_buf resume;
+    char message[JMSG_LENGTH_MAX];
+};
+
+static void jpeg_failed(j_common_ptr cinfo) {
+    struct jpeg_failure* failure = (struct jpeg_failure*)cinfo->err;
+    cinfo->err->format_message(cinfo, failure->message);
+    longjmp(failure->resume, 1);
+}
 
 static int load_nvjpeg(char* error, size_t len);
 #endif
@@ -56,7 +71,7 @@ struct capture {
     int camera_fds[BUFFERS];  // NvBufSurface dmabufs the camera fills, UYVY
     int yuv420_fd;            // the VIC's output, what NVJPG encodes
     struct jpeg_compress_struct cinfo;
-    struct jpeg_error_mgr jerr;
+    struct jpeg_failure failure;
     unsigned char* jpeg;
     unsigned long jpeg_capacity;
 #endif
@@ -72,7 +87,12 @@ static void fail(char* error, size_t len, const char* format, ...) {
 #ifdef DIMOS_JETSON_HW
 static int load_nvjpeg(char* error, size_t len) {
     if (nvjpeg.std_error) return 0;
-    void* lib = dlopen("/usr/lib/aarch64-linux-gnu/nvidia/libnvjpeg.so", RTLD_NOW | RTLD_LOCAL);
+#if JPEG_LIB_VERSION >= 90
+    const char* library = "/usr/lib/aarch64-linux-gnu/nvidia/libnvmm_jpeg.so";
+#else
+    const char* library = "/usr/lib/aarch64-linux-gnu/nvidia/libnvjpeg.so";
+#endif
+    void* lib = dlopen(library, RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         fail(error, len, "no hardware JPEG: %s", dlerror());
         return -1;
@@ -237,7 +257,13 @@ static int start_hardware(capture* cap, uint32_t fourcc, char* error, size_t len
     }
     if (load_nvjpeg(error, len) < 0) return -1;
     memset(&cap->cinfo, 0, sizeof(cap->cinfo));
-    cap->cinfo.err = nvjpeg.std_error(&cap->jerr);
+    cap->cinfo.err = nvjpeg.std_error(&cap->failure.base);
+    cap->failure.base.error_exit = jpeg_failed;
+    // A library from another L4T release rejects this struct. The caller then captures on the CPU.
+    if (setjmp(cap->failure.resume)) {
+        fail(error, len, "hardware JPEG: %s", cap->failure.message);
+        return -1;
+    }
     nvjpeg.create_compress(&cap->cinfo, JPEG_LIB_VERSION, sizeof(cap->cinfo));
     nvjpeg.suppress_tables(&cap->cinfo, TRUE);
     cap->jpeg_capacity = (unsigned long)cap->width * cap->height * 3 / 2;
@@ -258,6 +284,11 @@ static int encode(capture* cap, int camera_fd, size_t* out_len, char* error, siz
     params.dst_rect = &rect;
     if (NvBufSurfTransform(source, target, &params) != NvBufSurfTransformError_Success) {
         fail(error, len, "NvBufSurfTransform UYVY -> YUV420 failed");
+        return -1;
+    }
+    // A failed encode returns here. The caller reopens the device without the hardware encoder.
+    if (setjmp(cap->failure.resume)) {
+        fail(error, len, "hardware JPEG: %s", cap->failure.message);
         return -1;
     }
     // jpeg_mem_dest grows the buffer in place when a frame outgrows it.
@@ -384,7 +415,7 @@ int capture_next(capture* cap, int timeout_ms, capture_frame* frame, char* error
         size_t size = 0;
         struct timespec start, end;
         clock_gettime(CLOCK_MONOTONIC, &start);
-        if (encode(cap, cap->camera_fds[buf.index], &size, error, error_len) < 0) return -1;
+        if (encode(cap, cap->camera_fds[buf.index], &size, error, error_len) < 0) return -2;
         clock_gettime(CLOCK_MONOTONIC, &end);
         frame->encode_s = (end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) * 1e-9;
         frame->data = cap->jpeg;

@@ -46,7 +46,7 @@ Example, two lidars and one IMU::
 from __future__ import annotations
 
 import math
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_serializer, model_validator
 
@@ -249,6 +249,7 @@ class DimSlamConfig(NativeModuleConfig):
     executable: str = "result/bin/dim_slam"
     # a literal so bin/native-modules can read it; model_post_init picks this machine's variant
     build_command: str | None = "nix build -L path:."
+    alternate_builds: ClassVar[tuple[str, ...]] = ("nix build -L path:.#thor",)
     stdin_config: bool = True
     extra_env: dict[str, str] = Field(default_factory=driver_env)
 

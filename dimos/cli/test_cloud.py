@@ -13,16 +13,13 @@
 # limitations under the License.
 
 from collections.abc import Iterator
-import io
-import json
 from pathlib import Path
 import threading
 import time
 from typing import Any
-import urllib.error
-import urllib.request
 
 import pytest
+import requests_mock
 import typer
 
 from dimos.cli import cloud
@@ -130,30 +127,19 @@ def test_keyring_store_load_forget(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert cloud.api_key() is None and cloud._forget() is False
 
 
-def test_whoami_displays_account(
-    monkeypatch: pytest.MonkeyPatch, filestore: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_whoami_displays_account(filestore: Path, capsys: pytest.CaptureFixture[str]) -> None:
     filestore.write_text("dimos_sk_w\n")
-    seen: dict[str, str] = {}
-
-    def fake_urlopen(req: Any, timeout: float | None = None) -> io.BytesIO:
-        seen["auth"] = req.get_header("Authorization")
-        return io.BytesIO(json.dumps({"email": "e@x", "scopes": "data"}).encode())
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    cloud.whoami()
-    assert seen["auth"] == "Bearer dimos_sk_w"
+    with requests_mock.Mocker() as m:
+        m.get(f"{cloud._base()}/auth/whoami", json={"email": "e@x", "scopes": "data"})
+        cloud.whoami()
+    assert m.request_history[0].headers["Authorization"] == "Bearer dimos_sk_w"
     assert "e@x (scopes: data)" in capsys.readouterr().out
 
 
-def test_whoami_revoked_key_exits(monkeypatch: pytest.MonkeyPatch, filestore: Path) -> None:
+def test_whoami_revoked_key_exits(filestore: Path) -> None:
     filestore.write_text("dimos_sk_dead\n")
-
-    def fake_urlopen(req: Any, timeout: float | None = None) -> io.BytesIO:
-        raise urllib.error.HTTPError(req.full_url, 401, "unauthorized", {}, None)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    with pytest.raises(typer.Exit):
+    with requests_mock.Mocker() as m, pytest.raises(typer.Exit):
+        m.get(f"{cloud._base()}/auth/whoami", status_code=401)
         cloud.whoami()
 
 
