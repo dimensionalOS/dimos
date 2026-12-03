@@ -66,7 +66,7 @@ pub struct Config {
 }
 
 #[derive(Module)]
-#[module(name = "m20_cmd_vel", setup = start, teardown = stop)]
+#[module(setup = start, teardown = stop)]
 pub struct M20CmdVel {
     #[input(decode = Twist::decode, handler = on_cmd_vel)]
     cmd_vel: Input<Twist>,
