@@ -21,7 +21,6 @@ python policy.py [--dry] [--max N]
   --dry   plan every move, execute none (no motion)
 """
 
-import argparse
 import json
 import math
 import os
@@ -58,8 +57,6 @@ from dimos.robot.manipulators.xarm.bar_sort.scene import (
     CLUTTER_WALLS,
     SORT_FAR,
     SORT_NEAR,
-    add_scene,
-    wire_cuts,
 )
 
 # ---- tunables (autoresearch edits these and the functions below) ----
@@ -129,11 +126,15 @@ KNUCKLE_OUT, KNUCKLE_UP, RAIL_TOP = (
 )  # gripper knuckles: reach from the TCP across, height above the tips; rail top with margin
 NUDGE = 0.025  # slide a flush bar this far from its neighbour
 MAX_NUDGES = 3
-WALL_NUDGE_ON = False
-WALL_NUDGE_ZONE, WALL_NUDGE = (
-    0.06,
-    0.04,
-)  # a bar this near the sort basket's wall, out of reach: slide it this far away
+WALL_NUDGE_ON = True  # 12-02 evening: back on with the rail checks in rail_nudge (user OK)
+WALL_NUDGE_ZONE = 0.07  # a bar this near the sort basket's near rail, out of reach: slide it away
+RAIL_BAR_GAP = (
+    0.015  # every corner of the bar this far from the rail line (not caught under the rim)
+)
+RAIL_PRESS_GAP = (
+    0.035  # the pressing fingers' centre this far from the rail line; the planner checks the rest
+)
+RAIL_TARGET = 0.085  # slide until the bar's centre is this far from the rail
 RAISED = 0.03  # a bar whose top stands this high rests on others: tried last
 CRIMP = 0.015  # the soft crimped seal at each end of a bar
 HELD = "held_bar"  # the bar in the fingers, in the planner and the riding map filter
@@ -857,10 +858,79 @@ class Policy:
             if self.nudgeable is None or d[1] < self.nudgeable["dir"][1]:
                 self.nudgeable = {"bar": bar, "dir": d}
 
+    def rail_nudge(self, bar):
+        """A bar out of reach beside the lower basket's near rail (y = SORT_NEAR[2]): press on its
+        end farthest from the rail and slide it straight away, or None if that is not clearly
+        safe. 12-02 14:12 the first wall nudge pressed a bar caught under the rim and the arm
+        stopped beside the wire: the bar, the fingers and the planner must all keep clear."""
+        rail = SORT_NEAR[2]
+        if not (SORT_NEAR[0] - 0.05 < bar["cx"] < SORT_NEAR[1] + 0.05):
+            return None
+        ax = np.array([math.cos(bar["yaw"]), math.sin(bar["yaw"])])
+        nv = np.array([-ax[1], ax[0]])
+        c = np.array([bar["cx"], bar["cy"]])
+        corners = [
+            c + ax * a * bar["L"] / 2 + nv * b * bar["W"] / 2 for a in (-1, 1) for b in (-1, 1)
+        ]
+        gap = rail - max(p[1] for p in corners)
+        if gap < RAIL_BAR_GAP:
+            self.log(
+                step="rail_nudge", ok=False, why=f"bar {gap:.3f} m from the rail: may be under it"
+            )
+            return None
+        # press on the body, on the end away from the rail
+        s = bar["L"] / 2 - 0.03
+        press = min((c + ax * s, c - ax * s), key=lambda p: p[1])
+        if rail - press[1] < RAIL_PRESS_GAP:
+            self.log(
+                step="rail_nudge",
+                ok=False,
+                why=f"press point {rail - press[1]:.3f} m from the rail",
+            )
+            return None
+        dist = float(np.clip(bar["cy"] - (rail - RAIL_TARGET), 0.03, 0.06))
+        # the planner (rail walls in its model, its gripper held open: wider than the closed
+        # fingers) must call the press pose and the end of the slide free
+        # fingers (closed to press) lined up along the rail: in the planner's model they are
+        # open, and that way they open along the rail, not toward it
+        yaw = gripper_yaw(math.pi / 2)
+        self.cut(bar)
+        try:
+            for xy in (press, press - np.array([0.0, dist])):
+                for z in (bar["top"] + 0.06, bar["top"] + 0.01):
+                    r = self.mm.plan_to_poses(
+                        {
+                            "manipulator": PoseStamped(
+                                frame_id="world",
+                                position=Vector3(float(xy[0]), float(xy[1]), z),
+                                orientation=Quaternion(*down(yaw)),
+                            )
+                        }
+                    )
+                    if not r.succeeded:
+                        self.log(step="rail_nudge", ok=False, why=f"planner: {str(r.message)[:80]}")
+                        return None
+        finally:
+            self.box_filter.clear_box("target")
+            self.clear_ghosts()
+        self.log(
+            step="rail_nudge",
+            ok=True,
+            press=[round(float(v), 3) for v in press],
+            dist=round(dist, 3),
+        )
+        return {
+            "bar": bar,
+            "dir": [0.0, -1.0],
+            "dist": dist,
+            "press": [float(v) for v in press],
+            "yaw": yaw,
+        }
+
     def nudge(self, n):
         """Press closed fingertips on the bar's top and slide it over, then lift."""
         bar, d = n["bar"], np.array(n["dir"])
-        yaw = gripper_yaw(bar["yaw"])
+        yaw = n.get("yaw", gripper_yaw(bar["yaw"]))
         self.log(
             step="nudge",
             cx=round(bar["cx"], 3),
@@ -872,7 +942,8 @@ class Policy:
         self.cut(bar)
         self.grip(0.0, wait=1.0)
         try:
-            self.pose((bar["cx"], bar["cy"], bar["top"] + 0.06), yaw, "nudge_above")
+            px, py = n.get("press", (bar["cx"], bar["cy"]))
+            self.pose((px, py, bar["top"] + 0.06), yaw, "nudge_above")
             press = bar["top"] - 0.004
             self.arm.move_linear(
                 dz=press - (bar["top"] + 0.06), check_collision=False, speed_scale=0.17
@@ -989,7 +1060,9 @@ class Policy:
                     and not CLUTTER_WALLS
                     and bar["cy"] > SORT_NEAR[2] - WALL_NUDGE_ZONE
                 ):
-                    self.nudgeable = {"bar": bar, "dir": [0.0, -1.0], "dist": WALL_NUDGE}
+                    n = self.rail_nudge(bar)
+                    if n is not None:
+                        self.nudgeable = n
                 self.log(step="pick_refused", cand=j, why=why)
                 refused.append((cand["ends"], why))
                 self.run_refused.append((cand["ends"], why))
@@ -1541,167 +1614,9 @@ class Policy:
         return "placed" if seen else "unseen"
 
 
-COLS = (
-    "run",
-    "k",
-    "result",
-    "secs",
-    "label",
-    "row",
-    "slot",
-    "picks",
-    "api_s",
-    "tilt",
-    "offset",
-    "top",
-    "slope",
-    "grip",
-    "place_seen",
-    "neat",
-    "why",
-    "look_s",
-    "choose_s",
-    "plan_s",
-    "plan_calls",
-)
-
-
-def write_result(run, k, res, secs, rec):
-    new = not RESULTS.exists()
-    with open(RESULTS, "a") as f:
-        if new:
-            f.write("\t".join(COLS) + "\n")
-        row = dict(rec, run=run, k=k, result=res, secs=round(secs))
-        f.write(
-            "\t".join(str(row.get(c, "")).replace("\t", " ").replace("\n", " ") for c in COLS)
-            + "\n"
-        )
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dry", action="store_true")
-    ap.add_argument("--max", type=int, default=1)
-    ap.add_argument("--picker", choices=("api", "file"), default="api")
-    a = ap.parse_args()
-    p = Policy(a.dry, a.picker)
-    add_scene(p.mm)
-    # Above the baskets nothing real stands higher than the rims (the bars lie flat);
-    # what the map holds there is what rode past on the arm. The rod and the wall keep
-    # their own fixed boxes.
-    for n in ["target"] + [f"ghost_{i}" for i in range(120)]:  # left by a run that was stopped
-        try:
-            p.box_filter.clear_box(n)
-        except Exception:
-            pass
-    # 12-02: the arm's own ghost, 58 cm up by the base (the planner called the arm's real pose a
-    # collision with it); it refused every grasp near the base, where the elbow goes up there
-    p.box_filter.set_box(
-        "self_ghost", Pose(position=Vector3(0.025, 0.14, 0.58)), Vector3(0.12, 0.12, 0.12), "world"
-    )
-    p.box_filter.set_box(
-        "above_baskets",
-        Pose(position=Vector3(0.45, -0.09, 0.30)),
-        Vector3(0.62, 0.64, 0.42),
-        "world",
-    )  # 12-01 20:00: both baskets
-    for name, c, size in wire_cuts():
-        p.box_filter.set_box(name, Pose(position=Vector3(*c)), Vector3(*size), "world")
-    # Inside the sort basket, below the rim, the only things are bars this policy laid
-    # there (2 cm high, under the 3 cm release) and ghosts of bars since taken out: the
-    # camera never looks back there, so the map would keep them. rows.json knows the slots.
-    for tag, (sx0, sx1, sy0, sy1) in (("sort_inside", SORT_NEAR), ("sort_inside_far", SORT_FAR)):
-        # up to 9.5 cm: it overlaps the above_baskets cut (from 9 cm), no gap for ghosts to sit in
-        p.box_filter.set_box(
-            tag,
-            Pose(position=Vector3((sx0 + sx1) / 2, (sy0 + sy1) / 2, 0.0475)),
-            Vector3(sx1 - sx0 - 0.02, sy1 - sy0 - 0.02, 0.095),
-            "world",
-        )
-    p.log(step="start", dry=a.dry, max=a.max, log=str(LOG))
-    stats = {"placed": 0, "miss": 0, "dropped": 0, "skip": 0, "empty": 0}
-    empties = 0
-    skips = 0
-    nudges = 0
-    fresh_try = False
-    for k in range(a.max):
-        p.rec = {}
-        t_cyc = time.time()
-        p.nudgeable = None
-        try:
-            res = p.cycle(k)
-        except ArmStoppedError as e:
-            p.log(step="arm_stopped", err=str(e)[:300])
-            write_result(
-                LOG.name, k, "arm_stopped", time.time() - t_cyc, dict(p.rec, why=str(e)[:150])
-            )
-            break
-        except MotionError as e:
-            p.log(step="motion_error", err=str(e)[:300])
-            res = "motion_error"
-            p.rec["why"] = str(e)[:150]
-            try:
-                if not a.dry:
-                    p.box_filter.clear_box("target")
-                    if p.holding:
-                        p.log(
-                            step="holding_after_error",
-                            note="stopping with the bar in hand; not carrying it back",
-                        )
-                        break
-                    p.pose(OBS_POSE, 0.0)
-            except Exception as e2:
-                p.log(step="recover_failed", err=str(e2)[:200])
-                break
-        stats[res] = stats.get(res, 0) + 1
-        if not a.dry:
-            write_result(LOG.name, k, res, time.time() - t_cyc, p.rec)
-        empties = empties + 1 if res == "empty" else 0
-        # 12-02: a bar at the far tape edge was mostly out of view and the picker called the
-        # area empty: before stopping, look once from farther out
-        skips = skips + 1 if res == "skip" else 0
-        # after a cycle with no pick, look once from the other side; 12-02: after a second, from
-        # farther out (two bars at the far tape edge, half out of view, ended a run as stuck)
-        p.look_far = (res == "empty" and empties == 1) or (res == "skip" and skips % 3 == 2)
-        p.look_alt = res == "skip" and skips % 3 == 1
-        # 12-02: two bars flush side by side: neither has room for a finger. Slide one over
-        # (user OK), at most MAX_NUDGES a run, then look again with the refusals forgotten.
-        if res == "skip" and p.nudgeable is not None and nudges < MAX_NUDGES:
-            try:
-                p.nudge(p.nudgeable)
-                nudges += 1
-                skips = 0
-                p.run_refused = []
-            except MotionError as e:
-                p.log(step="nudge_failed", err=str(e)[:200])
-        if skips >= 3 and not fresh_try:
-            # 12-01: by now the picker is told every bar was refused and gives up; one fresh
-            # look with the refusals forgotten (other ends, other bars) before stopping
-            p.log(step="fresh_try", note="three empty cycles: forgetting refusals once")
-            p.run_refused = []
-            fresh_try = True
-            skips = 0
-        elif skips >= 3:
-            p.log(step="stuck", note="three cycles in a row found nothing pickable")
-            break
-        if res == "placed":
-            fresh_try = False
-            p.n_placed += 1
-        if all(r["n"] >= CAP for r in p.rows.values()) and len(p.rows) == len(ROW_X):
-            p.log(step="sort_basket_full")
-            break
-        if res == "full" or empties >= 2:
-            break
-        if a.dry:
-            break
-    mins = (time.time() - p.t0) / 60
-    p.log(
-        step="end",
-        stats=stats,
-        minutes=round(mins, 2),
-        placed_per_min=round(stats["placed"] / max(mins, 1e-6), 2),
-    )
-
-
 if __name__ == "__main__":
+    # the run loop lives in run.py (policy.py hit the repo's file size limit); imported
+    # here, not at the top: run.py imports this module
+    from dimos.robot.manipulators.xarm.bar_sort.run import main
+
     main()

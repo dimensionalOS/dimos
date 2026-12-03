@@ -23,7 +23,8 @@ with the picker's `ANTHROPIC_API_KEY`.
 
 | File | What it does |
 |------|--------------|
-| `policy.py` | The loop: look, choose a bar, grasp, carry, place. |
+| `policy.py` | One cycle: look, choose a bar, grasp, carry, place; nudges. |
+| `run.py` | The run loop around it: cycles, stops, `results.tsv`. |
 | `picker.py` | Asks Claude for up to 4 bars on a gridded photo (two ends and a type each). |
 | `detect.py` | Depth checks: one bar, finger clearance, the floor. |
 | `scene.py` | Fixed obstacles of the bench: wall, table, rods, the basket walls. |
