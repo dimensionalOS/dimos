@@ -88,7 +88,7 @@ Installation CI runs `scripts/test-install.sh` in fresh Ubuntu 22.04/24.04/26.04
 
 ## Configuration
 
-pytest always runs with the root `pyproject.toml` as its config, from any working directory. Without a path argument it collects the folders in `testpaths`.
+Run `uv run pytest` from the repository root to collect every folder listed in `testpaths` in the root `pyproject.toml`. From a subdirectory, the same command collects tests under the current directory.
 
 No other `pyproject.toml` of the [planned package workspace](/docs/development/packages.md) gets a `[tool.pytest.ini_options]` table. A package with its own table becomes the rootdir and hides the tests of its siblings.
 
