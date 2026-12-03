@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The shadow's decision loop, streaming: cycles (rl_deploy's sent command + the joint state before it) are held
-//! for lookahead_s, then our command for each is computed exactly as the replay does: non-policy states through the
-//! Controller forced into rl_deploy's state at its enable frames, policy steps through the runners at the cycles
-//! rl_deploy's targets changed (and every 20 cycles between), from the same state, IMU and command.
+//! The shadow's decision loop: each cycle is held for lookahead_s, then our command is computed as the replay does.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -27,7 +24,7 @@ use super::log::{
     Logger, Record, FLAG_IMU, FLAG_OURS, FLAG_OURS_ENABLE, FLAG_POLICY_STEP, FLAG_RL_ENABLE,
 };
 use super::sniff::{Imu, Steer};
-use crate::config::{tile, Config, JOINTS};
+use crate::config::{is_wheel, tile, Config, JOINTS, LEG_JOINTS};
 use crate::frames::SentCommand;
 use crate::policy::{InlinePolicy, PolicyRequest, RunnerSet};
 use crate::state_machine::{Controller, State};
@@ -201,8 +198,7 @@ impl Engine {
         prune_events(&mut self.heights, cutoff);
     }
 
-    /// A joint-state reply arrived (state in joint space); it is stamped with the command it answered, the clock
-    /// the replay reads the IMU on.
+    /// A joint-state reply arrived (joint space), stamped with the command it answered (the replay's IMU clock).
     pub fn rx(&mut self, s: RobotState) {
         self.last_rx = Some((self.last_tx_t, s));
     }
@@ -430,8 +426,7 @@ impl Engine {
         Ok(())
     }
 
-    /// One policy step at time t from state s, exactly as replay.build_plan / run_python do; None before the
-    /// journal has named a gait.
+    /// One policy step at t from s, as replay.build_plan / run_python do; None before the journal names a gait.
     fn policy_step(&mut self, t: f64, s: &RobotState) -> Result<Option<JointCommand>> {
         let Some((_, gait)) = last_before(&self.gaits, t) else {
             return Ok(None);
@@ -527,13 +522,13 @@ impl Engine {
         let kd = tile(&spec.kd, JOINTS)?;
         let mut c = JointCommand::default();
         for i in 0..JOINTS {
-            let wheel = i % 4 == 3;
+            let wheel = is_wheel(i);
             let scale = if wheel { 1.0 } else { result.gain_scale };
             c.kp[i] = if wheel { 0.0 } else { kp[i] * scale };
             c.kd[i] = kd[i] * scale;
             c.q[i] = if wheel { 0.0 } else { targets.q[i] };
         }
-        for (w, i) in (3..JOINTS).step_by(4).enumerate() {
+        for (w, i) in (0..JOINTS).filter(|&i| is_wheel(i)).enumerate() {
             c.dq[i] = targets.wheel_velocity[w];
         }
         Ok(Some(c))
@@ -548,9 +543,9 @@ impl Engine {
     }
 }
 
-fn legs(c: &JointCommand) -> [f64; 12] {
-    let mut out = [0.0; 12];
-    for (k, i) in (0..JOINTS).filter(|i| i % 4 != 3).enumerate() {
+fn legs(c: &JointCommand) -> [f64; LEG_JOINTS] {
+    let mut out = [0.0; LEG_JOINTS];
+    for (k, i) in (0..JOINTS).filter(|&i| !is_wheel(i)).enumerate() {
         out[k] = c.q[i];
     }
     out
