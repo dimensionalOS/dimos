@@ -128,6 +128,18 @@ pub struct Config {
     /// Seconds between the per-camera fps / keyframe / bitrate log lines.
     #[validate(range(min = 0.1, max = 3600.0))]
     stats_period_s: f64,
+    /// Seconds of frames held for a slow publish before new ones are dropped.
+    #[validate(range(min = 0.0, max = 60.0))]
+    queued_s: f64,
+    /// A stats window under this share of fps is sick.
+    #[validate(range(exclusive_min = 0.0, max = 1.0))]
+    sick_fps_fraction: f64,
+    /// Sick windows in a row before the pipeline restarts.
+    #[validate(range(min = 1))]
+    sick_windows: i64,
+    /// V4L2 capture buffers (rust encoder).
+    #[validate(range(min = 2, max = 32))]
+    capture_buffers: i64,
 }
 
 #[derive(Module)]
@@ -192,6 +204,10 @@ impl RockchipH264Cameras {
             fps: config.fps as u32,
             bitrate_bps: config.bitrate_bps as u32,
             gop: config.gop as u32,
+            queued_s: config.queued_s,
+            sick_fps_fraction: config.sick_fps_fraction,
+            sick_windows: config.sick_windows as u32,
+            capture_buffers: config.capture_buffers as u32,
             encoder,
             deskew: config.deskew_options().map(|options| {
                 (

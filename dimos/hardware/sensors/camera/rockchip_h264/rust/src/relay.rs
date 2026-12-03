@@ -66,6 +66,14 @@ pub struct Encode {
     pub bitrate_bps: u32,
     /// keyframe interval in frames (the pipeline's `gop`)
     pub gop: u32,
+    /// seconds of frames waiting to be published before new ones are dropped
+    pub queued_s: f64,
+    /// a stats window under this share of `fps` is sick
+    pub sick_fps_fraction: f64,
+    /// sick windows in a row before the pipeline restarts
+    pub sick_windows: u32,
+    /// V4L2 capture buffers (rust encoder)
+    pub capture_buffers: u32,
     pub encoder: Encoder,
     /// Undistort each frame before encoding (rust encoder only): the raw camera at `width` x `height`, and how
     pub deskew: Option<(
@@ -151,19 +159,14 @@ fn pipeline_args(camera: &Camera, encode: &Encode) -> Vec<String> {
     .collect()
 }
 
-/// Access units waiting to be published: about two seconds at 30 fps. Reading never waits on publishing, so this is
-/// the slack that absorbs a slow publish; past it, frames are dropped (see `stream`).
-const QUEUED_FRAMES: usize = 60;
-/// Below this fraction of the pipeline's configured rate the stream counts as sick. Well under a half, because a UVC
-/// camera legitimately halves its rate in low light (30 -> 15) and that must not restart anything; the stuck encoder
-/// this guards against managed ~5 fps of 30.
-const SICK_FPS_FRACTION: f64 = 0.25;
-/// Sick windows in a row before the pipeline is restarted: one is a hiccup, two is the encoder stuck.
-const SICK_WINDOWS: u32 = 2;
+/// Access units held for a slow publish (reading never waits on it); past it, frames are dropped (see `stream`).
+fn queued_frames(encode: &Encode) -> usize {
+    ((f64::from(encode.fps) * encode.queued_s).ceil() as usize).max(1)
+}
 
 /// Whether a measured rate is too far under the rate the pipeline was told to capture at.
-fn sick(measured_fps: f64, configured_fps: u32) -> bool {
-    measured_fps < f64::from(configured_fps) * SICK_FPS_FRACTION
+fn sick(measured_fps: f64, encode: &Encode) -> bool {
+    measured_fps < f64::from(encode.fps) * encode.sick_fps_fraction
 }
 
 async fn stream(camera: &Camera, encode: &Encode, stall: Duration, stats: Duration) -> Result<()> {
@@ -187,7 +190,7 @@ async fn stream_rust(
 ) -> Result<()> {
     let dropped = Arc::new(AtomicU32::new(0));
     let stop = Arc::new(AtomicBool::new(false));
-    let (units, queued) = mpsc::channel::<Vec<u8>>(QUEUED_FRAMES);
+    let (units, queued) = mpsc::channel::<Vec<u8>>(queued_frames(encode));
     // The capture + hardware loop blocks (V4L2 poll, mpp_service poll), so it gets its own thread; like the gst
     // reader, it never waits on publishing and drops a frame instead.
     let worker = tokio::task::spawn_blocking({
@@ -216,7 +219,7 @@ async fn stream_rust(
                 encode.width,
                 encode.height,
                 encode.fps,
-                4,
+                encode.capture_buffers,
             )?;
             let mut failed = 0;
             while !stop.load(Ordering::Relaxed) && !units.is_closed() {
@@ -275,7 +278,7 @@ async fn stream_gstreamer(
     // to a viewer like no camera at all. Dropping a frame costs the picture until the next keyframe (a GOP, ~1 s);
     // wedging the encoder costs every frame until someone restarts the service.
     let dropped = Arc::new(AtomicU32::new(0));
-    let (units, queued) = mpsc::channel::<Vec<u8>>(QUEUED_FRAMES);
+    let (units, queued) = mpsc::channel::<Vec<u8>>(queued_frames(encode));
     let reader = tokio::spawn({
         let dropped = Arc::clone(&dropped);
         async move {
@@ -343,14 +346,14 @@ async fn publish(
             );
             // The stall timeout only catches a pipeline that stops entirely; a stuck encoder keeps dribbling frames,
             // so watch the rate too and restart on a stream that is up but not delivering.
-            sick_windows = if sick(fps, encode.fps) {
+            sick_windows = if sick(fps, encode) {
                 sick_windows + 1
             } else {
                 0
             };
-            if sick_windows >= SICK_WINDOWS {
+            if sick_windows >= encode.sick_windows {
                 bail!(
-                    "{fps:.1} fps of the {} asked for, {SICK_WINDOWS} windows running",
+                    "{fps:.1} fps of the {} asked for, {sick_windows} windows running",
                     encode.fps
                 );
             }
@@ -458,17 +461,34 @@ fn setup_fix(error: &str) -> &'static str {
 mod tests {
     use super::*;
 
+    /// 30 fps, sick under a quarter of it.
+    fn encode() -> Encode {
+        Encode {
+            width: 1280,
+            height: 720,
+            fps: 30,
+            bitrate_bps: 4_000_000,
+            gop: 30,
+            encoder: Encoder::Rust,
+            deskew: None,
+            queued_s: 0.0,
+            sick_fps_fraction: 0.25,
+            sick_windows: 2,
+            capture_buffers: 4,
+        }
+    }
+
     #[test]
     fn a_stream_at_its_asked_for_rate_is_well() {
-        assert!(!sick(29.4, 30));
-        assert!(!sick(30.0, 30));
+        assert!(!sick(29.4, &encode()));
+        assert!(!sick(30.0, &encode()));
     }
 
     #[test]
     fn low_light_halving_is_not_sick() {
         // a UVC camera drops to 15 fps of 30 on its own in low light: real, and no reason to restart
-        assert!(!sick(15.0, 30));
-        assert!(!sick(14.0, 30));
+        assert!(!sick(15.0, &encode()));
+        assert!(!sick(14.0, &encode()));
     }
 
     #[test]
@@ -481,7 +501,7 @@ mod tests {
     #[test]
     fn the_stuck_encoder_is_sick() {
         // what the Rockchip encoder actually did once fdsink blocked: ~5 fps of the 30 asked for
-        assert!(sick(4.7, 30));
-        assert!(sick(0.0, 30));
+        assert!(sick(4.7, &encode()));
+        assert!(sick(0.0, &encode()));
     }
 }

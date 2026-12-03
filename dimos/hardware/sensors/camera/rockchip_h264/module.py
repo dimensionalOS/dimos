@@ -91,6 +91,14 @@ class RockchipH264CamerasConfig(NativeModuleConfig):
     metadata_period_s: float = Field(default=1.0, ge=0.01, le=60.0)
     # Period of the per-camera fps / keyframe / bitrate log line.
     stats_period_s: float = Field(default=10.0, ge=0.1, le=3600.0)
+    # Seconds of frames held while a publish is slow, then new ones are dropped; longer rides out longer hiccups.
+    queued_s: float = Field(default=2.0, ge=0.0, le=60.0)
+    # Under this share of fps a stats window is sick; keep it under a half, as low light halves a camera's rate.
+    sick_fps_fraction: float = Field(default=0.25, gt=0.0, le=1.0)
+    # Sick windows in a row before the pipeline restarts; more forgive a longer slump.
+    sick_windows: int = Field(default=2, ge=1)
+    # V4L2 capture buffers (rust encoder): more ride out a late read, each holds a frame of memory.
+    capture_buffers: int = Field(default=4, ge=2, le=32)
 
 
 class RockchipH264Cameras(NativeModule):
