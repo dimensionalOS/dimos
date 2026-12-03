@@ -437,7 +437,6 @@ def test_static_edges_go_out_once_on_tf_static_then_on_tf_at_the_rate(clock: _Cl
     camera = WristCamera(
         attached_to="wrist",
         instance_name=f"{_WRIST}/wristcamera",
-        static_tf_rate_hz=4.0,
     )
     try:
         on_static, on_tf = _listening(camera)
@@ -449,11 +448,12 @@ def test_static_edges_go_out_once_on_tf_static_then_on_tf_at_the_rate(clock: _Cl
     (static,) = on_static
     assert {(t.frame_id, t.child_frame_id) for t in static.transforms} == _CAMERA_STATIC_EDGES
     assert {t.ts for t in static.transforms} == {100.0}
-    assert clock.slept == [0.25, 0.25, 0.25]
+    period = 1 / camera.config.static_tf_rate_hz
+    assert clock.slept == [period] * 3
     assert [{t.ts for t in published.transforms} for published in on_tf] == [
         {100.0},
-        {100.25},
-        {100.5},
+        {100.0 + period},
+        {100.0 + period + period},
     ]
     assert all(
         {(t.frame_id, t.child_frame_id) for t in published.transforms} == _CAMERA_STATIC_EDGES
@@ -595,7 +595,6 @@ def test_the_tf_check_is_told_exactly_what_the_hardware_publishes_on_tf_and_tf_s
     camera = WristCamera(
         attached_to="wrist",
         instance_name=f"{_WRIST}/wristcamera",
-        static_tf_rate_hz=4.0,
     )
     try:
         on_static, on_tf = _listening(camera)
