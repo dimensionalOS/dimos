@@ -45,7 +45,11 @@ from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.robot.manipulators.fr5.cnde import install_cnde_reader
-from dimos.robot.manipulators.fr5.config import FR5_JOINT_NAMES, fr5_coordinator_connection
+from dimos.robot.manipulators.fr5.config import (
+    FR5_JOINT_NAMES,
+    FR5_MAX_JOINT_VELOCITY_RAD_S,
+    fr5_coordinator_connection,
+)
 from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
 
@@ -195,7 +199,9 @@ class FR5Connection(ConnectionModule):
         if tuple(joint.name for joint in joints) != FR5_JOINT_NAMES:
             raise ValueError(f"FR5Connection drives the joints {', '.join(FR5_JOINT_NAMES)}")
         speeds = [model_limit(joint, Interface.VELOCITY).hi or 0.0 for joint in joints]
-        self._step_limits = [speed * SERVO_PERIOD_S for speed in speeds]
+        self._step_limits = [
+            min(speed, FR5_MAX_JOINT_VELOCITY_RAD_S) * SERVO_PERIOD_S for speed in speeds
+        ]
         self._reach = [speed * self.config.jump_limit_s for speed in speeds]
         sdk = self._sdk = _open_sdk(self.config.ip, gripper=self.config.gripper)
         try:
@@ -590,12 +596,12 @@ class FR5Connection(ConnectionModule):
             _check("ServoMoveEnd", self._sdk.ServoMoveEnd(cmdType=1))
 
     def _bounded_target(self, target: list[float]) -> list[float]:
-        """Step each joint toward ``target`` by at most its top speed for one period.
+        """Step each joint toward ``target`` by at most its operating speed for one period.
 
         ServoJ reaches each target within one period, so the step from the last
         target is the commanded speed. Commands dropped while a reply is pending,
         or a late coordinator tick, put the next target more than a step ahead:
-        the arm then lags it briefly and catches up, never faster than the model.
+        the arm then lags it and catches up, never faster than that speed.
         """
         bounded = []
         for joint, angle, previous, measured, step, reach in zip(

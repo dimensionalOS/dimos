@@ -37,6 +37,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.protocol.rpc.spec import RPCSpec
 from dimos.robot.assets.model import JointDescription, RobotModel
 from dimos.robot.manipulators.fr5 import connection
+from dimos.robot.manipulators.fr5.config import FR5_MAX_JOINT_VELOCITY_RAD_S
 from dimos.robot.manipulators.fr5.connection import FR5Connection
 from dimos.utils.testing.waiting import wait_until
 
@@ -229,9 +230,9 @@ def test_feedback_is_in_radians_and_targets_start_with_a_hold_in_degrees(rig: Ri
 
 
 def test_a_target_ahead_of_the_joint_speed_is_approached_one_step_per_servoj(rig: Rig) -> None:
-    # One 8 ms step at the rig's 2 rad/s; the target is three steps ahead, as
-    # after commands dropped while a reply was pending.
-    step = 2.0 * 0.008
+    # One 8 ms step at the operating speed, below the rig's 2 rad/s; the target is
+    # three steps ahead, as after commands dropped during a gripper move.
+    step = FR5_MAX_JOINT_VELOCITY_RAD_S * 0.008
     ahead = [math.radians(angle) + 3 * step for angle in _MEASURED_DEG]
     rig.begin_motion()
     for frame in (1, 2):
