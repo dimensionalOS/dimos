@@ -24,7 +24,7 @@ from dimos.utils.data import _initialize_git_lfs, _is_lfs_pointer_file, get_proj
 
 if TYPE_CHECKING:
     from dimos.robot.assets.model import UsdModel
-    from dimos.robot.assets.usd_utils.pxr import Layer, Pxr
+    from dimos.utils.usd_utils.pxr import Layer, Pxr
 
 # An asset path as usda writes one.
 _ASSET_PATH = re.compile(r"@([^@\n]+)@")
@@ -47,7 +47,7 @@ def pull_model_assets(model: "UsdModel") -> None:
 
 def pull_usd_layers(pxr: "Pxr", root: "Layer") -> None:
     """Fetch the Git LFS pointers ``root`` reaches, a layer at a time, so each nested layer is its content before it is opened."""
-    from dimos.robot.assets.usd_utils.assets import is_url
+    from dimos.utils.usd_utils.assets import is_url
 
     queue, seen = [root], set()
     while queue:

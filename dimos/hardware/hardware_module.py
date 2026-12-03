@@ -39,8 +39,8 @@ from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.tf.utils import check_frame_path
 from dimos.robot.assets.model import TfEdge, UsdModel
-from dimos.robot.assets.usd_utils.skeleton import enforce_usd_is_skeleton
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.skeleton import enforce_usd_is_skeleton
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
@@ -397,9 +397,9 @@ class HardwareModule(TfModule):
 
     @cached_property
     def _hardware_files(self) -> HardwareFiles:
-        from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
-        from dimos.robot.assets.usd_utils.frames import usd_with_frame_names
-        from dimos.robot.assets.usd_utils.layers import usd_under_namespace
+        from dimos.utils.usd_utils.assets import resolve_usd_assets
+        from dimos.utils.usd_utils.frames import usd_with_frame_names
+        from dimos.utils.usd_utils.layers import usd_under_namespace
 
         # Its prims under /<namespace> and files as paths on this machine; HardwareFiles makes them relative to provide them.
         source = self.config.usd.source_path
@@ -470,7 +470,7 @@ class HardwareModule(TfModule):
         """The USD's static edges and the mount, worked out once and only restamped; a subclass may narrow them."""
         transforms = self._usd_edges_as_namespaced_transforms(self.tf_usd.static_transforms(), None)
         if self.config.attached_to is not None:
-            from dimos.robot.assets.usd_utils.frames import usd_frame_pose
+            from dimos.utils.usd_utils.frames import usd_frame_pose
 
             usd = self.config.usd
             transforms.append(

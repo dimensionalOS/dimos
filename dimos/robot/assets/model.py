@@ -173,7 +173,7 @@ class UsdModel:
 
     def _layer(self) -> str:
         if self._hashes is not None:
-            from dimos.robot.assets.usd_utils.skeleton import usd_with_hashes
+            from dimos.utils.usd_utils.skeleton import usd_with_hashes
 
             return usd_with_hashes(replace(self, _hashes=None), dict(self._hashes))
         if self._text is not None:
@@ -193,28 +193,28 @@ class UsdModel:
 
     @cached_property
     def joints(self) -> tuple[JointDescription, ...]:
-        from dimos.robot.assets.usd_utils.joints import usd_joints
+        from dimos.utils.usd_utils.joints import usd_joints
 
         return usd_joints(self.usd, self.asset_root)
 
     @property
     def root_link(self) -> str:
         """The root link's frame: its prim path without the leading "/", e.g. ``go2/base``."""
-        from dimos.robot.assets.usd_utils.joints import rigid_body_root
+        from dimos.utils.usd_utils.joints import rigid_body_root
 
         return rigid_body_root(self.usd, self.asset_root)
 
     @property
     def top_frame(self) -> str:
         """The frame of the USD's top (default) prim, which every other frame is under."""
-        from dimos.robot.assets.usd_utils.frames import usd_top_frame
+        from dimos.utils.usd_utils.frames import usd_top_frame
 
         return usd_top_frame(self.usd, self.asset_root)
 
     @property
     def prim_edges(self) -> tuple[JointDescription, ...]:
         """The frame edges no joint makes, as fixed joints: a frame on its path-parent where its own prim transform puts it."""
-        from dimos.robot.assets.usd_utils.frames import usd_frame_edges
+        from dimos.utils.usd_utils.frames import usd_frame_edges
 
         # A floating or planar joint's child keeps its rest pose here; what moves it (odometry) is another parent.
         jointed = {joint.child_link for joint in self.joints if joint.type not in _UNPOSABLE}
@@ -282,7 +282,7 @@ class UsdModel:
         ]
 
     def frame_names(self) -> set[str]:
-        from dimos.robot.assets.usd_utils.frames import usd_frame_names
+        from dimos.utils.usd_utils.frames import usd_frame_names
 
         return usd_frame_names(self.usd, self.asset_root, self._named_frames)
 
