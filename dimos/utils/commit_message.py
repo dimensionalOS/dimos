@@ -127,7 +127,7 @@ def check_commits() -> int:
 def main() -> int:
     if len(sys.argv) < 2:
         print(
-            "Usage: python -m dimos.utils.commit_message <commit-msg-file> | --check",
+            "Usage: python commit_message.py <commit-msg-file> | --check",
             file=sys.stderr,
         )
         return 1
