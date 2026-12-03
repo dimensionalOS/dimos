@@ -150,8 +150,10 @@ For an in-repository dimOS blueprint, define a module-level `Blueprint` or
 pytest dimos/robot/test_all_blueprints_generation.py
 ```
 
-This auto-generates `dimos/robot/all_blueprints.py` for built-in blueprints. External
-packages do not edit that file; they expose blueprints through Python package entry
+This regenerates `dimos/registry/<package>.py`, the list of the
+[package](/docs/development/packages.md) that owns the blueprint's file.
+`dimos.robot.all_blueprints` merges the lists of all packages. External
+packages do not edit those files. They expose blueprints through Python package entry
 points. See [blueprints](/docs/usage/blueprints.md) for composition and external
 publishing details.
 

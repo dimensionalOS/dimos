@@ -16,8 +16,8 @@ the planned distributions. The boundary test applies the map to the current chec
    `dimos/registry/<package>.py`. It lists the package's blueprints, modules and commands.
    Core lists the folder. Core never imports a package by name. A command is a file in the
    package's `subcommands/` folder. Packages from outside the repository keep the
-   `dimos.blueprints` entry points. The registry folder and the `subcommands/` folders do
-   not exist yet. Until they do, add blueprints and commands the way you do today.
+   `dimos.blueprints` entry points. The `subcommands/` folders do not exist yet. Until they
+   do, add commands the way you do today.
 6. `@skill` is part of core, so any package can offer skills without the agent. The general
    skill containers in `dimos/agents/skills/` stay in `dimos-agents` and use the capabilities
    they wrap as optional siblings.
@@ -122,6 +122,25 @@ needs an exact file and imported module in the
 [whitelist](/dimos/codebase_checks/package_boundaries_whitelist.txt).
 Remove the entry when its last matching import disappears. Source and test debt
 are listed separately. Review each optional sibling entry under rule 9.
+
+## The blueprint registry
+
+Each package lists its blueprints and modules in a generated file,
+`dimos/registry/<package>.py`. The generator gives every name to the package that owns its
+file by the map. Run it after adding or renaming a blueprint or module:
+
+```bash
+uv run pytest dimos/robot/test_all_blueprints_generation.py
+```
+
+- Read the registry from `dimos.robot.all_blueprints`. It lists the folder and merges the
+  files of the packages that are installed.
+- A name belongs to one package. The generator fails when two packages define the same one.
+- A blueprint can import a package that is not installed (rule 9). Loading it then fails
+  with the package to install, such as
+  `blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents`.
+- All packages of an install have one version. The merge stops when an installed package
+  has another version than `dimos-core`.
 
 ## Finding the code
 

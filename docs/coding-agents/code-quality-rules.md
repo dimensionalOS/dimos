@@ -18,7 +18,7 @@ Rules dimos code is expected to follow. They address recurring issues found in c
 * No lambdas -- they can't be sent to worker processes (functions travel by import path). Use module-level named functions.
 * Do no work at import time: no subprocesses, viewers, model parsing, or network. In particular don't call `get_data(...)` (it blocks import until the download finishes) -- use `LfsPath` (resolved at access time) or build the config in `start`/`build`. Any process you start must be managed (shut down when not needed).
 * Blueprint files define blueprints, not modules/classes.
-* Helper blueprints not meant to run alone must start with `_` (the in-repo `all_blueprints.py` generator skips them); demo/non-shared built-in ones get a `demo_` prefix (hidden from `dimos list`). Externally packaged blueprints are not added to `all_blueprints.py`; expose them with `dimos.blueprints` Python package entry points.
+* Helper blueprints not meant to run alone must start with `_` (the in-repo blueprint registry generator skips them); demo/non-shared built-in ones get a `demo_` prefix (hidden from `dimos list`). Externally packaged blueprints are not added to `dimos/registry/`; expose them with `dimos.blueprints` Python package entry points.
 
 ## Concurrency and thread safety
 
