@@ -28,7 +28,7 @@ import math
 from pathlib import Path
 from threading import Event, Lock, Thread
 import time
-from typing import Any, ClassVar
+from typing import Any
 
 import mujoco
 import mujoco.viewer
@@ -420,7 +420,6 @@ class SimWorld(Module, ABC):
     """A generated scene with a simulated robot and its lidars, paced to the wall clock."""
 
     config: SimWorldConfig
-    rig: ClassVar[Rig]
 
     cmd_vel: In[Twist]
     # a request for SCENE_FILE or a file it names is answered on file_info; other names are another module's
@@ -438,6 +437,11 @@ class SimWorld(Module, ABC):
 
     _thread: Thread | None = None
     _reset: tuple[float, float, float, float] | None = None
+
+    @property
+    @abstractmethod
+    def rig(self) -> Rig:
+        """The robot and the sensors it carries."""
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

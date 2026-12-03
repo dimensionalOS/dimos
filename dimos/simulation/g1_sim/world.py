@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 
 import numpy as np
@@ -50,7 +50,7 @@ HEAD_HALF_EXTENTS = (0.073, 0.078, 0.105)
 # Point-LIO's blind range, past the shoulders 0.2 m from the lidar
 LIO_BLIND_RANGE = 0.5
 # the robot's connection stops on a command older than this
-COMMAND_TIMEOUT = 0.2
+COMMAND_TIMEOUT = 0.3
 
 
 def _mount() -> tuple[str, NDArray[np.float64], NDArray[np.float64]]:
@@ -61,19 +61,6 @@ def _mount() -> tuple[str, NDArray[np.float64], NDArray[np.float64]]:
         link, pose = joint.parent_link, joint.origin() @ pose
     return link, pose[:3, 3].copy(), pose[:3, :3].copy()
 
-
-LIDAR_BODY, MOUNT_XYZ, MOUNT_R = _mount()
-# the lidar looks out from inside the head, which is part of the torso's mesh
-MID360 = Sensor(
-    "mid360",
-    MOUNT_XYZ,
-    MOUNT_R,
-    sim_mid360,
-    HOUSING_HALF_EXTENTS,
-    lio_blind_range=LIO_BLIND_RANGE,
-    sees_mount=False,
-    body=LIDAR_BODY,
-)
 
 SHAPE = BodyShape(
     half_width=HALF_WIDTH,
@@ -86,17 +73,33 @@ SHAPE = BodyShape(
     lying_parts=("trunk", "leg", "arm"),
 )
 
-G1_RIG = Rig(
-    spec=g1_spec,
-    base_body="pelvis",
-    sensors=(MID360,),
-    shape=SHAPE,
-    command_timeout=COMMAND_TIMEOUT,
-    # the sim's odometry is ground truth, placing the lidar in the nav frame as Point-LIO does
-    world_frame=WORLD_FRAME,
-    odom_child_frame=G1_LIDAR_FRAME,
-    cloud_frame="sensor",
-)
+
+@cache
+def g1_rig() -> Rig:
+    """The G1 with the Mid-360 where the robot's description mounts it."""
+    body, xyz, rotation = _mount()
+    # the lidar looks out from inside the head, which is part of the torso's mesh
+    mid360 = Sensor(
+        "mid360",
+        xyz,
+        rotation,
+        sim_mid360,
+        HOUSING_HALF_EXTENTS,
+        lio_blind_range=LIO_BLIND_RANGE,
+        sees_mount=False,
+        body=body,
+    )
+    return Rig(
+        spec=g1_spec,
+        base_body="pelvis",
+        sensors=(mid360,),
+        shape=SHAPE,
+        command_timeout=COMMAND_TIMEOUT,
+        # the sim's odometry is ground truth, placing the lidar in the nav frame as Point-LIO does
+        world_frame=WORLD_FRAME,
+        odom_child_frame=G1_LIDAR_FRAME,
+        cloud_frame="sensor",
+    )
 
 
 class SimG1WorldConfig(SimWorldConfig):
@@ -107,7 +110,10 @@ class SimG1World(SimWorld):
     """A generated scene with the walking G1 and its simulated Mid-360, paced to the wall clock."""
 
     config: SimG1WorldConfig
-    rig = G1_RIG
+
+    @property
+    def rig(self) -> Rig:
+        return g1_rig()
 
     @rpc
     def start(self) -> None:
