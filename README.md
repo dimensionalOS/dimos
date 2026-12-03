@@ -364,7 +364,7 @@ cd dimos
 
 # Run the default test suite (uv run syncs deps on demand; --all-groups
 # only needed for self-hosted tests / mypy — see docs/development/testing.md)
-uv run pytest --numprocesses=auto dimos
+uv run pytest --numprocesses=auto
 ```
 
 

@@ -27,7 +27,6 @@ MODULE_OWNERS = {
     "dimos.cli": "dimos-core",
     "dimos.cloud": "dimos-app",
     "dimos.codebase_checks": "dimos-app",
-    "dimos.conftest": "dimos-core",
     "dimos.constants": "dimos-core",
     "dimos.control": "dimos-control",
     "dimos.core": "dimos-core",

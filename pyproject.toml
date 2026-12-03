@@ -450,7 +450,7 @@ tests = [
     "coverage>=7.0",
     "requests-mock==1.12.1",
     "click>=8.3",  # click.testing in cli tests
-    "tqdm>=4.67",  # dimos/conftest.py
+    "tqdm>=4.67",  # conftest.py
     "traitlets>=5.14",  # IPython config in rpc/sdk tests
 
     # Misc dev tools
@@ -858,7 +858,12 @@ module = ["pyarrow", "pyarrow.*"]
 follow_imports = "skip"
 
 [tool.pytest.ini_options]
-testpaths = ["dimos", "experimental/gateway/tests"]
+testpaths = ["dimos", "experimental/gateway/tests", "python"]
+# Import each test file under its real dotted name. Without this, importlib mode builds
+# the parent modules from the test folder and hides a package that spans two source trees.
+# pytest tries the shorter names first, so collecting dimos/visualization/rerun/ also
+# imports the installed rerun package.
+consider_namespace_packages = true
 env = [
   "GOOGLE_MAPS_API_KEY=AIzafake_google_key",
 ]
