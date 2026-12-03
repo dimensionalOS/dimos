@@ -23,19 +23,17 @@ backend. `DIMOS_CLOUD_API_KEY` overrides any stored login.
 """
 
 from collections.abc import Callable
-import json
 import os
 import socket
 import threading
 import time
 from types import ModuleType
 from typing import Any, TypeVar, cast
-import urllib.error
-import urllib.parse
-import urllib.request
 
+import requests
 import typer
 
+from dimos.cloud.cloud_request import network_faults
 from dimos.cloud.config import CloudConfig
 from dimos.constants import CREDENTIALS_PATH
 from dimos.utils.logging_config import setup_logger
@@ -64,11 +62,12 @@ def _base() -> str:
 
 
 def _post(path: str, **params: str | int) -> dict[str, Any]:
-    url = f"{_base()}{path}?" + urllib.parse.urlencode(params)
-    with urllib.request.urlopen(
-        urllib.request.Request(url, method="POST"), timeout=CloudConfig().http_timeout
-    ) as r:
-        return cast("dict[str, Any]", json.load(r))
+    # the device code is in the URL, which the errors requests raises would name
+    with network_faults(OSError, f"POST {path}"):
+        r = requests.post(f"{_base()}{path}", params=params, timeout=CloudConfig().http_timeout)
+    if not r.ok:
+        raise requests.HTTPError(f"POST {path}: {r.status_code} {r.reason}", response=r)
+    return cast("dict[str, Any]", r.json())
 
 
 def _bounded(what: str, call: Callable[[], T]) -> T:
@@ -232,18 +231,18 @@ def whoami() -> None:
     if not key:
         typer.echo("Not logged in — run `dimos login`.", err=True)
         raise typer.Exit(1)
-    req = urllib.request.Request(
-        f"{_base()}/auth/whoami", headers={"Authorization": f"Bearer {key}"}
+    r = requests.get(
+        f"{_base()}/auth/whoami",
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=CloudConfig().http_timeout,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=CloudConfig().http_timeout) as r:
-            who = json.load(r)
-    except urllib.error.HTTPError as e:
+    if not r.ok:
         typer.echo(
             "Key invalid or revoked — run `dimos login`."
-            if e.code == 401
-            else f"Cloud error: {e.code}",
+            if r.status_code == 401
+            else f"Cloud error: {r.status_code}",
             err=True,
         )
-        raise typer.Exit(1) from e
+        raise typer.Exit(1)
+    who = r.json()
     typer.echo(f"{who['email']} (scopes: {who['scopes']})")
