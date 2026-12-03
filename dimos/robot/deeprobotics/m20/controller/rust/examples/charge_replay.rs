@@ -37,7 +37,7 @@ fn main() -> anyhow::Result<()> {
         println!(
             "{log}: {} docks, {} undocks, {} poses, {} steers (max error {:.1e}), {} events, {} mismatches, {} at +-1 ms, {} \
              cut off",
-            r.docks, r.undocks, r.poses, r.sends, r.max_steer_error, r.events, r.mismatch_count, r.clock_phase, r.cut
+            r.docks, r.undocks, r.poses, r.sends, r.max_steer_error, r.events, r.mismatches.len(), r.clock_phase, r.cut
         );
         for (t, what) in &r.mismatches {
             let s = *t / 1000.0;
@@ -50,7 +50,7 @@ fn main() -> anyhow::Result<()> {
         }
         poses += r.poses;
         sends += r.sends;
-        bad += r.mismatch_count;
+        bad += r.mismatches.len();
         worst = worst.max(r.max_steer_error);
     }
     println!("all: {poses} poses, {sends} steers (max error {worst:.1e}), {bad} mismatches");

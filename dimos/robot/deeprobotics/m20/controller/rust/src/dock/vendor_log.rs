@@ -152,9 +152,8 @@ pub struct Report {
     pub events: usize,
     /// the largest |ours - logged| over every steer component
     pub max_steer_error: f32,
-    /// the first mismatches (time ms, what)
+    /// every mismatch (time ms, what)
     pub mismatches: Vec<(f64, String)>,
-    pub mismatch_count: usize,
     /// poses that match only at the logged time +-1 ms: a time limit within a millisecond, which the log's wall clock
     /// cannot place against charge_manager's steady clock
     pub clock_phase: usize,
@@ -164,10 +163,7 @@ pub struct Report {
 
 impl Report {
     fn bad(&mut self, t: f64, what: String) {
-        self.mismatch_count += 1;
-        if self.mismatches.len() < 20 {
-            self.mismatches.push((t, what));
-        }
+        self.mismatches.push((t, what));
     }
 }
 
