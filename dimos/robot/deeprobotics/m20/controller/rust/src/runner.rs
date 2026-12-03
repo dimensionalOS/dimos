@@ -757,9 +757,7 @@ impl Pipeline {
             } as f64;
         }
         let velocity_estimate = match vel {
-            Some(v) => <[f32; 3]>::try_from(v.as_slice())
-                .ok()
-                .map(|v| v.map(f64::from)),
+            Some(v) => <[f32; 3]>::try_from(v).ok().map(|v| v.map(f64::from)),
             None => None,
         };
         Ok(Targets {
