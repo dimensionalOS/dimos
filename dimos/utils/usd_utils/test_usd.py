@@ -26,20 +26,20 @@ pytest.importorskip("pxr")
 from pxr import Sdf, Usd, UsdPhysics
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.assets import (
+from dimos.utils.usd_utils.assets import (
     publish_usd_assets,
     referenced_asset_paths,
     resolve_usd_assets,
 )
-from dimos.robot.assets.usd_utils.frames import (
+from dimos.utils.usd_utils.frames import (
     usd_frame_edges,
     usd_frame_names,
     usd_with_frame_names,
     world_frame_prims,
 )
-from dimos.robot.assets.usd_utils.joints import rigid_body_root, usd_joints, weld
-from dimos.robot.assets.usd_utils.layers import usd_moved_under, usd_under_namespace
-from dimos.robot.assets.usd_utils.pxr import open_stage
+from dimos.utils.usd_utils.joints import rigid_body_root, usd_joints, weld
+from dimos.utils.usd_utils.layers import usd_moved_under, usd_under_namespace
+from dimos.utils.usd_utils.pxr import open_stage
 
 
 def _layer(usd: str) -> Any:
