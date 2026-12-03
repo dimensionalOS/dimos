@@ -44,9 +44,16 @@ jobs:
           : "${PRE_COMMIT_FROM_REF:?Missing base SHA}"
           : "${PRE_COMMIT_TO_REF:?Missing head SHA}"
           policy_ref="$PRE_COMMIT_FROM_REF"
-          policy_path="dimos/utils/commit_message.py"
-          if ! git cat-file -e "${policy_ref}:${policy_path}" 2>/dev/null; then
-            echo "::error::Base commit $policy_ref has no $policy_path. Update this branch from main and retry." >&2
+          # The same two places as the commit-msg hook in .pre-commit-config.yaml.
+          policy_path=""
+          for candidate in python/dimos-core/dimos/utils/commit_message.py dimos/utils/commit_message.py; do
+            if git cat-file -e "${policy_ref}:${candidate}" 2>/dev/null; then
+              policy_path="$candidate"
+              break
+            fi
+          done
+          if [ -z "$policy_path" ]; then
+            echo "::error::Base commit $policy_ref has no commit_message.py. Update this branch from main and retry." >&2
             exit 1
           fi
           git show "${policy_ref}:${policy_path}" > "$RUNNER_TEMP/commit-message-policy.py"
