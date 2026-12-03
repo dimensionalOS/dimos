@@ -12,11 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The policies through ONNX Runtime's C API, loaded at run time (dlopen), configured as rl_deploy configures its
-//! sessions (PolicyRunnerBase::PolicyRunnerBase): one intra-op thread, graph optimization level 99 (all). With the
-//! library rl_deploy ships (AOS /opt/robot/share/rl_deploy/lib/onnxruntime/libonnxruntime.so.1.20.0) the network
-//! outputs are rl_deploy's to the bit; tract's differ by up to ~5e-5. Nothing to link or ship: the library is the
-//! board's own.
+//! Policies via ONNX Runtime's C API (dlopen, the board's own library) set up as rl_deploy's: outputs to the bit.
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::Path;
@@ -27,8 +23,7 @@ use anyhow::{anyhow, bail, Context, Result};
 /// The C API version asked for (ORT 1.20's; any newer library serves it).
 const API_VERSION: u32 = 20;
 
-// OrtApi function table slots (onnxruntime_c_api.h order; the ones rl_deploy calls checked against its binary:
-// CreateEnv 3, SetSessionGraphOptimizationLevel 23, SetIntraOpNumThreads 24, CreateCpuMemoryInfo 69, Release* 92-100)
+// OrtApi function table slots in onnxruntime_c_api.h order (the ones rl_deploy calls checked against its binary)
 const GET_ERROR_MESSAGE: usize = 2;
 const CREATE_ENV: usize = 3;
 const CREATE_SESSION: usize = 7;
@@ -295,7 +290,7 @@ impl Session {
                 ) -> Status>(CREATE_TENSOR_WITH_DATA)(
                     self.memory,
                     data.as_mut_ptr() as *mut c_void,
-                    data.len() * 4,
+                    std::mem::size_of_val(&data[..]),
                     shape.as_ptr(),
                     shape.len(),
                     ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT,

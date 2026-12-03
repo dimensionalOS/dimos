@@ -12,14 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! m20_controller: the rl_deploy replacement. Never run it on the robot without the vendor controller stopped and
-//! an operator's go; the ECAN backend is implemented but untested on hardware.
-//!
-//!   m20_controller --config m20_controller.toml --policies DIR --backend mujoco [--sim 127.0.0.1:43921]
-//!                  [--script commands.json] [--seconds N] [--pacing realtime|free] [--inline-policy]
-//!   m20_controller ... --backend ecan        (eth1 motor bus; needs CAP_NET_RAW and an IMU source)
-//!   m20_controller ... --backend bus         (the shared m20-ecan bus owner: rl_deploy's startup first; gains only
-//!                                             with [ecan] allow_gains; frames streamed to [ecan] tap_socket)
+//! m20_controller: the rl_deploy replacement; on the robot only with the vendor controller stopped and an operator's go.
 
 #![cfg_attr(
     not(test),
@@ -46,6 +39,13 @@ static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
+
+const USAGE: &str = "\
+m20_controller --config m20_controller.toml --policies DIR --backend mujoco [--sim 127.0.0.1:43921]
+               [--script commands.json] [--seconds N] [--pacing realtime|free] [--inline-policy]
+m20_controller ... --backend ecan   (eth1 motor bus; needs CAP_NET_RAW and an IMU source; untested on hardware)
+m20_controller ... --backend bus    (the shared m20-ecan bus owner: rl_deploy's startup first; gains only with
+                                     [ecan] allow_gains; frames streamed to [ecan] tap_socket)";
 
 struct Args {
     config: PathBuf,
@@ -89,7 +89,7 @@ fn parse_args() -> Result<Args> {
             }
             "--inline-policy" => a.inline_policy = true,
             "-h" | "--help" => {
-                println!("see the header of src/bin/m20_controller.rs");
+                println!("{USAGE}");
                 std::process::exit(0);
             }
             other => bail!("unknown argument {other}"),
@@ -211,7 +211,9 @@ fn main() -> Result<()> {
         },
     )?;
     drop(log_tx);
-    let _ = printer.join();
+    if printer.join().is_err() {
+        eprintln!("log printer thread panicked");
+    }
     eprintln!("done: {stats:?}");
     Ok(())
 }

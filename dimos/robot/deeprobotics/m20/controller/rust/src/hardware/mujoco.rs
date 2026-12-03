@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The Python MuJoCo sim (dimos/simulation/m20_policy_sim/server.py) as a motor bus over TCP, one physics step
-//! per command. Protocol in server.py's docstring.
+//! The Python MuJoCo sim (m20_policy_sim/server.py, protocol in its docstring) as a TCP motor bus, a step per command.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -132,8 +131,7 @@ impl MujocoSim {
         self.read_doubles().map(|_| ())
     }
 
-    /// One lidar sweep (server.py's LIDAR request: mount, beam pattern, noise, seed) as (x, y, z, intensity) in the
-    /// lidar's frame.
+    /// One lidar sweep (server.py's LIDAR request) as (x, y, z, intensity) in the lidar's frame.
     pub fn lidar(&mut self, request: &serde_json::Value) -> Result<Vec<[f32; 4]>> {
         let body = serde_json::to_vec(request)?;
         self.stream.write_all(&[5])?;
