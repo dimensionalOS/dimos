@@ -51,7 +51,7 @@ ZenohProcessMode: TypeAlias = Literal["peer", "client"]
 ZENOH_DOMAIN_PATTERN = DOMAIN_ID_PATTERN
 
 # pytest exports PYTEST_VERSION to the whole process tree. Tests must not pick up
-# a developer's .env (ROBOT_IP, SIMULATION, ...); dimos/conftest.py exports the
+# a developer's .env (ROBOT_IP, SIMULATION, ...); conftest.py exports the
 # LLM API keys itself.
 ENV_FILE = None if "PYTEST_VERSION" in os.environ else ".env"
 

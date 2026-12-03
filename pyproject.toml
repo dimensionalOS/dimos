@@ -459,7 +459,7 @@ tests = [
     "requests-mock==1.12.1",
     "click>=8.3",  # click.testing in cli tests
     "pexpect>=4.9; sys_platform != 'win32'",
-    "tqdm>=4.67",  # dimos/conftest.py
+    "tqdm>=4.67",  # conftest.py
     "traitlets>=5.14",  # IPython config in rpc/sdk tests
 
     # Misc dev tools
