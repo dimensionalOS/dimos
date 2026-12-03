@@ -38,8 +38,7 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-# Mid-360 + FAST-LIO/Point-LIO odometry error estimate (fitted to ground truth): robot_calibration's default for
-# odometry_error_estimate fields not given (the Rust defaults, `OdometryErrorEstimateTable`)
+# Mid-360 + FAST-LIO/Point-LIO odometry error estimate fitted to ground truth; default for fields robot_calibration omits
 MID360_ODOMETRY_ERROR_ESTIMATE = {
     "xy_per_sqrt_m": 3.91e-4,
     "xy_per_sqrt_rad": 6.35e-3,
@@ -101,8 +100,7 @@ class PGOConfig(NativeModuleConfig):
     closure_search_radius: float = 3.0
     # closure ICP minimises gaps along surface normals (point-to-plane); False = point-to-point
     closure_icp_point_to_plane: bool = True
-    # single-scan ICP target voxel size (m; fitness still on the full target; 0 = full), a compute budget; rule: the
-    # coarsest grid whose quantization floor (r / sqrt(12)) stays below the accuracy you need from a closure; coarser = faster
+    # single-scan ICP target voxel (m, 0 = full): coarser is faster; keep r / sqrt(12) below the closure accuracy you need
     closure_icp_target_resolution_m: float = 0.15
     # stop single-scan ICP once its inliers' mean squared distance can no longer pass the fitness gate
     closure_icp_early_stop: bool = True
@@ -134,10 +132,7 @@ class PGOConfig(NativeModuleConfig):
     # display-only soft_pressure is 50% at this log10 loop hazard, log-compressed to 0% soft_pressure_decades below
     soft_pressure_half_log10_hazard: float = -0.5
     soft_pressure_decades: float = 100.0
-    # reduced pose graph for very long runs: once a keyframe is graph_simplify_frontier_keyframes behind the newest, it rides
-    # a keyframe kept on an older pass within graph_simplify_place_radius_m (cloud and descriptor freed) when a kept closure
-    # is within graph_simplify_localized_keyframes of it; a closure folded onto riding keyframes goes to the solve only while
-    # its pair of places has fewer than graph_simplify_closures_per_pair
+    # reduced pose graph for very long runs: old localized keyframes ride a kept keyframe of the same place
     graph_simplify: bool = False
     graph_simplify_frontier_keyframes: int = 1000
     # a keyframe revisits a place only if the kept keyframe there is at least this many keyframes older
@@ -164,8 +159,7 @@ class PGOConfig(NativeModuleConfig):
     # evidence / required (yank units): <= barely_fail reject, >= barely_pass accept, else extend (fail < 1 < pass)
     barely_fail_uncertainty_range: float = 0.05
     barely_pass_uncertainty_range: float = 3.0
-    # commonality: the loops of the last scan reach of travel are judged as one hypothesis, so loops the yank gate
-    # rejects alone reach GNC when they all ask for the same move. If you're limited in compute, turn this off.
+    # judge the last scan reach of travel's loops as one hypothesis, so agreeing ones the yank gate rejects reach GNC; off saves compute
     closure_commonality: bool = True
     # uncertainty range narrows over extension steps, slowed by 1 / (1 - pressure)^this
     decisive_pressure_rate: float = 1.0
@@ -174,8 +168,7 @@ class PGOConfig(NativeModuleConfig):
     # seed a solve from the accepted graph (when it fits) and optionally from the last adopted GNC verdicts
     solve_seed_from_accepted: bool = True
     solve_seed_gnc_verdicts: bool = False
-    # threads each solve factorization may use (1 = sequential). Rule: the fewest that is not slower (parallel took a
-    # huge_l1 solve from 11.5 s to 69 s, same graph)
+    # threads per solve factorization (1 = sequential; parallel made a huge_l1 solve 6x slower)
     solve_factorization_threads: int = 1
     # Levenberg-Marquardt stops when a step lowers the cost by <= this x (cost + 1) (GTSAM's default; 0.0.6's value)
     solve_lm_relative_error_tolerance: float = 1e-5
@@ -194,28 +187,23 @@ class PGOConfig(NativeModuleConfig):
     closure_extended_icp_max_keyframes: int = 16
     # closure likelihood ratio ignores source points no target scan saw
     closure_likelihood_visibility: bool = True
-    # the likelihood's width (median thickness and spacing) is measured on about this many points per cloud; the
-    # median's standard error is ~1.25/sqrt(this) of the spread, the compute linear in it
+    # points per cloud the likelihood's width is measured on: error ~1.25/sqrt(this) of the spread, compute linear in it
     closure_likelihood_width_samples: int = 500
     # learn the odometry noise scale from kept closures (max likelihood)
     learned_odometry_error_estimate_from_closures: bool = True
     # noise learner reads only pairwise-consistent (PCM core) kept closures
     odometry_error_estimate_evidence_core: bool = True
-    # "scan_context": scan-context place recognition proposes closures; "inputs_only": none, the graph is odometry plus the
-    # external inputs (landmark_sighting, world_position), and a landmark re-seen on a later visit seeds an ICP closure
+    # "scan_context" = place recognition proposes closures; "inputs_only" = odometry plus external inputs (landmarks seed ICP)
     closure_sources: str = "scan_context"
     # with inputs_only: run that landmark-seeded ICP closure (false = landmarks and world positions alone)
     landmark_closure_icp: bool = True
-    # 2D: odometry taken as x, y, yaw (z, roll, pitch dropped, clouds levelled) and the solve holds every keyframe's
-    # z, roll and pitch at 0; closures, landmark sightings and world positions count only in the plane
+    # 2D graph: x, y, yaw only (z, roll, pitch held at 0, clouds levelled), for ground robots
     planar_pose_graph: bool = False
-    # a solve with landmark sightings first solves with the odometry's xy variances times this (<= 1 = off), so a re-sighting
-    # across a long drifted loop can pull it shut; the real solve (and its outlier verdicts) starts from that shape
+    # landmark solves first loosen odometry xy variance by this (<= 1 = off) so a re-sighting can close a long drifted loop
     landmark_warm_start_xy_variance_scale: float = 1000.0
     # ...then xy stiffens stage by stage (scale divided by this each time) so every stage's LM converges
     landmark_warm_start_xy_variance_ladder: float = 10.0
-    # closure ICP iteration cap: a compute budget per fit (the single fit's pairing distance is derived from
-    # closure_search_radius, the scan reach and a scan-context sector)
+    # closure ICP iteration cap, a compute budget per fit
     closure_icp_max_iterations: int = 50
 
     # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
@@ -223,19 +211,14 @@ class PGOConfig(NativeModuleConfig):
     # graph change heat: a solve reaches the map only while (published-pose jump m) x heat < limit; heat decays per scan
     graph_change_heat_limit_m2: float = 100.0
     graph_change_heat_decay_per_scan: float = 0.99
-    # GNC's bent state: "rc4" = rounds warm-start, the final solve also runs from the solve's start and the lower cost wins;
-    # "gtsam" = every GNC round starts from the solve's start (GTSAM's GncOptimizer), one final solve from it
+    # GNC rounds: "rc4" = warm-start, lower-cost of two final solves wins; "gtsam" = every round from the start (GncOptimizer)
     gnc_bent_state_handling: str = "rc4"
 
     # reject closures the graph is already surer of than ICP
     closure_uninformative_gate: bool = True
-    # everything robot- and sensor-specific (Rust `RobotCalibration`; rules in config.rs):
-    #   odometry_error_estimate: stated drift sd per sqrt(m travelled) / sqrt(rad turned) for xy, z, yaw, tilt
-    #     (xy_per_sqrt_m, ..., tilt_per_sqrt_rad); fields not given = MID360_ODOMETRY_ERROR_ESTIMATE
-    #   lidar_range: LidarRangeConfig overrides (window_scans, ..., the L1 / Mid-360 tables); empty = calibrated defaults
+    # robot/sensor-specific overrides (Rust RobotCalibration): odometry_error_estimate, lidar_range; set per robot
     robot_calibration: dict[str, Any] = Field(default_factory=dict)
-    # the odometry error estimate follows the lidar range (L1..Mid-360); None = on only if no
-    # robot_calibration.odometry_error_estimate field is given
+    # odometry error estimate follows the lidar range (L1..Mid-360); None = on unless an estimate is given
     odometry_error_estimate_from_lidar_range: bool | None = None
     # loops' worth of evidence the stated estimate counts as in the learner (0 = closures alone, inf = never learn)
     learned_odometry_error_estimate_stiffness: float = 10.0
@@ -268,24 +251,20 @@ class GscPGO(NativeModule):
 
     # any frame tf connects to body_frame
     cloud: In[PointCloud2]
-    # a sensor's position in a fixed world frame (GPS, mocap): header.frame_id = world frame, child_frame_id = mount
+    # optional: a sensor's position in a fixed world frame (GPS, mocap); frame_id = world, child_frame_id = mount
     coordinate_factor: In[Odometry]
-    # landmark sighting: frame_id = sensor, to_id = landmark, (rotation, position) covariance (unknown dims: -1);
-    # a repeated constraint_instance_id replaces that sighting (AprilTags publishes these)
+    # optional: landmark sightings (AprilTags); a repeated constraint_instance_id replaces that sighting
     landmark_factor: In[LocationConstraint]
-    # any message asks for one pose_graph publish (for rendering); pose_graph is not sent otherwise
+    # optional: any message asks for one pose_graph publish (for rendering); pose_graph is not sent otherwise
     pose_graph_request: In[Bool]
     corrected_odometry: Out[Odometry]
     # in: odom_frame -> body_frame and the scans' frames; out: the map_frame -> odom_frame correction, identity until the first one
     tf: IO[TFMessage]
     # on each pose_graph_request, a packed record per keyframe at its current pose: x, y, z, node_id, ts, qx, qy, qz, qw
     pose_graph: Out[PointCloud2]
-    # once per keyframe, as it is made: x, y, z, node_id, ts, qx, qy, qz, qw at its raw odometry pose, then
-    # min_x, min_y, min_z, max_x, max_y, max_z, the box (in its own frame) around every scan since the previous keyframe
+    # per new keyframe: x, y, z, node_id, ts, qx, qy, qz, qw (raw odometry pose), then its scans' bounding box min/max xyz
     new_keyframe: Out[PointCloud2]
-    # when a solve moved any keyframe, a packed record per keyframe: its pose before, the delta (post = delta * pre),
-    # version (this event's count, from 1), closed_with (the keyframe a closure since the previous event paired it
-    # with, 4294967295 for none)
+    # per solve that moved keyframes: each pre pose, delta (post = delta * pre), version, closed_with (u32::MAX = none)
     loop_closure_event: Out[PointCloud2]
     # closure candidate lifecycle events as packed records, for drawing closure edges
     closure_edges: Out[PointCloud2]

@@ -134,7 +134,7 @@ class AprilTags(MarkerDetectionStreamModule):
         x, y, z, qx, qy, qz, qw = medoid["t_body_marker"]
         rotation_variance = config.rotation_sd_rad**2 if config.rotation_sd_rad > 0 else -1.0
         diagonal = [rotation_variance] * 3 + [config.position_sd_m**2] * 3
-        covariance = [diagonal[i] if i == j else 0.0 for i in range(6) for j in range(6)]
+        covariance = np.diag(diagonal).ravel().tolist()
         return LocationConstraint(
             to_id=to_id,
             frame_id=config.body_frame,

@@ -27,8 +27,7 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-# One tag observation: ts, marker_id, t_cam_marker (xyz + xyzw quat), and the
-# per-glimpse quality fields (sharpness, reproj_px, tag_px, speed).
+# one tag observation: ts, marker_id, poses (xyz + xyzw quat), optional quality fields (sharpness, reproj_px, tag_px, speed)
 Detection = dict[str, Any]
 
 
@@ -44,10 +43,6 @@ def view_quality(t_cam_marker: list[float]) -> tuple[float, float]:
     cos_angle = abs(float(np.dot(line_of_sight, normal)))
     view_angle = math.degrees(math.acos(min(1.0, cos_angle)))
     return distance, view_angle
-
-
-def _pose_distance(a: list[float], b: list[float], rotation_weight_m_per_rad: float) -> float:
-    return float(_pose_distances(np.array([a]), np.array([b]), rotation_weight_m_per_rad)[0, 0])
 
 
 def _pose_distances(
@@ -68,33 +63,25 @@ def _huber_weights(residuals: np.ndarray, delta: float) -> np.ndarray:
     return weights
 
 
-def glimpse_passes(
-    detection: Detection,
-    *,
-    max_distance_m: float,
-    max_view_angle_deg: float,
-    min_sharpness: float,
-    max_reproj_px: float,
-    min_tag_px: float,
-    max_linear_speed_mps: float,
-    max_angular_speed_dps: float,
-) -> str | None:
+def glimpse_passes(detection: Detection, gates: SightingClustering) -> str | None:
     """None when a glimpse passes every per-glimpse quality gate, else the rejection reason
     (a gate whose field the detection lacks passes)."""
-    if detection.get("sharpness") is not None and detection["sharpness"] < min_sharpness:
+    if detection.get("sharpness") is not None and detection["sharpness"] < gates.min_sharpness:
         return "blur"
-    if detection.get("reproj_px") is not None and detection["reproj_px"] > max_reproj_px:
+    if detection.get("reproj_px") is not None and detection["reproj_px"] > gates.max_reproj_px:
         return "reproj"
-    if detection.get("tag_px") is not None and detection["tag_px"] < min_tag_px:
+    if detection.get("tag_px") is not None and detection["tag_px"] < gates.min_tag_px:
         return "small"
     if detection.get("t_cam_marker") is not None:
         distance, view_angle = view_quality(detection["t_cam_marker"])
-        if distance > max_distance_m:
+        if distance > gates.max_distance_m:
             return "far"
-        if view_angle > max_view_angle_deg:
+        if view_angle > gates.max_view_angle_deg:
             return "oblique"
     speed = detection.get("speed")
-    if speed is not None and (speed[0] > max_linear_speed_mps or speed[1] > max_angular_speed_dps):
+    if speed is not None and (
+        speed[0] > gates.max_linear_speed_mps or speed[1] > gates.max_angular_speed_dps
+    ):
         return "motion"
     return None
 
@@ -129,18 +116,6 @@ class SightingClustering:
     rotation_weight_m_per_rad: float = 0.5
     # a published sighting is republished under its id (superseding it) once its medoid moves further than this
     republish_shift_m: float = 0.02
-
-    def gate_thresholds(self) -> dict[str, float]:
-        """The `glimpse_passes` keyword thresholds."""
-        return {
-            "max_distance_m": self.max_distance_m,
-            "max_view_angle_deg": self.max_view_angle_deg,
-            "min_sharpness": self.min_sharpness,
-            "max_reproj_px": self.max_reproj_px,
-            "min_tag_px": self.min_tag_px,
-            "max_linear_speed_mps": self.max_linear_speed_mps,
-            "max_angular_speed_dps": self.max_angular_speed_dps,
-        }
 
 
 @dataclass(frozen=True)
@@ -205,7 +180,7 @@ class SightingClusterer:
     def add(self, detection: Detection) -> SightingUpdate | None:
         """Take one detection; the sighting update it causes, if any."""
         clustering = self.clustering
-        reason = glimpse_passes(detection, **clustering.gate_thresholds())
+        reason = glimpse_passes(detection, clustering)
         if reason is not None:
             self.rejected[reason] += 1
             return None
@@ -227,7 +202,11 @@ class SightingClusterer:
             return None
         pose = medoid[STABLE_POSE_KEY]
         if sighting.published_pose is not None and (
-            _pose_distance(pose, sighting.published_pose, clustering.rotation_weight_m_per_rad)
+            _pose_distances(
+                np.array([pose]),
+                np.array([sighting.published_pose]),
+                clustering.rotation_weight_m_per_rad,
+            )[0, 0]
             <= clustering.republish_shift_m
         ):
             return None

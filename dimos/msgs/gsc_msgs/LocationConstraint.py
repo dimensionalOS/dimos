@@ -39,9 +39,7 @@ Field meanings:
 - ``pose``: the relative transform ``frame_id -> location``.
 - ``covariance``: 6x6 measurement covariance in GTSAM Pose3 tangent order
   ``[rot(3), trans(3)]`` (row-major, 36 values). Degenerate DOFs (e.g. a
-  position-only fix) get a huge variance on the rotation block. For consumers
-  that want a coarse scalar, ``.confidence`` derives one (see below); producers
-  with only a scalar use :meth:`from_confidence`.
+  position-only fix) get a huge variance on the rotation block.
 - ``constraint_instance_id``: identifies this specific external instance. A
   later constraint reusing the same instance id REPLACES the earlier one
   (rolling revision — e.g. a perceiver refining a tag lock); a fresh id per
@@ -51,11 +49,6 @@ Field meanings:
 - ``kind``: optional coarse category ("apriltag"/"reloc"/"ui_click"/...). When
   left empty it defaults to the ``to_id`` URL scheme (``reloc://...`` ->
   ``"reloc"``), so URL-style producers get it for free.
-
-Confidence <-> covariance convention (shared by every producer/consumer that
-thinks in ``[0, 1]`` scalars): per-axis variance ``= (1 - c) / c`` — c=1 is a
-perfect measurement (variance 0), c→0 is worthless (variance → inf) — and the
-derived scalar is ``1 / (1 + mean(diagonal))``, which round-trips a uniform c.
 """
 
 from __future__ import annotations
@@ -69,30 +62,20 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.types.timestamped import Timestamped
 
-# 6x6 covariance, row-major.
-_COVARIANCE_LENGTH = 36
-# Diagonal tangent order [rot(3), trans(3)]: per-axis confidence names -> index.
-_AXIS_ORDER = ("roll", "pitch", "yaw", "x", "y", "z")
-_MIN_CONFIDENCE = 1e-6
+# pose degrees of freedom: rotation(3) + translation(3)
+_POSE_DOF = 6
+# 6x6 covariance, row-major
+_COVARIANCE_LENGTH = _POSE_DOF * _POSE_DOF
+# leading length-prefixed strings: to_id, frame_id, constraint_instance_id
+_HEAD_TEXT_COUNT = 3
 
 
 def _identity_covariance() -> list[float]:
     """A neutral, non-degenerate default: unit variance on every DOF."""
     cov = [0.0] * _COVARIANCE_LENGTH
-    for axis in range(6):
-        cov[axis * 6 + axis] = 1.0
+    for axis in range(_POSE_DOF):
+        cov[axis * _POSE_DOF + axis] = 1.0
     return cov
-
-
-def confidence_to_variance(confidence: float) -> float:
-    """The shared [0,1]-confidence -> variance convention (see module docstring)."""
-    clamped = min(max(float(confidence), _MIN_CONFIDENCE), 1.0)
-    return (1.0 - clamped) / clamped
-
-
-def variance_to_confidence(variance: float) -> float:
-    """Inverse of :func:`confidence_to_variance` (for the derived scalar)."""
-    return 1.0 / (1.0 + max(float(variance), 0.0))
 
 
 class LocationConstraint(Timestamped):
@@ -136,52 +119,6 @@ class LocationConstraint(Timestamped):
                 )
             self.covariance = list(covariance)
 
-    @classmethod
-    def from_confidence(
-        cls,
-        to_id: str = "",
-        frame_id: str = "",
-        pose: Pose | None = None,
-        confidence: float = 1.0,
-        map_id: str = "",
-        kind: str = "",
-        constraint_instance_id: str = "",
-        ts: float = 0.0,
-        **per_axis: float,
-    ) -> LocationConstraint:
-        """Build with a diagonal covariance from [0,1] confidence(s).
-
-        ``confidence`` is the coarse overall scalar; per-axis keywords
-        (``roll``/``pitch``/``yaw``/``x``/``y``/``z``) override individual DOFs
-        (e.g. ``z=0.01`` for a fix that barely constrains height).
-        """
-        unknown = set(per_axis) - set(_AXIS_ORDER)
-        if unknown:
-            raise ValueError(f"unknown per-axis confidence(s): {sorted(unknown)}")
-        cov = [0.0] * _COVARIANCE_LENGTH
-        for index, axis in enumerate(_AXIS_ORDER):
-            cov[index * 6 + index] = confidence_to_variance(per_axis.get(axis, confidence))
-        return cls(
-            to_id=to_id,
-            frame_id=frame_id,
-            pose=pose,
-            covariance=cov,
-            constraint_instance_id=constraint_instance_id,
-            map_id=map_id,
-            kind=kind,
-            ts=ts,
-        )
-
-    @property
-    def confidence(self) -> float:
-        """Coarse [0,1] scalar derived from the covariance diagonal (mean variance).
-
-        Round-trips a uniform :meth:`from_confidence`; consumers with [0,1]
-        thresholds (MultiMap's ``marker_min_confidence``) gate on this.
-        """
-        diagonal = [self.covariance[axis * 6 + axis] for axis in range(6)]
-        return variance_to_confidence(sum(diagonal) / len(diagonal))
-
     def lcm_encode(self) -> bytes:
         parts: list[bytes] = [struct.pack(">d", self.ts)]
         for text in (self.to_id, self.frame_id, self.constraint_instance_id):
@@ -202,9 +139,7 @@ class LocationConstraint(Timestamped):
             )
         )
         parts.append(struct.pack(">36d", *self.covariance))
-        # map_id + kind ride at the TAIL: pre-merge payloads decode fine
-        # (missing -> ""), and a fixed-sequence decoder that stops after the
-        # covariance (the native gsc_pgo struct) tolerates the trailing bytes.
+        # map_id + kind ride at the tail so older payloads and gsc_pgo's fixed-sequence decoder still read the message
         for text in (self.map_id, self.kind):
             encoded = text.encode("utf-8")
             parts.append(struct.pack(">I", len(encoded)))
@@ -218,7 +153,7 @@ class LocationConstraint(Timestamped):
         (ts,) = struct.unpack_from(">d", buf, offset)
         offset += 8
         texts: list[str] = []
-        for _ in range(3):
+        for _ in range(_HEAD_TEXT_COUNT):
             (length,) = struct.unpack_from(">I", buf, offset)
             offset += 4
             texts.append(buf[offset : offset + length].decode("utf-8"))
