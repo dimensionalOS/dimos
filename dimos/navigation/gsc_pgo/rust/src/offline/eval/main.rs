@@ -34,7 +34,7 @@ mod recorder;
 
 use args::{load_config, parse_args, unique_frame, BODY_FRAME};
 use inputs::{read_landmark_sightings, read_world_positions};
-use output::{CommittedClosureEdge, EvalOutput, MediumBufferStats, Speed};
+use output::{CommittedClosureEdge, CommonalityStats, EvalOutput, MediumBufferStats, Speed};
 use recorder::Recorder;
 
 /// Latest odom sample at or before `ts` (as the module pairs scans); `cursor` only advances, so call in time order.
@@ -575,6 +575,10 @@ fn run() -> Result<(), String> {
         medium_buffer: {
             let (held, released, still_held, seconds) = pgo.medium_buffer_stats();
             MediumBufferStats { held, released, still_held, seconds }
+        },
+        commonality: {
+            let (passes, committed, seconds, calls) = pgo.commonality_stats();
+            CommonalityStats { passes, committed, seconds, call_seconds: calls.to_vec() }
         },
         closure_diagnostics,
         graph_error,

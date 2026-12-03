@@ -65,35 +65,72 @@ pub struct Commonality {
     arc: Vec<f64>,
     pub(crate) passes: usize,
     pub(crate) committed_total: usize,
-    /// Wall seconds in commonality (diagnostics only; no decision reads it).
+    /// Wall seconds in commonality, in all and per judged loop (diagnostics only; no decision reads them).
     pub(crate) seconds: f64,
+    pub(crate) call_seconds: Vec<f32>,
 }
 
-/// Least-squares rotation and translation taking `starts` onto `ends` (Horn 1987, closed-form unit quaternion).
-pub(crate) fn rigid_fit(starts: &[Vec3], ends: &[Vec3]) -> (Mat3, Vec3) {
-    let n = starts.len() as f64;
-    let mean = |v: &[Vec3]| v.iter().fold([0.0; 3], |a, x| mat3::add(&a, x)).map(|x| x / n);
-    let (sc, ec) = (mean(starts), mean(ends));
-    let mut s = [[0.0; 3]; 3];
-    for (a, b) in starts.iter().zip(ends) {
-        let (a, b) = (mat3::sub(a, &sc), mat3::sub(b, &ec));
-        for i in 0..3 {
-            for j in 0..3 {
-                s[i][j] += a[i] * b[j];
-            }
+/// Running sums of a set of strings: count, start sum, end sum, sum of start x end (outer), sum of end x end (outer).
+/// Removing one string is a subtraction, so a fit to "all but one" costs the same as one fit: O(1), not O(set).
+#[derive(Clone, Copy, Default)]
+struct Sums {
+    n: f64,
+    starts: Vec3,
+    ends: Vec3,
+    cross: Mat3,
+    end_square: Mat3,
+}
+
+fn outer(a: &Vec3, b: &Vec3) -> Mat3 {
+    std::array::from_fn(|i| std::array::from_fn(|j| a[i] * b[j]))
+}
+
+fn scale_mat(m: &Mat3, k: f64) -> Mat3 {
+    m.map(|row| row.map(|x| x * k))
+}
+
+impl Sums {
+    fn of(starts: &[Vec3], ends: &[Vec3]) -> Sums {
+        starts.iter().zip(ends).fold(Sums::default(), |sums, (s, e)| sums.with(s, e, 1.0))
+    }
+    fn with(self, start: &Vec3, end: &Vec3, sign: f64) -> Sums {
+        Sums {
+            n: self.n + sign,
+            starts: mat3::add(&self.starts, &mat3::scale(start, sign)),
+            ends: mat3::add(&self.ends, &mat3::scale(end, sign)),
+            cross: mat3::add_mat(&self.cross, &outer(start, &mat3::scale(end, sign))),
+            end_square: mat3::add_mat(&self.end_square, &outer(end, &mat3::scale(end, sign))),
         }
     }
-    let (xx, xy, xz, yx, yy, yz, zx, zy, zz) = (s[0][0], s[0][1], s[0][2], s[1][0], s[1][1], s[1][2], s[2][0], s[2][1], s[2][2]);
-    let horn = [
-        [xx + yy + zz, yz - zy, zx - xz, xy - yx],
-        [yz - zy, xx - yy - zz, xy + yx, zx + xz],
-        [zx - xz, xy + yx, -xx + yy - zz, yz + zy],
-        [xy - yx, zx + xz, yz + zy, -xx - yy + zz],
-    ];
-    // eigenvalues ascending, eigenvectors in columns: the largest one's is the quaternion [w, x, y, z]
-    let (_, vectors) = mat3::jacobi_eigen::<4>(horn);
-    let rotation = mat3::rotation_from_quat(&[vectors[0][3], vectors[1][3], vectors[2][3], vectors[3][3]]);
-    (rotation, mat3::sub(&ec, &mat3::mat_vec(&rotation, &sc)))
+    fn centroids(&self) -> (Vec3, Vec3) {
+        (mat3::scale(&self.starts, 1.0 / self.n), mat3::scale(&self.ends, 1.0 / self.n))
+    }
+    /// The ends' covariance about their mean.
+    fn end_spread(&self) -> Mat3 {
+        let (_, ec) = self.centroids();
+        mat3::sub_mat(&scale_mat(&self.end_square, 1.0 / self.n), &outer(&ec, &ec))
+    }
+    /// Least-squares rotation and translation taking the starts onto the ends (Horn 1987, closed-form unit quaternion).
+    fn rigid_fit(&self) -> (Mat3, Vec3) {
+        let (sc, ec) = self.centroids();
+        let s = mat3::sub_mat(&self.cross, &scale_mat(&outer(&sc, &ec), self.n));
+        let (xx, xy, xz, yx, yy, yz, zx, zy, zz) = (s[0][0], s[0][1], s[0][2], s[1][0], s[1][1], s[1][2], s[2][0], s[2][1], s[2][2]);
+        let horn = [
+            [xx + yy + zz, yz - zy, zx - xz, xy - yx],
+            [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+            [zx - xz, xy + yx, -xx + yy - zz, yz + zy],
+            [xy - yx, zx + xz, yz + zy, -xx - yy + zz],
+        ];
+        // eigenvalues ascending, eigenvectors in columns: the largest one's is the quaternion [w, x, y, z]
+        let (_, vectors) = mat3::jacobi_eigen::<4>(horn);
+        let rotation = mat3::rotation_from_quat(&[vectors[0][3], vectors[1][3], vectors[2][3], vectors[3][3]]);
+        (rotation, mat3::sub(&ec, &mat3::mat_vec(&rotation, &sc)))
+    }
+}
+
+/// Least-squares rotation and translation taking `starts` onto `ends` (`Sums::rigid_fit`).
+pub(crate) fn rigid_fit(starts: &[Vec3], ends: &[Vec3]) -> (Mat3, Vec3) {
+    Sums::of(starts, ends).rigid_fit()
 }
 
 /// ln N(e; 0, covariance) up to the constant both sides of a comparison share.
@@ -108,26 +145,20 @@ fn log_normal(e: &Vec3, covariance: &Mat3) -> f64 {
 }
 
 /// Per loop: ln N(its end; the others' shared move of its start, `noise`) - ln N(its end; the others' ends' mean and
-/// covariance + `noise`), what its end gains from agreeing with the others (yank units). Needs 3 others.
+/// covariance + `noise`), what its end gains from agreeing with the others (yank units). Needs 3 others. O(n): each
+/// "others" is the whole set's sums minus that loop's.
 pub(crate) fn member_shares(starts: &[Vec3], ends: &[Vec3], noise: &Mat3) -> Vec<f64> {
     let n = starts.len();
     if n < 4 {
         return vec![f64::NEG_INFINITY; n];
     }
+    let all = Sums::of(starts, ends);
     (0..n)
         .map(|i| {
-            let (s, e): (Vec<Vec3>, Vec<Vec3>) = (0..n).filter(|&j| j != i).map(|j| (starts[j], ends[j])).unzip();
-            let (rotation, translation) = rigid_fit(&s, &e);
-            let mean = e.iter().fold([0.0; 3], |a, x| mat3::add(&a, x)).map(|x| x / (n - 1) as f64);
-            let mut spread = *noise;
-            for x in &e {
-                let d = mat3::sub(x, &mean);
-                for a in 0..3 {
-                    for b in 0..3 {
-                        spread[a][b] += d[a] * d[b] / (n - 1) as f64;
-                    }
-                }
-            }
+            let others = all.with(&starts[i], &ends[i], -1.0);
+            let (rotation, translation) = others.rigid_fit();
+            let (_, mean) = others.centroids();
+            let spread = mat3::add_mat(&others.end_spread(), noise);
             let predicted = mat3::add(&mat3::mat_vec(&rotation, &starts[i]), &translation);
             log_normal(&mat3::sub(&ends[i], &predicted), noise) - log_normal(&mat3::sub(&ends[i], &mean), &spread)
         })
@@ -135,9 +166,10 @@ pub(crate) fn member_shares(starts: &[Vec3], ends: &[Vec3], noise: &Mat3) -> Vec
 }
 
 impl GscPgo {
-    /// Commonality's passes, committed loops, and wall seconds (`closure_commonality`).
-    pub fn commonality_stats(&self) -> (usize, usize, f64) {
-        (self.commonality.passes, self.commonality.committed_total, self.commonality.seconds)
+    /// Commonality's passes, committed loops, wall seconds, and each judged loop's wall seconds (`closure_commonality`).
+    pub fn commonality_stats(&self) -> (usize, usize, f64, &[f32]) {
+        let c = &self.commonality;
+        (c.passes, c.committed_total, c.seconds, &c.call_seconds)
     }
     /// Keyframe `k`'s odometry path length from the first keyframe (m).
     fn commonality_arc(&mut self, k: usize) -> f64 {
@@ -224,7 +256,9 @@ impl GscPgo {
                 commonality.committed_total += out.len();
             }
         }
-        commonality.seconds += started.elapsed().as_secs_f64();
+        let seconds = started.elapsed().as_secs_f64();
+        commonality.seconds += seconds;
+        commonality.call_seconds.push(seconds as f32);
         out
     }
     /// Commit a loop commonality admitted like any closure that passed the gate.
@@ -255,6 +289,23 @@ mod tests {
             assert!((t[i] - shift[i]).abs() < 1e-9);
             for j in 0..3 {
                 assert!((r[i][j] - rotation[i][j]).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn leave_one_out_sums_match_refitting_the_others() {
+        let starts: Vec<Vec3> = (0..9).map(|i| [300.0 + i as f64 * 1.3, -120.0 + (i * i) as f64 * 0.2, 0.1 * i as f64]).collect();
+        let ends: Vec<Vec3> = starts.iter().enumerate().map(|(i, s)| [s[0] + 40.0 + 0.3 * (i % 2) as f64, s[1] - 12.0, s[2] + 0.05 * i as f64]).collect();
+        for i in 0..starts.len() {
+            let (s, e): (Vec<Vec3>, Vec<Vec3>) = (0..starts.len()).filter(|&j| j != i).map(|j| (starts[j], ends[j])).unzip();
+            let direct = Sums::of(&s, &e).rigid_fit();
+            let removed = Sums::of(&starts, &ends).with(&starts[i], &ends[i], -1.0).rigid_fit();
+            for a in 0..3 {
+                assert!((direct.1[a] - removed.1[a]).abs() < 1e-6);
+                for b in 0..3 {
+                    assert!((direct.0[a][b] - removed.0[a][b]).abs() < 1e-9);
+                }
             }
         }
     }

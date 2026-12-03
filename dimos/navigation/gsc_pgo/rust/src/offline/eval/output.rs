@@ -101,6 +101,8 @@ pub(crate) struct EvalOutput {
     pub(crate) gate_counts: BTreeMap<String, usize>,
     /// The medium-loop buffer (`closure_medium_buffer`): loops held, released to GNC, still held at the end, wall seconds.
     pub(crate) medium_buffer: MediumBufferStats,
+    /// Commonality (`closure_commonality`): passes, loops committed, wall seconds, and each judged loop's wall seconds.
+    pub(crate) commonality: CommonalityStats,
     /// One record per closure-search evaluation (accepted + rejected): each gate's metric and the source/target locations.
     pub(crate) closure_diagnostics: Vec<ClosureCandidateDiag>,
     /// Total nonlinear error of the final factor graph (½·Σ whitened residual², robust kernels applied).
@@ -123,6 +125,15 @@ pub(crate) struct EvalOutput {
 
 /// A `runtime_profile` row: job kind, largest measured/estimated scans, job count, coefficients scaled by it.
 pub(crate) type RuntimeProfileRow = (String, f64, usize, Vec<(String, f64)>);
+
+/// `GscPgo::commonality_stats` by name.
+#[derive(Serialize)]
+pub(crate) struct CommonalityStats {
+    pub(crate) passes: usize,
+    pub(crate) committed: usize,
+    pub(crate) seconds: f64,
+    pub(crate) call_seconds: Vec<f32>,
+}
 
 /// `GscPgo::medium_buffer_stats` by name.
 #[derive(Serialize)]
