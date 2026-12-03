@@ -54,11 +54,12 @@ fn main() {
     );
     out += "const LCM_FILES: &[(&str, &str)] = &[\n";
     for (key, path) in &files {
-        let _ = writeln!(
+        writeln!(
             out,
             "    ({key:?}, include_str!({:?})),",
             path.display().to_string()
-        );
+        )
+        .unwrap();
     }
     out += "];\n";
     let out_path = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("lcm_files.rs");

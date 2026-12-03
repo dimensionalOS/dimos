@@ -126,11 +126,12 @@ pub fn expand(input: TokenStream2, dimos_module_itself: bool) -> syn::Result<Tok
     // Rebuild when a local .lcm changes.
     let mut out = String::new();
     for path in &local_paths {
-        let _ = writeln!(
+        writeln!(
             out,
             "const _: &[u8] = include_bytes!({:?});",
             path.display().to_string()
-        );
+        )
+        .unwrap();
     }
     let mut tokens: TokenStream2 = out.parse().expect("include_bytes! line does not tokenize");
     tokens.extend(registry.generate(&shared));
@@ -560,22 +561,23 @@ impl Registry {
         }
         let mut out = String::from("pub mod lcm_msgs {\n");
         for (package, structs) in &packages {
-            let _ = writeln!(
+            writeln!(
                 out,
                 "#[allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, unused_imports, clippy::all)]\npub mod {package} {{"
-            );
+            ).unwrap();
             for s in structs {
                 if shared.contains(&s.full_name()) {
-                    let _ = writeln!(
+                    writeln!(
                         out,
                         "pub use ::dimos_module::lcm_msgs::{package}::{};",
                         s.name
-                    );
+                    )
+                    .unwrap();
                     continue;
                 }
                 let snake = to_snake_case(&s.name);
-                let _ = writeln!(out, "mod {snake} {{\n{}\n}}", gen_struct(s));
-                let _ = writeln!(out, "pub use self::{snake}::{};", s.name);
+                writeln!(out, "mod {snake} {{\n{}\n}}", gen_struct(s)).unwrap();
+                writeln!(out, "pub use self::{snake}::{};", s.name).unwrap();
             }
             out.push_str("}\n");
         }
@@ -1276,7 +1278,9 @@ mod tests {
             "dimos_messages_macro_{test_name}_{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&dir);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
         std::fs::create_dir_all(&dir).unwrap();
         for (name, body) in files {
             std::fs::write(dir.join(name), body).unwrap();
