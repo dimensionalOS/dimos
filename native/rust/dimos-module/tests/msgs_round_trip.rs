@@ -29,7 +29,7 @@ fn vector3_round_trip() {
     let original = Vector3 {
         x: 1.5,
         y: -2.0,
-        z: 3.14,
+        z: 3.25,
     };
     let encoded = original.encode();
     let decoded = Vector3::decode(&encoded).unwrap();
@@ -73,19 +73,20 @@ fn header_with_string_round_trip() {
 
 #[test]
 fn imu_with_fixed_arrays_round_trip() {
-    let mut original = Imu::default();
-    original.linear_acceleration = Vector3 {
-        x: 0.0,
-        y: 0.0,
-        z: 9.81,
+    let mut original = Imu {
+        linear_acceleration: Vector3 {
+            x: 0.0,
+            y: 0.0,
+            z: 9.81,
+        },
+        orientation: Quaternion {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 1.0,
+        },
+        ..Default::default()
     };
-    original.orientation = Quaternion {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-        w: 1.0,
-    };
-    // Set some covariance values
     original.orientation_covariance[0] = 0.01;
     original.orientation_covariance[4] = 0.01;
     original.orientation_covariance[8] = 0.01;
@@ -96,19 +97,21 @@ fn imu_with_fixed_arrays_round_trip() {
 
 #[test]
 fn pose_with_covariance_manual_default_round_trip() {
-    let mut original = PoseWithCovariance::default();
-    original.pose = Pose {
-        position: Point {
-            x: 10.0,
-            y: 20.0,
-            z: 30.0,
+    let mut original = PoseWithCovariance {
+        pose: Pose {
+            position: Point {
+                x: 10.0,
+                y: 20.0,
+                z: 30.0,
+            },
+            orientation: Quaternion {
+                x: 0.0,
+                y: 0.0,
+                z: 0.707,
+                w: 0.707,
+            },
         },
-        orientation: Quaternion {
-            x: 0.0,
-            y: 0.0,
-            z: 0.707,
-            w: 0.707,
-        },
+        ..Default::default()
     };
     original.covariance[0] = 1.0;
     original.covariance[35] = 1.0;
