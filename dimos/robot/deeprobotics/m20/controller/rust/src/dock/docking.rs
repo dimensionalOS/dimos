@@ -464,9 +464,14 @@ impl Docking {
         if first {
             // charge_manager starts with PowerOnSelfTest: "Open dog 12v power switch." (Open12vPower(3))
             self.startup = Some(Startup::Detect { started: self.tick });
-            self.open12v = Some((self.tick, 3, 0));
+            self.open12v = Some((self.tick, self.power_on_writes(), 0));
         }
         true
+    }
+
+    /// Open12vPower(n)'s n for the power-on: its writes, charge_sleep_ms apart, fill power_on_ms.
+    fn power_on_writes(&self) -> u32 {
+        (self.seq.power_on_ms / self.seq.charge_sleep_ms) as u32
     }
 
     /// charge_manager's charge flag (BatteryStatusCallback, 0x17e9f8) from the newest battery reading
@@ -500,11 +505,11 @@ impl Docking {
             return true;
         };
         let elapsed = self.ms(self.tick - start);
-        if written < n && elapsed >= written as u64 * 2000 {
+        if written < n && elapsed >= written as u64 * self.seq.charge_sleep_ms {
             self.write(Write::ChargeEnable(1));
             self.open12v = Some((start, n, written + 1));
         }
-        if elapsed >= n as u64 * 2000 {
+        if elapsed >= n as u64 * self.seq.charge_sleep_ms {
             self.open12v = None;
             return true;
         }
@@ -529,13 +534,14 @@ impl Docking {
             Some(Startup::Detect { started }) => {
                 let elapsed = self.ms(self.tick - started);
                 // DetectionCharge(5) starts after Open12vPower(3) and sleep(1)
-                if powered && elapsed >= 7000 {
+                let detect_from = self.seq.power_on_ms + self.seq.self_test_pause_ms;
+                if powered && elapsed >= detect_from {
                     if self.charge_flag() {
                         // "Detection charge success...": idle; the idle loop takes the charge at its first wake
                         self.startup = None;
                         self.status.result = "Detection charge success...".into();
-                        self.idle_check_at = self.tick + self.ticks(3000);
-                    } else if elapsed >= 12000 {
+                        self.idle_check_at = self.tick + self.ticks(self.seq.idle_check_ms);
+                    } else if elapsed >= detect_from + self.seq.self_test_detect_ms {
                         self.startup = Some(Startup::FindPose { until: u64::MAX });
                     }
                 }
@@ -583,7 +589,7 @@ impl Docking {
                         self.end_self_test("Init charge status is [charging]".into());
                     }
                 } else if self.tick >= until {
-                    if tries < 3 {
+                    if tries < self.seq.charge_confirm_tries {
                         self.startup = Some(Startup::Confirm {
                             tries: tries + 1,
                             until: self.tick + self.ticks(p.charge_confirm_ms),
@@ -604,7 +610,7 @@ impl Docking {
         if self.error_code == Some(RESTART_LOCATION_FAILED) {
             // DoExcepHandlingProcess on 0x1002: "My status is [error], sit down" each 3 s pass (SitDown writes 4 unless lying)
             if self.tick >= self.idle_check_at {
-                self.idle_check_at = self.tick + self.ticks(3000);
+                self.idle_check_at = self.tick + self.ticks(self.seq.idle_check_ms);
                 if !view.is(State::LieDown) {
                     self.write(Write::MotionState(MOTION_LIE_DOWN));
                     return true;
@@ -624,7 +630,7 @@ impl Docking {
                     return false;
                 }
                 self.idle_check_at = self.tick;
-                self.open12v = Some((self.tick, 3, 0));
+                self.open12v = Some((self.tick, self.power_on_writes(), 0));
                 self.pump_open12v();
             }
             return false;
@@ -632,7 +638,7 @@ impl Docking {
         if self.tick < self.idle_check_at {
             return false;
         }
-        self.idle_check_at = self.tick + self.ticks(3000);
+        self.idle_check_at = self.tick + self.ticks(self.seq.idle_check_ms);
         if self.charge_flag() && self.error_code.is_none() && view.lying() {
             // the idle loop's wake (0x182390) takes a charge with command 1 (standing, its command 2 idles at once)
             self.take_charge(view, "空闲状态直接进入充电状态", true);
@@ -653,7 +659,7 @@ impl Docking {
         // CloseMarkProcess, Close24vPower
         self.write(Write::ChargeEnable(0));
         self.status.result = result;
-        self.idle_check_at = self.tick + self.ticks(3000);
+        self.idle_check_at = self.tick + self.ticks(self.seq.idle_check_ms);
     }
 
     pub fn has_vendor(&self) -> bool {
@@ -861,7 +867,7 @@ impl Docking {
             c.end();
         }
         self.set_phase(Phase::Idle);
-        self.idle_check_at = self.tick + self.ticks(3000);
+        self.idle_check_at = self.tick + self.ticks(self.seq.idle_check_ms);
         self.status.result = result.into();
         self.status.error = error;
         self.error_code = None;

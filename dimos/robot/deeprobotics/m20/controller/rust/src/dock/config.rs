@@ -153,6 +153,14 @@ pub struct SequenceConfig {
     /// Open12vPower's sleep after each charge-enable write; charging, the wait before the next one (ms)
     pub charge_sleep_ms: u64,
     pub charge_wait_ms: u64,
+    /// PowerOnSelfTest's pause after the power-on (ms); match the vendor's if its firmware changes
+    pub self_test_pause_ms: u64,
+    /// PowerOnSelfTest's look for the charge (ms); longer catches a slow charger
+    pub self_test_detect_ms: u64,
+    /// idle: how often (ms) it takes a charge it sees; shorter starts charging sooner once docked by hand
+    pub idle_check_ms: u64,
+    /// near the dock at startup: charge checks before the no-plug error; more tolerate a slow charge contact
+    pub charge_confirm_tries: u32,
     /// ObstacleDetection::Open's sleep when it opens the check (ms)
     pub obstacle_open_ms: u64,
     /// StandUp2WideWalk: stand, then this long (ms) before rl_control and NaviCharge
@@ -239,8 +247,12 @@ impl DockConfig {
         if self.filter.x_range[0] >= self.filter.x_range[1] || self.filter.start_sweeps == 0 {
             bail!("dock.filter: x_range ascending and start_sweeps at least 1");
         }
-        if s.pose_wait_ms == 0 || s.finetune_z_last < 3 || s.finetune_min_ms > s.finetune_max_ms {
-            bail!("dock.sequence: pose_wait_ms > 0, finetune_z_last >= 3, finetune_min_ms <= finetune_max_ms");
+        if s.pose_wait_ms == 0
+            || s.charge_sleep_ms == 0
+            || s.finetune_z_last < 3
+            || s.finetune_min_ms > s.finetune_max_ms
+        {
+            bail!("dock.sequence: pose_wait_ms > 0, charge_sleep_ms > 0, finetune_z_last >= 3, finetune_min_ms <= finetune_max_ms");
         }
         let finite = s
             .pid_x
