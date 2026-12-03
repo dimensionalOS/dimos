@@ -221,7 +221,7 @@ def test_measured_body_rates_and_independent_odometry(
     sent = r.speeds()[-1].twist
     assert (sent.linear.x, sent.linear.y, sent.angular.z) == pytest.approx((0.2, 0.5, 0.7))
 
-    wait_until(lambda: bool(r.ports["odometry"].sent), timeout=5.0)
+    # The chassis callback publishes odometry before feed() returns, so it is already here.
     odom = r.ports["odometry"].sent[-1]
     assert odom.frame_id == "odom"
     assert odom.child_frame_id == "base_link"

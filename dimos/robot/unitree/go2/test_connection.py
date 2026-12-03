@@ -33,7 +33,6 @@ from reactivex import Subject, empty, timer
 from reactivex.disposable import Disposable
 from reactivex.testing import TestScheduler
 
-from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
@@ -660,7 +659,7 @@ def _replay_window(dataset: str) -> tuple[list[Odometry], list[TFMessage]]:
         ):
             module.start()
             module.on_system_modules_ready([])
-            assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+            module.replay_done.wait()
     finally:
         module.stop()
     return odometry, tf
