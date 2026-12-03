@@ -47,7 +47,7 @@ def pull_model_assets(model: "UsdModel") -> None:
 
 def pull_usd_layers(pxr: "Pxr", root: "Layer") -> None:
     """Fetch the Git LFS pointers ``root`` reaches, a layer at a time, so each nested layer is its content before it is opened."""
-    from dimos.utils.usd_utils.assets import is_url
+    from dimos.utils.usd_utils.assets import URL_PATTERN
 
     queue, seen = [root], set()
     while queue:
@@ -57,7 +57,7 @@ def pull_usd_layers(pxr: "Pxr", root: "Layer") -> None:
         paths = {
             Path(os.path.normpath(layer.ComputeAbsolutePath(name)))
             for name in named
-            if name and not is_url(name)
+            if name and not URL_PATTERN.match(name)
         }
         present = [path for path in paths if path.is_file()]
         pull_lfs_files(present)
