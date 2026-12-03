@@ -213,7 +213,7 @@ class FakeOperator(Operator):
     """Answers each question as it is asked with ``pick(prompt, answers)``, and keeps what it saw.
 
     ``done`` is how the run ended: whether it was done, its summary, and whether the arm is parked
-    at rest.
+    at init.
     """
 
     def __init__(self, pick: Callable[[str, list[str]], str] | None = None) -> None:
@@ -238,6 +238,6 @@ class FakeOperator(Operator):
         assert self.answer(self.pick(prompt, answers)) == "ok"
         return answered
 
-    def finish(self, state: RunState, summary: str, rest: bool) -> None:
-        super().finish(state, summary, rest)
-        self.done = (state == "done", summary, rest)
+    def finish(self, state: RunState, summary: str, parked: bool) -> None:
+        super().finish(state, summary, parked)
+        self.done = (state == "done", summary, parked)
