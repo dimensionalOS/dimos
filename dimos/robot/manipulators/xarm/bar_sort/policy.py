@@ -85,7 +85,7 @@ CLUTTER_INNER = (CLUTTER[0] + 0.01, CLUTTER[1] - 0.01, CLUTTER[2] + 0.01, CLUTTE
 WAYPOINT_Z = 0.30  # retry height when a pose's IK collides
 TRAVEL_Z_FAR = 0.16  # carry height over the top basket (rod box above it)
 LIFT_Z_FAR = 0.22  # lift this high before a carry to the top basket (from 16 cm no plan)
-TRAVEL_Z = 0.16  # fingertips while carrying: held bar bottom ~15 cm, 6 cm over the rails (8.5 cm); 12-03 speed: was 0.22
+TRAVEL_Z = 0.18  # fingertips while carrying: held bar bottom ~17 cm, 8 cm over the rails (8.5 cm); 12-03 speed: was 0.22, 0.16 left no margin (user)
 PRE_DZ = 0.10  # above a grasp / place before the straight descent
 # 12-02: the blueprint's speed cap went 0.2 -> 0.35; moves near bars and rims run at NEAR
 # of it (0.21, as before), moves through open air at the full cap
