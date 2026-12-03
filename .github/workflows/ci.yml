@@ -858,8 +858,11 @@ jobs:
         run: python3 bin/native-modules --link-results .cachix-marker/links.txt
       - name: Install dependencies
         run: uv sync --group tests --frozen
+      # A crashed worker ends the run rather than being replaced: pytest-xdist 3.8.0 puts the
+      # crashed worker's finished files back in its queue, and the run then hangs until the job
+      # timeout (pytest-dev/pytest-xdist#1378). Ending it also lets the crash diagnostics print.
       - name: Run tests
-        run: uv run pytest --numprocesses=logical --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
+        run: uv run pytest --numprocesses=logical --max-worker-restart=0 --cov=dimos/ --junitxml=junit.xml -m 'not (self_hosted or self_hosted_large or web_browser or native_e2e)'
       # Serial and after the parallel run: it binds the livox SDK's fixed ports.
       - name: Native module e2e tests
         if: steps.native-marker.outcome == 'success'
