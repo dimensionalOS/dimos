@@ -21,13 +21,11 @@ import functools
 import importlib
 import importlib.metadata
 import inspect
-from pathlib import Path
 import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING, cast
 
-import dimos
 from dimos.agents.harness.runtime.agent_module_manager import AgentModuleStatus
 from dimos.agents.harness.runtime.constants import (
     INVENTORY_DOC_CHARS,
@@ -35,6 +33,7 @@ from dimos.agents.harness.runtime.constants import (
     JSON,
     LIFECYCLE_RPCS,
 )
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.coordination.blueprints import BlueprintAtom
 from dimos.core.global_config import global_config
 from dimos.core.module import Module
@@ -341,10 +340,9 @@ def describe_rpc(app: Dimos, module: str, rpc: str) -> RpcDetail:
 
 @functools.cache
 def _commit() -> str | None:
-    root = Path(dimos.__file__).resolve().parent.parent
     try:
         return subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+            ["git", "-C", str(DIMOS_PROJECT_ROOT), "rev-parse", "--short", "HEAD"],
             capture_output=True,
             text=True,
             timeout=2,
@@ -355,15 +353,14 @@ def _commit() -> str | None:
 
 
 def environment(relay: dict[str, str] | None = None) -> Environment:
-    root = Path(dimos.__file__).resolve().parent.parent
-    guide = root / "docs" / "usage" / "python-api.md"
+    guide = DIMOS_PROJECT_ROOT / "docs" / "usage" / "python-api.md"
     try:
         version: str | None = importlib.metadata.version("dimos")
     except importlib.metadata.PackageNotFoundError:
         version = None
     return Environment(
         python=sys.executable,
-        dimos_root=str(root),
+        dimos_root=str(DIMOS_PROJECT_ROOT),
         dimos_version=version,
         dimos_commit=_commit(),
         transport=global_config.transport,

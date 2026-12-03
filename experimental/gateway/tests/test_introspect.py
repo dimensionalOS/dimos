@@ -194,6 +194,10 @@ def test_a_blueprints_source_is_found_without_importing_its_missing_dependencies
     (robot / "go2").mkdir(parents=True)
     for package in (tmp_path / "dimos", robot, robot / "go2"):
         (package / "__init__.py").write_text("")
+    # a file is reported from the root that the checkout's own dimos names
+    (tmp_path / "dimos" / "constants.py").write_text(
+        "from pathlib import Path\n\nDIMOS_PROJECT_ROOT = Path(__file__).parents[1]\n"
+    )
     (robot / "go2" / "blueprints.py").write_text(
         "import not_installed_here\n\n\nclass Go2Connection: ...\n\n\ngo2 = Go2Connection\n"
     )
