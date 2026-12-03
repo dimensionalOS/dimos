@@ -19,8 +19,8 @@ from dimos.robot.galaxea.r1pro.joylo import ARMS
 
 # The arm spring for the r1pro-control driver, per joint J1 to J7, the same on both arms.
 _DRIVER_SPRING = {
-    "stiffness": (150.0, 150.0, 90.0, 150.0, 20.0, 20.0, 20.0),  # N·m/rad
-    "damping": (8.0, 8.0, 4.0, 4.0, 1.0, 1.0, 1.0),  # N·m·s/rad
+    "stiffness": (150.0, 150.0, 90.0, 150.0, 90.0, 90.0, 90.0),  # N·m/rad
+    "damping": (16.0, 16.0, 4.0, 8.0, 3.0, 3.0, 3.0),  # N·m·s/rad
     "max_torque": (12.0, 12.0, 7.0, 7.0, 3.0, 3.0, 3.0),  # N·m
 }
 # The arm spring for the WIM node and the simulation, the same on every joint.
