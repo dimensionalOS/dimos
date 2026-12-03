@@ -33,7 +33,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 
 @pytest.mark.parametrize(
     ("field", "hint"),
-    [("publish_rate", "publish_every"), ("replay_buffer_seconds", "carried forward")],
+    [("publish_rate", "publish_freq_sec"), ("replay_buffer_seconds", "carried forward")],
 )
 def test_a_removed_field_names_what_replaced_it(field: str, hint: str) -> None:
     with pytest.raises(ValidationError, match=f"{field} was removed in dimSLAM v1.0.*{hint}"):
@@ -114,3 +114,10 @@ def test_the_module_takes_joint_states_and_fetches_no_usd_itself() -> None:
     assert hints["joint_state"] == In[JointState]
     assert "hardware_file_request" not in hints
     assert "hardware_file_response" not in hints
+
+
+def test_publish_pacing_is_one_of_frame_or_period() -> None:
+    assert DimSlamConfig(publish_with="rear_lidar").to_config_dict()["publish_with"] == "rear_lidar"
+    assert DimSlamConfig(publish_freq_sec=0.02).to_config_dict()["publish_freq_sec"] == 0.02
+    with pytest.raises(ValidationError, match="not both"):
+        DimSlamConfig(publish_with="rear_lidar", publish_freq_sec=0.02)
