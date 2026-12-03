@@ -273,18 +273,21 @@ mod sequence {
                 }
                 return Step::Done(error::FAILED);
             }
-            let press = c.quiet_ticks + 3 * s;
+            // AutoSetHome's preamble, one frame each: Disable to all joints, then ErrorReset and Enable to the selected
+            let preamble = [
+                (true, CommandIndex::Disable),
+                (false, CommandIndex::ErrorReset),
+                (false, CommandIndex::Enable),
+            ];
+            let press = c.quiet_ticks + preamble.len() as u64 * s;
             let set_home = press + c.press_frames * s;
             let hold = set_home + c.set_home_wait_ticks;
             let on = |start: u64, frames: u64| {
                 t >= start && t < start + frames * s && (t - start).is_multiple_of(s)
             };
-            if t == c.quiet_ticks {
-                self.set(true, CommandIndex::Disable, false);
-            } else if t == c.quiet_ticks + s {
-                self.set(false, CommandIndex::ErrorReset, false);
-            } else if t == c.quiet_ticks + 2 * s {
-                self.set(false, CommandIndex::Enable, false);
+            if on(c.quiet_ticks, preamble.len() as u64) {
+                let (all, word) = preamble[((t - c.quiet_ticks) / s) as usize];
+                self.set(all, word, false);
             } else if on(press, c.press_frames) {
                 self.set(false, CommandIndex::MotorControl, true);
             } else if t == set_home {

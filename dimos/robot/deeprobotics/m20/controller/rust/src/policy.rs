@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Policy inference off the 1 kHz loop. The loop offers a request; a busy worker refuses it (busy-drop, counted)
-//! and the loop offers again next tick. Results are picked up whenever they land; nothing waits on a timer.
+//! Policy inference off the 1 kHz loop: a busy worker refuses a request (busy-drop, counted), the loop re-offers next tick, results land whenever.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -33,8 +32,7 @@ pub struct PolicyRequest {
     pub runner: String,
     /// clear history / last action / phase first (a freshly constructed runner: tests and sims)
     pub reset: bool,
-    /// the first step since rl_control's entry: rl_deploy's RLControlState::OnEnter runs OnEnter(false) on the runner
-    /// its OnExit left current (the fallback runner) before anything else
+    /// first step since rl_control's entry: RLControlState::OnEnter runs OnEnter(false) on the runner its OnExit left current (the fallback).
     pub entry: bool,
     /// a gait switch to this runner before this step (update_policy_ptr): OnExit of the current runner, OnEnter of this
     pub switch: bool,

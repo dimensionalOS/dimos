@@ -42,9 +42,7 @@ pub struct Targets {
     pub command_zero: bool,
 }
 
-/// rl_deploy's policy target clamp ranges (PolicyRunnerBase::limit_goal_pos_vel), f32, robot order: hipx widened by
-/// policy_hipx_widen of its width at each end (f32 of the f64 sum, one FMA: its aarch64 code), the rest as configured;
-/// the wheel entries limit the velocity targets.
+/// rl_deploy's policy target clamp (limit_goal_pos_vel), f32, robot order: hipx widened by policy_hipx_widen per end (one FMA as its aarch64), wheels limit velocity.
 pub fn joint_limits(robot: &Robot) -> ([f32; JOINTS], [f32; JOINTS]) {
     let mut lo = [0.0; JOINTS];
     let mut hi = [0.0; JOINTS];
@@ -76,8 +74,7 @@ fn limit(v: f32, lo: f32, hi: f32) -> f32 {
     }
 }
 
-/// rl_deploy's last_leg_action_mid / last_wheel_action (policy_runner_base.cpp globals, zero at start): what a runner's
-/// OnExit leaves for the next runner's OnEnter to build its last action from (the legs in per-leg order).
+/// rl_deploy's last_leg_action_mid / last_wheel_action globals (zero at start): what a runner's OnExit leaves for the next OnEnter (legs per-leg order).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Handover {
     pub legs: [f32; 12],
@@ -99,8 +96,7 @@ pub fn load_model(path: &Path) -> Result<Model> {
     .with_context(|| format!("planning {}", path.display()))
 }
 
-/// The stand / StepMove runners' gait clock, in rl_deploy's f32 (get_gait_phase / update_gait_freq): a counter per
-/// policy step; the frequency is re-picked from the command when a full period wraps.
+/// The stand / StepMove gait clock in rl_deploy's f32 (get_gait_phase / update_gait_freq): counts policy steps, re-picks frequency when a period wraps.
 #[derive(Debug, Clone)]
 pub struct GaitClock {
     spec: GaitClockSpec,
@@ -230,8 +226,7 @@ mod gait_clock_tests {
     }
 }
 
-/// SixAxisStand's mode input (cal_command, 0x2b5 / 0x2d4 / 0x2d8): -mode_byte, but 0 while armed and upright, the
-/// arming counted over 100 upright steps; on gait 0xf003 it re-arms whenever it is off (cmp w2, #0xf003 at 0xcb4cc).
+/// SixAxisStand's mode input (cal_command 0x2b5): -mode_byte, 0 while armed upright (armed over 100 upright steps); gait 0xf003 re-arms when off (0xcb4cc).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StandMode {
     armed: bool,
@@ -243,7 +238,7 @@ impl StandMode {
     pub fn step(&mut self, mode_byte: bool, gait: u32, gravity_z: f32) {
         self.mode = -(mode_byte as i32);
         let upright = (gravity_z as f64) < -0.9;
-        if gait == 0xf003 && !self.armed {
+        if gait == crate::state_machine::ALIGN_GAIT && !self.armed {
             self.armed = true;
             self.count = 0;
             self.mode = 0;
@@ -334,10 +329,7 @@ impl Pipeline {
         }
     }
 
-    /// rl_deploy's OnExit when a gait switch leaves this runner: its last action, as leg positions and wheel velocities,
-    /// into the handover. The base class reads the last action in per-leg order whatever the runner's layout and
-    /// maps it back with default + scale x a (FMA); the absolute runners' (Extre, FinetuneStand, SixAxisStand,
-    /// StepMove) copy it.
+    /// rl_deploy's OnExit on a gait switch: the last action (per-leg order, mapped back by default + scale x a with FMA; absolute runners copy it) into the handover.
     pub fn on_exit(&self, h: &mut Handover) {
         let act = &self.spec.action;
         let (scale, wheel_scale) = (act.leg_scale[0] as f32, act.wheel_scale as f32);
@@ -354,11 +346,7 @@ impl Pipeline {
         }
     }
 
-    /// rl_deploy's OnEnter when this runner becomes the active one (a gait switch, or rl_control's entry): the handover
-    /// becomes its last action (the base class first maps the legs to actions in place, (q - default) / scale, and
-    /// lays them out per leg when `per_leg`, else by type; the absolute runners lay positions out per leg), the wheels
-    /// divided by its wheel scale in place; its history, command slew and step counters start from zero, its warm-up
-    /// and gait clock over. The phase carries on.
+    /// rl_deploy's OnEnter: the handover becomes the last action ((q - default) / scale, per leg or by type; wheels / wheel scale); history, slew, counters, warm-up and gait clock restart, phase carries on.
     pub fn on_enter(&mut self, h: &mut Handover, per_leg: bool) {
         let act = &self.spec.action;
         let absolute = act.leg_mode == LegMode::Absolute;
@@ -391,8 +379,7 @@ impl Pipeline {
             clock.counter = 0.0;
         }
         self.stand_mode.armed = false;
-        // UserCommand's stand bytes (mode, feet, warm-up hold) are set anew at each switch (update_policy_ptr): the
-        // runner's defaults until a request carries them
+        // update_policy_ptr resets UserCommand's stand bytes (mode, feet, warm-up hold) to the runner's defaults at each switch
         self.params = self.spec.command_params.clone();
         self.steps = 0;
         self.active_steps = 0;
@@ -413,9 +400,7 @@ impl Pipeline {
         self.collected = 0;
     }
 
-    /// Normalized axes [-1, 1] -> physical (vx, vy, wz) as rl_deploy's PolicyRunnerBase::limit_cmd_vel does it, in f32:
-    /// the normalized command moves toward the axes by at most command_slew per policy step (state += clamp(axes -
-    /// state)), then is scaled by command_max.
+    /// Normalized axes [-1, 1] -> (vx, vy, wz) as rl_deploy's limit_cmd_vel in f32: slew toward the axes by at most command_slew per step, then scale by command_max.
     pub fn update_command(&mut self, axes: &[f64; 3]) {
         let deadband = self.spec.axis_deadband.unwrap_or([0.0; 3]);
         let mut axes = *axes;
@@ -460,10 +445,7 @@ impl Pipeline {
         self.command = target;
     }
 
-    /// One observation frame, in rl_deploy's f32 arithmetic: each value as f32, then times its scale in f32 (joint
-    /// positions minus the f32 default pose first); gravity from the IMU's own angles when the state has them.
-    /// The projected gravity the runners observe: from the IMU's own angles as rl_deploy computes it when the state
-    /// has them, else from the quaternion.
+    /// Projected gravity as the runners observe it: from the IMU's own angles (rl_deploy's math) when present, else from the quaternion.
     pub fn gravity(s: &RobotState) -> [f32; 3] {
         match s.imu_rpy_deg {
             Some(rpy) => crate::types::vendor_projected_gravity(rpy),
@@ -565,8 +547,7 @@ impl Pipeline {
         }
     }
 
-    /// A fresh sequence runner only collects frames for its first warmup_steps, holding the default pose (its last
-    /// action is that pose, as the absolute-target networks would have output it).
+    /// A fresh sequence runner collects frames for warmup_steps while holding the default pose (as its last action).
     pub fn warmup(&mut self, frame: Vec<f32>) -> Result<Targets> {
         self.history.push_back(frame);
         while self.history.len() > self.spec.history {
@@ -577,7 +558,7 @@ impl Pipeline {
         let act = &self.spec.action;
         let mut a = [0.0; JOINTS];
         if act.leg_mode == LegMode::Absolute {
-            let scale = tile(&act.leg_scale, 12)?;
+            let scale = tile(&act.leg_scale, JointSet::LegsPerLeg.indices().len())?;
             match act.layout {
                 ActionLayout::PerLeg => {
                     for (k, &i) in JointSet::LegsPerLeg.indices().iter().enumerate() {
@@ -699,7 +680,7 @@ impl Pipeline {
                     .feet
                     .as_ref()
                     .ok_or_else(|| anyhow!("{}: foot entry needs feet", self.name))?;
-                let leg = e.leg.min(3);
+                let leg = e.leg.min(f.nominal.len() - 1);
                 let [nx, ny] = f.nominal[leg].map(|v| v as f32);
                 let (x, y) = if param("feet_fixed") != 0.0 {
                     (nx, f.fixed_y[leg] as f32)
@@ -750,7 +731,7 @@ impl Pipeline {
                 a[12..].to_vec(),
             ),
         };
-        let scale = tile(&act.leg_scale, 12)?;
+        let scale = tile(&act.leg_scale, JointSet::LegsPerLeg.indices().len())?;
         let mut q = self.default;
         for (k, &ri) in leg_idx.iter().enumerate() {
             let base = if act.leg_mode == LegMode::Offset {
@@ -776,8 +757,10 @@ impl Pipeline {
             } as f64;
         }
         let velocity_estimate = match vel {
-            Some(v) if v.len() == 3 => Some([v[0] as f64, v[1] as f64, v[2] as f64]),
-            _ => None,
+            Some(v) => <[f32; 3]>::try_from(v.as_slice())
+                .ok()
+                .map(|v| v.map(f64::from)),
+            None => None,
         };
         Ok(Targets {
             q,
@@ -795,8 +778,7 @@ enum Backend {
     Ort(crate::ort::Session),
 }
 
-/// The ONNX Runtime library to infer with: $M20_ONNXRUNTIME (empty: none), else the config's [inference] onnxruntime
-/// when that file is there; none = tract.
+/// The ONNX Runtime library: $M20_ONNXRUNTIME (empty: none), else [inference] onnxruntime when that file exists; none means tract.
 pub fn onnxruntime_library(configured: &str) -> Option<String> {
     match std::env::var("M20_ONNXRUNTIME") {
         Ok(p) => (!p.is_empty()).then_some(p),

@@ -90,14 +90,12 @@ pub struct Config {
     policy_dir: String,
     /// the M20's assets folder (m20.usda and meshes/), served on hardware_file_response
     hardware_dir: String,
-    /// policy: seconds without a new command before the velocity is zeroed, over the TOML's
-    /// safety.command_timeout_s; 0 (unset) keeps the TOML's.
+    /// policy: seconds without a command before velocity is zeroed (overrides safety.command_timeout_s; 0 keeps the TOML's).
     #[validate(range(min = 0.0))]
     command_timeout_s: f64,
     /// policy: the vendor gait code walking starts on until a gait_cmd changes it (Python default 0x1001 basic flat).
     gait: u32,
-    /// policy: charge_manager.toml (NOS's, docking reads it); when this board has none, the copy the dock detector
-    /// module publishes on charge_manager_config is taken
+    /// policy: NOS's charge_manager.toml for docking; when absent, the copy the dock detector publishes on charge_manager_config.
     charge_manager_toml: String,
     /// policy: log the status when the commanded body height moves this far (m); other changes always log
     #[validate(range(exclusive_min = 0.0))]
@@ -211,8 +209,7 @@ pub struct Shared {
     joint_zero: Arc<crate::joint_zero::Requests>,
 }
 
-/// The body IMU as the loop reads it: the newest sample that arrived, however old (rl_deploy's, which never ages one
-/// out); while a receiver holds its lock, the one read last.
+/// The body IMU as the loop reads it: the newest sample, never aged out (as rl_deploy), or the last one read while a receiver holds the lock.
 pub struct SharedImu {
     shared: Arc<Shared>,
     sample: Option<(ImuSample, std::time::Instant)>,
@@ -453,7 +450,11 @@ impl M20Controller {
                 }
             };
             info!(path = %config.socket_path, "waiting for the frames rl_deploy's shim streams");
-            let _ = tap.set_read_timeout(Some(Duration::from_secs_f64(config.silence_warning_s)));
+            if let Err(error) =
+                tap.set_read_timeout(Some(Duration::from_secs_f64(config.silence_warning_s)))
+            {
+                warn!(%error, "cannot set the tap socket's read timeout; silence will not be warned about");
+            }
             std::thread::Builder::new()
                 .name("m20-ecan-tap".into())
                 .spawn(move || run_tap(&config, &mut tap, &latest))
@@ -469,7 +470,11 @@ impl M20Controller {
         self.shared.stop.store(true, Ordering::Relaxed);
         if self.config.policy && self.config.mode == "owner" {
             if let Some(thread) = self.thread.take() {
-                let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+                match tokio::task::spawn_blocking(move || thread.join()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => warn!("the motor-bus thread panicked"),
+                    Err(error) => warn!(%error, "cannot wait for the motor-bus thread"),
+                }
             }
         }
     }
