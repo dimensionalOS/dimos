@@ -826,9 +826,17 @@ class Policy:
                 & (v_ > half_w + 0.005)
                 & (v_ < half_w + NUDGE + 0.02)
             )
-            free.append(m.sum() > 50 and float(np.percentile(Z[m], 95)) < bar["floor"] + 0.006)
+            # 12-02: the floor estimate read 1 cm under the bare counter beside a flush pair
+            # (0.003 vs -0.007) and the free side was missed: free = lower than any bar's top
+            free.append(
+                m.sum() > 50
+                and float(np.percentile(Z[m], 95)) < min(bar["floor"] + 0.012, bar["top"] - 0.010)
+            )
         if free[0] != free[1]:
-            self.nudgeable = {"bar": bar, "dir": (nv if free[0] else -nv).tolist()}
+            d = (nv if free[0] else -nv).tolist()
+            # 12-02: of two flush bars, push the one whose free side faces away from the baskets
+            if self.nudgeable is None or d[1] < self.nudgeable["dir"][1]:
+                self.nudgeable = {"bar": bar, "dir": d}
 
     def nudge(self, n):
         """Press closed fingertips on the bar's top and slide it over, then lift."""

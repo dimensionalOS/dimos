@@ -84,9 +84,10 @@ straight down and closes across the bar's width:
 - in a pile, choose a bar on TOP of the pile: no other bar may touch or lean over its long sides
   (a bar whose neighbour lies higher, partly over it, cannot be gripped). A top bar leaning
   gently (up to about 20 degrees) on others is fine; one standing on its end is not;
-- both of its long edges are fully visible along their whole length, and there is free space
-  (about 1 cm) beside them for the fingers: never a bar pressed side by side against another
-  bar, or with another bar's edge over it.
+- both of its long edges are fully visible along their whole length. Bars with free space
+  (about 1 cm) beside them for the fingers go first; a bar pressed side by side against
+  another may still be listed after them: the depth check decides, and the robot can slide
+  it apart from its neighbour. Never list a bar with another bar's edge over it.
 - prefer bars lying flat on the counter, apart from the pile; a bar resting across other bars
   tips and slides out of the fingers, so list those last;
 - prefer bars away from the basket's walls.
@@ -98,8 +99,9 @@ one or two words, the same name every time for the same kind of bar (e.g. "natur
 "david", "kirkland", "barebells"). If the brand cannot be read, name the wrapper the way you
 would name it next time (e.g. "plain white").
 
-If no bar can be picked safely, or the basket is empty, set none to a short reason and leave
-bars empty. Otherwise set none to "". "empty" must be the first word of the reason ONLY if there are no bars at all in the basket;
+If bars are lying in the basket, always list at least one (a bar only pressed against
+another counts; list the one on top). Set none to a short reason and leave bars empty only if
+the basket is empty or every bar is covered by another. Otherwise set none to "". "empty" must be the first word of the reason ONLY if there are no bars at all in the basket;
 if bars are there but all were refused, never use the word "empty".
 {extra}"""
 
