@@ -24,7 +24,6 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 
 def _collect(root: Path, *options: str) -> subprocess.CompletedProcess[str]:
     """Collect the tests below `root` in a new pytest session that uses the repository conftest."""
-    (root / "pytest.ini").write_text("[pytest]\n")
     (root / "conftest.py").symlink_to(DIMOS_PROJECT_ROOT / "conftest.py")
     # This is a new pytest controller, not an outer xdist worker. Give it its
     # own run ID so its watchdog cannot sweep the parent session's workers.
@@ -66,6 +65,7 @@ def test_collection_import_skips_respect_error_for_skips(
     expected_exit: int,
     expected_summary: str,
 ) -> None:
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
     (tmp_path / "test_missing.py").write_text(
         "import pytest\n"
         f"pytestmark = pytest.mark.{missing_marker}\n"
@@ -85,14 +85,20 @@ def test_collection_import_skips_respect_error_for_skips(
 
 
 def test_collection_skips_nested_projects_but_not_workspace_members(tmp_path: Path) -> None:
-    for project in ("python/member", "native/python/isolated"):
-        (tmp_path / project).mkdir(parents=True)
-        (tmp_path / project / "pyproject.toml").write_text("[project]\nname = 'x'\n")
-        (tmp_path / project / "test_it.py").write_text("def test_it():\n    assert True\n")
+    (tmp_path / "pyproject.toml").symlink_to(DIMOS_PROJECT_ROOT / "pyproject.toml")
+    member = tmp_path / "python/member"
+    isolated = member / "isolated"
+    for folder in (tmp_path / "dimos", tmp_path / "experimental/gateway/tests", member, isolated):
+        folder.mkdir(parents=True)
+        (folder / "test_it.py").write_text("def test_it():\n    assert True\n")
+    for project in (member, isolated):
+        (project / "pyproject.toml").write_text("[project]\nname = 'x'\n")
 
-    result = _collect(tmp_path, "-q")
+    # The subprocess disables third-party plugins, so omit their command-line options.
+    result = _collect(tmp_path, "-o", "addopts=--import-mode=importlib", "-q")
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "dimos/test_it.py::test_it" in result.stdout
+    assert "experimental/gateway/tests/test_it.py::test_it" in result.stdout
     assert "python/member/test_it.py::test_it" in result.stdout
     assert "isolated/test_it.py" not in result.stdout
-    assert "1 test collected" in result.stdout
