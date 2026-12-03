@@ -2,7 +2,10 @@
 # Pull every LFS archive the code references, so no test downloads inside its own timeout.
 set -euo pipefail
 # The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
-sources=(dimos)
+sources=()
+for dir in dimos python/*/dimos; do
+  if [[ -d "$dir" ]]; then sources+=("$dir"); fi
+done
 include=()
 for f in data/.lfs/*.tar.gz; do
   n=$(basename "$f" .tar.gz)

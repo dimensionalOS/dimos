@@ -20,8 +20,14 @@ import pytest
 import typer
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
-from dimos.robot.all_blueprints import all_blueprints
-from dimos.robot.get_all_blueprints import MissingPackageError, get_by_name, get_by_name_or_exit
+from dimos.core.packages import MODULE_OWNERS
+from dimos.robot.all_blueprints import all_blueprints, all_modules
+from dimos.robot.get_all_blueprints import (
+    MissingPackageError,
+    get_by_name,
+    get_by_name_or_exit,
+    get_module_by_name_or_exit,
+)
 
 
 def test_resolve_string_blueprint():
@@ -73,44 +79,71 @@ def test_registry_preserves_unresolved_choices(monkeypatch: pytest.MonkeyPatch, 
 
 
 @pytest.fixture
-def blueprint_importing(monkeypatch: pytest.MonkeyPatch, tmp_path):
-    """Registers a blueprint whose file imports the given module, and returns its name."""
+def register_import(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """Expose the same dependency through blueprint and module lookup."""
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setitem(MODULE_OWNERS, "dimos.test_sibling", "dimos-test-sibling")
+    monkeypatch.setitem(all_blueprints, "test-robot", "registry_test_entry:blueprint")
+    monkeypatch.setitem(all_modules, "test-module", "registry_test_entry.TestModule")
 
-    def register(imported: str) -> str:
-        (tmp_path / "blueprint_file.py").write_text(f"import {imported}\n")
-        monkeypatch.syspath_prepend(tmp_path)
-        monkeypatch.setitem(all_blueprints, "test-robot", "blueprint_file:blueprint")
-        return "test-robot"
+    def register(imported: str) -> None:
+        (tmp_path / "registry_test_entry.py").write_text(f"import {imported}\n")
 
     return register
 
 
-def test_missing_package_is_named(blueprint_importing) -> None:
-    name = blueprint_importing("dimos.agents.not_there")
+@pytest.mark.parametrize(("name", "kind"), [("test-robot", "blueprint"), ("test-module", "module")])
+def test_missing_package_is_named(register_import, name, kind) -> None:
+    register_import("dimos.test_sibling")
 
     with pytest.raises(MissingPackageError) as error:
         get_by_name(name)
 
-    assert str(error.value) == "blueprint test-robot needs dimos-agents: pip install dimos-agents"
-    assert error.value.name == "dimos.agents.not_there"
+    assert (
+        str(error.value)
+        == f"{kind} {name} needs dimos-test-sibling: pip install dimos-test-sibling"
+    )
+    assert error.value.name == "dimos.test_sibling"
 
 
-def test_missing_package_is_printed_on_exit(blueprint_importing, capsys) -> None:
-    name = blueprint_importing("dimos.agents.not_there")
+@pytest.mark.parametrize(
+    ("lookup", "name", "kind"),
+    [
+        (get_by_name_or_exit, "test-robot", "blueprint"),
+        (get_by_name_or_exit, "test-module", "module"),
+        (get_module_by_name_or_exit, "test-module", "module"),
+    ],
+)
+def test_missing_package_is_printed_on_exit(register_import, capsys, lookup, name, kind) -> None:
+    register_import("dimos.test_sibling")
 
     with pytest.raises(typer.Exit):
-        get_by_name_or_exit(name)
+        lookup(name)
 
-    assert (
-        "blueprint test-robot needs dimos-agents: pip install dimos-agents"
-        in capsys.readouterr().err
+    assert capsys.readouterr().err.strip() == (
+        f"{kind} {name} needs dimos-test-sibling: pip install dimos-test-sibling"
     )
 
 
-def test_missing_third_party_module_is_not_a_missing_package(blueprint_importing) -> None:
-    name = blueprint_importing("not_installed_here")
+@pytest.mark.parametrize("missing", ["dimos.agents.not_there", "not_installed_here"])
+def test_broken_import_keeps_the_module_name(register_import, missing) -> None:
+    register_import(missing)
 
     with pytest.raises(ModuleNotFoundError) as error:
-        get_by_name(name)
+        get_by_name_or_exit("test-robot")
 
+    assert error.value.name == missing
+    assert not isinstance(error.value, MissingPackageError)
+
+
+def test_installed_sibling_without_registry_keeps_import_error(register_import, tmp_path) -> None:
+    metadata = tmp_path / "dimos_test_sibling-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: dimos-test-sibling\nVersion: 1.0\n")
+    register_import("dimos.test_sibling")
+
+    with pytest.raises(ModuleNotFoundError) as error:
+        get_by_name("test-module")
+
+    assert error.value.name == "dimos.test_sibling"
     assert not isinstance(error.value, MissingPackageError)

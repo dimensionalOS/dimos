@@ -12,34 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Callable
-from pathlib import Path
-
 import pytest
 
 from dimos.robot import all_blueprints as merged
 
-Install = Callable[[str, str], None]
-
 
 @pytest.fixture
-def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Install:
-    """Makes a distribution of the given name and version look installed."""
-    monkeypatch.syspath_prepend(tmp_path)
-
-    def install(name: str, version: str) -> None:
-        folder = tmp_path / f"{name.replace('-', '_')}-{version}.dist-info"
-        folder.mkdir()
-        (folder / "METADATA").write_text(
-            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
-        )
-
-    return install
+def installed_versions(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    versions = {"dimos-core": "0.1.0", "dimos-mapping": "0.1.0"}
+    monkeypatch.setattr(merged, "installed_version", versions.get)
+    return versions
 
 
-def test_packages_of_different_versions_are_refused(install: Install) -> None:
-    install("dimos-core", "0.1.0")
-    install("dimos-mapping", "0.2.0")
+def test_packages_of_different_versions_are_refused(installed_versions: dict[str, str]) -> None:
+    installed_versions["dimos-mapping"] = "0.2.0"
 
     with pytest.raises(merged.MixedVersionsError) as error:
         merged._merge()
@@ -50,8 +36,5 @@ def test_packages_of_different_versions_are_refused(install: Install) -> None:
     )
 
 
-def test_packages_of_one_version_are_merged(install: Install) -> None:
-    install("dimos-core", "0.1.0")
-    install("dimos-mapping", "0.1.0")
-
+def test_packages_of_one_version_are_merged(installed_versions: dict[str, str]) -> None:
     assert merged._merge() == (merged.all_blueprints, merged.all_modules)
