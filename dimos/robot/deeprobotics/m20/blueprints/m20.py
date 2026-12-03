@@ -106,6 +106,8 @@ def m20_nav_stack(
             ray_subsample=ray_subsample,
             emit_every=emit_every,
             global_emit_every=50,
+            # the local map spans the median ray, not the 95th: with the premap loaded, 95% made it most of the building (16 MB a message)
+            region_percentile=50.0,
             world_frame=WORLD_FRAME,
             worker_threads=3,
         ).remappings([(RayTracingVoxelMap, "lidar", lidar)]),
