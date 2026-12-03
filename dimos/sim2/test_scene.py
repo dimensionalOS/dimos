@@ -28,9 +28,6 @@ pytest.importorskip("pxr")
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils import lfs
-from dimos.robot.assets.usd_utils.frames import usd_frame_names
-from dimos.robot.assets.usd_utils.layers import usd_under_namespace
 from dimos.sim2 import scene
 from dimos.sim2.scene import (
     LOGISTICS,
@@ -47,6 +44,9 @@ from dimos.sim2.scene import (
 from dimos.sim2.sim import compose_usds
 from dimos.simulation.scenes.office_555.room import SCENE
 from dimos.utils.data import _is_lfs_pointer_file
+from dimos.utils.usd_utils import lfs
+from dimos.utils.usd_utils.frames import usd_frame_names
+from dimos.utils.usd_utils.layers import usd_under_namespace
 
 
 def _spot(name: str, translate: str, size: str = "1, 1, 2") -> str:

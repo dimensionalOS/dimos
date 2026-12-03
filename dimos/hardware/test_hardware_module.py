@@ -46,8 +46,8 @@ from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.joint_transforms import joint_position
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.assets import asset_hash
 from dimos.utils.safe_thread_map import ExceptionGroup
+from dimos.utils.usd_utils.assets import asset_hash
 
 _BODY = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
 
@@ -245,7 +245,7 @@ def test_build_refuses_two_unmounted() -> None:
 
 def test_each_hardware_provides_its_own_usd_named_as_on_tf() -> None:
     pytest.importorskip("pxr")
-    from dimos.robot.assets.usd_utils.frames import usd_frame_names
+    from dimos.utils.usd_utils.frames import usd_frame_names
 
     coordinator = _build(
         autoconnect(Arm.blueprint(), WristCamera.attach(Arm.mounts.wrist)).namespace("left")
@@ -276,7 +276,7 @@ def test_each_hardware_provides_its_own_usd_named_as_on_tf() -> None:
 
 def test_a_usd_with_no_source_path_is_provided_and_published() -> None:
     pytest.importorskip("pxr")
-    from dimos.robot.assets.usd_utils.frames import usd_frame_names
+    from dimos.utils.usd_utils.frames import usd_frame_names
 
     # A layer handed over as text: no file it came from, so no folder its assets resolve from.
     usd = UsdModel.from_layer(_ARM_USD)
@@ -692,9 +692,9 @@ def test_every_frame_on_tf_is_a_prim_of_the_composed_usd() -> None:
     pytest.importorskip("pxr")
     from pxr import Sdf, Usd
 
-    from dimos.robot.assets.usd_utils.frames import world_frame_prims
-    from dimos.robot.assets.usd_utils.layers import usd_moved_under
-    from dimos.robot.assets.usd_utils.pxr import open_stage
+    from dimos.utils.usd_utils.frames import world_frame_prims
+    from dimos.utils.usd_utils.layers import usd_moved_under
+    from dimos.utils.usd_utils.pxr import open_stage
 
     arm = Arm(instance_name="left/arm")
     camera = WristCamera(attached_to="wrist", instance_name=f"{_WRIST}/wristcamera")
@@ -743,7 +743,7 @@ def test_a_role_names_its_frame_on_tf_and_the_composed_usd_relates_it_to_its_pri
     pytest.importorskip("pxr")
     from pxr import Sdf, Usd
 
-    from dimos.robot.assets.usd_utils.frames import world_frame_prims
+    from dimos.utils.usd_utils.frames import world_frame_prims
 
     arm = AliasedArm(instance_name="left/arm")
     camera = WristCamera(attached_to="wrist", instance_name=f"{_WRIST}/wristcamera")

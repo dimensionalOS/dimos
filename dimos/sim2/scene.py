@@ -30,10 +30,12 @@ from dimos.constants import CACHE_DIR
 from dimos.hardware.hardware_module import HardwareModuleConfig, Mount, Mounts
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils.frames import SPAWN_API, applies_api
-from dimos.robot.assets.usd_utils.joints import weld
-from dimos.robot.assets.usd_utils.lfs import pull_usd_assets
-from dimos.robot.assets.usd_utils.pxr import (
+from dimos.sim2.sim import SimSensor
+from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
+from dimos.utils.usd_utils.joints import weld
+from dimos.utils.usd_utils.lfs import pull_usd_assets
+from dimos.utils.usd_utils.pxr import (
     Layer,
     Prim,
     Pxr,
@@ -42,8 +44,6 @@ from dimos.robot.assets.usd_utils.pxr import (
     layer_from,
     load_pxr,
 )
-from dimos.sim2.sim import SimSensor
-from dimos.utils.logging_config import setup_logger
 
 # Layer files a stage or engine can open.
 
@@ -55,7 +55,7 @@ _CACHE = CACHE_DIR / "sim2-usd"
 
 def usd_layer(model: UsdModel, transform: Callable[[str], str] | None = None) -> Path:
     """Write the model out as a layer file, optionally rewritten for whoever is about to read it."""
-    from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
+    from dimos.utils.usd_utils.assets import resolve_usd_assets
 
     root = model.asset_root
     layer = resolve_usd_assets(model.usd, str(root) if root is not None else "")
@@ -209,7 +209,7 @@ def scene_spawn_points(usd: str, root: Path | str | None = None) -> list[SpawnPo
 
 def spawn_frames_in_file(path: Path) -> list[str]:
     """The spawn points' frames in a scene file's own layer, read without composing it (so without opening a mesh)."""
-    from dimos.robot.assets.usd_utils.lfs import pull_lfs_files
+    from dimos.utils.usd_utils.lfs import pull_lfs_files
 
     pull_lfs_files([path])
     pxr = load_pxr()
@@ -308,7 +308,7 @@ if importlib.util.find_spec("pxr") is not None:
 
 def scene_usd(path: Path) -> UsdModel:
     """A scene file as a scene's USD, its Git LFS files fetched; each spawn point is a tf frame."""
-    from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_assets
+    from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 
     pull_lfs_files([path])
     text = path.read_text()
