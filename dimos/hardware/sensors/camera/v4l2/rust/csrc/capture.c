@@ -286,7 +286,7 @@ static int encode(capture* cap, int camera_fd, size_t* out_len, char* error, siz
         fail(error, len, "NvBufSurfTransform UYVY -> YUV420 failed");
         return -1;
     }
-    // A failed encode returns here. The caller reopens the device, which rebuilds the encoder.
+    // A failed encode returns here. The caller reopens the device without the hardware encoder.
     if (setjmp(cap->failure.resume)) {
         fail(error, len, "hardware JPEG: %s", cap->failure.message);
         return -1;
@@ -415,7 +415,7 @@ int capture_next(capture* cap, int timeout_ms, capture_frame* frame, char* error
         size_t size = 0;
         struct timespec start, end;
         clock_gettime(CLOCK_MONOTONIC, &start);
-        if (encode(cap, cap->camera_fds[buf.index], &size, error, error_len) < 0) return -1;
+        if (encode(cap, cap->camera_fds[buf.index], &size, error, error_len) < 0) return -2;
         clock_gettime(CLOCK_MONOTONIC, &end);
         frame->encode_s = (end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) * 1e-9;
         frame->data = cap->jpeg;
