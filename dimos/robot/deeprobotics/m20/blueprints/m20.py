@@ -169,6 +169,7 @@ def m20_relocalization(
     ).remappings([(PremapModule, "lidar", lidar)])
 
 
+# lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired
 _DIM_SLAM_UNUSED_INPUTS = (
     "image",
     "camera_info",
@@ -229,7 +230,6 @@ def m20_dim_slam(
         [
             (DimSlam, "odometry", "slam_odom"),
             (DimSlam, "joint_state", "coordinator_joint_state"),
-            # lidar-inertial only: no cameras or other odometry feed these
             *((DimSlam, unwired, f"_{unwired}") for unwired in _DIM_SLAM_UNUSED_INPUTS),
         ]
     )
