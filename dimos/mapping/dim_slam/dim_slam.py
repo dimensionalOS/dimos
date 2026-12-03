@@ -170,8 +170,7 @@ class SourceConfig(_Strict):
 
     parent_frame_id: str = ""
     child_frame_id: str = ""
-    # pose: a world that does not drift; twist: body velocity only; pose_delta: a drifting pose, fused by its motion
-    # (unset: pose when parent_frame_id is odom_frame_id, else pose_delta)
+    # pose: non-drifting world; twist: body velocity; pose_delta: drifting pose fused by motion (unset: pose if parent is odom_frame_id)
     kind: Literal["pose", "twist", "pose_delta"] | None = None
     pose_variances: Covariance = Field(default_factory=Covariance)
     # body frame
@@ -255,8 +254,7 @@ class DimSlamConfig(NativeModuleConfig):
 
     # unset: no camera tracking (camera messages are dropped); multisensor is experimental
     camera_mode: Literal["mono", "stereo", "rgbd", "multisensor"] | None = None
-    # rig cameras first (two for stereo, all for multisensor, one otherwise), then settings-only streams such as depth
-    # (empty: discovered from camera_info; multisensor needs the list)
+    # rig cameras first, then settings-only streams like depth (empty: found from camera_info, except multisensor)
     cameras: list[CameraConfig] = Field(default_factory=list)
     # track on the GPU; off uses the CPU backend
     use_gpu: bool = True

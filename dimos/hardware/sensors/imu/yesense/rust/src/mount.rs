@@ -33,8 +33,7 @@ pub fn vendor_rpy_deg(frame: &Frame) -> Option<[f32; 3]> {
     Some([deg(e.roll) - 90.0_f32, deg(e.pitch), deg(e.yaw)])
 }
 
-/// `frame` as an Imu stamped `ts`. With `body_axes`, vectors are rotated into base_link (`mount * v`) and the
-/// orientation is base_link's (`q * mount⁻¹`), as the vendor driver publishes; otherwise both stay in sensor axes.
+/// `frame` as an Imu stamped `ts`; `body_axes` rotates it into base_link like the vendor driver (`mount * v`, `q * mount⁻¹`).
 pub fn imu_message(
     frame: &Frame,
     mount: &UnitQuaternion<f64>,

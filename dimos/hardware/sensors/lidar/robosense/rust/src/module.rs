@@ -207,7 +207,11 @@ impl Airy {
             );
             self.threads.push(std::thread::spawn(move || {
                 for sample in imu_rx.iter() {
-                    let _ = handle.block_on(imu.publish(&imu_message(&frame_id, &sample)));
+                    if let Err(error) =
+                        handle.block_on(imu.publish(&imu_message(&frame_id, &sample)))
+                    {
+                        tracing::warn!(%error, "cannot publish the IMU sample");
+                    }
                 }
             }));
         }
@@ -227,7 +231,9 @@ impl Airy {
                     }
                 }
                 let msg = cloud_message(&config.frame_id, &framed.scan);
-                let _ = handle.block_on(lidar.publish(&msg));
+                if let Err(error) = handle.block_on(lidar.publish(&msg)) {
+                    tracing::warn!(%error, "cannot publish the scan");
+                }
             }
             let get = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
             tracing::info!(
@@ -248,12 +254,17 @@ impl Airy {
         }
         // joined off the runtime: a publisher thread may be parked in a publish that needs this worker
         let threads = std::mem::take(&mut self.threads);
-        let _ = tokio::task::spawn_blocking(move || {
+        let joined = tokio::task::spawn_blocking(move || {
             for t in threads {
-                let _ = t.join();
+                if t.join().is_err() {
+                    tracing::warn!("an airy publisher thread panicked");
+                }
             }
         })
         .await;
+        if let Err(error) = joined {
+            tracing::warn!(%error, "joining the airy threads failed");
+        }
     }
 }
 

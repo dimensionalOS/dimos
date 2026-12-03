@@ -123,8 +123,7 @@ pub async fn relay(
     }
 }
 
-/// The `gst-launch-1.0` arguments for one camera: MJPEG off the V4L2 device, Rockchip hardware JPEG-decode and
-/// H.264-encode, SPS/PPS in front of every keyframe, Annex-B to stdout.
+/// `gst-launch-1.0` args for one camera: V4L2 MJPEG, Rockchip hardware decode + H.264 encode, SPS/PPS before every keyframe, Annex-B to stdout.
 fn pipeline_args(camera: &Camera, encode: &Encode) -> Vec<String> {
     let caps = format!(
         "image/jpeg,width={},height={},framerate={}/1",
@@ -176,8 +175,7 @@ async fn stream(camera: &Camera, encode: &Encode, stall: Duration, stats: Durati
     }
 }
 
-/// Consecutive frames that fail to transcode before the stream is torn down and reopened (one bad JPEG off a UVC
-/// camera is skipped; a second's worth means something is stuck).
+/// Consecutive failed transcodes before the stream is reopened: one bad JPEG is skipped, a second's worth means it is stuck.
 fn failed_frames_limit(encode: &Encode) -> u32 {
     encode.fps.max(1)
 }
@@ -191,8 +189,7 @@ async fn stream_rust(
     let dropped = Arc::new(AtomicU32::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let (units, queued) = mpsc::channel::<Vec<u8>>(queued_frames(encode));
-    // The capture + hardware loop blocks (V4L2 poll, mpp_service poll), so it gets its own thread; like the gst
-    // reader, it never waits on publishing and drops a frame instead.
+    // Capture + hardware loop blocks on polls, so it gets its own thread; it drops a frame rather than wait on publishing.
     let worker = tokio::task::spawn_blocking({
         let (device, name, encode) = (camera.device.clone(), camera.name.clone(), encode.clone());
         let (dropped, stop) = (Arc::clone(&dropped), Arc::clone(&stop));
@@ -246,8 +243,7 @@ async fn stream_rust(
     });
     info!(camera = %camera.name, device = %camera.device, "camera encoder started (in-process)");
     let published = publish(camera, encode, stats, queued, &dropped).await;
-    // publishing ended (failed, or the worker closed the channel): stop the worker and wait, so the camera and the
-    // hardware sessions are closed before a retry opens them again
+    // publishing ended: stop and join the worker so the camera and hardware sessions close before a retry reopens them
     stop.store(true, Ordering::Relaxed);
     let worked = worker.await.context("the encoder thread")?;
     published?;
@@ -272,11 +268,7 @@ async fn stream_gstreamer(
     let mut stdout = child.stdout.take().context("the pipeline has no stdout")?;
     info!(camera = %camera.name, device = %camera.device, "camera pipeline started");
 
-    // Reading the pipeline and publishing are separate tasks on purpose: a publish that waits must never stop the
-    // pipe being drained. fdsink blocks on a full pipe, and the Rockchip encoder answers that back pressure by
-    // spinning a core and never recovering — both cameras limped at ~5 fps with no keyframes for hours, which looks
-    // to a viewer like no camera at all. Dropping a frame costs the picture until the next keyframe (a GOP, ~1 s);
-    // wedging the encoder costs every frame until someone restarts the service.
+    // Separate read task so a slow publish never stops draining the pipe: a full pipe wedges the Rockchip encoder for good (seen: ~5 fps, no keyframes, for hours), a dropped frame costs one GOP.
     let dropped = Arc::new(AtomicU32::new(0));
     let (units, queued) = mpsc::channel::<Vec<u8>>(queued_frames(encode));
     let reader = tokio::spawn({
@@ -306,8 +298,7 @@ async fn stream_gstreamer(
     reader.await.context("the pipeline reader")?
 }
 
-/// Publishes access units as they arrive until the sender finishes, logging rates every `stats`; fails on a publish
-/// error or a stream that is up but not delivering.
+/// Publishes access units until the sender finishes, logging rates every `stats`; fails on a publish error or a sick stream.
 async fn publish(
     camera: &Camera,
     encode: &Encode,
@@ -344,8 +335,7 @@ async fn publish(
                 dropped = dropped.swap(0, Ordering::Relaxed),
                 "camera stats",
             );
-            // The stall timeout only catches a pipeline that stops entirely; a stuck encoder keeps dribbling frames,
-            // so watch the rate too and restart on a stream that is up but not delivering.
+            // a stuck encoder dribbles frames past the stall timeout, so a low rate restarts it too
             sick_windows = if sick(fps, encode) {
                 sick_windows + 1
             } else {
@@ -363,30 +353,31 @@ async fn publish(
     Ok(())
 }
 
-/// Whether an Annex-B access unit holds an IDR slice (NAL unit type 5): a decoder can start here.
+/// H.264 Annex-B start code (ITU-T H.264 B.1).
+const START_CODE: [u8; 3] = [0, 0, 1];
+/// nal_unit_type is the low five bits of a NAL unit's first byte (H.264 7.3.1).
+const NAL_TYPE_MASK: u8 = 0x1f;
+/// nal_unit_type of an IDR slice (H.264 table 7-1).
+const NAL_IDR_SLICE: u8 = 5;
+/// nal_unit_types 1..=5 are coded slices (H.264 table 7-1).
+const NAL_SLICES: std::ops::RangeInclusive<u8> = 1..=NAL_IDR_SLICE;
+
+/// Whether an Annex-B access unit holds an IDR slice: a decoder can start here.
 fn has_keyframe(access_unit: &[u8]) -> bool {
-    nal_types(access_unit).into_iter().any(|kind| kind == 5)
+    nal_types(access_unit)
+        .into_iter()
+        .any(|kind| kind == NAL_IDR_SLICE)
 }
 
-/// The NAL unit types in an Annex-B buffer, in order (H.264: the low five bits of each unit's first byte).
+/// The NAL unit types in an Annex-B buffer, in order.
 fn nal_types(data: &[u8]) -> Vec<u8> {
-    let mut types = Vec::new();
-    let mut at = 0;
-    while let Some(found) = data
-        .get(at..)
-        .and_then(|rest| rest.windows(3).position(|w| w == [0, 0, 1]))
-    {
-        at += found + 3;
-        if let Some(&first) = data.get(at) {
-            types.push(first & 0x1f);
-        }
-    }
-    types
+    start_codes(data)
+        .into_iter()
+        .filter_map(|at| data.get(at).map(|first| first & NAL_TYPE_MASK))
+        .collect()
 }
 
-/// Splits a streaming Annex-B byte stream into access units: one video slice (NAL types 1–5) ends an access unit, so
-/// its parameter sets and SEI (which `h264parse config-interval=-1` writes in front of a keyframe) go out with the
-/// slice they belong to. The Rockchip encoder emits one slice per frame, so each access unit is one picture.
+/// Splits Annex-B into access units: a slice ends one, so the SPS/PPS/SEI before a keyframe ship with it (one slice per frame here).
 #[derive(Default)]
 struct AccessUnits {
     /// bytes not yet split into whole NAL units (ends mid-unit, since the next start code marks the end of this one)
@@ -409,19 +400,17 @@ impl AccessUnits {
         let last = *starts.last().unwrap();
         for pair in starts.windows(2) {
             let (start, next) = (pair[0], pair[1]);
-            // the NAL unit, with the three-byte start code that precedes it, minus the next code's leading zeros
-            let nal_start = start - 3;
-            let nal_end = next - 3;
-            let nal = &self.buffer[nal_start..nal_end];
-            let kind = self.buffer[start] & 0x1f;
+            // the NAL unit with its own start code, minus the next code's leading zeros
+            let nal = &self.buffer[start - START_CODE.len()..next - START_CODE.len()];
+            let kind = self.buffer[start] & NAL_TYPE_MASK;
             self.pending.extend_from_slice(nal);
-            // a coded slice (1..=5) is the last unit of its access unit
-            if (1..=5).contains(&kind) {
+            // a coded slice is the last unit of its access unit
+            if NAL_SLICES.contains(&kind) {
                 units.push(std::mem::take(&mut self.pending));
             }
         }
         // drop everything consumed; keep the final, still-open NAL unit (from its start code's leading zeros)
-        self.buffer.drain(..last - 3);
+        self.buffer.drain(..last - START_CODE.len());
         units
     }
 }
@@ -432,9 +421,9 @@ fn start_codes(data: &[u8]) -> Vec<usize> {
     let mut at = 0;
     while let Some(found) = data
         .get(at..)
-        .and_then(|rest| rest.windows(3).position(|w| w == [0, 0, 1]))
+        .and_then(|rest| rest.windows(START_CODE.len()).position(|w| w == START_CODE))
     {
-        at += found + 3;
+        at += found + START_CODE.len();
         offsets.push(at);
     }
     offsets

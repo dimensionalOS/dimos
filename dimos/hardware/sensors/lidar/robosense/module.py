@@ -61,8 +61,7 @@ class AiryConfig(NativeModuleConfig):
     enable_imu: bool = True
     # Each sweep goes out as one cloud: x, y, z, intensity (f32), offset_time (u32 ns after the stamp), ring (u16).
     frame_id: str = "lidar_link"
-    # IMU messages' frame. With imu_in_lidar_frame the samples are rotated into the lidar's axes (DIFOP extrinsic),
-    # so this is normally the lidar frame too.
+    # IMU messages' frame; imu_in_lidar_frame rotates samples into the lidar's axes, so normally the lidar frame.
     imu_frame_id: str = "lidar_link"
     imu_in_lidar_frame: bool = True
     # The frame the lidar is mounted on; with one set, mount_parent_frame_id -> frame_id goes out on tf with each scan.
@@ -86,8 +85,7 @@ class AiryConfig(NativeModuleConfig):
     # Keep every Nth point of a scan / every Nth scan.
     decimate_points: int = Field(default=1, ge=1)
     decimate_scans: int = Field(default=1, ge=1)
-    # Decoded scans / IMU samples waiting to publish; one that finds the queue full is dropped. The IMU's
-    # comes at 200 Hz, so its queue absorbs a few publishes' jitter.
+    # Scans / IMU samples waiting to publish (full = dropped); the 200 Hz IMU's deeper queue absorbs publish jitter.
     scan_queue: int = Field(default=1, ge=1)
     imu_queue: int = Field(default=8, ge=1)
     # SO_RCVBUF for the point socket in bytes. None keeps the OS default.

@@ -28,6 +28,10 @@ use lcm_msgs::std_msgs::{Header, Time};
 
 const NS_PER_SEC: i64 = 1_000_000_000;
 const BYTES_PER_POINT: i32 = 12;
+/// Livox drivers' intensity range is 0..255 (Livox PointCloud2 format).
+const LIVOX_INTENSITY_MAX: f32 = 255.0;
+/// Deskewed cloud layout: f32 x, y, z, intensity at 0/4/8/12, u8 lidar at 16 padded to 4 bytes.
+const DESKEWED_POINT_STEP: usize = 20;
 
 fn stamp_to_ns(header: &Header) -> i64 {
     header.stamp.sec as i64 * NS_PER_SEC + header.stamp.nsec as i64
@@ -177,9 +181,7 @@ pub fn to_transform(estimate: &OdometryEstimate) -> Transform {
     )
 }
 
-/// A cloud as Livox drivers write it: float32 x/y/z, and when present a uint32 `offset_time` (ns
-/// after the stamp), a uint8 `tag` and a float32 `intensity` (0..255). None when x/y/z are missing,
-/// the data is big-endian, shorter than its points or a field overruns its point.
+/// A Livox-layout cloud (f32 x/y/z, optional u32 `offset_time` ns, u8 `tag`, f32 `intensity` 0..255); None if malformed.
 pub fn to_lidar_scan(msg: &PointCloud2) -> Option<LidarScan> {
     let field = |name: &str, datatype: i32| {
         msg.fields
@@ -203,7 +205,7 @@ pub fn to_lidar_scan(msg: &PointCloud2) -> Option<LidarScan> {
         .flatten()
         .max()
         .unwrap_or(0)
-        + 4;
+        + std::mem::size_of::<f32>();
     if msg.is_bigendian
         || step == 0
         || msg.data.len() < count * step
@@ -233,7 +235,7 @@ pub fn to_lidar_scan(msg: &PointCloud2) -> Option<LidarScan> {
             scan.tags.push(p.get(at).copied().unwrap_or_default());
         }
         if let Some(at) = intensity {
-            scan.intensities.push(f32_at(p, at) / 255.0);
+            scan.intensities.push(f32_at(p, at) / LIVOX_INTENSITY_MAX);
         }
     }
     Some(scan)
@@ -247,7 +249,7 @@ pub fn to_deskewed_cloud_msg(deskewed: &DeskewedCloud) -> PointCloud2 {
         datatype,
         count: 1,
     };
-    let step = 20usize;
+    let step = DESKEWED_POINT_STEP;
     let lidar = u8::try_from(deskewed.lidar).unwrap_or(u8::MAX);
     let points = &deskewed.cloud.points;
     let mut data = Vec::with_capacity(points.len() * step);

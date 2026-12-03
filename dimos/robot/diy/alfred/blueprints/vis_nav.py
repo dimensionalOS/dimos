@@ -125,8 +125,7 @@ def vis_nav(
             # visibly rolled robot). With no IMU there is no other gravity reference.
             # Per-frame noise of the tracker's motion (m^2, rad^2): vision is trusted over the wheels for heading.
             visual_odom_pose_variances=Covariance(x=1e-5, y=1e-5, roll=1e-5, pitch=1e-5, yaw=1e-5),
-            # Only the wheels measure velocity; the tracker publishes no twist at all. Their yaw rate is left out: it
-            # drifted the heading (drive_2026-08-16_23-46-03.db, 1.73 -> 0.28 m mean error against the lidar track).
+            # Only the wheels measure velocity; their yaw rate drifted the heading, so it is left out (1.73 -> 0.28 m on drive_2026-08-16_23-46-03.db).
             odom_sources=[
                 SourceConfig(
                     parent_frame_id="wheel_odom",
