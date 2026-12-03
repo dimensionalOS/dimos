@@ -27,6 +27,7 @@ pytest.importorskip("pxr")
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.hardware.hardware_module import Mount
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2 import sim as sim_module
 from dimos.sim2.scene import LOGISTICS, TOY, Logistics
 from dimos.sim2.sim import (
     HardwareSpec,
@@ -122,7 +123,25 @@ def _started_world() -> WorldMirror:
     return mirror
 
 
-def test_a_sensor_always_behind_its_rate_still_lets_the_loop_s_other_tasks_run() -> None:
+class _BehindClock:
+    """Wall time that moves two periods each time it is read, so a loop on it is always behind."""
+
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def time(self) -> float:
+        self.now += 2 * PERIOD
+        return self.now
+
+    def time_ns(self) -> int:
+        return round(self.time() * 1e9)
+
+
+def test_a_sensor_always_behind_its_rate_still_lets_the_loop_s_other_tasks_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sim_module, "time", _BehindClock())
+
     async def behind() -> int:
         handled = 0
 
@@ -134,9 +153,7 @@ def test_a_sensor_always_behind_its_rate_still_lets_the_loop_s_other_tasks_run()
 
         handling = asyncio.ensure_future(handler())
         ticks = 0
-        async for _ in _started_world().ticks(10_000):
-            # Work that never yields, at a rate it can never keep up with.
-            time.sleep(2 * PERIOD / 10)
+        async for _ in _started_world().ticks(1 / PERIOD):
             ticks += 1
             if ticks == 10:
                 break
@@ -152,7 +169,9 @@ def test_ticks_wait_for_the_first_frame_and_frames_are_stamped_in_wall_time() ->
 
     async def first_tick() -> float:
         ticking = asyncio.ensure_future(anext(aiter(mirror.ticks(1 / PERIOD))))
-        await asyncio.sleep(2 * PERIOD)
+        # Far more loop turns than a tick that did not wait for the frame would need.
+        for _ in range(10):
+            await asyncio.sleep(0)
         assert not ticking.done(), "it ticked before the world had a frame"
         mirror.apply(writer.end_frame(0.0))
         return await ticking
