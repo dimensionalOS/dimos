@@ -16,6 +16,7 @@ dimos/agents/skills/person_follow.py -> dimos.robot.unitree.mujoco_connection
 dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_spec
 dimos/agents/skills/teleop_skills.py -> dimos.control.tasks.operator_hold_task.operator_hold_task
 dimos/agents/skills/visual_servoing/query.py -> dimos.models.qwen.bbox
+dimos/cli/cloud.py -> dimos.cloud.cloud_request
 dimos/cli/cloud.py -> dimos.cloud.config
 dimos/cli/commands/agent.py -> dimos.agents.harness.runtime.load
 dimos/cli/commands/data.py -> dimos.cloud.cli
