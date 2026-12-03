@@ -20,6 +20,8 @@ import uuid
 
 import pytest
 
+pytest.importorskip("pxr")
+
 from dimos.core.transport_factory import make_transport
 from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.hardware.test_hardware_files import _FOREARM, _HULL, _robot
@@ -29,8 +31,6 @@ from dimos.sim2 import hardware_file_client
 from dimos.sim2.hardware_file_client import fetch_hardware_files, hardware_file_topics
 from dimos.utils.usd_utils.assets import asset_hash, resolve_usd_assets
 from dimos.utils.usd_utils.layers import usd_under_namespace
-
-pytest.importorskip("pxr")
 
 
 @contextmanager
