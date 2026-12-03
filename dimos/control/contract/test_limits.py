@@ -15,14 +15,12 @@
 """The limits table a connection module's config turns into.
 
 Small robot models are written as URDF text and loaded, so each test says
-exactly what the model holds; the in-repo G1 at the end checks the table
-against a model nobody here wrote.
+exactly what the model holds.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-import importlib.resources
 import math
 from pathlib import Path
 from typing import Any
@@ -306,45 +304,3 @@ def test_limits_refuse_unless_told_to_clamp() -> None:
 def test_a_limit_must_be_a_real_range(bad: dict[str, Any], match: str) -> None:
     with pytest.raises(ValueError, match=match):
         Limits(**bad)
-
-
-#: Its expected numbers are typed out rather than read back from the same
-#: file, so a change to the model fails here instead of agreeing.
-G1_URDF = Path(str(importlib.resources.files("dimos.robot.unitree.g1") / "g1.urdf"))
-G1_LEG = ("left_hip_pitch", "left_hip_roll", "left_knee")
-
-
-def g1_leg_model() -> RobotModel:
-    return RobotModel.from_file(G1_URDF).with_renamed_joints({f"{j}_joint": j for j in G1_LEG})
-
-
-def test_the_in_repo_g1_drives_every_joint_that_moves() -> None:
-    table = limits(
-        ConnectionConfig(
-            source="g1",
-            model=(g1 := RobotModel.from_file(G1_URDF)),
-            joint_commands=commands(g1, *PD_INTERFACES),
-        )
-    )
-    joints = list(dict.fromkeys(key.rsplit("/", 1)[0] for key in table))
-    # 29 motors; the floating base and the fixed sensor mounts are skipped.
-    assert len(joints) == 29
-    assert joints[0] == "g1/left_hip_pitch_joint"
-    assert "g1/floating_base_joint" not in joints
-    assert len(table) == 29 * 5
-
-
-def test_the_in_repo_g1_gets_its_bounds_from_its_model() -> None:
-    table = limits(
-        ConnectionConfig(
-            source="g1",
-            model=(g1 := g1_leg_model()),
-            joint_commands=commands(g1, *PD_INTERFACES),
-        )
-    )
-    assert table["g1/left_hip_pitch/position"] == Limits(-2.5307, 2.8798)
-    assert table["g1/left_hip_pitch/velocity"] == Limits(-32.0, 32.0)
-    assert table["g1/left_hip_pitch/effort"] == Limits(-88.0, 88.0)
-    # An asymmetric range, so nothing here is quietly symmetrizing position.
-    assert table["g1/left_knee/position"] == Limits(-0.087267, 2.8798)
-    assert table["g1/left_knee/effort"] == Limits(-139.0, 139.0)

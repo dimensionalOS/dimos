@@ -8,10 +8,13 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "paths": {
-      "@dimos/sdk": ["../../web/sdk/src/index.ts"],
-      "@dimos/sdk/testing/fakeRelay": ["../../web/sdk/src/testing/fakeRelay.ts"],
-      "@dimos/shared": ["../../web/shared/protocol.ts"],
-      "@dimos/shared/manifest": ["../../web/shared/manifest.ts"]
+      "@dimos/sdk": ["../../web/sdk/src/index.ts", "../../../../web/sdk/src/index.ts"],
+      "@dimos/sdk/testing/fakeRelay": [
+        "../../web/sdk/src/testing/fakeRelay.ts",
+        "../../../../web/sdk/src/testing/fakeRelay.ts"
+      ],
+      "@dimos/shared": ["../../web/shared/protocol.ts", "../../../../web/shared/protocol.ts"],
+      "@dimos/shared/manifest": ["../../web/shared/manifest.ts", "../../../../web/shared/manifest.ts"]
     },
     "types": ["node"],
     "erasableSyntaxOnly": false
