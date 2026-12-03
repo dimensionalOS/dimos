@@ -89,6 +89,29 @@ def test_other_packages_of_the_install_are_merged_but_a_second_copy_is_not(
     assert result.split() == ["True", "False"]
 
 
+def test_editable_members_come_from_the_selected_checkout(tmp_path: Path) -> None:
+    paths = []
+    for name in ("active", "other"):
+        repo = tmp_path / name
+        core = repo / "python/dimos-core/dimos"
+        member = repo / "python/dimos-extra/dimos"
+        core.mkdir(parents=True)
+        member.mkdir(parents=True)
+        (repo / ".git").touch()  # A linked worktree has a .git file.
+        shutil.copy(_PACKAGE_DIR / "__init__.py", core)
+        (member / f"{name}_member.py").touch()
+        paths.extend([core.parent, member.parent])
+
+    result = _run(
+        "from importlib.util import find_spec\n"
+        "print(*(find_spec('dimos.' + n) is not None for n in ('active_member', 'other_member')))",
+        tmp_path,
+        *paths,
+    )
+
+    assert result.split() == ["True", "False"]
+
+
 @pytest.mark.parametrize("checkout", [True, False], ids=["checkout", "installed"])
 def test_working_files_use_the_checkout_or_state_directory(
     tmp_path: Path, checkout: bool, monkeypatch: pytest.MonkeyPatch
