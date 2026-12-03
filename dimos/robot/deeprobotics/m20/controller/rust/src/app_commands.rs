@@ -536,7 +536,7 @@ mod tests {
         let mut reverse = frame(1101, 4, serde_json::json!({"Direction": 1}));
         reverse.from_type = 0;
         assert!(reply_to(&app, &reverse).is_some());
-        let _ = reply_to(&app, &frame(2, 21, steer));
+        assert!(reply_to(&app, &frame(2, 21, steer)).is_none());
         assert_eq!(
             links.operator.take().unwrap().velocity,
             Some([-0.5, 0.2, 1.0])

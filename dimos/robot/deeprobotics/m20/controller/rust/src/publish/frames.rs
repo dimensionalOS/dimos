@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! One motor-bus frame to the messages it yields, the same whoever owns the bus: frames rl_deploy exchanged (shim
-//! tap) or frames this module's owner exchanged.
+//! One motor-bus frame to the messages it yields, whether rl_deploy (shim tap) or this module owns the bus.
 
 use lcm_msgs::sensor_msgs::{BatteryState, JointState};
 use lcm_msgs::std_msgs::{Bool, Int32};

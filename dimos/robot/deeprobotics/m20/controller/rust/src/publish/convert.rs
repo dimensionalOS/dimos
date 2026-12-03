@@ -132,8 +132,7 @@ fn status(pack: &BatteryPack) -> i8 {
     }
 }
 
-/// One pack. Positive current = charging (as the BMS reports it). Technology: Li-ion, from the 20 cells at 4.13-4.15 V
-/// when full.
+/// One pack; positive current = charging (as the BMS reports it); Li-ion (20 cells at 4.13-4.15 V full).
 pub fn pack_state(
     pack: &BatteryPack,
     location: &str,
@@ -165,8 +164,7 @@ pub fn pack_state(
     }
 }
 
-/// Both packs as one battery, the way M20Connection combines basic_server's report: the mean voltage and level of the
-/// packs present, the hottest temperature, summed current and charge; charging if either pack charges.
+/// Both packs as one battery, combined as M20Connection does (means, hottest, sums, charging if either charges).
 pub fn combined_state(packs: &[&BatteryPack], timestamp_ns: u64, frame_id: &str) -> BatteryState {
     let present: Vec<BatteryState> = packs
         .iter()

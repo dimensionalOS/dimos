@@ -241,7 +241,9 @@ impl AppServer {
         self.clients.close_all();
         self.snapshots.wake();
         for t in self.threads.drain(..) {
-            let _ = t.join();
+            if t.join().is_err() {
+                warn!("an app server thread panicked");
+            }
         }
     }
 }
@@ -288,7 +290,9 @@ fn serve_tcp(
         connections.retain(|t| !t.is_finished());
     }
     for t in connections {
-        let _ = t.join();
+        if t.join().is_err() {
+            warn!("an app connection thread panicked");
+        }
     }
 }
 
@@ -296,7 +300,9 @@ fn serve_connection(mut stream: TcpStream, stop: &AtomicBool, clients: &Clients,
     let Ok(from) = stream.peer_addr() else {
         return;
     };
-    let _ = stream.set_nodelay(true);
+    if let Err(error) = stream.set_nodelay(true) {
+        warn!(%error, "cannot turn off Nagle on an app connection");
+    }
     let Ok(writer) = stream.try_clone() else {
         return;
     };
