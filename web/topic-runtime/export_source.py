@@ -30,7 +30,7 @@ import tomllib
 PROJECT = Path(__file__).resolve().parent
 ROOT = PROJECT.parents[1]
 # The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
-PACKAGE_DIRS = ["dimos"]
+PACKAGE_DIRS = [ROOT / "dimos", *sorted(ROOT.glob("python/*/dimos"))]
 
 
 def export(output: Path) -> None:
@@ -50,9 +50,9 @@ def export(output: Path) -> None:
         includes = project["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
         # One dimos folder holds the Deno pin that relay/build_runtime.ts reads.
         (deno_pin,) = [
-            f"{folder}/utils/deno.py"
+            str((folder / "utils/deno.py").relative_to(ROOT))
             for folder in PACKAGE_DIRS
-            if (ROOT / folder / "utils/deno.py").is_file()
+            if (folder / "utils/deno.py").is_file()
         ]
         paths = {"web", deno_pin}
         paths.update(str((PROJECT / name).resolve().relative_to(ROOT)) for name in includes)

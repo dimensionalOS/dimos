@@ -14,6 +14,11 @@
 
 """Ownership and direct sibling requirements for the planned Python distributions."""
 
+from importlib.metadata import PackageNotFoundError, version
+
+# Every package lists its blueprints and modules in a file of this folder, named after it.
+REGISTRY = "dimos.registry"
+
 # Match complete dotted components, most specific first during lookup.
 MODULE_OWNERS = {
     "dimos.__init__": "dimos-core",
@@ -140,3 +145,25 @@ REQUIRES: dict[str, tuple[str, ...]] = {
     "dimos-robots": ("dimos-core", *CAPABILITIES, "dimos-arms"),
     "dimos-app": ("dimos-core", *CAPABILITIES, *ROBOTS),
 }
+
+
+def owner(module: str) -> str | None:
+    """The distribution that owns a module, by the longest prefix in the map."""
+    if module == "dimos":
+        return MODULE_OWNERS["dimos.__init__"]
+    if module.startswith(f"{REGISTRY}."):
+        package = f"dimos-{module.removeprefix(f'{REGISTRY}.')}"
+        return package if package in REQUIRES else None
+    while module:
+        if module in MODULE_OWNERS:
+            return MODULE_OWNERS[module]
+        module = module.rpartition(".")[0]
+    return None
+
+
+def installed_version(distribution: str | None) -> str | None:
+    """None when it is not installed. A bare checkout has no distribution at all."""
+    try:
+        return version(distribution) if distribution else None
+    except PackageNotFoundError:
+        return None

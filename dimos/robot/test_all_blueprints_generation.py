@@ -21,9 +21,14 @@ import subprocess
 
 import pytest
 
-from dimos.codebase_checks.sources import dimos_dirs
-from dimos.robot import all_blueprints as registry
+from dimos.codebase_checks import sources
+from dimos.core.packages import REGISTRY, owner
+from dimos.robot import all_blueprints as merged
 from dimos.robot.get_all_blueprints import class_name_to_registry_key
+
+# The blueprints and the modules of one package, each by its name.
+Registry = tuple[dict[str, str], dict[str, str]]
+REGISTRY_FOLDER = REGISTRY.rpartition(".")[2]
 
 IGNORED_FILES: set[str] = {
     "dimos/robot/all_blueprints.py",
@@ -59,44 +64,51 @@ _EXCLUDED_MODULE_NAMES = {
 
 
 def test_all_blueprints_is_current() -> None:
-    all_blueprints, all_modules = _scan_for_blueprints(dimos_dirs())
-
-    common = set(all_blueprints.keys()) & set(all_modules.keys())
-    assert not common, (
-        f"Names must be unique across blueprints and modules, "
-        f"but these appear in both: {sorted(common)}"
-    )
-
-    generated_content = _generate_all_blueprints_content(all_blueprints, all_modules)
-
-    file_path = Path(registry.__file__)
+    roots = sources.dimos_dirs()
+    folders = [root / REGISTRY_FOLDER for root in roots]
+    registries = _scan_for_blueprints(roots)
+    generated = {
+        path: _generate_registry_content(*registry) for path, registry in registries.items()
+    }
+    current = {path: path.read_text() for folder in folders for path in folder.glob("*.py")}
 
     if "CI" in os.environ:
-        if not file_path.exists():
-            pytest.fail(f"all_blueprints.py does not exist at {file_path}")
-
-        current_content = file_path.read_text()
-        if current_content != generated_content:
-            diff = difflib.unified_diff(
-                current_content.splitlines(keepends=True),
-                generated_content.splitlines(keepends=True),
-                fromfile="all_blueprints.py (current)",
-                tofile="all_blueprints.py (generated)",
+        diff_str = "".join(
+            line
+            for path in sorted(generated.keys() | current.keys())
+            for line in difflib.unified_diff(
+                current.get(path, "").splitlines(keepends=True),
+                generated.get(path, "").splitlines(keepends=True),
+                fromfile=f"{path.name} (current)",
+                tofile=f"{path.name} (generated)",
             )
-            diff_str = "".join(diff)
+        )
+        if diff_str:
             pytest.fail(
-                f"all_blueprints.py is out of date. Run "
+                f"The blueprint registry is out of date. Run "
                 f"`pytest dimos/robot/test_all_blueprints_generation.py` locally to update.\n\n"
                 f"Diff:\n{diff_str}"
             )
     else:
-        file_path.write_text(generated_content)
+        for path in current.keys() - generated.keys():
+            path.unlink()
+        for path, content in generated.items():
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(content)
 
-        if _check_for_uncommitted_changes(file_path):
+        if _has_uncommitted_changes(folders):
             pytest.fail(
-                "all_blueprints.py was updated and has uncommitted changes. "
+                "The blueprint registry was updated and has uncommitted changes. "
                 "Please commit the changes."
             )
+
+    # The files are current, so the merged view has to hold what they list.
+    assert merged.all_blueprints == {
+        name: path for blueprints, _ in registries.values() for name, path in blueprints.items()
+    }
+    assert merged.all_modules == {
+        name: path for _, modules in registries.values() for name, path in modules.items()
+    }
 
 
 def _get_base_class_names(node: ast.ClassDef) -> list[str]:
@@ -185,10 +197,13 @@ def test_isolated_python_framework_is_not_a_production_module(
     assert _is_production_module_file(tmp_path / relative_path, tmp_path) is False
 
 
-def _scan_for_blueprints(roots: list[Path]) -> tuple[dict[str, str], dict[str, str]]:
-    """Scan the folders that together hold the dimos package."""
-    all_blueprints: dict[str, str] = {}
-    all_modules: dict[str, str] = {}
+def _scan_for_blueprints(roots: list[Path]) -> dict[Path, Registry]:
+    """Scan the folders that together hold the dimos package.
+
+    Returns what each package defines, by the file that lists it. The file sits in the
+    source folder of the package's own files, so it moves with them.
+    """
+    registries: dict[Path, Registry] = {}
 
     # Ordered by module name, so the result does not depend on which folder holds a file.
     files = sorted(
@@ -200,26 +215,42 @@ def _scan_for_blueprints(roots: list[Path]) -> tuple[dict[str, str], dict[str, s
 
     for module_name, file_path, root in files:
         blueprint_vars, module_vars = _find_blueprints_in_file(file_path, module_classes)
+        # Only register modules from production files (skip test, deprecated, core)
+        if not _is_production_module_file(file_path, root):
+            module_vars = []
+        if not blueprint_vars and not module_vars:
+            continue
+
+        package = owner(module_name)
+        if package is None:
+            raise ValueError(f"No package owns {module_name}. See docs/development/packages.md.")
+        registry_file = root / REGISTRY_FOLDER / f"{package.removeprefix('dimos-')}.py"
+        all_blueprints, all_modules = registries.setdefault(registry_file, ({}, {}))
 
         for var_name in blueprint_vars:
             full_path = f"{module_name}:{var_name}"
             cli_name = var_name.replace("_", "-")
             all_blueprints[cli_name] = full_path
 
-        # Only register modules from production files (skip test, deprecated, core)
-        if _is_production_module_file(file_path, root):
-            for class_name in module_vars:
-                all_modules[class_name_to_registry_key(class_name)] = f"{module_name}.{class_name}"
+        for class_name in module_vars:
+            all_modules[class_name_to_registry_key(class_name)] = f"{module_name}.{class_name}"
 
-    # Blueprints take priority when names collide (e.g. a pre-configured
-    # blueprint named "mid360" vs the raw Mid360 Module class).
-    for key in set(all_modules) & set(all_blueprints):
-        del all_modules[key]
+    owners: dict[str, Path] = {}
+    for registry_file, (blueprints, modules) in registries.items():
+        for name in sorted(blueprints.keys() | modules.keys()):
+            if name in owners:
+                raise ValueError(
+                    f"Two packages define {name!r}: {owners[name].stem} and {registry_file.stem}"
+                )
+            owners[name] = registry_file
+        # A package's configured blueprint takes precedence over its raw module.
+        for name in blueprints.keys() & modules.keys():
+            del modules[name]
 
-    return all_blueprints, all_modules
+    return registries
 
 
-def _generate_all_blueprints_content(
+def _generate_registry_content(
     all_blueprints: dict[str, str],
     all_modules: dict[str, str],
 ) -> str:
@@ -241,31 +272,37 @@ def _generate_all_blueprints_content(
         "# This file is auto-generated. Do not edit manually.",
         "# Run `pytest dimos/robot/test_all_blueprints_generation.py` to regenerate.",
         "",
-        "all_blueprints = {",
+        *_dict_lines("all_blueprints", all_blueprints),
+        "",
+        "",
+        *_dict_lines("all_modules", all_modules),
+        "",
     ]
-
-    for name in sorted(all_blueprints.keys()):
-        lines.append(f'    "{name}": "{all_blueprints[name]}",')
-
-    lines.append("}\n\n")
-    lines.append("all_modules = {")
-
-    for name in sorted(all_modules.keys()):
-        lines.append(f'    "{name}": "{all_modules[name]}",')
-
-    lines.append("}\n")
 
     return "\n".join(lines)
 
 
-def _check_for_uncommitted_changes(file_path: Path) -> bool:
+def _dict_lines(name: str, entries: dict[str, str]) -> list[str]:
+    if not entries:
+        return [f"{name}: dict[str, str] = {{}}"]
+    return [
+        f"{name}: dict[str, str] = {{",
+        *(f'    "{key}": "{entries[key]}",' for key in sorted(entries)),
+        "}",
+    ]
+
+
+def _has_uncommitted_changes(folders: list[Path]) -> bool:
+    """Whether a file in the folders is changed, new or deleted and not staged."""
     try:
         result = subprocess.run(
-            ["git", "diff", "--quiet", str(file_path)],
+            ["git", "status", "--porcelain", "--", *folders],
             capture_output=True,
-            cwd=file_path.parent,
+            text=True,
+            cwd=folders[0].parent,
         )
-        return result.returncode != 0
+        # The second column is the working tree. A staged change has a space there.
+        return any(line[1] != " " for line in result.stdout.splitlines())
     except Exception:
         return False
 
@@ -350,10 +387,10 @@ def _ends_with_blueprint_method(node: ast.expr) -> bool:
 
 def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path) -> None:
     root = tmp_path / "dimos"
-    runtime = root / "provider/python"
+    runtime = root / "mapping/python"
     runtime.mkdir(parents=True)
     (runtime / "pyproject.toml").write_text('[project]\nname = "runtime"\n')
-    (root / "provider/contract.py").write_text(
+    (root / "mapping/contract.py").write_text(
         "class HostContract(Module): pass\n"
         "class RuntimeOnlyBase: pass\n"
         "class NotAModule(RuntimeOnlyBase): pass\n"
@@ -365,7 +402,53 @@ def test_nested_projects_do_not_contribute_modules_or_blueprints(tmp_path: Path)
         "runtime_blueprint = PublicRuntime.blueprint()\n"
     )
 
-    blueprints, modules = _scan_for_blueprints([root])
+    assert _scan_for_blueprints([root]) == {
+        root / "registry/mapping.py": (
+            {"host-blueprint": "dimos.mapping.contract:host_blueprint"},
+            {"host-contract": "dimos.mapping.contract.HostContract"},
+        )
+    }
 
-    assert blueprints == {"host-blueprint": "dimos.provider.contract:host_blueprint"}
-    assert modules == {"host-contract": "dimos.provider.contract.HostContract"}
+
+def test_each_package_lists_its_own_names_next_to_its_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sources, "DIMOS_PROJECT_ROOT", tmp_path)
+    root = tmp_path / "dimos"
+    member = tmp_path / "python/dimos-mapping/dimos"
+    for folder in (root / "robot/drone", root / "web", member / "mapping"):
+        folder.mkdir(parents=True)
+    (root / "robot/drone/camera.py").write_text(
+        "class Camera(Module): pass\ncamera = Camera.blueprint()\nfly = autoconnect(camera)\n"
+    )
+    (root / "web/server.py").write_text("class Server(Module): pass\n")
+    (member / "mapping/voxels.py").write_text("voxels = Camera.blueprint()\n")
+
+    assert _scan_for_blueprints(sources.dimos_dirs()) == {
+        root / "registry/drone.py": (
+            {"camera": "dimos.robot.drone.camera:camera", "fly": "dimos.robot.drone.camera:fly"},
+            {},
+        ),
+        root / "registry/web.py": ({}, {"server": "dimos.web.server.Server"}),
+        member / "registry/mapping.py": ({"voxels": "dimos.mapping.voxels:voxels"}, {}),
+    }
+
+
+@pytest.mark.parametrize("control_entry", ["shared = autoconnect()", "class Shared(Module): pass"])
+def test_a_name_that_two_packages_define_fails(tmp_path: Path, control_entry: str) -> None:
+    root = tmp_path / "dimos"
+    for folder, entry in (("mapping", "shared = autoconnect()"), ("control", control_entry)):
+        (root / folder).mkdir(parents=True)
+        (root / folder / "blueprints.py").write_text(entry)
+
+    with pytest.raises(ValueError, match="'shared': control and mapping"):
+        _scan_for_blueprints([root])
+
+
+def test_an_empty_dictionary_is_generated_on_one_line() -> None:
+    content = _generate_registry_content({}, {"server": "dimos.web.server.Server"})
+
+    assert "all_blueprints: dict[str, str] = {}\n" in content
+    assert (
+        'all_modules: dict[str, str] = {\n    "server": "dimos.web.server.Server",\n}\n' in content
+    )

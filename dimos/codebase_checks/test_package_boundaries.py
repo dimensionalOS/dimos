@@ -15,8 +15,9 @@
 from pathlib import Path
 
 from dimos.codebase_checks.import_paths import module_name
-from dimos.codebase_checks.package_boundaries import WHITELIST, crossings, owner
+from dimos.codebase_checks.package_boundaries import WHITELIST, crossings
 from dimos.codebase_checks.sources import python_files
+from dimos.core.packages import owner
 
 
 def test_package_boundaries() -> None:

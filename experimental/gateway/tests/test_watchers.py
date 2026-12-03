@@ -53,11 +53,20 @@ def watchers(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return opened
 
 
-@pytest.mark.parametrize("source_dir", ["dimos", "python/dimos-unitree/dimos"])
-def test_a_blueprint_file_added_under_dimos_robot_relists(
-    tmp_path: Path, watchers: list[Any], source_dir: str
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "dimos/robot",
+        "python/dimos-unitree/dimos/robot",
+        # the generated lists of names: a new blueprint is listed once its package's file is regenerated
+        "dimos/registry",
+        "python/dimos-unitree/dimos/registry",
+    ],
+)
+def test_a_blueprint_file_or_registry_file_added_relists(
+    tmp_path: Path, watchers: list[Any], folder: str
 ) -> None:
-    robot_dir = tmp_path / source_dir / "robot"
+    robot_dir = tmp_path / folder
     robot_dir.mkdir(parents=True)
     (robot_dir / "old_robot.py").write_text("blueprint = None\n")
     reported: list[tuple[list[str], list[str]]] = []
