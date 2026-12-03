@@ -36,7 +36,6 @@ ARCH="$(uname -m)"
 readonly ARCH
 case "$ARCH" in
   x86_64)
-    readonly LOADER="/lib64/ld-linux-x86-64.so.2"
     readonly LDCONFIG_TAG="x86-64"
     readonly RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     # Libraries the Python packages load that a stock Ubuntu desktop does not have.
@@ -44,8 +43,6 @@ case "$ARCH" in
     readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libturbojpeg.so.0 libquadmath.so.0"
     # onnxruntime and onnxruntime-gpu are both locked and own the same folder.
     readonly SKIP_PACKAGES="onnxruntime"
-    # The dim_slam build for the CUDA 12 of the NVIDIA wheels.
-    readonly DIM_SLAM_PACKAGE="x86_64-cuda12"
     # dim_slam's CUDA libraries, as paths in the NVIDIA wheels (ticket 03 checked these six).
     readonly DIM_SLAM_CUDA="cublas/lib/libcublasLt.so.12 cublas/lib/libcublas.so.12 cusparse/lib/libcusparse.so.12 cusolver/lib/libcusolver.so.11 nvjitlink/lib/libnvJitLink.so.12 cuda_runtime/lib/libcudart.so.12"
     ;;
@@ -59,7 +56,6 @@ log() { printf '\n==> %s\n' "$*"; }
 die() { echo "build.sh: $*" >&2; exit 1; }
 project_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1; }
 site_packages() { "$PY" -c 'import sysconfig; print(sysconfig.get_path("purelib"))'; }
-patchelf() { uvx --quiet patchelf@0.19.3.0 "$@"; }
 # download <url> <file>: keeps no partial file.
 download() { [[ -f "$2" ]] || { curl -fL -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 # rows <file.tsv>: the rows below the header.
@@ -158,32 +154,8 @@ stage_relay() {
 stage_native() {
   log "native: Nix-built module binaries"
   "$REPO/bin/native-modules" --build
-  (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L "path:.#$DIM_SLAM_PACKAGE")
-  local flake binary name dest lib
-  rm -rf "$APPDIR/opt/native"
-  : > "$OUT/native-libraries.tsv"
-  git -C "$REPO" ls-files -z 'dimos/**/flake.nix' | while IFS= read -r -d '' flake; do
-    for binary in "$REPO/$(dirname "$flake")"/result/bin/*; do
-      [[ -f "$binary" ]] || continue
-      name="$(basename "$binary")"
-      dest="$APPDIR/opt/native/$name"
-      mkdir -p "$dest/bin" "$dest/lib"
-      # ldd resolves through the binary's own Nix loader, so the paths are the Nix ones.
-      ldd "$binary" | awk '$3 ~ "^/nix/store/" && $3 !~ "-glibc-" {print $3}' |
-        while read -r lib; do
-          cp -L --no-preserve=mode "$lib" "$dest/lib/"
-          printf '%s\t%s\t%s\n' "$name" "$(basename "$lib")" "$(cut -d/ -f4 <<<"$lib" | cut -d- -f2-)" >> "$OUT/native-libraries.tsv"
-        done
-      cp -L --no-preserve=mode "$binary" "$dest/bin/$name"
-      chmod 755 "$dest/bin/$name"
-      patchelf --set-interpreter "$LOADER" --set-rpath '$ORIGIN/../lib' "$dest/bin/$name"
-      for lib in "$dest"/lib/*; do
-        [[ ! -e "$lib" ]] || patchelf --set-rpath '$ORIGIN' "$lib"
-      done
-      echo "  $name: $(find "$dest/lib" -type f | wc -l) libraries"
-    done
-  done
-  [[ -x "$APPDIR/opt/native/dim_slam/bin/dim_slam" ]] || die "no native modules were staged"
+  (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L path:.#x86_64-cuda12)
+  bash "$HERE/native.sh" "$OUT"
   link_cuda
 }
 
