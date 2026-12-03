@@ -27,6 +27,8 @@ else:
     import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# The folders whose files are imported as dimos.*, as in dimos/codebase_checks/sources.py.
+PACKAGE_DIRS = ["dimos"]
 
 
 def _tracked(pattern: str) -> list[str]:
@@ -61,7 +63,8 @@ def tests_importing(modules: list[str]) -> list[str]:
     naming = re.compile(r"\b(" + "|".join(re.escape(m) for m in modules) + r")\b")
     return sorted(
         path
-        for path in _tracked("dimos")
+        for directory in PACKAGE_DIRS
+        for path in _tracked(directory)
         if Path(path).name.startswith("test_")
         and path.endswith(".py")
         and naming.search((REPO_ROOT / path).read_text())
