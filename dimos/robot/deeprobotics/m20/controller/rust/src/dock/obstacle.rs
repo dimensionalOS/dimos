@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use super::vendor::{ChargeManagerToml, Direction};
-use crate::config::Robot;
+use crate::config::{Robot, JOINTS_PER_LEG};
 
 /// The obstacle check's numbers (charge_manager.toml's mOD block).
 #[derive(Debug, Clone, PartialEq)]
@@ -101,10 +101,11 @@ where
 /// The obstacle check's body height: base_link above the wheel axles, averaged over the legs, plus the wheel radius.
 pub fn body_height(robot: &Robot, q: &[f64], wheel_radius: f64) -> f64 {
     let (l1, l2) = (robot.thigh_length, robot.shank_length);
-    let legs = q.len() / 4;
+    let legs = q.len() / JOINTS_PER_LEG;
     let depth: f64 = (0..legs)
         .map(|leg| {
-            let (hipx, hipy, knee) = (q[4 * leg], q[4 * leg + 1], q[4 * leg + 2]);
+            let j = JOINTS_PER_LEG * leg;
+            let (hipx, hipy, knee) = (q[j], q[j + 1], q[j + 2]);
             (l1 * hipy.cos() + l2 * (hipy + knee).cos()) * hipx.cos()
         })
         .sum::<f64>()
