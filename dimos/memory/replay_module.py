@@ -135,6 +135,9 @@ class ReplayModule(Module):
         self._stopped = Event()
         # RPCs run on their own threads, so start() and on_system_modules_ready() take turns.
         self._start_lock = Lock()
+        # Concurrent stop() calls close the recording once: a store stopped from two threads
+        # closes one sqlite connection from both at once, which crashes CPython 3.10.
+        self._store_lock = Lock()
         self._buffer = _Buffer(self.config.buffer_size, self._stopped)
         self._reader: Thread | None = None
         self._read_done = Event()
@@ -237,9 +240,10 @@ class ReplayModule(Module):
             if thread is not None and thread is not current_thread():
                 thread.join()
         super().stop()
-        if self._store is not None:
-            self._store.stop()
-            self._store = None
+        with self._store_lock:
+            if self._store is not None:
+                self._store.stop()
+                self._store = None
 
     def _read(self) -> None:
         try:

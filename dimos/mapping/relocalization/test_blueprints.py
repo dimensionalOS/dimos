@@ -115,6 +115,7 @@ def test_concurrent_stop_keeps_store_open_until_decode_finishes(
     stoppers = {first_stop, second_stop}
     player.start()
     store = player._store
+    stop_store = mocker.spy(store, "stop")
     assert entered.wait(HUNG_TEST_TIMEOUT), "the reader did not decode ahead of the buffer"
     for stopper in stoppers:
         stopper.start()
@@ -123,6 +124,8 @@ def test_concurrent_stop_keeps_store_open_until_decode_finishes(
         assert not stopper.is_alive()
 
     assert all(decoded_at_dispose)
+    # The recording is closed once, not by both stops at the same time.
+    stop_store.assert_called_once()
     with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
         store.list_streams()
 
