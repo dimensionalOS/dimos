@@ -50,7 +50,7 @@ def test_collection_import_skips_respect_error_for_skips(
     expected_summary: str,
 ) -> None:
     (tmp_path / "pytest.ini").write_text("[pytest]\n")
-    (tmp_path / "conftest.py").symlink_to(DIMOS_PROJECT_ROOT / "dimos/conftest.py")
+    (tmp_path / "conftest.py").symlink_to(DIMOS_PROJECT_ROOT / "conftest.py")
     (tmp_path / "test_missing.py").write_text(
         "import pytest\n"
         f"pytestmark = pytest.mark.{missing_marker}\n"
