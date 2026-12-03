@@ -5,21 +5,29 @@
 ## The two ways DimSim runs
 
 ```bash
-# 1. dimos drives DimSim (production / agentic / CI). DimSim speaks LCM only.
-uv run dimos --simulation dimsim --transport lcm run unitree-go2-agentic --go2connection.dimsim.scene=apartment
+# 1. dimos drives DimSim (production / agentic / CI), on any transport.
+uv run dimos --simulation dimsim run unitree-go2-agentic --go2connection.dimsim.scene=apartment
 
 # 2. DimSim runs standalone (engine dev / scene authoring)
 cd misc/DimSim/cli
-deno run -A --unstable-net cli.ts dev --scene apartment
+deno run -A cli.ts dev --scene apartment
 ```
 
 Both end up with a Vite-built `dist/` and a bridge on port 8090. Same scenes, same browser. The difference is just who's driving the agent.
+
+DimSim talks zenoh. Driven by dimos, it joins the stack's zenoh network and
+publishes under keys of its own, `dimos/dimsim/<id>/...`, printed in the
+bridge's log line `channel "default" zenoh on ...`. `GO2Connection` reads the
+camera, lidar and odometry there, publishes them as its outputs, and sends
+`cmd_vel` back. It also publishes the tf. The lidar is registered in `world`,
+so `odom_frame_id` must stay `world`. Run standalone, DimSim publishes on
+dimos's public keys (`dimos/odom/...`).
 
 If you install the CLI globally, replace the `deno run` boilerplate with `dimsim`:
 
 ```bash
 cd misc/DimSim/cli
-deno install -gAf --unstable-net --name=dimsim --config=./deno.json ./cli.ts
+deno install -gAf --name=dimsim --config=./deno.json ./cli.ts
 ```
 
 ## 60-second loop: edit a scene

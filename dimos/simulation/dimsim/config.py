@@ -12,9 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.protocol.service.spec import BaseConfig
 
 DIMSIM_PORT = 8090
+# Only in a source checkout. An installed package does not include DimSim.
+DIMSIM_DIR = DIMOS_PROJECT_ROOT / "misc" / "DimSim"
 
 
 class DimSimConfig(BaseConfig):
@@ -23,3 +26,5 @@ class DimSimConfig(BaseConfig):
     headless: bool = True
     # Includes frontend build and browser startup on a cold checkout.
     ready_timeout: float = 300.0
+    # From ready to the first odom on the stack's side; raise it on a slow zenoh network.
+    first_odom_timeout: float = 30.0

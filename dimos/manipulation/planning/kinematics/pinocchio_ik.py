@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Pinocchio-based inverse kinematics solver.
+"""Pinocchio-based forward and inverse kinematics.
 
 Standalone IK solver using Pinocchio for forward kinematics and Jacobian
 computation. Uses damped least-squares (Levenberg-Marquardt) for robust
@@ -31,23 +31,95 @@ Usage:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.linalg import norm, solve
-import pinocchio
+from scipy.spatial.transform import Rotation
 
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
+    # The public package re-exports these native bindings with a star import.
+    from pinocchio import pinocchio_pywrap_default as pinocchio
+
     from dimos.msgs.geometry_msgs.Pose import Pose
-    from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+    from dimos.robot.assets.model import RobotModel
+else:
+    import pinocchio
 
 logger = setup_logger()
+
+
+class PinocchioFK:
+    """Evaluate named frames relative to a URDF base in caller-supplied joint order."""
+
+    def __init__(
+        self,
+        robot_model: RobotModel,
+        joint_names: Sequence[str],
+        base_link: str,
+        frames: Sequence[str],
+    ) -> None:
+        model = pinocchio.buildModelFromXML(robot_model.load().xml)
+        self._model = model
+        self._data = model.createData()
+        self._neutral = pinocchio.neutral(model)
+        self._lock = Lock()
+        if not joint_names or len(set(joint_names)) != len(joint_names):
+            raise ValueError("FK joint names must be nonempty and unique")
+        self._indices: list[int] = []
+        for name in joint_names:
+            if not model.existJointName(name):
+                raise ValueError(f"Unknown FK joint: {name}")
+            joint = model.joints[model.getJointId(name)]
+            if joint.nq != 1:
+                raise ValueError(f"FK requires a scalar joint: {name}")
+            self._indices.append(joint.idx_q)
+        self._base_link = base_link
+        self._frame_ids = {name: model.getFrameId(name) for name in (base_link, *frames)}
+        for name, frame_id in self._frame_ids.items():
+            if frame_id >= model.nframes:
+                raise ValueError(f"Unknown FK frame: {name}")
+
+    def frame_poses(
+        self, positions: Sequence[float], frames: Sequence[str]
+    ) -> dict[str, PoseStamped]:
+        """Return base-relative Cartesian poses; unprovided joints are neutral."""
+        q = self._neutral.copy()
+        values = np.asarray(positions, dtype=np.float64)
+        if values.shape != (len(self._indices),) or not np.isfinite(values).all():
+            raise ValueError("FK requires one finite position per configured joint")
+        q[self._indices] = values
+        with self._lock:
+            pinocchio.framesForwardKinematics(self._model, self._data, q)
+            base_inv = self._data.oMf[self._frame_ids[self._base_link]].inverse()
+            poses = {name: base_inv * self._data.oMf[self._frame_ids[name]] for name in frames}
+        return {
+            name: PoseStamped(
+                frame_id=self._base_link,
+                position=tuple(pose.translation.tolist()),
+                orientation=tuple(
+                    Rotation.from_matrix(pose.rotation).as_quat(canonical=True).tolist()
+                ),
+            )
+            for name, pose in poses.items()
+        }
+
+    def xyz_wxyz(
+        self, positions: Sequence[float], frame: str
+    ) -> tuple[float, float, float, float, float, float, float]:
+        """Return position XYZ and canonical quaternion WXYZ for one frame."""
+        pose = self.frame_poses(positions, (frame,))[frame]
+        p, r = pose.position, pose.orientation
+        return (p.x, p.y, p.z, r.w, r.x, r.y, r.z)
 
 
 @dataclass
@@ -177,13 +249,14 @@ class PinocchioIK:
             pinocchio.forwardKinematics(self._model, self._data, q)
             iMd = self._data.oMi[self._ee_joint_id].actInv(target_pose)
 
-            err = pinocchio.log(iMd).vector
+            err = pinocchio.log6(iMd).vector
             final_err = float(norm(err))
             if final_err < cfg.eps:
                 return q, True, final_err
 
-            J = pinocchio.computeJointJacobian(self._model, self._data, q, self._ee_joint_id)
-            J = -np.dot(pinocchio.Jlog6(iMd.inverse()), J)
+            jacobian = pinocchio.computeJointJacobian(self._model, self._data, q, self._ee_joint_id)
+            # EigenPy squeezes the native 6 × 1 matrix for a single-DOF model.
+            J = -np.dot(pinocchio.Jlog6(iMd.inverse()), jacobian.reshape((6, self._model.nv)))
             v = -J.T.dot(solve(J.dot(J.T) + cfg.damp * np.eye(6), err))
 
             # Clamp velocity to prevent explosion near singularities
