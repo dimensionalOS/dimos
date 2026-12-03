@@ -302,6 +302,9 @@ struct DimSlam {
     stale_sweeps_skipped: u64,
     /// Which input frame sends the most messages, to publish with when publish_with is unset.
     frame_rates: FrameRates,
+    /// The filter's recent states for the timed publisher, refreshed when they change; it never waits on a sweep.
+    locator: SharedLocator,
+    locator_at: Option<f64>,
 }
 
 impl DimSlam {
@@ -316,7 +319,7 @@ impl DimSlam {
                         tracing::warn!(publish_with = %self.config.publish_with, "publish_with ignored: publish_freq_sec is set");
                     }
                     spawn_timed_publisher(
-                        self.slam.clone(),
+                        self.locator.clone(),
                         self.odometry.clone(),
                         self.tf.clone(),
                         self.config.publish_tf,
@@ -600,6 +603,10 @@ impl DimSlam {
             };
             // fused poses still go: only as the estimate at a message's stamp
             slam.take_published();
+            if self.config.publish_freq_sec > 0.0 && slam.newest_state() != self.locator_at {
+                self.locator_at = slam.newest_state();
+                *lock_locator(&self.locator) = Some(slam.locator());
+            }
             let pose = if publishing {
                 slam.location_at(stamp_ns)
             } else {
@@ -732,6 +739,15 @@ impl FrameRates {
 type SharedSlam = std::sync::Arc<std::sync::Mutex<Option<DimSlamCore>>>;
 
 /// The estimator, even after a holder panicked (its state is still the best there is).
+fn lock_locator(locator: &SharedLocator) -> std::sync::MutexGuard<'_, Option<dim_slam::Locator>> {
+    locator
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The recent states the timed publisher reads, shared with the handlers that refresh them.
+type SharedLocator = std::sync::Arc<std::sync::Mutex<Option<dim_slam::Locator>>>;
+
 fn lock(slam: &SharedSlam) -> std::sync::MutexGuard<'_, Option<DimSlamCore>> {
     slam.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -757,7 +773,7 @@ async fn publish_pose(
 
 /// Publishes the estimate at the wall clock's now every period_s, for as long as the module runs.
 fn spawn_timed_publisher(
-    slam: SharedSlam,
+    locator: SharedLocator,
     odometry: Output<Odometry>,
     tf: Tf,
     publish_tf: bool,
@@ -779,13 +795,12 @@ fn spawn_timed_publisher(
     tokio::spawn(async move {
         loop {
             ticks.tick().await;
-            // read before the lock: a scan holding it only delays the estimate, never moves its stamp
             let now_ns = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos() as i64);
-            let estimate = lock(&slam)
-                .as_mut()
-                .and_then(|slam| slam.location_at(now_ns));
+            let estimate = lock_locator(&locator)
+                .as_ref()
+                .and_then(|locator| locator.location_at(now_ns));
             if let Some(estimate) = estimate {
                 publish_pose(&odometry, &tf, publish_tf, &estimate).await;
             }
