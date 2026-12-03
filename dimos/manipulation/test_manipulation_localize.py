@@ -468,6 +468,21 @@ def test_add_surface_takes_the_newest_view(localizer, mocker):
     localizer.rig.camera_pose.assert_called_once_with(10.0, "camera_color_optical_frame")
 
 
+def test_a_planner_that_raises_on_the_surface_box_is_a_refusal(localizer, mocker):
+    # E.g. a planner with no allowed contacts for the base inside the box.
+    _ready(localizer, mocker, [])
+    mocker.patch.object(localizer, "surfaces", return_value=[_surface()])
+    localizer._obstacles = mocker.Mock()
+    localizer._obstacles.list_planning_groups.return_value = (SimpleNamespace(base_frame="world"),)
+    localizer._obstacles.add_obstacle.side_effect = ValueError("no touch_links here")
+    localizer._box_filter = mocker.Mock()
+
+    answer = localizer.add_surface()
+
+    assert answer.startswith("the planner refused the surface box (no touch_links here)")
+    localizer._box_filter.set_box.assert_not_called()
+
+
 def test_add_surface_lists_the_surfaces_it_chose_from(localizer, mocker):
     _ready(localizer, mocker, [])
     floor = _surface(center=(0.5, 0.0, 0.0), size=(1.0, 0.6), points=26000)
@@ -489,6 +504,20 @@ def _block_on_table(localizer, mocker):
     corners = [[0.48, 0.08, 0.12], [0.52, 0.12, 0.16]]
     localizer._objects = {"b1": ("block", _hit("b1", corners, position=(0.5, 0.1, 0.14)))}
     localizer._box_filter = mocker.Mock()
+
+
+def test_the_cut_reaches_a_tilted_surface_under_the_object(localizer, mocker):
+    # The surface drops 0.2 m per metre in x: 0.10 m at the origin, -0.004 m under
+    # the block's far edge at x = 0.52.
+    _block_on_table(localizer, mocker)
+    tilted = _surface(center=(0.5, 0.0, 0.0), size=(2.0, 2.0))
+    tilted["height"] = 0.10
+    tilted["coefficients"] = [0.2, 0.0, 1.0, -0.10]
+    localizer._surfaces = {"s": tilted}
+
+    centre, size = localizer._object_box(localizer._objects["b1"][1], 0.0)
+
+    assert centre[2] - size[2] / 2.0 == pytest.approx(-0.004)
 
 
 def test_ignore_object_cuts_one_box_round_the_target(localizer, mocker):

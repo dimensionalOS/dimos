@@ -330,7 +330,12 @@ class ManipulationLocalize(PerceptionLocalize):
         self._surface_count += 1
         name = f"{SURFACE}/{self._surface_count}"
         # The arm's base may stand inside the box, e.g. on a mount below the surface.
-        if not self._obstacles.add_obstacle(name, box_pose, "box", box_size, None, bases):
+        try:
+            added = self._obstacles.add_obstacle(name, box_pose, "box", box_size, None, bases)
+        except Exception as error:
+            # E.g. a planner that has no allowed contacts for the base inside the box.
+            return f"the planner refused the surface box ({error}); the surfaces in it are kept"
+        if not added:
             return "the planner refused the surface box; the surfaces in it are kept"
         # Only now that the new box is in, the old one at this height goes.
         self._remove_surfaces(self._surfaces_at(platform["height"]))
@@ -458,9 +463,10 @@ class ManipulationLocalize(PerceptionLocalize):
         # The surface it stands on: of those under it, the highest below its top.
         middle = (low + high) / 2.0
         under = [
-            float(surface["height"])
+            height
             for surface in self._surfaces.values()
-            if surface["height"] <= high[2] and _over_outline(surface, middle)
+            if _over_outline(surface, middle)
+            and (height := _height_under(surface, low, high)) <= high[2]
         ]
         if under:
             low[2] = min(low[2], max(under))
@@ -592,6 +598,17 @@ def surface_boxes(
     box = (placed(-thickness / 2), [*side, thickness])
     cut = (placed((cut_above - cut_below) / 2), [*side, cut_above + cut_below])
     return box, cut
+
+
+def _height_under(
+    surface: dict[str, Any], low: NDArray[np.float64], high: NDArray[np.float64]
+) -> float:
+    """A surface's height under a box, at its lowest corner: a tilted surface is not
+    at its ``height`` everywhere."""
+    a, b, c, d = (float(v) for v in surface["coefficients"])
+    return min(
+        -(a * float(x) + b * float(y) + d) / c for x in (low[0], high[0]) for y in (low[1], high[1])
+    )
 
 
 def _over_outline(surface: dict[str, Any], point: NDArray[np.float64]) -> bool:
