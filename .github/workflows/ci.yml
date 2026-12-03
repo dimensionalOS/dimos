@@ -767,7 +767,7 @@ jobs:
     continue-on-error: ${{ matrix.experimental }}
     env:
       # Arm faulthandler from interpreter start — before conftest is even
-      # imported — so import-time crashes are covered too. dimos/conftest.py
+      # imported — so import-time crashes are covered too. conftest.py
       # redirects it to a per-process file under $RUNNER_TEMP/pytest-crash,
       # which is what makes a crash legible under xdist (one file per worker).
       PYTHONFAULTHANDLER: "1"
