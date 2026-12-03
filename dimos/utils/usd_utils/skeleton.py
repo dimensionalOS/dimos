@@ -24,10 +24,10 @@ from pathlib import Path
 import threading
 from typing import TYPE_CHECKING
 
-from dimos.robot.assets.usd_utils.assets import asset_hash, files_version, is_url, spec_asset_paths
-from dimos.robot.assets.usd_utils.lfs import pull_lfs_files, pull_usd_layers
-from dimos.robot.assets.usd_utils.pxr import Layer, Pxr, Spec, Stage, layer_from, load_pxr
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.assets import asset_hash, files_version, is_url, spec_asset_paths
+from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_layers
+from dimos.utils.usd_utils.pxr import Layer, Pxr, Spec, Stage, layer_from, load_pxr
 
 if TYPE_CHECKING:
     from dimos.robot.assets.model import UsdModel

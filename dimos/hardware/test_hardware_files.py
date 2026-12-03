@@ -18,7 +18,7 @@ import posixpath
 import pytest
 
 from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
-from dimos.robot.assets.usd_utils.assets import asset_hash, referenced_asset_paths
+from dimos.utils.usd_utils.assets import asset_hash, referenced_asset_paths
 
 pytest.importorskip("pxr")
 
@@ -93,7 +93,7 @@ def Xform "robot"
 
 
 def _files(tmp_path: Path) -> HardwareFiles:
-    from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
+    from dimos.utils.usd_utils.assets import resolve_usd_assets
 
     robot = _robot(tmp_path / "robot")
     return HardwareFiles(resolve_usd_assets(robot.read_text(), str(robot.parent)))
@@ -251,7 +251,7 @@ def test_the_provided_files_laid_out_by_uri_open_with_every_reference_resolving(
 def test_a_nested_layer_left_an_lfs_pointer_is_pulled_before_it_is_opened(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dimos.robot.assets.usd_utils import lfs
+    from dimos.utils.usd_utils import lfs
 
     robot = _robot(tmp_path / "robot")
     arm = tmp_path / "robot" / "parts" / "arm.usda"
@@ -274,7 +274,7 @@ def test_a_nested_layer_left_an_lfs_pointer_is_pulled_before_it_is_opened(
                 part.write_bytes(content)
 
     monkeypatch.setattr(lfs, "pull_lfs_files", pull)
-    from dimos.robot.assets.usd_utils.assets import resolve_usd_assets
+    from dimos.utils.usd_utils.assets import resolve_usd_assets
 
     files = HardwareFiles(resolve_usd_assets(robot.read_text(), str(robot.parent)))
     assert files.reply("files/parts/inner.usda").data == content
