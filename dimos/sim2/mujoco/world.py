@@ -42,7 +42,7 @@ def _sliding_friction(layer: Path) -> dict[str, float]:
     """Sliding friction per prim path from each collider's (or its nearest ancestor's) bound physics material, which MuJoCo's USD reader drops."""
     if layer.suffix.lower() not in USD_SUFFIXES:
         return {}
-    from dimos.robot.assets.usd_utils.pxr import load_pxr
+    from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
     opened = pxr.Sdf.Layer.FindOrOpen(str(layer))
@@ -95,8 +95,8 @@ def _add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
     """A site for each prim the world names as a tf frame (a mount, a sensor's frame) that MuJoCo made no body of, on the body it rides."""
     if layer.suffix.lower() not in USD_SUFFIXES:
         return
-    from dimos.robot.assets.usd_utils.frames import named_frame_paths
-    from dimos.robot.assets.usd_utils.pxr import load_pxr
+    from dimos.utils.usd_utils.frames import named_frame_paths
+    from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(str(layer))

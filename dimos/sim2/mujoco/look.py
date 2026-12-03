@@ -47,7 +47,7 @@ _DESATURATION = 0.15
 
 def stage_tone_map(scene: Path) -> str | None:
     """The tone curve the stage's RenderSettings name, or None when it names none."""
-    from dimos.robot.assets.usd_utils.pxr import load_pxr
+    from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(str(scene))
@@ -66,7 +66,7 @@ def stage_tone_map(scene: Path) -> str | None:
 
 def linear_textures(spec: mujoco.MjSpec, scene: Path) -> int:
     """Have MuJoCo decode each texture by the color space its UsdUVTexture declares; the number changed."""
-    from dimos.robot.assets.usd_utils.pxr import load_pxr
+    from dimos.utils.usd_utils.pxr import load_pxr
 
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(str(scene))
@@ -178,7 +178,7 @@ _AGX = Path(__file__).parent / "assets" / "agx_base_srgb.npz"
 @functools.cache
 def _agx_base() -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32]]:
     """Blender's "AgX Base sRGB" LUT (57^3, [r, g, b] -> Rec.1886 code value), its Linear Rec.709 -> E-Gamut matrix and lg2 range."""
-    from dimos.robot.assets.usd_utils.lfs import pull_lfs_files
+    from dimos.utils.usd_utils.lfs import pull_lfs_files
 
     # A clone that skips LFS smudging has the LUT as a pointer; 336 KiB is under hosted CI's 1 MiB pull cap.
     pull_lfs_files([_AGX])

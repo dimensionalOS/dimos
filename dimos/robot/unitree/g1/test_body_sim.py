@@ -31,8 +31,6 @@ from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
 )
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.robot.assets.usd_utils.frames import applies_api
-from dimos.robot.assets.usd_utils.pxr import layer_from, load_pxr
 from dimos.robot.unitree.g1.body_sim import G1_BODY, G1_IMU, G1_ODOM_TF, G1BodySim
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.sim2.mujoco.backend import MujocoBackend
@@ -45,6 +43,8 @@ from dimos.sim2.sim import (
     fetched_usd,
     read_actions,
 )
+from dimos.utils.usd_utils.frames import applies_api
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 SCENE = Path(__file__).parents[3] / "sim2" / "mujoco" / "assets" / "scene.usda"
 MOUNT = "scene/g1"
