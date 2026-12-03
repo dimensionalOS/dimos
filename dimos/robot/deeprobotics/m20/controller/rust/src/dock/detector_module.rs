@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The dock detector as a dimos module (reflective_column_node's replacement, and charge_manager's obstacle check):
-//! the front lidar's sweeps in, the dock's pose in base_link out on `dock_pose` for every sweep that shows both posts
-//! (none when it does not: the controller's docking counts how long it has gone without one). While the controller's
-//! `dock_state` says the obstacle check is open, every front sweep with the newest rear one and the controller's
-//! `body_height` goes through it (super::obstacle) onto `dock_obstacle`. It reads charge_manager.toml (NOS's) for the
-//! check and publishes its text on `charge_manager_config` for the controller (at start, and whenever dock_state says
-//! the controller has none). It runs next to the lidars so full sweeps never cross to the controller's board.
+//! Dock detector module: front lidar sweeps -> dock_pose, plus charge_manager's obstacle check, run next to the lidars.
 
 use std::time::Duration;
 
@@ -38,8 +32,7 @@ use super::vendor::{ChargeManagerToml, Direction};
 pub struct Config {
     /// only sweeps in this frame are searched (the M20's lidar stream carries both Airys)
     lidar_frame_id: String,
-    /// that lidar's mount in base_link (m; roll, pitch, yaw rad) for the obstacle check (the detector takes the vendor
-    /// driver's, [dock.detector] driver_xyz / driver_rpy)
+    /// that lidar's mount in base_link (m; roll, pitch, yaw rad) for the obstacle check
     mount_xyz: [f64; 3],
     mount_rpy: [f64; 3],
     /// the rear lidar's sweeps (the obstacle check looks back with them) and its mount
@@ -130,7 +123,7 @@ pub fn cloud_points(cloud: &PointCloud2) -> Result<Vec<[f32; 4]>, String> {
             ));
         }
         let o = f.offset as usize;
-        if o + 4 > step {
+        if o + std::mem::size_of::<f32>() > step {
             return Err(format!("field {name} at {o} overruns point_step {step}"));
         }
         Ok(o)

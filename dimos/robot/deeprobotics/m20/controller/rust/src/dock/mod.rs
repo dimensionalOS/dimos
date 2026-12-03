@@ -12,21 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Docking onto the M20's charging dock without the vendor charge_manager / reflective_column_node (NOS):
-//!
-//! - [`detector`]: reflective_column_node's per-sweep pose of the dock's two retro-reflective posts (decompiled, step
-//!   for step) -> the dock's pose in base_link. Runs in its own module next to the lidars
-//!   (`m20_dock_detector_module`), so full sweeps never reach the controller's process.
-//! - [`docking`]: charge_manager's dock / undock sequence as a command source in front of the operator's, stepped
-//!   by the controller's 1 kHz loop: NaviCharge to a staging point, then the fine point, FinetuneStand, lie down,
-//!   confirm every pack's charge MOS (m20-battery's rule sends the charge-enable request on its own), retry by
-//!   backing off; undock stands up and backs away.
-//!
-//! - [`vendor`]: charge_manager's config file and per-pose logic, and reflective_column_node's output stage.
-//! - [`obstacle`]: charge_manager's obstacle check (the detector module runs it next to the lidars).
-//! - [`pcl`]: the PCL 1.10 filters reflective_column_node runs, as the library does them.
-//!
-//! charge_manager.toml is read at startup; `[dock]` in m20_controller.toml holds what the binaries compile in.
+//! Docking onto the M20's charging dock without charge_manager / reflective_column_node (see each submodule).
 
 pub mod config;
 pub mod detector;
@@ -39,9 +25,7 @@ pub mod pcl;
 pub mod vendor;
 pub mod vendor_log;
 
-/// The dock in base_link: the midpoint between the posts (m) and the direction of the dock's outward axis (rad), the
-/// axis in the floor plane perpendicular to the posts' line that points from the posts toward an arriving robot. A
-/// robot squarely facing the dock D metres away sees (D, 0, pi).
+/// The dock in base_link: posts' midpoint (m) and outward-axis direction (rad); squarely D m ahead is (D, 0, pi).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DockPose {
     pub x: f64,
@@ -61,8 +45,7 @@ pub fn wrap(a: f64) -> f64 {
 }
 
 impl DockPose {
-    /// The robot's error to the pose `x_goal` metres out along the dock's axis, facing the posts, in base_link:
-    /// (forward, left, yaw to turn), each 0 when there.
+    /// The robot's (forward, left, yaw) error to `x_goal` m out along the dock's axis facing the posts, in base_link.
     pub fn error_to(&self, x_goal: f64) -> [f64; 3] {
         [
             self.x + x_goal * self.yaw.cos(),

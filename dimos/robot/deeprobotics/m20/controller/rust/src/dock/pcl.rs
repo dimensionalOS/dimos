@@ -12,12 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The PCL 1.10 filters reflective_column_node links (Ubuntu 20.04 libpcl_filters / libpcl_segmentation 1.10, GCC 9
-//! libstdc++), on pcl::PointXYZ clouds as [x, y, z, 1] in f32: [`voxel_grid`] (VoxelGrid::applyFilter),
-//! [`radius_outlier_removal`] (RadiusOutlierRemoval), [`euclidean_clusters`] (EuclideanClusterExtraction::extract on a
-//! sorted KdTreeFLANN), [`centroid`] (compute3DCentroid) and [`min_max`] (getMinMax3D). The point order and float
-//! arithmetic are the library's, so sums come out as its do; [`std_sort`] is libstdc++'s std::sort, since VoxelGrid's
-//! and the cluster ordering's sorts are not stable.
+//! The PCL 1.10 / libstdc++ filters reflective_column_node links, with the library's point order and float math.
 
 use std::collections::HashMap;
 
@@ -26,8 +21,7 @@ pub type Point = [f32; 4];
 
 const SORT_THRESHOLD: usize = 16;
 
-/// libstdc++'s std::sort (GCC 9 bits/stl_algo.h): introsort, median-of-three pivot, heap sort past 2 log2(n) levels,
-/// then a final insertion sort; elements that compare equal end in the order it leaves them.
+/// libstdc++'s std::sort (GCC 9 introsort): equal elements end in the order it leaves them.
 pub fn std_sort<T: Copy>(v: &mut [T], less: impl Fn(&T, &T) -> bool) {
     let n = v.len();
     if n > 1 {
@@ -222,9 +216,7 @@ pub fn centroid(cloud: &[Point]) -> Point {
     [s[0] / n, s[1] / n, s[2] / n, 1.0]
 }
 
-/// VoxelGrid<PointXYZ>::applyFilter (downsample_all_data, no field filter, min_points_per_voxel 0): every point's
-/// voxel index from its floor(p / leaf) off the cloud's minimum, the index list std::sort-ed, each voxel's points
-/// averaged in that order (CentroidPoint: an f32 sum divided by the count), the voxels in index order.
+/// VoxelGrid<PointXYZ>::applyFilter: voxel indices std::sort-ed, each voxel's points f32-averaged in that order.
 pub fn voxel_grid(cloud: &[Point], leaf: [f32; 3]) -> Vec<Point> {
     let inv = [1.0 / leaf[0], 1.0 / leaf[1], 1.0 / leaf[2]];
     let (lo, hi) = min_max(cloud);
@@ -272,15 +264,13 @@ pub fn voxel_grid(cloud: &[Point], leaf: [f32; 3]) -> Vec<Point> {
     out
 }
 
-/// flann::L2_Simple<float> over x, y, z (the query minus the point, each square added on; GCC contracts the adds into
-/// fused multiply-adds on aarch64).
+/// flann::L2_Simple<float> over x, y, z, with the fused multiply-adds GCC emits on aarch64.
 fn sq_dist(a: &Point, b: &Point) -> f32 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     d[2].mul_add(d[2], d[1].mul_add(d[1], d[0] * d[0]))
 }
 
-/// A cell grid over a cloud for radius searches: every point within `radius` of a query is in the 27 cells around it
-/// (cells a little wider than the radius, so rounding in the cell index never loses one).
+/// A cell grid for radius searches: cells wider than the radius, so the 27 around a query hold every neighbour.
 struct Grid {
     cell: f64,
     cells: HashMap<[i64; 3], Vec<u32>>,
@@ -300,8 +290,7 @@ impl Grid {
         [0, 1, 2].map(|k| (p[k] as f64 / cell).floor() as i64)
     }
 
-    /// FLANN's radius search (KDTreeSingleIndex: dist < radius^2, the radius squared in f64 then cast to f32): the
-    /// points within, in no particular order.
+    /// FLANN's radius search (dist < radius^2, squared in f64 then cast to f32): the points within, unordered.
     fn within<'a>(
         &'a self,
         cloud: &'a [Point],
@@ -320,8 +309,7 @@ impl Grid {
     }
 }
 
-/// RadiusOutlierRemoval<PointXYZ> (radius search): a point with `min_neighbors` or fewer points within `radius`
-/// (itself included) is dropped; the rest keep their order.
+/// RadiusOutlierRemoval: drops a point with `min_neighbors` or fewer within `radius` (itself included).
 pub fn radius_outlier_removal(cloud: &[Point], radius: f64, min_neighbors: usize) -> Vec<Point> {
     let r2 = (radius * radius) as f32;
     let grid = Grid::new(cloud, radius);
@@ -332,10 +320,7 @@ pub fn radius_outlier_removal(cloud: &[Point], radius: f64, min_neighbors: usize
         .collect()
 }
 
-/// EuclideanClusterExtraction<PointXYZ>::extract (pcl::search::KdTree sorted, so the query itself is the first
-/// result and skipped): seeded in index order, each cluster grows by radius searches of `tolerance` (f32, squared in
-/// f64) to every point it reaches; kept with min..=max points, its indices sorted; then std::sort over the reversed
-/// list by size, the largest first.
+/// EuclideanClusterExtraction::extract: clusters of min..=max points by radius growth, the largest first.
 pub fn euclidean_clusters(
     cloud: &[Point],
     tolerance: f32,
@@ -400,8 +385,7 @@ mod tests {
             ids.sort_unstable();
             assert_eq!(ids, (0..n).collect::<Vec<u32>>());
         }
-        // libstdc++ (GCC 15's bits/stl_algo.h, the same introsort as GCC 9's) on these 20 (key, id) pairs by key, and a
-        // hash of its order on 3000 keys 0-49 from the xorshift above seeded 7
+        // GCC 15 libstdc++ (same introsort as GCC 9) on these 20 pairs, and a hash of its order on 3000 xorshift keys
         let mut v: Vec<(u32, u32)> = [3, 1, 3, 2, 1, 3, 0, 2, 2, 1, 3, 0, 1, 2, 3, 0, 1, 1, 2, 3]
             .iter()
             .enumerate()

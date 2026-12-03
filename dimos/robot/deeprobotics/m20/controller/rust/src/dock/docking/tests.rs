@@ -667,8 +667,7 @@ fn the_nochargeplug_error_reports_charge_manager_s_error_state() {
 
 #[test]
 fn a_retry_s_stand_up_that_never_comes_goes_on_as_charge_manager_does() {
-    // goToPile's retry (0x1814e0) ignores StandUp2WideWalk's result: MotionState 1, 2 s on 17 + 0x3001, the gait rewritten
-    // at 6, 11 and 16 s, then at 21 s sleep(2), the kicks and the approach (whose navigating check then ends it)
+    // goToPile's retry ignores StandUp2WideWalk's result: stand, the gait rewritten at 6, 11, 16 s, then approach
     let cfg = cfg();
     let v = vendor();
     let mut k = Docking::new(&cfg, true, Some(&v));
