@@ -349,7 +349,7 @@ def test_every_registered_blueprint_is_annotated() -> None:
 
 
 def test_dimos_yaml_declares_this_api_and_its_endpoints(client: TestClient) -> None:
-    manifest = yaml.safe_load((Path(__file__).parents[3] / "dimos.yaml").read_text())
+    manifest = yaml.safe_load((DIMOS_PROJECT_ROOT / "dimos.yaml").read_text())
     assert manifest["provides"]["info"]["version"] == API_VERSION
     routes = client.get("/openapi.json").json()["paths"]
     served = {

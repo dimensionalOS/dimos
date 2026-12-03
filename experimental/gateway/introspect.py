@@ -219,10 +219,10 @@ def own_doc(cls: Any) -> str:
 
 
 def relative_to_checkout(file: str) -> str:
-    import dimos
+    from dimos.constants import DIMOS_PROJECT_ROOT
 
     path = Path(file).resolve()
-    root = Path(dimos.__file__).resolve().parents[1]
+    root = DIMOS_PROJECT_ROOT.resolve()
     return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
 
 

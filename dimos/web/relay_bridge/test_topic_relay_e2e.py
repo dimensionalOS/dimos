@@ -19,7 +19,6 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager
 import itertools
 import json
-from pathlib import Path
 import sys
 import threading
 from typing import Any
@@ -29,6 +28,7 @@ from dimos_lcm.sensor_msgs import Image
 import pytest
 import zenoh
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.utils.asyncio_timeout import timeout
 from dimos.utils.deno import ensure_deno
@@ -121,7 +121,7 @@ def managed_child(tmp_path):
 
 
 async def test_managed_relay_exits_when_its_parent_pipe_closes(managed_child):
-    web = Path(__file__).parents[3] / "web"
+    web = DIMOS_PROJECT_ROOT / "web"
     # Use the production flags so startup cannot install the workspace's frontend dependencies.
     async with managed_child(
         *relay_run_cmd(ensure_deno(), web, "--port", "0", "--exit-on-stdin-eof"),
@@ -236,9 +236,7 @@ async def test_corrupt_camera_sample_is_dropped_and_later_media_and_events_arriv
     source: zenoh.Session,
     mocker,
 ):
-    vectors = json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    vectors = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     vector = next(v for v in vectors if v["name"] == "color_rgb")
     invalid_decoded = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -615,9 +613,7 @@ async def test_descriptor_load_unload_and_external_liveliness_reach_topic_listin
 async def test_fixed_media_profiles_cross_the_relay_with_original_acquisition_metadata(
     relay: RelayReadyInfo, source: zenoh.Session, name: str
 ) -> None:
-    vectors = json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    vectors = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     vector = next(v for v in vectors if v["name"] == name)
     async with await RelayClient.connect(relay.wt_url, "viewer") as viewer:
         await viewer.hello(topics=True)
@@ -649,9 +645,7 @@ async def test_fixed_media_profiles_cross_the_relay_with_original_acquisition_me
 
 
 async def test_camera_viewers_at_different_rates_share_one_encode(relay, source, mocker):
-    vectors = json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    vectors = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     vector = next(item for item in vectors if item["name"] == "color_bgr")
     encode = mocker.spy(topic_transform, "_encode")
     async with (
@@ -683,9 +677,7 @@ async def test_camera_viewers_at_different_rates_share_one_encode(relay, source,
 async def test_viewer_disconnect_closes_its_route_and_stops_encoding(
     relay: RelayReadyInfo, mocker
 ) -> None:
-    vectors = json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    vectors = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     vector = next(item for item in vectors if item["name"] == "color_rgb")
     encode = mocker.spy(topic_transform, "_encode")
     with local_session() as session:
@@ -738,9 +730,7 @@ async def test_viewer_disconnect_closes_its_route_and_stops_encoding(
 async def test_media_workers_select_latest_after_capacity_and_leave_events_responsive(
     relay: RelayReadyInfo, mocker
 ) -> None:
-    vectors = json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    vectors = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     vector = next(v for v in vectors if v["name"] == "color_rgb")
     image = Image.lcm_decode(bytes.fromhex(vector["lcm"]))
     release = threading.Event()
@@ -1039,7 +1029,7 @@ async def test_guard_watchdog_and_receipts_run_while_all_media_workers_are_busy(
     vector = next(
         v
         for v in json.loads(
-            (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
+            (DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text()
         )
         if v["name"] == "color_rgb"
     )
@@ -1194,9 +1184,7 @@ async def expect(client: RelayClient, kind: type, *, forbid: type = TopicError) 
 
 
 def boxed_vector() -> dict[str, Any]:
-    vectors = json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    vectors = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     return next(v for v in vectors if v["name"] == "color_rgb_boxed")
 
 

@@ -22,6 +22,7 @@ against a model nobody here wrote.
 from __future__ import annotations
 
 from collections.abc import Sequence
+import importlib.resources
 import math
 from pathlib import Path
 from typing import Any
@@ -309,7 +310,7 @@ def test_a_limit_must_be_a_real_range(bad: dict[str, Any], match: str) -> None:
 
 #: Its expected numbers are typed out rather than read back from the same
 #: file, so a change to the model fails here instead of agreeing.
-G1_URDF = Path(__file__).resolve().parents[2] / "robot" / "unitree" / "g1" / "g1.urdf"
+G1_URDF = Path(str(importlib.resources.files("dimos.robot.unitree.g1") / "g1.urdf"))
 G1_LEG = ("left_hip_pitch", "left_hip_roll", "left_knee")
 
 

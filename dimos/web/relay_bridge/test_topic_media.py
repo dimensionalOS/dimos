@@ -14,7 +14,6 @@
 
 from io import BytesIO
 import json
-from pathlib import Path
 import zlib
 
 from dimos_lcm.sensor_msgs import CompressedImage, Image, PointCloud2
@@ -22,6 +21,7 @@ import numpy as np
 from PIL import Image as PILImage
 import pytest
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.web.relay_bridge.topic_media import decode_color, encode_media
 from dimos.web.relay_bridge.topic_profiles import (
     MEDIA_PROFILES,
@@ -29,9 +29,7 @@ from dimos.web.relay_bridge.topic_profiles import (
     normalize_settings,
 )
 
-VECTORS = json.loads(
-    (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-)
+VECTORS = json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
 
 
 @pytest.mark.parametrize("vector", VECTORS, ids=lambda vector: vector["name"])

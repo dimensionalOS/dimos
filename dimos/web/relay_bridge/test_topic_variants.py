@@ -19,7 +19,6 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 import json
-from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -29,6 +28,7 @@ from dimos_lcm.sensor_msgs import Image
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge import topic_service, topic_transform
 from dimos.web.relay_bridge._wt_session import SessionProtocol, make_quic_configuration
@@ -45,9 +45,7 @@ from dimos.web.relay_bridge.topic_video import TopicVideo, resolve_encoder
 PROFILE = "image.jpeg.balanced.v1"
 VECTOR = next(
     v
-    for v in json.loads(
-        (Path(__file__).parents[3] / "web/shared/fixtures/topic_media.json").read_text()
-    )
+    for v in json.loads((DIMOS_PROJECT_ROOT / "web/shared/fixtures/topic_media.json").read_text())
     if v["name"] == "color_rgb_boxed"
 )
 
