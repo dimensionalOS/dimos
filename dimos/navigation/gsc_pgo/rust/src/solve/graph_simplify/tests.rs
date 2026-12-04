@@ -315,6 +315,7 @@ fn closures_past_the_per_pair_cap_keep_their_verdict() {
         odometry_error_estimate_evidence: None,
         trace: None,
         seeded: false,
+        premap: None,
     };
     let expanded = expansion.expand(solution);
     assert_eq!(expanded.closure_weights, vec![0.0, 1.0, 0.0, 1.0]);

@@ -160,10 +160,42 @@ fn run() -> Result<(), String> {
     if args.closure_candidates.is_some() {
         pgo_config.closure_candidates = dimos_gsc_pgo::gsc_pgo::ClosureCandidates::External;
     }
+    // a prior map: its scan context settings are this run's, so the candidates (and the written config) compare
+    let premap = match &args.premap {
+        Some(path) => {
+            let premap = dimos_gsc_pgo::relocalization::load::load_premap(
+                path,
+                &args.premap_name,
+                BODY_FRAME,
+                &mut landmark_id_of,
+            )?;
+            if let Some(settings) = &premap.scan_context {
+                pgo_config.adopt_premap_scan_context(settings);
+            }
+            eprintln!(
+                "pgo-eval: premap {:?}: {} keyframes, {} odometry + {} loop edges, {} landmarks, scan context {:?}",
+                premap.name,
+                premap.keyframes.len(),
+                premap.odometry_edges.len(),
+                premap.loop_edges.len(),
+                premap.landmarks.len(),
+                premap.scan_context
+            );
+            Some(premap)
+        }
+        None => None,
+    };
     let scan_context = pgo_config.scan_context();
     let event_thresholds = (pgo_config.event_min_shift_m, pgo_config.event_min_turn_rad);
     let deterministic = pgo_config.deterministic();
     let mut pgo = GscPgo::new(pgo_config);
+    if let Some(premap) = premap {
+        // its keyframes beside the live ones for `scan-context-offline --premap-keyframes`
+        if let Some(path) = &args.keyframe_clouds {
+            write_premap_keyframes(&premap, path)?;
+        }
+        pgo.load_premap(premap);
+    }
     // a lockstep replay waits for a due job that has not finished (live, it lands late)
     pgo.set_wait_for_due_jobs(!args.live);
     // the ICP cache: recorded, or loaded to answer from
@@ -520,6 +552,27 @@ fn run() -> Result<(), String> {
         eprintln!(
             "pgo-eval: landmark sightings: {solved} in the newest solve, {kept} kept; left out as inconsistent: {inconsistent:?}"
         );
+    }
+    if pgo.premap().is_some() {
+        let mut outcomes: BTreeMap<&str, usize> = BTreeMap::new();
+        for event in pgo.relocalization_events() {
+            *outcomes.entry(event.outcome).or_insert(0) += 1;
+        }
+        let (anchors, closures) = pgo.premap_closure_report();
+        let kept = closures.iter().filter(|&&w| w > 0.5).count();
+        match pgo.premap_placement() {
+            Some(placement) => eprintln!(
+                "pgo-eval: premap placed at data time {:.2} (x {:.3} y {:.3} z {:.3} yaw {:.2} deg now); {anchors} anchors, \
+                 {kept}/{} later cross-map closures kept; cross-map outcomes {outcomes:?}",
+                placement.accepted_time,
+                placement.translation[0],
+                placement.translation[1],
+                placement.translation[2],
+                placement.rotation[1][0].atan2(placement.rotation[0][0]).to_degrees(),
+                closures.len()
+            ),
+            None => eprintln!("pgo-eval: premap never placed; cross-map outcomes {outcomes:?}"),
+        }
     }
     let overshoots = pgo.overshoot_report();
     let ts = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
@@ -887,6 +940,36 @@ fn run() -> Result<(), String> {
         icps,
         1000.0 * icp_seconds / icps.max(1) as f64
     );
+    Ok(())
+}
+
+/// A landmark's id as `--landmark-sightings` numbers it: the tag number at the end of its name (`apriltag/21` -> 21).
+fn landmark_id_of(to_id: &str) -> u64 {
+    to_id
+        .rsplit('/')
+        .next()
+        .and_then(|number| number.parse().ok())
+        .unwrap_or(u64::MAX)
+}
+
+/// The premap's keyframe clouds (body frame) at `<keyframe-clouds>.premap`, in the keyframe-cloud format.
+fn write_premap_keyframes(
+    premap: &dimos_gsc_pgo::relocalization::premap::Premap,
+    keyframe_clouds: &std::path::Path,
+) -> Result<(), String> {
+    let path = format!("{}.premap", keyframe_clouds.display());
+    let mut out = std::io::BufWriter::new(
+        std::fs::File::create(&path).map_err(|e| format!("create {path}: {e}"))?,
+    );
+    for keyframe in &premap.keyframes {
+        dimos_scan_context::keyframe_clouds::write_keyframe(
+            &mut out,
+            keyframe.time,
+            0.0,
+            keyframe.cloud.as_deref().map(|c| &c[..]),
+        )
+        .map_err(|e| format!("write {path}: {e}"))?;
+    }
     Ok(())
 }
 

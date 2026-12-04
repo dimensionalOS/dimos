@@ -73,6 +73,9 @@ pub(crate) struct Args {
     pub(crate) closure_candidates: Option<PathBuf>,
     /// `--neighbour-fits`: also write every keyframe's fit onto the one before it (diagnostics) to neighbour_fits.jsonl.
     pub(crate) neighbour_fits: bool,
+    /// `--premap <db> [--premap-name <name>]`: relocalize against that prior map (the Map Editor's GSC premap streams).
+    pub(crate) premap: Option<PathBuf>,
+    pub(crate) premap_name: String,
 }
 
 pub(crate) fn parse_args() -> Result<Args, String> {
@@ -91,6 +94,8 @@ pub(crate) fn parse_args() -> Result<Args, String> {
     let mut neighbour_fits = false;
     let mut keyframe_clouds = None;
     let mut closure_candidates = None;
+    let mut premap = None;
+    let mut premap_name = "v1".to_string();
 
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -112,6 +117,8 @@ pub(crate) fn parse_args() -> Result<Args, String> {
             "--closure-candidates" => closure_candidates = Some(PathBuf::from(value()?)),
             "--world-positions" => world_positions = Some(PathBuf::from(value()?)),
             "--landmark-sightings" => landmark_sightings = Some(PathBuf::from(value()?)),
+            "--premap" => premap = Some(PathBuf::from(value()?)),
+            "--premap-name" => premap_name = value()?,
             "--icp-cache-record" => {
                 icp_cache = Some((
                     dimos_gsc_pgo::offline::icp_cache::Mode::Record,
@@ -144,6 +151,8 @@ pub(crate) fn parse_args() -> Result<Args, String> {
         neighbour_fits,
         keyframe_clouds,
         closure_candidates,
+        premap,
+        premap_name,
     })
 }
 

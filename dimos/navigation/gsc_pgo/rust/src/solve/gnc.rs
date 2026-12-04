@@ -73,6 +73,8 @@ pub struct SolveConfig {
     pub yaw_min_spread_over_noise: f64,
     /// Keep GNC's trace (costs, stop) for the solve log (`Config::solve_log_path` set).
     pub trace: bool,
+    /// The node the relative position covariances are seen from (None = the last; a premap's nodes come after the live ones).
+    pub covariance_tip: Option<usize>,
 }
 
 pub struct Solution {
@@ -101,6 +103,8 @@ pub struct Solution {
     pub trace: Option<SolveTrace>,
     /// Whether it started from `SolveConfig::seed_start`.
     pub seeded: bool,
+    /// A loaded premap's part (its nodes after the live ones, its closures after theirs), split off on the solve's thread.
+    pub premap: Option<crate::relocalization::PremapSolution>,
 }
 
 /// GNC's path to a solution, for the solve log.
@@ -576,7 +580,7 @@ pub(crate) fn solve_core(
         &unary_kept,
         sightings,
         &sighting_kept,
-        positions.len() - 1,
+        config.covariance_tip.unwrap_or(positions.len() - 1),
     )
     .unwrap_or_default();
     // a planar solve measures no evidence: its z and tilt sources are held, not estimated
@@ -674,5 +678,6 @@ pub(crate) fn solve_core(
         relative_position_covariance,
         converged,
         gnc_rounds: gnc_iterations,
+        premap: None,
     }
 }

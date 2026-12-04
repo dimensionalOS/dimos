@@ -48,6 +48,11 @@ config! {
     worker_threads: usize,
     // a scan's tf wait warns after this long and tf warnings repeat at most this often (s)
     tf_wait_warning_interval_s: f64,
+    // a prior map to relocalize against: a .db with the Map Editor's GSC premap streams ("" = none), and its map name
+    premap_file: String,
+    premap_name: String,
+    // premap_tf_mode = relocalization_module: the fixed root frame world -> premap and world -> map hang from
+    premap_world_frame: String,
     ;
     mode: dimos_gsc_pgo::gsc_pgo::Mode,
     deterministic_config: dimos_gsc_pgo::gsc_pgo::DeterministicConfig,
@@ -137,4 +142,10 @@ config! {
     // loop_closure_event only once a keyframe moved past this (m, default 4 cm = the ray tracer's reform min_shift_m) or turn (rad)
     event_min_shift_m: f64,
     event_min_turn_rad: f64,
+    // a loaded premap's tf: "premap_only" (map -> premap) or "relocalization_module" (world -> premap fixed, world -> map moves)
+    premap_tf_mode: dimos_gsc_pgo::gsc_pgo::PremapTfMode,
+    // the premap's tf frame ("" = map/<premap_name>)
+    premap_frame: String,
+    // the chance a premap placement is right before it is accepted (0 = closure_gnc_inlier_probability)
+    relocalization_accept_probability: f64,
 }

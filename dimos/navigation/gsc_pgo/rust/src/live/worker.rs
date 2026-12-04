@@ -64,6 +64,28 @@ impl Worker {
             warn!(error = %e, "could not cap the worker threads");
         }
         let mut pgo = GscPgo::new(self.config.pgo());
+        // a prior map to relocalize against; its landmarks numbered as the landmark_factor input numbers live sightings
+        if !self.config.premap_file.is_empty() {
+            let mut landmark_id = |to_id: &str| {
+                crate::index_of(&mut self.state.lock().expect("state").landmark_names, to_id) as u64
+            };
+            match dimos_gsc_pgo::relocalization::load::load_premap(
+                std::path::Path::new(&self.config.premap_file),
+                &self.config.premap_name,
+                &self.config.body_frame,
+                &mut landmark_id,
+            ) {
+                Ok(premap) => {
+                    tracing::info!(
+                        keyframes = premap.keyframes.len(),
+                        map = %premap.name,
+                        "premap loaded; relocalizing against it"
+                    );
+                    pgo.load_premap(premap);
+                }
+                Err(e) => error!(error = %e, "premap not loaded; running without it"),
+            }
+        }
         let (state, wake) = (Arc::clone(&self.state), Arc::clone(&self.wake));
         pgo.notify_when_solved(move || {
             state.lock().expect("state").work_finished = true;
@@ -377,6 +399,12 @@ impl Worker {
             frame_id,
             odom_frame,
         );
+        // a premap's tf (`premap_tf_mode`), with every correction, stamped as the scan
+        for (parent, child, rotation, translation) in
+            pgo.premap_transforms(frame_id, &self.config.premap_world_frame)
+        {
+            self.publish_tf(&rotation, &translation, ts, &parent, &child);
+        }
     }
 
     /// The map -> odometry correction on tf.

@@ -84,6 +84,7 @@ fn residuals_measure_translation_and_heading_noise_apart() {
         .collect();
     let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
     let config = SolveConfig {
+        covariance_tip: None,
         gnc_inlier_probability: 0.95,
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,

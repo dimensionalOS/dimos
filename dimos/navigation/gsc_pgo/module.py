@@ -94,6 +94,19 @@ class PGOConfig(NativeModuleConfig):
     odom_frame: str = "odom"
     body_frame: str = "base_link"
 
+    # Relocalization against a prior map: a .db with the Map Editor's GSC premap streams ("" = none) and its map name.
+    # The live map stays pinned at this run's start; the premap is placed once enough separated cross-map loops agree
+    # (closure_candidates "external" with a scan_context module given the premap's keyframes, or "internal").
+    premap_file: str = ""
+    premap_name: str = "v1"
+    # "premap_only": map_frame -> premap_frame, the current placement; "relocalization_module": premap_world_frame ->
+    # premap_frame fixed at the first placement, premap_world_frame -> map_frame taking later corrections
+    premap_tf_mode: str = "premap_only"
+    premap_frame: str = ""  # "" = map/<premap_name>
+    premap_world_frame: str = "world"
+    # the chance a placement is right before it is accepted (0 = closure_gnc_inlier_probability)
+    relocalization_accept_probability: float = 0.0
+
     # Keyframe detection
     keyframe_min_rotation_degrees: float = 10.0
     keyframe_min_distance_meters: float = 0.5

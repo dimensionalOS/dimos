@@ -76,7 +76,7 @@ struct SharedState {
     world_frames: Vec<String>,
     /// Landmark sightings not yet handed to the pose graph, and landmark names (index = id).
     landmark_factors: Vec<LandmarkFix>,
-    landmark_names: Vec<String>,
+    pub(crate) landmark_names: Vec<String>,
     /// Sighting ids (`constraint_instance_id`); index = id in the pose graph.
     sighting_names: Vec<String>,
     /// Closure candidates (`closure_candidates = external`) not yet handed to the pose graph.
@@ -96,7 +96,7 @@ struct SharedState {
 type Shared<T> = Arc<Mutex<T>>;
 
 /// `name`'s index in `names`, appended if new.
-fn index_of(names: &mut Vec<String>, name: &str) -> usize {
+pub(crate) fn index_of(names: &mut Vec<String>, name: &str) -> usize {
     names.iter().position(|n| n == name).unwrap_or_else(|| {
         names.push(name.to_string());
         names.len() - 1

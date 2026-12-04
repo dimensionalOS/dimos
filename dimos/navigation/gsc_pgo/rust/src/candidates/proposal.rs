@@ -45,6 +45,8 @@ impl GscPgo {
                 self.propose(query);
                 self.buffer_waiting_proposal();
             }
+            // cross-map candidates the queries brought (`relocalization`)
+            self.step_relocalization();
         }
         self.timing.propose_s += started.elapsed().as_secs_f64();
     }

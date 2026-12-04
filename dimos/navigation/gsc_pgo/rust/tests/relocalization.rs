@@ -1,0 +1,309 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Relocalization gating: one false cross-map candidate changes nothing; separated agreeing ones place the premap.
+
+use std::sync::Arc;
+
+use dimos_gsc_pgo::closure_candidate::ClosureCandidate;
+use dimos_gsc_pgo::gsc_pgo::{
+    ClosureCandidates, CloudWithPose, Config, GscPgo, Mode, PoseWithTime, PremapTfMode,
+};
+use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::relocalization::premap::{Premap, PremapKeyframe};
+use dimos_gsc_pgo::solve::{Edge, Noise};
+
+/// A 60 m hall (floor, 2 m walls at y = ±5): pillars every 10 m west of x = 0 (look-alike places), unique ones east.
+fn hall() -> Vec<Vec3> {
+    let mut points = Vec::new();
+    let steps = |from: f64, to: f64| {
+        let n = ((to - from) / 0.1).round() as usize;
+        (0..=n).map(move |i| from + i as f64 * 0.1)
+    };
+    for x in steps(-30.0, 30.0) {
+        for y in steps(-5.0, 5.0) {
+            points.push([x, y, 0.0]);
+        }
+    }
+    let mut pillars: Vec<(f64, f64, f64)> = Vec::new();
+    for period in 0..3 {
+        let x0 = -25.0 + 10.0 * period as f64;
+        pillars.extend([(x0, 2.0, 0.5), (x0 + 3.0, -2.5, 0.3)]);
+    }
+    pillars.extend([
+        (3.0, 1.5, 0.4),
+        (6.0, -3.0, 0.7),
+        (9.5, 2.2, 0.3),
+        (14.0, -1.0, 0.5),
+        (17.0, 3.1, 0.6),
+        (21.0, -2.4, 0.35),
+        (25.0, 0.8, 0.45),
+        (28.0, -3.5, 0.8),
+    ]);
+    for z in steps(0.0, 2.0) {
+        for x in steps(-30.0, 30.0) {
+            points.extend([[x, -5.0, z], [x, 5.0, z]]);
+        }
+        for (cx, cy, half) in &pillars {
+            for s in steps(-half, *half) {
+                points.extend([
+                    [cx + s, cy - half, z],
+                    [cx + s, cy + half, z],
+                    [cx - half, cy + s, z],
+                    [cx + half, cy + s, z],
+                ]);
+            }
+        }
+    }
+    points
+}
+
+/// The body-frame cloud seen from `at` heading `yaw` (8 m reach).
+fn cloud(world: &[Vec3], yaw: f64, at: Vec3) -> Vec<[f32; 3]> {
+    let to_body = mat3::transpose(&mat3::rot_z(yaw));
+    world
+        .iter()
+        .filter(|p| mat3::norm(&mat3::sub(p, &at)) < 8.0)
+        .map(|p| mat3::mat_vec(&to_body, &mat3::sub(p, &at)).map(|v| v as f32))
+        .collect()
+}
+
+/// The premap's frame: map <- premap (where the live run's map has it).
+fn truth() -> (Mat3, Vec3) {
+    (mat3::rot_z(0.6), [7.0, -4.0, 0.3])
+}
+
+/// A premap of the hall every 0.5 m along y = 0, posed in its own frame, held by exact odometry edges.
+fn premap(world: &[Vec3]) -> Premap {
+    let (placement_rotation, placement_translation) = truth();
+    let back = mat3::transpose(&placement_rotation);
+    let keyframes: Vec<PremapKeyframe> = (0..=112)
+        .map(|i| {
+            let at = [-28.0 + 0.5 * i as f64, 0.0, 0.5];
+            PremapKeyframe {
+                time: 5000.0 + i as f64,
+                rotation: back,
+                position: mat3::mat_vec(&back, &mat3::sub(&at, &placement_translation)),
+                cloud: Some(Arc::new(cloud(world, 0.0, at))),
+            }
+        })
+        .collect();
+    let noise = Noise::from_covariance(&std::array::from_fn(|i| {
+        std::array::from_fn(|j| match (i == j, i) {
+            (false, _) => 0.0,
+            (true, 3 | 4) => 1e-4,
+            (true, _) => 1e-6,
+        })
+    }))
+    .unwrap();
+    let odometry_edges = keyframes
+        .windows(2)
+        .enumerate()
+        .map(|(i, pair)| {
+            let from_back = mat3::transpose(&pair[0].rotation);
+            Edge::correlated(
+                i,
+                i + 1,
+                mat3::mat_mul(&from_back, &pair[1].rotation),
+                mat3::mat_vec(&from_back, &mat3::sub(&pair[1].position, &pair[0].position)),
+                noise,
+            )
+        })
+        .collect();
+    Premap {
+        name: "v1".into(),
+        keyframes,
+        odometry_edges,
+        ..Premap::default()
+    }
+}
+
+/// A cross-map candidate: the live keyframe at `query_time` looks like premap keyframe `target`.
+fn cross_map(query_time: f64, target: usize) -> ClosureCandidate {
+    ClosureCandidate {
+        ts: query_time,
+        source: "test".into(),
+        query_time,
+        match_time: 5000.0 + target as f64,
+        guess_position: [0.0; 3],
+        guess_orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+        guess_covariance: [0.0; 36],
+        score: 0.9,
+        look_alikes: 0,
+        distinctiveness: f64::NAN,
+        rank: -1,
+        proposed: true,
+        guess_yaw: 0.0,
+        walked: -1,
+        inlier_probability: f64::NAN,
+        match_map: "v1".into(),
+    }
+}
+
+/// Walk the hall west to east (exact odometry, map = world); at each live x in `candidates` send one cross-map
+/// candidate onto the premap keyframe at x + offset (offset 0 = the same place).
+fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
+    let world = hall();
+    let config = Config {
+        mode: Mode::Deterministic,
+        closure_candidates: ClosureCandidates::External,
+        premap_tf_mode: tf_mode,
+        ..Config::default()
+    };
+    let mut pgo = GscPgo::new(config);
+    pgo.set_wait_for_due_jobs(true);
+    pgo.load_premap(premap(&world));
+    let mut sent = vec![false; candidates.len()];
+    for i in 0..=560 {
+        let x = -28.0 + 0.1 * i as f64;
+        let time = 0.1 * i as f64;
+        let at = [x, 0.0, 0.5];
+        let mut pose = PoseWithTime::new(mat3::identity(), at);
+        pose.set_time(time.floor() as i32, (time.fract() * 1e9).round() as u32);
+        let scan = CloudWithPose {
+            cloud: Some(Arc::new(cloud(&world, 0.0, at))),
+            pose,
+        };
+        if pgo.add_key_pose(&scan) {
+            let kf_time = pgo.key_poses().last().unwrap().time;
+            for (k, &(live_x, offset)) in candidates.iter().enumerate() {
+                if !sent[k] && x >= live_x {
+                    sent[k] = true;
+                    let target = ((x + offset + 28.0) / 0.5).round() as usize;
+                    pgo.add_closure_candidate(cross_map(kf_time, target));
+                }
+            }
+            pgo.search_for_closure_pairs();
+        }
+        pgo.wait_for_due_solve();
+    }
+    pgo.land_remaining_closure_search();
+    pgo.finish();
+    pgo
+}
+
+fn poses(pgo: &GscPgo) -> Vec<[u64; 6]> {
+    pgo.key_poses()
+        .iter()
+        .map(|kp| {
+            let [a, b, c] = kp.translation_global.map(f64::to_bits);
+            let r = kp.rotation_global;
+            [
+                a,
+                b,
+                c,
+                r[0][0].to_bits(),
+                r[0][1].to_bits(),
+                r[1][0].to_bits(),
+            ]
+        })
+        .collect()
+}
+
+/// One false cross-map candidate (a look-alike place 10 m off, which ICP fits) is only a hypothesis: the premap is
+/// never placed, no premap tf goes out, and the live map and its odometry correction are bit for bit a run without it.
+#[test]
+fn one_false_cross_map_candidate_changes_nothing() {
+    let baseline = walk(&[], PremapTfMode::PremapOnly);
+    let with_false = walk(&[(-20.0, 10.0)], PremapTfMode::PremapOnly);
+    let outcomes: Vec<&str> = with_false
+        .relocalization_events()
+        .iter()
+        .map(|e| e.outcome)
+        .collect();
+    assert_eq!(
+        outcomes,
+        vec!["hypothesis"],
+        "the look-alike fits but stays a hypothesis"
+    );
+    assert!(with_false.premap_placement().is_none());
+    assert!(with_false.premap_transforms("map", "world").is_empty());
+    assert_eq!(poses(&baseline), poses(&with_false));
+    assert_eq!(
+        baseline.translation_offset().map(f64::to_bits),
+        with_false.translation_offset().map(f64::to_bits)
+    );
+    assert_eq!(
+        baseline.rotation_offset().map(|r| r.map(f64::to_bits)),
+        with_false.rotation_offset().map(|r| r.map(f64::to_bits))
+    );
+}
+
+/// Separated cross-map fits of the right places agree and place the premap where it is (the false one left out); a
+/// later one passes the yank gate as a closure; the live map stays pinned at its start; both tf modes publish it.
+#[test]
+fn separated_agreeing_cross_map_fits_place_the_premap() {
+    let candidates = [(-20.0, 10.0), (2.0, 0.0), (12.0, 0.0), (22.0, 0.0)];
+    let pgo = walk(&candidates, PremapTfMode::PremapOnly);
+    let events: Vec<(&str, usize)> = pgo
+        .relocalization_events()
+        .iter()
+        .map(|e| (e.outcome, e.source))
+        .collect();
+    let outcome_count = |outcome: &str| events.iter().filter(|e| e.0 == outcome).count();
+    assert_eq!(outcome_count("hypothesis"), 3, "{events:?}");
+    assert_eq!(outcome_count("anchor"), 2, "{events:?}");
+    assert_eq!(outcome_count("accepted"), 1, "{events:?}");
+    let placement = pgo.premap_placement().expect("placed");
+    let (rotation, translation) = truth();
+    let error = mat3::norm(&mat3::sub(&placement.translation, &translation));
+    let yaw_error = mat3::angular_distance(&placement.rotation, &rotation);
+    assert!(
+        error < 0.05 && yaw_error < 0.5f64.to_radians(),
+        "{error} m, {yaw_error} rad"
+    );
+    // the live map: keyframe 0 where it started, the rest on the exact odometry
+    let first = pgo.key_poses().get(0);
+    assert_eq!(first.translation_global, [-28.0, 0.0, 0.5]);
+    let worst = pgo
+        .key_poses()
+        .iter()
+        .map(|kp| mat3::norm(&mat3::sub(&kp.translation_global, &kp.translation_local)))
+        .fold(0.0, f64::max);
+    assert!(worst < 0.02, "the live map moved {worst} m");
+    // every premap keyframe solved where it is in the map
+    let premap_worst = pgo
+        .premap_map_poses()
+        .unwrap()
+        .iter()
+        .zip(&pgo.premap().unwrap().keyframes)
+        .map(|((_, solved), keyframe)| {
+            let true_position =
+                mat3::add(&mat3::mat_vec(&rotation, &keyframe.position), &translation);
+            mat3::norm(&mat3::sub(solved, &true_position))
+        })
+        .fold(0.0, f64::max);
+    assert!(
+        premap_worst < 0.05,
+        "premap keyframes off by {premap_worst} m"
+    );
+    // tf, premap_only: map -> map/v1 at the placement
+    let tf = pgo.premap_transforms("map", "world");
+    assert_eq!(tf.len(), 1);
+    assert_eq!((tf[0].0.as_str(), tf[0].1.as_str()), ("map", "map/v1"));
+    assert_eq!(tf[0].3, placement.translation);
+    // tf, relocalization_module: world -> map/v1 at the first placement, world -> map the correction since
+    let module = walk(&candidates, PremapTfMode::RelocalizationModule);
+    let tf = module.premap_transforms("map", "world");
+    let frames: Vec<(&str, &str)> = tf.iter().map(|t| (t.0.as_str(), t.1.as_str())).collect();
+    assert_eq!(frames, vec![("world", "map/v1"), ("world", "map")]);
+    let module_placement = module.premap_placement().unwrap();
+    assert_eq!(tf[0].3, module_placement.first_translation);
+    // map seen from world, then the premap seen from map, is the premap seen from world
+    let premap_in_world = mat3::add(
+        &mat3::mat_vec(&tf[1].2, &module_placement.translation),
+        &tf[1].3,
+    );
+    assert!(mat3::norm(&mat3::sub(&premap_in_world, &tf[0].3)) < 1e-9);
+}

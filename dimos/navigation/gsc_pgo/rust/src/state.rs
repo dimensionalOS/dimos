@@ -191,6 +191,8 @@ pub struct GscPgo {
     pub(crate) keyframe_clouds: Arc<crate::closure_check::clouds::KeyframeClouds>,
     /// Called when a background solve finishes, and in fast mode a closure-search job or zip (`notify_when_solved`).
     pub(crate) solved: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Relocalization against a prior map (`load_premap`), if one is loaded.
+    pub(crate) relocalization: Option<crate::relocalization::Relocalization>,
     /// Per committed closure, when it was committed and judged by an adopted GNC solve.
     pub(crate) closure_latency: Vec<ClosureLatency>,
 }

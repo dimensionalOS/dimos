@@ -47,7 +47,7 @@ fn quote_ident(name: &str) -> Result<String, String> {
 }
 
 /// Each `(ts, blob)` of a stream, in time order, through `decode`; rows it returns `None` for (e.g. corrupt) are skipped.
-fn read_stream<T>(
+pub(crate) fn read_stream<T>(
     connection: &Connection,
     stream: &str,
     mut decode: impl FnMut(f64, &[u8]) -> Option<T>,

@@ -185,7 +185,8 @@ impl GscPgo {
                 || self.landmark_sightings.len() > self.landmark_sightings_dispatched
                 || self.landmark_sighting_replaced
                 || self.waiting_measurement_ready()
-                || self.evidence_solve_due)
+                || self.evidence_solve_due
+                || self.relocalization_unsolved())
     }
 
     /// Adopt solves until every closure, position and sighting has been through one.
@@ -241,7 +242,6 @@ impl GscPgo {
             .collect();
         let closures = pass_grouped(&closures, &ends, config);
         // keyframe 0 pins the map; the rest start from the odometry, riding its correction
-        let free: Vec<bool> = (0..m).map(|k| k > 0).collect();
         let pinned = &self.key_poses.get(0);
         let offset_rotation = mat3::mat_mul(
             &pinned.rotation_global,
@@ -308,7 +308,39 @@ impl GscPgo {
                 landmark_ids,
             )
         };
+        // a placed premap: its keyframes after the live nodes, its saved edges and anchors with the odometry (never
+        // judged), its later cross-map closures after the live ones (GNC), its landmarks a live sighting shares
+        let live_closures = closures.len();
+        let (mut odometry, mut closures, mut sightings, mut landmark_ids) =
+            (odometry, closures, sightings, landmark_ids);
+        let node = |k: usize| -> (usize, crate::solve::graph_simplify::Pose) {
+            if simplified {
+                self.simplify.place(k)
+            } else {
+                (k, (mat3::identity(), [0.0; 3]))
+            }
+        };
+        let start = |k: usize| (rotations[k], positions[k]);
+        let premap = self.premap_solve_inputs(m, &node, &start, &mut landmark_ids);
+        let mut premap_seeds = Vec::new();
+        if let Some(premap) = premap {
+            for (rotation, position) in premap.starts {
+                rotations.push(rotation);
+                positions.push(position);
+            }
+            odometry.extend(premap.odometry);
+            closures.extend(premap.closures);
+            sightings.extend(premap.sightings);
+            premap_seeds = premap.seeds;
+            if let Some(relocalization) = self.relocalization.as_mut() {
+                relocalization.dispatched = premap.dispatched;
+            }
+        }
+        let premap_nodes = premap_seeds.len();
+        let free: Vec<bool> = (0..m + premap_nodes).map(|k| k > 0).collect();
+        let config = &self.config;
         let solve_config = SolveConfig {
+            covariance_tip: (premap_nodes > 0).then_some(m - 1),
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
             gnc_bent_state: config.gnc_bent_state_handling,
             evidence_core: config.odometry_error_estimate_evidence_core,
@@ -320,6 +352,7 @@ impl GscPgo {
                 node_keyframes
                     .iter()
                     .map(|&k| self.key_poses.global(k))
+                    .chain(premap_seeds.iter().copied())
                     .collect()
             } else {
                 Vec::new()
@@ -342,7 +375,8 @@ impl GscPgo {
         };
         let (solve_config_learned_evidence, prior_count, sighting_count) =
             (solve_config.learned_evidence, priors.len(), sightings.len());
-        let (estimate_raw_scans, estimate_scans) = self.solve_estimate_scans(m, &closure_index);
+        let (estimate_raw_scans, estimate_scans) =
+            self.solve_estimate_scans(m + premap_nodes, &closure_index);
         let handed = (
             closure_index.len(),
             closure_index
@@ -390,6 +424,8 @@ impl GscPgo {
                         &solve_config,
                     )
                 };
+                // the premap's nodes and closures come off before the live graph expands
+                let solution = crate::relocalization::split_premap(solution, m, live_closures);
                 let solution = match &expansion {
                     Some(expansion) => expansion.expand(solution),
                     None => solution,

@@ -182,6 +182,8 @@ impl GscPgo {
     /// The newest keyframe's answer from the in-process index (`closure_candidates = internal`); its look-alikes are scored on demand.
     fn query_in_process(&mut self) -> Option<PlaceQuery> {
         let started = std::time::Instant::now();
+        let newest = self.scan_context_index.as_ref()?.len().checked_sub(1)?;
+        self.query_premap_in_process(newest);
         let answer = self.scan_context_index.as_ref()?.query_newest()?;
         Some(PlaceQuery {
             query: answer.query,
@@ -216,8 +218,11 @@ impl GscPgo {
             .map(|k| self.key_poses.fixed(k).time);
         let mut groups: Vec<Vec<ClosureCandidate>> = Vec::new();
         for candidate in inbox.drain(..) {
+            // a prior map's candidates are their own query (`match_map`), answered apart from the live run's
             match groups.iter_mut().find(|group| {
-                group[0].query_time == candidate.query_time && group[0].source == candidate.source
+                group[0].query_time == candidate.query_time
+                    && group[0].source == candidate.source
+                    && group[0].match_map == candidate.match_map
             }) {
                 Some(group) => group.push(candidate),
                 None => groups.push(vec![candidate]),
@@ -249,10 +254,33 @@ impl GscPgo {
             }
         }
         complete.sort_by(|a, b| a[0].query_time.total_cmp(&b[0].query_time));
-        complete
-            .iter()
+        let (cross_map, live): (Vec<_>, Vec<_>) = complete
+            .into_iter()
+            .partition(|group| !group[0].match_map.is_empty());
+        for candidate in cross_map.iter().flatten() {
+            self.take_cross_map_candidate(candidate);
+        }
+        live.iter()
             .filter_map(|group| self.resolve(group))
             .collect()
+    }
+    /// A cross-map candidate for the premap it names (others are ignored): to its query keyframe, for `step_relocalization`.
+    fn take_cross_map_candidate(&mut self, candidate: &ClosureCandidate) {
+        let named = self
+            .relocalization
+            .as_ref()
+            .is_some_and(|r| r.premap.name == candidate.match_map);
+        if !named || !candidate.match_time.is_finite() {
+            return;
+        }
+        if let Some(query) = self.keyframe_at(candidate.query_time) {
+            self.take_cross_map(
+                query,
+                candidate.match_time,
+                candidate.guess_yaw,
+                candidate.score,
+            );
+        }
     }
     /// The answers to propose from this step: the newest keyframe's in process, else every completed query that came in.
     pub(crate) fn place_queries(&mut self) -> Vec<PlaceQuery> {

@@ -79,6 +79,7 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
     sightings[wrong].landmark = 1;
     let free: Vec<bool> = (0..N).map(|k| k > 0).collect();
     let config = SolveConfig {
+        covariance_tip: None,
         gnc_inlier_probability: 0.95,
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,
@@ -184,6 +185,7 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
         .collect();
     let free: Vec<bool> = (0..N).map(|k| k > 0).collect();
     let config = SolveConfig {
+        covariance_tip: None,
         gnc_inlier_probability: 0.95,
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,
@@ -361,6 +363,7 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
             })
             .collect();
         let config = SolveConfig {
+            covariance_tip: None,
             gnc_inlier_probability: 0.95,
             gnc_bent_state: GncBentState::Rc4,
             evidence_core: false,

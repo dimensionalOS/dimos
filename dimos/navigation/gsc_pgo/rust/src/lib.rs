@@ -27,6 +27,7 @@ pub mod loop_overlap;
 pub mod odometry_error_estimate;
 #[cfg(feature = "native")]
 pub mod publish;
+pub mod relocalization;
 pub mod schedule;
 pub mod solve;
 pub mod uncertainty_range;

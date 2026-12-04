@@ -40,6 +40,9 @@ pub(crate) struct Recorder {
     /// `--closure-candidates`: the precomputed candidates, by query time, and how many were handed over.
     pub(crate) closure_candidates: Vec<ClosureCandidate>,
     pub(crate) candidates_fed: usize,
+    /// With a premap and `--event-dump`: `<dump>.premap` JSON lines (the premap, each cross-map event, its map poses as solves move them).
+    pub(crate) premap_log: Option<(std::io::BufWriter<std::fs::File>, usize, u64)>,
+    pub(crate) event_dump: Option<std::path::PathBuf>,
 }
 
 impl Recorder {
@@ -68,6 +71,8 @@ impl Recorder {
             loop_overlap: Vec::new(),
             scan_thread_ms: Vec::new(),
             step_waits_s: 0.0,
+            premap_log: None,
+            event_dump: event_dump.map(|p| p.to_path_buf()),
         })
     }
 
@@ -177,6 +182,8 @@ impl Recorder {
 
     /// With `--event-dump`, append pose changes (once a keyframe moved past the event thresholds, as the module publishes) and the new closure-edge events.
     pub(crate) fn dump(&mut self, pgo: &GscPgo, ts: f64) -> Result<(), String> {
+        self.dump_premap(pgo, ts)
+            .map_err(|e| format!("write premap dump: {e}"))?;
         let Some((events, edges)) = &mut self.events else {
             return Ok(());
         };
@@ -192,5 +199,80 @@ impl Recorder {
             self.edges_written += new_edges.len();
         }
         Ok(())
+    }
+
+    /// The premap's replay log: a header (its keyframes in its own frame), then each new cross-map event, and every
+    /// premap pose change (placement and solves: each keyframe's map x, y, yaw) at data time `ts`.
+    fn dump_premap(&mut self, pgo: &GscPgo, ts: f64) -> std::io::Result<()> {
+        let (Some(premap), Some(path)) = (pgo.premap(), &self.event_dump) else {
+            return Ok(());
+        };
+        let yaw = |r: &dimos_gsc_pgo::mat3::Mat3| r[1][0].atan2(r[0][0]);
+        let round = |v: f64| (v * 1000.0).round() / 1000.0;
+        if self.premap_log.is_none() {
+            let mut out = std::io::BufWriter::new(std::fs::File::create(format!(
+                "{}.premap",
+                path.display()
+            ))?);
+            let keyframes: Vec<[f64; 5]> = premap
+                .keyframes
+                .iter()
+                .map(|k| {
+                    [
+                        k.time,
+                        round(k.position[0]),
+                        round(k.position[1]),
+                        round(k.position[2]),
+                        round(yaw(&k.rotation)),
+                    ]
+                })
+                .collect();
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({"kind": "premap", "name": premap.name, "keyframes": keyframes})
+            )?;
+            self.premap_log = Some((out, 0, 0));
+        }
+        let (out, written, version) = self.premap_log.as_mut().expect("opened above");
+        for event in &pgo.relocalization_events()[*written..] {
+            let finite = |v: f64| if v.is_finite() { Some(round(v)) } else { None };
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "kind": "event", "t": event.time, "source": event.source, "target": event.target,
+                    "outcome": event.outcome, "confidence": finite(event.confidence),
+                    "yank_stdevs": finite(event.yank_stdevs),
+                    "placement": event.placement.iter().map(|&v| finite(v)).collect::<Vec<_>>(),
+                })
+            )?;
+        }
+        *written = pgo.relocalization_events().len();
+        if pgo.premap_version() != *version {
+            *version = pgo.premap_version();
+            if let (Some(poses), Some(placement)) = (pgo.premap_map_poses(), pgo.premap_placement())
+            {
+                let poses: Vec<[f64; 3]> = poses
+                    .iter()
+                    .map(|(r, p)| [round(p[0]), round(p[1]), round(yaw(r))])
+                    .collect();
+                let (anchors, closures) = pgo.premap_closure_report();
+                writeln!(
+                    out,
+                    "{}",
+                    serde_json::json!({
+                        "kind": "poses", "t": ts,
+                        "placement": [round(placement.translation[0]), round(placement.translation[1]),
+                                      round(placement.translation[2]), round(yaw(&placement.rotation))],
+                        "anchors": anchors,
+                        "closures_kept": closures.iter().filter(|&&w| w > 0.5).count(),
+                        "closures_rejected": closures.iter().filter(|&&w| w <= 0.5).count(),
+                        "poses": poses,
+                    })
+                )?;
+            }
+        }
+        out.flush()
     }
 }

@@ -244,7 +244,7 @@ fn horizontal_information(covariance: &Mat3) -> Mat3 {
 }
 
 /// Weighted yaw + translation putting `points` on the priors' world positions; None while spread sd <= `min_spread_over_noise` x noise sd.
-fn align_priors(
+pub(crate) fn align_priors(
     points: &[Vec3],
     priors: &[PositionPrior],
     min_spread_over_noise: f64,

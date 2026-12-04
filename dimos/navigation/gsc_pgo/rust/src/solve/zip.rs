@@ -209,6 +209,7 @@ impl GscPgo {
             .unzip();
         let free: Vec<bool> = (0..nodes).map(|k| k > 0 && k < n - start).collect();
         let solve_config = SolveConfig {
+            covariance_tip: None,
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
             gnc_bent_state: config.gnc_bent_state_handling,
             evidence_core: config.odometry_error_estimate_evidence_core,

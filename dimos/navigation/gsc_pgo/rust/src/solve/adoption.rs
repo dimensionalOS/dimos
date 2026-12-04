@@ -158,6 +158,9 @@ impl GscPgo {
         if !solution.world_alignment.is_empty() {
             self.world_alignment = solution.world_alignment.clone();
         }
+        if let Some(premap) = solution.premap.take() {
+            self.adopt_premap_solution(premap);
+        }
         let n = keyframes;
         // the largest move any keyframe makes from the previous map to this solve's (only when logging)
         let largest_move = dispatched.as_ref().map(|_| {

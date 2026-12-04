@@ -99,6 +99,20 @@ pub enum ClosureCandidates {
     External,
 }
 
+/// `Config::premap_tf_mode`: what tf a placed premap goes out on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "native",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+pub enum PremapTfMode {
+    /// map -> premap only, the premap's current placement (it moves as solves refine it).
+    PremapOnly,
+    /// As the relocalization module: world -> premap fixed at the first placement, world -> map takes later corrections.
+    RelocalizationModule,
+}
+
 /// Commonality's R1 Jetson cost in scans (fixed, per buffer loop): the Mac p99 fit (2.923e-4, 4.542e-6) times the pressure job's Jetson/Mac ratio (2.77).
 pub const COMMONALITY_JETSON_SCANS: [f64; 2] = [8.098e-4, 1.258e-5];
 
@@ -354,6 +368,13 @@ pub struct Config {
     pub closure_sources: ClosureSources,
     /// `internal` (default): scan context in process; `external`: from the `closure_candidate` input (`ClosureCandidates`).
     pub closure_candidates: ClosureCandidates,
+    /// A loaded premap's tf (`PremapTfMode`).
+    pub premap_tf_mode: PremapTfMode,
+    /// The premap's tf frame ("" = `map/<premap name>`).
+    pub premap_frame: String,
+    /// The chance a premap placement is right before it is accepted (0 = `closure_gnc_inlier_probability`):
+    /// agreeing fits' chi-square cutoff, and how few may all be wrong.
+    pub relocalization_accept_probability: f64,
     /// With `inputs_only`: a landmark re-seen on a later visit proposes an ICP closure between its two sighting keyframes.
     pub landmark_closure_icp: bool,
     /// 2D: odometry as x, y, yaw (cloud levelled), and the solve holds every keyframe's z, roll and pitch at 0.
@@ -405,6 +426,12 @@ impl Config {
         }
         if self.closure_likelihood_width_samples == 0 {
             return Err("closure_likelihood_width_samples must be > 0".to_string());
+        }
+        let accept = self.relocalization_accept_probability;
+        if !(accept >= 0.0 && accept < 1.0) {
+            return Err(format!(
+                "relocalization_accept_probability must be in [0, 1), 0 = closure_gnc_inlier_probability (got {accept})"
+            ));
         }
         if !(self.scan_reach_share > 0.0 && self.scan_reach_share <= 1.0) {
             return Err(format!(
@@ -627,6 +654,9 @@ impl Default for Config {
             graph_simplify_chain_fold_max_m: 30.0,
             closure_sources: ClosureSources::ScanContext,
             closure_candidates: ClosureCandidates::Internal,
+            premap_tf_mode: PremapTfMode::PremapOnly,
+            premap_frame: String::new(),
+            relocalization_accept_probability: 0.0,
             landmark_closure_icp: true,
             planar_pose_graph: false,
             world_position_yaw_min_spread_over_noise: 2.0,
