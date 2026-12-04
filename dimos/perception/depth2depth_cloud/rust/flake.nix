@@ -10,6 +10,10 @@
     # The tag of the depth2depth release Cargo.toml uses: its flake fetches the model that release embeds (pinned in its model.json).
     depth2depth.url = "github:jeff-hykin/depth2depth/v0.4.1";
     depth2depth.inputs.nixpkgs.follows = "nixpkgs";
+    # The dimos messages its messages! names, and what they include: one pin per file.
+    lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CameraInfo.lcm"; flake = false; };
+    lcm-sensor_msgs-CompressedImage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"; flake = false; };
+    lcm-sensor_msgs-RegionOfInterest = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/RegionOfInterest.lcm"; flake = false; };
   };
 
   # packages.default: Metal on a Mac, CPU elsewhere (e.g. a Pi). packages.tensorrt (Linux): TensorRT on an NVIDIA GPU,

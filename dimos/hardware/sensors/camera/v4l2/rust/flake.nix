@@ -7,6 +7,8 @@
     flake-utils.url = "github:numtide/flake-utils";
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
+    # The dimos messages its messages! names, and what they include: one pin per file.
+    lcm-sensor_msgs-CompressedImage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"; flake = false; };
   };
 
   # packages.default: software JPEG. packages.l4t-r36 and packages.l4t-r39 (aarch64-linux): the hardware JPEG path,
