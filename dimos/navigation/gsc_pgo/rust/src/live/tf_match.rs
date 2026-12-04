@@ -29,8 +29,6 @@ use crate::{Shared, SharedState, WaitingScan};
 
 /// A tolerance wider than any tf buffer, so `at(ts ± ANY_TIME_S)` only asks which side of `ts` an edge has samples on.
 const ANY_TIME_S: f64 = 1e9;
-/// How long a scan's wait for tf goes before tf warns that it is still missing (the wait then carries on).
-const TF_WAIT_WARN_S: u64 = 10;
 
 /// A scan's tf queries: the nearest sample (optionally within `tolerance`), and the path's stalest newest stamp.
 trait TfLookup {
@@ -138,6 +136,7 @@ pub(crate) async fn match_scans_to_tf(
     config: Config,
 ) {
     let (odom_frame, body_frame) = (config.odom_frame.as_str(), config.body_frame.as_str());
+    let tf_wait_warning_interval = Duration::from_secs_f64(config.tf_wait_warning_interval_s);
     loop {
         let head = state
             .lock()
@@ -165,7 +164,7 @@ pub(crate) async fn match_scans_to_tf(
                         tf.lookup(parent, child)
                             .at(ts + ANY_TIME_S)
                             .tolerance(ANY_TIME_S)
-                            .within(Duration::from_secs(TF_WAIT_WARN_S))
+                            .within(tf_wait_warning_interval)
                             .await;
                     }
                 };
@@ -176,7 +175,7 @@ pub(crate) async fn match_scans_to_tf(
             }
             ScanMatch::TooOld => {
                 warn_throttled!(
-                    Duration::from_secs(TF_WAIT_WARN_S),
+                    tf_wait_warning_interval,
                     frame = %frame_id,
                     ts,
                     "scan is older than the tf buffer; dropped"

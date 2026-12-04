@@ -46,6 +46,8 @@ config! {
     max_scan_queue: i32,
     // rayon threads for closure search and solves (0 = every core)
     worker_threads: usize,
+    // a scan's tf wait warns after this long and tf warnings repeat at most this often (s)
+    tf_wait_warning_interval_s: f64,
     ;
     mode: dimos_gsc_pgo::gsc_pgo::Mode,
     deterministic_config: dimos_gsc_pgo::gsc_pgo::DeterministicConfig,

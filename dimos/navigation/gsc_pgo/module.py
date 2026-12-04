@@ -247,6 +247,8 @@ class PGOConfig(NativeModuleConfig):
     max_scan_queue: int = 5
     # rayon threads for closure search and solves (0 = every core)
     worker_threads: int = 0
+    # a scan's tf wait warns after this many seconds, and tf warnings repeat at most this often
+    tf_wait_warning_interval_s: float = 10.0
 
     @model_validator(mode="after")
     def _odometry_error_estimate(self) -> PGOConfig:
