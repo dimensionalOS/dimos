@@ -26,8 +26,9 @@ so it stops after them. Include your robot, camera producers, and an
 
 The `collect(profile=...)` factory returns an ordinary blueprint with typed inputs before autoconnect.
 It accepts optional `recording=Path(...)` and `format="mcap" | "sqlite"`
-blueprint defaults. The output directory can instead be supplied through run
-configuration. No recorder subclass is needed.
+blueprint defaults. Without a path, each launch writes to
+`~/.dimos/recordings/recording-YYYYMMDD-HHMMSS`. Use `--recording <path>` to
+override the output directory at launch. No recorder subclass is needed.
 
 The Python graph chooses camera producers, devices, and transports. An image
 feature does **not** construct a webcam. Add any number of camera features and
@@ -48,7 +49,6 @@ collect = "vendor_robot.collection:collect"
 
 ```bash skip
 dimos run vendor-robot.collect --daemon \
-  --recorder.recording recordings/session-001 \
   --episodes.task "pick up the cup"
 dimos imitation control
 ```

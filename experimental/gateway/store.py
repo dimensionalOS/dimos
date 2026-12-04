@@ -22,7 +22,7 @@ import sys
 import tempfile
 from typing import Any
 
-from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
+from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR, collection_recordings_dir
 from experimental.gateway import shared_config
 
 if sys.version_info >= (3, 11):
@@ -49,12 +49,12 @@ def serve(dimos_dir: Path) -> None:
 
 
 def recordings_dir(dimos_dir: Path | None = None) -> Path:
-    """The configured one (a relative one is under the checkout, where launches run), else the checkout's default."""
+    """Use the collection root unless configured; relative overrides are checkout-relative."""
     dimos_dir = dimos_dir or _served
     configured = shared_config.shared_config().recordings_dir
     if configured:
         return dimos_dir / Path(str(configured)).expanduser()
-    return dimos_dir / "recordings" if (dimos_dir / ".git").exists() else STATE_DIR / "recordings"
+    return collection_recordings_dir()
 
 
 def write_atomic(path: Path, text: str) -> None:

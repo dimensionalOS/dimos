@@ -159,6 +159,7 @@ class JointTrajectoryTaskConfig:
 class _TrajectoryRun:
     trajectory: JointTrajectory
     start_time: float | None = None
+    advance_first_tick: bool = False
 
 
 class JointTrajectoryTask(BaseControlTask):
@@ -289,12 +290,18 @@ class JointTrajectoryTask(BaseControlTask):
                 # Hold the current reading, never the old jog's future target.
                 position = state.joints.get_position(joint_name)
                 if position is not None and math.isfinite(position):
-                    self._commanded_positions[joint_name] = position
+                    self._commanded_positions[joint_name] = state.joints.bound_position_command(
+                        joint_name, position
+                    )
                 del self._motions[joint_name]
                 del self._stream_deadlines[joint_name]
                 continue
             if run.start_time is None:
-                run.start_time = state.t_now
+                # Streaming segments replace their predecessor between ticks. Use
+                # this tick's velocity budget without replaying the t=0 anchor.
+                run.start_time = state.t_now - (
+                    max(0.0, state.dt) if run.advance_first_tick else 0.0
+                )
                 if run.trajectory is self._trajectory:
                     self._start_time = state.t_now
                     self._pending_start = False
@@ -308,8 +315,13 @@ class JointTrajectoryTask(BaseControlTask):
                     all_complete = False
                     continue
             max_delta = self._velocity_limits[joint_name] * max(0.0, state.dt)
-            delta = max(-max_delta, min(max_delta, desired - current))
-            commanded = current + delta
+            # Start the ramp at a sendable command even when the measured start
+            # (including the seed latched by execute()) is just outside travel.
+            current = state.joints.bound_position_command(joint_name, current)
+            delta = desired - current
+            commanded = (
+                desired if abs(delta) <= max_delta else current + math.copysign(max_delta, delta)
+            )
             self._commanded_positions[joint_name] = commanded
 
             final_position = run.trajectory.points[-1].positions[index]
@@ -417,12 +429,16 @@ class JointTrajectoryTask(BaseControlTask):
         self,
         trajectory: JointTrajectory,
         current_positions: Mapping[str, float],
+        *,
+        advance_first_tick: bool = False,
     ) -> TrajectoryExecutionResult:
         """Start executing a trajectory.
 
         Args:
             trajectory: Trajectory to execute
             current_positions: Authoritative positions from the coordinator.
+            advance_first_tick: Sample one control tick into a streaming segment
+                on its first tick. Start validation and velocity limits still apply.
 
         Returns:
             Semantic execution acceptance result.
@@ -492,7 +508,7 @@ class JointTrajectoryTask(BaseControlTask):
                 timestamp=trajectory.timestamp,
             )
 
-        run = _TrajectoryRun(trajectory)
+        run = _TrajectoryRun(trajectory, advance_first_tick=advance_first_tick)
         for index, joint_name in enumerate(trajectory.joint_names):
             self._stream_deadlines.pop(joint_name, None)
             self._motions[joint_name] = (run, index)

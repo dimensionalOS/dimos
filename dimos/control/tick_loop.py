@@ -268,6 +268,7 @@ class TickLoop:
                 snapshot.joint_velocities.update(joints.joint_velocities)
                 snapshot.joint_efforts.update(joints.joint_efforts)
                 snapshot.joint_command_interfaces.update(joints.joint_command_interfaces)
+                snapshot.joint_position_limits.update(joints.joint_position_limits)
         return snapshot
 
     def _read_all_sensors(self) -> SensorStateSnapshot:

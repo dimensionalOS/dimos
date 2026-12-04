@@ -25,7 +25,7 @@ generates its own with GraspGenX.
 
 ``hybrid_teleop_sim_collect`` is hybrid-teleop-sim plus a collection session
 (wrist camera and joint positions, recorded from launch to
-``RECORDINGS_DIR/session_xarm7_sim_<date>_<time>``) and episode marking through
+``~/.dimos/recordings/recording-YYYYMMDD-HHMMSS``) and episode marking through
 EpisodeMonitorModule's ``command`` RPC. ``--recorder.recording <path>`` names
 the session folder at launch, and the operator can rename it afterwards from
 Desktop.
@@ -33,10 +33,7 @@ Desktop.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from dimos.agents.skills.teleop_skills import TeleopSkills
-from dimos.constants import RECORDINGS_DIR
 from dimos.control.coordinator import ControlCoordinator
 from dimos.control.task import ControlTask
 from dimos.control.tasks.operator_hold_task.operator_hold_task import (
@@ -108,7 +105,7 @@ class OperatorHoldCoordinator(ControlCoordinator):
         self,
         task: ControlTask,
         task_type: str | None = None,
-        stream_bind: dict[str, str] | None = None,
+        stream_bind: dict[str, str | None] | None = None,
     ) -> bool:
         """Register a task; a hold task also sends its on/off on operator_hold_status."""
         added = super().add_task(task, task_type=task_type, stream_bind=stream_bind)
@@ -245,11 +242,7 @@ hybrid_teleop_sim = autoconnect(
 
 hybrid_teleop_sim_collect = autoconnect(
     # First, so the recorder and the episode monitor stop after what they record.
-    collect(
-        profile=_collection_profile,
-        recording=RECORDINGS_DIR / f"session_xarm7_sim_{datetime.now():%Y%m%d_%H%M%S}",
-        format="sqlite",
-    ),
+    collect(profile=_collection_profile, format="sqlite"),
     EpisodeMonitorModule.blueprint(task="Teleoperate the xArm (sim)"),
     hybrid_teleop_sim,
 )

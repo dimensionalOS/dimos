@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+from datetime import datetime
 import keyword
 from pathlib import Path
 import sys
@@ -25,6 +26,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
+from dimos.constants import collection_recordings_dir
 from dimos.core.coordination.blueprints import Blueprint, StreamRef
 from dimos.core.core import rpc
 from dimos.core.stream import In
@@ -68,8 +70,16 @@ def _validate_input_types(
     return dict(input_types)
 
 
+def _default_recording() -> Path:
+    return collection_recordings_dir() / f"recording-{datetime.now():%Y%m%d-%H%M%S}"
+
+
 class CollectionModuleConfig(RustRecorderConfig):
-    recording: Path
+    recording: Path = Field(
+        default_factory=_default_recording,
+        validate_default=True,
+        description="Session directory; defaults to ~/.dimos/recordings/recording-YYYYMMDD-HHMMSS.",
+    )
     format: Literal["mcap", "sqlite"] = "mcap"
     record_tf: bool = False
     on_existing: Literal[OnExisting.ERROR] = Field(
@@ -105,6 +115,9 @@ class CollectionModuleConfig(RustRecorderConfig):
             )
         if "store" in self.model_fields_set and self.store != store:
             raise ValueError("Collection store is derived from recording and format")
+        # Preserve the directory alongside its derived store in the sparse config
+        # sent to workers, so later validation uses the same timestamp.
+        self.model_fields_set.add("recording")
         self.store = store
         return self
 

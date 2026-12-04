@@ -70,7 +70,6 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 _CARTESIAN_COLLISION_STEP_SIZE = 0.05
-_MEASURED_LIMIT_TOLERANCE_RAD = 0.05
 
 
 class RoboPlanPlanner:
@@ -326,19 +325,19 @@ class RoboPlanPlanner:
         q = self._bounded_measured_start(space, normalized.position)
         return JointState(name=normalized.name, position=q.tolist())
 
-    @staticmethod
     def _bounded_measured_start(
-        space: JointSpace, positions: list[float] | NDArray[np.float64]
+        self, space: JointSpace, positions: list[float] | NDArray[np.float64]
     ) -> NDArray[np.float64]:
         # Clamp revolute measured-state overshoot within tolerance in the planning copy.
         q = np.array(positions, dtype=np.float64)
+        tolerance = self._config.measured_start_limit_tolerance_rad
         for i, joint in enumerate(space.coordinates):
             lo, hi = joint.lower, joint.upper
             if joint.mechanism_type != "revolute" or lo is None or hi is None:
                 continue
-            if lo - _MEASURED_LIMIT_TOLERANCE_RAD <= q[i] < lo:
+            if lo - tolerance <= q[i] < lo:
                 q[i] = lo
-            elif hi < q[i] <= hi + _MEASURED_LIMIT_TOLERANCE_RAD:
+            elif hi < q[i] <= hi + tolerance:
                 q[i] = hi
         return space.normalize_positions(q)
 

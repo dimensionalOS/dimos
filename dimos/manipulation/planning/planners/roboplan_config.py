@@ -62,6 +62,7 @@ class RoboPlanPlannerConfig(BaseConfig):
     """Configuration for scene-backed RoboPlan planning."""
 
     backend: Literal["roboplan"] = "roboplan"
+    measured_start_limit_tolerance_rad: float = Field(default=0.05, ge=0.0, allow_inf_nan=False)
     path_shortcutting: RoboPlanPathShortcuttingConfig = Field(
         default_factory=RoboPlanPathShortcuttingConfig
     )

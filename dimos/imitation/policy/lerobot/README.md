@@ -6,7 +6,7 @@ subprocess. Its LeRobot, Transformers, Torch, and NumPy versions live in the
 
 The host contract subscribes to:
 
-- `color_image: Image`
+- The `Image` ports configured in `image_features` (by default, only `color_image`)
 - `coordinator_joint_state: JointState`
 - `button_pressed: Buttons`
 - `teleop_buttons: Buttons`
@@ -31,6 +31,13 @@ policy = LeRobotPolicyModule.blueprint(
 )
 ```
 
+`image_features` maps typed input port names to full checkpoint feature keys.
+The default is `{"color_image": "observation.images.wrist"}`. The dual OpenYAM
+blueprints use `left_wrist_image`, `right_wrist_image`, and `overhead_image` for
+`observation.images.left_wrist`, `observation.images.right_wrist`, and
+`observation.images.overhead`, respectively. Every configured camera must match
+a checkpoint feature and provide its own fresh RGB frame at the configured size.
+
 The module exposes `preflight_rollout`, `start_rollout`, `stop_rollout`, and
 `rollout_status` RPCs. Preflight loads the checkpoint and processors, validates
 the control task and fresh live observations, and sends no trajectory.
@@ -38,8 +45,11 @@ the control task and fresh live observations, and sends no trajectory.
 before starting.
 The runtime rejects missing or stale observations, missing joints, non-finite
 values, incompatible checkpoint features, and malformed action chunks. Pressing the
-configured Quest button (A by default) toggles a preflighted rollout. Pressing
-either middle-finger grip stops rollout. Release both grips before explicitly
+configured Quest button toggles rollout. The generic module defaults to **A**
+with no dedicated stop buttons. Dual OpenYAM Quest rollout uses **X** to toggle;
+**Y** requests Home and stops an active rollout or cancels a pending start.
+`stop_buttons` cannot include the toggle button, even under another alias.
+Either middle-finger grip stops rollout. Release both grips before explicitly
 restarting; releasing a grip alone never resumes the policy.
 
 The runtime calls LeRobot's `predict_action_chunk()`, postprocesses the entire

@@ -17,7 +17,9 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
+import math
 from threading import Condition, Event, RLock, Thread, current_thread
 import time
 from typing import Any
@@ -53,7 +55,6 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-_IMAGE_FEATURE = "observation.images.wrist"
 _STATE_FEATURE = "observation.state"
 _ACTION_FEATURE = "action"
 
@@ -71,6 +72,7 @@ class _LoadedPolicy:
     n_action_steps: int
     action_lower: NDArray[np.float32]
     action_upper: NDArray[np.float32]
+    temporal_ensemble_coeff: float | None = None
 
 
 class LeRobotPolicyRuntime(LeRobotPolicyModule):
@@ -79,7 +81,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     _lock: RLock
     _observation_changed: Condition
     _loaded_policy: _LoadedPolicy | None
-    _latest_image: tuple[NDArray[np.uint8], float] | None
+    _latest_images: dict[str, tuple[NDArray[np.uint8], float]]
     _latest_joint_state: JointState | None
     _stop_event: Event
     _thread: Thread | None
@@ -92,7 +94,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         self._lock = RLock()
         self._observation_changed = Condition(self._lock)
         self._loaded_policy = None
-        self._latest_image = None
+        self._latest_images = {}
         self._latest_joint_state = None
         self._stop_event = Event()
         self._thread = None
@@ -100,11 +102,22 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         self._last_error = None
         self._active = False
         self._manual_control = False
+        self._button_start_pending = False
+        self._button_start_cancelled = False
 
     @rpc
     def start(self) -> None:
         super().start()
-        self.register_disposable(Disposable(self.color_image.subscribe(self._on_color_image)))
+        ports = {
+            "color_image": self.color_image,
+            "left_wrist_image": self.left_wrist_image,
+            "right_wrist_image": self.right_wrist_image,
+            "overhead_image": self.overhead_image,
+        }
+        for port, feature in self.config.image_features.items():
+            self.register_disposable(
+                Disposable(ports[port].subscribe(partial(self._on_image, feature)))
+            )
         self.register_disposable(
             Disposable(self.coordinator_joint_state.subscribe(self._on_joint_state))
         )
@@ -146,6 +159,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                     runtime_fps=self.config.fps,
                     chunk_size=loaded_policy.chunk_size,
                     n_action_steps=loaded_policy.n_action_steps,
+                    temporal_ensemble_coeff=loaded_policy.temporal_ensemble_coeff,
                 )
             with self._lock:
                 self._loaded_policy = loaded_policy
@@ -161,6 +175,9 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     @rpc
     def start_rollout(self) -> RolloutStatus:
         with self._lock:
+            if self._button_start_pending:
+                self._last_error = "Quest rollout preflight is in progress"
+                return self._status_locked()
             if self._manual_control:
                 self._last_error = "release the controller grips before starting rollout"
                 return self._status_locked()
@@ -216,20 +233,21 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             "last_error": self._last_error,
         }
 
-    def _on_color_image(self, image: Image) -> None:
+    def _on_image(self, feature: str, image: Image) -> None:
         if image.format != ImageFormat.RGB or image.data.dtype != np.uint8:
-            logger.warning("Ignoring non-uint8 RGB policy image", image=str(image))
+            logger.warning("Ignoring non-uint8 RGB policy image", feature=feature)
             return
         expected_shape = (self.config.image_height, self.config.image_width, 3)
         if image.data.shape != expected_shape:
             logger.warning(
                 "Ignoring policy image with unexpected shape",
+                feature=feature,
                 shape=image.data.shape,
                 expected=expected_shape,
             )
             return
         with self._lock:
-            self._latest_image = (np.ascontiguousarray(image.data), image.ts)
+            self._latest_images[feature] = (image.data.copy(order="C"), image.ts)
 
     def _on_joint_state(self, state: JointState) -> None:
         with self._observation_changed:
@@ -239,36 +257,78 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     def _on_teleop_buttons(self, buttons: Buttons) -> None:
         with self._observation_changed:
             self._manual_control = buttons.left_grip or buttons.right_grip
-            if self._manual_control and self._active:
-                self._stop_event.set()
-                self._observation_changed.notify_all()
+            if self._manual_control:
+                self._button_start_cancelled = True
+                if self._active:
+                    self._stop_event.set()
+                    self._observation_changed.notify_all()
 
     def _on_button_pressed(self, buttons: Buttons) -> None:
+        # Stop takes precedence even when the toggle is pressed in the same event.
+        if any(
+            bool(getattr(buttons, BUTTON_ALIASES.get(name, name)))
+            for name in self.config.stop_buttons
+        ):
+            self.stop_rollout()
+            return
         button = BUTTON_ALIASES.get(self.config.rollout_button, self.config.rollout_button)
         if not bool(getattr(buttons, button)):
             return
         with self._lock:
-            active = self._active
-        if active:
-            self.stop_rollout()
-        else:
-            self.start_rollout()
+            if self._button_start_pending:
+                # A second press cancels the pending start, not the checkpoint load.
+                self._button_start_cancelled = True
+                return
+            if not self._active:
+                if (
+                    self.config.auto_preflight_on_button
+                    and not self._manual_control
+                    and self._loaded_policy is None
+                ):
+                    self._button_start_pending = True
+                    self._button_start_cancelled = False
+                    # Keep the subscriber free to receive stop and grip events during load.
+                    Thread(
+                        target=self._preflight_and_start_from_button,
+                        name="lerobot-button-preflight",
+                        daemon=True,
+                    ).start()
+                else:
+                    self.start_rollout()
+                return
+        self.stop_rollout()
+
+    def _preflight_and_start_from_button(self) -> None:
+        status = self.preflight_rollout()
+        with self._lock:
+            self._button_start_pending = False
+            if self._button_start_cancelled:
+                return
+            if status["policy_ready"] and status["observations_ready"] and not status["last_error"]:
+                status = self.start_rollout()
+            if status["last_error"]:
+                logger.warning("Quest policy start refused", error=status["last_error"])
 
     def _snapshot_observation(
         self, now: float
-    ) -> tuple[NDArray[np.uint8], NDArray[np.float32], float]:
-        if self._latest_image is None:
-            raise RuntimeError("no camera image has been received")
-        if self._latest_joint_state is None:
-            raise RuntimeError("no coordinator joint state has been received")
-
-        image, image_ts = self._latest_image
-        state = self._latest_joint_state
+    ) -> tuple[dict[str, NDArray[np.uint8]], NDArray[np.float32], float]:
         max_age = self.config.max_observation_age_s
-        if now - image_ts > max_age:
-            raise RuntimeError(f"camera image is stale by {now - image_ts:.2f}s")
-        if now - state.ts > max_age:
-            raise RuntimeError(f"joint state is stale by {now - state.ts:.2f}s")
+        images: dict[str, NDArray[np.uint8]] = {}
+        for feature in self.config.image_features.values():
+            sample = self._latest_images.get(feature)
+            if sample is None:
+                raise RuntimeError(f"no camera image has been received for {feature}")
+            image, image_ts = sample
+            if not math.isfinite(image_ts) or now - image_ts > max_age or image_ts - now > max_age:
+                raise RuntimeError(f"camera image is stale or has an invalid timestamp: {feature}")
+            # Owned arrays are replaced, never mutated, by the callback. Inference
+            # copies before handing them to LeRobot, which may modify its inputs.
+            images[feature] = image
+        state = self._latest_joint_state
+        if state is None:
+            raise RuntimeError("no coordinator joint state has been received")
+        if not math.isfinite(state.ts) or now - state.ts > max_age or state.ts - now > max_age:
+            raise RuntimeError("joint state is stale or has an invalid timestamp")
 
         positions = dict(zip(state.name, state.position, strict=False))
         missing = [name for name in self.config.joint_names if name not in positions]
@@ -280,11 +340,23 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         )
         if not np.all(np.isfinite(vector)):
             raise RuntimeError("joint state contains non-finite positions")
-        return image.copy(), vector, state.ts
+        return images, vector, state.ts
 
     def _load_policy(self) -> _LoadedPolicy:
         register_third_party_plugins()
         policy_config = PreTrainedConfig.from_pretrained(self.config.policy_path)
+        coeff = self.config.temporal_ensemble_coeff
+        if coeff is None:
+            coeff = getattr(policy_config, "temporal_ensemble_coeff", None)
+        if coeff is not None:
+            from lerobot.policies.act.configuration_act import ACTConfig
+
+            if not isinstance(policy_config, ACTConfig):
+                raise ValueError("LeRobot temporal ensembling is only supported for ACT policies")
+            if not math.isfinite(coeff) or coeff < 0:
+                raise ValueError("temporal_ensemble_coeff must be finite and nonnegative")
+            # Apply before construction: ACT creates the native ensembler in __init__.
+            policy_config = replace(policy_config, temporal_ensemble_coeff=coeff, n_action_steps=1)
         if self.config.device is not None:
             policy_config.device = self.config.device
         if policy_config.device is None:
@@ -318,36 +390,40 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             n_action_steps=_positive_int_attribute(policy_config, "n_action_steps"),
             action_lower=action_lower,
             action_upper=action_upper,
+            temporal_ensemble_coeff=coeff,
         )
 
     def _validate_features(self, policy_config: PreTrainedConfig) -> None:
         inputs = policy_config.input_features or {}
         outputs = policy_config.output_features or {}
-        missing = {_IMAGE_FEATURE, _STATE_FEATURE} - set(inputs)
-        if missing:
+        configured_images = set(self.config.image_features.values())
+        required_images = {name for name in inputs if name.startswith("observation.images.")}
+        if required_images != configured_images:
             raise ValueError(
-                "Policy is incompatible with the DimOS single-camera runtime; "
-                f"missing input features: {sorted(missing)}"
+                "Policy camera features do not match the configured camera inputs: "
+                f"missing camera inputs={sorted(required_images - configured_images)}, "
+                f"unexpected camera inputs={sorted(configured_images - required_images)}"
             )
+        if set(inputs) != configured_images | {_STATE_FEATURE}:
+            raise ValueError(f"Policy has unsupported or missing inputs: {sorted(inputs)}")
         if _ACTION_FEATURE not in outputs:
             raise ValueError(f"Policy has no {_ACTION_FEATURE!r} output feature")
-        if getattr(policy_config, "temporal_ensemble_coeff", None) is not None:
-            raise ValueError("Policies using temporal ensembling are not supported")
 
         state_shape = tuple(inputs[_STATE_FEATURE].shape)
-        image_shape = tuple(inputs[_IMAGE_FEATURE].shape)
         action_shape = tuple(outputs[_ACTION_FEATURE].shape)
         joint_count = len(self.config.joint_names)
         expected_image_shape = (3, self.config.image_height, self.config.image_width)
-        if image_shape != expected_image_shape:
-            raise ValueError(
-                f"Policy image shape {image_shape} does not match {expected_image_shape}"
-            )
-        if not state_shape or state_shape[0] != joint_count:
+        for name in sorted(configured_images):
+            image_shape = tuple(inputs[name].shape)
+            if image_shape != expected_image_shape:
+                raise ValueError(
+                    f"Policy image shape {image_shape} for {name} does not match {expected_image_shape}"
+                )
+        if state_shape != (joint_count,):
             raise ValueError(
                 f"Policy state dimension {state_shape} does not match {joint_count} configured joints"
             )
-        if not action_shape or action_shape[0] != joint_count:
+        if action_shape != (joint_count,):
             raise ValueError(
                 f"Policy action dimension {action_shape} does not match {joint_count} configured joints"
             )
@@ -355,13 +431,13 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     def _predict(
         self,
         loaded_policy: _LoadedPolicy,
-        image: NDArray[np.uint8],
+        images: dict[str, NDArray[np.uint8]],
         state: NDArray[np.float32],
         *,
         task: str,
     ) -> NDArray[np.float32]:
         observation: RawObservation = {
-            _IMAGE_FEATURE: image,
+            **{feature: image.copy() for feature, image in images.items()},
             _STATE_FEATURE: state,
         }
         with (
@@ -377,10 +453,15 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                 robot_type=self.config.robot_type,
             )
             prepared = loaded_policy.preprocessor(prepared)
-            predict = getattr(loaded_policy.policy, "predict_action_chunk", None)
-            if not callable(predict):
-                raise TypeError("Policy does not provide predict_action_chunk()")
-            action_chunk = loaded_policy.postprocessor(predict(prepared))
+            if loaded_policy.temporal_ensemble_coeff is not None:
+                action = loaded_policy.postprocessor(loaded_policy.policy.select_action(prepared))
+                # Normalize (batch, joints) to the common trajectory input shape.
+                action_chunk = action.unsqueeze(1)
+            else:
+                predict = getattr(loaded_policy.policy, "predict_action_chunk", None)
+                if not callable(predict):
+                    raise TypeError("Policy does not provide predict_action_chunk()")
+                action_chunk = loaded_policy.postprocessor(predict(prepared))
         return np.asarray(action_chunk.to("cpu").numpy(), dtype=np.float32)
 
     def _run_rollout(self) -> None:
@@ -394,10 +475,13 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                 return
             self._reset_policy(loaded_policy)
 
+            ensembled = loaded_policy.temporal_ensemble_coeff is not None
+            period = loaded_policy.n_action_steps / self.config.fps
             while not self._stop_event.is_set():
+                step_started = time.monotonic()
                 with self._lock:
-                    image, state, state_ts = self._snapshot_observation(time.time())
-                action_chunk = self._predict(loaded_policy, image, state, task=self.config.task)
+                    images, state, state_ts = self._snapshot_observation(time.time())
+                action_chunk = self._predict(loaded_policy, images, state, task=self.config.task)
                 expected_width = len(self.config.joint_names)
                 if action_chunk.ndim != 3 or action_chunk.shape[0] != 1:
                     raise RuntimeError(
@@ -436,10 +520,15 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                 actions = bounded_actions
                 if self._stop_event.is_set():
                     break
-                result = self._control.execute_trajectory(
-                    self._trajectory(state, actions),
-                )
+                trajectory = self._trajectory(state, actions)
+                if ensembled:
+                    result = self._control.execute_trajectory(trajectory, advance_first_tick=True)
+                else:
+                    result = self._control.execute_trajectory(trajectory)
                 if result.status is TrajectoryExecutionStatus.START_STATE_MISMATCH:
+                    if ensembled:
+                        # select_action consumed a logical step that was never submitted.
+                        self._reset_policy(loaded_policy)
                     self._wait_for_newer_joint_state(state_ts)
                     continue
                 if result.status is not TrajectoryExecutionStatus.ACCEPTED:
@@ -448,7 +537,12 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                     )
                 with self._lock:
                     self._chunks_accepted += 1
-                self._stop_event.wait(loaded_policy.n_action_steps / self.config.fps)
+                # Keep the legacy chunk playback wait; ACT ensembling counts inference
+                # and submission against its single-step period, without catch-up bursts.
+                wait_s = (
+                    max(0.0, period - (time.monotonic() - step_started)) if ensembled else period
+                )
+                self._stop_event.wait(wait_s)
         except Exception as exc:
             with self._lock:
                 self._last_error = str(exc)
@@ -456,15 +550,23 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         finally:
             self._stop_event.set()
             cancellation_error = self._cancel_trajectory()
+            reset_error = None
             if loaded_policy is not None:
-                self._reset_policy(loaded_policy)
+                try:
+                    self._reset_policy(loaded_policy)
+                except Exception as exc:
+                    reset_error = f"Failed to reset LeRobot policy: {exc}"
+                    logger.exception(reset_error)
             with self._lock:
-                if cancellation_error is not None:
-                    self._last_error = (
-                        f"{self._last_error}; {cancellation_error}"
-                        if self._last_error is not None
-                        else cancellation_error
-                    )
+                if reset_error is not None and self._loaded_policy is loaded_policy:
+                    self._loaded_policy = None
+                for error in (cancellation_error, reset_error):
+                    if error is not None:
+                        self._last_error = (
+                            f"{self._last_error}; {error}"
+                            if self._last_error is not None
+                            else error
+                        )
                 self._active = False
 
     @staticmethod
@@ -476,6 +578,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     def _stop_policy(self) -> bool:
         with self._lock:
             thread = self._thread
+            self._button_start_cancelled = True
             self._stop_event.set()
             self._observation_changed.notify_all()
         if thread is not None and thread is not current_thread():
@@ -497,6 +600,9 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         state: NDArray[np.float32],
         actions: NDArray[np.float32],
     ) -> JointTrajectory:
+        # Even a single action is a timed segment, not an instantaneous target.
+        # The coordinator re-anchors replacements at its last commanded position
+        # and retains the existing per-joint velocity limits.
         zeros = [0.0] * len(self.config.joint_names)
         points = [
             TrajectoryPoint(

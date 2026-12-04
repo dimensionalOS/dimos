@@ -6,13 +6,13 @@ hand-guided collection without Quest, use the
 
 ## Record with one arm
 
-Choose new recording and dataset paths. Configure your CAN interface and wrist
-camera, then launch the collection stack:
+Configure your CAN interface and wrist camera, then launch the collection stack.
+Recordings default to `~/.dimos/recordings/recording-YYYYMMDD-HHMMSS`. Use
+`--recording <path>` to choose a different, new directory.
 
 ```bash skip
 dimos run openyam-quest-collection --daemon \
   --can-port follower_l \
-  --recorder.recording recordings/quest-001 \
   --episodes.task "pick up the cube" \
   --wrist.hardware.camera-index /dev/video0
 dimos imitation control
@@ -34,24 +34,30 @@ they do not prove acceptance by the controller or physical arrival at a target.
 
 ## Record with two arms
 
-For two arms with Quest, launch the dual collection blueprint and attach the
-same episode controls:
+For two arms with Quest, connect the left wrist, right wrist, and overhead
+cameras. Launch the dual collection blueprint and attach the same episode
+controls. Replace the example device paths with your cameras' color devices:
 
 ```bash skip
 dimos run dual-openyam-quest-collection --daemon \
-  --recorder.recording recordings/fold-001 \
   --episodes.task "fold the towel" \
   --left-can-port follower_l \
   --right-can-port follower_r \
   --left-wrist.hardware.camera-index /dev/video0 \
-  --right-wrist.hardware.camera-index /dev/video2
+  --right-wrist.hardware.camera-index /dev/video2 \
+  --overhead.hardware.camera-index /dev/video4
 dimos imitation control
 ```
 
-The dual profile uses 640x480 RGB images at 30 Hz with a 20 ms alignment
-tolerance anchored on the left wrist. Joint order is left arm joints 1-6,
-right arm joints 1-6, left gripper, right gripper. Images and measured state
-are snapshots; attempted joint commands declare `source_kind="joint_position_updates"`.
+In the dual collection blueprint, press **B** on the right controller to start
+or save a take, or **A** to discard it. Press **Y** on the left controller with
+both grips released to move both arms to their Home presets. **X** is unbound.
+
+The dual profile records 640x480 RGB images at 30 Hz from all three cameras,
+with a 50 ms alignment tolerance anchored on the left wrist. The overhead view
+is saved as `observation.images.overhead`. Joint order is left arm joints 1-6,
+right arm joints 1-6, left gripper, right gripper. Images and measured state are
+snapshots; attempted joint commands declare `source_kind="joint_position_updates"`.
 Use the [data preparation guide](/docs/capabilities/manipulation/learning/guides/prepare-and-inspect-data.md)
 with the dual recording and dataset paths. Dual-arm collection does not imply support for dual-arm rollout.
 

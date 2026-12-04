@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from datetime import datetime
 from pathlib import Path
 import sys
 from typing import Literal
@@ -264,6 +265,33 @@ def test_run_config_resolves_collection_destination(tmp_path):
         assert recorder._recording_schema.observation["images.0"].stream == "camera_0"
     finally:
         recorder.stop()
+
+
+@pytest.mark.parametrize("format,payload", [("mcap", "recording.mcap"), ("sqlite", "recording.db")])
+def test_default_recording_is_evaluated_per_parse_and_survives_worker_deployment(
+    tmp_path, monkeypatch, mocker, worker_manager, deployed_recorders, format, payload
+):
+    blueprint = collect(profile=_profile(1))
+    parser = BlueprintConfigParser(blueprint)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    clock = mocker.patch.object(recorder_module, "datetime")
+    clock.now.side_effect = [datetime(2026, 12, 3, 2, 10, 21), datetime(2026, 12, 3, 2, 10, 22)]
+    root = tmp_path / ".dimos" / "recordings"
+    args = ["--format", format] if format == "sqlite" else []
+    first = parser.parse(args, environ={}).module_kwargs("recorder")
+    second = parser.parse(args, environ={}).module_kwargs("recorder")
+    assert first["recording"] == root / "recording-20261203-021021"
+    assert second["recording"] == root / "recording-20261203-021022"
+    assert not root.exists()
+
+    [atom] = blueprint.active_blueprints
+    proxy = worker_manager.deploy(atom.module, global_config, {**atom.kwargs, **first})
+    deployed_recorders.append(proxy)
+    worker_config = proxy.get_config()
+    assert worker_config["recording"] == str(first["recording"])
+    assert worker_config["store"]["kind"] == format
+    assert worker_config["store"]["path"] == str(first["recording"] / payload)
+    assert not root.exists()
 
 
 def test_same_ports_keep_independent_dataset_projections(tmp_path):

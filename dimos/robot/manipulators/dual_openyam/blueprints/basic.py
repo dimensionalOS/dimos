@@ -32,13 +32,15 @@ from dimos.robot.manipulators.dual_openyam.connection import DualOpenYamConnecti
 _dual_openyam = dual_openyam_model_config(robot="arm")
 
 
-def dual_openyam_trajectory_task(*, priority: int = 20) -> TaskConfig:
+def dual_openyam_trajectory_task(
+    *, priority: int = 20, start_position_tolerance: float = 0.05
+) -> TaskConfig:
     return TaskConfig(
         name=JOINT_TRAJECTORY_TASK_NAME,
         type="trajectory",
         joint_names=list(_dual_openyam.joint_names),
         priority=priority,
-        params={"start_position_tolerance": 0.05},
+        params={"start_position_tolerance": start_position_tolerance},
     )
 
 

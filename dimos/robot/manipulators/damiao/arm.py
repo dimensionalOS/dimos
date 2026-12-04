@@ -322,10 +322,10 @@ class DamiaoArm:
         self._targets = dict(zip(self.joint_names, self._sample().position, strict=True))
         self._send()
 
-    def hold_arm(self, name: str) -> None:
+    def hold_arm(self, name: str) -> tuple[float, ...] | None:
         """Hold one bus's arm with its stock gains/gravity, without writing either jaw."""
         if not self.active:
-            return
+            return None
         bus = next(bus for bus in self._robot.buses if bus.name == name)
         measured = dict(zip(self.joint_names, self._sample().position, strict=True))
         for motor in bus.arm:
@@ -333,6 +333,7 @@ class DamiaoArm:
             self._gain_overrides.pop(motor.name, None)
             self._targets[motor.name] = measured[motor.name]
         self._send(only_arm=name)
+        return tuple(measured[motor.name] for motor in bus.arm)
 
     def read(self) -> ArmReading:
         """Sample every joint; while teaching or floating, also refresh the gravity torques."""

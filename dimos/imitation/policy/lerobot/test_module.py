@@ -82,6 +82,25 @@ def test_config_rejects_ambiguous_names(config: dict[str, object], message: str)
         LeRobotPolicyModuleConfig.model_validate(config)
 
 
+@pytest.mark.parametrize(
+    ("buttons", "message"),
+    [
+        ({"stop_buttons": ["Y", "NOPE"]}, "unknown Quest button 'NOPE'"),
+        ({"stop_buttons": ["right_primary"]}, "must not contain the rollout_button"),
+        ({"rollout_button": "X", "stop_buttons": ["X"]}, "must not contain the rollout_button"),
+        (
+            {"rollout_button": "left_secondary", "stop_buttons": ["Y"]},
+            "must not contain the rollout_button",
+        ),
+    ],
+)
+def test_config_rejects_invalid_stop_buttons(buttons: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        LeRobotPolicyModuleConfig.model_validate(
+            {"policy_path": "checkpoint", "task": "test", "joint_names": ["joint"], **buttons}
+        )
+
+
 def test_existing_relative_checkpoint_is_resolved_before_isolation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -96,3 +115,35 @@ def test_existing_relative_checkpoint_is_resolved_before_isolation(
     )
 
     assert config.policy_path == str(checkpoint)
+
+
+@pytest.mark.parametrize(
+    "features",
+    [
+        {},
+        {"unbound": "observation.images.wrist"},
+        {"color_image": "observation.state"},
+        {"color_image": "observation.images.wrist", "left_wrist_image": "observation.images.wrist"},
+    ],
+)
+def test_camera_mapping_must_be_unambiguous(features: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="image_features"):
+        LeRobotPolicyModuleConfig.model_validate(
+            {
+                "policy_path": "checkpoint",
+                "task": "test task",
+                "joint_names": ["joint"],
+                "image_features": features,
+            }
+        )
+
+
+@pytest.mark.parametrize("invalid_coeff", [-0.01, float("nan"), float("inf"), float("-inf")])
+def test_temporal_ensemble_config_rejects_invalid_coefficients(invalid_coeff: float) -> None:
+    with pytest.raises(ValueError, match="temporal_ensemble_coeff"):
+        LeRobotPolicyModuleConfig(
+            policy_path="checkpoint/default",
+            task="pick",
+            joint_names=["joint"],
+            temporal_ensemble_coeff=invalid_coeff,
+        )

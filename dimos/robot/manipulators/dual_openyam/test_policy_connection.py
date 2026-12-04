@@ -24,9 +24,13 @@ from scipy.spatial.transform import Rotation
 
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.policy_tracker import load_actor
+from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionStatus
 from dimos.core.global_config import global_config
 from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
+from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.robot.manipulators.damiao import arm as device
 from dimos.robot.manipulators.damiao.arm import DamiaoArm
 from dimos.robot.manipulators.damiao.damiao_blueprint import (
@@ -56,6 +60,13 @@ def test_policy_configuration():
     assert config.use_rl_policy is True
     assert config.model_uri == OPENYAM_POLICY_MODEL_URI
     assert config.model_sha256 == OPENYAM_POLICY_MODEL_SHA256
+    with pytest.raises(ValueError, match="requires the OpenYAM RL policy"):
+        DualOpenYamConnectionConfig(
+            left_can_port="left",
+            right_can_port="right",
+            require_pose_policy=True,
+            use_rl_policy=False,
+        )
     with pytest.raises(ValueError, match="Cannot override"):
         DualOpenYamConnectionConfig(
             left_can_port="left", right_can_port="right", model_sha256="wrong"
@@ -120,6 +131,13 @@ def rig(mocker, request):
 
     load = mocker.patch("dimos.control.policy_tracker.load_actor", side_effect=loader)
     commands, feedback = LocalTransport(), LocalTransport()
+    ee = [LocalTransport(), LocalTransport()]
+    recorded = LocalTransport()
+    records = []
+    recorded.subscribe(records.append)
+    for side, transport in zip(("left", "right"), ee, strict=True):
+        connection.set_transport(f"{side}_ee_pose_command", transport)
+    connection.set_transport("policy_joint_command", recorded)
     connection.set_transport("position_command", commands)
     connection.set_transport("joint_state", feedback)
 
@@ -158,6 +176,8 @@ def rig(mocker, request):
             release=release,
             commands=commands,
             feedback=feedback,
+            ee=ee,
+            records=records,
         )
     finally:
         release.set()
@@ -448,5 +468,306 @@ def test_coordinator_estop_silences_commands_until_connection_deadman(rig, mocke
         for i, arm in enumerate(rig.motors):
             assert arm.mit_control.call_count == 2
             np.testing.assert_array_equal(arm.mit_control.call_args.args[0][:, 2], _Q[i])
+    finally:
+        coordinator.stop()
+
+
+@pytest.mark.parametrize("rig", [{"require_pose_policy": True}], indirect=True)
+def test_dual_pose_priority_and_recorded_actions(rig):
+    def actor(index):
+        return lambda obs: np.asarray([_Q[index]], dtype=np.float32) + np.float32(0.01)
+
+    rig.actors[:] = [actor(0), actor(1)]
+    assert rig.records[-1].name == _NAMES
+    for index in (0, 1):
+        xyz = (0.35 + 0.03 * index, 0.05, 0.25)
+        pose = PoseStamped(
+            ts=rig.clock.wall, frame_id="base", position=xyz, orientation=(0, 0, 0, 1)
+        )
+        rig.ee[index].publish(pose)
+        wait_until(lambda index=index: rig.motors[index].mit_control.call_count == 1, timeout=1)
+        if index == 0:
+            rig.motors[1].mit_control.assert_not_called()
+        np.testing.assert_allclose(rig.logs[index][-1][0, -14:-7], (*xyz, 1, 0, 0, 0))
+        np.testing.assert_array_equal(rig.logs[index][-1][0, -7:], np.zeros(7))
+        # Main's competing scalar release hold must not replace the Cartesian goal.
+        rig.send([*range(6 * index, 6 * index + 6), 12 + index], [*_Q[index], 0.7])
+        assert type(rig.connection._policy_sides[index].goal).__name__ == "PoseGoal"
+        np.testing.assert_allclose(
+            rig.records[-1].position[6 * index : 6 * index + 6], np.asarray(_Q[index]) + 0.01
+        )
+        assert rig.records[-1].position[12 + index] == 0.7
+
+
+@pytest.mark.parametrize(
+    "rig,overshoot,rollout",
+    [
+        ({"require_pose_policy": True}, False, False),
+        ({"require_pose_policy": True}, False, True),
+        ({"require_pose_policy": True}, True, False),
+        pytest.param(
+            {"require_pose_policy": True, "model_uri": OPENYAM_POLICY_MODEL_URI},
+            False,
+            False,
+            marks=pytest.mark.self_hosted,
+        ),
+    ],
+    indirect=["rig"],
+)
+def test_quest_tick_routes_both_actor_tcp_goals(rig, mocker, overshoot, rollout):
+    from dimos.control import connection_source, coordinator as coordinator_module, tick_loop
+    from dimos.control.tasks import pose_target_ik
+    from dimos.msgs.std_msgs.Float32 import Float32
+    from dimos.msgs.trajectory_msgs.TrajectoryStatus import TrajectoryState
+    from dimos.robot.manipulators.dual_openyam.blueprints.learning_collection import (
+        dual_openyam_quest_collection,
+    )
+    from dimos.robot.manipulators.dual_openyam.blueprints.learning_rollout import (
+        dual_openyam_lerobot_quest_rollout,
+    )
+    from dimos.teleop.webxr.controller_types import Buttons
+
+    mocker.patch.object(tick_loop.TickLoop, "_loop")
+    clock = SimpleNamespace(
+        time=lambda: rig.clock.wall,
+        monotonic=lambda: rig.clock.mono,
+        perf_counter=lambda: rig.clock.mono,
+    )
+    for module in (connection_source, coordinator_module, tick_loop, pose_target_ik):
+        mocker.patch.object(module, "time", clock)
+    warnings = mocker.spy(coordinator_module.logger, "warning")
+    tick_errors = mocker.spy(tick_loop.logger, "error")
+    blueprint = (
+        dual_openyam_lerobot_quest_rollout if rollout else dual_openyam_quest_collection
+    ).solidify()
+    [atom] = [atom for atom in blueprint.active_blueprints if atom.name == "ControlCoordinator"]
+    coordinator = atom.module(**atom.kwargs)
+    buttons, left, right = LocalTransport(), LocalTransport(), LocalTransport()
+    left_jaw, right_jaw, commanded = LocalTransport(), LocalTransport(), LocalTransport()
+    task_packets = []
+    commanded.subscribe(task_packets.append)
+    for port, transport in {
+        "arm_position_command": rig.commands,
+        "arm_joint_state": rig.feedback,
+        "left_ee_pose_command": rig.ee[0],
+        "right_ee_pose_command": rig.ee[1],
+        "teleop_buttons": buttons,
+        "left_gripper_command": left_jaw,
+        "right_gripper_command": right_jaw,
+        "coordinator_joint_command": commanded,
+        "joint_command": LocalTransport(),
+        "left_cartesian_command": left,
+        "right_cartesian_command": right,
+    }.items():
+        coordinator.set_transport(port, transport)
+    feedback_q = [list(q) for q in _Q]
+    if overshoot:
+        feedback_q[0][3] = 1.6515983825436784
+        rig.motors[0].positions.return_value = np.array(feedback_q[0])
+    rig.actors[:] = [lambda obs: obs[:, 285:291].copy()] * 2
+    try:
+        coordinator.start()
+        assert not coordinator.task_invoke("operator_hold", "get_status").on
+        for side in ("left", "right"):
+            assert [
+                task.name for task, _, _ in coordinator._routes[f"{side}_cartesian_command"]
+            ] == [f"teleop_dual_openyam_{side}"]
+        assert not any(
+            "Port already has a 'direct' task" in str(call) for call in warnings.call_args_list
+        )
+
+        def publish_feedback():
+            reading = rig.poll()
+            rig.feedback.publish(
+                JointState(
+                    ts=rig.clock.wall,
+                    name=_NAMES,
+                    position=reading.position,
+                    velocity=reading.velocity,
+                )
+            )
+            return reading
+
+        reading = publish_feedback()
+        packets = []
+        rig.commands.subscribe(packets.append)
+
+        def left_elbow_target():
+            packet = packets[-1]
+            return packet.position[packet.name.index("arm/left_joint4")]
+
+        if rollout:
+            coordinator._tick_loop._tick()  # Consume the initial feedback before admitting a plan.
+            rig.advance(0.01)
+            rig.poll()
+            start = [*feedback_q[0], *feedback_q[1], *reading.position[12:]]
+            plan = JointTrajectory(
+                joint_names=_NAMES,
+                points=[
+                    TrajectoryPoint(positions=start, velocities=[0.0] * 14),
+                    TrajectoryPoint(time_from_start=1.0, positions=start, velocities=[0.0] * 14),
+                ],
+            )
+            assert coordinator.execute_trajectory(plan).status is TrajectoryExecutionStatus.ACCEPTED
+            coordinator._tick_loop._tick()
+            wait_until(lambda: all(m.mit_control.called for m in rig.motors), timeout=1)
+            assert all(isinstance(s.goal, driver.JointGoal) for s in rig.connection._policy_sides)
+            rig.advance(0.01)
+            rig.poll()
+
+        def trajectory_state():
+            return coordinator.task_invoke("joint_trajectory", "get_status", {"t_now": None}).state
+
+        grip = Buttons()
+        grip.left_grip = grip.right_grip = True
+        buttons.publish(grip)
+        if rollout:
+            # Jaw commands alone must preempt the trajectory, before either pose arrives.
+            left_jaw.publish(Float32(data=0.25))
+            right_jaw.publish(Float32(data=0.75))
+            coordinator._tick_loop._tick()
+            assert trajectory_state() is TrajectoryState.ABORTED
+            for jaw, opening in zip(rig.jaws, (0.25, 0.75), strict=True):
+                jaw.set_opening.assert_called_with(pytest.approx(opening))
+            rig.advance(0.01)
+            rig.poll()
+
+        mit_counts = [motor.mit_control.call_count for motor in rig.motors]
+        left.publish(PoseStamped(position=(0.1, 0.0, 0.0)))
+        right.publish(PoseStamped(position=(0.2, 0.0, 0.0)))
+        records_before_tick = len(rig.records)
+        coordinator._tick_loop._tick()
+        wait_until(
+            lambda: all(
+                motor.mit_control.call_count > before
+                for motor, before in zip(rig.motors, mit_counts, strict=True)
+            ),
+            timeout=1,
+        )
+        for index, config in enumerate(rig.configs):
+            goal = rig.connection._policy_sides[index].goal
+            assert isinstance(goal, driver.PoseGoal)
+            np.testing.assert_allclose(goal.target, config.fk(tuple(feedback_q[index])), atol=1e-7)
+            np.testing.assert_array_equal(rig.logs[index][-1][0, -7:], np.zeros(7))
+        if rollout:
+            assert trajectory_state() is TrajectoryState.ABORTED
+            buttons.publish(Buttons())
+            rig.advance(0.11)
+            publish_feedback()
+            assert not any(s.goal for s in rig.connection._policy_sides)
+            coordinator._tick_loop._tick()
+            assert trajectory_state() is TrajectoryState.ABORTED
+            # Expiry must leave an idle hold at the manual target, not an open command.
+            rig.advance(0.15)
+            for jaw in rig.jaws:
+                jaw.set_opening.reset_mock()
+            reading = publish_feedback()  # Fake measurements are still at 0.5 opening.
+            before_idle = len(task_packets)
+            coordinator._tick_loop._tick()
+            idle_joints = {name for packet in task_packets[before_idle:] for name in packet.name}
+            for jaw, opening in zip(rig.jaws, (0.25, 0.75), strict=True):
+                jaw.set_opening.assert_called_once_with(pytest.approx(opening))
+
+            rig.actors[:] = [lambda obs: obs[:, -7:-1].copy()] * 2
+            start = list(reading.position)
+            end = start.copy()
+            for index, delta in ((0, 0.02), (6, -0.02), (12, 0.02), (13, -0.02)):
+                end[index] += delta
+            resumed = JointTrajectory(
+                joint_names=_NAMES,
+                points=[
+                    TrajectoryPoint(positions=start, velocities=[0.0] * 14),
+                    TrajectoryPoint(time_from_start=0.5, positions=end, velocities=[0.0] * 14),
+                ],
+            )
+            assert (
+                coordinator.execute_trajectory(resumed).status is TrajectoryExecutionStatus.ACCEPTED
+            )
+            rig.advance(0.01)
+            publish_feedback()
+            coordinator._tick_loop._tick()
+            assert trajectory_state() is TrajectoryState.EXECUTING
+            assert not set(_NAMES[12:]).intersection(idle_joints)
+
+            for _ in range(6):
+                rig.advance(0.1)
+                publish_feedback()
+                coordinator._tick_loop._tick()
+                assert trajectory_state() in (TrajectoryState.EXECUTING, TrajectoryState.COMPLETED)
+            assert trajectory_state() is TrajectoryState.COMPLETED
+            packet = task_packets[-1]
+            assert dict(zip(packet.name, packet.position, strict=True)) == pytest.approx(
+                dict(zip(_NAMES, end, strict=True))
+            )
+            arm_targets = (end[:6], end[6:12])
+            for state, target in zip(rig.connection._policy_sides, arm_targets, strict=True):
+                assert isinstance(state.goal, driver.JointGoal)
+                assert state.goal.target == pytest.approx(target)
+            wait_until(
+                lambda: all(
+                    np.allclose(motor.mit_control.call_args.args[0][:, 2], target)
+                    for motor, target in zip(rig.motors, arm_targets, strict=True)
+                ),
+                timeout=1,
+            )
+            for jaw, opening in zip(rig.jaws, end[12:], strict=True):
+                jaw.set_opening.assert_called_with(pytest.approx(opening))
+        if overshoot:
+            assert left_elbow_target() == 1.5708
+            # The actor sees the raw feedback and its MIT setpoint is not the
+            # bounded scalar hold. Match the actor's float32 output exactly.
+            q_des = float(np.float32(feedback_q[0][3]))
+            assert rig.logs[0][0][0, 288] == q_des
+            wait_until(
+                lambda: len(rig.records) > records_before_tick
+                and rig.records[-1].position[3] == q_des,
+                timeout=1,
+            )
+            assert rig.motors[0].mit_control.call_args.args[0][3, 2] == q_des
+            assert coordinator.get_joint_positions()["arm/left_joint4"] == feedback_q[0][3]
+            # The next actor output pulls the joint back in while feedback is still overshot.
+            rig.actors[0] = lambda _: np.array([_Q[0]], dtype=np.float32)
+            rig.advance(0.01)
+            rig.poll()
+            recovered_q_des = float(np.float32(_Q[0][3]))
+            wait_until(lambda: rig.records[-1].position[3] == recovered_q_des, timeout=1)
+            assert rig.motors[0].mit_control.call_args.args[0][3, 2] == recovered_q_des
+            assert rig.logs[0][-1][0, 300] == q_des  # Previous issued joint4 setpoint.
+
+            buttons.publish(Buttons())
+            rig.advance(0.11)
+            rig.poll()
+            coordinator._tick_loop._tick()
+            assert left_elbow_target() == 1.5708
+            coordinator.task_invoke("operator_hold", "request", {"route": "manual"})
+            coordinator._tick_loop._tick()
+            assert left_elbow_target() == 1.5708
+            coordinator.task_invoke("operator_hold", "acknowledge")
+
+            # Use the same bounded start a Home plan produces. The execution
+            # ramp must not seed its outgoing commands with the raw overshoot.
+            start = [*feedback_q[0], *feedback_q[1]]
+            start[3] = 1.5708
+            plan = JointTrajectory(
+                joint_names=_NAMES[:12],
+                points=[
+                    TrajectoryPoint(positions=start, velocities=[0.0] * 12),
+                    TrajectoryPoint(
+                        time_from_start=1.0, positions=[*_Q[0], *_Q[1]], velocities=[0.0] * 12
+                    ),
+                ],
+            )
+            assert coordinator.execute_trajectory(plan).status is TrajectoryExecutionStatus.ACCEPTED
+            coordinator._tick_loop._tick()
+            assert left_elbow_target() == 1.5708
+            rig.advance(0.01)
+            coordinator._tick_loop._tick()
+            assert _Q[0][3] < left_elbow_target() < 1.5708
+        assert not tick_errors.called
+        assert coordinator.set_estop(True)
+        coordinator._tick_loop._tick()
+        rig.advance(0.11)
+        rig.poll()
+        assert not any(state.goal for state in rig.connection._policy_sides)
     finally:
         coordinator.stop()

@@ -18,6 +18,8 @@ from typing import Any, cast
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.control import coordinator as coordinator_module
+from dimos.control.tasks.operator_hold_task.operator_hold_task import OperatorHoldStatus
 from dimos.control.tasks.teleop_ik_task.teleop_ik_task import TeleopIKTask
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import Blueprint
@@ -69,6 +71,7 @@ def test_mock_webxr_grip_engages_only_its_own_arm(
     mocker: MockerFixture, tmp_path: Path, engaged: str
 ) -> None:
     kwargs = _module_kwargs(teleop_webxr_dual_openyam.solidify(), DamiaoTeleopCoordinator)
+    warning = mocker.spy(coordinator_module.logger, "warning")
     mocker.patch.object(DualOpenYamPinkPoseTargetSolver, "_validate_frame_targets")
     mocker.patch.object(
         DualOpenYamPinkPoseTargetSolver,
@@ -88,6 +91,15 @@ def test_mock_webxr_grip_engages_only_its_own_arm(
     coordinator = DamiaoTeleopCoordinator(publish_joint_state=False, **kwargs)
 
     with mock_connection_rig(DualOpenYamConnection, coordinator, tmp_path=tmp_path) as rig:
+        assert not any(
+            "Port already has a 'direct' task" in call.args[0] for call in warning.call_args_list
+        )
+        for side, config in _dual_openyam_webxr_tasks.items():
+            assert [
+                task.name for task, _, _ in coordinator._routes[f"{side}_cartesian_command"]
+            ] == [config.name]
+        status = coordinator.task_invoke("operator_hold", "get_status")
+        assert isinstance(status, OperatorHoldStatus) and not status.on
         for side, config in _dual_openyam_webxr_tasks.items():
             task = cast("TeleopIKTask", coordinator._tasks[config.name])
             assert set(task.claim().joints) == {
@@ -117,3 +129,14 @@ def test_mock_webxr_grip_engages_only_its_own_arm(
         assert [positions["arm/left_gripper"], positions["arm/right_gripper"]] == pytest.approx(
             [0.75, 0.25], abs=0.01
         )
+
+        held = coordinator.task_invoke(
+            "operator_hold", "request", {"route": "manual", "reason": "test hold"}
+        )
+        assert isinstance(held, OperatorHoldStatus) and held.on
+        rig.inputs["left_gripper_command"].broadcast(None, Float32(data=0.1))
+        rig.inputs["right_gripper_command"].broadcast(None, Float32(data=0.9))
+        rig.tick()
+        assert rig.positions == pytest.approx(positions)
+        acknowledged = coordinator.task_invoke("operator_hold", "acknowledge")
+        assert isinstance(acknowledged, OperatorHoldStatus) and not acknowledged.on

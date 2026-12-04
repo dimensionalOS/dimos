@@ -25,12 +25,13 @@ Support the arm before stopping the runtime.
 
 ## 2. Start the teaching stack
 
-Choose a new recording directory and a task description for the demonstration:
+Choose a task description for the demonstration. Recordings default to
+`~/.dimos/recordings/recording-YYYYMMDD-HHMMSS`; use `--recording <path>` to
+choose a different, new directory.
 
 ```bash skip
 dimos run openyam-teach-collection --daemon \
   --can-port follower_l \
-  --recorder.recording recordings/session-001 \
   --episodes.task "pick up the cube" \
   --wrist.hardware.camera-index /dev/video0
 
@@ -67,11 +68,13 @@ The recording directory contains `schema.json` and `recording.mcap`.
 
 ## 5. Prepare and view the dataset
 
-Inspect the recording, export saved episodes, and inspect the result:
+Inspect the recording, export saved episodes, and inspect the result. Substitute
+its actual timestamp in the path below:
 
 ```bash skip
-dimos imitation inspect recordings/session-001
-dimos imitation prepare recordings/session-001 --output datasets/session-001
+recording="$HOME/.dimos/recordings/recording-YYYYMMDD-HHMMSS"
+dimos imitation inspect "$recording"
+dimos imitation prepare "$recording" --output datasets/session-001
 dimos imitation inspect datasets/session-001
 ```
 

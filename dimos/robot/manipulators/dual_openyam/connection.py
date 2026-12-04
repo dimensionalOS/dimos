@@ -12,17 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Dual OpenYAM connection with independent joint-reference tracking on each bus."""
+"""Dual OpenYAM connection with independent Cartesian and joint-reference tracking on each bus."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from functools import partial
 import time
 from typing import Any
 import uuid
 
 from pydantic import model_validator
+from reactivex.disposable import Disposable
 from typing_extensions import Self
 
 from dimos.control.connection.connection_module import Values
@@ -36,11 +38,15 @@ from dimos.control.policy_tracker import (
     JointGoal,
     PolicyTracker,
     PolicyTrackerConfig,
+    PoseGoal,
     Vector,
     bounded,
+    validate_pose_target,
 )
 from dimos.core.core import rpc
+from dimos.core.stream import In, Out
 from dimos.manipulation.planning.kinematics.pinocchio_ik import PinocchioFK
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.damiao.arm import ArmReading, DamiaoArm
 from dimos.robot.manipulators.damiao.connection import DamiaoConnection, DamiaoConnectionConfig
@@ -52,7 +58,11 @@ from dimos.robot.manipulators.openyam.config import (
     OPENYAM_POLICY_MODEL_URI,
     OPENYAM_POLICY_TCP,
 )
-from dimos.robot.manipulators.openyam.connection import REFERENCE_TIMEOUT, OpenYamPolicyArm
+from dimos.robot.manipulators.openyam.connection import (
+    OPENYAM_MEASURED_LIMIT_TOLERANCE,
+    REFERENCE_TIMEOUT,
+    OpenYamPolicyArm,
+)
 from dimos.robot.manipulators.openyam.joints import OPENYAM_ARM_JOINTS
 
 
@@ -61,6 +71,7 @@ class DualOpenYamConnectionConfig(DamiaoConnectionConfig):
     left_can_port: str
     right_can_port: str
     use_rl_policy: bool = True
+    require_pose_policy: bool = False
     model_uri: str = OPENYAM_POLICY_MODEL_URI
     model_sha256: str | None = None
 
@@ -71,6 +82,10 @@ class DualOpenYamConnectionConfig(DamiaoConnectionConfig):
             raise ValueError("CAN selector must not be empty")
         if self.left_can_port == self.right_can_port:
             raise ValueError("Dual OpenYAM requires distinct CAN selectors")
+        if self.require_pose_policy and (
+            not self.use_rl_policy or self.teach or self.config_writes
+        ):
+            raise ValueError("Direct pose collection requires the OpenYAM RL policy")
         if self.model is None:
             self.model = DUAL_OPENYAM.model
         if self.model_uri == OPENYAM_POLICY_MODEL_URI:
@@ -93,19 +108,24 @@ class _PolicySide:
     bounds: Bounds
     tracker: PolicyTracker | None = None
     sample: ArmSample | None = None
-    goal: JointGoal | None = None
+    goal: Goal | None = None
+    last_pose_stamp: float = float("-inf")
     write_until: float = float("inf")
     last_arm_stamp: float = float("-inf")
     last_jaw_stamp: float = float("-inf")
 
 
 class DualOpenYamConnection(DamiaoConnection):
-    """Track six-joint references per arm; each jaw remains a stock opening command.
+    """Track Cartesian or six-joint references per arm with stock jaw commands.
 
-    The coordinator still owns scalar arbitration and records its joint targets.
+    A live Cartesian goal takes priority over scalar release holds.
     Policy inference and reference expiry are independent per side; a failure of
     the shared device/feedback boundary still fails closed for the entire robot.
     """
+
+    left_ee_pose_command: In[PoseStamped]
+    right_ee_pose_command: In[PoseStamped]
+    policy_joint_command: Out[JointState]
 
     config: DualOpenYamConnectionConfig
     robot = DUAL_OPENYAM
@@ -113,6 +133,7 @@ class DualOpenYamConnection(DamiaoConnection):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._policy_sides: list[_PolicySide] = []
+        self._recorded_targets: dict[str, float] = {}
 
     @property
     def _uses_policy(self) -> bool:
@@ -171,6 +192,7 @@ class DualOpenYamConnection(DamiaoConnection):
                     fk=lambda q: fk.xyz_wxyz(q, OPENYAM_POLICY_TCP),
                     model_uri=self.config.model_uri,
                     expected_sha256=self.config.model_sha256,
+                    measured_limit_tolerance=OPENYAM_MEASURED_LIMIT_TOLERANCE,
                 ),
                 partial(self._prepare_policy, state),
                 partial(self._submit_policy, state),
@@ -184,12 +206,23 @@ class DualOpenYamConnection(DamiaoConnection):
             return
         if self._policy_sides or self._stopping:
             raise RuntimeError("construct a fresh Dual OpenYAM connection to restart")
+        pose_streams = (self.left_ee_pose_command, self.right_ee_pose_command)
+        if self.config.require_pose_policy and any(
+            stream.transport is None for stream in pose_streams
+        ):
+            raise ValueError("Direct pose collection requires both end-effector command streams")
         try:
             self._start_trackers()
+            for state, stream in zip(self._policy_sides, pose_streams, strict=True):
+                if stream.transport is not None:
+                    self.register_disposable(
+                        Disposable(stream.subscribe(partial(self._on_ee_pose, state)))
+                    )
+            super().start()
         except Exception:
-            self.stop()
+            if not self._stopping:
+                self.stop()
             raise
-        super().start()
 
     @rpc
     def stop(self) -> None:
@@ -217,6 +250,40 @@ class DualOpenYamConnection(DamiaoConnection):
         # for one arm or jaw may not extend the other arm's write authority.
         if not self._uses_policy:
             super()._arm_deadman(seq)
+
+    def _on_ee_pose(self, state: _PolicySide, msg: PoseStamped) -> None:
+        p, r = msg.position, msg.orientation
+        target = (p.x, p.y, p.z, r.w, r.x, r.y, r.z)
+        with self._hardware_lock:
+            now = time.monotonic()
+            age = time.time() - msg.ts
+            timeout = min(REFERENCE_TIMEOUT, self.config.deadman_timeout_s)
+            if (
+                not self._policy_ready
+                or not 0 <= age < timeout
+                or msg.ts <= state.last_pose_stamp
+                or msg.frame_id != OPENYAM.base_link
+            ):
+                return
+            try:
+                validate_pose_target(target)
+            except ValueError as error:
+                self._report(str(error), rejection=True)
+                return
+            self._expire(state, now)
+            if not self._policy_ready:
+                return
+            state.last_pose_stamp = msg.ts
+            self._offer_goal(state, PoseGoal("", now - age, now - age + timeout, target))
+            self._note_command_locked()
+
+    def _offer_goal(self, state: _PolicySide, goal: Goal) -> None:
+        old = state.goal
+        session = old.session if old is not None and type(old) is type(goal) else uuid.uuid4().hex
+        history = (old.history_session or old.session) if old is not None else session
+        state.goal = replace(goal, session=session, history_session=history)
+        assert state.tracker is not None
+        state.tracker.offer(state.goal)
 
     def _on_position(self, msg: JointState) -> None:
         if not self._uses_policy:
@@ -269,21 +336,19 @@ class DualOpenYamConnection(DamiaoConnection):
             self._expire(state, time.monotonic())
             if not self._policy_ready or time.monotonic() >= deadline:
                 break
-            if (stamp is None or stamp > state.last_arm_stamp) and any(
-                key in values for key in state.keys
+            if (
+                not isinstance(state.goal, PoseGoal)
+                and (stamp is None or stamp > max(state.last_arm_stamp, state.last_pose_stamp))
+                and any(key in values for key in state.keys)
             ):
                 if not all(key in values for key in state.keys):
                     self._report(f"{state.bus} policy requires all six joints", rejection=True)
                 else:
                     target = tuple(values[key] for key in state.keys)
                     if bounded(target, state.bounds):
-                        goal = state.goal
-                        session = goal.session if goal is not None else uuid.uuid4().hex
-                        state.goal = JointGoal(session, issued_at, deadline, target)
+                        self._offer_goal(state, JointGoal("", issued_at, deadline, target))
                         if stamp is not None:
                             state.last_arm_stamp = stamp
-                        assert state.tracker is not None
-                        state.tracker.offer(state.goal)
                         accepted = True
                     else:
                         self._report(f"out-of-range {state.bus} reference", rejection=True)
@@ -300,6 +365,7 @@ class DualOpenYamConnection(DamiaoConnection):
                     self._report(f"{state.jaw} write failed: {type(error).__name__}: {error}")
                     self._hold_policy_side(state)
                 else:
+                    self._record_targets((state.jaw,), (values[state.jaw_key],))
                     accepted = True
         return accepted
 
@@ -341,7 +407,23 @@ class DualOpenYamConnection(DamiaoConnection):
                 return False
             state.write_until = goal.deadline
             arm.submit_policy(q_des, bus=state.bus)
+            self._record_targets(self.robot.arm_joint_names[state.state_slice], q_des)
             return True
+
+    def _record_targets(self, names: Sequence[str], values: Sequence[float]) -> None:
+        if not self.config.require_pose_policy:
+            return
+        self._recorded_targets.update(zip(names, values, strict=True))
+        try:
+            self.policy_joint_command.publish(
+                JointState(
+                    ts=time.time(),
+                    name=[f"{self.config.source}/{name}" for name in self.robot.joint_names],
+                    position=[self._recorded_targets[name] for name in self.robot.joint_names],
+                )
+            )
+        except Exception as error:
+            self._report(f"Failed to publish policy command for recording: {error}")
 
     def _hold_policy_side(self, state: _PolicySide) -> None:
         state.goal = None
@@ -349,7 +431,9 @@ class DualOpenYamConnection(DamiaoConnection):
         arm = self._arm
         if self._policy_ready and arm is not None:
             try:
-                arm.hold_arm(state.bus)
+                target = arm.hold_arm(state.bus)
+                if target is not None:
+                    self._record_targets(self.robot.arm_joint_names[state.state_slice], target)
             except Exception as error:
                 self._feedback_failed(error)
 
@@ -388,6 +472,8 @@ class DualOpenYamConnection(DamiaoConnection):
     def _read_state(self) -> ArmReading:
         at = time.monotonic()
         reading = super()._read_state()
+        if self.config.require_pose_policy and not self._recorded_targets:
+            self._record_targets(self.robot.joint_names, reading.position)
         for state in self._policy_sides:
             self._expire(state, time.monotonic())
             if not self._policy_ready:

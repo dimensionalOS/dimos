@@ -90,6 +90,8 @@ class WebXRTeleopConfig(ModuleConfig):
     body_tracking_mode: BodyTrackingMode = "off"
     # Quest button (e.g. "B") whose press moves ArmTeleopModule's arms to the zero joint pose.
     zero_button: str | None = None
+    # Quest button that plans a move to the configured Home presets.
+    home_button: str | None = None
 
 
 _Config = TypeVar("_Config", bound=WebXRTeleopConfig)
@@ -709,12 +711,12 @@ class WebXRTeleopModule(Module):
                 released |= mask
         if pressed:
             self.button_pressed.publish(Buttons(pressed))
-            self._on_buttons_pressed(Buttons(pressed))
+            self._on_buttons_pressed(Buttons(pressed), buttons)
         if released:
             self.button_released.publish(Buttons(released))
 
-    def _on_buttons_pressed(self, pressed: Buttons) -> None:
-        """Override to react to debounced button presses."""
+    def _on_buttons_pressed(self, pressed: Buttons, held: Buttons) -> None:
+        """React to debounced presses with the current raw button state."""
 
     def _release_all_buttons(self) -> None:
         """Emit release edges without debounce when input ownership disappears."""
