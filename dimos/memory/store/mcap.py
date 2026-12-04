@@ -471,6 +471,13 @@ class McapStore(Store):
         """Stream names two topics fold to (name -> error), left out of :meth:`list_streams`."""
         return dict(self._ambiguous)
 
+    def pose_counts(self) -> dict[str, int]:
+        """Zero for every stream: the mcap reader attaches no poses."""
+        return dict.fromkeys(self.list_streams(), 0)
+
+    def raw_schemas(self) -> dict[str, str | None]:
+        return dict(self._raw)
+
     def summary(self) -> str:
         """Base summary, tagging codecless streams with ``[raw bytes: <schema>]``."""
         lines = []
