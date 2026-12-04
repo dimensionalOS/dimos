@@ -29,9 +29,8 @@ from dimos.robot.external_blueprints import (
 all_names = sorted(set(all_blueprints.keys()) | set(all_modules.keys()))
 
 # Optional dependencies that are allowed to be missing
-OPTIONAL_DEPENDENCIES = {"pyzed", "geometry_msgs", "turbojpeg"}
+OPTIONAL_DEPENDENCIES = {"pyzed", "geometry_msgs"}
 OPTIONAL_ERROR_SUBSTRINGS = {
-    "Unable to locate turbojpeg library automatically",
     "ZED SDK not installed",
     "Descriptors cannot be created directly",
     # cockpit() blueprints without the [web] extra installed.

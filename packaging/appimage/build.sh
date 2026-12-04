@@ -41,7 +41,7 @@ case "$ARCH" in
     readonly RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     # Libraries the Python packages load that a stock Ubuntu desktop does not have.
     # libjack is only there because PortAudio links it.
-    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libturbojpeg.so.0 libquadmath.so.0"
+    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libquadmath.so.0"
     # onnxruntime and onnxruntime-gpu are both locked and own the same folder.
     readonly SKIP_PACKAGES="onnxruntime"
     # dim_slam's CUDA libraries, as paths in the NVIDIA wheels (ticket 03 checked these six).
@@ -57,7 +57,7 @@ case "$ARCH" in
     readonly LDCONFIG_TAG="AArch64"
     readonly RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
     # The same for a Thor. PortAudio links libjack, Open3D loads libatomic and libgfortran.
-    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libturbojpeg.so.0 libatomic.so.1 libgfortran.so.5"
+    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libatomic.so.1 libgfortran.so.5"
     readonly SKIP_PACKAGES=""
     ;;
   *)
