@@ -14,6 +14,8 @@
 
 import asyncio
 from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
+from functools import partial
 import threading
 from types import MappingProxyType
 from typing import Any, Protocol, overload
@@ -23,6 +25,14 @@ class Empty: ...
 
 
 Args = tuple[Sequence[Any], dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class WebRpcCall:
+    """Unbound page arguments for the method addressed by a native RPC request."""
+
+    payload: bytes
+    deadline: float  # monotonic clock of the bridge and workers on this host
 
 
 # module that we can inspect for RPCs
@@ -115,18 +125,21 @@ class RPCServer(Protocol):
     def serve_module_rpc(
         self, module: RPCInspectable, name: str | None = None, *, skip: Collection[str] = ()
     ) -> None:
-        for fname in module.rpcs.keys():
+        def invoke(fname: str, /, *args: Any, **kwargs: Any) -> Any:
+            method = getattr(module, fname)
+            if len(args) == 1 and isinstance(args[0], WebRpcCall) and not kwargs:
+                # Only a page call needs the web codec in the module's worker.
+                from dimos.web.relay_bridge.rpc_codec import invoke_web_rpc
+
+                return invoke_web_rpc(method, args[0])
+            return method(*args, **kwargs)
+
+        prefix = name or module.__class__.__name__
+        for fname in module.rpcs:
             # Served at the same address by someone else, e.g. a native module's own process.
             if fname in skip:
                 continue
-            if not name:
-                name = module.__class__.__name__
-
-            def override_f(*args, fname=fname, **kwargs):  # type: ignore[no-untyped-def]
-                return getattr(module, fname)(*args, **kwargs)
-
-            topic = name + "/" + fname
-            self.serve_rpc(override_f, topic)
+            self.serve_rpc(partial(invoke, fname), f"{prefix}/{fname}")
 
 
 class RPCSpec(RPCServer, RPCClient):

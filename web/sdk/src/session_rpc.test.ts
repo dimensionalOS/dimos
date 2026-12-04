@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PROTOCOL_VERSION, RPC_CHANNEL, rpcCallMeta } from "@dimos/shared";
+import { MAX_RPC_METHOD_LEN, PROTOCOL_VERSION, RPC_CHANNEL, rpcCallMeta } from "@dimos/shared";
 import { decodeRpc, encodeRpc, RpcError } from "./rpc.ts";
 import { connect, RPC_TIMEOUT_MS, type Session } from "./session.ts";
 import {
@@ -184,6 +184,46 @@ describe("Session.call", () => {
     expect(RPC_TIMEOUT_MS).toBe(120_000);
     answer(relay, 0, "late");
     await vi.advanceTimersByTimeAsync(50);
+  });
+
+  it("rejects an invalid method without disturbing a pending call", async () => {
+    const { relays, handle } = start();
+    const relay = await goLive(relays, handle);
+    const valid = handle.call("Math.double", [2]);
+    for (const method of ["", "x".repeat(MAX_RPC_METHOD_LEN + 1)]) {
+      expect(await error(handle.call(method))).toMatchObject({
+        outcome: "rejected",
+        code: "bad_method",
+      });
+    }
+    await until(() => relay.calls.length === 1, "valid call");
+    answer(relay, 0, 4);
+    expect(await valid).toBe(4);
+    expect(relay.calls).toHaveLength(1);
+  });
+
+  it("discards calls that expire while the RPC stream is opening", async () => {
+    const { relays, handle } = start();
+    const relay = await goLive(relays, handle);
+    const open = relay.wt.createBidirectionalStream.bind(relay.wt);
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(relay.wt, "createBidirectionalStream").mockImplementation(async (options) => {
+      await blocked;
+      return open(options);
+    });
+    vi.useFakeTimers();
+    const expired = error(handle.call("Math.double", [1]));
+    await vi.advanceTimersByTimeAsync(RPC_TIMEOUT_MS);
+    expect((await expired).code).toBe("timeout");
+    release();
+    const valid = handle.call("Math.double", [2]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(relay.calls.map((frame) => decodeRpc(frame.payload))).toEqual([[2]]);
+    answer(relay, 0, 4);
+    expect(await valid).toBe(4);
   });
 
   it("a lost connection ends its calls as unknown and never resends them", async () => {

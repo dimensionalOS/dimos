@@ -124,7 +124,12 @@ class WorkerManagerPython:
         prefix = self._module_rpc_namespace + "/"
         alias = kwargs.get("rpc_name") or instance_name
         rpc_name = prefix + alias.removeprefix(prefix).lstrip("/")
-        actor = worker.deploy_module(module_class, global_config, {**kwargs, "rpc_name": rpc_name})
+        actor = worker.deploy_module(
+            module_class,
+            global_config,
+            {**kwargs, "rpc_name": rpc_name},
+            module_rpc_namespace=self._module_rpc_namespace,
+        )
         return RPCClient(actor, module_class, rpc_name, instance_name=instance_name)
 
     def undeploy(self, proxy: ModuleProxyProtocol) -> None:

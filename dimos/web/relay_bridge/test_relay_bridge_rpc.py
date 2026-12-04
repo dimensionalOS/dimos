@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from dimos.core.global_config import GlobalConfig
+from dimos.web.relay_bridge import wt_client
 from dimos.web.relay_bridge.e2e_support import stop_module
 from dimos.web.relay_bridge.module_test_support import FakeClient, patch_relay, wait_until
 from dimos.web.relay_bridge.protocol import (
@@ -109,6 +110,8 @@ class StreamCounter:
     def __init__(self) -> None:
         self.opened = 0
         self.written = bytearray()
+        self.acked = 0
+        self.closed = False
 
     def open_ordered_stream(self) -> int:
         self.opened += 1
@@ -118,6 +121,14 @@ class StreamCounter:
         assert stream_id == 4
         self.written += frame
         return len(self.written)
+
+    def ordered_stream_offsets(self, stream_id: int) -> tuple[int, int]:
+        if self.closed:
+            raise ConnectionError("session closed")
+        return self.acked, len(self.written)
+
+    def fail_session(self, reason: str) -> None:
+        self.closed = True
 
     def transmit(self) -> None: ...
 
@@ -137,3 +148,21 @@ def test_any_number_of_rpc_frames_share_one_stream(role: Any) -> None:
     frames = DataFrameStreamReader().push(body)
     assert [f.header.meta for f in frames] == [{"id": f"3/c-{i}"} for i in range(1000)]
     assert [f.payload for f in frames] == [bytes([i % 256]) for i in range(1000)]
+
+
+def test_rpc_results_share_a_bounded_buffer_until_acknowledged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(wt_client, "_RPC_RESULT_BUFFER_BYTES", 1024)
+    session = StreamCounter()
+    client = RelayClient("https://relay.example.com", "robot", session, None)  # type: ignore[arg-type]
+    client.send_rpc({"id": "1"}, bytes(600))
+    session.acked = len(session.written)
+    client.send_rpc({"id": "2"}, bytes(600))
+    written = len(session.written)
+    with pytest.raises(ConnectionError, match="stream full"):
+        client.send_rpc({"id": "3"}, bytes(600))
+    with pytest.raises(ConnectionError):
+        client.send_rpc({"id": "4"}, b"")
+    assert len(session.written) == written
+    assert session.closed

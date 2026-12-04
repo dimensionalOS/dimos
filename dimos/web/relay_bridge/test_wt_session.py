@@ -17,6 +17,7 @@ network: frames are fed straight into the protocol callbacks)."""
 
 import asyncio
 import errno
+import struct
 
 from aioquic.quic.connection import QuicConnection
 from aioquic.quic.events import StreamDataReceived, StreamReset
@@ -38,6 +39,7 @@ from dimos.web.relay_bridge.protocol import (
     CONTROL_CHANNEL,
     MAX_CONTROL_PAYLOAD_BYTES,
     MAX_PUB_DATA_BYTES,
+    MAX_RPC_BODY_BYTES,
     DataFrame,
     Error,
     FrameHeader,
@@ -372,6 +374,14 @@ async def test_corrupt_framing_on_a_viewer_session_poisons_only_that_stream():
     assert session.frames.qsize() == 0
     session._stream_data_received(8, _frame_bytes("cam", 2, 16), False)
     assert session.frames.qsize() == 1
+
+
+async def test_robot_refuses_oversized_rpc_at_the_length_prefix() -> None:
+    session = _session()
+    session.incoming_is_carrier = True
+    session._stream_data_received(3, struct.pack("<II", 40, MAX_RPC_BODY_BYTES + 1), False)
+    assert session.closed.is_set()
+    assert session.control_msgs.empty()
 
 
 async def test_subs_snapshot_survives_a_teleop_flood():

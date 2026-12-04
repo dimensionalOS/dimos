@@ -25,6 +25,7 @@ class DeployModuleRequest:
     module_id: int
     module_class: type[ModuleBase]
     kwargs: dict[str, Any]
+    module_rpc_namespace: str = ""
 
 
 @dataclass(frozen=True)

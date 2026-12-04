@@ -49,12 +49,13 @@ Three parties check a call, and none trusts the one before it:
 
 ## On a hosted or LAN relay
 
-The page code does not change. A page served elsewhere names the relay and passes its viewer token, as for channels:
+A hosted page connects with its viewer token and watches the robot ID registered with the relay.
 
 ```js
 import { connect } from "https://relay.example.com/sdk.js";
 
 const session = connect({ url: "https://relay.example.com", token });
+await session.watch(robotId);
 const path = await session.call("Navigator.plan_to", { x: 1.5 });
 ```
 
@@ -73,7 +74,7 @@ await session.call("Arm.move", { x: 0.4, speed: 0.1 });
 await session.call("Arm.move", [0.4]);
 ```
 
-The bridge builds each argument from the type the method declares. A page value never names a type, so a page cannot make the robot build a class of its choosing. Results travel the other way by the same rules:
+The running module builds each argument from the type its method declares. A page value never names a type, so a page cannot make the robot build a class of its choosing. Results travel the other way by the same rules:
 
 | Python | In the page |
 |---|---|
@@ -153,7 +154,7 @@ try {
 
 | Outcome | Meaning | Codes |
 |---|---|---|
-| `rejected` | The method did not run. | From the page: `closed`, `not_connected`, `not_serializable`, `too_large`. From the relay: `robot_changed`, `not_allowed`, `busy`. From the robot: `not_allowed`, `unknown_module`, `unknown_method`, `bad_argument`, `unsupported`, `unavailable`, `busy`, `duplicate_request`, `internal` |
+| `rejected` | The method did not run. | From the page: `closed`, `not_connected`, `bad_method`, `not_serializable`, `too_large`. From the relay: `robot_changed`, `not_allowed`, `busy`. From the robot: `not_allowed`, `unknown_module`, `unknown_method`, `bad_argument`, `unavailable`, `busy`, `duplicate_request`, `internal` |
 | `failed` | The method ran. It raised (`exception`, with the exception's type and message), or its result could not be sent (`result_unsupported`, `result_too_large`, `bad_result`). | |
 | `unknown` | The method may have run. | `timeout`, `no_answer` (the module went away before it answered), `connection_lost`, `robot_disconnected`, `closed` |
 
@@ -179,8 +180,8 @@ What a call costs depends on the calls in flight, never on the calls made before
 | Streams | nothing | four between a page and its robot, opened once per connection |
 | Page | one entry and its timeout | removed when the call ends, at most 120 s later |
 | Relay | nothing. The id it forwards names the page the result goes to | 64 MiB of calls waiting for a robot, then `busy`. 1024 results or 64 MiB waiting for a page, then that page is disconnected |
-| Bridge | one entry and its timeout | 256 entries, removed when the call ends |
+| Bridge | one entry and its timeout, plus results awaiting relay acknowledgement | 256 calls in flight. If another result would put unacknowledged bytes over 64 MiB, the bridge closes its relay connection and outstanding calls end as `unknown` |
 
 So the millionth call costs what the first did.
 
-On the robot the bridge finds the module through the Coordinator, converts the arguments and makes an ordinary module RPC call. The module cannot tell a page's call from another module's. The frames, the stream layout and the value encoding are on the [Wire protocol](/docs/web/protocol.md#module-rpc) page.
+On the robot the bridge finds the module through its coordinator and sends a single native RPC request. The worker converts the page's arguments against the deployed method's current signature and calls the method. The frames, stream layout and value encoding are on the [Wire protocol](/docs/web/protocol.md#module-rpc) page.

@@ -88,11 +88,11 @@ No call opens a stream, so stream credit never limits the number of calls (worka
 
 The relay keeps no state for a call. It checks that `robot` is the robot the viewer watches and that the method is in the robot's `hello.rpc.methods` (or, on a relay bound to loopback, that `hello.rpc.local` is set), then forwards the frame with the viewer's number put before the id. The robot's result returns under that id, and the relay routes it to that viewer and stamps the robot's id on it. The SDK takes a result only from the robot the call went to. A call the relay refuses gets its `rejected` result from the relay. When a robot leaves, the `robots` push tells each viewer, and the SDK ends that robot's calls as `unknown`.
 
-The bridge is the authority. It checks the method against its own declarations, resolves `Instance` through `Coordinator/list_modules` (only modules of its own run), converts the arguments by the method's type annotations and calls the method over the module RPC system. It answers each call once: the result, an error, or `unknown` after 120 s or when the module went away. On the Zenoh bus it sends the call's one query itself, because the module RPC client asks again after a query that ended without a reply, and a page's call must reach a module at most once. The SDK runs the same 120 s timer for the page.
+The bridge checks the method against its own declarations. Its coordinator serves `<module namespace>/list_modules` so the bridge can find instances in its run. The bridge sends one native request to the method, and the worker binds the arguments to the deployed method's annotations. The bridge returns the result, an error, or `unknown` after 120 s or when the module goes away. On Zenoh the bridge issues the query directly to prevent retries. The SDK runs the same 120 s timer for the page.
 
 The values are plain CBOR: null, booleans, integers, floats, text, byte strings, arrays and maps with text keys. A numeric array is a byte string under an RFC 8746 tag, little endian (69 to 71 for `uint16` to `uint64`, 72 and 77 to 79 for `int8` to `int64`, 85 and 86 for `float32` and `float64`), and `uint8` data is a plain byte string. Every other tag is refused on both sides, as are indefinite lengths. Neither side ever reads a type name from a payload. [`rpc_codec.py`](/dimos/web/relay_bridge/rpc_codec.py#L85) and [`rpc.ts`](/web/sdk/src/rpc.ts#L10) are the two codecs.
 
-Bounds: the relay queues up to 64 MiB of calls for a robot (then `busy`) and up to 1024 results or 64 MiB for a viewer (then it disconnects the viewer). The bridge serves 256 calls at once (then `busy`).
+The relay queues up to 64 MiB of calls per robot and rejects further calls as `busy`. It disconnects a viewer whose result queue exceeds 1024 frames or 64 MiB. The bridge serves 256 calls at once. It closes the relay connection if a result would put its unacknowledged result bytes over 64 MiB.
 
 ## Topic sources (v8)
 
@@ -102,7 +102,7 @@ relay rejects provider hellos with `topics_disabled` and answers every viewer
 topic operation with `topic_read_denied` or `topic_write_denied`.
 
 A standalone provider connects to `/robot` with
-`hello {v:8, role:"robot", token?, topicSource, topicsVersion:1, topicCapabilities}`.
+`hello {v:9, role:"robot", token?, topicSource, topicsVersion:1, topicCapabilities}`.
 The optional capabilities contain `read`, `write`, up to 16 fixed `profiles`
 and `profileOptions`, the settings each profile takes as
 `{kind, min?, max?, values?, default?}` with the profile value as the default

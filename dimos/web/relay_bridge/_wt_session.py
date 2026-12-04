@@ -62,6 +62,7 @@ from dimos.web.relay_bridge.protocol import (
     CONTROL_CHANNEL,
     MAX_CONTROL_PAYLOAD_BYTES,
     MAX_PUB_DATA_BYTES,
+    MAX_RPC_BODY_BYTES,
     RPC_CHANNEL,
     ControlFrameReader,
     DataFrame,
@@ -566,11 +567,13 @@ class SessionProtocol(QuicConnectionProtocol):
                 return
         reader = self._frame_readers.get(stream_id)
         if stream_id not in self._frame_readers:
-            reader = (
-                DataFrameStreamReader(MAX_TOPIC_PAYLOAD_BYTES)
-                if self.control_must_not_drop
-                else DataFrameStreamReader()
-            )
+            if self.control_must_not_drop:
+                reader = DataFrameStreamReader(MAX_TOPIC_PAYLOAD_BYTES)
+            elif self.incoming_is_carrier:
+                # RPC arguments are the largest payload the relay can send to a robot.
+                reader = DataFrameStreamReader(MAX_RPC_BODY_BYTES)
+            else:
+                reader = DataFrameStreamReader()
         if reader is not None:
             self._frame_readers[stream_id] = reader
             corrupt = False

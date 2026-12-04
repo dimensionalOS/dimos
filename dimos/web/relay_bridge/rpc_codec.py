@@ -48,6 +48,7 @@ import importlib
 import inspect
 import pathlib
 import sys
+import time
 import types
 import typing
 from typing import Any, NoReturn
@@ -58,6 +59,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 from pydantic import BaseModel, ValidationError
 
+from dimos.core.introspection.module.info import ParamInfo, RpcInfo
+from dimos.protocol.rpc.spec import WebRpcCall
 from dimos.web.lcm_codec import LCM_PRIMITIVES, schema_class_for
 
 Converter = Callable[[Any, str], Any]
@@ -285,6 +288,13 @@ def to_wire(value: Any) -> Any:
     if generated is not None:
         return _lcm_to_wire(generated.lcm_decode(value.lcm_encode()))
     if dataclasses.is_dataclass(value):
+        if isinstance(value, (RpcInfo, ParamInfo)):
+            # The page uses type_name and return_type. The annotations are Python classes.
+            return {
+                f.name: to_wire(getattr(value, f.name))
+                for f in dataclasses.fields(value)
+                if f.name not in ("annotation", "return_annotation")
+            }
         return {f.name: to_wire(getattr(value, f.name)) for f in dataclasses.fields(value)}
     if isinstance(value, BaseModel):
         return {name: to_wire(getattr(value, name)) for name in t.model_fields}
@@ -297,7 +307,9 @@ def to_wire(value: Any) -> Any:
             return to_wire(base(value))
     if isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value)
-    if isinstance(value, (list, tuple, set, frozenset)):  # a subclass, such as a NamedTuple
+    if isinstance(value, tuple) and hasattr(t, "_fields"):
+        return {name: to_wire(getattr(value, name)) for name in t._fields}
+    if isinstance(value, (list, tuple, set, frozenset)):
         return [to_wire(item) for item in value]
     raise WireError(f"a value of type {t.__module__}.{t.__qualname__} cannot be sent to a page")
 
@@ -481,6 +493,8 @@ def _compile(tp: Any) -> Converter:
             return _message(tp, generated)
         if typing.is_typeddict(tp):
             return _typed_dict(tp)
+        if issubclass(tp, tuple) and hasattr(tp, "_fields"):
+            return lambda value, path: _construct(tp, _fields(value, tp, tp._fields, path), path)
         if dataclasses.is_dataclass(tp):
             return _dataclass(tp)
         if issubclass(tp, BaseModel):
@@ -635,9 +649,11 @@ def _fields(value: Any, tp: Any, declared: Iterable[str], path: str) -> dict[str
         raise WireError(f"{path}: unknown field {sorted(unknown, key=str)[0]!r}")
     out = {}
     for name, element in value.items():
-        if name not in hints:
+        if name not in hints and any(
+            name in vars(base).get("__annotations__", {}) for base in tp.__mro__
+        ):
             raise WireError(f"{path}.{name}: its type annotation cannot be resolved")
-        out[name] = converter(hints[name])(element, f"{path}.{name}")
+        out[name] = converter(hints.get(name, Any))(element, f"{path}.{name}")
     return out
 
 
@@ -723,11 +739,15 @@ def _model(tp: type[BaseModel]) -> Converter:
     return convert
 
 
-def binder(fn: Callable[..., Any]) -> Callable[..., tuple[list[Any], dict[str, Any]]]:
+@functools.lru_cache(maxsize=256)
+def binder(
+    fn: Callable[..., Any], *, skip_self: bool = True
+) -> Callable[..., tuple[list[Any], dict[str, Any]]]:
     """Compile the signature of `fn` into a function that builds its arguments.
 
     Args:
         fn: A method as defined on its class, with `self` first.
+        skip_self: Drop the receiver of an instance or class method.
 
     Returns:
         A function from a page's plain data (a map of parameter names, a list
@@ -735,7 +755,9 @@ def binder(fn: Callable[..., Any]) -> Callable[..., tuple[list[Any], dict[str, A
         to call the method with. It raises `WireError`, naming the argument,
         when one is missing, unknown or does not fit its parameter's type.
     """
-    parameters = list(inspect.signature(fn).parameters.values())[1:]
+    parameters = list(inspect.signature(fn).parameters.values())
+    if skip_self:
+        parameters = parameters[1:]
     variadic = any(
         p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
         for p in parameters
@@ -778,3 +800,23 @@ def binder(fn: Callable[..., Any]) -> Callable[..., tuple[list[Any], dict[str, A
         return args, kwargs
 
     return bind
+
+
+@dataclasses.dataclass(frozen=True)
+class RefusedCall:
+    code: str
+    message: str
+
+
+def invoke_web_rpc(method: Callable[..., Any], call: WebRpcCall) -> Any:
+    """Use the implementation and annotations of this deployed module."""
+    try:
+        bind = (
+            binder(method.__func__) if inspect.ismethod(method) else binder(method, skip_self=False)
+        )
+        args, kwargs = bind(loads(call.payload))
+    except WireError as e:
+        return RefusedCall("bad_argument", str(e))
+    if time.monotonic() >= call.deadline:
+        return RefusedCall("timeout", "the call expired before the method could start")
+    return method(*args, **kwargs)

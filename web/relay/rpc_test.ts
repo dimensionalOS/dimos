@@ -201,6 +201,8 @@ Deno.test("results for nobody are dropped, and a malformed call ends the viewer"
   // After the viewer leaves, its results go nowhere.
   call("Navigator.plan_to");
   registry.viewerClosed(viewer);
+  call("Navigator.plan_to");
+  assertEquals(robot.calls.length, 1);
   registry.onRobotRpc(robot, header(`${viewer.id}/c-1`), new Uint8Array(0));
   await new Promise((resolve) => setTimeout(resolve, 0));
   assertEquals(viewer.results, []);

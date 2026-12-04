@@ -15,6 +15,7 @@ import {
   type IceServer,
   type JsonValue,
   MAX_PUB_DATA_BYTES,
+  MAX_RPC_METHOD_LEN,
   MAX_SDP_LEN,
   MAX_TOKEN_LEN,
   type Msg,
@@ -22,6 +23,7 @@ import {
   type RobotInfo,
   RPC_CHANNEL,
   RPC_STREAM_MAGIC,
+  rpcMethodOk,
   rpcResultMeta,
   type RtcOfferMsg,
   TOPIC_GUARD_STREAM_MAGIC,
@@ -333,7 +335,7 @@ class SessionImpl implements Session {
     reject: (error: RpcError) => void;
     timer: ReturnType<typeof setTimeout>;
   }>();
-  #rpcSend: ((frame: Uint8Array) => Promise<void>) | null = null;
+  #rpcSend: ((frame: Uint8Array, pending: () => boolean) => Promise<void>) | null = null;
 
   // Subscription refcounts. #desired counts live subscribe() consumers per
   // channel and survives reconnects and manifest changes. #wire mirrors the
@@ -552,6 +554,12 @@ class SessionImpl implements Session {
     const refuse = (code: string, message: string) =>
       Promise.reject(new RpcError("rejected", code, message));
     if (this.#closed) return refuse("closed", "the session is closed");
+    if (!rpcMethodOk(method)) {
+      return refuse(
+        "bad_method",
+        `method must be a string of 1 to ${MAX_RPC_METHOD_LEN} characters`,
+      );
+    }
     // An adopted manifest on the live connection: the relay then watches the
     // same robot for this page, and that robot is the only one it may reach.
     const robot = this.status.get().watchedRobot?.id;
@@ -577,13 +585,15 @@ class SessionImpl implements Session {
       meta: { id, method, robot },
     };
     return new Promise<RpcValue>((resolve, reject) => {
+      const deadline = performance.now() + RPC_TIMEOUT_MS;
       const timer = setTimeout(() => {
         this.#settleCall(id)?.reject(
           new RpcError("unknown", "timeout", `no result within ${RPC_TIMEOUT_MS / 1000} s`),
         );
       }, RPC_TIMEOUT_MS);
       this.#calls.set(id, { runId: this.#runId, robot, resolve, reject, timer });
-      send(encodeDataFrame(header, payload)).catch(() => {
+      const pending = () => this.#calls.has(id) && performance.now() < deadline;
+      send(encodeDataFrame(header, payload), pending).catch(() => {
         // Part of the frame may have left, so the outcome is not provable.
         this.#settleCall(id)?.reject(
           new RpcError("unknown", "connection_lost", "the relay connection died"),
@@ -868,10 +878,11 @@ class SessionImpl implements Session {
     const binarySender = (magic: number, sendOrder: number) => {
       let bulkWriter: Promise<WritableStreamDefaultWriter<Uint8Array>> | null = null;
       let bulkWrites: Promise<void> = Promise.resolve();
-      return (bytes: Uint8Array): Promise<void> => {
+      return (bytes: Uint8Array, pending?: () => boolean): Promise<void> => {
         // Writes stay ordered, but one failure retires only its own caller:
         // the failed stream is abandoned and the next write opens a fresh one.
         const write = bulkWrites.catch(() => {}).then(async () => {
+          if (pending && !pending()) return;
           if (runId !== this.#runId) {
             throw new Error("topic transport unavailable");
           }
@@ -888,6 +899,7 @@ class SessionImpl implements Session {
           try {
             const writer = await opened;
             if (runId !== this.#runId) throw new Error("connection changed");
+            if (pending && !pending()) return;
             await writer.write(bytes);
           } catch (error) {
             if (bulkWriter === opened) bulkWriter = null;

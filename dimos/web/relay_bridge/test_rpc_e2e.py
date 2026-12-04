@@ -18,8 +18,10 @@ the workers of a real coordinator, in declared and in local access."""
 import asyncio
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+import importlib
 import os
 from pathlib import Path
+import sys
 from typing import Any
 
 import numpy as np
@@ -30,8 +32,10 @@ from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.module import Module
+from dimos.hosted.protocol import run_coordinator_rpc_name, run_module_rpc_namespace
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge import rpc_codec
 from dimos.web.relay_bridge.e2e_support import attach_viewer
 from dimos.web.relay_bridge.relay_bridge_module import RelayBridgeModule
@@ -93,7 +97,7 @@ class Page:
         self._n += 1
         meta = {"id": f"c-{self._n}", "method": method, "robot": robot}
         self._viewer.send_rpc(meta, rpc_codec.dumps(arguments))
-        async with asyncio.timeout(30):
+        async with timeout(30):
             async for frame in self._frames:
                 answer = frame.header.meta or {}
                 if frame.header.ch != "@rpc" or answer["id"] != meta["id"]:
@@ -105,31 +109,40 @@ class Page:
         raise AssertionError("the relay connection ended")
 
 
-def start(*, rpc_local: bool) -> ModuleCoordinator:
+def start(
+    *,
+    rpc_local: bool,
+    hosted: bool = False,
+    module: type[Module] = Arm,
+    service_name: str | None = None,
+) -> ModuleCoordinator:
+    name = run_coordinator_rpc_name("rpc-e2e", "host-a") if hosted else service_name
+    namespace = run_module_rpc_namespace("rpc-e2e", "host-a") if hosted else None
     bridge = RelayBridgeModule.blueprint(
         local_port=0,
         open_browser=False,
         web_build=False,  # tests must never trigger the npm-downloading build
         robot_id=ROBOT_ID,
+        rpc_name="web" if hosted else None,
         rpcs=("Arm.move", "Gripper.grip"),
     )
-    blueprint = autoconnect(Arm.blueprint(), bridge).solidify()
+    blueprint = autoconnect(module.blueprint(), bridge).solidify()
     coordinator = ModuleCoordinator.build(
-        blueprint.global_config(n_workers=2, viewer="none", rpc_local=rpc_local)
+        blueprint.global_config(n_workers=2, viewer="none", rpc_local=rpc_local),
+        reserve_rpc_name=name if hosted else None,
+        module_rpc_namespace=namespace,
     )
     # `dimos run` does this: it is how the bridge finds the modules by name.
-    coordinator.start_rpc_service()
+    coordinator.start_rpc_service(name=name)
     # The service starts its handler thread on the first request. Asked here,
     # that thread belongs to the fixture and not to the first test that calls.
-    CoordinatorRPC.connect(timeout=5.0).stop()
+    CoordinatorRPC.connect(timeout=5.0, name=name).stop()
     return coordinator
 
 
-# Class scope: the Coordinator name is bus-wide, so the declared stack must be
-# gone before the local one starts.
 @pytest.fixture(scope="class")
 def declared() -> Iterator[ModuleCoordinator]:
-    coordinator = start(rpc_local=False)
+    coordinator = start(rpc_local=False, hosted=True)
     try:
         yield coordinator
     finally:
@@ -215,6 +228,14 @@ class TestLocalAccess:
         assert await local_page.call("Arm.move", {"x": 2}) == 2.0
         # A lifecycle method, and one of the bridge's own.
         assert await local_page.call("Arm.build") is None
+        signatures = await local_page.call("Arm.get_rpc_signatures")
+        move = next(info for info in signatures if info["name"] == "move")
+        assert [(p["name"], p["type_name"]) for p in move["params"]] == [
+            ("x", "float"),
+            ("speed", "float"),
+        ]
+        assert move["return_type"] == "float"
+        assert "return_annotation" not in move and "annotation" not in move["params"][0]
         assert (await local_page.call("RelayBridgeModule.relay_endpoint"))["robot"] == ROBOT_ID
         with pytest.raises(RefusedError) as refused:
             await local_page.call("Arm.fail")
@@ -273,3 +294,43 @@ async def test_a_call_runs_once_when_its_module_dies_and_comes_back(
     # The module is back at the same address, and the call is not sent to it again.
     assert await crashing_page.call("Arm.move", [2]) == 2.0
     assert marker.read_text() == "started\n"
+
+
+@pytest.fixture
+def reloadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Path, ModuleCoordinator]]:
+    source = tmp_path / "web_rpc_reload_fixture.py"
+    source.write_text(
+        "from dimos.core.core import rpc\nfrom dimos.core.module import Module\n\n"
+        "class Counter(Module):\n"
+        "    @rpc\n"
+        "    def count(self, x: int) -> int:\n"
+        "        return x\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    counter = importlib.import_module(source.stem).Counter
+    try:
+        coordinator = start(rpc_local=True, module=counter, service_name="web-rpc-reload-test")
+        try:
+            yield source, coordinator
+        finally:
+            coordinator.stop()
+    finally:
+        sys.modules.pop(source.stem, None)
+
+
+async def test_page_calls_the_new_signature_after_source_reload(
+    reloadable: tuple[Path, ModuleCoordinator],
+) -> None:
+    source, coordinator = reloadable
+    async for page in open_page(coordinator):
+        assert await page.call("Counter.count", {"x": 2}) == 2
+        source.write_text(
+            source.read_text()
+            .replace("x: int", "x: int, step: int")
+            .replace("return x", "return x + step")
+        )
+        await asyncio.to_thread(coordinator.restart_module_by_name, "counter")
+        assert await page.call("Counter.count", {"x": 2, "step": 3}) == 5
+        assert await refusal(page.call("Counter.count", {"x": 2})) == ("rejected", "bad_argument")
