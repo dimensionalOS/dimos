@@ -15,7 +15,6 @@
 //! Stationary tail: standing still, the live handling goes idle; stepping the closure search every scan never does.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, Mode, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Vec3};
@@ -66,15 +65,13 @@ fn scan(world: &[Vec3], yaw: f64, at: Vec3, time: f64) -> CloudWithPose {
     }
 }
 
-/// Three live laps of the 6 m square, 0.1 m a scan; returns the pgo, the last scan and its time.
-fn walk() -> (GscPgo, Vec<Vec3>, (f64, Vec3, f64)) {
-    let world = room();
-    let mut pgo = GscPgo::new(Config {
-        mode: Mode::Fast,
-        // the room's sparse scans fill little of the descriptor; the test is about the scheduling, not uniqueness
-        closure_min_occupancy: 0,
-        ..Config::default()
-    });
+/// Repeated scans the idle test stands still for at most (5 minutes of data at 10 Hz).
+const MAX_IDLE_TAIL_SCANS: usize = 3000;
+/// Repeated scans the every-scan test stands still for (10 s of data at 10 Hz).
+const EVERY_SCAN_TAIL_SCANS: usize = 100;
+
+/// Three laps of the 6 m square, 0.1 m a scan, live (`Mode::Fast`) or lockstep (`Mode::Deterministic`, as pgo-eval replays).
+fn walk(pgo: &mut GscPgo, world: &[Vec3], lockstep: bool) -> (f64, Vec3, f64) {
     let corners: [[f64; 2]; 5] = [
         [-3.0, -3.0],
         [3.0, -3.0],
@@ -90,7 +87,13 @@ fn walk() -> (GscPgo, Vec<Vec3>, (f64, Vec3, f64)) {
         for i in 0..=60 {
             let f = i as f64 / 60.0;
             let at = [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), 0.5];
-            if pgo.add_key_pose(&scan(&world, yaw, at, time)) {
+            let keyframe = pgo.add_key_pose(&scan(world, yaw, at, time));
+            if lockstep {
+                if keyframe {
+                    pgo.search_for_closure_pairs();
+                }
+                pgo.wait_for_due_solve();
+            } else if keyframe {
                 pgo.step_closure_search(false);
                 pgo.update();
             }
@@ -98,45 +101,71 @@ fn walk() -> (GscPgo, Vec<Vec3>, (f64, Vec3, f64)) {
             time += 0.1;
         }
     }
-    (pgo, world, last)
+    last
 }
 
-/// Repeat the last scan until idle (or `cap`), stepping the closure search every scan or on keyframes; (idle, fast matches).
-fn stand_still(every_scan: bool, cap: Duration) -> (bool, u64) {
-    let (mut pgo, world, (yaw, at, mut time)) = walk();
-    let before = pgo.fast_matches_dispatched();
-    assert!(before > 0, "the walk started no fast match");
-    let started = Instant::now();
-    let mut idle = false;
-    while started.elapsed() < cap {
-        std::thread::sleep(Duration::from_millis(10));
-        time += 0.1;
-        let keyframe = pgo.add_key_pose(&scan(&world, yaw, at, time));
-        if keyframe || every_scan {
-            pgo.step_closure_search(false);
-        }
-        pgo.update();
-        if pgo.solve_idle() && (!every_scan || !pgo.closure_search_running()) {
-            idle = true;
-            break;
-        }
-        // stepping every scan: two fast matches already show it keeps starting them, so `cap` only bounds a failure
-        if every_scan && pgo.fast_matches_dispatched() - before > 1 {
-            break;
-        }
-    }
-    (idle, pgo.fast_matches_dispatched() - before)
+/// A pgo for the room in `mode`; the room's sparse scans fill little of the descriptor, and the test is about scheduling.
+fn room_pgo(mode: Mode) -> GscPgo {
+    let mut pgo = GscPgo::new(Config {
+        mode,
+        closure_min_occupancy: 0,
+        ..Config::default()
+    });
+    pgo.set_wait_for_due_jobs(mode == Mode::Deterministic);
+    pgo
 }
 
 #[test]
 fn standing_still_starts_no_fast_match_and_goes_idle() {
-    let (idle, started) = stand_still(false, Duration::from_secs(60));
+    let world = room();
+    let mut pgo = room_pgo(Mode::Fast);
+    let (solve_finished, solve_finished_events) = std::sync::mpsc::channel();
+    pgo.notify_when_solved(move || {
+        let _ = solve_finished.send(());
+    });
+    let (yaw, at, mut time) = walk(&mut pgo, &world, false);
+    let before = pgo.fast_matches_dispatched();
+    assert!(before > 0, "the walk started no fast match");
+    // solves the walk already finished are not waited on again
+    solve_finished_events.try_iter().count();
+    let mut idle = false;
+    for _ in 0..MAX_IDLE_TAIL_SCANS {
+        time += 0.1;
+        if pgo.add_key_pose(&scan(&world, yaw, at, time)) {
+            pgo.step_closure_search(false);
+        }
+        pgo.update();
+        if pgo.solve_idle() {
+            idle = true;
+            break;
+        }
+        // a solve is running: sleep until it finishes, then land it
+        if pgo.solve_started().is_some() {
+            solve_finished_events.recv().expect("solve thread hung up");
+            pgo.wait_for_solve();
+        }
+    }
     assert!(idle, "the solve never went idle");
-    assert_eq!(started, 0, "fast matches started while standing still");
+    assert_eq!(
+        pgo.fast_matches_dispatched() - before,
+        0,
+        "fast matches started while standing still"
+    );
 }
 
 #[test]
 fn a_closure_search_step_on_every_repeated_scan_keeps_starting_fast_matches() {
-    let (_, started) = stand_still(true, Duration::from_secs(5));
+    let world = room();
+    let mut pgo = room_pgo(Mode::Deterministic);
+    let (yaw, at, mut time) = walk(&mut pgo, &world, true);
+    let before = pgo.fast_matches_dispatched();
+    assert!(before > 0, "the walk started no fast match");
+    for _ in 0..EVERY_SCAN_TAIL_SCANS {
+        time += 0.1;
+        pgo.add_key_pose(&scan(&world, yaw, at, time));
+        pgo.search_for_closure_pairs();
+        pgo.wait_for_due_solve();
+    }
+    let started = pgo.fast_matches_dispatched() - before;
     assert!(started > 1, "{started} fast matches started standing still");
 }
