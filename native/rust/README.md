@@ -5,10 +5,10 @@ Two crates:
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
 
-Message types come from `dimos_module::messages!`, which generates the types a crate names (and everything they include) from `dimos/messages/<pkg>/<Type>.lcm` at compile time. It reads them from the first `dimos/messages` folder at or above the crate's Cargo.toml, so in a Nix build the module's flake puts each file there: one `lcm-<pkg>-<Type>` input per file the crate uses (included types too), pinned to a raw GitHub URL that `bin/relock-shared-flakes` moves when the file changes. Call it once at the crate root; its packages land under `crate::lcm_msgs`, e.g. `crate::lcm_msgs::geometry_msgs`. Types dimos-module's own APIs take (tf, point clouds, stamps) are re-exported from `dimos_module::lcm_msgs`.
+Message types come from `dimos_module::messages!`, which generates the types a crate names (and everything they include) from `<dir>/<pkg>/<Type>.lcm` at compile time, where `dir` is the repo's `dimos/messages` relative to the crate's `Cargo.toml`. In a Nix build the module's flake lays out the crate and those files as in the repo, so the same path works: one `lcm-<pkg>-<Type>` input per file the crate uses (included types too), pinned to a raw GitHub URL that `bin/relock-shared-flakes` moves when the file changes. Call it once at the crate root; its packages land under `crate::lcm_msgs`, e.g. `crate::lcm_msgs::geometry_msgs`. Types dimos-module's own APIs take (tf, point clouds, stamps) are re-exported from `dimos_module::lcm_msgs`.
 
 ```rust
-dimos_module::messages!(geometry_msgs::Twist, nav_msgs::Odometry);
+dimos_module::messages!(dir = "../../../messages", geometry_msgs::Twist, nav_msgs::Odometry);
 
 use crate::lcm_msgs::geometry_msgs::Twist;
 ```
@@ -30,7 +30,7 @@ struct Waypoint
 ```
 
 ```rust
-dimos_module::messages!(geometry_msgs::Twist, "msgs/Waypoint.lcm");
+dimos_module::messages!(dir = "../dimos/dimos/messages", geometry_msgs::Twist, "msgs/Waypoint.lcm");
 
 use crate::lcm_msgs::my_robot_msgs::Waypoint;
 ```
@@ -40,7 +40,7 @@ A type with the same `package.Name` as a dimos message is a compile error.
 ## Writing a module
 
 ```rust
-dimos_module::messages!(geometry_msgs::Twist);
+dimos_module::messages!(dir = "../../../messages", geometry_msgs::Twist);
 
 use crate::lcm_msgs::geometry_msgs::Twist;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 dimos_module::messages!(
+    dir = "../../../messages",
     geometry_msgs::Point,
     geometry_msgs::Pose,
     geometry_msgs::PoseStamped,

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-dimos_module::messages!(control_msgs::ControlValues);
+dimos_module::messages!(dir = "../../../dimos/messages", control_msgs::ControlValues);
 
 use crate::lcm_msgs::control_msgs::ControlValues;
 

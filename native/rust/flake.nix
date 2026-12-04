@@ -7,18 +7,47 @@
     flake-utils.url = "github:numtide/flake-utils";
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
+    # The dimos messages these crates and their tests name, and what they include: one pin per file.
+    lcm-control_msgs-ControlValues = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/control_msgs/ControlValues.lcm"; flake = false; };
+    lcm-geometry_msgs-Point = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Point.lcm"; flake = false; };
+    lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Pose.lcm"; flake = false; };
+    lcm-geometry_msgs-PoseStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/PoseStamped.lcm"; flake = false; };
+    lcm-geometry_msgs-PoseWithCovariance = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/PoseWithCovariance.lcm"; flake = false; };
+    lcm-geometry_msgs-Quaternion = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Quaternion.lcm"; flake = false; };
+    lcm-geometry_msgs-Transform = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Transform.lcm"; flake = false; };
+    lcm-geometry_msgs-TransformStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/TransformStamped.lcm"; flake = false; };
+    lcm-geometry_msgs-Twist = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Twist.lcm"; flake = false; };
+    lcm-geometry_msgs-TwistWithCovariance = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/TwistWithCovariance.lcm"; flake = false; };
+    lcm-geometry_msgs-Vector3 = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Vector3.lcm"; flake = false; };
+    lcm-nav_msgs-Odometry = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/nav_msgs/Odometry.lcm"; flake = false; };
+    lcm-sensor_msgs-CameraInfo = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/CameraInfo.lcm"; flake = false; };
+    lcm-sensor_msgs-Imu = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/Imu.lcm"; flake = false; };
+    lcm-sensor_msgs-NavSatStatus = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/NavSatStatus.lcm"; flake = false; };
+    lcm-sensor_msgs-PointCloud2 = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/PointCloud2.lcm"; flake = false; };
+    lcm-sensor_msgs-PointField = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/PointField.lcm"; flake = false; };
+    lcm-sensor_msgs-RegionOfInterest = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/sensor_msgs/RegionOfInterest.lcm"; flake = false; };
+    lcm-std_msgs-Header = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/std_msgs/Header.lcm"; flake = false; };
+    lcm-std_msgs-String = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/std_msgs/String.lcm"; flake = false; };
+    lcm-std_msgs-Time = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/std_msgs/Time.lcm"; flake = false; };
+    lcm-tf2_msgs-TFMessage = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/tf2_msgs/TFMessage.lcm"; flake = false; };
   };
 
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix }:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
-        # dimos-module-macros embeds dimos-module's .lcm files (its build.rs reads ../../../dimos/messages), and its tests read them all.
-        src = pkgs.lib.fileset.toSource {
-          root = ../..;
-          fileset = pkgs.lib.fileset.unions [ ./. ../../dimos/messages ];
-        };
+        own = nix-filter.lib { root = ./.; exclude = [ "target" "result" ]; };
+        # messages! and dimos-module-macros/build.rs read dimos .lcm files from dimos/messages: put each lcm-<package>-<Type> input there, beside native/rust as in the repo.
+        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
+          let parts = pkgs.lib.splitString "-" input;
+          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
+        src = pkgs.runCommand "dimos-native-rust-src" { } ''
+          mkdir -p $out/native
+          cp -r ${own} $out/native/rust && chmod -R u+w $out
+          ${addMessages "$out" inputs}
+        '';
 
         crateOf = name:
           let
@@ -33,9 +62,9 @@
                 (cratePkgs.buildRustCrate.override {
                   defaultCrateOverrides = cratePkgs.defaultCrateOverrides // {
                     stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; };
-                    # Its build.rs reads ../../../dimos/messages, so it builds from the whole tree rather than its own folder.
+                    # Its build.rs reads ../../../dimos/messages, so it builds from src's root rather than its own folder.
                     dimos-module-macros = _: { inherit src; workspace_member = "native/rust/dimos-module-macros"; };
-                    # Its tests' messages! read any dimos/messages file, found by walking up from the crate.
+                    # Its tests' messages! find dimos/messages by walking up from the crate.
                     dimos-module = _: { inherit src; workspace_member = "native/rust/dimos-module"; };
                   };
                 }) (crate // pkgs.lib.optionalAttrs

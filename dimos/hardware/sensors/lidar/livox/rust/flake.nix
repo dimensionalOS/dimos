@@ -18,17 +18,22 @@
         name = "dimos-livox";
 
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
-        # messages! reads dimos .lcm files from <crate>/dimos/messages in a Nix build: put each lcm-<package>-<Type> input there.
+        # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
         addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
           let parts = pkgs.lib.splitString "-" input;
-          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
           (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
+        here = "dimos/hardware/sensors/lidar/livox/rust";
+        # The crate and the .lcm files at their repo-relative places, so messages!' dir resolves.
         src = pkgs.runCommand "${name}-src" { } ''
-          cp -r ${own} $out && chmod -R u+w $out
-          ${addMessages "$out" inputs}
+          mkdir -p $out/${here}
+          cp -r ${own}/. $out/${here} && chmod -R u+w $out
+          ${addMessages "$out/dimos/messages" inputs}
         '';
+        # messages!' dir points outside the crate's folder, so it builds from the whole src.
+        fromWholeSrc = crate: pkgs.lib.optionalAttrs (crate.crateName == name) { inherit src; workspace_member = here; };
 
-        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
+        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; cargoToml = "${here}/Cargo.toml"; };
 
         ours = [ name "dimos-module" "dimos-module-macros" ];
         callWith = mode: import generated {
@@ -37,7 +42,7 @@
             # stabby-macros writes the builder's core count (NUM_JOBS) into its code; one value makes every machine's copy match.
             (cratePkgs.buildRustCrate.override {
               defaultCrateOverrides = cratePkgs.defaultCrateOverrides // { stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; }; };
-            }) (crate // pkgs.lib.optionalAttrs
+            }) (crate // fromWholeSrc crate // pkgs.lib.optionalAttrs
               (mode != null && builtins.elem crate.crateName ours)
               ({
                 release = false;

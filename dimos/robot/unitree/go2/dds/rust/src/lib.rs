@@ -17,6 +17,7 @@
 //! that puts them on the dimos graph.
 
 dimos_module::messages!(
+    dir = "../../../../../messages",
     builtin_interfaces::Time,
     control_msgs::DynamicJointState,
     control_msgs::InterfaceValue,

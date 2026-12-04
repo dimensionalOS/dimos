@@ -14,7 +14,11 @@
 
 //! Known wire bytes and fingerprints for `messages!` types.
 
-dimos_module::messages!(geometry_msgs::PoseStamped, geometry_msgs::Twist);
+dimos_module::messages!(
+    dir = "../../../dimos/messages",
+    geometry_msgs::PoseStamped,
+    geometry_msgs::Twist
+);
 
 use crate::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Twist, Vector3};
 use crate::lcm_msgs::std_msgs::{Header, Time};

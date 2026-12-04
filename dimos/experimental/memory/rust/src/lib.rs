@@ -13,6 +13,7 @@
 // limitations under the License.
 
 dimos_module::messages!(
+    dir = "../../../messages",
     foxglove_msgs::CompressedVideo,
     geometry_msgs::PointStamped,
     geometry_msgs::PoseStamped,

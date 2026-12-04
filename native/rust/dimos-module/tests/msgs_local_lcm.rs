@@ -15,6 +15,7 @@
 //! `messages!` with a crate's own .lcm files, as an out-of-tree module would define them.
 
 dimos_module::messages!(
+    dir = "../../../dimos/messages",
     "tests/fixtures/my_robot_msgs/Route.lcm",
     "tests/fixtures/my_robot_msgs/Waypoint.lcm"
 );

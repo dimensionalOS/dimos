@@ -12,7 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-dimos_module::messages!(geometry_msgs::Twist, geometry_msgs::Vector3);
+dimos_module::messages!(
+    dir = "../../../dimos/messages",
+    geometry_msgs::Twist,
+    geometry_msgs::Vector3
+);
 
 use crate::lcm_msgs::geometry_msgs::{Twist, Vector3};
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};

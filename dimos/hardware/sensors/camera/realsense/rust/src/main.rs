@@ -17,6 +17,7 @@
 // never sees a frame.
 
 dimos_module::messages!(
+    dir = "../../../../../messages",
     geometry_msgs::Quaternion,
     geometry_msgs::Vector3,
     sensor_msgs::CameraInfo,

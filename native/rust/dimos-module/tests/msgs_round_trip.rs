@@ -15,6 +15,7 @@
 //! Round-trip encode/decode tests for generated LCM types.
 
 dimos_module::messages!(
+    dir = "../../../dimos/messages",
     geometry_msgs::PoseWithCovariance,
     sensor_msgs::Imu,
     std_msgs::Header

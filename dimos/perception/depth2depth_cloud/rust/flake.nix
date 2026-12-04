@@ -37,16 +37,21 @@
 
         name = "dimos-depth2depth-cloud";
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
-        # messages! reads dimos .lcm files from <crate>/dimos/messages in a Nix build: put each lcm-<package>-<Type> input there.
+        # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
         addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
           let parts = pkgs.lib.splitString "-" input;
-          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
           (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
+        here = "dimos/perception/depth2depth_cloud/rust";
+        # The crate and the .lcm files at their repo-relative places, so messages!' dir resolves.
         src = pkgs.runCommand "${name}-src" { } ''
-          cp -r ${own} $out && chmod -R u+w $out
-          ${addMessages "$out" inputs}
+          mkdir -p $out/${here}
+          cp -r ${own}/. $out/${here} && chmod -R u+w $out
+          ${addMessages "$out/dimos/messages" inputs}
         '';
-        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
+        # messages!' dir points outside the crate's folder, so it builds from the whole src.
+        fromWholeSrc = crate: pkgs.lib.optionalAttrs (crate.crateName == name) { inherit src; workspace_member = here; };
+        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; cargoToml = "${here}/Cargo.toml"; };
 
         ours = [ name "dimos-module" "dimos-module-macros" ];
         build = mode: features: (import generated {
@@ -66,7 +71,7 @@
               # The model it embeds, and for TensorRT CUDA + TensorRT.
               depth2depth = depth2depth.lib.crateOverride { inherit pkgs cudaPackages; };
             };
-          }) (crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
+          }) (crate // fromWholeSrc crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
             release = false;
             extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
           } // pkgs.lib.optionalAttrs (mode == "lint") {

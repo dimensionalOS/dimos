@@ -13,6 +13,7 @@
 // limitations under the License.
 
 dimos_module::messages!(
+    dir = "../../../../messages",
     actionlib_msgs::GoalID,
     actionlib_msgs::GoalStatus,
     geometry_msgs::Point,

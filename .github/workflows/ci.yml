@@ -503,6 +503,9 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Install ruff
         run: uv sync --only-group autofix --frozen
+      - name: Every message makes valid Rust
+        # Here, not in native/rust's Nix checks: those see only the .lcm files the crates use.
+        run: cargo test --manifest-path native/rust/dimos-module-macros/Cargo.toml every_message_generates_tokens
       - name: Regenerate the message code
         run: uv run --no-sync python -m dimos.msgs.codegen.generate
       - name: Committed code matches the generator

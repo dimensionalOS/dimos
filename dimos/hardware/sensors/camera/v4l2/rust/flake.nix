@@ -21,16 +21,21 @@
         name = "dimos-v4l2-camera";
 
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "result-l4t-r36" "result-l4t-r39" "__pycache__" ]; };
-        # messages! reads dimos .lcm files from <crate>/dimos/messages in a Nix build: put each lcm-<package>-<Type> input there.
+        # Each lcm-<package>-<Type> input, put at <dir>/<package>/<Type>.lcm.
         addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
           let parts = pkgs.lib.splitString "-" input;
-          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          in "install -D -m 444 ${file} ${dir}/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
           (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
+        here = "dimos/hardware/sensors/camera/v4l2/rust";
+        # The crate and the .lcm files at their repo-relative places, so messages!' dir resolves.
         src = pkgs.runCommand "${name}-src" { } ''
-          cp -r ${own} $out && chmod -R u+w $out
-          ${addMessages "$out" inputs}
+          mkdir -p $out/${here}
+          cp -r ${own}/. $out/${here} && chmod -R u+w $out
+          ${addMessages "$out/dimos/messages" inputs}
         '';
-        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
+        # messages!' dir points outside the crate's folder, so it builds from the whole src.
+        fromWholeSrc = crate: pkgs.lib.optionalAttrs (crate.crateName == name) { inherit src; workspace_member = here; };
+        generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; cargoToml = "${here}/Cargo.toml"; };
 
         nvidiaDeb = version: repo: pname: hash: pkgs.fetchurl {
           url = "https://repo.download.nvidia.com/jetson/${repo}/pool/main/n/${pname}/${pname}_${version}_arm64.deb";
@@ -73,7 +78,7 @@
                   extraRustcOpts = (attrs.extraRustcOpts or [ ]) ++ [ "-C" "link-arg=-Wl,--allow-shlib-undefined" ];
                 };
               };
-            }) (crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
+            }) (crate // fromWholeSrc crate // pkgs.lib.optionalAttrs (mode != null && builtins.elem crate.crateName ours) ({
               release = false;
               extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
             } // pkgs.lib.optionalAttrs (mode == "lint") {

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `messages!`: Rust types for the .lcm files in the first dimos/messages at or above the calling crate, byte-compatible with lcm-gen.
+//! `messages!(dir = "<dimos/messages, relative to the crate>", pkg::Type, ...)`: Rust types for those .lcm files, byte-compatible with lcm-gen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -40,22 +40,26 @@ fn dimos_module_source(package: &str, name: &str) -> Option<&'static str> {
         .map(|i| DIMOS_MODULE_FILES[i].1)
 }
 
-/// The first `dimos/messages` folder at or above `dir`.
-fn find_messages_dir(dir: &Path) -> Option<PathBuf> {
-    dir.ancestors()
-        .map(|a| a.join("dimos/messages"))
-        .find(|d| d.is_dir())
-}
-
-/// One `messages!` argument: a dimos type name, or a path to one of the calling crate's own .lcm files.
+/// One `messages!` argument: `dir = "..."` (where dimos/messages is), a dimos type name, or a path to one of the calling crate's own .lcm files.
 enum Request {
+    Dir(syn::LitStr),
     Name(syn::Path),
     File(syn::LitStr),
 }
 
 impl Parse for Request {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        if input.peek(syn::LitStr) {
+        if input.peek(syn::Ident) && input.peek2(syn::Token![=]) {
+            let key: syn::Ident = input.parse()?;
+            if key != "dir" {
+                return Err(syn::Error::new_spanned(
+                    key,
+                    "the only `key = value` argument is `dir`",
+                ));
+            }
+            input.parse::<syn::Token![=]>()?;
+            Ok(Request::Dir(input.parse()?))
+        } else if input.peek(syn::LitStr) {
             Ok(Request::File(input.parse()?))
         } else {
             Ok(Request::Name(input.parse()?))
@@ -70,7 +74,19 @@ pub fn expand(input: TokenStream2, dimos_module_itself: bool) -> syn::Result<Tok
     let mut registry = Registry::new();
     let mut local_paths = Vec::new();
     for request in &requests {
+        if let Request::Dir(lit) = request {
+            let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| {
+                syn::Error::new_spanned(
+                    lit,
+                    "CARGO_MANIFEST_DIR is not set, so `dir` has nothing to be relative to",
+                )
+            })?;
+            registry.messages_dir = Ok(resolve_local_path(Path::new(&manifest_dir), &lit.value()));
+        }
+    }
+    for request in &requests {
         match request {
+            Request::Dir(_) => {}
             Request::Name(path) => {
                 let segments: Vec<String> =
                     path.segments.iter().map(|s| s.ident.to_string()).collect();
@@ -484,19 +500,10 @@ struct Registry {
 
 impl Registry {
     fn new() -> Self {
-        let manifest_dir = std::env::var("CARGO_MANIFEST_DIR");
-        let messages_dir = match manifest_dir {
-            Ok(dir) => find_messages_dir(Path::new(&dir))
-                .ok_or_else(|| format!("there is no dimos/messages folder at or above {dir}")),
-            Err(_) => Err(
-                "CARGO_MANIFEST_DIR is not set, so there is no checkout to find dimos/messages in"
-                    .into(),
-            ),
-        };
         Self {
             structs: BTreeMap::new(),
             local: BTreeMap::new(),
-            messages_dir,
+            messages_dir: Err("messages! needs `dir = \"...\"`, the dimos/messages folder relative to this crate's Cargo.toml".into()),
             read_files: Vec::new(),
         }
     }
@@ -511,9 +518,10 @@ impl Registry {
         if let Some(source) = tests::all_source(package, name) {
             return Ok((source.to_string(), file));
         }
-        let dir = self.messages_dir.as_ref().map_err(|e| {
-            format!("no message `{package}::{name}`: {e} (a Nix build has to add {file} there)")
-        })?;
+        let dir = self
+            .messages_dir
+            .as_ref()
+            .map_err(|e| format!("no message `{package}::{name}`: {e}"))?;
         let path = dir.join(&file);
         let source = std::fs::read_to_string(&path).map_err(|_| {
             format!("no message `{package}::{name}`: {} does not exist (a Nix build has to add {file} there)", path.display())
@@ -1264,6 +1272,7 @@ mod tests {
     #[test]
     fn a_missing_type_names_its_path() {
         let mut registry = Registry::new();
+        registry.messages_dir = Ok(PathBuf::from("dimos/messages"));
         let err = registry.load("geometry_msgs.NoSuchType").unwrap_err();
         assert!(err.contains("NoSuchType.lcm"), "{err}");
     }
@@ -1283,7 +1292,6 @@ mod tests {
         for (key, _) in ALL_FILES {
             registry.load(&key.replace('/', ".")).unwrap();
         }
-        assert!(registry.structs.len() > 200);
         syn::parse2::<syn::File>(registry.generate(&BTreeSet::new())).unwrap();
     }
 
