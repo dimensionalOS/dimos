@@ -5,6 +5,7 @@
       "cloud": "cd84b786a09c41c8a5435a02534a4355",
       "odom": "go2_odometry",
       "lidar": "l1_cloud",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "fastlio_odometry_corrected",
@@ -21,6 +22,7 @@
       "cloud": "cd84b786a09c41c8a5435a02534a4355",
       "odom": "fastlio_odometry",
       "lidar": "fastlio_lidar",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "tf": [
@@ -37,6 +39,7 @@
       "cloud": "dbf5283feeb446d49f065a100985a78e",
       "odom": "go2_odometry",
       "lidar": "l1_cloud",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "odometry_corrected",
@@ -61,6 +64,7 @@
       "cloud": "dbf5283feeb446d49f065a100985a78e",
       "odom": "fastlio_odometry",
       "lidar": "fastlio_lidar",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "odometry_corrected",
@@ -96,6 +100,7 @@
       "cloud": "9304690ee5934f729ed0eea406fb95af",
       "odom": "pointlio_odometry",
       "lidar": "pointlio_lidar",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "pointlio_odometry_corrected",
@@ -110,6 +115,7 @@
       "cloud": "9304690ee5934f729ed0eea406fb95af",
       "odom": "go2_odometry",
       "lidar": "l1_cloud",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "pointlio_odometry_corrected",
@@ -126,6 +132,7 @@
       "cloud": "40ccb5dbd512406192c4233fd65a5821",
       "odom": "pointlio_odometry",
       "lidar": "pointlio_lidar",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "pointlio_odometry_corrected",
@@ -140,6 +147,7 @@
       "cloud": "40ccb5dbd512406192c4233fd65a5821",
       "odom": "go2_odometry",
       "lidar": "l1_cloud",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "pointlio_odometry_corrected",
@@ -156,6 +164,7 @@
       "cloud": "7b3e61034adb468793d200c03a9e9e60",
       "odom": "pointlio_odometry",
       "lidar": "pointlio_lidar",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "pointlio_odometry_corrected",
@@ -169,6 +178,7 @@
       "cloud": "7b3e61034adb468793d200c03a9e9e60",
       "odom": "go2_odometry",
       "lidar": "l1_cloud",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "pointlio_odometry_corrected",
@@ -185,6 +195,7 @@
       "cloud": "7b3e61034adb468793d200c03a9e9e60",
       "odom": "fastlio_odometry",
       "lidar": "fastlio_lidar",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "pointlio_odometry_corrected",
@@ -199,6 +210,7 @@
       "cloud": "30854b88623e4201a6b9355e22b87a03",
       "odom": "pointlio_odometry_drifty",
       "lidar": "pointlio_lidar_drifty",
+      "camera_frame": "camera_optical",
       "gt": [
         {
           "stream": "pointlio_odometry_corrected",

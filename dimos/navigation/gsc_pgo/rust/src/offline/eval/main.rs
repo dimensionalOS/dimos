@@ -46,6 +46,23 @@ fn advance_latest<'a>(odoms: &'a [OdomRow], ts: f64, cursor: &mut usize) -> Opti
     Some(&odoms[*cursor])
 }
 
+/// The stationary tail's scan spacing: the replay's mean over processed scans, else over every scan read; None under two scans.
+fn tail_scan_period(
+    first_ts: f64,
+    last_ts: f64,
+    scans_processed: usize,
+    scans_read: usize,
+) -> Option<f64> {
+    if scans_processed > 1 {
+        Some((last_ts - first_ts) / (scans_processed - 1) as f64)
+    } else if scans_read > 1 {
+        Some((last_ts - first_ts) / (scans_read - 1) as f64)
+    } else {
+        eprintln!("pgo-eval: stationary tail skipped: the recording has under two scans, so no scan period");
+        None
+    }
+}
+
 fn run() -> Result<(), String> {
     let args = parse_args()?;
     let connection =
@@ -164,6 +181,7 @@ fn run() -> Result<(), String> {
     };
     let mut cursor = 0usize;
     let mut scans_processed = 0usize;
+    let mut scans_read = 0usize;
     let mut recorder = Recorder::new(args.event_dump.as_deref(), event_thresholds)?;
     let mut last_scan: Option<(CloudWithPose, f64)> = None;
     let started = Instant::now();
@@ -211,6 +229,7 @@ fn run() -> Result<(), String> {
             first_ts = scan.ts;
         }
         last_ts = scan.ts;
+        scans_read += 1;
         let Some(latest) = advance_latest(&odoms, scan.ts, &mut cursor) else {
             return Ok(None);
         };
@@ -312,12 +331,10 @@ fn run() -> Result<(), String> {
         feed_error?;
         // live stationary tail: the last scan repeats in real time, handled as the module does, until the solve is idle
         if args.stationary_tail_s > 0.0 {
-            if let Some((last, last_scan_ts)) = last_scan.take() {
-                let period = if scans_processed > 1 {
-                    (last_ts - first_ts) / (scans_processed - 1) as f64
-                } else {
-                    0.1
-                };
+            if let (Some((last, last_scan_ts)), Some(period)) = (
+                last_scan.take(),
+                tail_scan_period(first_ts, last_ts, scans_processed, scans_read),
+            ) {
                 let tail_started = Instant::now();
                 let mut repeats = 0usize;
                 while (repeats as f64) * period < args.stationary_tail_s {
@@ -409,12 +426,10 @@ fn run() -> Result<(), String> {
     // stationary tail: each repeat of the last scan steps the solver as the module would; no finish(), it is shutdown-only
     let stationary = args.stationary_tail_s > 0.0;
     if stationary && !args.live {
-        if let Some((last, last_scan_ts)) = last_scan.take() {
-            let period = if scans_processed > 1 {
-                (last_ts - first_ts) / (scans_processed - 1) as f64
-            } else {
-                0.1
-            };
+        if let (Some((last, last_scan_ts)), Some(period)) = (
+            last_scan.take(),
+            tail_scan_period(first_ts, last_ts, scans_processed, scans_read),
+        ) {
             let tail_scans = (args.stationary_tail_s / period).ceil() as usize;
             let mut keyframes = 0usize;
             for i in 1..=tail_scans {

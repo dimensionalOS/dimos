@@ -59,8 +59,6 @@ GT_SPAN_SLACK_S = 1.0
 CLOSURE_OFF_M = 10.0
 # tag sightings this far apart start a new visit
 VISIT_GAP_S = 20.0
-# the tf frame AprilTag sightings are in (dimos' optical-frame convention: +z out of the lens)
-TAG_CAMERA_FRAME = "camera_optical"
 
 
 def read_states(path: Path) -> list[tuple[float, np.ndarray]]:
@@ -312,6 +310,7 @@ def tag_spread(
     states: list[tuple[float, np.ndarray]],
     db: Path,
     odom_stream: str,
+    camera_frame: str,
     moving: list[int],
 ) -> dict[str, Any]:
     """AprilTag agreement: each tag's visits (one median position per visit) should land on one spot. Per tag, the RMS
@@ -319,11 +318,12 @@ def tag_spread(
       raw    every visit through the odometry alone
       final  every visit through the finished graph
       live   at each revisit, it and all earlier visits through the graph GSC had right then, averaged over revisits
-      belief each visit through the correction GSC had at that moment"""
+      belief each visit through the correction GSC had at that moment
+    Sightings are in the tf frame `camera_frame` (the recording's camera_frame in recordings.json)."""
     with SqliteStore(path=str(db)) as store:
         odom = _poses(store, odom_stream)
         mount_rotation, mount_translation = chain(
-            db, _child_frame(store, odom_stream), TAG_CAMERA_FRAME
+            db, _child_frame(store, odom_stream), camera_frame
         )
         april_tags: Stream[Any] = store.stream("raw_april_tags")
         sightings = [
@@ -527,6 +527,11 @@ def score_run(run: Path, recording: dict[str, Any], db: Path | None) -> dict[str
         }
     if "tags" in recording:
         out["tags"] = tag_spread(
-            kf, states, db, recording["odom"], recording["tags"].get("moving", [])
+            kf,
+            states,
+            db,
+            recording["odom"],
+            recording["camera_frame"],
+            recording["tags"].get("moving", []),
         )
     return out

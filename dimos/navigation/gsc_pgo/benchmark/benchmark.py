@@ -41,17 +41,8 @@ RECORDINGS = {
     r["name"]: r for r in json.loads((HERE / "recordings.json").read_text())["recordings"]
 }
 DEFAULT_TIMING = "mac"
-# every run: the outputs the replay page reads, and an hour standing still at the end so pending solves land
-FIXED_ARGS = [
-    "--config",
-    "config.json",
-    "--output",
-    "a.json",
-    "--event-dump",
-    "a.kf",
-    "--stationary-tail-s",
-    "3600",
-]
+# every run: the outputs the replay page reads
+FIXED_ARGS = ["--config", "config.json", "--output", "a.json", "--event-dump", "a.kf"]
 
 
 # overshoots listed per run in the score report, worst first (a display length)
@@ -160,12 +151,14 @@ def run_one(
     out: Path,
     config: dict[str, Any],
     timing: str,
+    stationary_tail_s: float,
     nondeterministic: bool = False,
 ) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(config, indent=1) + "\n")
     command = [str(pgo_eval), "--db", str(db), "--odom-stream", recording["odom"]]
     command += ["--lidar-stream", recording["lidar"], *FIXED_ARGS]
+    command += ["--stationary-tail-s", f"{stationary_tail_s:g}"]
     if nondeterministic:
         # a real robot as fast as possible: recorded scan times, real worker pools, no holds, a real-time stationary tail
         command.append("--live")
@@ -210,7 +203,16 @@ def run(args: argparse.Namespace) -> None:
                 if args.nondeterministic:
                     config["mode"] = "fast"
                 jobs.append(
-                    (pgo_eval, RECORDINGS[name], db, map_dir, config, t, args.nondeterministic)
+                    (
+                        pgo_eval,
+                        RECORDINGS[name],
+                        db,
+                        map_dir,
+                        config,
+                        t,
+                        args.stationary_tail_s,
+                        args.nondeterministic,
+                    )
                 )
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(lambda job: run_one(*job), jobs))
@@ -330,6 +332,12 @@ def main() -> None:
         help="where cloud recordings are pulled to (default $GSC_BENCHMARK_DATA or the dimos cache)",
     )
     r.add_argument("--jobs", type=int, default=1, help="pgo-eval runs at once")
+    r.add_argument(
+        "--stationary-tail-s",
+        type=float,
+        default=3600.0,
+        help="seconds of the robot standing still after the recording, so pending solves land (default an hour)",
+    )
     r.add_argument(
         "--nondeterministic",
         action="store_true",
