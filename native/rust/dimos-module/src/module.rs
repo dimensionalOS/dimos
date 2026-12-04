@@ -1824,30 +1824,36 @@ def Xform "camera" {
                 parse_hardware::<Camera>(&json).unwrap(),
                 shutdown,
             ));
-            let deadline = std::time::Duration::from_secs(10);
-            let mut next_on = async |channel: &str| loop {
-                let (on, data) = tokio::time::timeout(deadline, publishes.recv())
-                    .await
-                    .unwrap_or_else(|_| panic!("nothing on {channel}: the module stopped"))
-                    .expect("the module publishes");
-                if on == channel {
-                    return data;
-                }
-            };
-            next_on("/tf_static").await;
-            next_on("/res").await;
+            next_on(&mut publishes, &mut running, "/tf_static").await;
+            next_on(&mut publishes, &mut running, "/res").await;
             // A request answered after tf_static went out shows the module is still serving.
             let request = transport.subscribed.lock().unwrap()["/req"].clone();
             request.deliver(&crate::usd::wire::encode_request("files/nothing.usda"));
-            let reply = crate::usd::wire::decode_file(&next_on("/res").await).unwrap();
+            let reply =
+                crate::usd::wire::decode_file(&next_on(&mut publishes, &mut running, "/res").await)
+                    .unwrap();
             assert_eq!(reply.uri, "files/nothing.usda");
-            assert!(!running.is_finished());
             stop.send(true).unwrap();
-            tokio::time::timeout(deadline, &mut running)
-                .await
-                .expect("stops on shutdown")
-                .unwrap()
-                .expect("a clean stop");
+            running.await.unwrap().expect("a clean stop");
+        }
+
+        /// The next message published on `channel`, failing as soon as the module stops instead.
+        async fn next_on(
+            publishes: &mut mpsc::UnboundedReceiver<(String, Vec<u8>)>,
+            running: &mut tokio::task::JoinHandle<io::Result<()>>,
+            channel: &str,
+        ) -> Vec<u8> {
+            loop {
+                tokio::select! {
+                    published = publishes.recv() => {
+                        let (on, data) = published.expect("the transport outlives the test");
+                        if on == channel {
+                            return data;
+                        }
+                    }
+                    stopped = &mut *running => panic!("the module stopped before publishing on {channel}: {stopped:?}"),
+                }
+            }
         }
 
         /// Delivers each publish to every subscriber of its channel in this process.
@@ -1966,19 +1972,16 @@ def Xform "camera" {
                 None,
                 shutdown,
             ));
-            let deadline = std::time::Duration::from_secs(10);
-            let usda = tokio::time::timeout(deadline, composed_rx.recv())
-                .await
-                .expect("the watcher composes the camera's USD")
-                .expect("a composition");
+            let (mut camera, mut watcher) = (camera, watcher);
+            let usda = tokio::select! {
+                usda = composed_rx.recv() => usda.expect("a composition"),
+                stopped = &mut camera => panic!("the camera stopped: {stopped:?}"),
+                stopped = &mut watcher => panic!("the watcher stopped: {stopped:?}"),
+            };
             assert!(usda.contains("dimos:namespace = \"wrist\""), "{usda}");
             stop.send(true).unwrap();
             for module in [camera, watcher] {
-                tokio::time::timeout(deadline, module)
-                    .await
-                    .expect("stops on shutdown")
-                    .unwrap()
-                    .expect("a clean stop");
+                module.await.unwrap().expect("a clean stop");
             }
         }
 
