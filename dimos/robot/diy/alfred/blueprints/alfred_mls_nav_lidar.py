@@ -33,12 +33,13 @@ from dimos.robot.diy.alfred.blueprints.alfred_nav import MID360_MAX_RANGE_METERS
 from dimos.robot.diy.alfred.blueprints.vis_nav import vis_nav
 from dimos.robot.diy.alfred.config import ALFRED_HARDWARE
 
-# The Mid-360 names its imu frame from its USD: the imu_link role, unnamespaced.
-MID360_IMU_FRAME = "imu_link"
+_mid360 = Mid360.blueprint(lidar_ip=ALFRED_HARDWARE.mid360_ip)
+# The frame the Mid-360 stamps its imu samples with, named by its USD.
+_mid360_imu_frame = Mid360.frame_ids_of(_mid360.blueprints[0])["imu_link"]
 
 alfred_mls_nav_lidar = autoconnect(
     alfred_mls_nav,
-    Mid360.blueprint(lidar_ip=ALFRED_HARDWARE.mid360_ip),
+    _mid360,
     # Same modules as alfred_mls_nav's vis_nav, so this replaces it: both IMUs fused, and
     # free space carved from the lidar instead of the depth cloud.
     vis_nav(
@@ -51,7 +52,7 @@ alfred_mls_nav_lidar = autoconnect(
             # the point of the pairing: the filter keeps a bias pair per IMU, so the good gyro keeps its
             # say instead of being averaged into the cheap one.
             ImuConfig(
-                frame_id=MID360_IMU_FRAME,
+                frame_id=_mid360_imu_frame,
                 gyro_noise_density=7.9e-5,
                 gyro_random_walk=2e-6,
                 accel_noise_density=9.8e-4,
