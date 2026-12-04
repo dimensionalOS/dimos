@@ -19,7 +19,7 @@ path = "src/bin/native.rs"
 livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
 # Direct dependencies of the copied livox wire/pipeline/pcap modules. See src/lib.rs.
 pointlio-core = { git = "https://github.com/dimensionalOS/dimos-module-pointlio.git", rev = "22a5403f827d030b248ae473c2808b5d405b3d55" }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "11a32b19fc0995b4e8d8756cfd2c046980036ac8" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "87a99789f0addd9979474af725b48016aaf1d967" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
