@@ -3,7 +3,7 @@
 ## Requirements
 
 - Unitree G1 EDU (need SDK/SSH access)
-- Laptop/Desktop with Ubuntu 22.04/24.04 with CUDA GPU (recommended), or macOS (experimental)
+- Laptop/Desktop with Ubuntu 22.04/24.04/26.04 with CUDA GPU (recommended), or macOS (experimental)
 
 ## 1. Get SSH Access
 
@@ -50,10 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 #### Notes
 
-For DDS dependencies, follow the [DDS setup guide](/docs/usage/transports/dds.md). The installer does not provision every robot SDK. If you're using the Unitree SDK directly, set:
-```bash
-export CYCLONEDDS_HOME="$HOME/cyclonedds/install"
-```
+For DDS dependencies, follow the [DDS setup guide](/docs/usage/transports/dds.md). The installer does not provision every robot SDK. The G1 computer is Linux arm64, so the guide has you build CycloneDDS 11.1.0 and point `CYCLONEDDS_HOME` at it. The 0.10 build in `~/cyclonedds/install` that Unitree's own tools use doesn't work with dimos.
 
 ## 3. Get the G1 in Sport Mode
 
@@ -110,7 +107,7 @@ self-signed certificate.
 
 | Input | Operation |
 |---|---|
-| Hold X + A | Engage both arms from a shared reference pose |
+| Hold both grips | Engage both arms from a shared reference pose |
 | B | Start or save a recording episode |
 | Y | Discard the current episode |
 
@@ -125,6 +122,10 @@ uv run dimos hardware g1 disable
 ```
 
 ## 5. Legacy navigation viewer example
+
+Rerun's gRPC listener binds to all interfaces even when the bridge's `host`
+is loopback. Restrict remote access with a host firewall as described in
+[Network exposure](/docs/usage/visualization.md#network-exposure).
 
 In the ssh terminal `ssh -L 3030:localhost:3030 unitree@192.168.123.164`
 

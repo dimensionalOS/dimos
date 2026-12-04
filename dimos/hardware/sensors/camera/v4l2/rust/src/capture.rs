@@ -26,6 +26,13 @@ pub struct Frame<'a> {
     pub encode_s: f64,
 }
 
+/// Why `Capture::next` failed.
+pub enum Failure {
+    Device(String),
+    /// The hardware encoder failed on a frame. The device still captures without `hardware`.
+    Encoder(String),
+}
+
 #[cfg(v4l2_capture)]
 mod ffi {
     use std::os::raw::{c_char, c_int};
@@ -52,6 +59,7 @@ mod ffi {
             width: u32,
             height: u32,
             fourcc: u32,
+            fps: f64,
             hardware: c_int,
             jpeg_quality: c_int,
             error: *mut c_char,
@@ -94,14 +102,16 @@ fn error_text(buffer: &[u8]) -> String {
 }
 
 impl Capture {
-    /// Opens and starts streaming. With `hardware`, frames come back JPEG-encoded at `jpeg_quality` when the
-    /// Jetson encoder is available; otherwise (or without it) they come back raw.
+    /// Opens and starts streaming at `fps` frames per second, or the driver's default rate when `fps` is 0.
+    /// With `hardware`, frames come back JPEG-encoded at `jpeg_quality` when the Jetson encoder is available;
+    /// otherwise (or without it) they come back raw.
     #[cfg(v4l2_capture)]
     pub fn open(
         device: &str,
         width: u32,
         height: u32,
         fourcc: u32,
+        fps: f64,
         hardware: bool,
         jpeg_quality: i32,
     ) -> Result<Self, String> {
@@ -114,6 +124,7 @@ impl Capture {
                 width,
                 height,
                 fourcc,
+                fps,
                 hardware as i32,
                 jpeg_quality,
                 error.as_mut_ptr().cast(),
@@ -127,7 +138,7 @@ impl Capture {
     }
 
     #[cfg(not(v4l2_capture))]
-    pub fn open(_: &str, _: u32, _: u32, _: u32, _: bool, _: i32) -> Result<Self, String> {
+    pub fn open(_: &str, _: u32, _: u32, _: u32, _: f64, _: bool, _: i32) -> Result<Self, String> {
         Err("V4L2 capture needs Linux".into())
     }
 
@@ -141,7 +152,7 @@ impl Capture {
     }
 
     /// The next frame, None on timeout. The frame borrows the driver's buffer until the next call.
-    pub fn next(&mut self, timeout_ms: i32) -> Result<Option<Frame<'_>>, String> {
+    pub fn next(&mut self, timeout_ms: i32) -> Result<Option<Frame<'_>>, Failure> {
         #[cfg(v4l2_capture)]
         {
             let mut frame = ffi::CaptureFrame {
@@ -174,13 +185,14 @@ impl Capture {
                     driver_stamp_s: frame.stamp_s,
                     encode_s: frame.encode_s,
                 })),
-                _ => Err(error_text(&error)),
+                -2 => Err(Failure::Encoder(error_text(&error))),
+                _ => Err(Failure::Device(error_text(&error))),
             }
         }
         #[cfg(not(v4l2_capture))]
         {
             let _ = timeout_ms;
-            Err("V4L2 capture needs Linux".into())
+            Err(Failure::Device("V4L2 capture needs Linux".into()))
         }
     }
 }

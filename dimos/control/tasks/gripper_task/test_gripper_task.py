@@ -12,21 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import pytest
-from pytest_mock import MockerFixture
+from pathlib import Path
 
-from dimos.control.components import HardwareComponent, HardwareType, make_joints
+import pytest
+
+from dimos.control.connection.connection_module import ConnectionConfig
+from dimos.control.connection_source import ConnectionSource
+from dimos.control.contract.keys import Interface
 from dimos.control.coordinator import TaskConfig
-from dimos.control.hardware_interface import ConnectedHardware
 from dimos.control.task import ControlMode, CoordinatorState, JointStateSnapshot
 from dimos.control.tasks.gripper_task.gripper_task import (
     GripperControlTask,
     GripperControlTaskConfig,
     create_task,
 )
-from dimos.hardware.manipulators.spec import ManipulatorAdapter
-from dimos.hardware.spec import JointLimits
+from dimos.control.tasks.registry import control_task_registry
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.robot.assets.model import RobotModel
 
 
 def _task() -> GripperControlTask:
@@ -91,82 +93,8 @@ def test_stream_input_rejects_invalid_normalized_opening(opening: float) -> None
     assert task.compute(_state()) is None
 
 
-def _hardware(mocker: MockerFixture, limit_len: int = 7) -> dict[str, ConnectedHardware]:
-    component = HardwareComponent(
-        hardware_id="robot",
-        hardware_type=HardwareType.MANIPULATOR,
-        joints=[*make_joints("arm", 6), "arm/tool_joint"],
-    )
-    adapter = mocker.Mock(spec=ManipulatorAdapter)
-    adapter.get_limits.return_value = JointLimits(
-        position_lower=[0.0] * limit_len,
-        position_upper=[*([3.14] * 6), 0.08][:limit_len],
-        velocity_max=[1.0] * limit_len,
-    )
-    return {"robot": ConnectedHardware(adapter, component)}
-
-
 def _cfg(joints: list[str]) -> TaskConfig:
     return TaskConfig(name="tool", type="gripper", joint_names=joints, priority=20)
-
-
-def test_limits_resolve_by_joint_name_in_adapter_order(mocker: MockerFixture) -> None:
-    task = create_task(_cfg(["arm/joint2", "arm/tool_joint"]), _hardware(mocker))
-    assert task.set_normalized([0.5, 0.5])
-    output = task.compute(_state())
-    assert output is not None
-    assert output.positions == pytest.approx([1.57, 0.04])
-
-
-def test_configured_hardware_limits_override_adapter_limits(mocker: MockerFixture) -> None:
-    hardware = _hardware(mocker)
-    configured = JointLimits(
-        position_lower=[0.0] * 7,
-        position_upper=[*([2.0] * 6), 0.1],
-        velocity_max=[1.0] * 7,
-    )
-    hardware["robot"].component.limits = configured
-
-    task = create_task(_cfg(["arm/tool_joint"]), hardware)
-    assert task.set_normalized([0.5])
-    output = task.compute(_state())
-
-    assert output is not None
-    assert output.positions == pytest.approx([0.05])
-    hardware["robot"].adapter.get_limits.assert_not_called()
-
-
-def test_limit_resolution_rejects_ambiguous_joint_ownership(mocker: MockerFixture) -> None:
-    hardware = _hardware(mocker)
-    hardware["duplicate"] = hardware["robot"]
-
-    with pytest.raises(ValueError, match="owned by multiple hardware components"):
-        create_task(_cfg(["arm/tool_joint"]), hardware)
-
-
-def test_limit_resolution_requires_selected_position_limits(mocker: MockerFixture) -> None:
-    hardware = _hardware(mocker)
-    hardware["robot"].adapter.get_limits.return_value = JointLimits(
-        position_lower=[0.0] * 7,
-        position_upper=[*([3.14] * 6), None],
-        velocity_max=[1.0] * 7,
-    )
-
-    with pytest.raises(ValueError, match="has no declared position limits"):
-        create_task(_cfg(["arm/tool_joint"]), hardware)
-
-
-def test_limit_resolution_requires_adapter_limits(mocker: MockerFixture) -> None:
-    hardware = _hardware(mocker)
-    hardware["robot"].adapter.get_limits.return_value = None
-
-    with pytest.raises(ValueError, match="does not declare joint limits"):
-        create_task(_cfg(["arm/tool_joint"]), hardware)
-
-
-def test_limit_resolution_requires_full_adapter_arrays(mocker: MockerFixture) -> None:
-    with pytest.raises(ValueError, match="7 entries"):
-        create_task(_cfg(["arm/tool_joint"]), _hardware(mocker, limit_len=6))
 
 
 @pytest.mark.parametrize("limits", [[(0.0, 0.0)], [(float("-inf"), 1.0)]])
@@ -177,3 +105,67 @@ def test_task_requires_finite_ordered_limits(limits: list[tuple[float, float]]) 
             GripperControlTaskConfig(joint_names=["arm/tool_joint"]),
             limits=limits,
         )
+
+
+@pytest.fixture
+def source(tmp_path: Path):
+    def build(robot: str, *, position: bool = True, continuous: bool = False) -> ConnectionSource:
+        path = tmp_path / f"{robot}.urdf"
+        bounds = "" if continuous else 'lower="0" upper="0.08"'
+        kind = "continuous" if continuous else "prismatic"
+        path.write_text(
+            f'<robot name="{robot}"><link name="base"/><link name="tip"/>'
+            f'<joint name="jaw" type="{kind}"><parent link="base"/><child link="tip"/>'
+            f'<limit {bounds} velocity="1" effort="10"/></joint></robot>'
+        )
+        interface = Interface.POSITION if position else Interface.VELOCITY
+        return ConnectionSource(
+            ConnectionConfig(
+                source=robot,
+                model=RobotModel.from_file(path),
+                joint_commands={"jaw": (interface,)},
+            ),
+            commands=["position_command" if position else "velocity_command"],
+            readings=["joint_state"],
+            reading_timeout_s=1.0,
+        )
+
+    return build
+
+
+def test_registry_resolves_each_gripper_joint_from_its_own_source(source) -> None:
+    left, right = source("left"), source("right")
+    task = control_task_registry.create(
+        "gripper", _cfg(["right/jaw", "left/jaw"]), connections={"left": left, "right": right}
+    )
+    assert isinstance(task, GripperControlTask)
+    assert task.set_normalized([0.25, 0.75])
+    output = task.compute(_state())
+    assert output is not None
+    assert output.joint_names == ["right/jaw", "left/jaw"]
+    assert output.positions == pytest.approx([0.02, 0.06])
+    assert left.position_limit("left/jaw").hi == 0.08
+    assert not left.ready_for_control()  # Limit discovery never relies on feedback.
+
+
+@pytest.mark.parametrize(
+    "names,expected",
+    [
+        ([], "requires at least one joint"),
+        (["arm/jaw", "arm/jaw"], "duplicates"),
+        (["missing/jaw"], "no connection source"),
+        (["arm/unknown"], "no declared position command"),
+    ],
+)
+def test_connection_gripper_rejects_invalid_joint_selection(source, names, expected) -> None:
+    with pytest.raises(ValueError, match=expected):
+        create_task(_cfg(names), connections={"arm": source("arm")})
+
+
+@pytest.mark.parametrize("position,continuous", [(False, False), (True, True)])
+def test_connection_gripper_requires_a_bounded_position_command(
+    source, position, continuous
+) -> None:
+    connection = source("arm", position=position, continuous=continuous)
+    with pytest.raises(ValueError, match="position command|bounded position range"):
+        create_task(_cfg(["arm/jaw"]), connections={"arm": connection})

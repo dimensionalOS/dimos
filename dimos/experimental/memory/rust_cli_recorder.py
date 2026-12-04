@@ -34,6 +34,8 @@ from dimos.experimental.memory.rust_recorder import RustRecorderConfig, RustStre
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.tap import matching, recording_dir
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES
+from dimos.utils.data import writable_data_path
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -60,6 +62,9 @@ def prepare_rust_recorder() -> Path:
     config = RustRecorderConfig()
     rust_dir, executable_path = config.resolve_paths()
     executable = Path(executable_path)
+    # An install runs the binary it ships and never builds.
+    if config.prebuilt_executable() is not None:
+        return executable
     if executable.exists() and not global_config.build_native:
         return executable
 
@@ -173,7 +178,7 @@ def make_plan(transports: dict[tuple[str, type], Any]) -> RustRecordingPlan:
 
 
 def _prepare_artifact(plan: RustRecordingPlan) -> None:
-    plan.path.parent.mkdir(parents=True, exist_ok=True)
+    writable_data_path(plan.path).parent.mkdir(parents=True, exist_ok=True)
     if plan.path.exists():
         plan.path.unlink()
     if global_config.record == "mcap":
@@ -208,10 +213,11 @@ class RustRecordingSession:
             },
             "session": session_config().to_wire() if self.plan.backend == "zenoh" else {},
         }
+        level = os.environ.get("DIMOS_LOG_LEVEL", "info").lower()
         env = {
             **os.environ,
             "DIMOS_TRANSPORT": self.plan.backend,
-            "RUST_LOG": os.environ.get("DIMOS_LOG_LEVEL", "info").lower(),
+            "RUST_LOG": f"{level},{ZENOH_LOG_DIRECTIVES}",
         }
         if self.plan.lcm_url is not None:
             env["LCM_DEFAULT_URL"] = self.plan.lcm_url

@@ -49,8 +49,7 @@ Terminal 3, use MCP while the same stack continues running:
 
 ## xarm-localize-live
 
-Terminal 1, the sensors. One coordinator per bus is allowed, so the feed runs
-as a plain process publishing on the same topics a robot connection would:
+In terminal 1, start the sensor feed. It publishes directly to the topics used by the robot connection.
 
     uv run python -m dimos.perception.localize.demo_blueprints.xarm_feed
 
@@ -105,8 +104,8 @@ lifts through its window's paired scans merged into one map.
 ### Other rigs
 
 The module uses the incoming calibration and TF frame names. Select one
-colour camera, its calibration and its aligned depth. For a G1 depth rig using
-the topic names in `unitree-g1-record`, compose:
+colour camera, its calibration and its aligned depth. For a G1 depth rig whose
+RealSense publishes `realsense_depth_image` and `realsense_camera_info`, compose:
 
     from dataclasses import replace
 

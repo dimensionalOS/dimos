@@ -25,13 +25,12 @@ if sys.platform == "linux" and platform.machine() == "aarch64":
 
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.manipulation.manipulation_module import ManipulationModule
-from dimos.manipulation.planning.utils.roboplan_point_cloud_self_filter import (
-    RoboPlanPointCloudSelfFilter,
-)
 from dimos.mapping.pointclouds.box_filter import PointCloudBoxFilter
 from dimos.mapping.pointclouds.box_filter_spec import PointCloudBoxFilterSpec
+from dimos.mapping.pointclouds.riding_box_filter import RidingBoxFilter
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.robot.manipulators.xarm.blueprints.grasp import xarm_grasp, xarm_grasp_graspgenx
+from dimos.robot.urdf_manager_point_clearing import UrdfManagerPointClearing
 from dimos.spec.utils import spec_structural_compliance
 
 
@@ -46,15 +45,16 @@ def _topics(blueprint: Blueprint) -> dict[tuple[type, str], str]:
     }
 
 
-@pytest.mark.parametrize("blueprint", [xarm_grasp, xarm_grasp_graspgenx])
+@pytest.mark.parametrize("blueprint", [xarm_grasp.solidify(), xarm_grasp_graspgenx.solidify()])
 def test_the_planner_map_passes_through_the_box_filter(blueprint: Blueprint) -> None:
     topics = _topics(blueprint)
     planner_map = topics[ManipulationModule, "voxel_map"]
 
+    # The self filter, then what rides on the arm, then the mapper.
     assert (
-        topics[RoboPlanPointCloudSelfFilter, "filtered_pointcloud"]
-        == topics[RayTracingVoxelMap, "lidar"]
+        topics[UrdfManagerPointClearing, "filtered_pointcloud"] == topics[RidingBoxFilter, "cloud"]
     )
+    assert topics[RidingBoxFilter, "filtered_cloud"] == topics[RayTracingVoxelMap, "lidar"]
     assert topics[RayTracingVoxelMap, "global_map"] == topics[PointCloudBoxFilter, "cloud"]
     assert topics[PointCloudBoxFilter, "filtered_cloud"] == planner_map
     # Nothing else feeds the planner's map.
@@ -64,7 +64,7 @@ def test_the_planner_map_passes_through_the_box_filter(blueprint: Blueprint) -> 
     }
 
 
-@pytest.mark.parametrize("blueprint", [xarm_grasp, xarm_grasp_graspgenx])
+@pytest.mark.parametrize("blueprint", [xarm_grasp.solidify(), xarm_grasp_graspgenx.solidify()])
 def test_pick_and_place_finds_the_box_filter(blueprint: Blueprint) -> None:
     providers = [
         atom.module

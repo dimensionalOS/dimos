@@ -26,9 +26,10 @@ logged once as a Pinhole on their matching image entity (see
 from __future__ import annotations
 
 from pathlib import Path
-import shutil
-import subprocess
 from typing import TYPE_CHECKING, Any
+
+from dimos.utils.data import generated_sibling, writable_data_path
+from dimos.utils.executable import find_executable, spawn_detached
 
 if TYPE_CHECKING:
     from dimos.memory.store.base import Store
@@ -101,12 +102,12 @@ def _frame_first_seen(
 
 
 def _open_viewer(rrd: str) -> None:
-    exe = shutil.which("rerun")
+    exe = find_executable("rerun")
     if exe:
-        subprocess.Popen([exe, rrd])
+        spawn_detached([exe, rrd])
         print(f"  opening {rrd} in rerun")
     else:
-        print(f"  rerun viewer not found on PATH; open manually:\n    rerun {rrd}")
+        print(f"  rerun viewer not found; open manually:\n    rerun {rrd}")
 
 
 def render_store(
@@ -135,7 +136,9 @@ def render_store(
 
     if out is None:
         src = getattr(store.config, "path", None) or "store"
-        out = str(Path(src).with_suffix(".rrd"))
+        out = str(generated_sibling(Path(src).with_suffix(".rrd")))
+    else:
+        writable_data_path(out)
 
     base = root.strip("/") if root else ""
 

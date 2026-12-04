@@ -23,6 +23,7 @@ from typing import Protocol
 
 from dimos.control.tasks.trajectory_task.trajectory_task import TrajectoryExecutionResult
 from dimos.manipulation.planning.spec.models import GeneratedPlan, PlanningGroupID
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.manipulation_msgs.GraspCandidateArray import GraspCandidateArray
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -35,9 +36,8 @@ class OperationStatus(Enum):
 
     IDLE = auto()
     PLANNING = auto()
+    HAS_PLAN = auto()
     EXECUTING = auto()
-    COMPLETED = auto()
-    FAULT = auto()
 
 
 class PlanStatus(Enum):
@@ -68,7 +68,7 @@ class ExecutionStatus(Enum):
 
 # Execution outcomes where the arm's stop was never confirmed. A caller that
 # treats these as a successful stop can command its next motion into a moving
-# arm, so they leave the module in FAULT rather than IDLE.
+# arm, so the module remains EXECUTING until a confirmed outcome.
 UNCONFIRMED_STOP = frozenset({ExecutionStatus.UNCERTAIN, ExecutionStatus.FAULT})
 
 
@@ -266,8 +266,6 @@ class ManipulationSpec(Spec, Protocol):
 
     def show_grasp_proposals(self, candidates: GraspCandidateArray) -> None: ...
 
-    def reset(self) -> CommandResult: ...
-
     def set_gripper_position(
         self,
         position: float,
@@ -275,3 +273,21 @@ class ManipulationSpec(Spec, Protocol):
     ) -> CommandResult: ...
 
     def cancel(self) -> ExecutionResult: ...
+
+
+class PlanningObstaclesSpec(Spec, Protocol):
+    """The planner's named obstacles."""
+
+    def list_planning_groups(self) -> tuple[PlanningGroupInfo, ...]: ...
+
+    def add_obstacle(
+        self,
+        name: str,
+        pose: Pose,
+        shape: str,
+        dimensions: list[float] | None = None,
+        mesh_path: str | None = None,
+        touch_links: list[str] | None = None,
+    ) -> str: ...
+
+    def remove_obstacle(self, obstacle_id: str) -> bool: ...
