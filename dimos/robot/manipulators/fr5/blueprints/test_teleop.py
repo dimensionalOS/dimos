@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import importlib
 import math
 from pathlib import Path
+import sys
 from typing import Any
 from unittest.mock import Mock
 
@@ -30,7 +32,6 @@ from dimos.core.coordination.module_coordinator import resolve_module_refs
 from dimos.core.stream import Out
 from dimos.manipulation.grippers.description import PGI_140_80_URDF
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
-from dimos.manipulation.planning.world.roboplan_world import RoboPlanWorld
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Float32 import Float32
@@ -207,13 +208,45 @@ class _LocalRPC(Mock, RPCSpec):
     """Keep module lifecycle calls in process."""
 
 
+# The modules that bind the roboplan library, and each other, as they are imported.
+_ROBOPLAN_MODULES = (
+    "dimos.manipulation.planning.world.roboplan_world",
+    "dimos.manipulation.planning.planners.roboplan_planner",
+    "dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer",
+)
+
+
+@pytest.fixture
+def roboplan_world(monkeypatch: pytest.MonkeyPatch) -> type[Any]:
+    """RoboPlanWorld from copies of the roboplan modules that only this test sees.
+
+    Other tests in the process reload those modules, some against a fake
+    roboplan: their namespaces may hold the fake, or a RoboPlanWorld that is
+    no longer the class the parametrizer checks for. The planning factory
+    imports them as it builds a planner, so with their entries taken out of
+    sys.modules it imports new ones, bound to the real library and to each
+    other. The entries, and the packages' attributes for them, are put back
+    after the test.
+    """
+    for name in _ROBOPLAN_MODULES:
+        package, _, module = name.rpartition(".")
+        parent = importlib.import_module(package)
+        if hasattr(parent, module):
+            monkeypatch.setattr(parent, module, getattr(parent, module))
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    world: type[Any] = importlib.import_module(_ROBOPLAN_MODULES[0]).RoboPlanWorld
+    return world
+
+
 @pytest.mark.self_hosted
 @pytest.mark.parametrize("gripper_urdf", [None, PGI_140_80_URDF])
-def test_home_is_the_folded_pose_and_the_planner_accepts_it(gripper_urdf: Path | None) -> None:
+def test_home_is_the_folded_pose_and_the_planner_accepts_it(
+    gripper_urdf: Path | None, roboplan_world: type[Any]
+) -> None:
     config = make_fr5_model_config(gripper_urdf)
     assert config.home_joints is not None
     assert config.home_joints == pytest.approx([math.radians(angle) for angle in FR5_HOME_DEG])
-    world = RoboPlanWorld()
+    world = roboplan_world()
     world.load_model(prepare_robot_model(config))
     world.finalize()
 
@@ -302,6 +335,7 @@ def test_a_jog_turns_about_the_gripper_tip() -> None:
 
 
 @pytest.mark.self_hosted
+@pytest.mark.usefixtures("roboplan_world")
 def test_the_planner_holds_the_fingers_where_the_controller_measures_them() -> None:
     planner = FR5ManipulationModule(model=make_fr5_model_config(), rpc_transport=_LocalRPC)
     home = [math.radians(angle) for angle in FR5_HOME_DEG]
