@@ -24,15 +24,18 @@ from typing import Any
 import pytest
 from pytest_mock import MockerFixture
 
-from dimos.core.global_config import global_config
+from dimos.core import native_module
+from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.transport import LCMTransport, ZenohTransport
+from dimos.core.transport_factory import rpc_backend
 from dimos.experimental.memory import rust_cli_recorder
 from dimos.experimental.memory.rust_cli_recorder import RustRecordingPlan, RustRecordingSession
-from dimos.experimental.memory.rust_recorder import RustStreamSpec
+from dimos.experimental.memory.rust_recorder import RustRecorder, RustStreamSpec
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic as ZenohTopic
+from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES
 
 
 def _lcm(channel: str, payload_type: type[Any] = PoseStamped) -> LCMTransport[Any]:
@@ -130,17 +133,24 @@ class _CapturedInput:
         self.closed = True
 
 
+_VALID_READY_STDERR = (
+    b'{"level":"INFO","target":"dimos_memory_recorder",'
+    b'"fields":{"message":"memory recorder ready","streams":1}}\n'
+)
+
+
 class _FakeProcess:
     def __init__(
         self,
-        stdout: bytes = b'{"fields":{"message":"memory recorder ready"},"level":"INFO"}\n',
+        stdout: bytes = b"",
         *,
+        stderr: bytes = _VALID_READY_STDERR,
         returncode: int | None = None,
         ignore_term: bool = False,
     ) -> None:
         self.stdin = _CapturedInput()
         self.stdout = BytesIO(stdout)
-        self.stderr = BytesIO()
+        self.stderr = BytesIO(stderr)
         self.pid = 1234
         self.returncode = returncode
         self.ignore_term = ignore_term
@@ -228,19 +238,24 @@ def test_launch_config_uses_default_or_configured_threads(
 def test_process_exit_before_ready_fails_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    process = _FakeProcess(stdout=b"", returncode=3)
+    process = _FakeProcess(
+        stderr=b'failed to create capture.mcap\n{"level":"ERROR","fields":{"message":"cause:\\nPermission denied"}}\n',
+        returncode=3,
+    )
     monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
     monkeypatch.setattr(
         "dimos.experimental.memory.rust_cli_recorder.subprocess.Popen",
         lambda *args, **kwargs: process,
     )
 
-    with pytest.raises(RuntimeError, match="startup failed: process exited with status 3"):
+    with pytest.raises(RuntimeError, match="startup failed: process exited with status 3") as exc:
         RustRecordingSession(_plan(tmp_path)).start()
+    assert "failed to create capture.mcap" in str(exc.value).splitlines()[0]
+    assert "Permission denied" in str(exc.value).splitlines()[0]
 
 
 def test_readiness_timeout_fails_startup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    process = _FakeProcess(stdout=b"")
+    process = _FakeProcess(stderr=b"")
     monkeypatch.setattr(rust_cli_recorder, "_READY_TIMEOUT", 0.01)
     monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
     monkeypatch.setattr(
@@ -252,6 +267,60 @@ def test_readiness_timeout_fails_startup(tmp_path: Path, monkeypatch: pytest.Mon
         RustRecordingSession(_plan(tmp_path)).start()
 
     assert process.signals == [signal.SIGTERM]
+
+
+@pytest.mark.parametrize(
+    "stdout,stderr,match",
+    [
+        (_VALID_READY_STDERR, b"", "did not report ready"),
+        (
+            b"",
+            b'{"level":"INFO","target":"other","fields":{"message":"memory recorder ready","streams":1}}\n',
+            "did not report ready",
+        ),
+        (
+            b"",
+            b'{"level":"WARN","target":"dimos_memory_recorder","fields":{"message":"memory recorder ready","streams":1}}\n',
+            "did not report ready",
+        ),
+        (
+            b"",
+            b'{"level":"INFO","target":"dimos_memory_recorder","fields":{"message":"memory recorder ready","streams":0}}\n',
+            "reported 0 ready streams for 1 planned",
+        ),
+        (b"", _VALID_READY_STDERR, "recording artifact was not created"),
+    ],
+)
+def test_unrelated_or_incomplete_ready_event_fails_startup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stdout: bytes,
+    stderr: bytes,
+    match: str,
+) -> None:
+    monkeypatch.setattr(global_config, "record", "mcap")
+    monkeypatch.setattr(rust_cli_recorder, "_READY_TIMEOUT", 0.01)
+    monkeypatch.setattr(rust_cli_recorder, "prepare_rust_recorder", lambda: tmp_path / "recorder")
+    process = _FakeProcess(stdout=stdout, stderr=stderr)
+    monkeypatch.setattr(
+        "dimos.experimental.memory.rust_cli_recorder.subprocess.Popen",
+        lambda *args, **kwargs: process,
+    )
+    plan = RustRecordingPlan(
+        backend="lcm",
+        topics={"stream_0": "/odom"},
+        streams=_plan(tmp_path).streams,
+        payload_types={"odom": PoseStamped},
+        path=tmp_path / "memory.mcap",
+    )
+
+    session = RustRecordingSession(plan)
+    try:
+        with pytest.raises(RuntimeError, match=match):
+            session.start()
+        assert process.signals == [signal.SIGTERM]
+    finally:
+        session.stop()
 
 
 def test_unexpected_runtime_exit_is_logged_without_raising(
@@ -323,6 +392,58 @@ def test_external_lcm_connection_is_rejected():
         transport.stop()
 
 
+def test_build_failure_reports_build_output_at_error_level(tmp_path, mocker):
+    mocker.patch.object(
+        rust_cli_recorder.RustRecorderConfig,
+        "resolve_paths",
+        return_value=(str(tmp_path), str(tmp_path / "recorder")),
+    )
+    process = mocker.Mock()
+    lines = [f"build line {index:02d}" for index in range(25)]
+    lines.append("error: experimental Nix feature 'flakes' is disabled")
+    process.stdout = [f"{line}\n".encode() for line in lines]
+    process.wait.return_value = 1
+    popen = mocker.patch.object(rust_cli_recorder.subprocess, "Popen", return_value=process)
+    error = mocker.patch.object(native_module.logger, "error")
+
+    with pytest.raises(RuntimeError, match="Rust recorder build failed") as exc:
+        rust_cli_recorder.prepare_rust_recorder()
+
+    assert "experimental Nix feature 'flakes' is disabled" in str(exc.value)
+    assert "exit 1" in str(exc.value)
+    summary, command, preceding, *context = str(exc.value).splitlines()
+    assert summary.endswith(lines[-1])
+    assert command == f"Command: {popen.call_args.args[0]}"
+    assert preceding == "Preceding build output:"
+    assert context == lines[-20:-1]
+    error.assert_called_once_with(str(exc.value), module="Rust recorder")
+
+
+@pytest.mark.parametrize(
+    "level,directives",
+    [
+        ("ERROR", f"error,{ZENOH_LOG_DIRECTIVES},dimos_memory_recorder=info"),
+        ("WARNING", f"warn,{ZENOH_LOG_DIRECTIVES},dimos_memory_recorder=info"),
+        ("DEBUG", f"debug,{ZENOH_LOG_DIRECTIVES}"),
+    ],
+)
+def test_launch_keeps_readiness_enabled_at_restrictive_log_levels(
+    tmp_path, monkeypatch, mocker, level, directives
+):
+    monkeypatch.setenv("DIMOS_LOG_LEVEL", level)
+    mocker.patch.object(
+        rust_cli_recorder, "prepare_rust_recorder", return_value=tmp_path / "recorder"
+    )
+    process = _FakeProcess()
+    popen = mocker.patch.object(rust_cli_recorder.subprocess, "Popen", return_value=process)
+    session = RustRecordingSession(_plan(tmp_path))
+    try:
+        session.start()
+        assert popen.call_args.kwargs["env"]["RUST_LOG"] == directives
+    finally:
+        session.stop()
+
+
 def test_preparation_failure_does_not_create_artifact(tmp_path, mocker):
     mocker.patch.object(
         rust_cli_recorder, "prepare_rust_recorder", side_effect=RuntimeError("build failed")
@@ -338,6 +459,8 @@ def test_prepare_reuses_executable_in_matching_source_cache(tmp_path, mocker):
     executable.touch()
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     build = mocker.patch.object(rust_cli_recorder.subprocess, "Popen")
+    executable.chmod(0o755)
+    (executable.parents[1] / "recorder-source").mkdir()
     assert rust_cli_recorder.prepare_rust_recorder() == executable
     build.assert_not_called()
 
@@ -348,18 +471,35 @@ def test_prepare_uses_the_prebuilt_recorder_and_never_builds(tmp_path, mocker, m
     mocker.patch(
         "dimos.core.native_module.get_project_root", side_effect=AssertionError("checkout")
     )
+    backend = rpc_backend()
+    mocker.patch.object(backend, "start")
+    mocker.patch.object(backend, "serve_module_rpc")
+    mocker.patch.object(backend, "stop")
     build = mocker.patch.object(rust_cli_recorder.subprocess, "Popen")
     with pytest.raises(FileNotFoundError, match="'dimos-memory-recorder' has no prebuilt binary"):
         rust_cli_recorder.prepare_rust_recorder()
     executable = tmp_path / "dimos-memory-recorder/bin/dimos-memory-recorder"
     executable.parent.mkdir(parents=True)
     executable.touch()
-    assert rust_cli_recorder.prepare_rust_recorder() == executable
+    assert rust_cli_recorder.prepare_rust_recorder(build_native=True) == executable
+    recorder = RustRecorder(g=GlobalConfig(build_native=True))
+    try:
+        recorder.build()
+        assert recorder._executable == str(executable)
+        assert recorder._cwd == str(executable.parent)
+    finally:
+        recorder.stop()
     build.assert_not_called()
 
 
-def test_prepare_builds_in_matching_source_cache(tmp_path, mocker):
-    executable = tmp_path / "dimos/experimental/memory/rust/result/bin/dimos-memory-recorder"
+def test_prepare_builds_in_matching_source_cache(tmp_path, mocker, monkeypatch):
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
+    rust_dir = tmp_path / "dimos/experimental/memory/rust"
+    (rust_dir / "Cargo.lock").parent.mkdir(parents=True)
+    (rust_dir / "Cargo.lock").write_text("locked-v1")
+    executable = rust_dir / "result/bin/dimos-memory-recorder"
+    executable.parent.mkdir(parents=True)
+    executable.touch(mode=0o755)
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     process = mocker.Mock()
     process.stdout = []
@@ -367,11 +507,20 @@ def test_prepare_builds_in_matching_source_cache(tmp_path, mocker):
     process.wait.return_value = 0
 
     def build(*args, **kwargs):
-        executable.parent.mkdir(parents=True)
-        executable.touch()
+        executable.parent.mkdir(parents=True, exist_ok=True)
+        executable.touch(mode=0o755)
+        source_copy = executable.parents[1] / "recorder-source"
+        source_copy.mkdir(exist_ok=True)
+        (source_copy / "Cargo.lock").write_text((rust_dir / "Cargo.lock").read_text())
         return process
 
     popen = mocker.patch.object(rust_cli_recorder.subprocess, "Popen", side_effect=build)
     assert rust_cli_recorder.prepare_rust_recorder() == executable
-    assert popen.call_args.kwargs["cwd"] == str(tmp_path / "dimos/experimental/memory/rust")
+    assert popen.call_count == 1
+    assert popen.call_args.kwargs["cwd"] == str(rust_dir)
     assert popen.call_args.args[0] == "nix build -L path:."
+    assert rust_cli_recorder.prepare_rust_recorder() == executable
+    assert popen.call_count == 1
+    (rust_dir / "Cargo.lock").write_text("locked-v2")
+    assert rust_cli_recorder.prepare_rust_recorder() == executable
+    assert popen.call_count == 2
