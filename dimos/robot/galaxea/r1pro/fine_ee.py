@@ -15,7 +15,8 @@
 """Fine end-effector mode: each Joy-Con moves its own arm's tool by small amounts.
 
 With L/R released the stick tilts the tool about its tip and the left/right face
-buttons roll it. With L/R held the stick moves the tool along its own axis and
+buttons roll it, and the up/down face buttons make that arm's steps and speeds
+bigger or smaller. With L/R held the stick moves the tool along its own axis and
 the four face buttons step it sideways. Directions follow the wrist camera image.
 """
 
@@ -79,6 +80,9 @@ class FineEEConfig:
         deadzone: Stick deflection (0..1) that counts as centred.
         max_lead_m: Furthest the tip target may run ahead of the solved tip, m.
         max_lead_rad: Largest angle the tool target may run ahead of the solved tool, rad.
+        scales: Step sizes the up/down face buttons choose from, smallest first; each arm
+            starts at 1.0. The size multiplies that arm's tilt and axial rates, roll and
+            side steps, and its max leads.
         forward: Tool approach direction in the gripper_link frame (into the camera scene).
         image_up: Direction that is up in the wrist camera image, in the gripper_link frame.
         image_right: Direction that is right in the wrist camera image, in the gripper_link frame.
@@ -92,6 +96,7 @@ class FineEEConfig:
     deadzone: float = 0.15
     max_lead_m: float = 0.005
     max_lead_rad: float = math.radians(3.0)
+    scales: tuple[float, ...] = (0.2, 1.0, 5.0)
     # Sign conventions. The D405 joint in the URDF (rpy 2.4435 0 -1.5708 on
     # gripper_link) puts the camera's x (image right) on -y and its y (image
     # down) mostly on -x; flip a vector here if the robot moves the other way.
@@ -103,6 +108,8 @@ class FineEEConfig:
         axes = np.array([self.forward, self.image_up, self.image_right], dtype=np.float64)
         if not np.allclose(axes @ axes.T, np.eye(3), atol=1e-6):
             raise ValueError("forward, image_up and image_right must be perpendicular unit vectors")
+        if 1.0 not in self.scales or list(self.scales) != sorted(set(self.scales)):
+            raise ValueError(f"scales must be increasing and contain 1.0, got {self.scales}")
 
 
 def move_tip(
@@ -113,6 +120,7 @@ def move_tip(
     hold: str,
     dt: float,
     config: FineEEConfig,
+    scale: float,
 ) -> NDArray[np.float64]:
     """Return the tool tip pose after one tick of one Joy-Con's input.
 
@@ -124,6 +132,7 @@ def move_tip(
         hold: This Joy-Con's label that locks orientation while held.
         dt: Time since the last tick, s.
         config: Rates, steps and directions.
+        scale: Multiplies the rates and steps in ``config`` (1.0 uses them as they are).
     """
     forward, up, right = (
         np.asarray(v, dtype=np.float64)
@@ -136,14 +145,14 @@ def move_tip(
     if hold in reading.pressed:
         along = forward * stick_up * config.axial_rate_m_s * dt
         side = (up * (step_up - step_down) + right * (step_right - step_left)) * config.side_step_m
-        moved[:3, 3] += tip[:3, :3] @ (along + side)
+        moved[:3, 3] += tip[:3, :3] @ (along + side) * scale
     else:
         # Tilt turns forward toward up or right; roll turns up toward right.
         tilt = (stick_up * np.cross(forward, up) + stick_right * np.cross(forward, right)) * (
             config.tilt_rate_rad_s * dt
         )
         roll = np.cross(up, right) * (step_right - step_left) * config.roll_step_rad
-        moved[:3, :3] = tip[:3, :3] @ Rotation.from_rotvec(tilt + roll).as_matrix()
+        moved[:3, :3] = tip[:3, :3] @ Rotation.from_rotvec((tilt + roll) * scale).as_matrix()
     return moved
 
 
@@ -152,13 +161,17 @@ def _bounded(
     target: NDArray[np.float64],
     solved: NDArray[np.float64],
     config: FineEEConfig,
+    scale: float,
 ) -> NDArray[np.float64]:
     """Take the moved target's position and rotation unless they run away from the solved pose.
 
     A part that would end up further than the allowed lead from the solved pose,
     and further than it already is, keeps its old value: a tool stopped by a
-    joint limit stops its target too.
+    joint limit stops its target too. ``scale`` multiplies the allowed leads.
     """
+    # The leads grow with the step size: a 5 mm or 5 degree click would otherwise
+    # exceed them and be dropped, and at 5x stick speed so would the solver's lag.
+    max_lead_m, max_lead_rad = config.max_lead_m * scale, config.max_lead_rad * scale
 
     def distance(pose: NDArray[np.float64]) -> float:
         return float(np.linalg.norm(pose[:3, 3] - solved[:3, 3]))
@@ -169,9 +182,9 @@ def _bounded(
         )
 
     bounded = target.copy()
-    if distance(moved) <= max(config.max_lead_m, distance(target)):
+    if distance(moved) <= max(max_lead_m, distance(target)):
         bounded[:3, 3] = moved[:3, 3]
-    if angle(moved) <= max(config.max_lead_rad, angle(target)):
+    if angle(moved) <= max(max_lead_rad, angle(target)):
         bounded[:3, :3] = moved[:3, :3]
     return bounded
 
@@ -220,6 +233,13 @@ class FineEE:
         self._joints: dict[str, float] = {}
         self._targets: list[NDArray[np.float64]] = []
         self._solved: list[NDArray[np.float64]] = []
+        # Per arm, the index of its step size in config.scales; begin keeps it.
+        self._scale_index = [self.config.scales.index(1.0)] * 2
+
+    @property
+    def scale(self) -> tuple[float, float]:
+        """Left and right arm's step size: what their rates and steps are multiplied by."""
+        return self.config.scales[self._scale_index[0]], self.config.scales[self._scale_index[1]]
 
     def begin(self, entry_joints: Mapping[str, float]) -> None:
         """Start from these joint targets: the tools stay where they put them.
@@ -252,11 +272,19 @@ class FineEE:
         if not self._joints:
             raise RuntimeError("FineEE.step called before begin")
         for i in range(2):
-            if not frozen[i]:
-                moved = move_tip(
-                    self._targets[i], readings[i], presses[i], FACE[i], HOLD[i], dt, self.config
-                )
-                self._targets[i] = _bounded(moved, self._targets[i], self._solved[i], self.config)
+            if frozen[i]:
+                continue
+            if HOLD[i] not in readings[i].pressed:
+                bigger, smaller = (FACE[i][k] in presses[i] for k in (0, 1))
+                last = len(self.config.scales) - 1
+                self._scale_index[i] = min(max(self._scale_index[i] + bigger - smaller, 0), last)
+            scale = self.config.scales[self._scale_index[i]]
+            moved = move_tip(
+                self._targets[i], readings[i], presses[i], FACE[i], HOLD[i], dt, self.config, scale
+            )
+            self._targets[i] = _bounded(
+                moved, self._targets[i], self._solved[i], self.config, scale
+            )
         self._solver.hold = (
             HOLD[0] in readings[0].pressed and not frozen[0],
             HOLD[1] in readings[1].pressed and not frozen[1],

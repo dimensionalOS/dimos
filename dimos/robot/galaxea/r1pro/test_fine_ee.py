@@ -100,3 +100,29 @@ def test_a_frozen_arm_keeps_its_targets_while_the_other_arm_moves(fine, robot_mo
     left = [name for name in ARM_JOINTS if "/left_" in name]
     assert [joints[n] for n in left] == pytest.approx([HOME[n] for n in left], abs=1e-6)
     assert moved(robot_model, joints, "right")[0] @ FORWARD > 0.016
+
+
+def test_up_and_down_change_one_arms_step_size_and_a_click_moves_by_it(robot_model):
+    # Its own FineEE: the step size outlives begin, so the shared one would carry it.
+    fine = FineEE(robot_model)
+    fine.begin(HOME)
+    joints = dict(HOME)
+
+    def press(label, held=frozenset()):
+        """Press a right Joy-Con label, let the arm settle; return how far the tip went right, m."""
+        before = moved(robot_model, joints, "right")[0] @ CONFIG.image_right
+        reading = JoyConReading(held)
+        joints.update(
+            fine.step((JoyConReading(), reading), (frozenset(), frozenset({label})), 0.01)
+        )
+        for _ in range(100):
+            joints.update(fine.step((JoyConReading(), reading), (frozenset(), frozenset()), 0.01))
+        return moved(robot_model, joints, "right")[0] @ CONFIG.image_right - before
+
+    press("X")  # bigger
+    assert fine.scale == (1.0, 5.0)
+    assert press("A", held={"R"}) == pytest.approx(0.005, abs=2e-4)
+    for _ in range(3):  # smaller, past the smallest
+        press("B")
+    assert fine.scale == (1.0, 0.2)
+    assert press("A", held={"R"}) == pytest.approx(0.0002, abs=2e-5)

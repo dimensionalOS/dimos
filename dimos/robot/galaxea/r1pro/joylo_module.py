@@ -284,6 +284,8 @@ class R1ProJoylo(Module):
                 "arm_following": c.following.copy() if c else [False, False],
                 "chassis_torso_on": c.chassis_torso_on if c else False,
                 "mode": c.mode if c else "leader",
+                # Left and right step size in fine EE mode, a multiple of its rates and steps.
+                "fine_ee_scale": list(c.fine.scale) if c and c.fine else [1.0, 1.0],
                 "arm_source": c.arm_source if c else "leader",
                 "recovering": c.recovery_deadline is not None if c else False,
                 "hold_count": c.hold_count if c else 0,
