@@ -19,7 +19,7 @@ use std::sync::{Arc, Condvar};
 
 use dimos_gsc_pgo::gsc_pgo::{GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
-use dimos_gsc_pgo::publish::{build_closure_edge_records, build_odometry};
+use dimos_gsc_pgo::publish::{build_closure_edge_records, build_odometry, build_xyz_cloud};
 use dimos_module::nalgebra::{Isometry3, Matrix3, Rotation3, Translation3, UnitQuaternion};
 use dimos_module::{Output, Tf, Transform};
 use lcm_msgs::nav_msgs::Odometry;
@@ -38,6 +38,7 @@ pub(crate) struct Worker {
     pub(crate) tf: Tf,
     pub(crate) pose_graph: Output<PointCloud2>,
     pub(crate) new_keyframe: Output<PointCloud2>,
+    pub(crate) keyframe_cloud: Output<PointCloud2>,
     pub(crate) loop_closure_event: Output<PointCloud2>,
     pub(crate) closure_edges: Output<PointCloud2>,
     pub(crate) debug_log: Output<std_msgs::String>,
@@ -185,6 +186,16 @@ impl Worker {
                 continue;
             }
 
+            if let Some(cloud) = pgo.newest_keyframe_cloud() {
+                let msg = build_xyz_cloud(cloud, cur_time, &body_frame);
+                self.publish(&self.keyframe_cloud, &msg, "keyframe_cloud");
+            }
+            // candidates that came in since the last keyframe join before its search
+            let candidates =
+                std::mem::take(&mut self.state.lock().expect("state").closure_candidates);
+            for candidate in candidates {
+                pgo.add_closure_candidate(candidate);
+            }
             pgo.step_closure_search(false);
             let moved = pgo.update();
             publisher.send(&pgo, false, cur_time);
