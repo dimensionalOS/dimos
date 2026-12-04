@@ -43,6 +43,8 @@ pub(crate) struct Recorder {
     /// With a premap and `--event-dump`: `<dump>.premap` JSON lines (the premap, each cross-map event, its map poses as solves move them).
     pub(crate) premap_log: Option<(std::io::BufWriter<std::fs::File>, usize, u64)>,
     pub(crate) event_dump: Option<std::path::PathBuf>,
+    /// The premap file (`--premap`), named in the premap log's header so a replay can draw its keyframes' clouds.
+    pub(crate) premap_db: Option<std::path::PathBuf>,
 }
 
 impl Recorder {
@@ -73,6 +75,7 @@ impl Recorder {
             step_waits_s: 0.0,
             premap_log: None,
             event_dump: event_dump.map(|p| p.to_path_buf()),
+            premap_db: None,
         })
     }
 
@@ -230,7 +233,10 @@ impl Recorder {
             writeln!(
                 out,
                 "{}",
-                serde_json::json!({"kind": "premap", "name": premap.name, "keyframes": keyframes})
+                serde_json::json!({
+                    "kind": "premap", "name": premap.name, "keyframes": keyframes,
+                    "db": self.premap_db.as_ref().and_then(|p| std::fs::canonicalize(p).ok()),
+                })
             )?;
             self.premap_log = Some((out, 0, 0));
         }

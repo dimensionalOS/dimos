@@ -221,6 +221,7 @@ fn run() -> Result<(), String> {
     let mut scans_processed = 0usize;
     let mut scans_read = 0usize;
     let mut recorder = Recorder::new(args.event_dump.as_deref(), event_thresholds)?;
+    recorder.premap_db = args.premap.clone();
     recorder.open_place_recognition(
         args.keyframe_clouds.as_deref(),
         args.closure_candidates.as_deref(),
