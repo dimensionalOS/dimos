@@ -595,6 +595,31 @@ def Xform "robot" ( apiSchemas = ["PhysicsRigidBodyAPI"] ) {
     }
 
     #[test]
+    fn a_body_nested_without_a_joint_is_fixed_where_its_prim_puts_it() {
+        let usda = r#"#usda 1.0
+def Xform "robot" ( apiSchemas = ["PhysicsRigidBodyAPI"] ) {
+    def Cube "box" ( prepend apiSchemas = ["PhysicsCollisionAPI"] ) { double size = 1 }
+    def Xform "part" ( apiSchemas = ["PhysicsRigidBodyAPI"] ) {
+        double3 xformOp:translate = (2, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "box" ( prepend apiSchemas = ["PhysicsCollisionAPI"] ) { double size = 1 }
+    }
+}"#;
+        let body = Body::from_usd(
+            usda,
+            &Options {
+                padding_m: 0.05,
+                links: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(body.label_names(), ["/robot", "/robot/part"]);
+        let posed = body.pose(|_joint| None, &Transform::IDENTITY).unwrap();
+        let cloud = PointCloud::from_xyz(&[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [5.0, 0.0, 0.0]]);
+        assert_eq!(mask_cloud(&posed, &cloud, Mode::Filter).unwrap().width, 1);
+    }
+
+    #[test]
     fn enum_field_names_escape_like_json() {
         let names = ["/a\"b".to_string(), "/c\\d\n\u{1}".to_string()];
         assert_eq!(
