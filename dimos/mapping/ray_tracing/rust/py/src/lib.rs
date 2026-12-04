@@ -62,7 +62,7 @@ fn points_to_array<'py>(py: Python<'py>, points: &[(f32, f32, f32)]) -> Bound<'p
         .into_pyarray(py)
 }
 
-/// Centers, normals, and smallest eigenvalues from the viz fit query.
+/// Points, normals, and smallest eigenvalues from the viz fit query.
 type NormalFitArrays<'py> = (
     Bound<'py, PyArray2<f32>>,
     Bound<'py, PyArray2<f32>>,
