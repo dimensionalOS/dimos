@@ -33,15 +33,12 @@ from dimos.robot.diy.alfred.blueprints.alfred_nav import MID360_MAX_RANGE_METERS
 from dimos.robot.diy.alfred.blueprints.vis_nav import vis_nav
 from dimos.robot.diy.alfred.config import ALFRED_HARDWARE
 
-MID360_IMU_FRAME = "mid360_imu_link"
+# The Mid-360 names its imu frame from its USD: the imu_link role, unnamespaced.
+MID360_IMU_FRAME = "imu_link"
 
 alfred_mls_nav_lidar = autoconnect(
     alfred_mls_nav,
-    Mid360.blueprint(
-        lidar_ip=ALFRED_HARDWARE.mid360_ip,
-        frame_id="mid360_link",
-        imu_frame_id=MID360_IMU_FRAME,
-    ),
+    Mid360.blueprint(lidar_ip=ALFRED_HARDWARE.mid360_ip),
     # Same modules as alfred_mls_nav's vis_nav, so this replaces it: both IMUs fused, and
     # free space carved from the lidar instead of the depth cloud.
     vis_nav(
