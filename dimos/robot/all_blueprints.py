@@ -402,6 +402,7 @@ all_modules = {
     "rgbd-mesh": "dimos.perception.stereo.rgbd_mesh.RgbdMesh",
     "riding-box-filter": "dimos.mapping.pointclouds.riding_box_filter.RidingBoxFilter",
     "rust-recorder": "dimos.experimental.memory.rust_recorder.RustRecorder",
+    "scan-context": "dimos.navigation.scan_context.module.ScanContext",
     "security-module": "dimos.experimental.security_demo.security_module.SecurityModule",
     "seeed-b601-dm-coordinator": "dimos.robot.manipulators.seeed_b601_dm.coordinator.SeeedB601DMCoordinator",
     "semantic-search": "dimos.memory.semantic_search.SemanticSearch",

@@ -615,7 +615,9 @@ impl GscPgo {
                 let offset = compose(&invert(&self.key_poses.global(kept)), &here);
                 let guard = self.key_poses.remove(k);
                 self.simplify.pending_release.push_back((k, guard));
-                self.scan_context_ring_keys[k] = Vec::new();
+                if let Some(index) = &mut self.scan_context_index {
+                    index.forget(k);
+                }
                 self.simplify.removed += 1;
                 (None, Some((node, offset)))
             }

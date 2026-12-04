@@ -124,6 +124,8 @@ pub struct ClosureCandidateDiag {
     pub look_alike_place_checks: usize,
     pub look_alike_count_s: f64,
     pub look_alike_count_estimate_scans: f64,
+    /// The source's look-alike walk stopped short of the cap (`ClosureCandidate::walked`): places past it went uncounted.
+    pub look_alike_walk_short: bool,
     /// Per extension step, agreement evidence (nats, <= 0) between its alignment and the previous fit's; -inf if the cloud did not fit.
     pub cloud_agreement: Vec<f64>,
     /// Each step's squared Mahalanobis distance between the two alignments (NaN without a fit covariance).
@@ -260,6 +262,7 @@ impl ClosureCandidateDiag {
             look_alike_place_checks: 0,
             look_alike_count_s: 0.0,
             look_alike_count_estimate_scans: 0.0,
+            look_alike_walk_short: false,
             cloud_agreement: Vec::new(),
             cloud_agreement_distance2: Vec::new(),
             extension_round_differences: Vec::new(),

@@ -12,16 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 2, similarity discovery: earlier keyframes this one might be, by position or by Scan Context (Kim & Kim 2018).
+//! The Scan Context descriptor (Kim & Kim 2018): polar max-z grid, ring key, column-shift cosine distance.
 
 use std::f64::consts::PI;
 
 /// The largest cosine distance (opposite descriptors): the "nothing matched yet" start of a minimum.
-const MAX_COSINE_DISTANCE: f32 = 2.0;
-
-use std::sync::Arc;
-
-use crate::mat3;
+pub const MAX_COSINE_DISTANCE: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Config {
@@ -37,7 +33,7 @@ pub struct Config {
     pub lidar_height_m: f64,
 }
 
-/// Standalone defaults (tests): Kim & Kim 2018's published parameters; the pipeline builds its own from `gsc_pgo::Config`.
+/// Standalone defaults (tests): Kim & Kim 2018's published parameters; the index builds its own from `index::Config`.
 impl Default for Config {
     fn default() -> Config {
         Config {
@@ -231,6 +227,124 @@ pub fn best_distance(query: &Descriptor, candidate: &Descriptor) -> (f32, i32) {
     (min_distance, best_shift)
 }
 
+/// Columns a matching step works on at once (one register-width chunk of per-column dot products).
+const LANES: usize = 32;
+
+/// A descriptor ready for fast matching: its column norms, its rows padded to whole chunks, and its rows twice over so every column shift is a plain slice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedDescriptor {
+    pub descriptor: Descriptor,
+    column_norms: Vec<f32>,
+    /// The column norms twice over (column (j + shift) at `shift + j`).
+    doubled_norms: Vec<f32>,
+    /// Rows padded with zeros to `stride` columns.
+    padded_rows: Vec<f32>,
+    /// Each row twice, then zeros to `doubled_stride`: column (j + shift) of row i at `i * doubled_stride + shift + j`.
+    doubled_rows: Vec<f32>,
+    stride: usize,
+    doubled_stride: usize,
+}
+
+impl PreparedDescriptor {
+    pub fn new(descriptor: Descriptor) -> PreparedDescriptor {
+        let (rings, sectors) = (descriptor.n_rings, descriptor.n_sectors);
+        // each column's norm, summed over rings in order (as `column_cosine_distance` sums it)
+        let column_norms: Vec<f32> = (0..sectors)
+            .map(|j| {
+                let mut sq = 0.0f32;
+                for i in 0..rings {
+                    let value = descriptor.at(i, j);
+                    sq += value * value;
+                }
+                sq.sqrt()
+            })
+            .collect();
+        let stride = sectors.div_ceil(LANES) * LANES;
+        let doubled_stride = sectors + stride;
+        let mut padded_rows = vec![0.0f32; rings * stride];
+        let mut doubled_rows = vec![0.0f32; rings * doubled_stride];
+        for i in 0..rings {
+            let row = &descriptor.data[i * sectors..(i + 1) * sectors];
+            padded_rows[i * stride..i * stride + sectors].copy_from_slice(row);
+            let doubled = &mut doubled_rows[i * doubled_stride..];
+            doubled[..sectors].copy_from_slice(row);
+            doubled[sectors..2 * sectors].copy_from_slice(row);
+        }
+        let doubled_norms = column_norms.iter().chain(&column_norms).copied().collect();
+        PreparedDescriptor {
+            descriptor,
+            column_norms,
+            doubled_norms,
+            padded_rows,
+            doubled_rows,
+            stride,
+            doubled_stride,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.descriptor.is_empty()
+    }
+
+    /// `best_distance` bit for bit: every float operation in the same order, the per-column dots computed a chunk of columns at a time.
+    pub fn best_distance(&self, candidate: &PreparedDescriptor) -> (f32, i32) {
+        let (query, other) = (&self.descriptor, &candidate.descriptor);
+        let (rings, cols) = (query.n_rings, query.n_sectors);
+        let mut min_distance = MAX_COSINE_DISTANCE;
+        let mut best_shift = 0i32;
+        if rings != other.n_rings || cols != other.n_sectors || cols == 0 {
+            return (min_distance, best_shift);
+        }
+        let mut dots = vec![0.0f32; self.stride];
+        for shift in 0..cols {
+            // each column's dot over the rings in order, `LANES` columns at once (padding lanes are never read)
+            for (chunk, chunk_dots) in dots.chunks_exact_mut(LANES).enumerate() {
+                let mut sums = [0.0f32; LANES];
+                let j0 = chunk * LANES;
+                for i in 0..rings {
+                    let row: &[f32; LANES] = self.padded_rows[i * self.stride + j0..][..LANES]
+                        .try_into()
+                        .expect("a chunk");
+                    let shifted: &[f32; LANES] = candidate.doubled_rows
+                        [i * candidate.doubled_stride + shift + j0..][..LANES]
+                        .try_into()
+                        .expect("a chunk");
+                    for lane in 0..LANES {
+                        sums[lane] += row[lane] * shifted[lane];
+                    }
+                }
+                chunk_dots.copy_from_slice(&sums);
+            }
+            let mut total = 0.0f32;
+            let mut valid_cols = 0usize;
+            let shifted_norms = &candidate.doubled_norms[shift..shift + cols];
+            for ((dot, norm), shifted_norm) in dots[..cols]
+                .iter()
+                .zip(&self.column_norms)
+                .zip(shifted_norms)
+            {
+                let norms = norm * shifted_norm;
+                // an empty column (on either side) has no direction
+                if !(norms > 0.0) {
+                    continue;
+                }
+                total += 1.0 - dot / norms;
+                valid_cols += 1;
+            }
+            let distance = if valid_cols == 0 {
+                2.0
+            } else {
+                total / valid_cols as f32
+            };
+            if distance < min_distance {
+                min_distance = distance;
+                best_shift = shift as i32;
+            }
+        }
+        (min_distance, best_shift)
+    }
+}
+
 /// Count of occupied (non-zero) cells: how much of the polar FOV returned structure out to range.
 pub fn descriptor_occupancy(descriptor: &Descriptor) -> usize {
     descriptor.data.iter().filter(|&&value| value > 0.0).count()
@@ -277,128 +391,12 @@ pub fn order_closest(ranking: &mut [(f32, usize)], from: usize, count: usize) {
     rest[..count].sort_unstable_by(by_distance);
 }
 
-/// Lazily counts the separate places a scan matches, scoring candidates in ring-key order, at most `cap` of them.
-pub struct LookAlikes {
-    ranking: Vec<(f32, usize)>,
-    ordered: usize,
-    scored: usize,
-    places: Vec<usize>,
-    cap: usize,
-    /// Same-place checks run so far (each scored match against each place already counted).
-    place_checks: usize,
-}
-
-impl LookAlikes {
-    pub fn new(ranking: Vec<(f32, usize)>, cap: usize) -> LookAlikes {
-        LookAlikes {
-            ranking,
-            ordered: 0,
-            scored: 0,
-            places: Vec::new(),
-            cap,
-            place_checks: 0,
-        }
-    }
-    /// The counting's work so far: candidates scored and same-place checks.
-    pub fn work(&self) -> (usize, usize) {
-        (self.scored, self.place_checks)
-    }
-    /// Places counted so far (at least one: the scan's own match).
-    pub fn places(&self) -> usize {
-        self.places.len().max(1)
-    }
-    /// Each place counted so far: the first keyframe found there.
-    pub fn found(&self) -> &[usize] {
-        &self.places
-    }
-    /// Count until more than `limit` places are known or the candidates or `cap` run out; returns the places counted.
-    pub fn count_past(
-        &mut self,
-        limit: f64,
-        query: &Descriptor,
-        descriptor: impl Fn(usize) -> Arc<Descriptor>,
-        match_threshold: f64,
-        same_place: impl Fn(usize, usize) -> bool,
-    ) -> usize {
-        let end = self.cap.min(self.ranking.len());
-        while self.places.len() as f64 <= limit && self.scored < end {
-            if self.scored == self.ordered {
-                // order the next batch, as large as everything scored so far
-                let batch = self.ordered.max(1);
-                order_closest(&mut self.ranking, self.ordered, batch);
-                self.ordered += batch;
-            }
-            let idx = self.ranking[self.scored].1;
-            self.scored += 1;
-            if (best_distance(query, &descriptor(idx)).0 as f64) < match_threshold {
-                let checks = &mut self.place_checks;
-                if self.places.iter().all(|&place| {
-                    *checks += 1;
-                    !same_place(place, idx)
-                }) {
-                    self.places.push(idx);
-                }
-            }
-        }
-        self.places()
+/// Order all of `ranking` as the look-alike walk does: batches as large as everything ordered so far (1, 1, 2, 4, ...), each the closest of the rest.
+pub fn order_as_walked(ranking: &mut [(f32, usize)]) {
+    let mut ordered = 0;
+    while ordered < ranking.len() {
+        let batch = ordered.max(1);
+        order_closest(ranking, ordered, batch);
+        ordered += batch;
     }
 }
-
-impl crate::gsc_pgo::GscPgo {
-    /// The newest keyframe a closure may close onto: its submap must leave out the source's own scan.
-    pub(crate) fn newest_closure_target(&self) -> usize {
-        (self.key_poses.len() - 1).saturating_sub(self.config.target_half_range(1) + 1)
-    }
-    /// The nearest earlier closure target within `closure_search_radius`.
-    pub(crate) fn search_by_position(&self) -> Option<usize> {
-        let here = self.key_poses.last().unwrap().translation_global;
-        (0..self.newest_closure_target())
-            .map(|k| mat3::norm(&mat3::sub(&self.key_poses.position(k), &here)))
-            .enumerate()
-            .filter(|&(k, d)| {
-                d <= self.config.closure_search_radius && !self.key_poses.is_removed(k)
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-    }
-    /// Ring-key rank earlier keyframes, score the closest `candidate_top_k` on the full descriptor.
-    pub(crate) fn search_by_scan_context(&self) -> ScanContextMatch {
-        let (mut best_dist, mut second_dist) = (MAX_COSINE_DISTANCE, MAX_COSINE_DISTANCE);
-        let Some(query) = self
-            .key_poses
-            .len()
-            .checked_sub(1)
-            .map(|k| self.key_poses.descriptor(k))
-            .filter(|d| !d.is_empty())
-        else {
-            return (None, 0, best_dist, second_dist, Vec::new());
-        };
-        let mut ranked = ring_key_distances(
-            self.scan_context_ring_keys.last().unwrap(),
-            &self.scan_context_ring_keys[..self.newest_closure_target()],
-        );
-        let top_k = self.scan_context_config.candidate_top_k;
-        order_closest(&mut ranked, 0, top_k);
-        let mut best_dist_filtered = self.scan_context_config.match_threshold as f32;
-        let mut best: Option<usize> = None;
-        let mut best_shift = 0i32;
-        for &(_, idx) in ranked.iter().take(top_k) {
-            let (distance, shift) = best_distance(&query, &self.key_poses.descriptor(idx));
-            if distance < best_dist {
-                second_dist = best_dist; // demote previous best
-                best_dist = distance;
-            } else if distance < second_dist {
-                second_dist = distance;
-            }
-            if distance < best_dist_filtered {
-                best_dist_filtered = distance;
-                best = Some(idx);
-                best_shift = shift;
-            }
-        }
-        (best, best_shift, best_dist, second_dist, ranked)
-    }
-}
-
-/// (accepted target, shift, best/2nd cosine distance (2 = none), ring-key ranking).
-pub(crate) type ScanContextMatch = (Option<usize>, i32, f32, f32, Vec<(f32, usize)>);

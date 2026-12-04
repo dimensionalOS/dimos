@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! GSC: lidar keyframe loop closure (Scan Context + ICP) and pose graph optimization; `gsc_pgo::GscPgo` is the entrypoint.
+//! GSC: lidar keyframe loop closure (closure candidates + ICP) and pose graph optimization; `gsc_pgo::GscPgo` is the entrypoint.
 
 pub mod gsc_pgo;
 
@@ -33,6 +33,7 @@ pub mod uncertainty_range;
 pub mod yank_gate;
 
 // what the stages share
+pub use dimos_scan_context::closure_candidate;
 pub mod config;
 pub mod diagnostics;
 pub mod location_constraint;

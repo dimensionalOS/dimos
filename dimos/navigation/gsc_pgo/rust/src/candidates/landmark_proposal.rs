@@ -131,9 +131,9 @@ impl GscPgo {
         self.offer_proposal(ClosureProposal {
             diag,
             target_idx,
-            sector_shift: 0,
+            seed_yaw: 0.0,
             similarity: 0.0,
-            ranked: Vec::new(),
+            look_alikes: Default::default(),
             landmark_pair: Some(pair),
         });
     }

@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 use crate::candidates::landmark_proposal::{LandmarkSightingRecord, LandmarkVisits};
 use crate::candidates::proposal::ClosureProposal;
-use crate::candidates::similarity_discovery;
 use crate::config::Config;
 use crate::diagnostics::{ClosureCandidateDiag, ClosureEdgeEvent, ClosureLatency};
 use crate::extension::PendingExtension;
@@ -31,7 +30,6 @@ use crate::store::KeyFrames;
 #[derive(Default)]
 pub struct GscPgo {
     pub(crate) config: Config,
-    pub(crate) scan_context_config: similarity_discovery::Config,
     pub(crate) key_poses: KeyFrames,
     pub(crate) committed_closures: crate::store::Closures,
     /// The newest accepted search's fit confidence and yank, for the closure `commit_closure` commits next.
@@ -174,7 +172,14 @@ pub struct GscPgo {
     pub(crate) solved_relative_covariance: Option<(usize, Arc<Vec<Mat3>>)>,
     /// The reduced pose graph (`graph_simplify`).
     pub(crate) simplify: crate::solve::graph_simplify::GraphSimplify,
-    pub(crate) scan_context_ring_keys: Vec<similarity_discovery::RingKey>,
+    /// `closure_candidates = internal`: the in-process scan context index each keyframe joins (None: candidates come in).
+    pub(crate) scan_context_index: Option<dimos_scan_context::index::ScanContextIndex>,
+    /// `closure_candidates = external`: candidates received whose query is not yet complete or not yet proposed from.
+    pub(crate) closure_candidate_inbox: Vec<crate::closure_candidate::ClosureCandidate>,
+    /// Incomplete queries a newer one superseded (their missing candidates were lost).
+    pub(crate) closure_candidates_superseded: usize,
+    /// The newest keyframe's cloud as it arrived (body frame, before the store's voxelizing): what a place-recognition source indexes.
+    pub(crate) newest_keyframe_cloud: Option<Arc<PointCloud>>,
     pub(crate) rotation_offset: Mat3,
     pub(crate) translation_offset: Vec3,
     pub(crate) timing: TimingStats,
@@ -227,6 +232,19 @@ impl GscPgo {
     }
     pub fn translation_offset(&self) -> Vec3 {
         self.translation_offset
+    }
+    /// The pressure a look-alike count reads now: the newest unresolved-loop probability (0 before any).
+    pub fn look_alike_pressure(&self) -> f64 {
+        self.pressure
+            .map_or(0.0, |(_, overlap)| overlap.unresolved_loop_probability)
+    }
+    /// The newest keyframe's cloud as it arrived (body frame), for `keyframe_cloud` and offline candidate runs.
+    pub fn newest_keyframe_cloud(&self) -> Option<&Arc<PointCloud>> {
+        self.newest_keyframe_cloud.as_ref()
+    }
+    /// Incomplete closure-candidate queries dropped once a newer query came in.
+    pub fn closure_candidates_superseded(&self) -> usize {
+        self.closure_candidates_superseded
     }
     /// Whether a closure was committed since the last `update`.
     pub fn has_closure(&self) -> bool {

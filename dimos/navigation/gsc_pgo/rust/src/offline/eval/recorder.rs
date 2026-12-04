@@ -12,11 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What both replays record: loop-overlap pressures, per-keyframe timings and closures, and the `--event-dump` files.
+//! What both replays record: loop-overlap pressures, per-keyframe timings and closures, and the `--event-dump` files;
+//! and the place-recognition files: keyframe clouds out (`--keyframe-clouds`), precomputed candidates in (`--closure-candidates`).
 
 use std::io::Write;
 use std::time::Instant;
 
+use dimos_gsc_pgo::closure_candidate::{read_candidates, ClosureCandidate};
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, GscPgo};
 use dimos_gsc_pgo::loop_overlap::LoopOverlap;
 use dimos_gsc_pgo::publish::{append_pose_changes, closure_edge_records, HeardPoses};
@@ -33,6 +35,11 @@ pub(crate) struct Recorder {
     /// Per scan, ms of the scan thread's own work, and the thread waits when the current scan began.
     pub(crate) scan_thread_ms: Vec<f32>,
     pub(crate) step_waits_s: f64,
+    /// `--keyframe-clouds`: every keyframe's cloud as place recognition indexes it.
+    pub(crate) keyframe_clouds: Option<std::io::BufWriter<std::fs::File>>,
+    /// `--closure-candidates`: the precomputed candidates, by query time, and how many were handed over.
+    pub(crate) closure_candidates: Vec<ClosureCandidate>,
+    pub(crate) candidates_fed: usize,
 }
 
 impl Recorder {
@@ -55,6 +62,9 @@ impl Recorder {
             closures: 0,
             keyframe_scan_thread_ms: Vec::new(),
             keyframe_gnc_ms: Vec::new(),
+            keyframe_clouds: None,
+            closure_candidates: Vec::new(),
+            candidates_fed: 0,
             loop_overlap: Vec::new(),
             scan_thread_ms: Vec::new(),
             step_waits_s: 0.0,
@@ -85,8 +95,57 @@ impl Recorder {
         }
         if keyframe {
             self.heard.add_new(pgo.key_poses());
+            self.place_recognition(pgo);
         }
         keyframe
+    }
+
+    /// Open the place-recognition files: keyframe clouds to write (with the scan context config beside them), candidates to feed.
+    pub(crate) fn open_place_recognition(
+        &mut self,
+        keyframe_clouds: Option<&std::path::Path>,
+        closure_candidates: Option<&std::path::Path>,
+        scan_context: &dimos_scan_context::index::Config,
+    ) -> Result<(), String> {
+        if let Some(path) = keyframe_clouds {
+            let file = std::fs::File::create(path).map_err(|e| format!("create {path:?}: {e}"))?;
+            self.keyframe_clouds = Some(std::io::BufWriter::new(file));
+            let config_path = format!("{}.json", path.display());
+            let json = serde_json::to_string_pretty(scan_context).map_err(|e| e.to_string())?;
+            std::fs::write(&config_path, json).map_err(|e| format!("write {config_path}: {e}"))?;
+        }
+        if let Some(path) = closure_candidates {
+            let bytes = std::fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
+            self.closure_candidates =
+                read_candidates(&bytes).map_err(|e| format!("parse {path:?}: {e}"))?;
+            self.closure_candidates
+                .sort_by(|a, b| a.query_time.total_cmp(&b.query_time));
+        }
+        Ok(())
+    }
+
+    /// A new keyframe: write its cloud, and hand over the candidates for it (they arrive with it, as from a module that never lags).
+    fn place_recognition(&mut self, pgo: &mut GscPgo) {
+        let time = pgo.key_poses().last().map_or(f64::NAN, |kp| kp.time);
+        if let Some(out) = &mut self.keyframe_clouds {
+            let cloud = pgo.newest_keyframe_cloud().map(|cloud| &cloud[..]);
+            // the pressure GSC had when it made the keyframe, as its `pressure` output last sent it
+            let pressure = pgo.look_alike_pressure() as f32;
+            let written =
+                dimos_scan_context::keyframe_clouds::write_keyframe(out, time, pressure, cloud);
+            if let Err(e) = written {
+                eprintln!("pgo-eval: writing the keyframe clouds failed: {e}");
+                self.keyframe_clouds = None;
+            }
+        }
+        while let Some(candidate) = self
+            .closure_candidates
+            .get(self.candidates_fed)
+            .filter(|candidate| candidate.query_time <= time)
+        {
+            pgo.add_closure_candidate(candidate.clone());
+            self.candidates_fed += 1;
+        }
     }
 
     /// After a keyframe's closure search: count its closure and time the scan thread, run `solve` (timed), then dump.

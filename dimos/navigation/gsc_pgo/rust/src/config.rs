@@ -85,6 +85,20 @@ pub enum ClosureSources {
     InputsOnly,
 }
 
+/// `Config::closure_candidates`: where scan-context closure candidates come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "native",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+pub enum ClosureCandidates {
+    /// The scan context index runs in process on every keyframe (the transition path).
+    Internal,
+    /// Candidates arrive (`GscPgo::add_closure_candidate`, the `closure_candidate` input); nothing is indexed here.
+    External,
+}
+
 /// Commonality's R1 Jetson cost in scans (fixed, per buffer loop): the Mac p99 fit (2.923e-4, 4.542e-6) times the pressure job's Jetson/Mac ratio (2.77).
 pub const COMMONALITY_JETSON_SCANS: [f64; 2] = [8.098e-4, 1.258e-5];
 
@@ -108,7 +122,7 @@ pub struct DeterministicConfig {
     pub fast_match_scans_per_source_point: f64,
     /// Worker pool width (threads) of the machine the estimates describe, so holds don't depend on where it runs; 1 = parallel fits charged one after another.
     pub parallel_fit_width: f64,
-    /// Look-alike count (`LookAlikes::count_past`) cost per scan-context candidate scored and per same-place check against an already-counted place.
+    /// Look-alike count (`ClosureSearch::look_alike_seeds`) cost per candidate scored in process (none from the input) and per same-place check.
     pub look_alike_count_scans_per_candidate: f64,
     pub look_alike_count_scans_per_place_check: f64,
     /// Verification (extension): fixed at start, and per round plus per point of that round's source cloud and target.
@@ -340,6 +354,8 @@ pub struct Config {
     pub graph_simplify_chain_fold_max_m: f64,
     /// `scan_context` (default): scan-context proposals; `inputs_only`: none, only landmark sightings and world positions (`ClosureSources`).
     pub closure_sources: ClosureSources,
+    /// `internal` (default): scan context in process; `external`: from the `closure_candidate` input (`ClosureCandidates`).
+    pub closure_candidates: ClosureCandidates,
     /// With `inputs_only`: a landmark re-seen on a later visit proposes an ICP closure between its two sighting keyframes.
     pub landmark_closure_icp: bool,
     /// 2D: odometry as x, y, yaw (cloud levelled), and the solve holds every keyframe's z, roll and pitch at 0.
@@ -359,6 +375,20 @@ pub struct Config {
 
 impl Config {
     /// The closure target submap's half range with `clouds` source clouds in the extension (1: the single scan).
+    /// The scan context index this config runs in process (and a `scan_context` module or offline run must match).
+    pub fn scan_context(&self) -> dimos_scan_context::index::Config {
+        dimos_scan_context::index::Config {
+            n_rings: self.scan_context_num_rings.max(0) as usize,
+            n_sectors: self.scan_context_num_sectors.max(0) as usize,
+            max_range_m: self.scan_context_max_range_m,
+            candidate_top_k: self.scan_context_top_k.max(0) as usize,
+            match_threshold: self.scan_context_match_threshold,
+            lidar_height_m: self.scan_context_lidar_height_m,
+            scan_reach_share: self.scan_reach_share,
+            // a match's submap must leave out the query's own scan (`GscPgo::newest_closure_target`)
+            recent_keyframes_skipped: self.target_half_range(1) + 1,
+        }
+    }
     pub fn target_half_range(&self, clouds: usize) -> usize {
         (clouds.max(1) as f64 * (1.0 + self.closure_target_extra_fraction.max(0.0))).ceil() as usize
             + self.closure_target_extra_keyframes
@@ -599,6 +629,7 @@ impl Default for Config {
             graph_simplify_chain_odometry: true,
             graph_simplify_chain_fold_max_m: 30.0,
             closure_sources: ClosureSources::ScanContext,
+            closure_candidates: ClosureCandidates::Internal,
             landmark_closure_icp: true,
             planar_pose_graph: false,
             world_position_yaw_min_spread_over_noise: 2.0,

@@ -1,6 +1,7 @@
 {
-  # Use `path:.` (e.g. `nix develop path:. --command cargo test`) so nix doesn't copy the whole dimos repo to the store.
-  description = "dimos-gsc-pgo: lidar loop closure (Scan Context + ICP) and pose graph optimization, all Rust";
+  # Build from inside the repo (`nix build .#default`, as module.py does): the scan_context crate it depends on is a sibling
+  # folder, which `path:.` would leave out. `nix develop path:.` is still fine for a dev shell.
+  description = "dimos-gsc-pgo: lidar loop closure (closure candidates + ICP) and pose graph optimization, all Rust";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/549bd84d6279f9852cae6225e372cc67fb91a4c1";
@@ -16,19 +17,27 @@
       let
         pkgs = import nixpkgs { inherit system; };
 
-        src = pkgs.lib.cleanSourceWith {
-          src = ./.;
+        clean = dir: pkgs.lib.cleanSourceWith {
+          src = dir;
           filter = path: _type: !(builtins.elem (baseNameOf path) [ "target" "result" ]);
         };
+        here = "navigation/gsc_pgo/rust";
+        # both crates at their repo-relative places, so the scan_context path dependency resolves
+        src = pkgs.runCommand "dimos-gsc-pgo-src" { } ''
+          mkdir -p $out/${here} $out/navigation/scan_context
+          cp -r ${clean ./.}/. $out/${here}
+          cp -r ${clean ../../scan_context/rust} $out/navigation/scan_context/rust
+        '';
 
         # crate2nix: one derivation per crate (no cargoHash); rerun `crate2nix generate` when a git dependency's ref changes.
         generated = crate2nix.tools.${system}.generatedCargoNix {
           name = "dimos-gsc-pgo";
           inherit src;
+          cargoToml = "${here}/Cargo.toml";
         };
         crateOverrides = pkgs.defaultCrateOverrides;
         # mode null = release module, "lint" = clippy -D warnings, "test" = debug build; only our own crates change.
-        ours = [ "dimos-gsc-pgo" "dimos-module" "dimos-module-macros" ];
+        ours = [ "dimos-gsc-pgo" "dimos-scan-context" "dimos-module" "dimos-module-macros" ];
         cargoNixWith = mode: pkgs.callPackage generated {
           buildRustCrateForPkgs = cratePkgs: crate:
             (cratePkgs.buildRustCrate.override { defaultCrateOverrides = crateOverrides; }) (crate // pkgs.lib.optionalAttrs
