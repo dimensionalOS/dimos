@@ -14,9 +14,9 @@
 
 """OpenArm leaders with the seven-joint R1 Pro JoyLo control layout.
 
-Layout reference: StanfordVL/BEHAVIOR-1K joylo at b544acbbb76b.
-Calibrated leader angles set fixed joint targets; enabling never changes their origin.
-Locks hold follower targets in software; they do not energize leader motors.
+Stick axes follow StanfordVL/BEHAVIOR-1K joylo at b544acbbb76b; the buttons are in BUTTONS.
+Calibrated leader angles set fixed joint targets; starting an arm never changes their origin.
+A stopped arm holds its follower targets in software; nothing energizes the leader motors.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ from dimos.robot.assets.model import JointDescription, RobotModel
 from dimos.robot.galaxea.r1pro.config import R1PRO_GRIPPER_OPENING_RANGE, R1PRO_MODEL
 from dimos.robot.galaxea.r1pro.joints import UPPER_BODY_JOINTS
 from dimos.teleop.joycon.mapping import (
+    LEFT_JOYCON_BUTTONS,
+    RIGHT_JOYCON_BUTTONS,
     GripperState,
     JoyConReading,
     JoyConSide,
@@ -52,6 +54,38 @@ TORSO = UPPER[:4]
 JAWS = tuple(f"r1pro/{side}_gripper" for side in SIDES)
 
 
+@dataclass(frozen=True)
+class JoyloButtons:
+    """Which Joy-Con button does what, by the label printed on it. Pairs are (left, right)."""
+
+    arm: tuple[str, str]
+    chassis_torso: str
+    stop: str
+    wrist_hold: tuple[str, str]
+    gripper: tuple[str, str]
+    torso_lift: tuple[str, str]
+
+
+# Every button the controller reads. A press is the moment a button goes down.
+BUTTONS = JoyloButtons(
+    # A press starts or stops that side's arm following.
+    arm=("minus", "plus"),
+    # A press switches the chassis and the torso on or off.
+    chassis_torso="capture",
+    # A press of either thumbstick stops both arms, the chassis and the torso.
+    stop="stick",
+    # Held: that arm's three wrist joints stay where they are.
+    wrist_hold=("L", "R"),
+    # A press opens or closes that side's jaw.
+    gripper=("ZL", "ZR"),
+    # Held, on the left Joy-Con: raise or lower the torso.
+    torso_lift=("up", "down"),
+)
+# What the controller takes as held after a stop: every button must be seen
+# released before its press can start anything.
+_EVERY_BUTTON = (frozenset(LEFT_JOYCON_BUTTONS), frozenset(RIGHT_JOYCON_BUTTONS))
+
+
 class JoyloConfig(ModuleConfig):
     model: RobotModel = R1PRO_MODEL
     torso_link_lengths: tuple[float, float] = (0.35, 0.35)
@@ -60,7 +94,7 @@ class JoyloConfig(ModuleConfig):
     # Release the impedance task to the simulated servo's measured-position hold on pause.
     release_arm_impedance_on_pause: bool = False
     input_timeout_s: float = Field(default=0.25, gt=0, allow_inf_nan=False)
-    # Stop motion at input_timeout_s, but retain enable intent across a brief
+    # Stop motion at input_timeout_s, but keep what is switched on across a brief
     # transport gap. Fresh inputs are required before any motion resumes.
     input_recovery_timeout_s: float = Field(default=1.0, gt=0, le=2, allow_inf_nan=False)
     tick_period_s: float = Field(default=0.01, gt=0, le=0.05)
@@ -188,13 +222,14 @@ def _turned(
 class HandsOutput:
     """What the headset arm task gets while the hands are the arm source."""
 
-    # Whether the arms follow.
+    # Whether an arm follows.
     engaged: bool
     # Where the left and the right gripper go, in BASE_FRAME: as far from the
-    # robot's eyes as each hand is from where the operator's were at the enable
-    # press. A locked arm keeps the target of the pose its hand was locked at, and
-    # a held wrist keeps its orientation.
-    poses: tuple[HandPose, HandPose] | None
+    # robot's eyes as each hand is from where the operator's were when the first
+    # arm started. A stopped arm keeps the target of the pose its hand had when it
+    # stopped, and a held wrist keeps its orientation. None for an arm that has not
+    # followed since the start: it stays where it is.
+    poses: tuple[HandPose | None, HandPose | None] | None
 
 
 @dataclass(frozen=True)
@@ -222,15 +257,20 @@ class JoyloController:
             if n.startswith(f"r1pro/{side}_")
         )
         self.left_only = config.enabled_sides == ("left",)
-        self.enable_button = "minus" if self.left_only else "X"
-        self.pause_button = "capture" if self.left_only else "home"
-        self.authority_index = 0 if self.left_only else 1
-        self.active = False
+        # How to start, for the operator: the buttons this profile reads.
+        arms = " or ".join(BUTTONS.arm[SIDES.index(side)] for side in config.enabled_sides)
+        self.hint = f"press {arms} to start an arm" + (
+            "" if config.arm_only else f", {BUTTONS.chassis_torso} for the chassis and torso"
+        )
+        # Which arms follow (left, right), and whether the chassis and torso move.
+        # Both stay set while a late input holds motion, so that it can resume.
+        self.following = [False, False]
+        self.chassis_torso_on = False
         self.recovery_deadline: float | None = None
         self.hold_count = 0
         self.pause_count = 0
         self.last_pause_reason: str | None = None
-        self.reason = f"Press {self.enable_button} to enable tracking"
+        self.reason = f"Stopped; {self.hint}"
         self.leader: dict[str, float] = {}
         self.feedback: dict[str, float] = {}
         self.readings: tuple[JoyConReading | None, JoyConReading | None] = (None, None)
@@ -243,26 +283,36 @@ class JoyloController:
         self.held_hands: list[HandPose | None] = [None, None]
         self.head: Head | None = None
         self.head_receipt = -math.inf
-        # The operator's head at the enable press: the hands are measured from it.
+        # The operator's head when the first arm starts: the hands are measured from it.
         self.anchor: Head | None = None
         self.target: dict[str, float] = {}
         self.grippers = [GripperState(opening=0), GripperState(opening=0)]
         self.gripper_touched = [False, False]
-        self.arm_locked = [False, False]
         self.locked: set[str] = set()
-        self.previous_buttons: tuple[frozenset[str], frozenset[str]] = (frozenset(), frozenset())
-        self.enable_released = False
+        self.previous_buttons = _EVERY_BUTTON
         self.capture_hold = True
 
+    @property
+    def engaged(self) -> bool:
+        """Whether an arm follows or the chassis and torso are on, holding for late input or not."""
+        return any(self.following) or self.chassis_torso_on
+
+    @property
+    def active(self) -> bool:
+        """Whether anything moves now: something is on and no input is late."""
+        return self.engaged and self.recovery_deadline is None
+
     def pause(self, reason: str) -> None:
-        if self.active or self.recovery_deadline is not None:
+        """Stop both arms, the chassis and the torso; each starts again only on a new press."""
+        if self.engaged:
             self.pause_count += 1
             self.last_pause_reason = reason
         self.capture_hold |= self.active
-        self.active = False
+        self.following = [False, False]
+        self.chassis_torso_on = False
         self.recovery_deadline = None
         self.reason = reason
-        self.enable_released = False
+        self.previous_buttons = _EVERY_BUTTON
 
     def _hold_for_input(self, now: float, reason: str) -> None:
         if self.active:
@@ -270,7 +320,6 @@ class JoyloController:
                 min(self._arm_receipt(), self.receipts["robot"], self.receipts["joycon"])
                 + self.config.input_recovery_timeout_s
             )
-            self.active = False
             self.capture_hold = True
             self.hold_count += 1
         if self.recovery_deadline is not None and now < self.recovery_deadline:
@@ -279,18 +328,17 @@ class JoyloController:
             self.pause("Waiting for fresh " + reason)
 
     def set_arm_source(self, source: ArmSource) -> None:
-        """Take the arms from the leader arms or from the headset's hands; then enable anew."""
+        """Take the arms from the leader arms or from the headset's hands; everything stops."""
         if source not in ("leader", "hands"):
             raise ValueError("arm source must be 'leader' or 'hands'")
         if source == "hands" and (self.left_only or self.config.arm_only):
             raise ValueError("the hands source needs both Joy-Cons and the full profile")
         if source == self.arm_source:
             return
-        self.pause("Arm source changed")
+        self.pause(f"Arm source changed; {self.hint}")
         self.arm_source = source
         self.hands, self.hand_receipts = [None, None], [-math.inf, -math.inf]
         self.head, self.head_receipt, self.anchor = None, -math.inf, None
-        self.reason = f"Press {self.enable_button} to enable tracking"
 
     def set_hand(self, side: JoyConSide, pose: HandPose, now: float) -> None:
         """One hand's pose from the headset. Both hands make the arm source fresh."""
@@ -303,12 +351,12 @@ class JoyloController:
         previous = self.hands[i]
         if (
             previous is not None
-            and (self.active or self.recovery_deadline is not None)
+            and self.engaged
             and math.dist(previous[0], pose[0]) > self.config.max_hand_jump_m
         ):
             self.pause(
                 f"{side.capitalize()} hand jumped {math.dist(previous[0], pose[0]):.2f} m; "
-                f"release {self.enable_button} and re-enable"
+                f"{self.hint}"
             )
         self.hands[i] = pose
         self.hand_receipts[i] = now
@@ -363,17 +411,14 @@ class JoyloController:
         if self.active and age > self.config.input_timeout_s:
             # A new sample can arrive before the watchdog tick notices the gap.
             self._hold_for_input(now, "leader")
-        if self.leader and (self.active or self.recovery_deadline is not None):
+        if self.leader and self.engaged:
             deltas = {name: value - self.leader[name] for name, value in positions.items()}
             if period is not None:
                 deltas = {name: math.remainder(delta, period) for name, delta in deltas.items()}
             joint = max(deltas, key=lambda name: abs(deltas[name]))
             delta = deltas[joint]
             if abs(delta) > self.config.max_leader_jump:
-                self.pause(
-                    f"Leader discontinuity at {joint}: {delta:+.3f} rad; "
-                    f"release {self.enable_button} and re-enable"
-                )
+                self.pause(f"Leader discontinuity at {joint}: {delta:+.3f} rad; {self.hint}")
         self.leader = positions.copy()
         self.receipts["leader"] = now
 
@@ -413,82 +458,42 @@ class JoyloController:
             self.readings[SIDES.index(side)] is not None for side in self.config.enabled_sides
         )
         healthy = not stale and present
-        authority_reading = self.readings[self.authority_index]
-        # An explicit second enable press stops even if hand/leader tracking is temporarily
-        # missing. Otherwise recovery could silently resume after the operator toggled off.
-        disable_edge = (
-            authority_reading is not None
-            and self.enable_button in authority_reading.pressed
-            and self.enable_released
-            and self.enable_button not in self.previous_buttons[self.authority_index]
-            and (self.active or self.recovery_deadline is not None)
-        )
-        if (
-            "joycon" not in stale
-            and authority_reading is not None
-            and (self.pause_button in authority_reading.pressed or disable_edge)
-        ):
-            self.pause(f"Paused; release {self.enable_button} before enabling")
         if self.recovery_deadline is not None and now >= self.recovery_deadline:
-            self.pause("Input interruption exceeded recovery window; re-enable tracking")
+            self.pause(f"Input interruption exceeded recovery window; {self.hint}")
         if not healthy:
             if not present:
                 missing = [*stale, "/".join(self.config.enabled_sides) + " Joy-Con"]
                 self.pause("Waiting for fresh " + ", ".join(missing))
             else:
                 self._hold_for_input(now, ", ".join(stale))
-            if "robot" in stale:
-                return None
+        none: frozenset[str] = frozenset()
+        buttons = (none if left is None else left.pressed, none if right is None else right.pressed)
+        if "joycon" not in stale and present:
+            # A press stops things while other inputs are late, so that a hold cannot
+            # resume what the operator switched off; it starts things only when all are fresh.
+            self._press(buttons, start=healthy and self.recovery_deadline is None)
+        if "robot" in stale:
+            return None
         if self.capture_hold:
             self._capture()
         if healthy:
             left, right = left or JoyConReading(), right or JoyConReading()
-            buttons = (left.pressed, right.pressed)
             if self.recovery_deadline is not None:
                 self.recovery_deadline = None
-                self.active = True
-                self.reason = self._following()
-                # Buttons held across a gap are not new toggle presses.
-                self.previous_buttons = buttons
-                for i, label in enumerate(("ZL", "ZR")):
+                self.reason = self._on()
+                # A trigger held across the gap is not a new press.
+                for i, label in enumerate(BUTTONS.gripper):
                     self.grippers[i].trigger_was_down = label in buttons[i]
-            authority = buttons[self.authority_index]
-            x = self.enable_button in authority
-            enable_edge = (
-                x
-                and self.enable_released
-                and self.enable_button not in self.previous_buttons[self.authority_index]
-            )
-            if self.pause_button in authority:
-                self.pause(f"Paused; release {self.enable_button} before enabling")
-                if self.capture_hold:
-                    self._capture()
-            elif enable_edge and not self.active:
-                self._capture()
-                self.arm_locked = [False, False]
-                self.locked.clear()
-                self.held_hands = [None, None]
-                # Where the operator stands and faces now is what the hands are measured from.
-                self.anchor = self.head
-                self.active = True
-                self.reason = self._following()
-                # A held trigger at engagement must be released before it toggles a jaw.
-                for i, label in enumerate(("ZL", "ZR")):
-                    self.grippers[i].trigger_was_down = label in buttons[i]
-            if not x:
-                self.enable_released = True
             if self.active:
                 self._follow(left, right, buttons, dt)
-            self.previous_buttons = buttons
         velocity = (0.0, 0.0, 0.0)
-        if self.active and not self.config.arm_only and left is not None and right is not None:
+        if self.active and self.chassis_torso_on and left is not None and right is not None:
 
             def axis(value: float) -> float:
                 return apply_deadzone(value, self.config.deadzone)
 
             speed = self.config.base_speed
-            # Match the current R1 Pro reference: right click suppresses yaw and tilt.
-            yaw = 0.0 if right.stick_pressed else -axis(right.stick[0]) * self.config.yaw_speed
+            yaw = -axis(right.stick[0]) * self.config.yaw_speed
             velocity = (-axis(left.stick[1]) * speed, -axis(left.stick[0]) * speed, yaw)
         return JoyloOutput(
             self.target.copy(),
@@ -497,21 +502,71 @@ class JoyloController:
             self._hands_output() if hands else None,
         )
 
-    def _following(self) -> str:
-        if self.arm_source == "hands":
-            return "Following the headset's hands"
-        return "Following calibrated OpenArm joint positions"
+    def _press(self, buttons: tuple[frozenset[str], frozenset[str]], start: bool) -> None:
+        """Act on the buttons that went down since the last Joy-Con reading.
+
+        A press can always stop something; it starts something only when ``start``
+        is True, which needs every input fresh.
+        """
+        pressed = [now - before for now, before in zip(buttons, self.previous_buttons, strict=True)]
+        self.previous_buttons = buttons
+        if any(BUTTONS.stop in down for down in pressed):
+            self.pause(f"Stopped by a {BUTTONS.stop} press; {self.hint}")
+            return
+        following = self.following.copy()
+        for i, side in enumerate(SIDES):
+            if side in self.config.enabled_sides and BUTTONS.arm[i] in pressed[i]:
+                following[i] = not following[i] and start
+        chassis_torso = self.chassis_torso_on
+        if not self.config.arm_only and any(BUTTONS.chassis_torso in down for down in pressed):
+            chassis_torso = not chassis_torso and start
+        if following == self.following and chassis_torso == self.chassis_torso_on:
+            return
+        if not any(following) and not chassis_torso:
+            self.pause(f"Stopped; {self.hint}")
+            return
+        if not self.engaged:
+            # Start from where the robot stands. An arm that stays off is held there;
+            # with the hands it keeps no pose, so it does not go to its hand.
+            self._capture()
+            self.locked = {
+                name
+                for side, on in zip(SIDES, following, strict=True)
+                if not on
+                for name in ARMS
+                if name.startswith(f"r1pro/{side}_")
+            }
+            self.held_hands = [None, None]
+        if any(following) and not any(self.following):
+            # Where the operator stands and faces now is what the hands are measured from.
+            self.anchor = self.head
+        for i, label in enumerate(BUTTONS.gripper):
+            if following[i] and not self.following[i]:
+                # A trigger held at the start must be released before it moves the jaw.
+                self.grippers[i].trigger_was_down = label in buttons[i]
+        self.following, self.chassis_torso_on = following, chassis_torso
+        if self.recovery_deadline is None:
+            self.reason = self._on()
+
+    def _on(self) -> str:
+        """What is switched on, for the operator."""
+        arms = " and ".join(side for side, on in zip(SIDES, self.following, strict=True) if on)
+        source = "the headset's hands" if self.arm_source == "hands" else "the leader arms"
+        parts = [f"{arms} arm{'s' if ' and ' in arms else ''} following {source}"] if arms else []
+        if self.chassis_torso_on:
+            parts.append("chassis and torso on")
+        text = "; ".join(parts)
+        return text[:1].upper() + text[1:]
 
     def _hands_output(self) -> HandsOutput:
-        if not self.active or None in self.hands or self.anchor is None:
+        if not (self.active and any(self.following)) or None in self.hands or self.anchor is None:
             return HandsOutput(False, None)
-        targets = []
-        for held, hand, in_base in zip(
-            self.held_hands, self.hands, self.hand_targets_in_base, strict=True
+        targets: list[HandPose | None] = []
+        for held, hand, in_base, on in zip(
+            self.held_hands, self.hands, self.hand_targets_in_base, self.following, strict=True
         ):
-            pose = held if held is not None else hand
-            assert pose is not None
-            targets.append(pose if in_base else self.gripper_target(pose))
+            pose = held if held is not None else hand if on else None
+            targets.append(None if pose is None else pose if in_base else self.gripper_target(pose))
         return HandsOutput(True, (targets[0], targets[1]))
 
     @cached_property
@@ -538,7 +593,7 @@ class JoyloController:
         """Where a gripper goes for a hand, in BASE_FRAME.
 
         The gripper is put as far from the robot's eyes as the hand is from where
-        the operator's eyes were at the enable press, in the directions the
+        the operator's eyes were when the first arm started, in the directions the
         operator faced then, and is turned as the hand is. This reference rides
         with the measured torso, so lowering or tilting does not lift the arms
         to compensate in the chassis frame.
@@ -572,23 +627,17 @@ class JoyloController:
         dt: float,
     ) -> None:
         next_locked: set[str] = set()
-        for i, (side, toggle, wrist) in enumerate(
-            zip(SIDES, ("minus", "plus"), ("L", "R"), strict=True)
-        ):
+        for i, side in enumerate(SIDES):
             if side not in self.config.enabled_sides:
                 continue
-            if (
-                not self.left_only
-                and toggle in buttons[i]
-                and toggle not in self.previous_buttons[i]
-            ):
-                self.arm_locked[i] = not self.arm_locked[i]
             names = tuple(f"r1pro/{side}_arm_joint{j}" for j in range(1, 8))
-            if self.arm_locked[i]:
+            if not self.following[i]:
+                # A stopped arm holds where it stopped, and its jaw where it was.
                 next_locked.update(names)
-            if wrist in buttons[i]:
+                continue
+            if BUTTONS.wrist_hold[i] in buttons[i]:
                 next_locked.update(names[-3:])
-            down = ("ZL", "ZR")[i] in buttons[i]
+            down = BUTTONS.gripper[i] in buttons[i]
             self.gripper_touched[i] |= down and not self.grippers[i].trigger_was_down
             if self.gripper_touched[i]:
                 step_gripper(self.grippers[i], down, mode="toggle", slew_per_s=None, dt=dt)
@@ -606,12 +655,11 @@ class JoyloController:
                 desired = min(hi, max(lo, self.leader[name]))
                 self.target[name] = desired
             self.locked = next_locked
-        if self.config.arm_only:
+        if not self.chassis_torso_on:
             return
-        lift = float("up" in left.pressed) - float("down" in left.pressed)
-        pitch = (
-            0.0 if right.stick_pressed else -apply_deadzone(right.stick[1], self.config.deadzone)
-        )
+        raise_button, lower_button = BUTTONS.torso_lift
+        lift = float(raise_button in left.pressed) - float(lower_button in left.pressed)
+        pitch = -apply_deadzone(right.stick[1], self.config.deadzone)
         torso = torso_step(
             [self.target[n] for n in TORSO],
             lift,
@@ -623,12 +671,13 @@ class JoyloController:
         self.target.update(zip(TORSO, torso, strict=True))
 
     def _follow_hands(self, next_locked: set[str]) -> None:
-        """The locks, as poses: the headset arm task follows what it is given.
+        """Stopped arms and held wrists, as poses: the headset arm task follows what it is given.
 
-        A locked arm is given the pose its hand had when it was locked, and a held
+        A stopped arm is given the pose its hand had when it stopped, and a held
         wrist the orientation its hand had, so the arm stays or keeps its
-        orientation. On release the task moves to where the hand is now, at its
-        own rate, as an unlocked arm goes to its leader. An enabled arm does the
+        orientation. An arm that has not followed since the start keeps no pose.
+        On a restart or release the task moves to where the hand is now, at its
+        own rate, as a following arm goes to its leader. A started arm does the
         same from where it stands: it goes to its hand, then stays with it.
         """
         for i, side in enumerate(SIDES):
@@ -639,7 +688,7 @@ class JoyloController:
             wrist = {f"r1pro/{side}_arm_joint{j}" for j in (5, 6, 7)}
             held = self.held_hands[i]
             if arm <= next_locked:
-                self.held_hands[i] = held if held is not None and arm <= self.locked else hand
+                self.held_hands[i] = held if arm <= self.locked else hand
             elif wrist <= next_locked:
                 orientation = held[1] if held is not None and wrist <= self.locked else hand[1]
                 self.held_hands[i] = (hand[0], orientation)

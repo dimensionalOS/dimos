@@ -144,16 +144,16 @@ class R1ProJoylo(Module):
 
     @rpc
     def pause(self) -> None:
-        """Latch motion off; enabling requires a fresh profile enable-button press."""
+        """Stop both arms, the chassis and the torso; each starts again only on a new button press."""
         with self._guard:
             if self._controller is not None:
-                self._controller.pause("Paused by operator")
+                self._controller.pause(f"Paused by operator; {self._controller.hint}")
 
     @rpc
     def set_arm_source(self, source: ArmSource) -> str:
         """Take the arms from the leader arms or from a headset's hands.
 
-        Following stops; it starts again on a new press of the enable button.
+        Everything stops; each part starts again on a new press of its button.
 
         Args:
             source: "leader" for the leader arms, "hands" for the headset's hands.
@@ -266,9 +266,11 @@ class R1ProJoylo(Module):
             )
             reason = c.reason if c else "Not started"
             if c is not None and ready and not c.active and reason.startswith("Waiting for fresh "):
-                reason = f"Ready; release and press {c.enable_button} to enable tracking"
+                reason = f"Ready; {c.hint}"
             return {
-                "active": c.active if c else False,
+                # Left and right; both stay on while "recovering" holds motion for a late input.
+                "arm_following": c.following.copy() if c else [False, False],
+                "chassis_torso_on": c.chassis_torso_on if c else False,
                 "arm_source": c.arm_source if c else "leader",
                 "recovering": c.recovery_deadline is not None if c else False,
                 "hold_count": c.hold_count if c else 0,
@@ -280,10 +282,8 @@ class R1ProJoylo(Module):
                 "reason": reason,
                 "pause_count": c.pause_count if c else 0,
                 "last_pause_reason": c.last_pause_reason if c else None,
-                "arm_locked": c.arm_locked.copy() if c else [False, False],
                 "enabled_sides": self.config.enabled_sides,
                 "arm_only": self.config.arm_only,
-                "enable_button": c.enable_button if c else "",
                 "input_age_s": ages,
                 # Where each side's Joy-Con comes from: this host, a headset's page, or nowhere.
                 "joycon_source": [
@@ -476,8 +476,8 @@ class R1ProJoylo(Module):
                     ],
                 )
                 self._logged_pause_count = c.pause_count
-            release_arms = self.config.release_arm_impedance_on_pause and (
-                c is None or not c.active
+            release_arms = self.config.release_arm_impedance_on_pause and not (
+                c is not None and c.active and any(c.following)
             )
             if release_arms:
                 self.leader_joint_command.publish(
@@ -508,20 +508,25 @@ class R1ProJoylo(Module):
             self.cmd_vel.publish(Twist(linear=Vector3(x, y, 0), angular=Vector3(0, 0, yaw)))
 
     def _publish_hands(self, hands: HandsOutput) -> None:
-        """The headset arm task's inputs: its deadman at every tick, poses while following."""
+        """The headset arm task's inputs: its deadman at every tick, poses while following.
+
+        An arm without a target gets the same pose at every tick, outside BASE_FRAME.
+        The task moves such an arm by how much that pose changes, so it stays where it is.
+        """
         buttons = Buttons()
         buttons.left_grip = buttons.right_grip = hands.engaged
         self.hand_buttons.publish(buttons)
         if hands.poses is None:
             return
         now = time.time()
-        for port, (position, orientation) in zip(
+        for port, pose in zip(
             (self.hand_left_pose, self.hand_right_pose), hands.poses, strict=True
         ):
+            position, orientation = pose or ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
             port.publish(
                 PoseStamped(
                     ts=now,
-                    frame_id=BASE_FRAME,
+                    frame_id=BASE_FRAME if pose is not None else "",
                     position=list(position),
                     orientation=list(orientation),
                 )
