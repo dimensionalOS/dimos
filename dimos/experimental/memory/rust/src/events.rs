@@ -325,7 +325,7 @@ impl StoreWriter {
     /// Stores each segment once no trigger can still reach it, then drains the rest on `Finish`.
     /// Over `max_window_bytes`, the oldest segments are stored right away, before later triggers
     /// can reach them.
-    /// A writer that stops without `Finish` leaves the window behind.
+    /// A writer that stops without `Finish` leaves a disk window for `dimos-memory-recover`.
     fn run(mut self, events: Receiver<WindowEvent>) -> Result<()> {
         let mut segments: VecDeque<ClosedSegment> = VecDeque::new();
         let mut clock = f64::NEG_INFINITY;
