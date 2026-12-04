@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ececec; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #hud {
+    position: fixed; left: 12px; bottom: 12px;
+    font: 14px sans-serif; color: #333;
+    background: rgba(255, 255, 255, 0.85); padding: 8px 10px;
+  }
+  #layers {
+    position: fixed; top: 12px; left: 12px; z-index: 2;
+    font: 14px sans-serif; color: #222;
+    background: rgba(255, 255, 255, 0.92); padding: 8px 10px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  #layers label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="layers">
+  <label><input id="show-rgb" type="checkbox" checked> RGB</label>
+  <label><input id="show-mesh" type="checkbox" checked> 3D mesh</label>
+  <label><input id="show-fragment" type="checkbox" checked> fragment</label>
+  <label><input id="show-unmerged" type="checkbox"> fragment 不合并</label>
+  <label><input id="show-iou" type="checkbox"> fragment IoU</label>
+  <label><input id="show-of" type="checkbox"> OneFormer3D</label>
+  <label><input id="show-places" type="checkbox" checked> place</label>
+  <label><input id="show-traj" type="checkbox" checked> 轨迹</label>
+</div>
+<div id="hud">__TITLE__ · __VERTICES__ vertices · __TRIANGLES__ triangles<br>
+drag to orbit · right-drag to pan · scroll to zoom</div>
+<script>
+const TARGET = [__CX__, __CY__, __CZ__];
+let distance = __EXTENT__ * 1.35;
+let yaw = 0.9;
+let pitch = 0.5;
+
+function bytes(b64) {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+const positions = new Float32Array(bytes("__POSITIONS__").buffer);
+const colors = bytes("__COLORS__");
+const fragmentColors = bytes("__FRAGMENT_COLORS__");
+const fragmentOn = bytes("__FRAGMENT_ON__");
+const fragmentCount = __FRAGMENTS__;
+const rawColors = bytes("__RAW_COLORS__");
+const rawOn = bytes("__RAW_ON__");
+const rawCount = __RAW_COUNT__;
+const iouColors = bytes("__IOU_COLORS__");
+const iouOn = bytes("__IOU_ON__");
+const iouCount = __IOU_COUNT__;
+const ofColors = bytes("__OF_COLORS__");
+const ofOn = bytes("__OF_ON__");
+const ofCount = __OF_COUNT__;
+const indices = new Uint32Array(bytes("__INDICES__").buffer);
+const trajectory = new Float32Array(bytes("__TRAJECTORY__").buffer);
+const track = new Uint8Array((trajectory.length / 3) * 3);
+for (let i = 0; i < track.length; i += 3) {
+  track[i] = 220;
+  track[i + 1] = 40;
+  track[i + 2] = 30;
+}
+
+const canvas = document.getElementById("view");
+const gl = canvas.getContext("webgl2", { antialias: true });
+if (!gl) {
+  document.getElementById("hud").textContent = "This browser has no WebGL2.";
+  throw new Error("webgl2 missing");
+}
+
+const vs = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aCol;
+layout(location=2) in vec3 aFrag;
+layout(location=3) in float aOn;
+layout(location=4) in vec3 aRaw;
+layout(location=5) in float aRawOn;
+layout(location=6) in vec3 aIou;
+layout(location=7) in float aIouOn;
+layout(location=8) in vec3 aOf;
+layout(location=9) in float aOfOn;
+uniform mat4 uMvp;
+uniform float uPoint;
+uniform float uRgb;
+uniform float uFragment;
+uniform float uRaw;
+uniform float uIou;
+uniform float uOf;
+out vec3 vCol;
+void main() {
+  gl_Position = uMvp * vec4(aPos, 1.0);
+  gl_PointSize = uPoint;
+  vec3 base = mix(vec3(0.75, 0.75, 0.72), aCol, uRgb);
+  vec3 merged = mix(base, aFrag, aOn * uFragment);
+  vec3 lifted = mix(merged, aRaw, aRawOn * uRaw);
+  vec3 scored = mix(lifted, aIou, aIouOn * uIou);
+  vCol = mix(scored, aOf, aOfOn * uOf);
+}`;
+const fs = `#version 300 es
+precision mediump float;
+in vec3 vCol;
+out vec4 outColor;
+void main() { outColor = vec4(vCol, 1.0); }`;
+
+function shader(type, source) {
+  const item = gl.createShader(type);
+  gl.shaderSource(item, source);
+  gl.compileShader(item);
+  return item;
+}
+const program = gl.createProgram();
+gl.attachShader(program, shader(gl.VERTEX_SHADER, vs));
+gl.attachShader(program, shader(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(program);
+gl.useProgram(program);
+const mvpLoc = gl.getUniformLocation(program, "uMvp");
+const pointLoc = gl.getUniformLocation(program, "uPoint");
+const rgbLoc = gl.getUniformLocation(program, "uRgb");
+const fragmentLoc = gl.getUniformLocation(program, "uFragment");
+const rawLoc = gl.getUniformLocation(program, "uRaw");
+const iouLoc = gl.getUniformLocation(program, "uIou");
+const ofLoc = gl.getUniformLocation(program, "uOf");
+const showRgb = document.getElementById("show-rgb");
+const showMesh = document.getElementById("show-mesh");
+const showFragment = document.getElementById("show-fragment");
+const showUnmerged = document.getElementById("show-unmerged");
+const showIou = document.getElementById("show-iou");
+const showOf = document.getElementById("show-of");
+const showPlaces = document.getElementById("show-places");
+const showTraj = document.getElementById("show-traj");
+
+function geometry(pos, col, index, frag, on, raw, rawMask, iou, iouMask, ofCol, ofMask) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const pb = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+  gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  const cb = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, cb);
+  gl.bufferData(gl.ARRAY_BUFFER, col, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+  if (frag) {
+    const fb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, fb);
+    gl.bufferData(gl.ARRAY_BUFFER, frag, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+    const ob = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, ob);
+    gl.bufferData(gl.ARRAY_BUFFER, on, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+  }
+  if (raw) {
+    const rb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, rb);
+    gl.bufferData(gl.ARRAY_BUFFER, raw, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+    const mb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, mb);
+    gl.bufferData(gl.ARRAY_BUFFER, rawMask, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(5);
+    gl.vertexAttribPointer(5, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+  }
+  if (iou) {
+    const ibuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
+    gl.bufferData(gl.ARRAY_BUFFER, iou, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(6);
+    gl.vertexAttribPointer(6, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+    const mb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, mb);
+    gl.bufferData(gl.ARRAY_BUFFER, iouMask, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(7);
+    gl.vertexAttribPointer(7, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+  }
+  if (ofCol) {
+    const obuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, obuf);
+    gl.bufferData(gl.ARRAY_BUFFER, ofCol, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(8);
+    gl.vertexAttribPointer(8, 3, gl.UNSIGNED_BYTE, true, 0, 0);
+    const mb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, mb);
+    gl.bufferData(gl.ARRAY_BUFFER, ofMask, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(9);
+    gl.vertexAttribPointer(9, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+  }
+  if (index) {
+    const ib = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW);
+  }
+  gl.bindVertexArray(null);
+  return vao;
+}
+
+const places = new Float32Array(bytes("__PLACES__").buffer);
+const placeColor = new Uint8Array(places.length);
+for (let i = 0; i < placeColor.length; i += 3) {
+  placeColor[i] = 20;
+  placeColor[i + 1] = 150;
+  placeColor[i + 2] = 70;
+}
+const placeLines = new Float32Array(bytes("__PLACE_LINES__").buffer);
+const placeLineColor = new Uint8Array(placeLines.length);
+for (let i = 0; i < placeLineColor.length; i += 3) {
+  placeLineColor[i] = 16;
+  placeLineColor[i + 1] = 110;
+  placeLineColor[i + 2] = 55;
+}
+const hud = document.getElementById("hud");
+if (places.length > 0) {
+  hud.innerHTML += "<br>" + (places.length / 3) + " places";
+} else {
+  showPlaces.parentElement.style.display = "none";
+}
+let fragmentPainted = false;
+for (let i = 0; i < fragmentOn.length; i++) {
+  if (fragmentOn[i]) {
+    fragmentPainted = true;
+    break;
+  }
+}
+if (fragmentPainted) {
+  hud.innerHTML += "<br>" + fragmentCount + " fragments";
+} else {
+  showFragment.parentElement.style.display = "none";
+}
+let rawPainted = false;
+for (let i = 0; i < rawOn.length; i++) {
+  if (rawOn[i]) {
+    rawPainted = true;
+    break;
+  }
+}
+if (rawPainted) {
+  hud.innerHTML += "<br>" + rawCount + " unmerged";
+} else {
+  showUnmerged.parentElement.style.display = "none";
+}
+let iouPainted = false;
+for (let i = 0; i < iouOn.length; i++) {
+  if (iouOn[i]) {
+    iouPainted = true;
+    break;
+  }
+}
+if (iouPainted) {
+  hud.innerHTML += "<br>" + iouCount + " iou";
+} else {
+  showIou.parentElement.style.display = "none";
+}
+let ofPainted = false;
+for (let i = 0; i < ofOn.length; i++) {
+  if (ofOn[i]) {
+    ofPainted = true;
+    break;
+  }
+}
+if (ofPainted) {
+  hud.innerHTML += "<br>" + ofCount + " oneformer";
+} else {
+  showOf.parentElement.style.display = "none";
+}
+
+const mesh = geometry(
+  positions, colors, indices, fragmentColors, fragmentOn, rawColors, rawOn, iouColors, iouOn,
+  ofColors, ofOn
+);
+const path = geometry(trajectory, track, null);
+const placeDots = geometry(places, placeColor, null);
+const placeGraph = geometry(placeLines, placeLineColor, null);
+
+function lookAt(eye) {
+  let zx = eye[0] - TARGET[0];
+  let zy = eye[1] - TARGET[1];
+  let zz = eye[2] - TARGET[2];
+  const zl = Math.hypot(zx, zy, zz) || 1;
+  zx /= zl; zy /= zl; zz /= zl;
+  let xx = -zy;
+  let xy = zx;
+  let xz = 0;
+  const xl = Math.hypot(xx, xy, xz) || 1;
+  xx /= xl; xy /= xl; xz /= xl;
+  const yx = zy * xz - zz * xy;
+  const yy = zz * xx - zx * xz;
+  const yz = zx * xy - zy * xx;
+  return new Float32Array([
+    xx, xy, xz, 0,
+    yx, yy, yz, 0,
+    zx, zy, zz, 0,
+    -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+    -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+    -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+    1,
+  ]);
+}
+
+function perspective(aspect) {
+  const f = 1 / Math.tan(Math.PI / 7);
+  const near = Math.max(distance * 0.01, 0.05);
+  const far = distance * 20;
+  const nf = 1 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) * nf, -1,
+    0, 0, 2 * far * near * nf, 0,
+  ]);
+}
+
+function multiply(a, b) {
+  const out = new Float32Array(16);
+  for (let col = 0; col < 4; col++) {
+    for (let row = 0; row < 4; row++) {
+      out[col * 4 + row] =
+        a[row] * b[col * 4] +
+        a[4 + row] * b[col * 4 + 1] +
+        a[8 + row] * b[col * 4 + 2] +
+        a[12 + row] * b[col * 4 + 3];
+    }
+  }
+  return out;
+}
+
+function eyeFromOrbit() {
+  const cp = Math.cos(pitch);
+  return [
+    TARGET[0] + distance * cp * Math.sin(yaw),
+    TARGET[1] - distance * cp * Math.cos(yaw),
+    TARGET[2] + distance * Math.sin(pitch),
+  ];
+}
+
+function frame() {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.floor(width * ratio));
+  canvas.height = Math.max(1, Math.floor(height * ratio));
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.925, 0.925, 0.925, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  const mvp = multiply(perspective(canvas.width / canvas.height), lookAt(eyeFromOrbit()));
+  gl.uniformMatrix4fv(mvpLoc, false, mvp);
+  gl.uniform1f(pointLoc, 4.0);
+  gl.uniform1f(fragmentLoc, 0.0);
+  gl.uniform1f(rawLoc, 0.0);
+  gl.uniform1f(iouLoc, 0.0);
+  gl.uniform1f(ofLoc, 0.0);
+  if (showMesh.checked) {
+    gl.uniform1f(rgbLoc, showRgb.checked ? 1.0 : 0.0);
+    gl.uniform1f(fragmentLoc, showFragment.checked ? 1.0 : 0.0);
+    gl.uniform1f(rawLoc, showUnmerged.checked ? 1.0 : 0.0);
+    gl.uniform1f(iouLoc, showIou.checked ? 1.0 : 0.0);
+    gl.uniform1f(ofLoc, showOf.checked ? 1.0 : 0.0);
+    gl.bindVertexArray(mesh);
+    gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_INT, 0);
+  }
+  gl.uniform1f(rgbLoc, 1.0);
+  if (showTraj.checked) {
+    gl.bindVertexArray(path);
+    gl.drawArrays(gl.LINE_STRIP, 0, trajectory.length / 3);
+    gl.drawArrays(gl.POINTS, 0, trajectory.length / 3);
+  }
+  if (showPlaces.checked) {
+    gl.bindVertexArray(placeGraph);
+    gl.drawArrays(gl.LINES, 0, placeLines.length / 3);
+    gl.uniform1f(pointLoc, 9.0);
+    gl.bindVertexArray(placeDots);
+    gl.drawArrays(gl.POINTS, 0, places.length / 3);
+  }
+  requestAnimationFrame(frame);
+}
+
+let dragging = 0;
+let lastX = 0;
+let lastY = 0;
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+canvas.addEventListener("pointerdown", (event) => {
+  dragging = event.button === 2 ? 2 : 1;
+  lastX = event.clientX;
+  lastY = event.clientY;
+  canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener("pointerup", () => { dragging = 0; });
+canvas.addEventListener("pointermove", (event) => {
+  const dx = event.clientX - lastX;
+  const dy = event.clientY - lastY;
+  lastX = event.clientX;
+  lastY = event.clientY;
+  if (dragging === 1) {
+    yaw -= dx * 0.005;
+    pitch = Math.max(-1.2, Math.min(1.2, pitch + dy * 0.005));
+  } else if (dragging === 2) {
+    const e = eyeFromOrbit();
+    let zx = e[0] - TARGET[0];
+    let zy = e[1] - TARGET[1];
+    let zz = e[2] - TARGET[2];
+    const zl = Math.hypot(zx, zy, zz) || 1;
+    zx /= zl; zy /= zl; zz /= zl;
+    let xx = -zy;
+    let xy = zx;
+    const xl = Math.hypot(xx, xy) || 1;
+    xx /= xl; xy /= xl;
+    const yx = zy * 0 - zz * xy;
+    const yy = zz * xx - zx * 0;
+    const yz = zx * xy - zy * xx;
+    const scale = distance * 0.0016;
+    TARGET[0] += (-dx * xx + dy * yx) * scale;
+    TARGET[1] += (-dx * xy + dy * yy) * scale;
+    TARGET[2] += dy * yz * scale;
+  }
+});
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  distance *= Math.exp(event.deltaY * 0.001);
+  distance = Math.max(0.2, distance);
+}, { passive: false });
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
