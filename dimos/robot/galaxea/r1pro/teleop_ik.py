@@ -16,12 +16,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
 import numpy as np
 from numpy.typing import NDArray
 import pink
 
 from dimos.control.tasks.pose_target_ik import PinkPoseTargetSolver
 from dimos.robot.galaxea.r1pro.config import R1PRO_HOME_POSE
+
+if TYPE_CHECKING:
+    import pinocchio
 
 
 class _HandNullspacePosture(pink.tasks.PostureTask):  # type: ignore[misc]  # Pink is untyped.
@@ -55,6 +61,34 @@ class _HandNullspacePosture(pink.tasks.PostureTask):  # type: ignore[misc]  # Pi
 class R1ProPinkPoseTargetSolver(PinkPoseTargetSolver):
     """Track the hands with a soft preference for the normal shoulder/elbow posture."""
 
+    _posture_reference: dict[str, float] | None = None
+
+    def set_posture_reference(self, positions: Mapping[str, float] | None) -> None:
+        """Make the solver prefer these arm angles instead of the home posture.
+
+        Args:
+            positions: Angle of every arm joint in rad, keyed by the model's joint
+                names (``r1pro/left_arm_joint1`` ...). None goes back to home.
+        """
+        self._posture_reference = None if positions is None else dict(positions)
+        for context in self._control_contexts.values():
+            if context.tasks is not None:
+                task = context.tasks["posture/preferred"]
+                task.set_target(self._preferred_posture(context.robot.model, task.target_q))
+
+    def _preferred_posture(
+        self, model: pinocchio.Model, q: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        target = q.copy()
+        for joint_id, model_name in enumerate(model.names):
+            name = model_name.split("/")[-1]
+            if "_arm_joint" not in name or name not in R1PRO_HOME_POSE:
+                continue
+            reference = self._posture_reference
+            value = R1PRO_HOME_POSE[name] if reference is None else reference[model_name]
+            target[model.joints[joint_id].idx_q] = value
+        return target
+
     def _create_tasks(
         self,
         configuration: pink.Configuration,
@@ -66,7 +100,7 @@ class R1ProPinkPoseTargetSolver(PinkPoseTargetSolver):
         # Unlike posture/current, this reference never follows the solution. A
         # fixed reference prevents redundant shoulder/elbow angles from drifting
         # on repeated reaches. Wrists remain free to match the operator's rotation.
-        target = configuration.q.copy()
+        target = self._preferred_posture(configuration.model, configuration.q)
         costs = np.zeros(configuration.model.nv, dtype=np.float64)
         # A projected preference can stabilize the redundant posture without
         # sacrificing hand tracking to a competing joint-space objective.
@@ -76,9 +110,7 @@ class R1ProPinkPoseTargetSolver(PinkPoseTargetSolver):
             if "_arm_joint" not in name or name not in R1PRO_HOME_POSE:
                 continue
             weight = weights.get(int(name.rsplit("joint", 1)[1]), 0.0)
-            joint = configuration.model.joints[joint_id]
-            target[joint.idx_q] = R1PRO_HOME_POSE[name]
-            costs[joint.idx_v] = self.config.posture_cost * weight
+            costs[configuration.model.joints[joint_id].idx_v] = self.config.posture_cost * weight
         controlled = {
             configuration.model.joints[joint_id].idx_v
             for joint_id, name in enumerate(configuration.model.names)
