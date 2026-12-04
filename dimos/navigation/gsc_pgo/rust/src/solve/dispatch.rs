@@ -122,21 +122,24 @@ impl GscPgo {
             }
         }
     }
-    /// A solve's cost in scans (raw, held); GNC rounds unknown at dispatch are taken from the newest adopted solve (0 before one).
+    /// A solve's cost in scans (raw, held), a placed premap's nodes and loops included; GNC rounds from the newest adopted solve.
     pub(crate) fn solve_estimate_scans(
         &self,
         keyframes: usize,
         closure_index: &[usize],
     ) -> (f64, usize) {
         let config = &self.config;
-        let closures = closure_index.len() as f64;
+        let premap = self.premap_solve_size();
+        let keyframes = keyframes + premap.nodes;
+        let closures = (closure_index.len() + premap.closures) as f64;
         // a closure no solve has judged yet has a NaN weight, so it is not counted
-        let rejected = closure_index
+        let rejected = (closure_index
             .iter()
             .filter(|&&i| self.committed_closures.weight(i) <= 0.5)
-            .count() as f64;
+            .count()
+            + premap.rejected) as f64;
         let d = &config.deterministic_config;
-        let estimate_raw_scans = if closure_index.is_empty() {
+        let estimate_raw_scans = if closures == 0.0 {
             d.solve_closure_free_scans_scale
                 * (keyframes as f64).powf(d.solve_closure_free_keyframe_power)
         } else {
@@ -374,8 +377,7 @@ impl GscPgo {
         };
         let (solve_config_learned_evidence, prior_count, sighting_count) =
             (solve_config.learned_evidence, priors.len(), sightings.len());
-        let (estimate_raw_scans, estimate_scans) =
-            self.solve_estimate_scans(m + premap_nodes, &closure_index);
+        let (estimate_raw_scans, estimate_scans) = self.solve_estimate_scans(m, &closure_index);
         let handed = (
             closure_index.len(),
             closure_index

@@ -700,6 +700,22 @@ impl GscPgo {
         })
     }
 
+    /// What a placed premap adds to a solve, as its cost estimate counts it (`solve_estimate_scans`); zero while unplaced.
+    pub(crate) fn premap_solve_size(&self) -> PremapSolveSize {
+        let Some(r) = self
+            .relocalization
+            .as_ref()
+            .filter(|r| r.placement.is_some())
+        else {
+            return PremapSolveSize::default();
+        };
+        PremapSolveSize {
+            nodes: r.premap.keyframes.len(),
+            // saved loops, anchors and later cross-map closures are loops; saved odometry edges count with the nodes
+            closures: r.premap.loop_edges.len() + r.anchors.len() + r.closures.len(),
+            rejected: r.closure_weights.iter().filter(|&&w| w <= 0.5).count(),
+        }
+    }
     /// Whether an anchor or cross-map closure arrived after the newest solve started.
     pub(crate) fn relocalization_unsolved(&self) -> bool {
         self.relocalization.as_ref().is_some_and(|r| {
@@ -851,6 +867,14 @@ pub(crate) fn split_premap(
         trace.gnc_weights.truncate(live_closures);
     }
     solution
+}
+
+/// A placed premap's share of a solve's cost: its nodes, its loops, and the cross-map closures GNC rejected.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PremapSolveSize {
+    pub(crate) nodes: usize,
+    pub(crate) closures: usize,
+    pub(crate) rejected: usize,
 }
 
 /// What a solve adds for the premap (`premap_solve_inputs`).
