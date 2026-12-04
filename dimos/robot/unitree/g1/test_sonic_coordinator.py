@@ -15,6 +15,7 @@
 from pathlib import Path
 import platform
 import runpy
+from unittest.mock import PropertyMock
 
 import pytest
 
@@ -30,6 +31,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnectionConfig
 from dimos.robot.unitree.g1.sonic_coordinator import G1SonicCoordinator
+from dimos.teleop.webxr.controller_types import Buttons
 
 
 @pytest.fixture
@@ -41,6 +43,7 @@ def coordinator(mocker, tmp_path):
     ).return_value
     pipeline.step.return_value = DEFAULT_ANGLES_DDS.copy()
     pipeline.snapshot.return_value = {}
+    mocker.patch.object(TickLoop, "is_running", new_callable=PropertyMock, return_value=True)
     mocker.patch.object(TickLoop, "start")  # tick explicitly, with actual routing and arbitration
     c = G1SonicCoordinator(
         tick_rate=50,
@@ -54,6 +57,7 @@ def coordinator(mocker, tmp_path):
                 auto_start=True,
                 params={
                     "simulation": True,
+                    "webxr_enabled": True,
                     "auto_arm": True,
                     "auto_dry_run": False,
                     "default_ramp_seconds": 0,
@@ -69,6 +73,8 @@ def coordinator(mocker, tmp_path):
         "g1_joint_state",
         "g1_imu",
         "g1_fault",
+        "body_tracking",
+        "teleop_buttons",
         "twist_command",
         "joint_command",
         "coordinator_joint_state",
@@ -147,3 +153,16 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     )
     assert bp.transport_map[("g1_position_command", JointState)].topic.queue_capacity == 1
     assert bp.transport_map[("cmd_vel", Twist)].topic.queue_capacity == 1
+
+
+def test_webxr_button_stream_stops_coordinator_publication(coordinator):
+    c, _, sent = coordinator
+    c._tick_loop._tick()
+    buttons = Buttons()
+    buttons.left_primary = buttons.right_primary = True
+    buttons.left_secondary = buttons.right_secondary = True
+    c.teleop_buttons.transport.publish(buttons)
+    before = len(sent)
+    c._tick_loop._tick()
+    assert len(sent) == before
+    assert c.task_invoke("sonic", "status")["fault_reason"] == "operator stop"

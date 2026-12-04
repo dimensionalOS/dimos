@@ -31,7 +31,7 @@ def clock_check(mocker):
 
 
 @pytest.fixture
-def task(mocker, tmp_path, clock_check):
+def task(mocker, tmp_path, clock_check, request):
     model = tmp_path / "model.onnx"
     model.touch()
     pipeline = mocker.patch(
@@ -49,6 +49,7 @@ def task(mocker, tmp_path, clock_check):
             decoder_onnx=model,
             planner_onnx=model,
             simulation=True,
+            webxr_enabled=getattr(request, "param", False),
             auto_dry_run=False,
         ),
         source,

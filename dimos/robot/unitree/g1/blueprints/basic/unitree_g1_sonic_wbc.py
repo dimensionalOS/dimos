@@ -228,38 +228,6 @@ else:
     _nav_remap = []
 
 
-_coordinator = G1SonicCoordinator.blueprint(
-    instance_name="ControlCoordinator",
-    tick_rate=_tick_rate,
-    reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
-    connections=[
-        ConnectionConfig(**_declaration.model_dump(include=set(ConnectionConfig.model_fields)))
-    ],
-    tasks=[
-        TaskConfig(
-            name="sonic",
-            type="g1_sonic_wbc",
-            joint_names=g1_joints,
-            priority=50,
-            auto_start=True,
-            params={
-                "encoder_onnx": _SONIC_RELEASE_DIR / "sonic_v1_1" / "model_encoder.onnx",
-                "decoder_onnx": _SONIC_RELEASE_DIR / "sonic_v1_1" / "model_decoder.onnx",
-                "planner_onnx": _SONIC_PLANNER_PATH,
-                "simulation": global_config.simulation == "mujoco",
-                "cpu_simulation": global_config.simulation == "mujoco"
-                and platform.system() == "Darwin",
-                "tick_rate": _tick_rate,
-                "auto_arm": _auto_arm,
-                "auto_dry_run": _auto_dry_run,
-                "default_ramp_seconds": _default_ramp_seconds,
-                "decimation": _decimation,
-            },
-        )
-    ],
-)
-
-
 def _require_zenoh() -> str | None:
     if global_config.transport == "zenoh":
         return None
@@ -287,24 +255,64 @@ _remappings = [
     (_connection_type, "position_command", "g1_position_command"),
 ]
 
-unitree_g1_sonic_wbc = (
-    autoconnect(
-        _backend,
-        _coordinator,
-        _nav_stack,
+
+def sonic_wbc_blueprint(*, webxr_enabled: bool = False) -> Blueprint | MetaBlueprint:
+    """Compose SONIC on the coordinator with optional WebXR reference input."""
+    coordinator = G1SonicCoordinator.blueprint(
+        instance_name="ControlCoordinator",
+        tick_rate=_tick_rate,
+        reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
+        connections=[
+            ConnectionConfig(**_declaration.model_dump(include=set(ConnectionConfig.model_fields)))
+        ],
+        tasks=[
+            TaskConfig(
+                name="sonic",
+                type="g1_sonic_wbc",
+                joint_names=g1_joints,
+                priority=50,
+                auto_start=True,
+                params={
+                    "encoder_onnx": _SONIC_RELEASE_DIR / "sonic_v1_1" / "model_encoder.onnx",
+                    "decoder_onnx": _SONIC_RELEASE_DIR / "sonic_v1_1" / "model_decoder.onnx",
+                    "planner_onnx": _SONIC_PLANNER_PATH,
+                    "simulation": global_config.simulation == "mujoco",
+                    "cpu_simulation": global_config.simulation == "mujoco"
+                    and platform.system() == "Darwin",
+                    "tick_rate": _tick_rate,
+                    "auto_arm": _auto_arm,
+                    "auto_dry_run": _auto_dry_run,
+                    "default_ramp_seconds": _default_ramp_seconds,
+                    "decimation": _decimation,
+                    "webxr_enabled": webxr_enabled,
+                },
+            )
+        ],
     )
-    .remappings(cast("Any", _remappings))
-    .transports(
-        {
-            ("cmd_vel", Twist): _zenoh_latest_transport("cmd_vel", Twist),
-            ("joint_command", JointState): _zenoh_latest_transport("/g1/arm_reference", JointState),
-            ("g1_joints", JointState): _zenoh_latest_transport("/g1/joints", JointState),
-            ("g1_position_command", JointState): _zenoh_latest_transport(
-                "/g1/position_command", JointState
-            ),
-            ("imu", Imu): _zenoh_latest_transport("/g1/imu", Imu),
-        }
+
+    return (
+        autoconnect(
+            _backend,
+            coordinator,
+            _nav_stack,
+        )
+        .remappings(cast("Any", _remappings))
+        .transports(
+            {
+                ("cmd_vel", Twist): _zenoh_latest_transport("cmd_vel", Twist),
+                ("joint_command", JointState): _zenoh_latest_transport(
+                    "/g1/arm_reference", JointState
+                ),
+                ("g1_joints", JointState): _zenoh_latest_transport("/g1/joints", JointState),
+                ("g1_position_command", JointState): _zenoh_latest_transport(
+                    "/g1/position_command", JointState
+                ),
+                ("imu", Imu): _zenoh_latest_transport("/g1/imu", Imu),
+            }
+        )
+        .requirements(_require_zenoh)
+        .global_config(robot_model="unitree_g1", n_workers=_n_workers, viewer="none")
     )
-    .requirements(_require_zenoh)
-    .global_config(robot_model="unitree_g1", n_workers=_n_workers, viewer="none")
-)
+
+
+unitree_g1_sonic_wbc = autoconnect(sonic_wbc_blueprint())
