@@ -21,11 +21,13 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 import pytest
 
+from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
 from dimos.control.task import ControlMode
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.config import G1_JOINT_NAMES
+from dimos.robot.unitree.g1.control_safety import DAMPING_KD, G1ControlError
 from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import (
     _NUM_MOTOR_SLOTS,
     _NUM_MOTORS,
@@ -172,18 +174,16 @@ def test_canonical_source_routes_model_order_and_keeps_limits(connection):
     assert connection.status().last_rejection
     connection.halt()
     assert all(
-        q == POS_STOP and kp == 0.0 and kd == 3.0 and tau == 0.0
+        q == POS_STOP and kp == 0.0 and kd == DAMPING_KD and tau == 0.0
         for q, _, kp, kd, tau in publisher.frames[-1]
     )
     assert all(m.mode == 1 for m in connection._low_cmd.motor_cmd[:29])
     connection._state_received_at -= 1.0
-    with pytest.raises(ValueError, match="fresh measured"):
+    with pytest.raises(G1ControlError, match="halted"):
         connection.write(values)
 
 
 def test_canonical_port_deadman_damping_and_final_firmware_stop(connection, monkeypatch):
-    from dimos.control._control_test_helpers import LocalTransport
-
     publisher = _wire(connection, soft_start_seconds=0.0)
     connection.config.deadman_timeout_s = 0.03
     monkeypatch.setattr(connection, "connect", lambda: None)
@@ -201,9 +201,10 @@ def test_canonical_port_deadman_damping_and_final_firmware_stop(connection, monk
     assert all(mode == 1 for mode in publisher.modes)
     assert all(q == POS_STOP and kp == 0.0 for q, _, kp, _, _ in publisher.frames[-1])
     connection.stop()
-    assert all(mode == 0 for mode in publisher.modes)
+    assert all(mode == 1 for mode in publisher.modes)
     assert all(
-        q == POS_STOP and kp == kd == tau == 0.0 for q, _, kp, kd, tau in publisher.frames[-1]
+        q == POS_STOP and kp == tau == 0.0 and kd == DAMPING_KD
+        for q, _, kp, kd, tau in publisher.frames[-1]
     )
     count = len(publisher.frames)
     commands.publish(command)
@@ -213,6 +214,7 @@ def test_canonical_port_deadman_damping_and_final_firmware_stop(connection, monk
 def test_lowstate_snapshot_motor_order_and_imu_quaternion(connection, mocker):
     sample = SimpleNamespace(
         mode_machine=7,
+        tick=1,
         motor_state=[
             SimpleNamespace(q=float(i), dq=float(i + 1), tau_est=float(i + 2)) for i in range(29)
         ],
@@ -252,3 +254,43 @@ def test_non_finite_soft_start_is_rejected(value):
     # and no way back to the commanded gains.
     with pytest.raises(ValidationError):
         G1WholeBodyConnectionConfig(soft_start_seconds=value)
+
+
+def test_writer_refreshes_target_without_new_policy_command(connection):
+    publisher = _wire(connection, soft_start_seconds=0.0)
+    connection.write(_command())
+    connection._publish_latest_command(connection._command_received_at + 0.002)
+    assert len(publisher.frames) == 2
+    assert publisher.frames[1] == publisher.frames[0]
+
+
+@pytest.mark.parametrize("stale", ["command", "feedback"])
+def test_writer_latches_damping_on_stale_input_and_rejects_recovery(connection, stale):
+    publisher = _wire(connection, soft_start_seconds=0.0)
+    connection.write(_command())
+    now = connection._command_received_at + 0.002
+    if stale == "command":
+        connection._command_received_at -= 1.0
+    else:
+        connection._state_received_at -= 1.0
+    connection._publish_latest_command(now)
+    assert all(
+        kp == 0.0 and kd == DAMPING_KD and tau == 0.0 for _, _, kp, kd, tau in publisher.frames[-1]
+    )
+    connection._state_received_at = time.monotonic()
+    with pytest.raises(G1ControlError, match="timeout"):
+        connection.write(_command())
+    connection._publish_latest_command(now + 0.002)
+    assert all(kp == 0.0 for _, _, kp, _, _ in publisher.frames[-1])
+    assert "timeout" in connection.status().last_error
+
+
+def test_repeated_firmware_tick_does_not_refresh_feedback_age(connection):
+    sample = SimpleNamespace(tick=12)
+    connection._last_feedback_tick = 12
+    connection._subscriber = SimpleNamespace(Read=lambda: sample)
+    try:
+        assert not connection._drain_low_state()
+        assert connection._state_received_at == float("-inf")
+    finally:
+        connection._subscriber = None
