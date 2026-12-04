@@ -570,6 +570,20 @@ def _make_world(
     return world
 
 
+def test_omitted_joint_inherits_in_limit_scene_seed(
+    fake_roboplan: None, robot_config: RobotModelConfig
+) -> None:
+    config = robot_config.model_copy(
+        update={
+            "model": robot_config.model.with_joint_position_limits("joint3", lower=0.1, upper=0.2)
+        }
+    )
+    world = _make_world(fake_roboplan, config)
+    with world.scratch_context() as ctx:
+        world.set_joint_state(ctx, JointState(name=config.joint_names, position=[1.2, -0.25]))
+        np.testing.assert_allclose(world._full_scene_q(ctx), [1.2, -0.25, 0.1])
+
+
 def test_roboplan_loads_canonical_slash_names_natively(
     fake_roboplan: None,
     tmp_path: Path,
@@ -1972,6 +1986,30 @@ def test_cartesian_postvalidation_checks_between_waypoints(
     assert result.status == PlanningStatus.NO_SOLUTION
     assert result.path == []
     assert "collision post-validation" in result.message
+
+
+def test_cartesian_path_from_a_start_in_collision_says_how_to_back_out(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    mocker: MockerFixture,
+) -> None:
+    world = _make_world(fake_roboplan, robot_config)
+    selection = _selection(robot_config, "manipulator")
+    mocker.patch.object(FakeScene, "hasCollisions", autospec=True, return_value=True)
+    start = JointState(name=list(selection.joint_names), position=[0.0, 0.0])
+    target = {"manipulator": _relative_target(Transform(translation=Vector3(0.05, 0.0, 0.0)))}
+    planner = _planner_for(world)
+
+    result = planner.plan_cartesian_path(
+        world, selection, start, target, RoboPlanCartesianPathConfig()
+    )
+
+    assert result.status == PlanningStatus.COLLISION_AT_START
+    assert "check_collision=False" in result.message
+    unchecked = planner.plan_cartesian_path(
+        world, selection, start, target, RoboPlanCartesianPathConfig(), check_collision=False
+    )
+    assert unchecked.status == PlanningStatus.SUCCESS
 
 
 def test_native_planner_rejects_empty_path(

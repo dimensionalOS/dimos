@@ -80,23 +80,13 @@ _NEVER_DROP_CHANNELS = (
 )
 
 
-def zenoh_key_expr(name: str, msg_name: str) -> str:
-    """The zenoh key expression a typed channel lands on."""
-    return f"dimos/{name.lstrip('/')}/{msg_name}"
-
-
-def default_zenoh_qos_for(name: str, msg_name: str) -> ZenohQoS | None:
-    """Default publisher QoS from a channel name and message type name."""
-    if name.lstrip("/") in _NEVER_DROP_CHANNELS:
-        return QOS_NEVER_DROP
-    if msg_name in _LATEST_WINS_TYPES:
-        return QOS_LATEST_WINS
-    return None
-
-
 def default_zenoh_qos(name: str, msg_type: type | None = None) -> ZenohQoS | None:
     """Default publisher QoS for a logical channel; None = zenoh defaults."""
-    return default_zenoh_qos_for(name, getattr(msg_type, "msg_name", ""))
+    if name.lstrip("/") in _NEVER_DROP_CHANNELS:
+        return QOS_NEVER_DROP
+    if getattr(msg_type, "msg_name", None) in _LATEST_WINS_TYPES:
+        return QOS_LATEST_WINS
+    return None
 
 
 def make_transport(

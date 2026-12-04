@@ -40,6 +40,7 @@ def test_wire_matches_the_client_golden(zenoh_defaults: None) -> None:
         scout_addr="",
         gossip=False,
         connect_timeout=2.0,
+        shm=True,
     )
     assert config.to_wire() == _golden("session_wire_client.json")
 
@@ -55,6 +56,7 @@ def test_wire_matches_the_router_golden(zenoh_defaults: None) -> None:
         scout_addr="",
         gossip=True,
         connect_timeout=0.0,
+        shm=False,
     )
     assert config.to_wire() == _golden("session_wire_router.json")
 

@@ -872,7 +872,7 @@ def test_a_usd_model_names_prims_as_frames_and_says_which_tf_edges_move() -> Non
     pytest.importorskip("pxr")
     import numpy as np
 
-    from dimos.robot.assets.usd_utils.frames import usd_frame_pose
+    from dimos.utils.usd_utils.frames import usd_frame_pose
 
     # Fixed joints, named frames and prim edges never move; a floating child keeps its rest pose.
     body = '(prepend apiSchemas = ["PhysicsRigidBodyAPI"])'
