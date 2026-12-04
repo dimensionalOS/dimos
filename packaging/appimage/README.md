@@ -162,6 +162,25 @@ The `check` stage stops the build when:
 
 The last three run in an `ubuntu:26.04` container ([`check_target.sh`](check_target.sh)).
 
+### Stage the native modules for Thor
+
+On an ARM64 Linux builder, run the following from the checkout with Nix and uv
+installed. The second command writes the prebuilt modules to
+`target/thor/AppDir/opt/native` and their library inventory to
+`target/thor/native-libraries.tsv`.
+
+```sh
+bin/native-modules --build
+bash packaging/appimage/native.sh target/thor
+```
+
+The staged tree is for a Thor on L4T r39 (JetPack 7.2). It uses the Thor
+cuVSLAM SDK, the r39 V4L2 hardware JPEG encoder and the CPU build of
+depth2depth_cloud. On JetPack 7.0 and 7.1 (r38) the camera encodes on the CPU,
+because their JPEG library has a different ABI. JetPack supplies CUDA and the
+multimedia libraries on the device. Set `DIMOS_NATIVE_DIR` to the staged
+`opt/native` directory to run the modules.
+
 ## The lists
 
 Each list has one row per thing the image redistributes, with its licence.
