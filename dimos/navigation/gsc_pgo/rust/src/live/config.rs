@@ -71,6 +71,7 @@ config! {
     barely_fail_uncertainty_range: f64,
     barely_pass_uncertainty_range: f64,
     closure_commonality: bool,
+    solve_zip: bool,
     decisive_pressure_rate: f64,
     extension_cloud_spacing: f64,
     solve_seed_from_accepted: bool,

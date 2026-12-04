@@ -22,6 +22,9 @@
     "parallel_fit_width": 18.0,
     "solve_rounds_power": 0.31163344881504346,
     "commonality_scans_fixed_overhead": 0.0002923,
-    "commonality_scans_per_buffer_loop": 4.542e-06
+    "commonality_scans_per_buffer_loop": 4.542e-06,
+    "zip_scans_fixed_overhead": 0.0,
+    "zip_scans_per_keyframe": 0.001975,
+    "zip_scans_per_closure": 0.0
   }
 }

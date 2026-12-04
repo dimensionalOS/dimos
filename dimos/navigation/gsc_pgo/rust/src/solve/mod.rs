@@ -28,6 +28,7 @@ pub mod odometry_evidence;
 pub mod residuals;
 pub mod solve_log;
 pub mod world_positions;
+pub mod zip;
 
 pub use edges::*;
 pub use gnc::*;

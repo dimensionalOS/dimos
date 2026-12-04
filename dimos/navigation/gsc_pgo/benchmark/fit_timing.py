@@ -19,7 +19,7 @@ a median 0.025 of their estimate, a deterministic run's at 0.37), and each estim
 
 The solve's shape (its powers on keyframes, closures, rejected, GNC rounds) is a least-squares fit of every measured solve
 on the logs of the estimate's inputs, as the look-alike count's shape is; then the same rule as every LET.
-Rule, per LET (fast_match, look_alike_count, verification, solve, merge, pressure): the coefficients the runs used,
+Rule, per LET (fast_match, look_alike_count, verification, solve, merge, pressure, zip): the coefficients the runs used,
 times the smallest scale under which the fit runs' jobs together overshoot at most once per run. A job overshoots
 when its measured scans exceed scale x its estimate (stricter than the code's test, which allows up to the
 rounded-up hold). Distribution-free (jobs exchangeable), that is a per-job overshoot rate of runs / jobs, so a run
@@ -80,6 +80,7 @@ GROUPS = {
         "pressure_scans_per_keyframe",
         "pressure_scans_per_closure",
     ],
+    "zip": ["zip_scans_fixed_overhead", "zip_scans_per_keyframe", "zip_scans_per_closure"],
 }
 COUNT = "look_alike_count"
 # the solve shape's parameters: its scale and its powers on keyframes, closures, rejected, GNC rounds

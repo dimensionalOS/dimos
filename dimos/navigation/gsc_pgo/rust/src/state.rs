@@ -120,6 +120,14 @@ pub struct GscPgo {
     pub(crate) verification_overshoots: usize,
     /// Commonality's rolling buffer (`closure_commonality`).
     pub(crate) commonality: crate::commonality::Commonality,
+    /// Zipping (`solve_zip`): the running zip solve, the closures already handed to one, what zipping did, and how many
+    /// closures the newest adopted full solve judged.
+    pub(crate) zipping: Option<crate::solve::zip::Zipping>,
+    pub(crate) zip_through: usize,
+    pub(crate) zip_stats: crate::solve::zip::ZipStats,
+    pub(crate) adopted_closures: usize,
+    /// Keyframes the newest adopted full solve covered: the fast path frees only the ones after it.
+    pub(crate) full_solved_keyframes: usize,
     pub(crate) closure_search_overshoots: usize,
     pub(crate) closure_search_wait_s: f64,
     /// Scans offered to `add_key_pose`.

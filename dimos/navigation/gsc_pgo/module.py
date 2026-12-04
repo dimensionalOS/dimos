@@ -161,6 +161,8 @@ class PGOConfig(NativeModuleConfig):
     barely_pass_uncertainty_range: float = 3.0
     # judge the last scan reach of travel's loops as one hypothesis, so agreeing ones the yank gate rejects reach GNC; off saves compute
     closure_commonality: bool = True
+    # fast path: a small loop's stretch is re-solved on its own as soon as it is committed, de-drifting the map before the next full solve lands
+    solve_zip: bool = True
     # uncertainty range narrows over extension steps, slowed by 1 / (1 - pressure)^this
     decisive_pressure_rate: float = 1.0
     # odometry distance between an extension's source clouds, as a fraction of mean scan reach

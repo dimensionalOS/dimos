@@ -228,6 +228,9 @@ impl GscPgo {
                     "commonality_scans_per_buffer_loop" => {
                         &mut suggested.commonality_scans_per_buffer_loop
                     }
+                    "zip_scans_fixed_overhead" => &mut suggested.zip_scans_fixed_overhead,
+                    "zip_scans_per_keyframe" => &mut suggested.zip_scans_per_keyframe,
+                    "zip_scans_per_closure" => &mut suggested.zip_scans_per_closure,
                     _ => continue,
                 };
                 *slot = value;
@@ -252,7 +255,7 @@ impl GscPgo {
                 .unwrap_or(f64::NAN)
         };
         let c = &self.config;
-        let groups: [ProfileGroup; 7] = [
+        let groups: [ProfileGroup; 8] = [
             (
                 "fast_match",
                 vec![
@@ -352,6 +355,23 @@ impl GscPgo {
                     (
                         "commonality_scans_per_buffer_loop",
                         c.deterministic_config.commonality_scans_per_buffer_loop,
+                    ),
+                ],
+            ),
+            (
+                "zip",
+                vec![
+                    (
+                        "zip_scans_fixed_overhead",
+                        c.deterministic_config.zip_scans_fixed_overhead,
+                    ),
+                    (
+                        "zip_scans_per_keyframe",
+                        c.deterministic_config.zip_scans_per_keyframe,
+                    ),
+                    (
+                        "zip_scans_per_closure",
+                        c.deterministic_config.zip_scans_per_closure,
                     ),
                 ],
             ),

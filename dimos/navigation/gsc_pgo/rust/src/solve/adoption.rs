@@ -139,6 +139,7 @@ impl GscPgo {
         } = finished;
         self.graph_version += 1;
         self.adopted_solves += 1;
+        self.full_solved_keyframes = keyframes;
         if !landmark_ids.is_empty() {
             self.landmarks = landmark_ids
                 .into_iter()
@@ -256,6 +257,7 @@ impl GscPgo {
                 latency.gnc_kept = Some(weight > 0.5);
             }
         }
+        self.adopted_closures = solution.closure_weights.len();
         self.committed_closures
             .adopt(std::sync::Arc::new(std::mem::take(
                 &mut solution.closure_weights,

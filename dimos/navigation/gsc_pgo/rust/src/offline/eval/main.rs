@@ -610,6 +610,16 @@ fn run() -> Result<(), String> {
         speed,
         loop_overlap: recorder.loop_overlap,
         gate_counts,
+        zip: {
+            let z = pgo.zip_stats();
+            [
+                z.dispatched as f64,
+                z.adopted as f64,
+                z.superseded as f64,
+                z.seconds,
+                z.slowest_seconds,
+            ]
+        },
         commonality: {
             let (passes, committed, seconds, calls, buffers) = pgo.commonality_stats();
             CommonalityStats {
@@ -763,6 +773,10 @@ fn run() -> Result<(), String> {
         pgo.buffer_drops().1,
         pgo.closure_search_wait_s(),
     );
+    if config.pgo.solve_zip {
+        let z = &output.zip;
+        eprintln!("pgo-eval: zipping: {} zip solves, {} adopted, {} superseded by a full solve ({:.1} ms, slowest {:.1} ms)", z[0], z[1], z[2], 1000.0 * z[3], 1000.0 * z[4]);
+    }
     if config.pgo.closure_commonality {
         let stats = &output.commonality;
         eprintln!(

@@ -118,7 +118,11 @@ impl GscPgo {
         }
     }
     /// A solve's cost in scans (raw, held); GNC rounds unknown at dispatch are taken from the newest adopted solve (0 before one).
-    fn solve_estimate_scans(&self, keyframes: usize, closure_index: &[usize]) -> (f64, usize) {
+    pub(crate) fn solve_estimate_scans(
+        &self,
+        keyframes: usize,
+        closure_index: &[usize],
+    ) -> (f64, usize) {
         let config = &self.config;
         let closures = closure_index.len() as f64;
         // a closure no solve has judged yet has a NaN weight, so it is not counted
@@ -154,6 +158,7 @@ impl GscPgo {
         let mut moved = std::mem::take(&mut self.adopted_since_update) | self.step_adoption(false);
         moved |= ready && self.apply_solve();
         moved |= self.release_heat_held();
+        moved |= self.zip_step();
         if self.solving.is_none() && self.unsolved() {
             self.dispatch_solve();
         }

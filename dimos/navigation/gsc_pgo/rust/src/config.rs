@@ -88,6 +88,11 @@ pub enum ClosureSources {
 /// Commonality's R1 Jetson cost in scans (fixed, per buffer loop): the Mac p99 fit (2.923e-4, 4.542e-6) times the pressure job's Jetson/Mac ratio (2.77).
 pub const COMMONALITY_JETSON_SCANS: [f64; 2] = [8.098e-4, 1.258e-5];
 
+/// The zip solve's cost on the R1 Jetson (scans: fixed, per keyframe, per closure): the Mac upper envelope (NNLS on the slowest
+/// of 155 zips on huge_fastlio + gir2_pointlio, scaled to one overshoot per run: 0, 1.975e-3, 0) times the pressure LET's
+/// Jetson/Mac ratio (2.77) as commonality's; the full solve model's ratio is size-dependent (0.005 at the median zip).
+pub const ZIP_JETSON_SCANS: [f64; 3] = [0.0, 5.468e-3, 0.0];
+
 /// Deterministic-mode job estimates in scans (a job holds `ceil(estimate)`, at least one); defaults are the R1 Jetson fit.
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -129,6 +134,12 @@ pub struct DeterministicConfig {
     /// Commonality: fixed and per buffer loop; it runs inline so holds nothing, but its measured/estimated ratio still goes into the runtime profile.
     pub commonality_scans_fixed_overhead: f64,
     pub commonality_scans_per_buffer_loop: f64,
+    /// Zip solve (`solve::zip`): fixed overhead.
+    pub zip_scans_fixed_overhead: f64,
+    /// Zip solve: per keyframe in its solve (the window and the held ends of closures outside it).
+    pub zip_scans_per_keyframe: f64,
+    /// Zip solve: per closure it is handed.
+    pub zip_scans_per_closure: f64,
 }
 
 impl Default for DeterministicConfig {
@@ -161,6 +172,9 @@ impl Default for DeterministicConfig {
             pressure_scans_per_closure: 1.2578234731596874e-05,
             commonality_scans_fixed_overhead: COMMONALITY_JETSON_SCANS[0],
             commonality_scans_per_buffer_loop: COMMONALITY_JETSON_SCANS[1],
+            zip_scans_fixed_overhead: ZIP_JETSON_SCANS[0],
+            zip_scans_per_keyframe: ZIP_JETSON_SCANS[1],
+            zip_scans_per_closure: ZIP_JETSON_SCANS[2],
         }
     }
 }
@@ -225,6 +239,8 @@ pub struct Config {
     pub barely_pass_uncertainty_range: f64,
     /// Judge the last scan reach's loops as one hypothesis, so ones the yank gate rejects alone reach GNC when they agree; turn off if compute-limited.
     pub closure_commonality: bool,
+    /// Fast path (`solve::zip`): a small loop's stretch is re-solved on its own as soon as it is committed, de-drifting the map before the next full solve lands.
+    pub solve_zip: bool,
     /// Pressure stretches the uncertainty range's narrowing by 1 / (1 - pressure)^this; 1 = odds-like, 0 = pressure does not matter.
     pub decisive_pressure_rate: f64,
     /// Odometry distance between extension source clouds as a fraction of scan reach: they share most of their view yet each adds structure.
@@ -446,6 +462,18 @@ impl Config {
                 self.deterministic_config.commonality_scans_per_buffer_loop,
             ),
             (
+                "zip_scans_fixed_overhead",
+                self.deterministic_config.zip_scans_fixed_overhead,
+            ),
+            (
+                "zip_scans_per_keyframe",
+                self.deterministic_config.zip_scans_per_keyframe,
+            ),
+            (
+                "zip_scans_per_closure",
+                self.deterministic_config.zip_scans_per_closure,
+            ),
+            (
                 "solve_scans_scale",
                 self.deterministic_config.solve_scans_scale,
             ),
@@ -519,6 +547,7 @@ impl Default for Config {
             barely_fail_uncertainty_range: 0.05,
             barely_pass_uncertainty_range: 3.0,
             closure_commonality: true,
+            solve_zip: true,
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
             solve_seed_from_accepted: true,

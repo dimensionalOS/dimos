@@ -101,6 +101,8 @@ pub(crate) struct EvalOutput {
     pub(crate) gate_counts: BTreeMap<String, usize>,
     /// Commonality (`closure_commonality`): passes, loops committed, wall seconds, and each judged loop's wall seconds.
     pub(crate) commonality: CommonalityStats,
+    /// Fast path (`solve_zip`): zip solves dispatched, adopted, superseded by a full solve, wall seconds, slowest one's seconds.
+    pub(crate) zip: [f64; 5],
     /// One record per closure-search evaluation (accepted + rejected): each gate's metric and the source/target locations.
     pub(crate) closure_diagnostics: Vec<ClosureCandidateDiag>,
     /// Total nonlinear error of the final factor graph (½·Σ whitened residual², robust kernels applied).
