@@ -53,7 +53,7 @@ from dimos.teleop.webxr.body_tracking import BodyTrackingMode, BodyTrackingSnaps
 # Hand is re-exported for callers; it lives in controller_types.
 from dimos.teleop.webxr.controller_types import Buttons, Hand, WebXRControllerState
 from dimos.utils.logging_config import setup_logger
-from dimos.web.robot_web_interface import RobotWebInterface
+from dimos.web.fastapi_server import FastAPIServer
 
 logger = setup_logger()
 
@@ -150,7 +150,7 @@ class WebXRTeleopModule(Module):
         self._stop_event = threading.Event()
 
         # Embedded web server, initialized during the module start lifecycle.
-        self._web_server: RobotWebInterface | None = None
+        self._web_server: FastAPIServer | None = None
         self._web_server_thread: threading.Thread | None = None
 
         # Fingerprint-based message dispatch table
@@ -385,7 +385,7 @@ class WebXRTeleopModule(Module):
         self._body_report_started_at = None
         self._body_snapshots_since_report = 0
         self._body_tracking_acquired = False
-        self._web_server = RobotWebInterface(host="0.0.0.0", port=self.config.server_port)
+        self._web_server = FastAPIServer(host="0.0.0.0", port=self.config.server_port)
         self._setup_routes()
         self._start_server()
         self._start_control_loop()

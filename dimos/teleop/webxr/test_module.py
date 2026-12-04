@@ -88,7 +88,7 @@ def test_body_acquisition_logs_once_without_debug_and_resets_on_start(module, mo
     logger.isEnabledFor.return_value = False
     clock = mocker.patch("dimos.teleop.webxr.module.time")
     publish = mocker.patch.object(module.body_tracking, "publish")
-    mocker.patch("dimos.teleop.webxr.module.RobotWebInterface")
+    mocker.patch("dimos.teleop.webxr.module.FastAPIServer")
     mocker.patch.object(module, "_setup_routes")
     mocker.patch.object(module, "_start_server")
     mocker.patch.object(module, "_start_control_loop")
@@ -157,7 +157,7 @@ def _setup_test_app(
 def test_webxr_web_server_is_initialized_during_start(
     module: WebXRTeleopModule, mocker: pytest_mock.MockerFixture
 ) -> None:
-    web_interface = mocker.patch("dimos.teleop.webxr.module.RobotWebInterface")
+    web_interface = mocker.patch("dimos.teleop.webxr.module.FastAPIServer")
     setup_routes = mocker.patch.object(module, "_setup_routes")
     start_server = mocker.patch.object(module, "_start_server")
     start_control_loop = mocker.patch.object(module, "_start_control_loop")
