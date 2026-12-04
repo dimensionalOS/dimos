@@ -16,7 +16,8 @@
 
         src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
 
-        crateOf = name:
+        # The features each crate is linted and tested with, so its optional code (dimos-module's usd) is checked too.
+        crateOf = name: features:
           let
             generated = crate2nix.tools.${system}.generatedCargoNix {
               inherit name src;
@@ -24,6 +25,7 @@
             };
             callWith = mode: import generated {
               inherit pkgs;
+              rootFeatures = [ "default" ] ++ features;
               buildRustCrateForPkgs = cratePkgs: crate:
                 # stabby-macros writes the builder's core count (NUM_JOBS) into its code; one value makes every machine's copy match.
                 (cratePkgs.buildRustCrate.override {
@@ -48,11 +50,15 @@
               runTests = true;
               testCrateFlags = [ "--list" ];
             };
-            tests = (buildOf (callWith "test")).override { runTests = true; };
+            # Tests run from a fresh copy of the source, so they find their fixtures there as under cargo.
+            tests = (buildOf (callWith "test")).override {
+              runTests = true;
+              testPreRun = "export CARGO_MANIFEST_DIR=$PWD";
+            };
           };
 
-        module = crateOf "dimos-module";
-        macros = crateOf "dimos-module-macros";
+        module = crateOf "dimos-module" [ "usd" ];
+        macros = crateOf "dimos-module-macros" [ ];
       in {
         packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" [ module.lint macros.lint ];
         packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" [ module.tests macros.tests ];
