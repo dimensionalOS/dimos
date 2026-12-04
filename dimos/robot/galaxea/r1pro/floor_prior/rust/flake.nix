@@ -20,7 +20,7 @@
   };
 
   # packages.default: Metal on a Mac, CPU elsewhere. packages.tensorrt (Linux): TensorRT on an NVIDIA GPU, as depth2depth_cloud.
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, depth2depth, dimos-depth2depth-cloud }:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, depth2depth, dimos-depth2depth-cloud, ... }@inputs:
     flake-utils.lib.eachSystem [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ] (system:
       let
         pkgs = import nixpkgs {
