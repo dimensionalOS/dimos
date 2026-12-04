@@ -20,7 +20,7 @@ readonly WHEELS="$OUT/wheels"
 readonly PY="$APPDIR/opt/python/bin/python3"
 
 # The patch version is pinned: uv would otherwise take the newest one it knows.
-readonly PYTHON_VERSION="3.12.13"
+readonly PYTHON_VERSION="3.14.10"
 # dds and unitree-dds are left out: cyclonedds has no wheel for this Python and its
 # source build needs the CycloneDDS C library. yolo is left out: Ultralytics is AGPL-3.0.
 readonly EXTRAS="all learning"
