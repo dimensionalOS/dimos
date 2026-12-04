@@ -1,0 +1,91 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Dex1 IO through sim2 world actions, sharing the hardware command contract."""
+
+from collections.abc import AsyncIterator
+from typing import Any, ClassVar
+
+from dimos_lcm.world_msgs import WorldAction, WorldObservations
+
+from dimos.core.core import rpc
+from dimos.core.stream import In, Out
+from dimos.hardware.end_effectors.unitree.dex1.base import Dex1Base
+from dimos.sim2.sim import (
+    JointCommand,
+    SimulatedRobot,
+    SimulatedWorldSpec,
+    WorldMirror,
+    world_action,
+)
+
+
+class Dex1Sim(Dex1Base):
+    feedback_source: ClassVar[str] = "sim2"
+    world: SimulatedWorldSpec
+    world_observations: In[WorldObservations]
+    world_actions: Out[WorldAction]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._world = WorldMirror()
+
+    def connect(self) -> None:
+        # WorldMirror subscribes in main, once Module's event loop is running.
+        pass
+
+    @rpc
+    def simulated_robot(self) -> SimulatedRobot:
+        return SimulatedRobot(self.namespace, self.config.usd, free=False)
+
+    async def main(self) -> AsyncIterator[None]:
+        self._world.on_frame(lambda _: self._read_motor())
+        self._world.subscribe(self.world_observations, self.world.snapshot)
+        async for _ in super().main():
+            yield
+
+    def _read_motor(self) -> None:
+        with self._world.lock:
+            names, rows = self._world.joints(self.namespace)
+        joints = dict(zip(names, rows, strict=True))
+        if "finger_1_joint" not in joints or "finger_2_joint" not in joints:
+            return
+        first, second = joints["finger_1_joint"], joints["finger_2_joint"]
+        calibration = self.config.calibration
+        self.receive_motor(
+            calibration.motor_position(float((first[0] + second[0]) / 2)),
+            float((first[1] + second[1]) / (2 * calibration.meters_per_radian)),
+            float((first[2] + second[2]) * calibration.meters_per_radian),
+        )
+
+    def _send(self, q: float, kp: float, kd: float) -> None:
+        if self._world.entity(self.namespace) is None:
+            return
+        calibration = self.config.calibration
+        # Work conservation: one motor drives two opposed fingers.
+        scale = 2 * calibration.meters_per_radian**2
+        self.world_actions.publish(
+            world_action(
+                self._world,
+                JointCommand(
+                    self.namespace,
+                    ("finger_1_joint", "finger_2_joint"),
+                    position=(calibration.finger_position(q),) * 2,
+                    velocity=(0.0, 0.0),
+                    effort=(0.0, 0.0),
+                    kp=(kp / scale,) * 2,
+                    kd=(kd / scale,) * 2,
+                ),
+            )
+        )

@@ -35,6 +35,30 @@ from dimos.robot.assets.model import UsdModel
 
 REVISION = "de7f712acbe0b9dde77ca4e1c35183396c2a9b82"
 OUTPUT = Path(__file__).resolve().parents[3] / "dimos/hardware/end_effectors/unitree/dex1/assets"
+WRISTS = Path(__file__).resolve().parents[3] / "dimos/robot/unitree/g1/assets/dex1_wrists.json"
+
+
+def write_wrists(robot: ET.Element) -> None:
+    """Keep the bare wrist inertia used by the mounted G1 variant reproducible."""
+    wrists = {}
+    for side in ("left", "right"):
+        inertial = robot.find(f"link[@name='{side}_wrist_yaw_link']/inertial")
+        if inertial is None:
+            raise ValueError(f"Missing {side} wrist inertia")
+        wrists[side] = {element.tag: element.attrib for element in inertial}
+    WRISTS.parent.mkdir(parents=True, exist_ok=True)
+    WRISTS.write_text(
+        json.dumps(
+            {
+                "repository": "https://github.com/unitreerobotics/unitree_ros",
+                "revision": REVISION,
+                "description": "robots/g1_description/g1_29dof_mode_15_with_dex1_1.urdf",
+                "wrists": wrists,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
 
 
 def build(checkout: Path) -> None:
@@ -45,6 +69,7 @@ def build(checkout: Path) -> None:
         raise ValueError(f"Expected Unitree revision {REVISION}, got {revision}")
     source = checkout / "robots/g1_description"
     robot = ET.parse(source / "g1_29dof_mode_15_with_dex1_1.urdf").getroot()
+    write_wrists(robot)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     (OUTPUT / "dex1.usda").unlink(missing_ok=True)
     stage = Usd.Stage.CreateNew(str(OUTPUT / "dex1.usda"))
