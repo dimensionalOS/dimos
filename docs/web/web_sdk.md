@@ -499,6 +499,17 @@ try {
 - The robot side decodes `json.v1` (strings, numbers, booleans, lists and dicts), `text.json.v1`, `point.json.v1` and `bool.json.v1` without registration, and `audio.json.v1` comes with the Chat panel. Any other encoding needs a `@web_decoder`, see [Publishing from the browser](/docs/web/bridge.md#publishing-from-the-browser) and the [encoding table](/docs/web/bridge.md#encodings).
 - [`web/examples/chat-input/index.html`](/web/examples/chat-input/index.html) in the repository is a minimal publish page.
 
+## Calling module methods
+
+`session.call()` runs an `@rpc` or `@skill` method of a module on the watched robot and resolves with its result:
+
+```js
+const joints = await session.call("ControlCoordinator.list_joints");
+const path = await session.call("Navigator.plan_to", { x: 1.5 });
+```
+
+The robot must allow the method: `cockpit(rpcs=[Rpc("Navigator.plan_to")])` in the blueprint, or `--rpc-local` on a local relay. Arguments and results are plain data, with bytes and typed arrays kept binary. The [Module RPC](/docs/web/rpc.md) page covers access, the value types, the errors and the limits.
+
 ## API reference
 
 ### connect
@@ -522,7 +533,8 @@ try {
 | `watch(robotId)` | Pins the watch to one robot. Resolves with the manifest once it is validated and adopted. Stays pending while the robot is absent. Rejects with `WatchRejectedError` when a newer `watch()` supersedes it or the session closes. |
 | `subscribe(ch, cb)` | Registers a UI-tick callback and asks the relay for the channel in one step. Allowed before a robot or manifest exists. Once a manifest is adopted, a missing or non-rx channel raises an `unknown_channel` session error and stays desired for a later manifest. Returns an unsubscribe function. |
 | `publish(ch, value, { clientTs? })` | Publishes one JSON value on a `publish="shared"` tx channel. Resolves with `{ ch, relayTs, bridgeTs }` (seconds since the epoch) once the bridge published it. See [Publishing](#publishing). |
-| `close()` | Closes the transport, drops every subscription and rejects pending publishes. |
+| `call(method, args?)` | Calls `Instance.method` on the watched robot and resolves with its result. `args` is an object of parameter names or an array. Rejects with an `RpcError` whose `outcome` is `rejected`, `failed` or `unknown`. See [Module RPC](/docs/web/rpc.md). |
+| `close()` | Closes the transport, drops every subscription and rejects pending publishes and calls. |
 | `rttMs()` | Lowest RTT in milliseconds among the last four matched pongs, or `null` before a measurement. Clears on reconnect. |
 | `topics.setAdaptation(enabled)` | Controls the topic adaptation controller; see [Adapting to a slow link](#adapting-to-a-slow-link) for options and `onSettings` / `stats`. |
 
@@ -585,4 +597,5 @@ An encoding with no decoder is not an error. The channel still counts frames and
 | [`web/examples/minimal/index.html`](/web/examples/minimal/index.html) | odom on a page, `/sdk.js`, no build | `dimos run <bp> --local-relay --serve-dir web/examples/minimal` |
 | [`web/examples/custom-path/index.html`](/web/examples/custom-path/index.html#L2) | a custom binary decoder (`path.points.v1`) | the same with `--serve-dir web/examples/custom-path`, and the Python half from the [Bridge](/docs/web/bridge.md#custom-encoders) page |
 | [`web/examples/chat-input/index.html`](/web/examples/chat-input/index.html#L4) | `publish()` with acks and rejections | the same with `--serve-dir web/examples/chat-input` and a `human_input` channel |
+| [`web/examples/rpc/index.html`](/web/examples/rpc/index.html) | `call()` for any module method | the same with `--rpc-local --serve-dir web/examples/rpc` |
 | [`web/sdk/fixture/main.ts`](/web/sdk/fixture/main.ts) | a Vite consumer importing the SDK source | a relay first, then `cd web/sdk && deno task fixture`, open `http://localhost:5174/` |
