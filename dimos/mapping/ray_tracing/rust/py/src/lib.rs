@@ -289,7 +289,7 @@ impl VoxelRayMapper {
         })
     }
 
-    /// Healthy voxel centers and their surface normals, both (M, 3) float32 in
+    /// Each healthy voxel's point and surface normal, both (M, 3) float32 in
     /// matching order. The normal is the zero vector where there is no plane.
     fn global_map_normals<'py>(
         &self,
