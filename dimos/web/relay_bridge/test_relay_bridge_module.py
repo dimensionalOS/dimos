@@ -35,6 +35,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 import zlib
 
@@ -44,12 +45,14 @@ import pytest
 
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.simulation.mujoco.constants import VIDEO_FPS
-from dimos.web.relay_bridge import builtin_codecs, relay_bridge_module, teleop
+from dimos.web.relay_bridge import builtin_codecs, relay_bridge_module
 from dimos.web.relay_bridge.config import RelayBridgeConfig, default_manifest, resolve_robot_info
 from dimos.web.relay_bridge.e2e_support import stop_module
 from dimos.web.relay_bridge.manifest import ManifestError, parse_manifest
@@ -57,15 +60,18 @@ from dimos.web.relay_bridge.module_test_support import (
     FakeClient,
     FakeRelay,
     FakeTransport,
+    NotifyingList,
+    TeleopClock,
     costmap_transport,
     flush_loop,
     image_transport,
     kill_session,
     make_bridge,
-    odom_transport,
+    odometry_transport,
     patch_relay,
     push,
-    wait_until,
+    wait_for,
+    wait_task_done,
 )
 from dimos.web.relay_bridge.pacing import passes_rate_gate, passes_sampling_gate
 from dimos.web.relay_bridge.protocol import (
@@ -85,7 +91,7 @@ def test_manifest_and_robot_info_content() -> None:
     config = RelayBridgeConfig(robot_id="go2-lab", robot_name="Lab", image_max_hz=12.0)
     # A video panel for the camera and a map2d panel binding costmap + pose;
     # rates and quality flow from the config fields.
-    assert default_manifest(config, ("color_image", "odom", "global_costmap")) == {
+    assert default_manifest(config, ("color_image", "odometry", "global_costmap")) == {
         "version": 1,
         "channels": [
             {
@@ -99,9 +105,9 @@ def test_manifest_and_robot_info_content() -> None:
                 "requiredScope": None,
             },
             {
-                "ch": "odom",
+                "ch": "odometry",
                 "dir": "rx",
-                "encoding": "pose.json.v1",
+                "encoding": "odometry.json.v1",
                 "delivery": "reliable",
                 "maxHz": 20.0,
                 "params": {},
@@ -125,7 +131,7 @@ def test_manifest_and_robot_info_content() -> None:
                 "id": "p1",
                 "kind": "map2d",
                 "title": "",
-                "channels": ["global_costmap", "odom"],
+                "channels": ["global_costmap", "odometry"],
                 "params": {},
             },
         ],
@@ -167,69 +173,74 @@ def test_start_registers_but_subscribes_nothing(bridge) -> None:
     assert robot.id == "unit-bot"
     assert isinstance(manifest, dict) and len(manifest["channels"]) == 2
     assert image_transport(module).subscribers == []
-    assert odom_transport(module).subscribers == []
+    assert odometry_transport(module).subscribers == []
 
 
 def test_subs_snapshot_toggles_subscriptions(bridge) -> None:
     module, clients = bridge
-    push(module, clients[0], Subs(chs=["odom"], n=1))
-    assert wait_until(lambda: len(odom_transport(module).subscribers) == 1)
+    push(module, clients[0], Subs(chs=["odometry"], n=1))
+    wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
     assert image_transport(module).subscribers == []
 
-    # A stale (already-seen n) snapshot must be ignored.
+    # A stale (already-seen n) snapshot must be ignored; the later one proves it was handled.
     push(module, clients[0], Subs(chs=[], n=1))
-    time.sleep(0.1)
-    assert len(odom_transport(module).subscribers) == 1
+    push(module, clients[0], Subs(chs=["odometry", "color_image"], n=2))
+    wait_for(lambda: len(image_transport(module).subscribers) == 1)
+    assert odometry_transport(module).unsubscribed == 0
 
-    push(module, clients[0], Subs(chs=[], n=2))
-    assert wait_until(lambda: odom_transport(module).subscribers == [])
+    push(module, clients[0], Subs(chs=[], n=3))
+    wait_for(lambda: odometry_transport(module).subscribers == [])
 
 
 def test_unknown_channels_in_snapshot_are_ignored(bridge) -> None:
     module, clients = bridge
-    push(module, clients[0], Subs(chs=["mystery", "odom"], n=1))
-    assert wait_until(lambda: len(odom_transport(module).subscribers) == 1)
+    push(module, clients[0], Subs(chs=["mystery", "odometry"], n=1))
+    wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
     assert image_transport(module).subscribers == []
 
 
-def test_encode_paths_and_max_hz_gate(bridge) -> None:
+def test_encode_paths_and_max_hz_gate(bridge, monkeypatch) -> None:
     module, clients = bridge
     client = clients[0]
-    push(module, client, Subs(chs=["color_image", "odom"], n=1))
-    assert wait_until(
-        lambda: image_transport(module).subscribers and odom_transport(module).subscribers
+    # The maxHz gate reads this clock, so the test steps time instead of sleeping.
+    clock = [0.0]
+    monkeypatch.setattr(
+        relay_bridge_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: clock[0], time=time.time),
     )
+    interval = module._min_interval["odometry"]
+    push(module, client, Subs(chs=["color_image", "odometry"], n=1))
+    wait_for(lambda: image_transport(module).subscribers and odometry_transport(module).subscribers)
 
-    pose = PoseStamped(ts=42.5, position=[1.5, -2.5, 0.25], orientation=[0.0, 0.0, 0.0, 1.0])
-    odom_transport(module).publish(pose)
-    assert module.encoded["odom"] == 1
-    assert wait_until(lambda: len(client.frames) == 1)
+    pose = Odometry(ts=42.5, pose=Pose(Vector3(1.5, -2.5, 0.25), Quaternion(0.0, 0.0, 0.0, 1.0)))
+    odometry_transport(module).publish(pose)
+    assert module.encoded["odometry"] == 1
+    wait_for(lambda: len(client.frames) == 1)
     ch, payload, delivery, _ = client.frames[0]
-    assert (ch, delivery) == ("odom", "reliable")
+    assert (ch, delivery) == ("odometry", "reliable")
     decoded = json.loads(payload)
     assert decoded == {"x": 1.5, "y": -2.5, "z": 0.25, "yaw": 0.0, "ts": 42.5}
 
     image = Image.from_numpy(np.zeros((8, 12, 3), dtype=np.uint8))
     image_transport(module).publish(image)
     assert module.encoded["color_image"] == 1
-    assert wait_until(lambda: client.writers["color_image"].offers)
+    wait_for(lambda: client.writers["color_image"].offers)
     jpeg, meta = client.writers["color_image"].offers[0]
     assert jpeg[:2] == b"\xff\xd8"  # JPEG magic: TurboJPEG really encoded
     assert meta == {"w": 12, "h": 8}
 
-    # maxHz gate: the first publish warmed the encode path (lazy imports cost
-    # ~250 ms), so this back-to-back pair reliably lands inside the 50 ms
-    # interval - exactly one of the two encodes.
-    time.sleep(0.06)
-    count = module.encoded["odom"]
-    odom_transport(module).publish(pose)
-    odom_transport(module).publish(pose)
-    assert module.encoded["odom"] == count + 1
+    # maxHz gate: once the interval passes, a back-to-back pair encodes exactly once.
+    clock[0] += interval
+    count = module.encoded["odometry"]
+    odometry_transport(module).publish(pose)
+    odometry_transport(module).publish(pose)
+    assert module.encoded["odometry"] == count + 1
 
     # After the interval passes, encoding resumes.
-    time.sleep(0.06)
-    odom_transport(module).publish(pose)
-    assert wait_until(lambda: module.encoded["odom"] == count + 2)
+    clock[0] += interval
+    odometry_transport(module).publish(pose)
+    assert module.encoded["odometry"] == count + 2
 
 
 def test_default_image_gate_preserves_mujoco_video_rate() -> None:
@@ -310,7 +321,7 @@ def test_no_jpeg_encode_while_unsubscribed(bridge, monkeypatch) -> None:
     assert module.encoded["color_image"] == 0
 
     push(module, clients[0], Subs(chs=["color_image"], n=1))
-    assert wait_until(lambda: image_transport(module).subscribers)
+    wait_for(lambda: image_transport(module).subscribers)
     image_transport(module).publish(image)
     assert calls["n"] == 1
 
@@ -328,7 +339,7 @@ COSTMAP_CELLS = bytes([255, 0, 50, 100, 0, 255])
 
 @pytest.fixture
 def costmap_bridge(monkeypatch):
-    module, clients = make_bridge(monkeypatch, wire=("color_image", "odom", "global_costmap"))
+    module, clients = make_bridge(monkeypatch, wire=("color_image", "odometry", "global_costmap"))
     try:
         yield module, clients
     finally:
@@ -340,11 +351,11 @@ def test_costmap_encode_roundtrip_and_meta(costmap_bridge) -> None:
     client = clients[0]
     push(module, client, Subs(chs=["global_costmap"], n=1))
     # 2 subscribers = the always-on raw cache + the viewer-driven encoder.
-    assert wait_until(lambda: len(costmap_transport(module).subscribers) == 2)
+    wait_for(lambda: len(costmap_transport(module).subscribers) == 2)
 
     costmap_transport(module).publish(COSTMAP_GRID)
     assert module.encoded["global_costmap"] == 1
-    assert wait_until(lambda: client.writers["global_costmap"].offers)
+    wait_for(lambda: client.writers["global_costmap"].offers)
     payload, meta = client.writers["global_costmap"].offers[0]
     assert zlib.decompress(payload) == COSTMAP_CELLS
     assert meta is not None
@@ -356,7 +367,7 @@ def test_costmap_encode_roundtrip_and_meta(costmap_bridge) -> None:
 def test_costmap_empty_grid_is_skipped(costmap_bridge) -> None:
     module, clients = costmap_bridge
     push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-    assert wait_until(lambda: len(costmap_transport(module).subscribers) == 2)
+    wait_for(lambda: len(costmap_transport(module).subscribers) == 2)
 
     costmap_transport(module).publish(OccupancyGrid())
     flush_loop(module)
@@ -385,7 +396,7 @@ def test_no_costmap_encode_while_unsubscribed(costmap_bridge, monkeypatch) -> No
     client = clients[0]
     push(module, client, Subs(chs=["global_costmap"], n=1))
     # Publishing while the replay is still encoding can make it retry on the newer grid.
-    assert wait_until(lambda: len(client.writers["global_costmap"].offers) == 1)
+    wait_for(lambda: len(client.writers["global_costmap"].offers) == 1)
     assert calls["n"] == 1
 
     costmap_transport(module).publish(COSTMAP_GRID)
@@ -400,15 +411,15 @@ def test_costmap_resent_on_resubscribe(costmap_bridge) -> None:
     module, clients = costmap_bridge
     client = clients[0]
     push(module, client, Subs(chs=["global_costmap"], n=1))
-    assert wait_until(lambda: len(costmap_transport(module).subscribers) == 2)
+    wait_for(lambda: len(costmap_transport(module).subscribers) == 2)
     costmap_transport(module).publish(COSTMAP_GRID)
-    assert wait_until(lambda: len(client.writers["global_costmap"].offers) == 1)
+    wait_for(lambda: len(client.writers["global_costmap"].offers) == 1)
 
     push(module, client, Subs(chs=[], n=2))
-    assert wait_until(lambda: len(costmap_transport(module).subscribers) == 1)
+    wait_for(lambda: len(costmap_transport(module).subscribers) == 1)
 
     push(module, client, Subs(chs=["global_costmap"], n=3))
-    assert wait_until(lambda: len(client.writers["global_costmap"].offers) == 2)
+    wait_for(lambda: len(client.writers["global_costmap"].offers) == 2)
     # Re-encoded from the raw cache; the counter tracks live encodes only.
     assert module.encoded["global_costmap"] == 1
     first, second = client.writers["global_costmap"].offers
@@ -418,14 +429,14 @@ def test_costmap_resent_on_resubscribe(costmap_bridge) -> None:
 def test_costmap_cache_survives_reconnect(costmap_bridge) -> None:
     module, clients = costmap_bridge
     push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-    assert wait_until(lambda: len(costmap_transport(module).subscribers) == 2)
+    wait_for(lambda: len(costmap_transport(module).subscribers) == 2)
     costmap_transport(module).publish(COSTMAP_GRID)
-    assert wait_until(lambda: clients[0].writers["global_costmap"].offers)
+    wait_for(lambda: clients[0].writers["global_costmap"].offers)
 
     kill_session(module, clients[0])
-    assert wait_until(lambda: len(clients) == 2)
+    wait_for(lambda: len(clients) == 2)
     push(module, clients[1], Subs(chs=["global_costmap"], n=1))
-    assert wait_until(lambda: clients[1].writers["global_costmap"].offers)
+    wait_for(lambda: clients[1].writers["global_costmap"].offers)
     assert (
         clients[1].writers["global_costmap"].offers == clients[0].writers["global_costmap"].offers
     )
@@ -443,7 +454,7 @@ def test_costmap_cold_start_replay_on_first_subscribe(costmap_bridge) -> None:
     assert module.encoded["global_costmap"] == 0
 
     push(module, client, Subs(chs=["global_costmap"], n=1))
-    assert wait_until(lambda: client.writers["global_costmap"].offers)
+    wait_for(lambda: client.writers["global_costmap"].offers)
     payload, meta = client.writers["global_costmap"].offers[0]
     assert zlib.decompress(payload) == COSTMAP_CELLS
     assert meta is not None and (meta["w"], meta["h"]) == (3, 2)
@@ -458,12 +469,12 @@ def test_costmap_replay_uses_message_published_while_unsubscribed(costmap_bridge
     module, clients = costmap_bridge
     client = clients[0]
     push(module, client, Subs(chs=["global_costmap"], n=1))
-    assert wait_until(lambda: len(costmap_transport(module).subscribers) == 2)
+    wait_for(lambda: len(costmap_transport(module).subscribers) == 2)
     costmap_transport(module).publish(COSTMAP_GRID)
-    assert wait_until(lambda: len(client.writers["global_costmap"].offers) == 1)
+    wait_for(lambda: len(client.writers["global_costmap"].offers) == 1)
 
     push(module, client, Subs(chs=[], n=2))
-    assert wait_until(lambda: len(costmap_transport(module).subscribers) == 1)
+    wait_for(lambda: len(costmap_transport(module).subscribers) == 1)
     grid_b = OccupancyGrid(
         grid=np.array([[100, 100, 100], [0, 0, 0]], dtype=np.int8),
         resolution=0.05,
@@ -473,7 +484,7 @@ def test_costmap_replay_uses_message_published_while_unsubscribed(costmap_bridge
     costmap_transport(module).publish(grid_b)
 
     push(module, client, Subs(chs=["global_costmap"], n=3))
-    assert wait_until(lambda: len(client.writers["global_costmap"].offers) == 2)
+    wait_for(lambda: len(client.writers["global_costmap"].offers) == 2)
     payload, _ = client.writers["global_costmap"].offers[1]
     assert zlib.decompress(payload) == bytes([100, 100, 100, 0, 0, 0])
     assert module.encoded["global_costmap"] == 1  # only A's live encode
@@ -484,16 +495,16 @@ def test_costmap_empty_cached_grid_is_not_replayed(costmap_bridge) -> None:
     client = clients[0]
     costmap_transport(module).publish(OccupancyGrid())
     push(module, client, Subs(chs=["global_costmap"], n=1))
-    assert wait_until(lambda: len(costmap_transport(module).subscribers) == 2)
+    wait_for(lambda: len(costmap_transport(module).subscribers) == 2)
     session = module._session
     assert session is not None
-    assert wait_until(lambda: session.replays["global_costmap"].done())
+    wait_task_done(module, session.replays["global_costmap"])
     flush_loop(module)
     assert client.writers["global_costmap"].offers == []
 
 
 def test_stop_disposes_costmap_cache_subscription(monkeypatch) -> None:
-    module, _clients = make_bridge(monkeypatch, wire=("color_image", "odom", "global_costmap"))
+    module, _clients = make_bridge(monkeypatch, wire=("color_image", "odometry", "global_costmap"))
     transport = costmap_transport(module)
     assert len(transport.subscribers) == 1  # the always-on raw cache
     stop_module(module)
@@ -530,18 +541,18 @@ def test_manifest_omits_pose_binding_when_odom_unwired(monkeypatch) -> None:
 
 def test_session_loss_stops_encoders_and_reconnects(bridge) -> None:
     module, clients = bridge
-    push(module, clients[0], Subs(chs=["odom"], n=5))
-    assert wait_until(lambda: odom_transport(module).subscribers)
+    push(module, clients[0], Subs(chs=["odometry"], n=5))
+    wait_for(lambda: odometry_transport(module).subscribers)
 
     kill_session(module, clients[0])
     # Encoders stop the moment the session dies (no consumer = no work) ...
-    assert wait_until(lambda: odom_transport(module).subscribers == [])
+    wait_for(lambda: odometry_transport(module).subscribers == [])
     # ... and the supervisor dials a fresh session with a reset n horizon,
     # closing the dead client first (else its UDP socket leaks until GC).
-    assert wait_until(lambda: len(clients) == 2)
+    wait_for(lambda: len(clients) == 2)
     assert clients[0].close_count >= 1
-    push(module, clients[1], Subs(chs=["odom"], n=1))
-    assert wait_until(lambda: len(odom_transport(module).subscribers) == 1)
+    push(module, clients[1], Subs(chs=["odometry"], n=1))
+    wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
 
 
 def test_encode_started_in_old_session_is_not_sent_to_replacement(
@@ -552,7 +563,7 @@ def test_encode_started_in_old_session_is_not_sent_to_replacement(
 
     def blocking_encode(msg: PoseStamped) -> bytes:
         encode_started.set()
-        assert release_encode.wait(timeout=5.0)
+        release_encode.wait()
         return b"old-session-frame"
 
     module, clients = make_bridge(monkeypatch)
@@ -560,48 +571,47 @@ def test_encode_started_in_old_session_is_not_sent_to_replacement(
     # viewer subscribes (the runtime specs are the encoder source now).
     module._channel_specs = tuple(
         replace(spec, encoder=blocking_encode, encoder_takes_params=False)
-        if spec.ch == "odom"
+        if spec.ch == "odometry"
         else spec
         for spec in module._channel_specs
     )
     publisher = threading.Thread(
-        target=odom_transport(module).publish,
+        target=odometry_transport(module).publish,
         args=(
-            PoseStamped(
+            Odometry(
                 ts=42.5,
-                position=[1.5, -2.5, 0.25],
-                orientation=[0.0, 0.0, 0.0, 1.0],
+                pose=Pose(Vector3(1.5, -2.5, 0.25), Quaternion(0.0, 0.0, 0.0, 1.0)),
             ),
         ),
     )
     try:
-        push(module, clients[0], Subs(chs=["odom"], n=1))
-        assert wait_until(lambda: len(odom_transport(module).subscribers) == 1)
+        push(module, clients[0], Subs(chs=["odometry"], n=1))
+        wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
 
         publisher.start()
-        assert encode_started.wait(timeout=5.0)
+        encode_started.wait()
         kill_session(module, clients[0])
-        assert wait_until(lambda: len(clients) == 2)
+        wait_for(lambda: len(clients) == 2)
         flush_loop(module)
 
         release_encode.set()
-        publisher.join(timeout=5.0)
+        publisher.join()
         assert not publisher.is_alive()
         flush_loop(module)
 
         assert clients[1].frames == []
     finally:
         release_encode.set()
-        publisher.join(timeout=5.0)
+        publisher.join()
         stop_module(module)
 
 
 def test_stop_unsubscribes_and_closes(bridge) -> None:
     module, clients = bridge
-    push(module, clients[0], Subs(chs=["color_image", "odom"], n=1))
-    assert wait_until(lambda: image_transport(module).subscribers)
+    push(module, clients[0], Subs(chs=["color_image", "odometry"], n=1))
+    wait_for(lambda: image_transport(module).subscribers)
 
-    image_tr, odom_tr = image_transport(module), odom_transport(module)
+    image_tr, odom_tr = image_transport(module), odometry_transport(module)
     module.stop()
     # The module's own teardown unsubscribed (not just the transports closing).
     assert (image_tr.unsubscribed, odom_tr.unsubscribed) == (1, 1)
@@ -615,7 +625,7 @@ def test_failed_respawn_retries_until_success(bridge, monkeypatch) -> None:
     # forever, dialing the dead relay's old port instead.
     module, clients = bridge
     monkeypatch.setattr(relay_bridge_module, "_RECONNECT_PAUSE_S", 0.01)
-    spawns: list[int] = []
+    spawns: list[int] = NotifyingList()
 
     # No default on serve_dir: the fake must keep _spawn_relay's exact arity
     # (a respawn-path call with the wrong arg count once turned into a silent
@@ -630,8 +640,8 @@ def test_failed_respawn_retries_until_success(bridge, monkeypatch) -> None:
     module._relay = FakeRelay(running=False)  # the post-failed-start poison
     monkeypatch.setattr(module, "_spawn_relay", fake_spawn)
     kill_session(module, clients[0])
-    assert wait_until(lambda: len(spawns) == 2)
-    assert wait_until(lambda: len(clients) == 2)
+    wait_for(lambda: len(spawns) == 2)
+    wait_for(lambda: len(clients) == 2)
 
 
 def test_stop_waits_for_in_flight_respawn_and_stops_spawned_child(monkeypatch) -> None:
@@ -644,13 +654,12 @@ def test_stop_waits_for_in_flight_respawn_and_stops_spawned_child(monkeypatch) -
     release_spawn = threading.Event()
     spawn_completed = threading.Event()
     stop_entered = threading.Event()
-    stop_returned = threading.Event()
     stop_errors: list[BaseException] = []
     stop_returned_before_spawn: list[bool] = []
 
     def blocking_spawn(open_browser: bool, serve_dir: Path | None) -> str:
         spawn_started.set()
-        assert release_spawn.wait(timeout=5.0)
+        release_spawn.wait()
         module._relay = spawned_relay
         spawn_completed.set()
         return "http://127.0.0.1:2/"
@@ -667,23 +676,20 @@ def test_stop_waits_for_in_flight_respawn_and_stops_spawned_child(monkeypatch) -
             stop_returned_before_spawn.append(not spawn_completed.is_set())
         except BaseException as error:
             stop_errors.append(error)
-        finally:
-            stop_returned.set()
 
     monkeypatch.setattr(module, "_spawn_relay", blocking_spawn)
     monkeypatch.setattr(module, "_stop_main", observed_stop_main)
     module._relay = dead_relay
     kill_session(module, clients[0])
-    assert spawn_started.wait(timeout=5.0)
+    spawn_started.wait()
 
     stopper = threading.Thread(target=stop)
     stopper.start()
     try:
-        assert stop_entered.wait(timeout=5.0)
-        assert not stop_returned.wait(timeout=0.25)
+        stop_entered.wait()
     finally:
         release_spawn.set()
-        stopper.join(timeout=5.0)
+        stopper.join()
         if module._loop is not None:
             module.stop()
         if not loop.is_closed():
@@ -710,11 +716,11 @@ def test_stop_survives_dead_task(monkeypatch) -> None:
     relay = FakeRelay(running=True)
     module, clients = make_bridge(monkeypatch, relay=relay)
     try:
-        assert crashed.wait(timeout=5.0)
-        push(module, clients[0], Subs(chs=["color_image", "odom"], n=1))
-        assert wait_until(lambda: image_transport(module).subscribers)
+        crashed.wait()
+        push(module, clients[0], Subs(chs=["color_image", "odometry"], n=1))
+        wait_for(lambda: image_transport(module).subscribers)
 
-        image_tr, odom_tr = image_transport(module), odom_transport(module)
+        image_tr, odom_tr = image_transport(module), odometry_transport(module)
         stop_module(module)
         assert (image_tr.unsubscribed, odom_tr.unsubscribed) == (1, 1)
         assert clients[0].close_count >= 1
@@ -728,17 +734,17 @@ def test_unsubscribe_failure_does_not_skip_other_cleanup_or_leak_into_new_sessio
 ) -> None:
     module, clients = bridge
     color = image_transport(module)
-    odom = odom_transport(module)
-    push(module, clients[0], Subs(chs=["color_image", "odom"], n=1))
-    assert wait_until(lambda: len(color.subscribers) == 1 and len(odom.subscribers) == 1)
+    odom = odometry_transport(module)
+    push(module, clients[0], Subs(chs=["color_image", "odometry"], n=1))
+    wait_for(lambda: len(color.subscribers) == 1 and len(odom.subscribers) == 1)
     old_session = module._session
     assert old_session is not None
     color.unsubscribe_error = RuntimeError("unsubscribe failed")
 
     kill_session(module, clients[0])
-    assert wait_until(lambda: color.unsubscribe_attempts == 1)
-    assert wait_until(lambda: odom.unsubscribed == 1)
-    assert wait_until(lambda: len(clients) == 2)
+    wait_for(lambda: color.unsubscribe_attempts == 1)
+    wait_for(lambda: odom.unsubscribed == 1)
+    wait_for(lambda: len(clients) == 2)
     assert old_session.unsubs == {}
 
     color.publish(Image.from_numpy(np.zeros((8, 12, 3), dtype=np.uint8)))
@@ -748,35 +754,38 @@ def test_unsubscribe_failure_does_not_skip_other_cleanup_or_leak_into_new_sessio
 
 
 def test_unwired_input_is_not_advertised_or_subscribed(monkeypatch) -> None:
-    module, clients = make_bridge(monkeypatch, wire=("odom",))
+    module, clients = make_bridge(monkeypatch, wire=("odometry",))
     try:
         _, manifest = clients[0].hello_args
         assert isinstance(manifest, dict)
-        assert [channel["ch"] for channel in manifest["channels"]] == ["odom"]
+        assert [channel["ch"] for channel in manifest["channels"]] == ["odometry"]
         assert manifest["panels"] == []  # the video panel drops with its channel
         assert manifest["layout"] is None
 
-        push(module, clients[0], Subs(chs=["color_image", "odom"], n=1))
-        assert wait_until(lambda: len(odom_transport(module).subscribers) == 1)
+        push(module, clients[0], Subs(chs=["color_image", "odometry"], n=1))
+        wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
         assert module._session is not None
         assert "color_image" not in module._session.unsubs
         assert len(clients) == 1  # supervisor alive, session not recycled
         push(module, clients[0], Subs(chs=[], n=2))
-        assert wait_until(lambda: odom_transport(module).subscribers == [])
+        wait_for(lambda: odometry_transport(module).subscribers == [])
     finally:
         stop_module(module)
 
 
 def test_composition_channel_allowlist_filters_bound_inputs(monkeypatch) -> None:
-    module, clients = make_bridge(monkeypatch, available_channels=("odom",))
+    module, clients = make_bridge(monkeypatch, available_channels=("odometry",))
     try:
         _, manifest = clients[0].hello_args
         assert isinstance(manifest, dict)
-        assert [channel["ch"] for channel in manifest["channels"]] == ["odom"]
+        assert [channel["ch"] for channel in manifest["channels"]] == ["odometry"]
 
         push(module, clients[0], Subs(chs=["color_image"], n=1))
-        assert wait_until(lambda: module._session is not None and module._session.last_n == 1)
+        # The later snapshot's subscribe proves the first one was handled.
+        push(module, clients[0], Subs(chs=["odometry"], n=2))
+        wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
         assert image_transport(module).subscribers == []
+        assert image_transport(module).unsubscribed == 0
     finally:
         stop_module(module)
 
@@ -807,7 +816,7 @@ def test_start_with_authored_manifest_rates_and_quality(monkeypatch) -> None:
         assert module._min_interval == {"color_image": 1.0 / 4.0}
         (image_spec,) = module._channel_specs
         assert image_spec.params["quality"] == 33
-        qualities: list[int] = []
+        qualities: list[int] = NotifyingList()
         real = Image.to_jpeg_bytes
 
         def spy(self: Image, quality: int = 75) -> bytes:
@@ -816,9 +825,9 @@ def test_start_with_authored_manifest_rates_and_quality(monkeypatch) -> None:
 
         monkeypatch.setattr(Image, "to_jpeg_bytes", spy)
         push(module, clients[0], Subs(chs=["color_image"], n=1))
-        assert wait_until(lambda: image_transport(module).subscribers)
+        wait_for(lambda: image_transport(module).subscribers)
         image_transport(module).publish(Image.from_numpy(np.zeros((8, 12, 3), dtype=np.uint8)))
-        assert wait_until(lambda: qualities == [33])
+        wait_for(lambda: qualities == [33])
     finally:
         stop_module(module)
 
@@ -833,7 +842,7 @@ def test_start_with_invalid_manifest_fails(monkeypatch) -> None:
         module = RelayBridgeModule(
             relay_url="http://127.0.0.1:1", robot_id="unit-bot", manifest=manifest
         )
-        module.odom.transport = FakeTransport()
+        module.odometry.transport = FakeTransport()
         try:
             module.start()
         finally:
@@ -858,7 +867,7 @@ def test_start_with_invalid_manifest_fails(monkeypatch) -> None:
             {
                 "version": 1,
                 "channels": [
-                    {"ch": "odom", "encoding": "jpeg.v1", "delivery": "latest", "maxHz": 1.0}
+                    {"ch": "odometry", "encoding": "jpeg.v1", "delivery": "latest", "maxHz": 1.0}
                 ],
             }
         )
@@ -880,24 +889,24 @@ def test_start_with_invalid_manifest_fails(monkeypatch) -> None:
 
 
 def test_advertised_unwired_channel_is_not_probed(monkeypatch) -> None:
-    manifest = default_manifest(RelayBridgeConfig(), ("color_image", "odom", "global_costmap"))
-    module, clients = make_bridge(monkeypatch, wire=("odom",), manifest=manifest)
+    manifest = default_manifest(RelayBridgeConfig(), ("color_image", "odometry", "global_costmap"))
+    module, clients = make_bridge(monkeypatch, wire=("odometry",), manifest=manifest)
     try:
         _, hello_manifest = clients[0].hello_args
         # No runtime stream probing: everything the manifest declares is
         # advertised, wired or not.
         assert [c["ch"] for c in hello_manifest["channels"]] == [
             "color_image",
-            "odom",
+            "odometry",
             "global_costmap",
         ]
-        push(module, clients[0], Subs(chs=["color_image", "odom", "global_costmap"], n=1))
-        assert wait_until(lambda: len(odom_transport(module).subscribers) == 1)
+        push(module, clients[0], Subs(chs=["color_image", "odometry", "global_costmap"], n=1))
+        wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
         assert module._session is not None
-        assert set(module._session.unsubs) == {"odom"}
+        assert set(module._session.unsubs) == {"odometry"}
         assert len(clients) == 1  # supervisor alive, no reconcile crash
         push(module, clients[0], Subs(chs=[], n=2))
-        assert wait_until(lambda: odom_transport(module).subscribers == [])
+        wait_for(lambda: odometry_transport(module).subscribers == [])
     finally:
         stop_module(module)
 
@@ -909,7 +918,7 @@ def test_default_manifest_matches_cockpit_default_preset() -> None:
 
     (atom,) = cockpit().blueprints
     assert atom.kwargs["manifest"] == default_manifest(
-        RelayBridgeConfig(), ("color_image", "odom", "global_costmap", "tele_cmd_vel")
+        RelayBridgeConfig(), ("color_image", "odometry", "global_costmap", "tele_cmd_vel")
     )
     # Normalization is idempotent: the parser accepts its own output.
     assert parse_manifest(atom.kwargs["manifest"]).model_dump() == atom.kwargs["manifest"]
@@ -922,7 +931,7 @@ def test_relay_hello_rejection_stops_reconnect_attempts(monkeypatch) -> None:
     module, clients = make_bridge(monkeypatch, hello_errors=(None, mismatch))
     try:
         kill_session(module, clients[0])
-        assert wait_until(lambda: len(clients) == 2)
+        wait_for(lambda: len(clients) == 2)
         flush_loop(module)
         assert module._session is None
         assert len(clients) == 2
@@ -1126,10 +1135,11 @@ def test_reconnect_retries_robot_id_conflict(monkeypatch) -> None:
     module, clients = make_bridge(monkeypatch, hello_errors=(None, conflict, None))
     try:
         kill_session(module, clients[0])
-        assert wait_until(lambda: len(clients) == 3)
-        assert wait_until(
-            lambda: module._session is not None and module._session.client is clients[2]
-        )
+        wait_for(lambda: len(clients) == 3)
+        # The session is set in the same loop step that starts the keepalive.
+        wait_for(lambda: clients[2].keepalive_started)
+        flush_loop(module)
+        assert module._session is not None and module._session.client is clients[2]
     finally:
         stop_module(module)
 
@@ -1139,18 +1149,23 @@ def test_reconnect_gives_up_on_discovery_error(monkeypatch) -> None:
     # rejection: supervision ends instead of retrying every pause.
     monkeypatch.setattr(relay_bridge_module, "_RECONNECT_PAUSE_S", 0.01)
     module, clients = make_bridge(monkeypatch)
-    fetches: list[int] = []
+    fetches: list[int] = NotifyingList()
 
     async def bad_fetch(base_url: str, **kwargs: Any) -> RelayInfo:
         fetches.append(1)
         raise ProtocolError("relay speaks protocol v99, this bridge speaks v5")
 
     try:
+        assert module._loop is not None
+
+        async def supervisor_task() -> asyncio.Task[Any]:
+            return next(t for t in asyncio.all_tasks() if t.get_coro().__name__ == "_supervise")
+
+        supervisor = asyncio.run_coroutine_threadsafe(supervisor_task(), module._loop).result()
         monkeypatch.setattr(relay_bridge_module, "fetch_relay_info", bad_fetch)
         kill_session(module, clients[0])
-        assert wait_until(lambda: len(fetches) == 1)
-        time.sleep(0.1)  # several pauses' worth: a retry loop would show here
-        flush_loop(module)
+        # Supervision ends rather than retrying, so the supervisor task finishes.
+        wait_task_done(module, supervisor)
         assert (len(fetches), len(clients), module._session) == (1, 1, None)
     finally:
         stop_module(module)
@@ -1171,11 +1186,11 @@ def test_supervisor_survives_reconcile_error(bridge, monkeypatch) -> None:
         real(session, want)
 
     monkeypatch.setattr(module, "_reconcile", flaky)
-    push(module, clients[0], Subs(chs=["odom"], n=1))
-    assert wait_until(lambda: len(clients) == 2)
+    push(module, clients[0], Subs(chs=["odometry"], n=1))
+    wait_for(lambda: len(clients) == 2)
     assert clients[0].close_count >= 1
-    push(module, clients[1], Subs(chs=["odom"], n=1))
-    assert wait_until(lambda: len(odom_transport(module).subscribers) == 1)
+    push(module, clients[1], Subs(chs=["odometry"], n=1))
+    wait_for(lambda: len(odometry_transport(module).subscribers) == 1)
 
 
 def test_port_conflict_fails_before_build(monkeypatch) -> None:
@@ -1194,7 +1209,7 @@ def test_port_conflict_fails_before_build(monkeypatch) -> None:
         blocker.listen(1)
         port = blocker.getsockname()[1]
         module = RelayBridgeModule(local_port=port, open_browser=False, robot_id="unit-bot")
-        module.odom.transport = FakeTransport()
+        module.odometry.transport = FakeTransport()
         with pytest.raises(RuntimeError, match="unavailable"):
             module.start()
         stop_module(module)
@@ -1210,7 +1225,7 @@ def test_build_cancellation_is_bounded(monkeypatch) -> None:
     def fake_ensure(web_dir: Path, cancel: threading.Event | None = None) -> None:
         assert cancel is not None
         started.set()
-        cancel.wait(timeout=30.0)
+        cancel.wait()
         finished.set()
 
     monkeypatch.setattr(relay_bridge_module, "ensure_web_dist", fake_ensure)
@@ -1218,11 +1233,17 @@ def test_build_cancellation_is_bounded(monkeypatch) -> None:
     module = RelayBridgeModule(relay_url="http://127.0.0.1:1", open_browser=False)
     try:
         assert module._loop is not None
-        future = asyncio.run_coroutine_threadsafe(module._build_web_dist(), module._loop)
-        assert started.wait(timeout=5.0)
-        future.cancel()
-        assert finished.wait(timeout=5.0)  # the cancel event reached the build
-        assert wait_until(lambda: module._build_cancel is None)
+        loop = module._loop
+
+        async def start_build() -> asyncio.Task[None]:
+            return asyncio.create_task(module._build_web_dist())
+
+        build = asyncio.run_coroutine_threadsafe(start_build(), loop).result()
+        started.wait()
+        loop.call_soon_threadsafe(build.cancel)
+        finished.wait()  # the cancel event reached the build
+        wait_task_done(module, build)
+        assert module._build_cancel is None
     finally:
         stop_module(module)
 
@@ -1341,7 +1362,7 @@ def teleop_bridge(monkeypatch, request):
     # test overrides watchdogMs through indirect parametrization.
     watchdog_ms = getattr(request, "param", _TELEOP_INERT_WATCHDOG_MS)
     module, clients = make_bridge(monkeypatch, manifest=teleop_manifest(watchdogMs=watchdog_ms))
-    twists: list[Twist] = []
+    twists: list[Twist] = NotifyingList()
     module.tele_cmd_vel.subscribe(twists.append)
     try:
         yield module, clients, twists
@@ -1349,24 +1370,23 @@ def teleop_bridge(monkeypatch, request):
         stop_module(module)
 
 
-def settle(module: RelayBridgeModule) -> None:
-    """Give queued teleop handling time to run before a negative assert."""
-    flush_loop(module)
-    time.sleep(0.03)
+def settle(module: RelayBridgeModule, clients: list[FakeClient]) -> None:
+    """Wait until the bridge has handled every pushed relay message, before a negative assert."""
+    wait_for(lambda: all(client.handled >= client.pushed for client in clients))
     flush_loop(module)
 
 
 def test_teleop_twist_publishes_geometry_twist(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.4, 0.2, -0.5, seq=1))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     assert twists[0] == Twist(linear=Vector3(0.4, 0.2, 0.0), angular=Vector3(0.0, 0.0, -0.5))
 
 
 def test_teleop_clamps_to_boost_bounds(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(100.0, -100.0, -100.0, seq=1))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     # maxLinear 0.8 * boost 2.0; maxAngular 1.0 * boost 2.0.
     assert twists[0] == Twist(linear=Vector3(1.6, -1.6, 0.0), angular=Vector3(0.0, 0.0, -2.0))
 
@@ -1376,36 +1396,40 @@ def test_teleop_seq_guard_drops_stale_within_live_stream(teleop_bridge) -> None:
     push(module, clients[0], wire_twist(0.1, 0.0, 0.0, seq=5))
     push(module, clients[0], wire_twist(0.9, 0.0, 0.0, seq=4))  # reordered: dropped
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=6))
-    assert wait_until(lambda: len(twists) == 2)
-    settle(module)
+    wait_for(lambda: len(twists) == 2)
+    settle(module, clients)
     assert [t.linear.x for t in twists] == [0.1, 0.2]
 
 
 @pytest.mark.parametrize("teleop_bridge", [_TELEOP_TEST_WATCHDOG_MS], indirect=True)
-def test_teleop_watchdog_deadline_and_high_water_survives_silence(teleop_bridge) -> None:
+def test_teleop_watchdog_deadline_and_high_water_survives_silence(
+    teleop_bridge, monkeypatch
+) -> None:
     module, clients, twists = teleop_bridge
+    clock = TeleopClock(monkeypatch)
+    window = _TELEOP_TEST_WATCHDOG_MS / 1000
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=100))
-    assert wait_until(lambda: len(twists) >= 1)
-    started = time.monotonic()
-    # Silence while driving: the deadman publishes exactly one zero, within
-    # the watchdog window plus its poll granularity (margin covers the 10 ms
-    # wait_until poll and thread scheduling).
-    assert wait_until(lambda: len(twists) == 2)
-    elapsed = time.monotonic() - started
+    wait_for(lambda: len(twists) >= 1)
+    # Silence inside the window: the deadman checks and stays quiet.
+    clock.step(0.9 * window)
+    clock.watchdog_checked()
+    assert len(twists) == 1
+    # Past the window: exactly one zero.
+    clock.step(0.2 * window)
+    wait_for(lambda: len(twists) == 2)
     assert twists[1].is_zero()
-    deadline = _TELEOP_TEST_WATCHDOG_MS / 1000 + teleop._TELEOP_POLL_S + 0.5
-    assert elapsed < deadline, f"deadman zero took {elapsed:.3f}s (deadline {deadline:.3f}s)"
-    time.sleep(3 * _TELEOP_TEST_WATCHDOG_MS / 1000)
-    settle(module)
+    clock.step(3 * window)
+    clock.watchdog_checked()
+    settle(module, clients)
     assert len(twists) == 2  # no repeated idle zeros
     # The high-water mark survives silence: a delayed lower-seq twist from
     # the same lease stays dead, while the paused holder resumes with a
     # rising seq.
     push(module, clients[0], wire_twist(0.9, 0.0, 0.0, seq=99))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=101))
-    assert wait_until(lambda: len(twists) >= 3)
+    wait_for(lambda: len(twists) >= 3)
     assert twists[2].linear.x == 0.3
 
 
@@ -1414,13 +1438,13 @@ def test_teleop_zero_only_on_release_edge(teleop_bridge) -> None:
     # Idle zeros never publish (MovementManager cancels a nav goal on every
     # teleop message, so a parked cockpit must stay silent).
     push(module, clients[0], wire_twist(0.0, 0.0, 0.0, seq=1))
-    settle(module)
+    settle(module, clients)
     assert twists == []
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=2))
     push(module, clients[0], wire_twist(0.0, 0.0, 0.0, seq=3))
     push(module, clients[0], wire_twist(0.0, 0.0, 0.0, seq=4))  # release burst repeat
-    assert wait_until(lambda: len(twists) == 2)
-    settle(module)
+    wait_for(lambda: len(twists) == 2)
+    settle(module, clients)
     assert len(twists) == 2
     assert twists[1].is_zero()
 
@@ -1431,7 +1455,7 @@ def test_teleop_stop_is_unconditional(teleop_bridge) -> None:
     # goal), and every repeat publishes again.
     push(module, clients[0], WireStop(seq=1, ts=time.time(), gen=1))
     push(module, clients[0], WireStop(seq=2, ts=time.time(), gen=1))
-    assert wait_until(lambda: len(twists) == 2)
+    wait_for(lambda: len(twists) == 2)
     assert all(t.is_zero() for t in twists)
 
 
@@ -1439,123 +1463,124 @@ def test_teleop_stop_blocks_stale_reordered_twist(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=9))
     push(module, clients[0], WireStop(seq=10, ts=time.time(), gen=1))
-    assert wait_until(lambda: len(twists) == 2)
+    wait_for(lambda: len(twists) == 2)
     # A pre-e-stop twist arriving late must not restart the robot.
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=8))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=11))
-    assert wait_until(lambda: len(twists) == 3)
+    wait_for(lambda: len(twists) == 3)
 
 
 def test_teleop_lease_end_zeroes_once_and_resets_seq(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=50))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     push(module, clients[0], WireTeleopStop(gen=1))
-    assert wait_until(lambda: len(twists) == 2)
+    wait_for(lambda: len(twists) == 2)
     assert twists[1].is_zero()
     push(module, clients[0], WireTeleopStop(gen=1))  # repeat: dead on the gen gate
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     # The next holder's lease (relay bumps by exactly 1) starts a fresh seq
     # space immediately.
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=1, gen=2))
-    assert wait_until(lambda: len(twists) == 3)
+    wait_for(lambda: len(twists) == 3)
 
 
 def test_teleop_session_drop_zeroes(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=1))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     kill_session(module, clients[0])
-    assert wait_until(lambda: len(twists) == 2 and twists[1].is_zero())
-    assert wait_until(lambda: len(clients) == 2)  # supervisor reconnected
-    settle(module)
+    wait_for(lambda: len(twists) == 2 and twists[1].is_zero())
+    wait_for(lambda: len(clients) == 2)  # supervisor reconnected
+    settle(module, clients)
     assert len(twists) == 2
 
 
-def test_teleop_lease_end_blocks_stale_gen_twist_permanently(teleop_bridge) -> None:
+def test_teleop_lease_end_blocks_stale_gen_twist_permanently(teleop_bridge, monkeypatch) -> None:
     module, clients, twists = teleop_bridge
+    clock = TeleopClock(monkeypatch)
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=50))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     push(module, clients[0], WireTeleopStop(gen=1))
-    assert wait_until(lambda: len(twists) == 2 and twists[1].is_zero())
+    wait_for(lambda: len(twists) == 2 and twists[1].is_zero())
     # Past the watchdog window, delayed twists from the released lease must
     # stay dead regardless of seq: a reordered pre-stop command must never
     # restart the robot after a stop.
-    time.sleep(2 * _TELEOP_TEST_WATCHDOG_MS / 1000)
+    clock.step(2 * _TELEOP_TEST_WATCHDOG_MS / 1000)
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=51))
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=999))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     # The next lease is admitted immediately.
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=1, gen=2))
-    assert wait_until(lambda: len(twists) == 3)
+    wait_for(lambda: len(twists) == 3)
     assert twists[2].linear.x == 0.3
 
 
 def test_teleop_stale_gen_estop_is_void(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=10, gen=2))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     # An e-stop from a voided lease must not blip the current holder.
     push(module, clients[0], WireStop(seq=999, ts=time.time(), gen=1))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 1
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=11, gen=2))
-    assert wait_until(lambda: len(twists) == 2)
+    wait_for(lambda: len(twists) == 2)
     assert twists[1].linear.x == 0.2
 
 
 def test_teleop_start_adopts_new_gen_and_zeroes_lost_stop(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=50))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     # The lease changed hands but its teleop_stop datagram was lost: the
     # next grant's announcement stops the robot and voids the old lease.
     push(module, clients[0], WireTeleopStart(gen=2))
-    assert wait_until(lambda: len(twists) == 2 and twists[1].is_zero())
+    wait_for(lambda: len(twists) == 2 and twists[1].is_zero())
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=51))  # old lease
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=1, gen=2))
-    assert wait_until(lambda: len(twists) == 3)
+    wait_for(lambda: len(twists) == 3)
     # A duplicated start (idempotent re-arm resend) must not reset the
     # high-water: the holder's own reordered twist stays dead.
     push(module, clients[0], WireTeleopStart(gen=2))
     push(module, clients[0], wire_twist(0.9, 0.0, 0.0, seq=1, gen=2))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 3
 
 
 def test_teleop_estop_does_not_lower_high_water(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=12))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     # A stale reordered e-stop still zeroes (safe direction) but must not
     # lower the high-water and let the superseded twist 11 re-apply.
     push(module, clients[0], WireStop(seq=10, ts=time.time(), gen=1))
-    assert wait_until(lambda: len(twists) == 2 and twists[1].is_zero())
+    wait_for(lambda: len(twists) == 2 and twists[1].is_zero())
     push(module, clients[0], wire_twist(0.9, 0.0, 0.0, seq=11))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 2
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=13))
-    assert wait_until(lambda: len(twists) == 3)
+    wait_for(lambda: len(twists) == 3)
     assert twists[2].linear.x == 0.2
 
 
 def test_teleop_stale_lease_end_does_not_blip_new_holder(teleop_bridge) -> None:
     module, clients, twists = teleop_bridge
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=5, gen=2))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
     # The previous lease's stop arrives late: it must neither zero nor
     # reset the current lease's state.
     push(module, clients[0], WireTeleopStop(gen=1))
-    settle(module)
+    settle(module, clients)
     assert len(twists) == 1
     push(module, clients[0], wire_twist(0.2, 0.0, 0.0, seq=6, gen=2))
-    assert wait_until(lambda: len(twists) == 2)
+    wait_for(lambda: len(twists) == 2)
     assert twists[1].linear.x == 0.2
 
 
@@ -1567,20 +1592,20 @@ def test_teleop_genless_messages_ignored(teleop_bridge) -> None:
     push(module, clients[0], WireStop(seq=2, ts=time.time()))
     push(module, clients[0], WireTeleopStart())
     push(module, clients[0], WireTeleopStop())
-    settle(module)
+    settle(module, clients)
     assert twists == []
     push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=1))
-    assert wait_until(lambda: len(twists) == 1)
+    wait_for(lambda: len(twists) == 1)
 
 
 def test_teleop_ignored_without_a_teleop_channel(bridge) -> None:
     # No tx channel in the manifest: teleop messages are protocol noise.
     module, clients = bridge
-    twists: list[Twist] = []
+    twists: list[Twist] = NotifyingList()
     module.tele_cmd_vel.subscribe(twists.append)
     push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=1))
     push(module, clients[0], WireStop(seq=2, ts=time.time(), gen=1))
-    settle(module)
+    settle(module, clients)
     assert twists == []
 
 
@@ -1668,11 +1693,12 @@ def test_teleop_watchdog_runs_during_replay_encode(monkeypatch) -> None:
 
     def blocking_encode(msg: OccupancyGrid) -> bytes:
         encode_started.set()
-        assert release_encode.wait(timeout=5.0)
+        release_encode.wait()
         return b"replayed-grid"
 
+    clock = TeleopClock(monkeypatch)
     swap_costmap_encoder(module, blocking_encode)
-    twists: list[Twist] = []
+    twists: list[Twist] = NotifyingList()
     module.tele_cmd_vel.subscribe(twists.append)
     offers = clients[0].writers["global_costmap"].offers
     try:
@@ -1680,27 +1706,22 @@ def test_teleop_watchdog_runs_during_replay_encode(monkeypatch) -> None:
         costmap_transport(module).publish(COSTMAP_GRID)  # cached; nobody watching
         t1 = time.time()
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-        assert encode_started.wait(timeout=5.0)
+        encode_started.wait()
         # Drive only once the encode is blocked, so everything below happens during it.
         push(module, clients[0], wire_twist(0.5, 0.0, 0.0, seq=1))
-        assert wait_until(lambda: len(twists) >= 1)
-        started = time.monotonic()
-        # Silence while driving, with the replay encode still blocked: the
-        # deadman zero lands within the window (same bound as the plain
-        # watchdog test) instead of after the encode.
-        assert wait_until(lambda: len(twists) == 2)
-        elapsed = time.monotonic() - started
+        wait_for(lambda: len(twists) >= 1)
+        # Silence past the window with the replay encode still blocked: the deadman still zeroes.
+        clock.step(1.1 * _TELEOP_TEST_WATCHDOG_MS / 1000)
+        wait_for(lambda: len(twists) == 2)
         assert not release_encode.is_set()
         assert twists[1].is_zero()
-        deadline = _TELEOP_TEST_WATCHDOG_MS / 1000 + teleop._TELEOP_POLL_S + 0.5
-        assert elapsed < deadline, f"deadman zero took {elapsed:.3f}s during a replay encode"
         push(module, clients[0], wire_twist(0.3, 0.0, 0.0, seq=2))
-        assert wait_until(lambda: len(twists) >= 3)
+        wait_for(lambda: len(twists) >= 3)
         assert twists[2].linear.x == 0.3
         assert offers == []
 
         release_encode.set()
-        assert wait_until(lambda: offers == [(b"replayed-grid", None)])
+        wait_for(lambda: offers == [(b"replayed-grid", None)])
         assert module.encoded["global_costmap"] == 0  # a replay is not a live encode
         ts = clients[0].writers["global_costmap"].tss[0]
         assert ts is not None and t0 <= ts <= t1  # arrival time, not replay time
@@ -1723,7 +1744,7 @@ def test_live_frame_during_replay_encode_wins(costmap_bridge) -> None:
         if calls["n"] > 1:
             return b"live"
         replay_started.set()
-        assert release_replay.wait(timeout=5.0)
+        release_replay.wait()
         return b"replay"
 
     swap_costmap_encoder(module, encode)
@@ -1731,17 +1752,17 @@ def test_live_frame_during_replay_encode_wins(costmap_bridge) -> None:
     try:
         costmap_transport(module).publish(COSTMAP_GRID)
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-        assert replay_started.wait(timeout=5.0)
+        replay_started.wait()
         assert len(costmap_transport(module).subscribers) == 2  # subscribed mid-encode
         costmap_transport(module).publish(COSTMAP_GRID)  # live, encoded on this thread
         assert module.encoded["global_costmap"] == 1
-        assert wait_until(lambda: offers == [(b"live", None)])
+        wait_for(lambda: offers == [(b"live", None)])
 
         session = module._session
         assert session is not None
         replay = session.replays["global_costmap"]
         release_replay.set()
-        assert wait_until(replay.done)
+        wait_task_done(module, replay)
         flush_loop(module)
         assert offers == [(b"live", None)]  # the stale replay never reached the mailbox
     finally:
@@ -1761,7 +1782,7 @@ def test_replay_rearmed_on_newer_cache_replays_that_message(costmap_bridge) -> N
         calls["n"] += 1
         if calls["n"] == 1:
             replay_started.set()
-            assert release_replay.wait(timeout=5.0)
+            release_replay.wait()
         return msg.grid.tobytes()
 
     swap_costmap_encoder(module, encode)
@@ -1775,21 +1796,21 @@ def test_replay_rearmed_on_newer_cache_replays_that_message(costmap_bridge) -> N
     try:
         costmap_transport(module).publish(COSTMAP_GRID)
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-        assert replay_started.wait(timeout=5.0)
+        replay_started.wait()
         push(module, clients[0], Subs(chs=[], n=2))
-        assert wait_until(lambda: len(costmap_transport(module).subscribers) == 1)
+        wait_for(lambda: len(costmap_transport(module).subscribers) == 1)
         t0 = time.time()
         costmap_transport(module).publish(grid_b)  # cached only: nobody is watching
         t1 = time.time()
         push(module, clients[0], Subs(chs=["global_costmap"], n=3))
-        assert wait_until(lambda: len(costmap_transport(module).subscribers) == 2)
+        wait_for(lambda: len(costmap_transport(module).subscribers) == 2)
         session = module._session
         assert session is not None
         replay = session.replays["global_costmap"]
         assert not replay.done()  # re-armed, not doubled
 
         release_replay.set()
-        assert wait_until(replay.done)
+        wait_task_done(module, replay)
         flush_loop(module)
         # B only: A's encode finished on a moved cache and never reached the
         # mailbox, and B came from the cache, not from a live encode.
@@ -1810,7 +1831,7 @@ def test_replay_in_flight_when_session_dies_is_dropped(costmap_bridge) -> None:
 
     def encode(msg: OccupancyGrid) -> bytes:
         replay_started.set()
-        assert release_replay.wait(timeout=5.0)
+        release_replay.wait()
         encode_finished.set()
         return b"replay"
 
@@ -1818,25 +1839,23 @@ def test_replay_in_flight_when_session_dies_is_dropped(costmap_bridge) -> None:
     try:
         costmap_transport(module).publish(COSTMAP_GRID)
         push(module, clients[0], Subs(chs=["global_costmap"], n=1))
-        assert replay_started.wait(timeout=5.0)
+        replay_started.wait()
         old = module._session
         assert old is not None
         replay = old.replays["global_costmap"]
         kill_session(module, clients[0])
         # Reconnected while the worker thread is still blocked: teardown never
         # waits out an encode, and the dead session's replay is cancelled.
-        assert wait_until(lambda: len(clients) == 2)
+        wait_for(lambda: len(clients) == 2)
         assert replay.cancelled() and old.replays == {}
 
         release_replay.set()
-        assert encode_finished.wait(timeout=5.0)
+        encode_finished.wait()
         flush_loop(module)
         assert clients[0].writers["global_costmap"].offers == []
         assert clients[1].writers["global_costmap"].offers == []
         # The replacement replays from the raw cache on its own first subscribe.
         push(module, clients[1], Subs(chs=["global_costmap"], n=1))
-        assert wait_until(
-            lambda: clients[1].writers["global_costmap"].offers == [(b"replay", None)]
-        )
+        wait_for(lambda: clients[1].writers["global_costmap"].offers == [(b"replay", None)])
     finally:
         release_replay.set()

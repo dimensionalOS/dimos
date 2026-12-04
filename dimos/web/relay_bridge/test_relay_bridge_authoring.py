@@ -24,6 +24,8 @@ import base64
 from dataclasses import asdict, replace
 import json
 import struct
+import time
+from types import SimpleNamespace
 from typing import Any
 
 from langchain_core.messages import AIMessage
@@ -40,6 +42,7 @@ from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path as NavPath
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.encode.cbor import decode, encode
@@ -53,12 +56,13 @@ from dimos.web.relay_bridge.e2e_support import stop_module
 from dimos.web.relay_bridge.module_test_support import (
     FakeClient,
     FakeTransport,
+    NotifyingList,
     flush_loop,
     patch_relay,
     push,
     start_authored,
     transport_of,
-    wait_until,
+    wait_for,
 )
 from dimos.web.relay_bridge.protocol import (
     DataFrame,
@@ -134,14 +138,14 @@ def test_composition_ignores_disabled_producers() -> None:
 
 
 def test_composition_preserves_existing_relay() -> None:
-    existing = RelayBridgeModule.blueprint(local_port=8899, available_channels=("odom",))
+    existing = RelayBridgeModule.blueprint(local_port=8899, available_channels=("odometry",))
     blueprint = with_relay_bridge(autoconnect(_BareModule.blueprint(), existing).solidify())
     relay_atoms = [atom for atom in blueprint.blueprints if atom.module is RelayBridgeModule]
 
     assert len(relay_atoms) == 1
     assert relay_atoms[0].kwargs == {
         "local_port": 8899,
-        "available_channels": ("odom",),
+        "available_channels": ("odometry",),
     }
 
 
@@ -185,10 +189,9 @@ def test_config_accepts_runtime_specs_by_identity_and_crosses_the_pipe() -> None
 
 
 def test_authored_specs_drive_generated_port(monkeypatch) -> None:
-    blueprint = cockpit(
-        channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1", max_hz=1000.0)]
-    )
+    blueprint = cockpit(channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1")])
     module, clients = start_authored(monkeypatch, blueprint, wire=("nav_path",))
+    module._min_interval = {"nav_path": 0.0}  # frames never wait on the maxHz gate
     try:
         nav = transport_of(module, "nav_path")
         nav.publish(_NAV_PATH)
@@ -197,9 +200,9 @@ def test_authored_specs_drive_generated_port(monkeypatch) -> None:
         assert module.encoded == {"nav_path": 0}
 
         push(module, clients[0], Subs(chs=["nav_path"], n=1))
-        assert wait_until(lambda: nav.subscribers)
+        wait_for(lambda: nav.subscribers)
         nav.publish(_NAV_PATH)
-        assert wait_until(lambda: clients[0].frames)
+        wait_for(lambda: clients[0].frames)
         ch, payload, delivery, meta = clients[0].frames[0]
         assert (ch, delivery) == ("nav_path", "reliable")
         assert payload == _NAV_PATH_PAYLOAD
@@ -207,7 +210,7 @@ def test_authored_specs_drive_generated_port(monkeypatch) -> None:
         assert module.encoded["nav_path"] == 1
 
         push(module, clients[0], Subs(chs=[], n=2))
-        assert wait_until(lambda: not nav.subscribers)
+        wait_for(lambda: not nav.subscribers)
     finally:
         stop_module(module)
 
@@ -215,21 +218,22 @@ def test_authored_specs_drive_generated_port(monkeypatch) -> None:
 def test_two_jpeg_channels_use_independent_quality(monkeypatch) -> None:
     # The second camera the old single-int _jpeg_quality could not express.
     blueprint = cockpit(
-        layout=Video("color_image", quality=33, max_hz=1000.0),
+        layout=Video("color_image", quality=33),
         channels=[
             Channel(
                 "rear_cam",
                 Image,
                 encoding="jpeg.v1",
                 delivery="latest",
-                max_hz=1000.0,
                 params={"quality": 90},
             )
         ],
     )
     module, clients = start_authored(monkeypatch, blueprint, wire=("color_image", "rear_cam"))
+    # Frames never wait on the maxHz gate.
+    module._min_interval = {"color_image": 0.0, "rear_cam": 0.0}
     try:
-        qualities: list[int] = []
+        qualities: list[int] = NotifyingList()
         real = Image.to_jpeg_bytes
 
         def spy(self: Image, quality: int = 75) -> bytes:
@@ -239,11 +243,11 @@ def test_two_jpeg_channels_use_independent_quality(monkeypatch) -> None:
         monkeypatch.setattr(Image, "to_jpeg_bytes", spy)
         push(module, clients[0], Subs(chs=["color_image", "rear_cam"], n=1))
         front, rear = transport_of(module, "color_image"), transport_of(module, "rear_cam")
-        assert wait_until(lambda: front.subscribers and rear.subscribers)
+        wait_for(lambda: front.subscribers and rear.subscribers)
         image = Image.from_numpy(np.zeros((8, 12, 3), dtype=np.uint8))
         front.publish(image)
         rear.publish(image)
-        assert wait_until(lambda: sorted(qualities) == [33, 90])
+        wait_for(lambda: sorted(qualities) == [33, 90])
     finally:
         stop_module(module)
 
@@ -251,9 +255,7 @@ def test_two_jpeg_channels_use_independent_quality(monkeypatch) -> None:
 def test_resend_flag_replays_cache_on_generated_port(monkeypatch) -> None:
     # The replay mechanism is spec-driven now; prove it on a generated input
     # (the flag is internal - cockpit() sets it only for the built-in costmap).
-    blueprint = cockpit(
-        channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1", max_hz=1000.0)]
-    )
+    blueprint = cockpit(channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1")])
     (atom,) = blueprint.blueprints
     atom.kwargs["channels"] = tuple(
         replace(spec, resend_on_subscribe=True) for spec in atom.kwargs["channels"]
@@ -268,7 +270,7 @@ def test_resend_flag_replays_cache_on_generated_port(monkeypatch) -> None:
 
         push(module, clients[0], Subs(chs=["nav_path"], n=1))
         # The cached message replays without a new publish.
-        assert wait_until(lambda: clients[0].frames)
+        wait_for(lambda: clients[0].frames)
         assert clients[0].frames[0][1] == _NAV_PATH_PAYLOAD
         assert module.encoded["nav_path"] == 0  # replays do not count
     finally:
@@ -276,10 +278,11 @@ def test_resend_flag_replays_cache_on_generated_port(monkeypatch) -> None:
 
 
 def test_lcm_channel_ships_lcm_encode_bytes(monkeypatch) -> None:
-    blueprint = cockpit(channels=[Channel("pose", PoseStamped, max_hz=1000.0)])
+    blueprint = cockpit(channels=[Channel("pose", PoseStamped)])
     module, clients = start_authored(monkeypatch, blueprint, wire=("pose",))
+    module._min_interval = {"pose": 0.0}  # frames never wait on the maxHz gate
     try:
-        exceptions: list[str] = []
+        exceptions: list[str] = NotifyingList()
         monkeypatch.setattr(
             relay_bridge_module.logger,
             "exception",
@@ -287,16 +290,15 @@ def test_lcm_channel_ships_lcm_encode_bytes(monkeypatch) -> None:
         )
         push(module, clients[0], Subs(chs=["pose"], n=1))
         pose = transport_of(module, "pose")
-        assert wait_until(lambda: pose.subscribers)
-        module._min_interval = {"pose": 0.0}
+        wait_for(lambda: pose.subscribers)
         msg = PoseStamped(ts=2.0, position=[1.0, 2.0, 0.0], orientation=[0, 0, 0, 1])
         pose.publish(msg)
-        assert wait_until(lambda: clients[0].frames)
+        wait_for(lambda: clients[0].frames)
         assert clients[0].frames[0] == ("pose", msg.lcm_encode(), "reliable", None)
         # A sample of another type carries another fingerprint: dropped and
         # logged, never sent to a browser that compiled the PoseStamped schema.
         pose.publish(Pose(1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0))
-        assert wait_until(lambda: bool(exceptions))
+        wait_for(lambda: bool(exceptions))
         assert "pose" in exceptions[0]
         flush_loop(module)
         assert len(clients[0].frames) == 1 and module.encoded == {"pose": 1}
@@ -307,13 +309,20 @@ def test_lcm_channel_ships_lcm_encode_bytes(monkeypatch) -> None:
 def test_encoder_failure_is_isolated_and_rate_limited(monkeypatch) -> None:
     blueprint = cockpit(
         channels=[
-            Channel("bad_path", NavPath, encoding="boom.rbm.v1", max_hz=1000.0),
-            Channel("target_pose", PoseStamped, encoding="pose.json.v1", max_hz=1000.0),
+            Channel("bad_path", NavPath, encoding="boom.rbm.v1"),
+            Channel("target_pose", PoseStamped, encoding="pose.json.v1"),
         ]
     )
     module, clients = start_authored(monkeypatch, blueprint, wire=("bad_path", "target_pose"))
     try:
-        exceptions: list[str] = []
+        # The log window reads this clock, so the test steps time instead of waiting it out.
+        clock = [relay_bridge_module._ENCODE_ERROR_LOG_S]
+        monkeypatch.setattr(
+            relay_bridge_module,
+            "time",
+            SimpleNamespace(monotonic=lambda: clock[0], time=time.time),
+        )
+        exceptions: list[str] = NotifyingList()
         monkeypatch.setattr(
             relay_bridge_module.logger,
             "exception",
@@ -321,19 +330,23 @@ def test_encoder_failure_is_isolated_and_rate_limited(monkeypatch) -> None:
         )
         push(module, clients[0], Subs(chs=["bad_path", "target_pose"], n=1))
         bad, pose = transport_of(module, "bad_path"), transport_of(module, "target_pose")
-        assert wait_until(lambda: bad.subscribers and pose.subscribers)
+        wait_for(lambda: bad.subscribers and pose.subscribers)
         # Drop the input rate gates so every publish reaches the encoder.
         module._min_interval = {"bad_path": 0.0, "target_pose": 0.0}
         for _ in range(3):
             bad.publish(_NAV_PATH)
         pose.publish(PoseStamped(ts=2.0, position=[1.0, 2.0, 0.0], orientation=[0, 0, 0, 1]))
-        assert wait_until(lambda: clients[0].frames)
+        wait_for(lambda: clients[0].frames)
         # The healthy channel flows; the broken one drops every sample.
         assert all(frame[0] == "target_pose" for frame in clients[0].frames)
         assert module.encoded == {"bad_path": 0, "target_pose": 1}
         # Three failures inside the log window produce one exception log.
         assert len(exceptions) == 1
         assert "bad_path" in exceptions[0]
+        # A failure once the window has passed logs again.
+        clock[0] += relay_bridge_module._ENCODE_ERROR_LOG_S
+        bad.publish(_NAV_PATH)
+        wait_for(lambda: len(exceptions) == 2)
     finally:
         stop_module(module)
 
@@ -344,14 +357,14 @@ def test_channels_without_manifest_fails(monkeypatch) -> None:
 
     patch_relay(monkeypatch, fake_connect)
     spec = RuntimeChannelSpec(
-        ch="odom",
-        message_type=PoseStamped,
+        ch="odometry",
+        message_type=Odometry,
         dir="rx",
-        encoding="pose.json.v1",
+        encoding="odometry.json.v1",
         delivery="reliable",
         max_hz=20.0,
         params={},
-        encoder=builtin_codecs.encode_pose,
+        encoder=builtin_codecs.encode_odometry,
     )
     module = RelayBridgeModule(
         relay_url="http://127.0.0.1:1", robot_id="unit-bot", channels=(spec,)
@@ -371,7 +384,7 @@ def test_spec_manifest_mismatch_fails(monkeypatch) -> None:
     manifest = {
         "version": 1,
         "channels": [
-            {"ch": "odom", "encoding": "pose.json.v1", "delivery": "reliable", "maxHz": 5.0}
+            {"ch": "odometry", "encoding": "odometry.json.v1", "delivery": "reliable", "maxHz": 5.0}
         ],
     }
 
@@ -382,7 +395,7 @@ def test_spec_manifest_mismatch_fails(monkeypatch) -> None:
             manifest=manifest,
             channels=(spec,),
         )
-        module.odom.transport = FakeTransport()
+        module.odometry.transport = FakeTransport()
         with pytest.raises(RuntimeError, match=match):
             try:
                 module.start()
@@ -390,14 +403,14 @@ def test_spec_manifest_mismatch_fails(monkeypatch) -> None:
                 stop_module(module)
 
     good = RuntimeChannelSpec(
-        ch="odom",
-        message_type=PoseStamped,
+        ch="odometry",
+        message_type=Odometry,
         dir="rx",
-        encoding="pose.json.v1",
+        encoding="odometry.json.v1",
         delivery="reliable",
         max_hz=5.0,
         params={},
-        encoder=builtin_codecs.encode_pose,
+        encoder=builtin_codecs.encode_odometry,
     )
     start_with(replace(good, ch="target_pose"), "do not match the compiled runtime specs")
     # Every advertised field that drives behavior is cross-checked: a spec
@@ -410,7 +423,7 @@ def test_spec_manifest_mismatch_fails(monkeypatch) -> None:
     start_with(replace(good, dir="tx"), "does not match its compiled runtime spec")
     start_with(
         replace(good, message_type=Twist),
-        "message type Twist does not match the RelayBridgeModule port type PoseStamped",
+        "message type Twist does not match the RelayBridgeModule port type Odometry",
     )
 
 
@@ -479,7 +492,7 @@ def test_publish_frame_decodes_publishes_then_acks(monkeypatch) -> None:
             lambda value: seen.append((value, len(clients[0].control_frames)))
         )
         push(module, clients[0], _pub_frame(json.dumps("salut β").encode()))
-        assert wait_until(lambda: clients[0].control_frames)
+        wait_for(lambda: clients[0].control_frames)
         # The consumer received the exact string BEFORE the ack went out.
         assert seen == [("salut β", 0)]
         (ack,) = clients[0].control_frames
@@ -489,7 +502,7 @@ def test_publish_frame_decodes_publishes_then_acks(monkeypatch) -> None:
         # The reliable carrier cannot duplicate, so the bridge is dedup-free
         # by design: a replayed frame publishes (and acks) again.
         push(module, clients[0], _pub_frame(json.dumps("salut β").encode(), seq=2))
-        assert wait_until(lambda: len(clients[0].control_frames) == 2)
+        wait_for(lambda: len(clients[0].control_frames) == 2)
         assert [value for value, _ in seen] == ["salut β", "salut β"]
     finally:
         stop_module(module)
@@ -548,12 +561,12 @@ def test_chat_panel_forwards_every_message(monkeypatch) -> None:
     try:
         agent, idle = transport_of(module, "agent"), transport_of(module, "agent_idle")
         push(module, clients[0], Subs(chs=["agent", "agent_idle"], n=1))
-        assert wait_until(lambda: agent.subscribers and idle.subscribers)
+        wait_for(lambda: agent.subscribers and idle.subscribers)
         for text in ("one", "two", "three"):
             agent.publish(AIMessage(text))
         idle.publish(False)
         idle.publish(True)
-        assert wait_until(lambda: len(clients[0].frames) == 3)
+        wait_for(lambda: len(clients[0].frames) == 3)
         assert [(ch, delivery) for ch, _, delivery, _ in clients[0].frames] == [
             ("agent", "reliable")
         ] * 3
@@ -564,14 +577,14 @@ def test_chat_panel_forwards_every_message(monkeypatch) -> None:
             ["three"],
         ]
         assert all(line["ts"] > 0 for frame in lines for line in frame)
-        assert wait_until(lambda: len(clients[0].writers["agent_idle"].offers) == 2)
+        wait_for(lambda: len(clients[0].writers["agent_idle"].offers) == 2)
         assert [json.loads(p) for p, _ in clients[0].writers["agent_idle"].offers] == [False, True]
 
         # The tx leg: a browser publish lands on the bridge's human_input port.
         seen: list[str] = []
         module.human_input.subscribe(seen.append)
         push(module, clients[0], _pub_frame(json.dumps("walk forward").encode()))
-        assert wait_until(lambda: clients[0].control_frames)
+        wait_for(lambda: clients[0].control_frames)
         assert seen == ["walk forward"]
         assert isinstance(clients[0].control_frames[0], PubAck)
     finally:
@@ -589,10 +602,10 @@ def test_stats_panel_forwards_snapshots(monkeypatch) -> None:
     try:
         stats = transport_of(module, "resource_stats")
         push(module, clients[0], Subs(chs=["resource_stats"], n=1))
-        assert wait_until(lambda: stats.subscribers)
+        wait_for(lambda: stats.subscribers)
         stats.publish(message)
         writer = lambda: clients[0].writers.get("resource_stats")  # noqa: E731
-        assert wait_until(lambda: writer() is not None and writer().offers)
+        wait_for(lambda: writer() is not None and writer().offers)
         ((payload, meta),) = writer().offers
         assert meta is None
         frame = json.loads(payload)
@@ -619,7 +632,7 @@ def test_voice_chunk_frame_decodes_publishes_then_acks(monkeypatch) -> None:
             "final": False,
         }
         push(module, clients[0], _pub_frame(json.dumps(frame).encode(), ch="audio_in"))
-        assert wait_until(lambda: clients[0].control_frames)
+        wait_for(lambda: clients[0].control_frames)
         (chunk,) = seen
         assert chunk == AudioChunk(
             sid="u1", seq=0, mime="audio/webm;codecs=opus", data=b"\x1aE\xdf\xa3 opus", final=False
@@ -633,7 +646,7 @@ def test_voice_chunk_frame_decodes_publishes_then_acks(monkeypatch) -> None:
                 json.dumps({**frame, "seq": 1, "data": "!!"}).encode(), ch="audio_in", seq=2
             ),
         )
-        assert wait_until(lambda: len(clients[0].control_frames) == 2)
+        wait_for(lambda: len(clients[0].control_frames) == 2)
         nack = clients[0].control_frames[1]
         assert isinstance(nack, PubNack) and nack.code == "decode_failed"
         assert len(seen) == 1
@@ -649,14 +662,14 @@ def test_publish_decoder_context_and_no_context_paths(monkeypatch) -> None:
     )
     try:
         _PUB_CONTEXTS.clear()
-        counts: list[int] = []
+        counts: list[int] = NotifyingList()
         module.counter.subscribe(counts.append)
         push(
             module,
             clients[0],
             _pub_frame(b'{"x":1.5}', _pub_meta(id="p7", clientTs=40.25), ch="probe"),
         )
-        assert wait_until(lambda: clients[0].control_frames)
+        wait_for(lambda: clients[0].control_frames)
         (context,) = _PUB_CONTEXTS
         assert context == PublishContext(
             robot="unit-bot",
@@ -669,9 +682,9 @@ def test_publish_decoder_context_and_no_context_paths(monkeypatch) -> None:
         # Generic json.v1 decode: the identity value passes the declared-type
         # check; a JSON bool is not an int (Python bool subclasses int).
         push(module, clients[0], _pub_frame(b"7", _pub_meta(id="p8"), ch="counter"))
-        assert wait_until(lambda: counts == [7])
+        wait_for(lambda: counts == [7])
         push(module, clients[0], _pub_frame(b"true", _pub_meta(id="p9"), ch="counter"))
-        assert wait_until(lambda: len(clients[0].control_frames) == 3)
+        wait_for(lambda: len(clients[0].control_frames) == 3)
         nack = clients[0].control_frames[-1]
         assert isinstance(nack, PubNack) and nack.id == "p9"
         assert nack.code == "decode_failed" and "bool" in nack.message
@@ -687,7 +700,7 @@ def test_publish_failures_nack_without_recycling_the_session(monkeypatch) -> Non
         Channel("wrong", str, dir="tx", encoding="wrongtype.json.v1", publish="shared"),
     )
     try:
-        seen: list[str] = []
+        seen: list[str] = NotifyingList()
         module.human_input.subscribe(seen.append)
 
         def nacked(request_id: str, code: str, needle: str) -> bool:
@@ -700,25 +713,25 @@ def test_publish_failures_nack_without_recycling_the_session(monkeypatch) -> Non
             )
 
         push(module, clients[0], _pub_frame(b"{not json", _pub_meta(id="a")))
-        assert wait_until(lambda: nacked("a", "decode_failed", "JSONDecodeError"))
+        wait_for(lambda: nacked("a", "decode_failed", "JSONDecodeError"))
         # Deep-but-valid JSON is a request-local decode failure, never a
         # RecursionError escaping into the supervisor.
         deep = b"[" * 10_000 + b"]" * 10_000
         push(module, clients[0], _pub_frame(deep, _pub_meta(id="deep")))
-        assert wait_until(lambda: nacked("deep", "decode_failed", "nests deeper than 100"))
+        wait_for(lambda: nacked("deep", "decode_failed", "nests deeper than 100"))
         push(module, clients[0], _pub_frame(b'"x"', _pub_meta(id="b"), ch="ghost"))
-        assert wait_until(lambda: nacked("b", "unknown_channel", "ghost"))
+        wait_for(lambda: nacked("b", "unknown_channel", "ghost"))
         push(module, clients[0], _pub_frame(b'"x"', _pub_meta(id="c"), ch="boom"))
-        assert wait_until(lambda: nacked("c", "decode_failed", "ValueError: nope"))
+        wait_for(lambda: nacked("c", "decode_failed", "ValueError: nope"))
         push(module, clients[0], _pub_frame(b'"x"', _pub_meta(id="d"), ch="wrong"))
-        assert wait_until(lambda: nacked("d", "decode_failed", "int, not str"))
+        wait_for(lambda: nacked("d", "decode_failed", "int, not str"))
 
         def raising_publish(msg: Any) -> None:
             raise RuntimeError("transport down β")
 
         monkeypatch.setattr(module.human_input, "publish", raising_publish)
         push(module, clients[0], _pub_frame(b'"x"', _pub_meta(id="e")))
-        assert wait_until(lambda: nacked("e", "publish_failed", "RuntimeError"))
+        wait_for(lambda: nacked("e", "publish_failed", "RuntimeError"))
         monkeypatch.undo()
 
         # No traceback ever reaches the wire, messages stay bounded, and the
@@ -733,9 +746,9 @@ def test_publish_failures_nack_without_recycling_the_session(monkeypatch) -> Non
         # Channel isolation: the healthy publish channel and the rx path
         # still work after every failure above.
         push(module, clients[0], _pub_frame(json.dumps("încă merge").encode(), _pub_meta(id="f")))
-        assert wait_until(lambda: seen == ["încă merge"])
+        wait_for(lambda: seen == ["încă merge"])
         push(module, clients[0], Subs(chs=["target_pose"], n=1))
-        assert wait_until(lambda: transport_of(module, "target_pose").subscribers)
+        wait_for(lambda: transport_of(module, "target_pose").subscribers)
     finally:
         stop_module(module)
 
@@ -743,7 +756,7 @@ def test_publish_failures_nack_without_recycling_the_session(monkeypatch) -> Non
 def test_publish_frame_with_unusable_meta_is_dropped(monkeypatch) -> None:
     module, clients = _start_pub_bridge(monkeypatch)
     try:
-        seen: list[str] = []
+        seen: list[str] = NotifyingList()
         module.human_input.subscribe(seen.append)
         for meta in [
             None,
@@ -759,7 +772,7 @@ def test_publish_frame_with_unusable_meta_is_dropped(monkeypatch) -> None:
         # A later valid publish proves all of the above were processed
         # (ordered queue) and dropped without an ack or a publish.
         push(module, clients[0], _pub_frame(json.dumps("ok").encode(), _pub_meta(id="z")))
-        assert wait_until(lambda: seen == ["ok"])
+        wait_for(lambda: seen == ["ok"])
         assert [m.id for m in clients[0].control_frames if isinstance(m, PubAck)] == ["z"]
         assert module._publish.invalid == 8
     finally:
@@ -777,7 +790,7 @@ def _nav_path(*xy: tuple[float, float]) -> NavPath:
 def map_bridge(monkeypatch):
     blueprint = cockpit(layout=Map2D(path="path", click="clicked_point", stop="stop_movement"))
     module, clients = start_authored(
-        monkeypatch, blueprint, wire=("global_costmap", "odom", "path")
+        monkeypatch, blueprint, wire=("global_costmap", "odometry", "path")
     )
     try:
         yield module, clients
@@ -801,7 +814,7 @@ def test_builtin_channel_replays_when_explicitly_requested(monkeypatch) -> None:
     try:
         transport_of(module, "odom").publish(_NAV_PATH.poses[0])
         push(module, clients[0], Subs(chs=["odom"], n=1))
-        assert wait_until(lambda: clients[0].frames)
+        wait_for(lambda: clients[0].frames)
         ch, payload, delivery, meta = clients[0].frames[0]
         assert (ch, delivery, meta) == ("odom", "reliable", None)
         assert json.loads(payload) == {"x": 1.5, "y": -2.5, "z": 0.0, "yaw": 0.0, "ts": 1.0}
@@ -815,13 +828,13 @@ def test_map2d_path_replays_and_paces(map_bridge) -> None:
     offers = clients[0].writers["path"].offers
     path.publish(_NAV_PATH)  # nobody watching; the cache keeps it
     push(module, clients[0], Subs(chs=["path"], n=1))
-    assert wait_until(lambda: len(offers) == 1)
+    wait_for(lambda: len(offers) == 1)
     assert json.loads(offers[0][0]) == [[1.5, -2.5]]
 
     # A planner burst must not leave the viewer stuck on the empty path.
     path.publish(NavPath())
     path.publish(_nav_path((0.25, 0.5), (1.0, 1.0), (1.75, 0.5)))
-    assert wait_until(lambda: len(offers) == 3)
+    wait_for(lambda: len(offers) == 3)
     assert [json.loads(payload) for payload, _ in offers[1:]] == [
         [],
         [[0.25, 0.5], [1.0, 1.0], [1.75, 0.5]],
@@ -831,7 +844,7 @@ def test_map2d_path_replays_and_paces(map_bridge) -> None:
 def test_map2d_click_and_stop_publish(map_bridge) -> None:
     module, clients = map_bridge
     points: list[PointStamped] = []
-    stops: list[bool] = []
+    stops: list[bool] = NotifyingList()
     module.register_disposable(Disposable(module.clicked_point.subscribe(points.append)))
     module.register_disposable(
         Disposable(module.stop_movement.subscribe(lambda msg: stops.append(msg.data)))
@@ -839,16 +852,16 @@ def test_map2d_click_and_stop_publish(map_bridge) -> None:
 
     click = json.dumps({"x": 1.5, "y": -2.25}).encode()
     push(module, clients[0], _pub_frame(click, ch="clicked_point"))
-    assert wait_until(lambda: clients[0].control_frames)
+    wait_for(lambda: clients[0].control_frames)
     assert isinstance(clients[0].control_frames[0], PubAck)
     (point,) = points
     assert (point.x, point.y, point.z, point.frame_id) == (1.5, -2.25, 0.0, "world")
 
     push(module, clients[0], _pub_frame(b"true", ch="stop_movement", seq=2))
-    assert wait_until(lambda: stops == [True])
+    wait_for(lambda: stops == [True])
 
     push(module, clients[0], _pub_frame(b'{"x": "1", "y": 2}', ch="clicked_point", seq=3))
-    assert wait_until(lambda: len(clients[0].control_frames) == 3)
+    wait_for(lambda: len(clients[0].control_frames) == 3)
     nack = clients[0].control_frames[2]
     assert isinstance(nack, PubNack) and nack.code == "decode_failed"
     assert len(points) == 1

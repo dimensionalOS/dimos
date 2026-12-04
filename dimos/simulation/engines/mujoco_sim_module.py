@@ -41,10 +41,11 @@ from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
 from dimos.hardware.sensors.camera.spec import DepthCameraConfig, DepthCameraHardware
-from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -260,6 +261,9 @@ class MujocoSimModuleConfig(ModuleConfig, DepthCameraConfig):
     height: int = 480
     fps: int = 15
     base_frame_id: str = "link7"
+    # Frames of the floating-base odometry; change them to match another TF tree (e.g. "map", "pelvis").
+    odometry_frame_id: str = "world"
+    odometry_child_frame_id: str = "base_link"
     base_transform: Transform | None = Field(default_factory=_default_identity_transform)
     align_depth_to_color: bool = True
     enable_color: bool = True
@@ -330,7 +334,7 @@ class MujocoSimModule(
     # Floating-base pose for robots whose MJCF has a free joint at the
     # root. Published every step; consumers like the viser viewer use
     # this to translate the robot in world space.
-    odom: Out[PoseStamped]
+    odometry: Out[Odometry]
     tf: Out[TFMessage]
     body_poses: Out[TFMessage]
 
@@ -800,17 +804,21 @@ class MujocoSimModule(
             base_quat = data.qpos[
                 self._root_base_qpos_adr + 3 : self._root_base_qpos_adr + 7
             ]  # (w, x, y, z) per MuJoCo convention
-            self.odom.publish(
-                PoseStamped(
+            # Twist stays zero: only the root qpos address is tracked, not its qvel slice.
+            self.odometry.publish(
+                Odometry(
                     ts=time.time(),
-                    frame_id="world",
-                    position=Vector3(float(base_pos[0]), float(base_pos[1]), float(base_pos[2])),
-                    orientation=Quaternion(
-                        float(base_quat[1]),
-                        float(base_quat[2]),
-                        float(base_quat[3]),
-                        float(base_quat[0]),
-                    ),  # PoseStamped uses x,y,z,w
+                    frame_id=self.config.odometry_frame_id,
+                    child_frame_id=self.config.odometry_child_frame_id,
+                    pose=Pose(
+                        Vector3(float(base_pos[0]), float(base_pos[1]), float(base_pos[2])),
+                        Quaternion(
+                            float(base_quat[1]),
+                            float(base_quat[2]),
+                            float(base_quat[3]),
+                            float(base_quat[0]),
+                        ),  # Quaternion uses x,y,z,w
+                    ),
                 )
             )
 

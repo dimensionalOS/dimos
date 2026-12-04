@@ -30,11 +30,13 @@ from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.mapping.models import LatLon
+from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.drone.dji_video_stream import DJIDroneVideoStream
@@ -48,6 +50,9 @@ class Config(ModuleConfig):
     connection_string: str = "udp:0.0.0.0:14550"
     video_port: int = 5600
     outdoor: bool = False
+    # Frames of the odometry and base TF; change them to match another TF tree (e.g. "map", "body").
+    frame_id: str = "world"
+    child_frame_id: str = "base_link"
 
 
 class DroneConnectionModule(Module):
@@ -64,7 +69,7 @@ class DroneConnectionModule(Module):
     tracking_status: In[Any]
 
     # Outputs
-    odom: Out[PoseStamped]
+    odometry: Out[Odometry]
     gps_location: Out[LatLon]
     status: Out[Any]  # JSON status
     telemetry: Out[Any]  # Full telemetry JSON
@@ -169,15 +174,22 @@ class DroneConnectionModule(Module):
         """Publish odometry and TF transforms."""
         self._odom = msg
 
-        # Publish odometry
-        self.odom.publish(msg)
+        # The flight controller reports pose only, so twist stays zero.
+        self.odometry.publish(
+            Odometry(
+                ts=msg.ts,
+                frame_id=self.config.frame_id,
+                child_frame_id=self.config.child_frame_id,
+                pose=Pose(msg.position, msg.orientation),
+            )
+        )
 
         # Publish base_link transform
         base_link = Transform(
             translation=msg.position,
             rotation=msg.orientation,
-            frame_id="world",
-            child_frame_id="base_link",
+            frame_id=self.config.frame_id,
+            child_frame_id=self.config.child_frame_id,
             ts=msg.ts if hasattr(msg, "ts") else time.time(),
         )
 
@@ -185,7 +197,7 @@ class DroneConnectionModule(Module):
         camera_link = Transform(
             translation=Vector3(0.1, 0.0, -0.05),  # 10cm forward, 5cm down
             rotation=Quaternion(0.0, 0.0, 0.0, 1.0),  # No rotation relative to base
-            frame_id="base_link",
+            frame_id=self.config.child_frame_id,
             child_frame_id="camera_link",
             ts=time.time(),
         )
@@ -224,7 +236,7 @@ class DroneConnectionModule(Module):
                         default_pose = PoseStamped(
                             position=Vector3(0, 0, 0),
                             orientation=Quaternion(0, 0, 0, 1),
-                            frame_id="world",
+                            frame_id=self.config.frame_id,
                             ts=time.time(),
                         )
                         self._publish_tf(default_pose)
