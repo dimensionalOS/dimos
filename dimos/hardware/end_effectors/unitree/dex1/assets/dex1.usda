@@ -5,9 +5,7 @@
     upAxis = "Z"
 )
 
-def Xform "dex1" (
-    prepend apiSchemas = ["PhysicsArticulationRootAPI"]
-)
+def Xform "dex1"
 {
     def Xform "base" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
@@ -120,13 +118,16 @@ def Xform "dex1" (
     }
 
     def PhysicsPrismaticJoint "finger_2_joint" (
-        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+        prepend apiSchemas = ["MjcEqualityJointAPI", "PhysicsDriveAPI:linear"]
     )
     {
         float drive:linear:physics:damping = 10
         float drive:linear:physics:maxForce = 20
         float drive:linear:physics:stiffness = 1000
         uniform token drive:linear:physics:type = "force"
+        custom float newton:mimicCoef0 = 0
+        custom float newton:mimicCoef1 = 1
+        custom rel newton:mimicJoint = </dex1/finger_1_joint>
         uniform token physics:axis = "Y"
         rel physics:body0 = </dex1/base>
         rel physics:body1 = </dex1/base/finger_2>

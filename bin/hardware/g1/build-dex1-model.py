@@ -46,12 +46,12 @@ def build(checkout: Path) -> None:
     source = checkout / "robots/g1_description"
     robot = ET.parse(source / "g1_29dof_mode_15_with_dex1_1.urdf").getroot()
     OUTPUT.mkdir(parents=True, exist_ok=True)
+    (OUTPUT / "dex1.usda").unlink(missing_ok=True)
     stage = Usd.Stage.CreateNew(str(OUTPUT / "dex1.usda"))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     root = UsdGeom.Xform.Define(stage, "/dex1")
     stage.SetDefaultPrim(root.GetPrim())
-    UsdPhysics.ArticulationRootAPI.Apply(root.GetPrim())
     # Wrist-to-tool translation is supplied by the G1 mount, not applied twice.
     for part in ("base", "finger_1", "finger_2"):
         vendor_name = (
@@ -89,6 +89,7 @@ def build(checkout: Path) -> None:
             assert geometry is not None
             mesh = trimesh.load_mesh(source / geometry.attrib["filename"])
             mesh_file = OUTPUT / f"{part}_{kind}.usdc"
+            mesh_file.unlink(missing_ok=True)
             mesh_stage = Usd.Stage.CreateNew(str(mesh_file))
             usd_mesh = UsdGeom.Mesh.Define(mesh_stage, "/mesh")
             mesh_stage.SetDefaultPrim(usd_mesh.GetPrim())
@@ -117,6 +118,13 @@ def build(checkout: Path) -> None:
             joint.CreateLocalRot1Attr(rotation)
         joint.CreateLowerLimitAttr(-0.02)
         joint.CreateUpperLimitAttr(0.0245)
+        if number == "2":
+            joint.GetPrim().AddAppliedSchema("MjcEqualityJointAPI")
+            joint.GetPrim().CreateRelationship("newton:mimicJoint").SetTargets(
+                [Sdf.Path("/dex1/finger_1_joint")]
+            )
+            joint.GetPrim().CreateAttribute("newton:mimicCoef0", Sdf.ValueTypeNames.Float).Set(0.0)
+            joint.GetPrim().CreateAttribute("newton:mimicCoef1", Sdf.ValueTypeNames.Float).Set(1.0)
         drive = UsdPhysics.DriveAPI.Apply(joint.GetPrim(), "linear")
         drive.CreateTypeAttr("force")
         drive.CreateStiffnessAttr(1000.0)
