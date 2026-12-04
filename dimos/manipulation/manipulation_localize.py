@@ -332,8 +332,8 @@ class ManipulationLocalize(PerceptionLocalize):
         # The arm's base may stand inside the box, e.g. on a mount below the surface.
         try:
             added = self._obstacles.add_obstacle(name, box_pose, "box", box_size, None, bases)
-        except Exception as error:
-            # E.g. a planner that has no allowed contacts for the base inside the box.
+        except ValueError as error:
+            # A planner that has no allowed contacts for the base inside the box.
             return f"the planner refused the surface box ({error}); the surfaces in it are kept"
         if not added:
             return "the planner refused the surface box; the surfaces in it are kept"
