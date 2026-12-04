@@ -64,6 +64,8 @@ pub struct GscPgo {
     /// `inputs_only`: how many sightings were placed on their nearest keyframes, and each landmark's visits (`LandmarkVisits`).
     pub(crate) sightings_placed: usize,
     pub(crate) landmark_visits: std::collections::BTreeMap<u64, LandmarkVisits>,
+    /// Per keyframe, its scan's raw odometry pose (time, rotation, translation) then every later scan's until the next keyframe.
+    pub(crate) scan_odometry: Vec<Vec<(f64, Mat3, Vec3)>>,
     /// `planar_pose_graph`: per keyframe, the tilt (body -> level frame) dropped from its odometry; empty when off.
     pub(crate) keyframe_tilts: Vec<Mat3>,
     pub(crate) solving: Option<Solving>,

@@ -181,6 +181,29 @@ pub fn rotation_from_quat(q: &[f64; 4]) -> Mat3 {
     mat_from_quat(&q.map(|v| v / norm))
 }
 
+/// The rotation `share` of the way from `from` to `to` along the shorter arc (quaternion slerp; nlerp when they nearly coincide).
+pub fn slerp(from: &Mat3, to: &Mat3, share: f64) -> Mat3 {
+    let a = quat_from_mat(from);
+    let mut b = quat_from_mat(to);
+    let mut dot: f64 = (0..4).map(|i| a[i] * b[i]).sum();
+    if dot < 0.0 {
+        b = b.map(|v| -v);
+        dot = -dot;
+    }
+    let angle = dot.min(1.0).acos();
+    let (weight_from, weight_to) = if angle.sin() > f64::EPSILON.sqrt() {
+        (
+            ((1.0 - share) * angle).sin() / angle.sin(),
+            (share * angle).sin() / angle.sin(),
+        )
+    } else {
+        (1.0 - share, share)
+    };
+    rotation_from_quat(&std::array::from_fn(|i| {
+        weight_from * a[i] + weight_to * b[i]
+    }))
+}
+
 /// Turn angle of rotation `r` (rad), from both its trace and its skew part, so it reads 0 for R * R^T even when R is slightly non-orthonormal.
 pub fn rotation_angle(r: &Mat3) -> f64 {
     let skew = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]];

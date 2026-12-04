@@ -19,7 +19,7 @@ use crate::diagnostics::ClosureCandidateDiag;
 use crate::mat3::{self, Mat3, Vec3};
 use crate::state::GscPgo;
 
-/// A landmark sighting on its nearest keyframe (`inputs_only`): keyframe, body-frame position and its covariance (m²).
+/// A landmark sighting on its nearest keyframe (`inputs_only`): keyframe, position in that keyframe's frame, covariance (m²).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PlacedSighting {
     pub(crate) keyframe: usize,
@@ -62,25 +62,17 @@ impl GscPgo {
                 break;
             }
             self.sightings_placed += 1;
-            let Some((keyframe, moved)) = self.nearest_keyframe(time) else {
+            let Some((keyframe, _, position, information)) =
+                self.sighting_from_keyframe(time, &rotation, &position, &information)
+            else {
                 continue;
-            };
-            // planar_pose_graph: seen from the keyframe's level frame
-            let (_, position, information) = match self.keyframe_tilts.get(keyframe) {
-                Some(tilt) => {
-                    crate::solve::landmarks::leveled(tilt, &rotation, &position, &information)
-                }
-                None => (rotation, position, information),
             };
             let full = crate::solve::landmarks::known_inverse(&information);
             // the position block only (a rotation-only sighting places nothing)
-            let mut covariance: Mat3 =
+            let covariance: Mat3 =
                 std::array::from_fn(|i| std::array::from_fn(|j| full[3 + i][3 + j]));
             if (0..3).any(|i| covariance[i][i] <= 0.0) {
                 continue;
-            }
-            for (axis, row) in covariance.iter_mut().enumerate() {
-                row[axis] += moved;
             }
             let sighting = PlacedSighting {
                 keyframe,

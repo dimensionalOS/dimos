@@ -99,6 +99,14 @@ impl GscPgo {
             self.insert_keyframe(pose, cloud);
             self.keyframe_tilts.extend(tilt);
         }
+        // landmark sightings move to their keyframe through the raw odometry between them (`odometry_at`)
+        let raw = &cloud_with_pose.pose;
+        let scan = (raw.second, raw.rotation, raw.translation);
+        if keyframe {
+            self.scan_odometry.push(vec![scan]);
+        } else if let Some(segment) = self.scan_odometry.last_mut() {
+            segment.push(scan);
+        }
         // 11. jobs hold for scans
         self.count_scan(pose);
         let checked = std::time::Instant::now();
