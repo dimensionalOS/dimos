@@ -588,7 +588,8 @@ class Stream(CompositeResource, Generic[T, O]):
 
         mem = MemoryStore()
         target = cast("Stream[T, O]", mem.stream("materialize"))
-        self.map(lambda obs: obs.derive_lazy()).save(target).drain()
+        copies = cast("Stream[T, O]", self.map(lambda obs: obs.derive_lazy()))
+        copies.save(target).drain()
         return target
 
     def run(self) -> int:
