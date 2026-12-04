@@ -115,11 +115,11 @@
       },
       "locked": {
         "dir": "dimos/perception/depth2depth_cloud/rust",
-        "lastModified": 1796352067,
-        "narHash": "sha256-DaNMRnK1EZWlyX/MeI6P1/kn196/INwpnLCgj+yDng0=",
+        "lastModified": 1796354404,
+        "narHash": "sha256-nWvqoYzVAYeeImiY2qITgSQfZBmtRdN+X1kXHDLodlY=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "18af6c4f6190ad0cebc1f8b22f027ef6222a9c18",
+        "rev": "bd4f7451ef8bdf72c19e3ddd54663e84425059e3",
         "type": "github"
       },
       "original": {
