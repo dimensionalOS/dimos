@@ -64,6 +64,9 @@ data/*
 
 # Runtime output
 MUJOCO_LOG.TXT
+/.learning-state/
+/.learning-evidence/
+/.learning-worker.json
 /logs
 /recordings
 /downloads
