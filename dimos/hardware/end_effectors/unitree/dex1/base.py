@@ -25,7 +25,7 @@ from collections.abc import AsyncIterator
 import math
 import threading
 import time
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import Field
 
@@ -60,6 +60,7 @@ class Dex1Config(HardwareModuleConfig, ConnectionConfig):
 
 class Dex1Base(HardwareModule, ConnectionModule):
     config: Dex1Config
+    feedback_source: ClassVar[str] = "dds"
     position_command: In[JointState]
     gripper_command: In[Float32]
     joint_state: Out[JointState]
@@ -82,7 +83,7 @@ class Dex1Base(HardwareModule, ConnectionModule):
         with self._reading_lock:
             reading = self._reading
         if reading is None or now - reading[3] > self.config.feedback_timeout_s:
-            raise RuntimeError("Dex1 DDS feedback is absent or stale")
+            raise RuntimeError("Dex1 feedback is absent or stale")
         requested = self.config.calibration.motor_position(
             values[f"{self.config.source}/finger_1/position"]
         )
@@ -178,8 +179,9 @@ class Dex1Base(HardwareModule, ConnectionModule):
         age = None if reading is None else time.monotonic() - reading[3]
         return {
             "side": self.config.side,
-            "dds_feedback_age_s": age,
-            "dds_feedback_fresh": age is not None and age <= self.config.feedback_timeout_s,
+            "feedback_source": self.feedback_source,
+            "feedback_age_s": age,
+            "feedback_fresh": age is not None and age <= self.config.feedback_timeout_s,
             "motor_fault": None,
             "serial_feedback_age_s": None,
             "motor_position_rad": None if reading is None else reading[0],
