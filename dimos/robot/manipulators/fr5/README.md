@@ -41,13 +41,13 @@ uv run dimos run keyboard-teleop-fr5 --fr5connection.gripper-index 2 --fr5connec
 
 Set the move speed, force, and controller timeout with `--fr5connection.gripper-speed-pct`, `--fr5connection.gripper-force-pct`, and `--fr5connection.gripper-timeout-ms`. The blueprint defaults are 100%, 20%, and 10000 ms.
 
-The planner checks collisions for the gripper too, and plans to the point between its fingertips. It reads the gripper from a URDF, by default DH's PGI-140-80 (`dimos/manipulation/grippers/pgi_140_80/pgi_140_80.urdf`), always with the fingers closed. For another gripper, or another adapter plate thickness (default 0.007 m), run:
+The planner checks collisions for the gripper too, and plans to the point between its fingertips. It reads the gripper from a URDF, by default DH's PGI-140-80 (`dimos/manipulation/grippers/pgi_140_80/pgi_140_80.urdf`), with the fingers where the controller measures them, and open until it reports them. For another gripper, or another adapter plate thickness (default 0.007 m), run:
 
 ```bash
 uv run dimos run keyboard-teleop-fr5 --gripper-urdf /path/to/gripper.urdf --gripper-mount-m 0.01
 ```
 
-The URDF's root link is the mounting face, z towards the fingers. A link whose name ends in `tcp` is where plans end; without one they end at the wrist. Every joint that moves carries a finger. Shapes are boxes, cylinders or spheres, or meshes given by absolute path. A mimic joint's name must sort after the joint it copies. Keyboard jogs still turn about the wrist.
+The URDF's root link is the mounting face, z towards the fingers. A link whose name ends in `tcp` is where plans end; without one they end at the wrist. Every joint that moves carries a finger. Shapes are boxes, cylinders or spheres, or meshes given by absolute path. A mimic joint's name must sort after the joint it copies. Keyboard jogs turn about the same point as plans end at: the `tcp` link, or the wrist without one.
 
 Set the mounted tool's weight and centre of mass on the pendant for the controller's collision detection.
 
