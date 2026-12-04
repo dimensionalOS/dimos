@@ -39,6 +39,7 @@ from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
 from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig
@@ -396,7 +397,12 @@ def test_install_runs_the_shipped_variant_of_a_module(
         assert config.resolve_paths() == (str(exe.parent), str(exe))
 
 
-def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> dict[str, Any]:
+def _launch(
+    monkeypatch,
+    transport: TransportBackend,
+    module_cls: type[NativeModule] = StubBuildModule,
+    **config_kwargs: Any,
+) -> dict[str, Any]:
     """The launch line the native subprocess would get, without spawning it."""
 
     def unexpected_open(*args, **kwargs):
@@ -416,7 +422,7 @@ def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> d
     monkeypatch.setattr(backend, "start", Mock())
     monkeypatch.setattr(backend, "serve_module_rpc", Mock())
     monkeypatch.setattr(backend, "stop", Mock())
-    module = StubBuildModule(executable=_ECHO, stdin_config=True, **config_kwargs)
+    module = module_cls(executable=_ECHO, stdin_config=True, **config_kwargs)
     try:
         return json.loads(module._stdin_blob({}))
     finally:
@@ -427,6 +433,46 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
     session = _launch(monkeypatch, "zenoh")["session"]
     assert session["mode"] == "peer"
     assert session["connect"] == ["tcp/192.0.2.10:7447"]
+
+
+class StubTfConfig(NativeModuleConfig, TfModuleConfig):
+    executable: str = _ECHO
+    some_param: float = 1.5
+
+
+class StubTfModule(NativeModule, TfModule):
+    config: StubTfConfig
+
+
+def test_a_basic_launch_says_so_and_has_no_tf_section(monkeypatch) -> None:
+    launch = _launch(monkeypatch, "lcm")
+    assert launch["kind"] == "basic"
+    assert "tf" not in launch
+
+
+def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> None:
+    launch = _launch(
+        monkeypatch,
+        "lcm",
+        StubTfModule,
+        instance_name="go2/odom",
+        tf_frames_local={"body": "base_link"},
+        tf_frames_global={"world": "world"},
+        tf_edges=[("world", "body")],
+    )
+    assert launch["kind"] == "tf"
+    assert launch["tf"] == {
+        "frames": {"world": "world", "body": "go2/base_link"},
+        "edges": [["world", "go2/base_link"]],
+        "skip_tf_checks": False,
+    }
+    # The Rust config struct never sees them.
+    assert launch["config"] == {"some_param": 1.5}
+
+
+def test_a_tf_module_needs_the_stdin_line() -> None:
+    with pytest.raises(ValueError, match="set stdin_config"):
+        StubTfModule(executable=_ECHO)
 
 
 def test_lcm_sends_no_session_settings(monkeypatch) -> None:

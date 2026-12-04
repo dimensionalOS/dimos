@@ -59,6 +59,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.core.transport_factory import session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
@@ -231,8 +232,19 @@ class NativeModuleConfig(ModuleConfig):
             )
         return self
 
+    @model_validator(mode="after")
+    def _tf_needs_the_stdin_line(self) -> NativeModuleConfig:
+        if isinstance(self, TfModuleConfig) and not self.stdin_config:
+            raise ValueError(
+                f"{self.executable} is a TfModule, whose frames and edges only reach the "
+                "process on the stdin line; set stdin_config"
+            )
+        return self
+
     def _ignore_fields(self) -> set[str]:
-        return set(NativeModuleConfig.model_fields) - self.base_fields
+        # A tf module's frames and edges go in the launch's tf section, not its config.
+        tf_fields = set(TfModuleConfig.model_fields) if isinstance(self, TfModuleConfig) else set()
+        return (set(NativeModuleConfig.model_fields) | tf_fields) - self.base_fields
 
     def to_config_dict(self) -> dict[str, Any]:
         """Module-specific config fields as a plain dict, for the stdin JSON."""
@@ -366,14 +378,30 @@ class NativeModule(Module):
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
         blob: dict[str, Any] = {
+            "kind": self._kind,
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
         }
+        if isinstance(self, TfModule):
+            blob["tf"] = {
+                "frames": self.tf_frames,
+                "edges": sorted(self.tf_edge_ids),
+                "skip_tf_checks": self.config.skip_tf_checks,
+            }
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
+
+    @property
+    def _kind(self) -> str:
+        """Which base wraps the process (basic, tf or hardware); its Rust `#[module(kind = ...)]` must match."""
+        from dimos.hardware.hardware_module import HardwareModule
+
+        if isinstance(self, HardwareModule):
+            return "hardware"
+        return "tf" if isinstance(self, TfModule) else "basic"
 
     @rpc
     def start(self) -> None:

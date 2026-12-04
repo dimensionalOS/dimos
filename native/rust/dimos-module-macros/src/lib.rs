@@ -17,7 +17,7 @@ use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{parse_macro_input, Data, DeriveInput, Field, Fields, Ident, Path, Type};
 
-#[proc_macro_derive(Module, attributes(input, output, io, config, tf, module))]
+#[proc_macro_derive(Module, attributes(input, output, io, config, tf, frames, module))]
 pub fn derive_module(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match expand(input) {
@@ -191,7 +191,11 @@ enum FieldKind {
         handler: Ident,
     },
     Config,
-    Tf,
+    Tf {
+        /// `#[tf(handler = ...)]`: the method each incoming tf message goes to.
+        handler: Option<Ident>,
+    },
+    Frames,
     State,
 }
 
@@ -225,6 +229,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
     let mut setup_method: Option<Ident> = None;
     let mut handle_method: Option<Ident> = None;
     let mut teardown_method: Option<Ident> = None;
+    let mut kind: Option<Ident> = None;
     for attr in &input.attrs {
         if attr.path().is_ident("module") {
             attr.parse_nested_meta(|meta| {
@@ -234,10 +239,19 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                     handle_method = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("teardown") {
                     teardown_method = Some(meta.value()?.parse()?);
+                } else if meta.path.is_ident("kind") {
+                    let value: Ident = meta.value()?.parse()?;
+                    if !["basic", "tf", "hardware"].contains(&value.to_string().as_str()) {
+                        return Err(syn::Error::new_spanned(
+                            &value,
+                            "`kind` is one of `basic`, `tf` or `hardware`",
+                        ));
+                    }
+                    kind = Some(value);
                 } else {
                     return Err(meta.error(
                         "unrecognized #[module] argument; expected `setup = ...`, \
-                         `handle = ...` or `teardown = ...`",
+                         `handle = ...`, `teardown = ...` or `kind = ...`",
                     ));
                 }
                 Ok(())
@@ -247,6 +261,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     let mut classified: Vec<ClassifiedField> = Vec::new();
     let mut config_seen: Option<&Ident> = None;
+    let mut tf_handler_seen: Option<&Ident> = None;
 
     for field in fields {
         let name = field.ident.as_ref().expect("named field has an identifier");
@@ -262,12 +277,43 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             }
             config_seen = Some(name);
         }
+        // Tf ports share one receiver, so two handlers would split the messages.
+        if matches!(kind, FieldKind::Tf { handler: Some(_) }) {
+            if let Some(prev) = tf_handler_seen {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    format!(
+                        "multiple #[tf(handler = ...)] fields (previous: `{prev}`); at most one is allowed"
+                    ),
+                ));
+            }
+            tf_handler_seen = Some(name);
+        }
         classified.push(ClassifiedField {
             name,
             ty: &field.ty,
             kind,
         });
     }
+
+    let kind_name = kind.as_ref().map_or("basic".to_string(), Ident::to_string);
+    // A basic module has no declared frames to hand out.
+    if let Some(f) = classified
+        .iter()
+        .find(|f| matches!(f.kind, FieldKind::Frames))
+    {
+        if kind_name == "basic" {
+            return Err(syn::Error::new_spanned(
+                f.name,
+                "a #[frames] field needs `#[module(kind = tf)]` or `#[module(kind = hardware)]`",
+            ));
+        }
+    }
+    let kind_variant = match kind_name.as_str() {
+        "tf" => quote!(Tf),
+        "hardware" => quote!(Hardware),
+        _ => quote!(Basic),
+    };
 
     let config_type: Type = classified
         .iter()
@@ -294,7 +340,11 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                 quote!(#name: builder.io(#name_str, #decode, #encode))
             }
             FieldKind::Config => quote!(#name: config),
-            FieldKind::Tf => quote!(#name: builder.tf()),
+            FieldKind::Tf { handler } => match handler {
+                Some(_) => quote!(#name: builder.tf_with_handler()),
+                None => quote!(#name: builder.tf()),
+            },
+            FieldKind::Frames => quote!(#name: builder.frames()),
             FieldKind::State => quote!(#name: ::core::default::Default::default()),
         }
     });
@@ -306,6 +356,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             FieldKind::Input { handler, .. } | FieldKind::Io { handler, .. } => {
                 Some((f.name, handler))
             }
+            FieldKind::Tf { handler } => handler.as_ref().map(|h| (f.name, h)),
             _ => None,
         })
         .collect();
@@ -357,6 +408,8 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
     Ok(quote! {
         impl ::dimos_module::Module for #struct_name {
             type Config = #config_type;
+
+            const KIND: ::dimos_module::ModuleKind = ::dimos_module::ModuleKind::#kind_variant;
 
             fn build(
                 builder: &mut ::dimos_module::Builder,
@@ -464,7 +517,26 @@ fn classify_field(field: &Field, name: &Ident) -> syn::Result<FieldKind> {
             if found.is_some() {
                 return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
             }
-            found = Some(FieldKind::Tf);
+            let mut handler: Option<Ident> = None;
+            // A bare `#[tf]` has no arguments to walk.
+            if !matches!(attr.meta, syn::Meta::Path(_)) {
+                attr.parse_nested_meta(|meta| {
+                    if meta.path.is_ident("handler") {
+                        handler = Some(meta.value()?.parse()?);
+                    } else {
+                        return Err(
+                            meta.error("unrecognized #[tf] argument; expected `handler = ...`")
+                        );
+                    }
+                    Ok(())
+                })?;
+            }
+            found = Some(FieldKind::Tf { handler });
+        } else if path.is_ident("frames") {
+            if found.is_some() {
+                return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
+            }
+            found = Some(FieldKind::Frames);
         }
     }
 
