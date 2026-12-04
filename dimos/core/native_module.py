@@ -57,7 +57,7 @@ from typing import IO, TYPE_CHECKING, Any, ParamSpec, cast
 
 from pydantic import Field, model_validator
 
-from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT, MODULE_REGISTRATION_KIND, REGISTER_CHANNEL
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
@@ -479,15 +479,15 @@ class NativeModule(Module):
         self._prepare_native()
         topics = self._collect_topics()
         # Heard before the spawn, so the process cannot register before anyone listens.
-        register = make_transport("core/register")
+        register = make_transport(REGISTER_CHANNEL)
         registrations: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._registrations = registrations
         self._registered = False
 
         def heard(registration: dict[str, Any]) -> None:
-            # Every registration shares core/register; keep only this module's.
+            # Every registration shares REGISTER_CHANNEL; keep only this module's.
             if (
-                registration.get("kind") == "module"
+                registration.get("kind") == MODULE_REGISTRATION_KIND
                 and registration.get("name") == self._rpc_address
             ):
                 registrations.put(registration)
