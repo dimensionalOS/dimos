@@ -114,8 +114,20 @@ class R1ProJoylo(Module):
             if joint.name in UPPER:
                 assert joint.lower is not None and joint.upper is not None
                 limits[joint.name] = (joint.lower, joint.upper)
+        fine = None
+        if len(self.config.enabled_sides) == 2 and not self.config.arm_only:
+            # Imported here: the coordinator module imports this one.
+            from dimos.robot.galaxea.r1pro.config import R1PRO_CONTROL_MODEL
+            from dimos.robot.galaxea.r1pro.fine_ee import FineEE
+            from dimos.robot.galaxea.r1pro.teleop_coordinator import shared_teleop_tasks
+
+            tasks = shared_teleop_tasks(
+                dict.fromkeys(UPPER, 1.0), command_model=R1PRO_CONTROL_MODEL
+            )
+            ik = next(task for task in tasks if task.type == "teleop_ik")
+            fine = FineEE(ik.params["robot_model"])
         with self._guard:
-            self._controller = JoyloController(limits, self.config)
+            self._controller = JoyloController(limits, self.config, fine)
             self._logged_pause_count = 0
             self._stamps = dict.fromkeys(self._stamps, -math.inf)
             self._feedback.clear()
@@ -271,6 +283,7 @@ class R1ProJoylo(Module):
                 # Left and right; both stay on while "recovering" holds motion for a late input.
                 "arm_following": c.following.copy() if c else [False, False],
                 "chassis_torso_on": c.chassis_torso_on if c else False,
+                "mode": c.mode if c else "leader",
                 "arm_source": c.arm_source if c else "leader",
                 "recovering": c.recovery_deadline is not None if c else False,
                 "hold_count": c.hold_count if c else 0,
