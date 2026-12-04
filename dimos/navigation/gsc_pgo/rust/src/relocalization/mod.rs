@@ -703,8 +703,35 @@ impl GscPgo {
             }
             // every chosen fit or tag wrong at once is the only way an agreeing set of separated ones places it wrongly
             let wrong = wrong_of(&chosen);
+            // the placement must be sure enough to close loops with: at every chosen item, its sd (with the live drift
+            // from the seed's source) within the closure search radius, as a closure's degeneracy gate asks of a fit
+            let premap_point = |i: usize| -> [f64; 2] {
+                if i < count_fits {
+                    fits[i].premap_xy
+                } else {
+                    let tag = &tags[i - count_fits];
+                    [tag.premap[0], tag.premap[1]]
+                }
+            };
+            let sure = || {
+                chosen.iter().all(|&c| {
+                    let covariance = hypothesis.position_covariance_at(premap_point(c));
+                    let drift = xy_block(&drift(hypothesis.source, source(c)).1);
+                    placement::weakest_sd(&[
+                        [
+                            covariance[0][0] + drift[0][0],
+                            covariance[0][1] + drift[0][1],
+                        ],
+                        [
+                            covariance[1][0] + drift[1][0],
+                            covariance[1][1] + drift[1][1],
+                        ],
+                    ]) <= self.config.closure_search_radius
+                })
+            };
             if chosen.len() >= 2
                 && wrong <= 1.0 - probability
+                && sure()
                 && best.as_ref().is_none_or(|(w, ..)| wrong < *w)
             {
                 let placement = if from_fit {
@@ -802,6 +829,11 @@ impl GscPgo {
             look_alikes,
         );
         let passed = odds >= 0.0;
+        // logged and kept: the confidence after its look-alikes and its yank (the posterior odds), not the bare fit's
+        let fit = CrossMapFit {
+            confidence: 1.0 - (-odds.max(0.0)).exp(),
+            ..fit
+        };
         let relocalization = self.relocalization.as_mut().expect("premap");
         relocalization.events.push(RelocalizationEvent {
             time,

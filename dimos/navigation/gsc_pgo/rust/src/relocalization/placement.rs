@@ -208,7 +208,7 @@ pub struct Hypothesis {
     pub source: usize,
 }
 
-type Mat2 = [[f64; 2]; 2];
+pub type Mat2 = [[f64; 2]; 2];
 
 fn add2(a: &Mat2, b: &Mat2) -> Mat2 {
     std::array::from_fn(|i| std::array::from_fn(|j| a[i][j] + b[i][j]))
@@ -311,6 +311,21 @@ impl Hypothesis {
             [[-moved[1], 1.0, 0.0], [moved[0], 0.0, 1.0]],
         )
     }
+    /// The covariance (xy, m²) of where it puts premap point `p`.
+    pub fn position_covariance_at(&self, p: [f64; 2]) -> Mat2 {
+        let (_, jacobian) = self.place(p);
+        std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                (0..3)
+                    .map(|a| {
+                        (0..3)
+                            .map(|b| jacobian[i][a] * self.covariance[a][b] * jacobian[j][b])
+                            .sum::<f64>()
+                    })
+                    .sum()
+            })
+        })
+    }
     /// The squared Mahalanobis length of a tag's disagreement (its premap position placed vs its live one), 2 dof.
     pub fn tag_squared(&self, tag: &TagMatch, drift: &(f64, Mat3)) -> f64 {
         let (placed, jacobian) = self.place([tag.premap[0], tag.premap[1]]);
@@ -380,6 +395,16 @@ impl Hypothesis {
             [self.at[0] - moved[0], self.at[1] - moved[1], z_offset],
         )
     }
+}
+
+/// The sd (m) along a 2x2 covariance's weakest direction.
+pub fn weakest_sd(covariance: &Mat2) -> f64 {
+    let half_trace = (covariance[0][0] + covariance[1][1]) / 2.0;
+    let gap = (((covariance[0][0] - covariance[1][1]) / 2.0).powi(2)
+        + covariance[0][1] * covariance[1][0])
+        .max(0.0)
+        .sqrt();
+    (half_trace + gap).max(0.0).sqrt()
 }
 
 /// J Σ Jᵀ for 3x3 matrices.
