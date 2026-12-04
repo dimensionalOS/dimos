@@ -67,6 +67,10 @@ pub(crate) struct Args {
     pub(crate) until_s: f64,
     /// `--stationary-tail-s <s>`: after the last scan the robot stands still for s seconds (lockstep only); no finish().
     pub(crate) stationary_tail_s: f64,
+    /// `--keyframe-clouds <path>`: write every keyframe's cloud there (and the scan context config at `<path>.json`) for `scan-context-offline`.
+    pub(crate) keyframe_clouds: Option<PathBuf>,
+    /// `--closure-candidates <path>`: take closure candidates from that `scan-context-offline` file (`closure_candidates = external`).
+    pub(crate) closure_candidates: Option<PathBuf>,
     /// `--neighbour-fits`: also write every keyframe's fit onto the one before it (diagnostics) to neighbour_fits.jsonl.
     pub(crate) neighbour_fits: bool,
 }
@@ -85,6 +89,8 @@ pub(crate) fn parse_args() -> Result<Args, String> {
     let mut until_s = f64::INFINITY;
     let mut stationary_tail_s = 0.0;
     let mut neighbour_fits = false;
+    let mut keyframe_clouds = None;
+    let mut closure_candidates = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -102,6 +108,8 @@ pub(crate) fn parse_args() -> Result<Args, String> {
             "--stationary-tail-s" => {
                 stationary_tail_s = value()?.parse().map_err(|e| format!("{e}"))?
             }
+            "--keyframe-clouds" => keyframe_clouds = Some(PathBuf::from(value()?)),
+            "--closure-candidates" => closure_candidates = Some(PathBuf::from(value()?)),
             "--world-positions" => world_positions = Some(PathBuf::from(value()?)),
             "--landmark-sightings" => landmark_sightings = Some(PathBuf::from(value()?)),
             "--icp-cache-record" => {
@@ -134,6 +142,8 @@ pub(crate) fn parse_args() -> Result<Args, String> {
         until_s,
         stationary_tail_s,
         neighbour_fits,
+        keyframe_clouds,
+        closure_candidates,
     })
 }
 

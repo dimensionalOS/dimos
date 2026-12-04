@@ -19,7 +19,7 @@ use std::sync::{Arc, Condvar};
 
 use dimos_gsc_pgo::gsc_pgo::{GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
-use dimos_gsc_pgo::publish::{build_closure_edge_records, build_odometry};
+use dimos_gsc_pgo::publish::{build_closure_edge_records, build_odometry, build_xyz_cloud};
 use dimos_module::nalgebra::{Isometry3, Matrix3, Rotation3, Translation3, UnitQuaternion};
 use dimos_module::{Output, Tf, Transform};
 use lcm_msgs::nav_msgs::Odometry;
@@ -38,6 +38,8 @@ pub(crate) struct Worker {
     pub(crate) tf: Tf,
     pub(crate) pose_graph: Output<PointCloud2>,
     pub(crate) new_keyframe: Output<PointCloud2>,
+    pub(crate) keyframe_cloud: Output<PointCloud2>,
+    pub(crate) pressure: Output<std_msgs::Float32>,
     pub(crate) loop_closure_event: Output<PointCloud2>,
     pub(crate) closure_edges: Output<PointCloud2>,
     pub(crate) debug_log: Output<std_msgs::String>,
@@ -131,6 +133,15 @@ impl Worker {
                     self.log_solve(&pgo, last_time);
                 }
             }
+            // closure candidates are proposed from as soon as their query is complete, not at the next keyframe
+            let candidates =
+                std::mem::take(&mut self.state.lock().expect("state").closure_candidates);
+            if !candidates.is_empty() {
+                for candidate in candidates {
+                    pgo.add_closure_candidate(candidate);
+                }
+                pgo.step_closure_candidates();
+            }
             if std::mem::take(&mut self.state.lock().expect("state").pose_graph_requested) {
                 let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
                 publisher.send(&pgo, true, last_time);
@@ -150,6 +161,7 @@ impl Worker {
                     && !state.work_finished
                     && state.world_fixes.is_empty()
                     && state.landmark_factors.is_empty()
+                    && state.closure_candidates.is_empty()
                     && !state.pose_graph_requested
                 {
                     drop(self.wake.wait(state).expect("state"));
@@ -163,6 +175,11 @@ impl Worker {
             if let Some((scan, overlap)) = pgo.pressure() {
                 if scan != pressure_sent {
                     pressure_sent = scan;
+                    // what a place-recognition module sizes its look-alike walks by
+                    let pressure = std_msgs::Float32 {
+                        data: overlap.unresolved_loop_probability as f32,
+                    };
+                    self.publish(&self.pressure, &pressure, "pressure");
                     self.log(
                         "pressure",
                         cur_time,
@@ -190,6 +207,11 @@ impl Worker {
                 continue;
             }
 
+            if let Some(cloud) = pgo.newest_keyframe_cloud() {
+                let pose = &cloud_with_pose.pose;
+                let msg = build_xyz_cloud(cloud, pose.sec, pose.nsec, &body_frame);
+                self.publish(&self.keyframe_cloud, &msg, "keyframe_cloud");
+            }
             pgo.step_closure_search(false);
             let moved = pgo.update();
             publisher.send(&pgo, false, cur_time);

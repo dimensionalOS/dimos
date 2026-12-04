@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Lidar loop closure (Rust): Scan Context++ place recognition, gated ICP, and a background GNC pose graph solve.
+"""Lidar loop closure (Rust): Scan Context place recognition (in process, or closure candidates from a module), gated ICP, and a background GNC pose graph solve.
 
 Takes only lidar scans and tf: each scan is posed by odom_frame -> body_frame and its points put in body_frame, both from
 tf at the scan's stamp, so a scan may be in any frame (sensor, body, or a fixed one like world).
@@ -27,10 +27,12 @@ from pydantic import Field, model_validator
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
+from dimos.msgs.gsc_msgs.ClosureCandidate import ClosureCandidate
 from dimos.msgs.gsc_msgs.LocationConstraint import LocationConstraint
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Bool import Bool
+from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
@@ -205,6 +207,9 @@ class PGOConfig(NativeModuleConfig):
     odometry_error_estimate_trace_probes: int = 32
     # "scan_context" = place recognition proposes closures; "inputs_only" = odometry plus external inputs (landmarks seed ICP)
     closure_sources: str = "scan_context"
+    # "internal" = scan context runs in process; "external" = closure candidates come in on closure_candidate (the
+    # scan_context module, fed keyframe_cloud; its config must match the scan_context_* fields here)
+    closure_candidates: str = "internal"
     # with inputs_only: run that landmark-seeded ICP closure (false = landmarks and world positions alone)
     landmark_closure_icp: bool = True
     # 2D graph: x, y, yaw only (z, roll, pitch held at 0, clouds levelled), for ground robots
@@ -271,6 +276,8 @@ class GscPGO(NativeModule):
     coordinate_factor: In[Odometry]
     # optional: landmark sightings (AprilTags); a repeated constraint_instance_id replaces that sighting
     landmark_factor: In[LocationConstraint]
+    # with closure_candidates = "external": a place-recognition source's matches per keyframe (the scan_context module)
+    closure_candidate: In[ClosureCandidate]
     # optional: any message asks for one pose_graph publish (for rendering); pose_graph is not sent otherwise
     pose_graph_request: In[Bool]
     corrected_odometry: Out[Odometry]
@@ -280,6 +287,10 @@ class GscPGO(NativeModule):
     pose_graph: Out[PointCloud2]
     # per new keyframe: x, y, z, node_id, ts, qx, qy, qz, qw (raw odometry pose), then its scans' bounding box min/max xyz
     new_keyframe: Out[PointCloud2]
+    # per new keyframe: its cloud in body_frame as it arrived, stamped with its time (what place recognition indexes)
+    keyframe_cloud: Out[PointCloud2]
+    # the loop-overlap pressure (unresolved-loop probability) each time it changes; scan_context sizes its look-alike walks by it
+    pressure: Out[Float32]
     # per solve that moved keyframes: each pre pose, delta (post = delta * pre), version, closed_with (u32::MAX = none)
     loop_closure_event: Out[PointCloud2]
     # closure candidate lifecycle events as packed records, for drawing closure edges

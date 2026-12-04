@@ -14,7 +14,6 @@
 
 //! O(1)-snapshot stores for off-scan-thread jobs: lock-free `Appended<T>`, and `KeyFrames`/`Closures` with solved data as an `Arc`.
 
-use crate::candidates::similarity_discovery::Descriptor;
 use crate::gsc_pgo::{CommittedClosure, KeyPoseWithCloud};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::PointCloud;
@@ -115,7 +114,7 @@ impl<T> std::ops::Index<usize> for Appended<T> {
     }
 }
 
-/// What a keyframe never changes after it is made, except that graph simplification may drop its cloud and descriptor.
+/// What a keyframe never changes after it is made, except that graph simplification may drop its cloud.
 pub struct KeyFixed {
     pub rotation_local: Mat3,
     pub translation_local: Vec3,
@@ -127,10 +126,9 @@ pub struct KeyFixed {
     removed_at: AtomicU64,
 }
 
-/// A keyframe's memory-heavy parts: its body-frame cloud and scan-context descriptor.
+/// A keyframe's memory-heavy part: its body-frame cloud.
 struct Heavy {
     body_cloud: Option<Arc<PointCloud>>,
-    descriptor: Arc<Descriptor>,
 }
 
 impl KeyFixed {
@@ -139,17 +137,13 @@ impl KeyFixed {
         translation_local: Vec3,
         time: f64,
         body_cloud: Option<Arc<PointCloud>>,
-        descriptor: Arc<Descriptor>,
     ) -> KeyFixed {
         KeyFixed {
             rotation_local,
             translation_local,
             time,
             scan_box: EMPTY_BOX,
-            heavy: Mutex::new(Heavy {
-                body_cloud,
-                descriptor,
-            }),
+            heavy: Mutex::new(Heavy { body_cloud }),
             removed_at: AtomicU64::new(u64::MAX),
         }
     }
@@ -251,7 +245,7 @@ impl KeyFrames {
             body_cloud: self.body_cloud(k),
         }
     }
-    /// Whether keyframe `k` was simplified away as this snapshot sees it (its cloud and descriptor gone).
+    /// Whether keyframe `k` was simplified away as this snapshot sees it (its cloud gone).
     pub fn is_removed(&self, k: usize) -> bool {
         self.fixed.get(k).removed_at.load(Ordering::Acquire) <= self.removals
     }
@@ -262,13 +256,6 @@ impl KeyFrames {
         }
         self.fixed.get(k).heavy.lock().unwrap().body_cloud.clone()
     }
-    /// Keyframe `k`'s scan-context descriptor; empty without a cloud or once simplified away (as this snapshot sees it).
-    pub fn descriptor(&self, k: usize) -> Arc<Descriptor> {
-        if self.is_removed(k) {
-            return Arc::new(Descriptor::empty());
-        }
-        self.fixed.get(k).heavy.lock().unwrap().descriptor.clone()
-    }
     /// Simplify keyframe `k` away from newer snapshots; returns the guard older snapshots hold (`release` it once no one else does).
     pub(crate) fn remove(&mut self, k: usize) -> Arc<()> {
         self.removals += 1;
@@ -278,11 +265,10 @@ impl KeyFrames {
             .store(self.removals, Ordering::Release);
         std::mem::replace(&mut self.guard, Arc::new(()))
     }
-    /// Free a removed keyframe's cloud and descriptor (no snapshot that could read them is left).
+    /// Free a removed keyframe's cloud (no snapshot that could read it is left).
     pub(crate) fn release(&self, k: usize) {
         let mut heavy = self.fixed.get(k).heavy.lock().unwrap();
         heavy.body_cloud = None;
-        heavy.descriptor = Arc::new(Descriptor::empty());
     }
     pub fn last(&self) -> Option<KeyPoseWithCloud> {
         self.len().checked_sub(1).map(|k| self.get(k))

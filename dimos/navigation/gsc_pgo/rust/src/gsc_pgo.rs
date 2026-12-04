@@ -34,14 +34,14 @@
 //!
 //! `state` holds `GscPgo`'s fields, `config` its tunables, `diagnostics` what it records.
 
-use crate::candidates::similarity_discovery;
 use crate::mat3;
 
 pub use crate::candidates::proposal::ClosureProposal;
 pub use crate::closure_check::{ClosureSearch, ClosureSearchResult, SearchStage};
 pub use crate::closures::CommittedClosure;
 pub use crate::config::{
-    ClosureSources, Config, DeterministicConfig, Mode, OdometryErrorEstimateTable, RobotCalibration,
+    ClosureCandidates, ClosureSources, Config, DeterministicConfig, Mode,
+    OdometryErrorEstimateTable, RobotCalibration,
 };
 pub use crate::diagnostics::{
     ClosureCandidateDiag, ClosureEdgeEvent, ClosureEdgeState, ClosureLatency,
@@ -56,17 +56,14 @@ impl GscPgo {
         if let Err(e) = config.validate() {
             panic!("gsc_pgo config: {e}");
         }
-        let scan_context_config = similarity_discovery::Config {
-            n_rings: config.scan_context_num_rings.max(0) as usize,
-            n_sectors: config.scan_context_num_sectors.max(0) as usize,
-            max_range_m: config.scan_context_max_range_m,
-            candidate_top_k: config.scan_context_top_k.max(0) as usize,
-            match_threshold: config.scan_context_match_threshold,
-            lidar_height_m: config.scan_context_lidar_height_m,
-        };
+        // in process, every keyframe joins the scan context index; external candidates need none
+        let in_process = config.closure_candidates == ClosureCandidates::Internal
+            && config.closure_sources == ClosureSources::ScanContext;
+        let scan_context_index = in_process
+            .then(|| dimos_scan_context::index::ScanContextIndex::new(config.scan_context()));
         GscPgo {
             config,
-            scan_context_config,
+            scan_context_index,
             rotation_offset: mat3::identity(),
             ..Default::default()
         }
@@ -91,7 +88,7 @@ impl GscPgo {
         if let Some(cloud) = &cloud_with_pose.cloud {
             self.note_scan_box(cloud, &cloud_with_pose.pose);
         }
-        // 1. keyframe trigger, dedup of re-sent points, aggregation; a keyframe stores its cloud and descriptor
+        // 1. keyframe trigger, dedup of re-sent points, aggregation; a keyframe stores its cloud (and joins the scan context index)
         let due = self.is_key_pose(pose);
         let cloud = self.fresh_cloud(cloud_with_pose, tilt.as_ref());
         let (keyframe, cloud) = self.gather(pose, cloud, due);

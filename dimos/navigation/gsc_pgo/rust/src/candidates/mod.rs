@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 2, finding candidates: a keyframe's place match or a re-seen landmark becomes a proposal for a search job.
+//! Stage 2, finding candidates: a keyframe's place match (closure candidates) or a re-seen landmark becomes a proposal for a search job.
 
 pub mod landmark_proposal;
+pub mod place_matches;
 pub mod proposal;
-pub mod similarity_discovery;

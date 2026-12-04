@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 use crate::candidates::landmark_proposal::PlacedSighting;
 use crate::candidates::proposal::ClosureProposal;
-use crate::candidates::similarity_discovery;
 use crate::closure_check::connection_fit::IcpResult;
 use crate::config::Config;
 use crate::diagnostics::ClosureCandidateDiag;
@@ -49,8 +48,8 @@ pub struct ClosureSearch {
     pub(crate) target_idx: usize,
     pub(crate) init_rotation: Mat3,
     pub(crate) init_translation: Vec3,
-    pub(crate) scan_context_config: similarity_discovery::Config,
-    pub(crate) ranked: Vec<(f32, usize)>,
+    /// The source's matches the look-alike count walks.
+    pub(crate) look_alikes: crate::candidates::place_matches::LookAlikeMatches,
     /// Every closure the solve has judged: its yank_stdevs when committed, and whether the solve kept it.
     pub(crate) judged_yanks: Vec<(f64, bool)>,
     /// Snapshots the search's setup (`prepare`) reads: committed closures, keyframe reach, odometry error estimate, solved relative covariances.
@@ -390,7 +389,7 @@ impl ClosureSearch {
     }
     /// Half the yaw a scan-context seed can be off by: half a sector, at most a quarter turn.
     fn seed_half_sector(&self) -> f64 {
-        (std::f64::consts::PI / self.scan_context_config.n_sectors as f64)
+        (std::f64::consts::PI / self.config.scan_context_num_sectors.max(0) as f64)
             .min(std::f64::consts::FRAC_PI_2)
     }
     /// A yank-gate rejection; with `closure_commonality` on it keeps its measurement so commonality can still use it.
@@ -544,7 +543,7 @@ impl GscPgo {
             let diag = &mut search.diag;
             diag.cost_begin_s = seconds;
             diag.map_keyframes = search.key_poses.len();
-            diag.scan_context_candidates = search.ranked.len();
+            diag.scan_context_candidates = search.look_alikes.ranked();
         }
         search
     }
@@ -552,26 +551,19 @@ impl GscPgo {
         let ClosureProposal {
             diag,
             target_idx,
-            sector_shift,
-            ranked,
+            seed_yaw,
+            look_alikes,
             landmark_pair,
             ..
         } = self.waiting_proposal.take()?;
         let mut diag = diag;
-        diag.pressure = self
-            .pressure
-            .map_or(0.0, |(_, overlap)| overlap.unresolved_loop_probability);
+        diag.pressure = self.look_alike_pressure();
         diag.learned_odometry_error_estimate = self.learned_odometry_error_estimate();
         diag.odometry_error_estimate_gate = self.odometry_error_estimate();
         let source_position = self.key_poses.position(diag.source_id);
         let target_position = self.key_poses.position(target_idx);
-        // ICP seeds the source at the target's position turned by the scan-context yaw (after long drift its own position wouldn't overlap)
-        let yaw = if sector_shift != 0 {
-            similarity_discovery::yaw_from_shift(sector_shift, self.scan_context_config.n_sectors)
-        } else {
-            0.0
-        };
-        let mut init_rotation = mat3::rot_z(yaw);
+        // ICP seeds the source at the target's position turned by the candidate's yaw (after long drift its own position wouldn't overlap)
+        let mut init_rotation = mat3::rot_z(seed_yaw);
         let mut init_translation = mat3::sub(
             &target_position,
             &mat3::mat_vec(&init_rotation, &source_position),
@@ -615,8 +607,7 @@ impl GscPgo {
             target_idx,
             init_rotation,
             init_translation,
-            scan_context_config: self.scan_context_config,
-            ranked,
+            look_alikes,
             judged_yanks: Vec::new(),
             icp_cache: self.icp_cache.clone(),
             keyframe_clouds: self.keyframe_clouds.clone(),

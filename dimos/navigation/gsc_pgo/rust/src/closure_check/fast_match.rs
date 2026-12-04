@@ -14,7 +14,6 @@
 
 //! Stage 3's fast match: single-scan ICP and gates decide a clear pass or fail; one inside the uncertainty range goes to the extension.
 
-use crate::candidates::similarity_discovery;
 use crate::closure_check::connection_fit::{dump_icp, noise_and_spacing, IcpParams};
 use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult, SearchStage};
 use crate::extension::PendingExtension;
@@ -308,11 +307,6 @@ impl ClosureSearch {
 
         self.score_candidate(&mut diag);
         diag.keep_rate = self.keep_rate(diag.yank_stdevs);
-        // stage 4b, look-alike places: top_k / (1 - pressure) candidates are needed to meet top_k that are not this place
-        let cap = (self.scan_context_config.candidate_top_k as f64 / (1.0 - diag.pressure))
-            .ceil()
-            .min(usize::MAX as f64) as usize;
-        let mut look_alikes = similarity_discovery::LookAlikes::new(self.ranked.clone(), cap);
         let base = self.required_evidence(&diag);
         let mut error_estimate_sums: Option<Vec<crate::loop_overlap::Sums>> = None;
         let evidence = -(1.0 - diag.confidence).ln();
@@ -347,8 +341,7 @@ impl ClosureSearch {
             return SearchStage::Done(self.yank_rejected(diag, timing, &icp));
         }
         // a pass stands only with no look-alike place; else the extension weighs each look-alike's own fit
-        let look_alike_seeds =
-            self.look_alike_seeds(&mut diag, &mut look_alikes, &mut error_estimate_sums);
+        let look_alike_seeds = self.look_alike_seeds(&mut diag, &mut error_estimate_sums);
         // inside the uncertainty range the extension decides (`PendingExtension::extend`, the verification stage)
         if ratio < high || !look_alike_seeds.is_empty() {
             diag.promise = ratio;

@@ -16,7 +16,6 @@
 
 use std::sync::Arc;
 
-use crate::candidates::similarity_discovery;
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{transform_cloud, voxel_downsample, PointCloud};
 use crate::state::GscPgo;
@@ -251,45 +250,25 @@ impl GscPgo {
         };
         // how far this keyframe's scan reaches, for loop_overlap's sensor range
         if let Some(stored) = &stored {
-            let reach = similarity_discovery::auto_max_range(stored, self.config.scan_reach_share);
+            let reach = dimos_scan_context::descriptor::auto_max_range(
+                stored,
+                self.config.scan_reach_share,
+            );
             if reach > 0.0 {
                 self.keyframe_reach.0 += reach;
                 self.keyframe_reach.1 += 1;
             }
         }
-        // scan context descriptor and ring key (empty without a cloud); a non-positive max range is set once from the first cloud
-        if let Some(cloud) = &cloud {
-            if self.scan_context_config.max_range_m <= 0.0 {
-                let auto_range =
-                    similarity_discovery::auto_max_range(cloud, self.config.scan_reach_share);
-                if auto_range > 0.0 {
-                    self.scan_context_config.max_range_m = auto_range;
-                    eprintln!(
-                        "scan-context: auto ring range = {auto_range:.2} m (from cloud extent)"
-                    );
-                }
-            }
+        // the cloud as it arrived is what place recognition indexes: in process, or by a module from `keyframe_cloud`
+        if let Some(index) = &mut self.scan_context_index {
+            index.add_keyframe(cloud.as_deref().map(|cloud| &cloud[..]));
         }
-        let descriptor = match &cloud {
-            Some(cloud) if self.scan_context_config.max_range_m > 0.0 => {
-                similarity_discovery::make_descriptor(cloud, &self.scan_context_config)
-            }
-            _ => similarity_discovery::Descriptor::empty(),
-        };
-        // an empty descriptor's ring key is empty too
-        self.scan_context_ring_keys
-            .push(similarity_discovery::make_ring_key(&descriptor));
+        self.newest_keyframe_cloud = cloud;
         // placed by the current correction (`KeyFrames::global` rides it on the odometry pose when read)
         let scan_box = self.take_scan_box(pose);
         self.key_poses.push(
-            crate::store::KeyFixed::new(
-                pose.rotation,
-                pose.translation,
-                pose.second,
-                stored,
-                Arc::new(descriptor),
-            )
-            .with_scan_box(scan_box),
+            crate::store::KeyFixed::new(pose.rotation, pose.translation, pose.second, stored)
+                .with_scan_box(scan_box),
         );
         self.simplify_step();
     }

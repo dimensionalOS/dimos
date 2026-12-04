@@ -18,6 +18,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
+use dimos_gsc_pgo::closure_candidate::ClosureCandidate;
 use dimos_gsc_pgo::gsc_pgo::CloudWithPose;
 use dimos_gsc_pgo::location_constraint::LocationConstraint;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
@@ -78,6 +79,8 @@ struct SharedState {
     landmark_names: Vec<String>,
     /// Sighting ids (`constraint_instance_id`); index = id in the pose graph.
     sighting_names: Vec<String>,
+    /// Closure candidates (`closure_candidates = external`) not yet handed to the pose graph.
+    closure_candidates: Vec<ClosureCandidate>,
     /// Reject out-of-order scans.
     last_scan_time: f64,
     /// Scans waiting for tf, oldest first.
@@ -116,6 +119,10 @@ struct GscPgoModule {
     #[input(decode = LocationConstraint::decode, handler = on_landmark_factor)]
     landmark_factor: Input<LocationConstraint>,
 
+    // a place-recognition source's match for a keyframe (`closure_candidates = external`), proposed from once its query is complete
+    #[input(decode = ClosureCandidate::decode, handler = on_closure_candidate)]
+    closure_candidate: Input<ClosureCandidate>,
+
     // any message asks for one pose_graph publish (for rendering); pose_graph is not sent otherwise
     #[input(decode = std_msgs::Bool::decode, handler = on_pose_graph_request)]
     pose_graph_request: Input<std_msgs::Bool>,
@@ -133,6 +140,15 @@ struct GscPgoModule {
     // once per keyframe: its raw odometry pose and the box around every scan since the previous keyframe
     #[output(encode = PointCloud2::encode)]
     new_keyframe: Output<PointCloud2>,
+
+    // once per keyframe: its cloud in the body frame as it arrived (stamped with the keyframe's time), for place recognition
+    #[output(encode = PointCloud2::encode)]
+    keyframe_cloud: Output<PointCloud2>,
+
+    // the loop-overlap pressure (unresolved-loop probability) each time it changes: a place-recognition module walks
+    // top_k / (1 - pressure) look-alike ranks deep, as deep as the look-alike count reads
+    #[output(encode = std_msgs::Float32::encode)]
+    pressure: Output<std_msgs::Float32>,
 
     // per keyframe when a solve moved any: its pose before, the delta, the event's version and closed_with
     #[output(encode = PointCloud2::encode)]
@@ -172,6 +188,8 @@ impl GscPgoModule {
             corrected_odometry: self.corrected_odometry.clone(),
             pose_graph: self.pose_graph.clone(),
             new_keyframe: self.new_keyframe.clone(),
+            keyframe_cloud: self.keyframe_cloud.clone(),
+            pressure: self.pressure.clone(),
             loop_closure_event: self.loop_closure_event.clone(),
             closure_edges: self.closure_edges.clone(),
             debug_log: self.debug_log.clone(),
@@ -218,6 +236,15 @@ impl GscPgoModule {
                 Err(e) => error!(error = %e, "joining the PGO worker thread failed"),
             }
         }
+    }
+
+    async fn on_closure_candidate(&mut self, msg: ClosureCandidate) {
+        self.state
+            .lock()
+            .expect("state")
+            .closure_candidates
+            .push(msg);
+        self.wake.notify_one();
     }
 
     async fn on_pose_graph_request(&mut self, _msg: std_msgs::Bool) {
