@@ -397,13 +397,8 @@ def test_install_runs_the_shipped_variant_of_a_module(
         assert config.resolve_paths() == (str(exe.parent), str(exe))
 
 
-def _launch(
-    monkeypatch,
-    transport: TransportBackend,
-    module_cls: type[NativeModule] = StubBuildModule,
-    **config_kwargs: Any,
-) -> dict[str, Any]:
-    """The launch line the native subprocess would get, without spawning it."""
+def _offline(monkeypatch, transport: TransportBackend) -> None:
+    """Global config and RPC set so a module can be built and serialized without a network."""
 
     def unexpected_open(*args, **kwargs):
         raise AssertionError("Serializing native configuration must not open a Zenoh session")
@@ -422,6 +417,16 @@ def _launch(
     monkeypatch.setattr(backend, "start", Mock())
     monkeypatch.setattr(backend, "serve_module_rpc", Mock())
     monkeypatch.setattr(backend, "stop", Mock())
+
+
+def _launch(
+    monkeypatch,
+    transport: TransportBackend,
+    module_cls: type[NativeModule] = StubBuildModule,
+    **config_kwargs: Any,
+) -> dict[str, Any]:
+    """The launch line the native subprocess would get, without spawning it."""
+    _offline(monkeypatch, transport)
     module = module_cls(executable=_ECHO, stdin_config=True, **config_kwargs)
     try:
         return json.loads(module._stdin_blob({}))
@@ -470,9 +475,51 @@ def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> 
     assert launch["config"] == {"some_param": 1.5}
 
 
-def test_a_tf_module_needs_the_stdin_line() -> None:
-    with pytest.raises(ValueError, match="set stdin_config"):
-        StubTfModule(executable=_ECHO)
+class _ExitedProcess:
+    """A spawned process that keeps what was written to its stdin and has already exited."""
+
+    pid = 0
+    stdout = None
+    stderr = None
+
+    def __init__(self) -> None:
+        self.written = b""
+        self.stdin = self
+
+    def write(self, data: bytes) -> None:
+        self.written += data
+
+    def close(self) -> None:
+        pass
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
+def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mocker) -> None:
+    _offline(monkeypatch, "lcm")
+    mocker.patch.object(Module, "start")
+    spawned = _ExitedProcess()
+    mocker.patch("dimos.core.native_module.subprocess.Popen", return_value=spawned)
+    module = StubTfModule(
+        executable=_ECHO,
+        stdin_config=False,
+        tf_frames_local={"body": "base_link"},
+        tf_edges=[("world", "body")],
+        tf_frames_global={"world": "world"},
+    )
+    mocker.patch.object(module, "_prepare_native")
+    module._executable = _ECHO
+    try:
+        module.start()
+        launch = json.loads(spawned.written)
+        assert launch["kind"] == "tf"
+        assert launch["tf"]["edges"] == [["world", "base_link"]]
+    finally:
+        module.stop()
 
 
 _CAMERA_USD = """#usda 1.0
@@ -493,7 +540,7 @@ def Xform "camera" {
 """
 
 
-def test_a_hardware_launch_carries_its_usd(monkeypatch) -> None:
+def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
     pytest.importorskip("pxr")
     from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
     from dimos.robot.assets.model import UsdModel
@@ -506,23 +553,33 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch) -> None:
     class Camera(NativeModule, HardwareModule):
         config: CameraConfig
 
-    # Python's HardwareModule.start would serve and publish what the process already does.
-    assert Camera.provide_hardware_files is NativeModule.provide_hardware_files
     with pytest.raises(TypeError, match="before HardwareModule"):
 
         class _Backwards(HardwareModule, NativeModule):
             config: CameraConfig
 
-    launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera")
+    launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=25.0)
     assert launch["kind"] == "hardware"
     assert launch["config"] == {"some_param": 1.5}
     hardware = launch["hardware"]
     assert hardware["usd"] == _CAMERA_USD
     assert hardware["namespace"] == "go2"
-    assert hardware["static_tf_rate_hz"] == 10.0
+    assert hardware["static_tf_rate_hz"] == 25.0
     assert hardware["tf_frames_local"] == [] and hardware["mounts"] == []
     # Each USD frame path is a role, under the namespace on tf.
     assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
+
+    # The process publishes tf_static and answers file requests, so the Python wrapper does neither.
+    camera = Camera(executable=_ECHO, instance_name="go2/camera")
+    try:
+        tf_static = mocker.patch.object(camera.tf_static, "publish")
+        requests = mocker.patch.object(camera.hardware_file_request, "subscribe")
+        camera.publish_static_tf()
+        camera.provide_hardware_files()
+        tf_static.assert_not_called()
+        requests.assert_not_called()
+    finally:
+        camera.stop()
 
 
 def test_lcm_sends_no_session_settings(monkeypatch) -> None:
