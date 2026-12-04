@@ -50,6 +50,8 @@ exclude = [
     "**/*.usda",
     # The AgX tone curve's LUT, which a camera renders through.
     "sim2/mujoco/assets/*.npz",
+    "**/*.usdc",
+    "hardware/end_effectors/unitree/dex1/assets/LICENSE.unitree",
     # orchestration workflow files (not every Cargo.toml / pyproject.toml)
     "orchestration/**/*.toml",
     "robot/**/blueprints/**/*.toml",
