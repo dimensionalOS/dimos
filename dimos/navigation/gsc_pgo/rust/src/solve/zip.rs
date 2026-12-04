@@ -122,14 +122,17 @@ impl GscPgo {
         }
         self.zip_through = committed;
         let n = self.key_poses.len();
-        // the stretch since the newest full solve, its last keyframe held where that solve put it; the old map stays put
-        let start = self.full_solved_keyframes.saturating_sub(1);
-        if start + 1 >= n
-            || !(fresh_from..committed).any(|i| {
+        // the stretch since the newest full solve or the fresh loops' newer ends, whichever is older (the closure search lags
+        // the solves, so a loop's newer end is usually already in the full solve); the keyframe before it is held
+        let newest_end = (fresh_from..committed)
+            .map(|i| {
                 let fixed = self.committed_closures.fixed(i);
-                fixed.source_id.max(fixed.target_id) > start
+                fixed.source_id.max(fixed.target_id)
             })
-        {
+            .min()
+            .unwrap_or(n);
+        let start = self.full_solved_keyframes.min(newest_end).saturating_sub(1);
+        if start + 1 >= n {
             return;
         }
         // every closure with an end in the window, none a solve rejected; an end before it is held where the map has it
