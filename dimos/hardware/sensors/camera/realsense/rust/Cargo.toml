@@ -12,7 +12,7 @@ path = "src/main.rs"
 [workspace]
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "0adb5c2b2ee3809f7cd9062f79b56c368cedd196" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "7feafe43081a2dbf8972e1466acd94594f1df7be" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 realsense-rust = "1.3"
 realsense-sys = "2.56"
