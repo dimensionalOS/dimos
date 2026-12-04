@@ -56,7 +56,7 @@ jobs:
         # portaudio19-dev supplies the headers for PyAudio. The libraries are copied into the image.
         run: |
           sudo apt-get update
-          packages=(squashfs-tools portaudio19-dev libturbojpeg)
+          packages=(squashfs-tools portaudio19-dev)
           if [[ "$(uname -m)" == x86_64 ]]; then
             packages+=(libquadmath0)
           else

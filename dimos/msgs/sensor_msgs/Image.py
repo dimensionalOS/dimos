@@ -26,11 +26,10 @@ from dimos_lcm.std_msgs.Header import Header
 import numpy as np
 import reactivex as rx
 from reactivex import operators as ops
-from turbojpeg import TJPF_BGR, TJPF_RGB
+import simplejpeg
 
 from dimos.types.timestamped import Timestamped, TimestampedBufferCollection, to_human_readable
 from dimos.utils.reactive import quality_barrier
-from dimos.utils.turbojpeg import get_turbojpeg
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -60,8 +59,8 @@ class AgentImageMessage(TypedDict):
     data: str  # Base64 encoded image data
 
 
-# Pixel layouts TurboJPEG encodes directly (to_jpeg_bytes); the rest convert.
-_TJPF_BY_FORMAT = {ImageFormat.BGR: TJPF_BGR, ImageFormat.RGB: TJPF_RGB}
+# Pixel layouts libjpeg-turbo encodes directly (to_jpeg_bytes); the rest convert.
+_JPEG_COLORSPACE_BY_FORMAT = {ImageFormat.BGR: "BGR", ImageFormat.RGB: "RGB"}
 
 
 @dataclass
@@ -559,7 +558,7 @@ class Image(Timestamped):
         )
 
     def to_jpeg_bytes(self, quality: int = 75) -> bytes:
-        """Encode this image as JPEG bytes using TurboJPEG.
+        """Encode this image as JPEG bytes using libjpeg-turbo.
 
         Args:
             quality: JPEG compression quality (0-100, default 75).
@@ -567,16 +566,19 @@ class Image(Timestamped):
         Returns:
             Raw JPEG bytes.
         """
-        # BGR and RGB go to TurboJPEG as they are (it converts to YCbCr
+        # BGR and RGB go to libjpeg-turbo as they are (it converts to YCbCr
         # itself, so the bytes match whichever of the two holds the pixels);
         # a to_rgb() round trip would copy or cvtColor every frame first.
-        pixel_format = _TJPF_BY_FORMAT.get(self.format)
-        if pixel_format is None:
-            pixel_format = TJPF_RGB
+        colorspace = _JPEG_COLORSPACE_BY_FORMAT.get(self.format)
+        if colorspace is None:
+            colorspace = "RGB"
             array = self.to_rgb().data
         else:
             array = np.ascontiguousarray(self.data)
-        return get_turbojpeg().encode(array, quality=quality, pixel_format=pixel_format)  # type: ignore[no-any-return]
+        # 4:2:2 matches the old PyTurboJPEG output; simplejpeg defaults to the slower, larger 4:4:4
+        return simplejpeg.encode_jpeg(  # type: ignore[no-any-return]
+            array, quality=quality, colorspace=colorspace, colorsubsampling="422"
+        )
 
     def lcm_jpeg_encode(self, quality: int = 75, frame_id: str | None = None) -> bytes:
         """Convert to LCM Image message with JPEG-compressed data.
@@ -633,7 +635,7 @@ class Image(Timestamped):
         if msg.encoding != "jpeg":
             raise ValueError(f"Expected JPEG encoding, got {msg.encoding}")
 
-        rgb_array = get_turbojpeg().decode(msg.data, pixel_format=TJPF_RGB)
+        rgb_array = simplejpeg.decode_jpeg(msg.data, colorspace="RGB")
 
         return cls(
             data=rgb_array,
