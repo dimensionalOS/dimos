@@ -156,6 +156,11 @@ fn run() -> Result<(), String> {
     {
         eprintln!("pgo-eval: could not cap the worker threads: {e}");
     }
+    // precomputed candidates stand in for the in-process scan context
+    if args.closure_candidates.is_some() {
+        pgo_config.closure_candidates = dimos_gsc_pgo::gsc_pgo::ClosureCandidates::External;
+    }
+    let scan_context = pgo_config.scan_context();
     let event_thresholds = (pgo_config.event_min_shift_m, pgo_config.event_min_turn_rad);
     let deterministic = pgo_config.deterministic();
     let mut pgo = GscPgo::new(pgo_config);
@@ -184,6 +189,11 @@ fn run() -> Result<(), String> {
     let mut scans_processed = 0usize;
     let mut scans_read = 0usize;
     let mut recorder = Recorder::new(args.event_dump.as_deref(), event_thresholds)?;
+    recorder.open_place_recognition(
+        args.keyframe_clouds.as_deref(),
+        args.closure_candidates.as_deref(),
+        &scan_context,
+    )?;
     let mut last_scan: Option<(CloudWithPose, f64)> = None;
     let started = Instant::now();
     let mut lidar_frame: Option<String> = None;

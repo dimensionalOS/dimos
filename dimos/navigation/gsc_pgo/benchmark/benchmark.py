@@ -22,6 +22,7 @@ then score every run against ground truth.
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,7 @@ from dimos.navigation.gsc_pgo.benchmark.score import score_run
 
 HERE = Path(__file__).resolve().parent
 CRATE = HERE.parent / "rust"
+SCAN_CONTEXT_CRATE = HERE.parent.parent / "scan_context" / "rust"
 RECORDINGS = {
     r["name"]: r for r in json.loads((HERE / "recordings.json").read_text())["recordings"]
 }
@@ -53,14 +55,14 @@ def log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-def cargo_build(crate: Path) -> Path:
-    """Build pgo-eval in `crate` (cargo, else the crate's nix flake) and return the binary."""
-    cargo = ["cargo", "build", "--release", "--features", "native", "--bin", "pgo-eval"]
+def cargo_build(crate: Path, name: str = "pgo-eval") -> Path:
+    """Build the `name` binary in `crate` (cargo, else the crate's nix flake) and return it."""
+    cargo = ["cargo", "build", "--release", "--features", "native", "--bin", name]
     if not shutil.which("cargo"):
         cargo = ["nix", "develop", "path:.", "--command", *cargo]
-    log(f"building pgo-eval in {crate}")
+    log(f"building {name} in {crate}")
     subprocess.run(cargo, cwd=crate, check=True)
-    return target_dir(crate, cargo[: cargo.index("cargo")]) / "release/pgo-eval"
+    return target_dir(crate, cargo[: cargo.index("cargo")]) / "release" / name
 
 
 def target_dir(crate: Path, prefix: list[str] | None = None) -> Path:
@@ -153,12 +155,13 @@ def run_one(
     timing: str,
     stationary_tail_s: float,
     nondeterministic: bool = False,
+    extra_args: tuple[str, ...] = (),
 ) -> None:
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(config, indent=1) + "\n")
     command = [str(pgo_eval), "--db", str(db), "--odom-stream", recording["odom"]]
     command += ["--lidar-stream", recording["lidar"], *FIXED_ARGS]
-    command += ["--stationary-tail-s", f"{stationary_tail_s:g}"]
+    command += ["--stationary-tail-s", f"{stationary_tail_s:g}", *extra_args]
     if nondeterministic:
         # a real robot as fast as possible: recorded scan times, real worker pools, no holds, a real-time stationary tail
         command.append("--live")
@@ -168,6 +171,52 @@ def run_one(
     summary = {"recording": recording["name"], "timing": timing, "returncode": result.returncode}
     (out / "summary.json").write_text(json.dumps(summary | {"command": command}, indent=1) + "\n")
     log(f"{out}: exit {result.returncode}")
+
+
+# the config fields that decide the keyframes or the scan context answers, and so key a precomputed candidate file
+KEYFRAME_AND_SCAN_CONTEXT_FIELDS = (
+    "keyframe_",
+    "auto_aggregate_cloud_size",
+    "submap_resolution",
+    "scan_context_",
+    "scan_reach_share",
+    "closure_target_extra_",
+    "planar_pose_graph",
+)
+
+
+def closure_candidates(
+    cache: Path,
+    pgo_eval: Path,
+    recording: dict[str, Any],
+    db: Path,
+    config: dict[str, Any],
+    stationary_tail_s: float,
+) -> Path:
+    """The map's precomputed scan context candidates, made once per keyframe/scan-context config: a pgo-eval run dumps
+    its keyframe clouds, then scan-context-offline answers them."""
+    keyed = {k: v for k, v in config.items() if k.startswith(KEYFRAME_AND_SCAN_CONTEXT_FIELDS)}
+    key = hashlib.sha256(json.dumps(keyed, sort_keys=True).encode()).hexdigest()[:12]
+    out = cache / f"{recording['name']}_{key}.candidates.bin"
+    if out.is_file():
+        return out
+    prep = cache / f"{recording['name']}_{key}.prep"
+    run_one(
+        pgo_eval,
+        recording,
+        db,
+        prep,
+        config,
+        DEFAULT_TIMING,
+        stationary_tail_s,
+        extra_args=("--keyframe-clouds", "kf_clouds.bin"),
+    )
+    offline = cargo_build(SCAN_CONTEXT_CRATE, "scan-context-offline")
+    keyframes = prep / "kf_clouds.bin"
+    subprocess.run([str(offline), "--keyframes", str(keyframes), "--output", str(out)], check=True)
+    # the clouds run to hundreds of MB; the candidates and the prep run's logs stay
+    keyframes.unlink()
+    return out
 
 
 def run(args: argparse.Namespace) -> None:
@@ -202,6 +251,18 @@ def run(args: argparse.Namespace) -> None:
                 config = side_config(t, overlay, files)
                 if args.nondeterministic:
                     config["mode"] = "fast"
+                # precomputed scan context: every run takes the same candidates, and no scan context runs inside GSC
+                extra_args: tuple[str, ...] = ()
+                if args.closure_candidates:
+                    candidates = closure_candidates(
+                        args.closure_candidates,
+                        pgo_eval,
+                        RECORDINGS[name],
+                        db,
+                        config,
+                        args.stationary_tail_s,
+                    )
+                    extra_args = ("--closure-candidates", str(candidates))
                 jobs.append(
                     (
                         pgo_eval,
@@ -212,6 +273,7 @@ def run(args: argparse.Namespace) -> None:
                         t,
                         args.stationary_tail_s,
                         args.nondeterministic,
+                        extra_args,
                     )
                 )
     with ThreadPoolExecutor(args.jobs) as pool:
@@ -344,6 +406,14 @@ def main() -> None:
         help="simulate a real robot running as fast as possible: scans at their recorded times (1x real time), every job "
         "on the real worker pools with no holds (mode fast); not reproducible run to run; the stationary tail runs until "
         "the pipeline is idle",
+    )
+    r.add_argument(
+        "--closure-candidates",
+        type=Path,
+        metavar="DIR",
+        help="precomputed scan context: each map's candidates are made once into DIR (a keyframe-cloud run, then "
+        "scan-context-offline) and every run takes them (pgo-eval --closure-candidates), so GSC runs and is timed "
+        "without scan context",
     )
     r.add_argument(
         "--only-timing",
