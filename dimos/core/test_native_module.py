@@ -369,21 +369,28 @@ def test_external_binary_ignores_the_prebuilt_directory(tmp_path: Path, monkeypa
     assert config.resolve_paths() == ("/provided/bin", "/provided/bin/native")
 
 
-def test_install_runs_the_shipped_variant_of_a_module(tmp_path: Path, monkeypatch):
-    # Each of these asks for another build on some machines. Here every machine is one of those.
+@pytest.mark.parametrize(
+    ("release", "depth", "camera"),
+    # r38 (JetPack 7.0 and 7.1) matches neither hardware build, so it runs the defaults.
+    [(36, "#tensorrt", "#l4t-r36"), (38, "", ""), (39, "", "#l4t-r39")],
+)
+def test_install_runs_the_shipped_variant_of_a_module(
+    tmp_path: Path, monkeypatch, release, depth, camera
+):
+    # Each of these asks for another build on some machines. Here the machine is a Jetson.
     monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
-    monkeypatch.setattr(dim_slam, "sdk_variant", lambda: "x86_64-cuda13")
-    monkeypatch.setattr(depth2depth_cloud, "has_nvidia_gpu", lambda: True)
-    monkeypatch.setattr(v4l2, "Path", lambda _: tmp_path)
+    monkeypatch.setattr(dim_slam, "sdk_variant", lambda: "thor")
+    monkeypatch.setattr(depth2depth_cloud, "l4t_release", lambda: release)
+    monkeypatch.setattr(v4l2, "l4t_release", lambda: release)
     configs = {
         "dim_slam": lambda: dim_slam.DimSlamConfig(camera_mode="stereo"),
         "depth2depth_cloud": depth2depth_cloud.Depth2DepthCloudConfig,
         "v4l2_camera": v4l2.V4L2CameraConfig,
     }
     assert [make().build_command for make in configs.values()] == [
-        "nix build -L path:.#x86_64-cuda13",
-        "nix build -L path:.#tensorrt",
-        "nix build -L path:.#jetson",
+        "nix build -L path:.#thor",
+        f"nix build -L path:.{depth}",
+        f"nix build -L path:.{camera}",
     ]
 
     monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
