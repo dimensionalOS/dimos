@@ -12,11 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `Config`: every tunable of the pipeline, its defaults (module.py sends the same) and their validation; `Mode`, `ClosureSources`
-//! and the deterministic-mode job estimates (`DeterministicConfig`).
+//! `Config`: every tunable of the pipeline with its defaults (module.py sends the same) and validation, plus the deterministic-mode job estimates.
 
-/// Everything robot- and sensor-specific: what the user states about the odometry, the lidar range tables the odometry
-/// error estimate can follow instead. The rest of `Config` is the method.
+/// Everything robot- and sensor-specific (the stated odometry error estimate, the lidar range tables); the rest of `Config` is the method.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(
     feature = "native",
@@ -28,9 +26,7 @@ pub struct RobotCalibration {
     pub lidar_range: crate::odometry_error_estimate::lidar_range::LidarRangeConfig,
 }
 
-/// The stated odometry error estimate: drift random walk per source (xy, z, yaw, tilt), sd per sqrt m travelled and per
-/// sqrt rad turned; defaults fit Mid-360 FAST-LIO. Rule: calibrated data, fit to GT on a different recording than the ones
-/// it is tested on (see `lidar_range`).
+/// Stated odometry drift random walk per source (sd per sqrt m travelled and per sqrt rad turned); defaults fit Mid-360 FAST-LIO, fit on recordings other than the test ones.
 #[derive(Debug, Clone)]
 #[cfg_attr(
     feature = "native",
@@ -85,14 +81,11 @@ pub enum Mode {
 pub enum ClosureSources {
     /// Scan-context place recognition (else the nearest past keyframe by position), each match verified by ICP.
     ScanContext,
-    /// No place recognition: the external inputs (landmark sightings, world positions) close loops; a landmark seen again on a
-    /// later visit seeds an ICP closure between the two sighting keyframes (`landmark_closure_icp`) so the clouds line up.
+    /// No place recognition: landmark sightings and world positions close loops; a re-seen landmark seeds an ICP closure (`landmark_closure_icp`).
     InputsOnly,
 }
 
-/// Commonality's cost on the R1 Jetson (scans: fixed, per buffer loop): the Mac calibration (p99 over 430 calls on
-/// huge_fastlio + gir2_pointlio: 2.923e-4 fixed, 4.542e-6 per loop) times the Jetson/Mac ratio of the pressure LET (2.77),
-/// the closest single-threaded small-arithmetic job (`benchmark/jetson.json`).
+/// Commonality's R1 Jetson cost in scans (fixed, per buffer loop): the Mac p99 fit (2.923e-4, 4.542e-6) times the pressure job's Jetson/Mac ratio (2.77).
 pub const COMMONALITY_JETSON_SCANS: [f64; 2] = [8.098e-4, 1.258e-5];
 
 /// Deterministic-mode job estimates in scans (a job holds `ceil(estimate)`, at least one); defaults are the R1 Jetson fit.
@@ -108,26 +101,21 @@ pub struct DeterministicConfig {
     pub fast_match_scans_per_keyframe: f64,
     pub fast_match_scans_per_point: f64,
     pub fast_match_scans_per_source_point: f64,
-    /// This machine's worker pool width (threads), a property of the machine the estimates describe, so holds depend on
-    /// the config only, not on where it runs. A fit job's parallel look-alike fits are charged on its share of it
-    /// (`Config::fit_job_width`: the pool over the fit jobs that run at once). 1 = charged one after another.
+    /// Worker pool width (threads) of the machine the estimates describe, so holds don't depend on where it runs; 1 = parallel fits charged one after another.
     pub parallel_fit_width: f64,
-    /// The fast match's look-alike count (`LookAlikes::count_past`), charged once it is known: per scan-context candidate
-    /// scored and per same-place check against a place already counted (its work grows with the places found).
+    /// Look-alike count (`LookAlikes::count_past`) cost per scan-context candidate scored and per same-place check against an already-counted place.
     pub look_alike_count_scans_per_candidate: f64,
     pub look_alike_count_scans_per_place_check: f64,
     /// Verification (extension): fixed at start, and per round plus per point of that round's source cloud and target.
     pub verification_scans_fixed_overhead: f64,
     pub verification_scans_per_round: f64,
     pub verification_scans_per_round_point: f64,
-    /// Solve: scale * keyframes^keyframe_power * (1 + closures)^closure_power * (1 + rejected by newest adopted solve)^rejected_power
-    /// * (1 + the newest adopted solve's GNC rounds)^rounds_power (`solve_estimate_scans`).
+    /// Solve: scale * keyframes^keyframe_power * (1 + closures)^closure_power * (1 + rejected)^rejected_power * (1 + GNC rounds)^rounds_power (`solve_estimate_scans`).
     pub solve_scans_scale: f64,
     pub solve_keyframe_power: f64,
     pub solve_closure_power: f64,
     pub solve_rejected_power: f64,
-    /// Power on (1 + the newest adopted solve's GNC rounds): each round is a warm-started Levenberg-Marquardt solve, so
-    /// rounds cost less than linearly (fit by `fit_timing.py` from measured solves; 1 = every round a full solve).
+    /// Power on (1 + GNC rounds): warm-started rounds cost less than linearly (fit by `fit_timing.py`; 1 = every round a full solve).
     pub solve_rounds_power: f64,
     /// A solve with no closures (only landmark sightings or world positions): closure_free_scale * keyframes^closure_free_power.
     pub solve_closure_free_scans_scale: f64,
@@ -138,8 +126,7 @@ pub struct DeterministicConfig {
     pub pressure_scans_fixed_overhead: f64,
     pub pressure_scans_per_keyframe: f64,
     pub pressure_scans_per_closure: f64,
-    /// Commonality (`commonality`): fixed, and per loop in its rolling buffer. Run inline when a search lands, so it holds
-    /// nothing; its measured/estimated ratio goes into the runtime profile like the jobs' (calibration, overshoot reports).
+    /// Commonality: fixed and per buffer loop; it runs inline so holds nothing, but its measured/estimated ratio still goes into the runtime profile.
     pub commonality_scans_fixed_overhead: f64,
     pub commonality_scans_per_buffer_loop: f64,
 }
@@ -165,9 +152,7 @@ impl Default for DeterministicConfig {
             solve_closure_power: -0.215,
             solve_rejected_power: 0.558,
             solve_rounds_power: 1.0,
-            // the battery's Mac solve-cost fit at zero closures (17 maps: 3.585e-5 n^1.651 scans), times the margin the
-            // closure model above keeps over those measured solves (its 1st percentile, 18.4x); the closure model, fit where
-            // every solve has closures, overstates a closure-free one (huge_fastlio tags-only: 105 s modeled, 1.4 s on the Mac)
+            // Mac zero-closure fit (3.585e-5 n^1.651) times the closure model's 18.4x margin; the closure model overstates closure-free solves (105 s vs 1.4 s)
             solve_closure_free_scans_scale: 6.606e-4,
             solve_closure_free_keyframe_power: 1.651,
             merge_scans_per_keyframe: 3.0032671115943386e-07,
@@ -181,8 +166,7 @@ impl Default for DeterministicConfig {
 }
 
 impl Config {
-    /// The threads one fit job's parallel fits get: the machine's worker pool (`DeterministicConfig::parallel_fit_width`)
-    /// shared evenly by the fit jobs that can run at once (`fast_match_workers` + `verification_workers`), at least one.
+    /// Threads one fit job's parallel fits get: `parallel_fit_width` split evenly over the fit jobs that can run at once, at least one.
     pub fn fit_job_width(&self) -> f64 {
         let jobs = (self.fast_match_workers + self.verification_workers).max(1) as f64;
         (self.deterministic_config.parallel_fit_width / jobs).max(1.0)
@@ -207,168 +191,106 @@ pub struct Config {
     pub deterministic_config: DeterministicConfig,
     /// Overshoot warnings (log only) at most once per this many seconds of data.
     pub overshoot_warning_interval_s: f64,
-    /// A scan becomes a keyframe once the body turned more than this (degrees) or moved more than
-    /// `keyframe_min_distance_meters` since the last keyframe. Rule: the motion after which a scan sees enough new
-    /// structure to be its own place in the graph (a small fraction of the scan reach);
-    /// smaller = more keyframes, a bigger graph and more closure searches.
+    /// A scan becomes a keyframe after turning this (degrees) or moving `keyframe_min_distance_meters`; smaller = more keyframes, a bigger graph and more closure searches.
     pub keyframe_min_rotation_degrees: f64,
     pub keyframe_min_distance_meters: f64,
-    /// How far apart (m) two keyframes may be and still be one place: the position-only candidate search, the floor of
-    /// the same-place test and the loop-overlap pressure, and how far an extension cloud may land from the single fit.
-    /// Rule: the offset between two visits' paths at which their scans still share most of their structure (under the
-    /// scan reach; a corridor's width indoors).
+    /// How far apart (m) two keyframes can be and still be one place (candidate search, same-place test, pressure); about a corridor's width indoors.
     pub closure_search_radius: f64,
     /// Point-to-plane closure ICP (false = point-to-point).
     pub closure_icp_point_to_plane: bool,
-    /// Single-scan ICP aligns against the target voxelized at this (m; fitness/overlap still use the full target); 0 =
-    /// the full target. A compute budget. Rule: the coarsest target grid whose quantization floor (this / √12 per axis,
-    /// with submap_resolution's added in quadrature) stays below the accuracy you need from a closure; coarser = faster
-    /// ICP, a wider closure covariance and a wider inlier gate (`ClosureSearch::inlier_squared_distance`). 0.15 m gives a
-    /// 5.2 cm floor sd with the 0.1 m submap grid.
+    /// Single-scan ICP target voxel size (m; 0 = full target), a compute budget: coarser = faster ICP but a wider closure covariance (0.15 m = 5.2 cm floor sd).
     pub closure_icp_target_resolution_m: f64,
-    /// Single-scan ICP stops early (an ICP reject) once its overlapping points' mean squared distance can no longer get
-    /// under the fitness gate (`connection_fit::FitnessGate`).
+    /// Stop single-scan ICP early (a reject) once its fitness can no longer get under the gate (`connection_fit::FitnessGate`).
     pub closure_icp_early_stop: bool,
-    /// Drop points a scan re-sends from the previous scan (e.g. the Go2 L1 republishing) from every keyframe cloud: a
-    /// point within both copies' f32 rounding of a previous point in the odometry frame (`keyframes::reseen`).
+    /// Drop points a scan re-sends from the previous scan (e.g. Go2 L1 republishing) from keyframe clouds (`keyframes::reseen`).
     pub drop_reseen_points: bool,
-    /// Min points (voxelized at submap_resolution) a keyframe cloud gathers before a due keyframe is made; 0 = the keyframe's own scan.
-    /// Rule: enough points for a single-scan fit to pin all six degrees of freedom and for scan context to fill its
-    /// rings; a sparse lidar (Go2 L1) gathers several scans to reach it, a dense one (Mid-360) one.
+    /// Min voxelized points a keyframe cloud gathers before a due keyframe is made (0 = its own scan): enough to pin six dof, so sparse lidars aggregate scans.
     pub auto_aggregate_cloud_size: usize,
     /// Target submap half range = ceil(clouds x (1 + extra_fraction)) + extra_keyframes (`Config::target_half_range`).
     pub closure_target_extra_fraction: f64,
     pub closure_target_extra_keyframes: usize,
     pub submap_resolution: f64,
-    /// Structure-spread gate: minimum occupied Scan-Context cells. 0 disables. Rule: the fewest cells (of rings x
-    /// sectors) a scan must fill to be told apart from other places; open ground or a scan of one wall fills few.
+    /// Min occupied scan-context cells for a scan to be told apart from other places (0 = off); open ground or one wall fills few.
     pub closure_min_occupancy: i32,
-    /// k (> 0) in the yank gate's required confidence 1 - exp(-yank_stdevs^2 / 2k^2): the yank is measured in k
-    /// predicted standard deviations. Rule: 1 when the graph's and the closure's covariances are as stated; k > 1 widens
-    /// both by k for covariances believed too small.
+    /// k (> 0) in the yank gate's confidence 1 - exp(-yank_stdevs^2 / 2k^2): 1 when covariances are as stated, > 1 if they are believed too small.
     pub closure_yank_gate_width: f64,
-    /// Higher means more loops get past the yank gate: how many times the stated odometry error estimate the true drift
-    /// may be, for the gate only (`yank_gate::yank_evidence`, the yank priced under a drift scale log-uniform in [1, this]);
-    /// 1 = trust it, a yank costs z²/2. Rule: 1; a too-small odometry error estimate is fixed in robot_calibration.
+    /// How many times the stated odometry error estimate the true drift may be, for the yank gate only; higher passes more loops, 1 = trust it.
     pub yank_slack: f64,
     /// Skip extending a candidate whose bar a full stack could not reach at its single scan's evidence per keyframe.
     pub closure_extension_skip_unreachable: bool,
-    /// How far apart (m) two fits of one place may land and still agree: sqrt(0.15), 0.0.6's ICP pairing distance (the
-    /// original PGO's 0.15 m² fitness threshold as a distance).
+    /// How far apart (m) two fits of one place can land and still agree: sqrt(0.15), 0.0.6's ICP pairing distance.
     pub closure_agreement_ruler_m: f64,
-    /// Uncertainty range as evidence/bar ratios: >= pass (> 1) accepts, <= fail (< 1) rejects, between extends (`UncertaintyRange`).
-    /// Rules: barely_pass = how many times its bar a single scan's evidence must be to be accepted without extending
-    /// (the margin for a single fit's evidence being overstated); barely_fail = the fraction of its bar under which a
-    /// single scan is not worth extending. Both ends close to 1 over the extension's rounds.
+    /// Evidence/bar ratios: >= barely_pass (> 1) accepts a single scan without extending, <= barely_fail (< 1) rejects it, between extends (`UncertaintyRange`).
     pub barely_fail_uncertainty_range: f64,
     pub barely_pass_uncertainty_range: f64,
-    /// Commonality (`commonality`): judge the loops of the last scan reach of travel as one hypothesis, so loops the
-    /// yank gate rejects alone reach GNC when they all ask for the same move. If you're limited in compute, turn this off.
+    /// Judge the last scan reach's loops as one hypothesis, so ones the yank gate rejects alone reach GNC when they agree; turn off if compute-limited.
     pub closure_commonality: bool,
-    /// How much the pressure keeps the uncertainty range wide: its narrowing is stretched by 1 / (1 - pressure)^this.
-    /// Rule: 1 stretches it by 1 / (1 - pressure), the odds-like factor by which an unclosed loop being near makes a
-    /// wrong verdict costlier; 0 = pressure does not matter.
+    /// Pressure stretches the uncertainty range's narrowing by 1 / (1 - pressure)^this; 1 = odds-like, 0 = pressure does not matter.
     pub decisive_pressure_rate: f64,
-    /// Odometry distance between an extension's source clouds, as a fraction of the mean scan reach. Rule: consecutive
-    /// clouds should share most of their view (1 - this of it), so their fits can agree, while each adds new structure.
+    /// Odometry distance between extension source clouds as a fraction of scan reach: they share most of their view yet each adds structure.
     pub extension_cloud_spacing: f64,
     /// Seed a solve from the accepted graph when it already fits every closure GNC would weigh; otherwise from the odometry.
     pub solve_seed_from_accepted: bool,
     /// GNC starts from the newest adopted solve's verdicts (rejected closures start out).
     pub solve_seed_gnc_verdicts: bool,
-    /// Threads each of the solve's sparse factorizations may use (1 = sequential). Rule: the fewest that is not slower;
-    /// faer's parallel factorization on the shared pool took a huge_l1 solve from 11.5 s to 69 s (same graph) and gained
-    /// nothing on huge_fastlio's largest.
+    /// Threads per sparse factorization (1 = sequential); parallel faer was slower (a huge_l1 solve went 11.5 s -> 69 s).
     pub solve_factorization_threads: usize,
-    /// Levenberg-Marquardt stops once a taken step lowers the cost by no more than this x (cost + 1) (and a Huber
-    /// reweighting round likewise): the relative drop where the cost is large, the absolute drop where it is under one,
-    /// as GTSAM's LM defaults (relativeErrorTol and absoluteErrorTol both 1e-5). 1e-5 is what 0.0.6 used at every LM
-    /// call; a stop at f64's resolution instead ran up to 1,339 iterations per call on huge_l1 (a 262 s solve).
+    /// LM stops once a step lowers the cost by no more than this x (cost + 1), as GTSAM and 0.0.6 (a tighter stop ran 1,339 iterations per call on huge_l1).
     pub solve_lm_relative_error_tolerance: f64,
-    /// Levenberg-Marquardt's iteration limit per call (a GNC round, the polish, the evidence solve); reaching it reports
-    /// not converged. 100 is what 0.0.6 used (a GTSAM-style maxIterations). On huge_l1 a few calls per solve otherwise
-    /// ran thousands of iterations (its solves 2.9 s at most with the limit, 197 s without; small maps never reach it).
+    /// LM iteration limit per call (0.0.6's 100); without it huge_l1 solves took up to 197 s instead of 2.9 s.
     pub solve_lm_max_iterations: usize,
-    /// Search pipeline (`schedule::closure_search`): candidate buffer -> fast-match workers; uncertain matches -> verification buffer -> workers.
-    /// Rules: workers = the threads the machine can give closure search beside the scan thread and the solve; a buffer
-    /// holds about the candidates that arrive while its workers are busy (past it the worst is dropped).
+    /// Closure search workers and buffers (`schedule::closure_search`): workers = threads spare beside scan and solve; a full buffer drops its worst.
     pub fast_match_workers: usize,
     pub sc_buffer_size: usize,
     pub verification_workers: usize,
     pub verification_buffer_slots: usize,
-    /// Recent speed (`recent_speed`, diagnostics only) is the median over the newest this many steps between distinct
-    /// odometry poses. Rule: the poses of the last few seconds of motion.
+    /// Recent speed (diagnostics only) is the median over this many newest steps between distinct odometry poses.
     pub solve_speed_window_poses: usize,
     /// When set, each candidate ICP writes `<dir>/<source>_<target>.icp` (clouds as ICP got them, then its result; see `dump_icp`).
     pub closure_icp_dump_dir: String,
-    /// Extension: an uncertain candidate fits up to this many source clouds (the single scan's and one more per round,
-    /// each seeded by the single fit); 0 = off. Rule: the most rounds a verification may cost (each is one ICP on a
-    /// growing target); a candidate that could not reach its bar at this many clouds is decided at once.
+    /// Max source clouds an uncertain candidate's extension fits, one more per round (0 = off); a compute budget, past it a candidate is decided at once.
     pub closure_extended_icp_max_keyframes: usize,
-    /// How the solve undoes the bend GNC's looser rounds put in before it rejected the closures behind it ("rc4": rounds
-    /// warm-start, the final solve also runs from the start and the lower cost wins; "gtsam": every round from the start).
+    /// How the solve undoes GNC's looser-round bend: "rc4" warm-starts rounds and keeps the lower cost vs a from-start final solve; "gtsam" restarts every round.
     pub gnc_bent_state_handling: crate::solve::GncBentState,
-    /// Closure ICP iteration cap (single fit and each extension round; the single fit's pairing distance is derived,
-    /// `ClosureSearch::seed_correspondence_distance`). Rule: a compute budget, the most nearest-neighbour passes one fit
-    /// may cost (the deterministic job estimates cover it); see `connection_fit::icp_with_early_stop` for a fit still
-    /// moving at the cap.
+    /// Closure ICP iteration cap per fit, a compute budget the deterministic job estimates cover.
     pub closure_icp_max_iterations: u64,
-    /// The chance, in (0, 1), that GNC keeps a closure whose error is as its fit's covariance states: 1 minus it is the
-    /// share of such closures you accept losing for a tighter cutoff on the rest (chi-square on the closure's dof; it
-    /// also sets the polish's Huber threshold, PCM's and the same-place test's cutoffs). 0.95 is 0.0.6's; GTSAM's default
-    /// is 0.99.
+    /// Chance GNC keeps a closure whose error is as its covariance states (also sets Huber, PCM and same-place cutoffs); 0.95 is 0.0.6's, GTSAM's is 0.99.
     pub closure_gnc_inlier_probability: f64,
-    /// Graph change heat (`schedule::heat`): a finished solve that moves the published pose by `jump` m goes to the map only
-    /// while jump x heat < this (m^2); heat (m) gains each jump let through and is multiplied by
-    /// `graph_change_heat_decay_per_scan` every scan. Hot: only small jumps; cooling: proportionally bigger ones. No rule
-    /// yet for either number (hand-picked on huge_l1: 100 m^2 held 12 of 123 solves and two of its eight flips).
+    /// Graph change heat (`schedule::heat`): a solve moving the pose by jump m publishes only while jump x heat < this (m^2); hand-picked on huge_l1.
     pub graph_change_heat_limit_m2: f64,
+    /// Heat's multiplier every scan (how fast it cools).
     pub graph_change_heat_decay_per_scan: f64,
     /// False: no closure is rejected as uninformative (graph surer of its two ends than ICP).
     pub closure_uninformative_gate: bool,
     /// Everything robot- and sensor-specific (`RobotCalibration`).
     pub robot_calibration: RobotCalibration,
-    /// Odometry error estimate follows the lidar range (`robot_calibration.lidar_range`), replacing
-    /// `robot_calibration.odometry_error_estimate` on each update.
+    /// Follow the lidar range (`robot_calibration.lidar_range`) for the odometry error estimate, replacing the stated one on each update.
     pub odometry_error_estimate_from_lidar_range: bool,
-    /// Learner plasticity: how many closed loops' evidence the stated estimate counts as (0 = closures alone, infinite = never learn).
-    /// Prior sd of the ln estimate = sqrt(2 / this), the standard error of a variance from that many checks.
+    /// How many closed loops' evidence the stated estimate counts as (0 = closures alone, infinite = never learn); prior sd of ln estimate = sqrt(2 / this).
     pub learned_odometry_error_estimate_stiffness: f64,
-    /// Scan context (Kim & Kim 2018) grid: rings x sectors of a polar max-height image out to the max range (0 = the
-    /// first keyframe's `scan_reach_share` range). Rules: a sector (360° / sectors) is the yaw error the single-scan
-    /// fit may be seeded with (it must converge from it); a ring (range / rings) is the radial offset between two
-    /// visits that still keeps their structure in the same ring. 20 x 60 is Kim & Kim's.
+    /// Scan context grid (Kim & Kim 2018's 20 rings x 60 sectors; max range 0 = auto from `scan_reach_share`); a sector is the yaw error the fit must converge from.
     pub scan_context_num_rings: i32,
     pub scan_context_num_sectors: i32,
     pub scan_context_max_range_m: f64,
-    /// Ring-key neighbours scored on the full descriptor per keyframe. Rule: the compute per keyframe (it is linear in
-    /// this) against how far down the ring-key order a true match may rank.
+    /// Ring-key neighbours scored on the full descriptor per keyframe: linear compute vs how far down a true match may rank.
     pub scan_context_top_k: i32,
-    /// Cosine distance (0..2) under which two descriptors count as a match. Rule: loose enough to propose every true
-    /// revisit; the fit, the yank gate and the look-alike count reject the false ones. 0.4 is Kim & Kim's.
+    /// Cosine distance (0..2) under which descriptors match (Kim & Kim's 0.4); loose, since the fit and gates reject false ones.
     pub scan_context_match_threshold: f64,
-    /// Added to body-frame z so the ground's cells are positive. Rule: at least the sensor's height above the lowest
-    /// structure it sees (0 marks an empty cell).
+    /// Added to body-frame z so ground cells are positive (0 = empty cell): at least the sensor's height above the lowest structure.
     pub scan_context_lidar_height_m: f64,
-    /// A scan's reach (loop-overlap sensor range, extension spacing and lever, auto scan-context range) is the planar
-    /// range within which this share of its points lie. Rule: all but the stray far returns (glass, rain, sky).
+    /// A scan's reach is the planar range holding this share of its points: all but stray far returns (glass, rain, sky).
     pub scan_reach_share: f64,
     /// Score only source points a target scan could see (`connection_fit::likelihood_ratio`).
     pub closure_likelihood_visibility: bool,
-    /// The likelihood's width (the clouds' median thickness and spacing) is measured on about this many points per cloud
-    /// (> 0). Rule: a sample median's standard error is about 1.25 / sqrt(this) of the spread over points (~6% at 500);
-    /// the compute is linear in it.
+    /// Points per cloud sampled to measure the likelihood's width (> 0): compute is linear in it, median error ~1.25 / sqrt(this) (~6% at 500).
     pub closure_likelihood_width_samples: usize,
     /// Estimate the odometry noise variances from kept closures (`learned_odometry_error_estimate`); logged only, nothing uses them.
     pub learned_odometry_error_estimate_from_closures: bool,
     /// Noise learner reads only kept closures that agree pairwise around raw-odometry cycles (the PCM core).
     pub odometry_error_estimate_evidence_core: bool,
-    /// Recompute the loop-overlap pressure (`loop_overlap`) on every this-many-th scan, reusing it in between; 0 = never.
-    /// A check requests a job only if the graph changed since the last one. Rule: how many scans a pressure may lag
-    /// a graph change by, besides its job's own estimate (about the scans between keyframes).
+    /// Recompute loop-overlap pressure every this-many-th scan (0 = never), only if the graph changed: how many scans it may lag.
     pub pressure_check_frequency: usize,
-    /// `soft_pressure` (display only): 50% where log10 of the loop hazard is this, 0% this many decades below (log-compressed).
-    /// Rule: what a viewer should see as "half" and "none"; nothing decides on it.
+    /// Display-only `soft_pressure`: 50% where log10 loop hazard is this, 0% `soft_pressure_decades` decades below.
     pub soft_pressure_half_log10_hazard: f64,
     pub soft_pressure_decades: f64,
     /// Reduced pose graph for long runs (`graph_simplify`): keyframes revisiting a mapped, localized place ride a kept one.
@@ -383,8 +305,7 @@ pub struct Config {
     pub graph_simplify_localized_keyframes: usize,
     /// Closures per node pair that go to the solve (the rest keep their last verdict); 0 = all.
     pub graph_simplify_closures_per_pair: usize,
-    /// How far a removed keyframe's frozen offset from its node may be off (m, rad, one sd): an edge reaching a node through
-    /// one carries this much more variance per such end, so the adopted graph it was read from is not taken as exact.
+    /// A removed keyframe's frozen offset sd from its node (m, rad), added to edges through it so the adopted graph isn't taken as exact.
     pub graph_simplify_offset_sd_m: f64,
     pub graph_simplify_offset_sd_rad: f64,
     /// Odometry folds between consecutive kept keyframes (true), or follows the nodes removed keyframes ride (false).
@@ -395,16 +316,13 @@ pub struct Config {
     pub closure_sources: ClosureSources,
     /// With `inputs_only`: a landmark re-seen on a later visit proposes an ICP closure between its two sighting keyframes.
     pub landmark_closure_icp: bool,
-    /// 2D: odometry is taken as x, y, yaw (z, roll, pitch dropped, the cloud levelled), closures, sightings and world positions
-    /// are measured in that level frame, and the solve holds every keyframe's z, roll and pitch at 0 (no z or tilt drift).
+    /// 2D: odometry as x, y, yaw (cloud levelled), and the solve holds every keyframe's z, roll and pitch at 0.
     pub planar_pose_graph: bool,
-    /// A solve with landmark sightings starts from one with the odometry's xy variances times this (<= 1 = off): a long
-    /// loop's re-sighting is otherwise out of reach of a solve from the drifted odometry, and GNC drops it as an outlier.
+    /// A landmark solve warm-starts with odometry xy variances times this (<= 1 = off), else a long loop's re-sighting is out of reach and GNC drops it.
     pub landmark_warm_start_xy_variance_scale: f64,
     /// ...then a solve per stage, each from the last with that scale divided by this, down to the stated variances.
     pub landmark_warm_start_xy_variance_ladder: f64,
-    /// A loop_closure_event goes out only once some keyframe moved past this (m) or `event_min_turn_rad` since consumers
-    /// last heard it; smaller moves add up until one does. Default 4 cm, the ray tracer's reform `min_shift_m`.
+    /// A loop_closure_event goes out once a keyframe moved past this (m) or `event_min_turn_rad`; 4 cm = the ray tracer's reform min_shift_m.
     pub event_min_shift_m: f64,
     pub event_min_turn_rad: f64,
 }
@@ -415,8 +333,7 @@ impl Config {
         (clouds.max(1) as f64 * (1.0 + self.closure_target_extra_fraction.max(0.0))).ceil() as usize
             + self.closure_target_extra_keyframes
     }
-    /// An error naming the first setting out of its allowed range, if any.
-    // the negated comparisons reject NaN too
+    /// An error naming the first setting out of its allowed range; the negated comparisons reject NaN too.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), String> {
         if self.odometry_error_estimate_from_lidar_range {
