@@ -121,7 +121,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
-            // The interval Jeff's usd-hardware-compose crate used; a ready module also announces itself.
+            // A request sent before the transport has a route to the module is dropped unseen, so it is asked again until answered.
             reask_interval: Some(Duration::from_secs(1)),
             usd_uris: vec![wire::HARDWARE_USD.to_string()],
             fetch_referenced_files: false,

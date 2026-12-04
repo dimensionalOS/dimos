@@ -14,7 +14,7 @@ name = "v4l2_camera"
 path = "src/bin/v4l2_camera.rs"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "2690346b225bee5c744b539c7f089ee9a96c8b69" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "72799e9006c32c43a0218225ec75a8d845576eda" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
