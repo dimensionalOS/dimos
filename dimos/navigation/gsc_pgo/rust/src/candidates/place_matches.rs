@@ -257,28 +257,40 @@ impl GscPgo {
         let (cross_map, live): (Vec<_>, Vec<_>) = complete
             .into_iter()
             .partition(|group| !group[0].match_map.is_empty());
-        for candidate in cross_map.iter().flatten() {
-            self.take_cross_map_candidate(candidate);
+        for group in &cross_map {
+            self.take_cross_map_group(group);
         }
         live.iter()
             .filter_map(|group| self.resolve(group))
             .collect()
     }
-    /// A cross-map candidate for the premap it names (others are ignored): to its query keyframe, for `step_relocalization`.
-    fn take_cross_map_candidate(&mut self, candidate: &ClosureCandidate) {
+    /// A cross-map query for the premap it names (others are ignored): its proposal and walked look-alikes, for `step_relocalization`.
+    fn take_cross_map_group(&mut self, group: &[ClosureCandidate]) {
         let named = self
             .relocalization
             .as_ref()
-            .is_some_and(|r| r.premap.name == candidate.match_map);
-        if !named || !candidate.match_time.is_finite() {
+            .is_some_and(|r| r.premap.name == group[0].match_map);
+        let Some(proposal) = group
+            .iter()
+            .find(|c| c.proposed && c.match_time.is_finite())
+            .filter(|_| named)
+        else {
             return;
-        }
-        if let Some(query) = self.keyframe_at(candidate.query_time) {
+        };
+        let mut walked: Vec<&ClosureCandidate> = group
+            .iter()
+            .filter(|c| c.rank >= 0 && c.match_time.is_finite())
+            .collect();
+        walked.sort_by_key(|c| c.rank);
+        let look_alikes: Vec<(f64, f64)> =
+            walked.iter().map(|c| (c.match_time, c.guess_yaw)).collect();
+        if let Some(query) = self.keyframe_at(proposal.query_time) {
             self.take_cross_map(
                 query,
-                candidate.match_time,
-                candidate.guess_yaw,
-                candidate.score,
+                proposal.match_time,
+                proposal.guess_yaw,
+                proposal.score,
+                &look_alikes,
             );
         }
     }

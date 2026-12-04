@@ -45,12 +45,14 @@ use crate::solve::{Edge, Noise};
 use crate::state::GscPgo;
 
 /// A cross-map candidate waiting to be fitted: live query keyframe, premap keyframe, scan context's yaw seed and score.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct CrossMapCandidate {
     pub query: usize,
     pub target: usize,
     pub yaw: f64,
     pub score: f64,
+    /// The source's walked matches in the premap by rank (premap keyframe, yaw seed): its look-alike places.
+    pub look_alikes: Vec<(usize, f64)>,
 }
 
 /// A cross-map ICP fit: live `source` measured in premap keyframe `target`'s frame, with its gates' results.
@@ -286,32 +288,65 @@ impl GscPgo {
     }
 
     /// Stage 2's cross-map half: take a source's cross-map candidates for `query` (time-named premap keyframes).
-    pub(crate) fn take_cross_map(&mut self, query: usize, match_time: f64, yaw: f64, score: f64) {
+    /// `look_alikes`: the walked matches by rank (match time, yaw), as deep as the look-alike count reads at the pressure now.
+    pub(crate) fn take_cross_map(
+        &mut self,
+        query: usize,
+        match_time: f64,
+        yaw: f64,
+        score: f64,
+        look_alikes: &[(f64, f64)],
+    ) {
+        let cap = dimos_scan_context::index::look_alike_cap(
+            self.config.scan_context_top_k.max(0) as usize,
+            self.look_alike_pressure(),
+        );
         let Some(relocalization) = self.relocalization.as_mut() else {
             return;
         };
+        // no yaw seeds as none
+        let seed = |yaw: f64| if yaw.is_nan() { 0.0 } else { yaw };
         if let Some(target) = relocalization.premap.keyframe_at(match_time) {
+            let look_alikes = look_alikes
+                .iter()
+                .take(cap)
+                .filter_map(|&(time, yaw)| {
+                    Some((relocalization.premap.keyframe_at(time)?, seed(yaw)))
+                })
+                .collect();
             relocalization.inbox.push(CrossMapCandidate {
                 query,
                 target,
-                // no yaw seeds as none
-                yaw: if yaw.is_nan() { 0.0 } else { yaw },
+                yaw: seed(yaw),
                 score,
+                look_alikes,
             });
         }
     }
     /// In process: the newest keyframe's best premap match joins the inbox.
     pub(crate) fn query_premap_in_process(&mut self, query: usize) {
+        let cap = dimos_scan_context::index::look_alike_cap(
+            self.config.scan_context_top_k.max(0) as usize,
+            self.look_alike_pressure(),
+        );
         let found = self.relocalization.as_ref().and_then(|r| {
             let premap_index = r.scan_context.as_ref()?;
-            self.scan_context_index
+            let answer = self
+                .scan_context_index
                 .as_ref()?
-                .query_premap(query, premap_index)
-                .map(|found| (premap_index.time(found.keyframe), found))
+                .query_premap_walk(query, premap_index)?;
+            let found = answer.proposal?;
+            let walked: Vec<(f64, f64)> = answer
+                .walk
+                .matches(cap)
+                .iter()
+                .map(|m| (premap_index.time(m.keyframe), m.yaw))
+                .collect();
+            Some((premap_index.time(found.keyframe), found, walked))
         });
-        if let Some((time, found)) = found {
+        if let Some((time, found, walked)) = found {
             let score = dimos_scan_context::closure_candidate::score_of_distance(found.distance);
-            self.take_cross_map(query, time, found.yaw, score);
+            self.take_cross_map(query, time, found.yaw, score, &walked);
         }
     }
 
@@ -343,10 +378,22 @@ impl GscPgo {
                 }
                 Ok(fit) => fit,
             };
-            if relocalization.placement.is_none() {
+            let placed = relocalization.placement.is_some();
+            // its look-alike places in the premap lower its odds, as the live gate's do
+            let look_alikes = self.look_alike_terms(&candidate);
+            if !placed {
+                // unplaced, no place has a prior cost: the confidence is the odds against the look-alikes and none
+                let odds = crate::extension::log_posterior_odds(
+                    fit.likelihood_ratio.max(0.0),
+                    &look_alikes,
+                );
+                let fit = CrossMapFit {
+                    confidence: 1.0 - (-odds.max(0.0)).exp(),
+                    ..fit
+                };
                 self.hypothesize(fit, time);
             } else {
-                self.judge_placed(fit, time);
+                self.judge_placed(fit, &look_alikes, time);
             }
         }
         // a new tag sighting of a premap landmark is placement evidence too
@@ -687,8 +734,9 @@ impl GscPgo {
     }
 
     /// Placed: the fit's yank against the joint graph sets its evidence bar; a passing fit is committed for GNC.
-    fn judge_placed(&mut self, fit: CrossMapFit, time: f64) {
-        let implied = self.implied(&fit);
+    /// A fit's yank (stdevs) against where the joint graph has its two ends: both fits' translation noise and the live
+    /// odometry from the nearest kept cross-map fit (or placing tag sighting).
+    fn placed_yank(&self, fit: &CrossMapFit) -> f64 {
         let relocalization = self.relocalization.as_ref().expect("premap");
         let (target_rotation, target_position) =
             relocalization.map_pose(fit.target).expect("placed");
@@ -740,18 +788,20 @@ impl GscPgo {
             &mat3::add_mat(&in_map(&fit.noise, &target_rotation), &anchor_covariance),
             &self.live_drift(fit.source, anchor_source).1,
         );
-        let yank_stdevs = crate::yank_gate::yank_stdevs(&innovation, &covariance);
-        // the keep rate of the cross-map closures GNC judged (Laplace's rule)
-        let judged: Vec<bool> = relocalization
-            .closure_weights
-            .iter()
-            .filter(|w| !w.is_nan())
-            .map(|&w| w > 0.5)
-            .collect();
-        let keep_rate =
-            (judged.iter().filter(|&&k| k).count() as f64 + 1.0) / (judged.len() as f64 + 2.0);
-        let required = crate::yank_gate::place_cost(&self.config, yank_stdevs, keep_rate);
-        let passed = fit.likelihood_ratio.max(0.0) >= required;
+        crate::yank_gate::yank_stdevs(&innovation, &covariance)
+    }
+
+    fn judge_placed(&mut self, fit: CrossMapFit, look_alikes: &[f64], time: f64) {
+        let implied = self.implied(&fit);
+        let yank_stdevs = self.placed_yank(&fit);
+        let required =
+            crate::yank_gate::place_cost(&self.config, yank_stdevs, self.cross_map_keep_rate());
+        // as the live gate with look-alikes: the target's log posterior odds against them and none (= evidence - bar alone)
+        let odds = crate::extension::log_posterior_odds(
+            fit.likelihood_ratio.max(0.0) - required,
+            look_alikes,
+        );
+        let passed = odds >= 0.0;
         let relocalization = self.relocalization.as_mut().expect("premap");
         relocalization.events.push(RelocalizationEvent {
             time,
@@ -769,6 +819,57 @@ impl GscPgo {
         }
     }
 
+    /// The candidate's look-alike places in the premap, each its single fit's evidence less its prior cost (nats), as the
+    /// live extension's terms: the walked matches by rank, the first at each place (premap keyframes within the search
+    /// radius are one place), the target's place left out; unplaced, every place's prior cost is alike (no yank to price).
+    fn look_alike_terms(&self, candidate: &CrossMapCandidate) -> Vec<f64> {
+        let relocalization = self.relocalization.as_ref().expect("premap");
+        let premap = &relocalization.premap;
+        let radius = self.config.closure_search_radius;
+        let same_place = |a: usize, b: usize| {
+            let (pa, pb) = (premap.keyframes[a].position, premap.keyframes[b].position);
+            mat3::norm(&mat3::sub(&pa, &pb)) <= radius
+        };
+        let mut places: Vec<(usize, f64)> = Vec::new();
+        for &(keyframe, yaw) in &candidate.look_alikes {
+            if same_place(keyframe, candidate.target)
+                || places.iter().any(|&(p, _)| same_place(p, keyframe))
+            {
+                continue;
+            }
+            places.push((keyframe, yaw));
+        }
+        let placed = relocalization.placement.is_some();
+        places
+            .iter()
+            .map(|&(keyframe, yaw)| {
+                // a fit that misses the fit gate or has no covariance adds nothing (the live extension's NaN -> 0)
+                let Ok(fit) = self.fit_premap_place(candidate.query, keyframe, yaw, false) else {
+                    return 0.0;
+                };
+                let evidence = fit.likelihood_ratio.max(0.0);
+                if !placed {
+                    return evidence;
+                }
+                let yank = self.placed_yank(&fit);
+                evidence
+                    - crate::yank_gate::place_cost(&self.config, yank, self.cross_map_keep_rate())
+            })
+            .collect()
+    }
+
+    /// The keep rate of the cross-map closures GNC judged (Laplace's rule), as the live gate's `keep_rate`.
+    fn cross_map_keep_rate(&self) -> f64 {
+        let relocalization = self.relocalization.as_ref().expect("premap");
+        let judged: Vec<bool> = relocalization
+            .closure_weights
+            .iter()
+            .filter(|w| !w.is_nan())
+            .map(|&w| w > 0.5)
+            .collect();
+        (judged.iter().filter(|&&k| k).count() as f64 + 1.0) / (judged.len() as f64 + 2.0)
+    }
+
     /// The live odometry's uncertainty between keyframes `a` and `b`: (yaw variance, position covariance m²).
     pub(crate) fn live_drift(&self, a: usize, b: usize) -> (f64, Mat3) {
         let (newer, older) = (a.max(b), a.min(b));
@@ -784,6 +885,26 @@ impl GscPgo {
 
     /// ICP of live keyframe `query` onto premap keyframe `target`'s submap (in its frame), through the live search's gates.
     fn fit_cross_map(&self, candidate: &CrossMapCandidate) -> Result<CrossMapFit, &'static str> {
+        self.fit_premap_place(candidate.query, candidate.target, candidate.yaw, true)
+    }
+
+    /// ICP of live keyframe `query` onto premap keyframe `target`'s submap seeded at `yaw`; `degeneracy` also applies that
+    /// gate (a look-alike's fit, as the live extension's, needs only the fit gate and a covariance).
+    fn fit_premap_place(
+        &self,
+        query: usize,
+        target: usize,
+        yaw: f64,
+        degeneracy: bool,
+    ) -> Result<CrossMapFit, &'static str> {
+        let candidate = CrossMapCandidate {
+            query,
+            target,
+            yaw,
+            score: f64::NAN,
+            look_alikes: Vec::new(),
+        };
+        let candidate = &candidate;
         let relocalization = self.relocalization.as_ref().expect("premap");
         let premap = &relocalization.premap;
         let config = &self.config;
@@ -881,7 +1002,9 @@ impl GscPgo {
             &connection_fit::quantization_floor(target_grid, resolution, reach),
         )
         .ok_or("icp_reject")?;
-        if !(connection_fit::weakest_translation_sd(&fit_noise) <= config.closure_search_radius) {
+        if degeneracy
+            && !(connection_fit::weakest_translation_sd(&fit_noise) <= config.closure_search_radius)
+        {
             return Err("degeneracy_reject");
         }
         let moved = transform_cloud(&source, &icp.rotation, &icp.translation);

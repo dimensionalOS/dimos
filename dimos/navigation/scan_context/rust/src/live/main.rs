@@ -16,7 +16,7 @@
 
 use dimos_module::pointcloud::extract_xyz;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use dimos_scan_context::closure_candidate::{candidates_of, premap_candidate, ClosureCandidate};
+use dimos_scan_context::closure_candidate::{candidates_of, premap_candidates, ClosureCandidate};
 use dimos_scan_context::index::{self, look_alike_cap, PremapIndex, ScanContextIndex};
 use lcm_msgs::sensor_msgs::PointCloud2;
 use lcm_msgs::std_msgs::Float32;
@@ -120,22 +120,29 @@ impl ScanContextModule {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64());
-        // the prior map's best match goes out as its own one-candidate query (match_map = its name)
+        // the prior map's answer goes out as its own query (match_map = its name): proposal and look-alike walk
         let query = index.len() - 1;
-        let cross_map = self.premap.as_ref().and_then(|premap| {
-            let found = index.query_premap(query, premap)?;
-            Some(premap_candidate(
-                index.distinctiveness(query),
-                &found,
-                time,
-                premap.time(found.keyframe),
-                premap.name(),
-                self.config.num_sectors,
-                "scan_context",
-                now,
-            ))
-        });
-        if let Some(candidate) = cross_map {
+        // as deep as GSC's look-alike count asks at the latest pressure; GSC flags a search whose cap went deeper
+        let depth = look_alike_cap(self.config.top_k, self.latest_pressure as f64);
+        let cross_map = self
+            .premap
+            .as_ref()
+            .and_then(|premap| {
+                let answer = index.query_premap_walk(query, premap)?;
+                Some(premap_candidates(
+                    &answer,
+                    &answer.walk.matches(depth),
+                    depth,
+                    time,
+                    |p| premap.time(p),
+                    premap.name(),
+                    self.config.num_sectors,
+                    "scan_context",
+                    now,
+                ))
+            })
+            .unwrap_or_default();
+        for candidate in cross_map {
             if let Err(e) = self.closure_candidate.publish(&candidate).await {
                 error!(error = %e, "closure_candidate failed to publish");
             }
@@ -144,8 +151,6 @@ impl ScanContextModule {
             return;
         };
         let times = &self.keyframe_times;
-        // as deep as GSC's look-alike count asks at the latest pressure; GSC flags a search whose cap went deeper
-        let depth = look_alike_cap(self.config.top_k, self.latest_pressure as f64);
         let matches = answer.walk.matches(depth);
         for candidate in candidates_of(
             &answer,

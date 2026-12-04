@@ -245,40 +245,32 @@ pub fn candidates_of(
         .collect()
 }
 
-/// A query's best match in prior map `premap` as the one cross-map candidate a source sends for it (proposed, no look-alikes).
+/// A query's answer in prior map `premap` (`ScanContextIndex::query_premap_walk`) as the candidates a source sends: its
+/// matches walked `walked` deep and the proposal, as `candidates_of`, named by the premap's keyframe times and `match_map`;
+/// none without a proposal (no cross-map query to answer).
 #[allow(clippy::too_many_arguments)]
-pub fn premap_candidate(
-    distinctiveness: f64,
-    found: &Match,
+pub fn premap_candidates(
+    answer: &QueryAnswer,
+    matches: &[Match],
+    walked: usize,
     query_time: f64,
-    match_time: f64,
+    premap_times: impl Fn(usize) -> f64,
     premap: &str,
     n_sectors: usize,
     source: &str,
     ts: f64,
-) -> ClosureCandidate {
-    let half_sector = std::f64::consts::PI / n_sectors as f64;
-    let mut yaw_covariance = [0.0; 36];
-    yaw_covariance[2 * 6 + 2] = half_sector * half_sector;
-    let half_yaw = found.yaw / 2.0;
-    ClosureCandidate {
-        ts,
-        source: source.to_string(),
-        query_time,
-        match_time,
-        guess_position: [0.0; 3],
-        guess_orientation_xyzw: [0.0, 0.0, half_yaw.sin(), half_yaw.cos()],
-        guess_covariance: yaw_covariance,
-        score: score_of_distance(found.distance),
-        look_alikes: 0,
-        distinctiveness,
-        rank: -1,
-        proposed: true,
-        guess_yaw: found.yaw,
-        walked: -1,
-        inlier_probability: f64::NAN,
-        match_map: premap.to_string(),
+) -> Vec<ClosureCandidate> {
+    if answer.proposal.is_none() {
+        return Vec::new();
     }
+    candidates_of(answer, matches, walked, premap_times, n_sectors, source, ts)
+        .into_iter()
+        .map(|candidate| ClosureCandidate {
+            query_time,
+            match_map: premap.to_string(),
+            ..candidate
+        })
+        .collect()
 }
 
 /// A candidate file (`scan-context-offline --output`): each candidate's wire bytes after their length (u32, little-endian).

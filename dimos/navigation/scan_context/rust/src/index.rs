@@ -269,11 +269,34 @@ impl ScanContextIndex {
     }
     /// Keyframe `query`'s best match in a prior map (`PremapIndex`): its ring key's top k there, the closest under the threshold.
     pub fn query_premap(&self, query: usize, premap: &PremapIndex) -> Option<Match> {
+        self.query_premap_walk(query, premap)?.proposal
+    }
+    /// Keyframe `query` against every premap keyframe, answered as `query_at` answers a live one: the proposal (the
+    /// best match, as `query_premap`) and the walk a look-alike count reads (premap keyframe numbering).
+    pub fn query_premap_walk(&self, query: usize, premap: &PremapIndex) -> Option<QueryAnswer> {
         let descriptor = self.descriptors.get(query)?;
         if descriptor.is_empty() {
             return None;
         }
-        premap.best_match(descriptor, &self.ring_keys[query])
+        let proposal = premap.best_match(descriptor, &self.ring_keys[query]);
+        let mut ranked = descriptor::ring_key_distances(&self.ring_keys[query], &premap.ring_keys);
+        let top_k = premap.config.candidate_top_k;
+        descriptor::order_closest(&mut ranked, 0, top_k);
+        Some(QueryAnswer {
+            query,
+            distinctiveness: Some(self.distinctiveness(query)),
+            proposal,
+            best_distance: proposal.map_or(MAX_COSINE_DISTANCE, |p| p.distance),
+            second_distance: MAX_COSINE_DISTANCE,
+            ranked: ranked.len(),
+            walk: Arc::new(LookAlikeWalk {
+                query: descriptor.clone(),
+                ranking: ranked,
+                descriptors: premap.descriptors.clone(),
+                match_threshold: premap.config.match_threshold,
+                n_sectors: premap.config.n_sectors,
+            }),
+        })
     }
 }
 

@@ -25,7 +25,7 @@
 
 use std::path::PathBuf;
 
-use dimos_scan_context::closure_candidate::{candidates_of, premap_candidate, write_candidates};
+use dimos_scan_context::closure_candidate::{candidates_of, premap_candidates, write_candidates};
 use dimos_scan_context::index::{look_alike_cap, Config, PremapIndex, ScanContextIndex};
 use dimos_scan_context::keyframe_clouds::read_keyframes;
 use rayon::prelude::*;
@@ -92,25 +92,29 @@ fn run() -> Result<(), String> {
     let answers: Vec<Vec<_>> = (0..records.len())
         .into_par_iter()
         .map(|k| {
-            // the prior map's best match, after the query's own candidates (a keyframe too new to query its own run still has one)
-            let cross_map = premap.as_ref().and_then(|premap| {
-                let found = index.query_premap(k, premap)?;
-                Some(premap_candidate(
-                    index.distinctiveness(k),
-                    &found,
-                    records[k].time,
-                    premap.time(found.keyframe),
-                    premap.name(),
-                    config.n_sectors,
-                    "scan_context",
-                    records[k].time,
-                ))
-            });
-            let Some(answer) = index.query_at(k) else {
-                return cross_map.into_iter().collect();
-            };
             // as deep as GSC's pressure when it made this keyframe asks (what the module heard on `pressure` then)
             let depth = look_alike_cap(config.candidate_top_k, records[k].pressure as f64);
+            // the prior map's answer (its proposal and look-alike walk), after the query's own candidates
+            let cross_map = premap
+                .as_ref()
+                .and_then(|premap| {
+                    let answer = index.query_premap_walk(k, premap)?;
+                    Some(premap_candidates(
+                        &answer,
+                        &answer.walk.matches(depth),
+                        depth,
+                        records[k].time,
+                        |p| premap.time(p),
+                        premap.name(),
+                        config.n_sectors,
+                        "scan_context",
+                        records[k].time,
+                    ))
+                })
+                .unwrap_or_default();
+            let Some(answer) = index.query_at(k) else {
+                return cross_map;
+            };
             let matches = answer.walk.matches(depth);
             let mut candidates = candidates_of(
                 &answer,
