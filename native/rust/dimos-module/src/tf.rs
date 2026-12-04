@@ -67,11 +67,6 @@ impl Frames {
     pub fn get(&self, role: &str) -> Option<&str> {
         self.0.get(role).map(String::as_str)
     }
-
-    /// Every (role, frame id).
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(role, id)| (role.as_str(), id.as_str()))
-    }
 }
 
 impl std::ops::Index<&str> for Frames {

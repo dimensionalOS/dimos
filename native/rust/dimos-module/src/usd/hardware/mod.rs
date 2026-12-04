@@ -21,8 +21,8 @@ mod model;
 mod skeleton;
 
 pub use assets::{asset_hash, files_version, is_url};
-pub(crate) use assets::{normpath, rename_assets};
-pub use files::{HardwareFiles, FILES, HARDWARE_USD};
+pub(crate) use assets::{named_assets, normpath, rename_assets};
+pub use files::{HardwareFiles, FILES};
 pub use model::{Hardware, HardwareUsd, TfEdge};
 
 use std::fmt;
@@ -38,6 +38,12 @@ impl fmt::Display for UsdError {
 }
 
 impl std::error::Error for UsdError {}
+
+impl From<String> for UsdError {
+    fn from(message: String) -> Self {
+        UsdError(message)
+    }
+}
 
 pub type Result<T> = std::result::Result<T, UsdError>;
 

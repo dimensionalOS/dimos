@@ -27,15 +27,6 @@ pub const RESPONSE_MSG: &str = "files.File";
 /// Where `<namespace>/` goes in a channel template (nothing at the top level).
 pub const NAMESPACE_PLACEHOLDER: &str = "{namespace}";
 
-/// The dimos topic of `stream` for the module in `namespace`: `/<namespace>/<stream>`, or `/<stream>` at the top level.
-pub fn topic(namespace: &str, stream: &str) -> String {
-    if namespace.is_empty() {
-        format!("/{stream}")
-    } else {
-        format!("/{namespace}/{stream}")
-    }
-}
-
 /// The request and response channels of every namespace, as templates holding [`NAMESPACE_PLACEHOLDER`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HardwareFileChannels {
@@ -111,9 +102,13 @@ pub struct File {
     pub data: Vec<u8>,
 }
 
+// The f64 ts, then where the u32 uri length ends and the uri begins.
+const URI_LENGTH_AT: usize = std::mem::size_of::<f64>();
+const HEADER_BYTES: usize = URI_LENGTH_AT + std::mem::size_of::<u32>();
+
 /// A `files.File` as dimos encodes it (dimos/msgs/files/File.py): f64 ts and u32 uri length (little-endian), the uri, then the data.
 pub fn encode_file(file: &File) -> Vec<u8> {
-    let mut out = Vec::with_capacity(12 + file.uri.len() + file.data.len());
+    let mut out = Vec::with_capacity(HEADER_BYTES + file.uri.len() + file.data.len());
     out.extend_from_slice(&file.ts.to_le_bytes());
     out.extend_from_slice(&(file.uri.len() as u32).to_le_bytes());
     out.extend_from_slice(file.uri.as_bytes());
@@ -123,12 +118,14 @@ pub fn encode_file(file: &File) -> Vec<u8> {
 
 /// The `files.File` in `bytes`, or None when they are too short or the uri is not UTF-8.
 pub fn decode_file(bytes: &[u8]) -> Option<File> {
-    let ts = f64::from_le_bytes(bytes.get(..8)?.try_into().ok()?);
-    let uri_length = u32::from_le_bytes(bytes.get(8..12)?.try_into().ok()?) as usize;
-    let uri = std::str::from_utf8(bytes.get(12..12 + uri_length)?)
+    let ts = f64::from_le_bytes(bytes.get(..URI_LENGTH_AT)?.try_into().ok()?);
+    let uri_length =
+        u32::from_le_bytes(bytes.get(URI_LENGTH_AT..HEADER_BYTES)?.try_into().ok()?) as usize;
+    let uri_end = HEADER_BYTES + uri_length;
+    let uri = std::str::from_utf8(bytes.get(HEADER_BYTES..uri_end)?)
         .ok()?
         .to_string();
-    let data = bytes.get(12 + uri_length..)?.to_vec();
+    let data = bytes.get(uri_end..)?.to_vec();
     Some(File { ts, uri, data })
 }
 
@@ -158,7 +155,6 @@ mod tests {
             "/hardware_file_response#files.File"
         );
         assert_eq!(HardwareFileChannels::zenoh("dimos"), None);
-        assert_eq!(topic("m20", REQUEST_STREAM), "/m20/hardware_file_request");
     }
 
     #[test]

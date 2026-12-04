@@ -193,6 +193,8 @@ struct Shared {
     options: Options,
     state: Mutex<State>,
     changes: watch::Sender<u64>,
+    // How many replies were stored, so a waiter wakes on files as well as compositions.
+    replies_taken: watch::Sender<u64>,
 }
 
 impl Shared {
@@ -243,10 +245,12 @@ impl<T: Transport> HardwareUsds<T> {
         check_namespace(&base_namespace)?;
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| FetchError::NoRuntime)?;
         let (changes, _) = watch::channel(0);
+        let (replies_taken, _) = watch::channel(0);
         let shared = Arc::new(Shared {
             options,
             state: Mutex::new(State::default()),
             changes,
+            replies_taken,
         });
         let (replies, received) = mpsc::unbounded_channel();
         let worker = runtime.spawn(take_replies(Arc::downgrade(&shared), received));
@@ -259,11 +263,6 @@ impl<T: Transport> HardwareUsds<T> {
             replies,
             worker,
         })
-    }
-
-    /// The namespace this fetcher is limited to.
-    pub fn base_namespace(&self) -> &str {
-        &self.base_namespace
     }
 
     /// Whether `namespace` is the base namespace or below it.
@@ -334,19 +333,6 @@ impl<T: Transport> HardwareUsds<T> {
         Ok(added)
     }
 
-    /// [`HardwareUsds::add_frame`] for both ends of every transform in a tf message.
-    pub async fn add_transforms(
-        &self,
-        transforms: &[crate::tf::Transform],
-    ) -> Result<Vec<String>, FetchError> {
-        let mut added = Vec::new();
-        for transform in transforms {
-            added.extend(self.add_frame(&transform.parent).await?);
-            added.extend(self.add_frame(&transform.child).await?);
-        }
-        Ok(added)
-    }
-
     /// Every namespace added, answered or not.
     pub fn namespaces(&self) -> Vec<String> {
         self.shared.state().parts.keys().cloned().collect()
@@ -365,6 +351,11 @@ impl<T: Transport> HardwareUsds<T> {
     /// A receiver of the generation, woken whenever the composed USD changes.
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.shared.changes.subscribe()
+    }
+
+    /// A receiver of how many replies (USDs and files) were stored, woken on each.
+    pub fn replies(&self) -> watch::Receiver<u64> {
+        self.shared.replies_taken.subscribe()
     }
 
     /// The namespaces not fully in the composition yet, and what each waits for.
@@ -420,17 +411,6 @@ impl<T: Transport> HardwareUsds<T> {
             .filter_map(|part| part.parse_error.clone())
             .chain(state.compose_error.clone())
             .collect()
-    }
-
-    /// The USD `namespace`'s module served, as served (namespaced by it, not yet mounted).
-    pub fn part_usd(&self, namespace: &str) -> Option<Arc<[u8]>> {
-        self.shared
-            .state()
-            .parts
-            .get(namespace)?
-            .usd
-            .as_ref()
-            .map(|(_, usd)| usd.clone())
     }
 
     /// The referenced files received from `namespace`'s module (uri relative to its USD -> bytes); the composition names each at `<namespace>/<uri>`.
@@ -524,12 +504,13 @@ fn is_layer(uri: &str) -> bool {
 }
 
 /// Mark every file `layer` (at `from`) references as asked, unless known already.
-fn want_files(part: &mut Part, from: &str, layer: &Data) {
-    for asset in layers::asset_paths(layer) {
+fn want_files(part: &mut Part, from: &str, layer: &Data) -> Result<(), ComposeError> {
+    for asset in layers::asset_paths(layer)? {
         if let Some(uri) = resolve_uri(from, &asset) {
             part.files.entry(uri).or_insert(FileState::Asked);
         }
     }
+    Ok(())
 }
 
 /// Store each reply, recomposing whenever a part's USD changes.
@@ -544,6 +525,7 @@ async fn take_replies(
         if take_reply(&shared, &namespace, file) {
             recompose(&shared);
         }
+        shared.replies_taken.send_modify(|taken| *taken += 1);
     }
 }
 
@@ -571,11 +553,12 @@ fn take_reply(shared: &Shared, namespace: &str, file: wire::File) -> bool {
         }
         part.usd = Some((file.uri.clone(), Arc::from(file.data)));
         part.files.clear();
-        match parsed {
+        let wanted = match &parsed {
+            Ok(layer) if fetch_files => want_files(part, &file.uri, layer),
+            _ => Ok(()),
+        };
+        match parsed.and_then(|layer| wanted.map(|()| layer)) {
             Ok(layer) => {
-                if fetch_files {
-                    want_files(part, &file.uri, &layer);
-                }
                 part.parsed = Some(layer);
                 part.parse_error = None;
             }
@@ -589,9 +572,16 @@ fn take_reply(shared: &Shared, namespace: &str, file: wire::File) -> bool {
     if !fetch_files {
         return false;
     }
-    let nested = (is_layer(&file.uri) && !file.data.is_empty())
-        .then(|| layers::parse(&file.data, namespace).ok())
-        .flatten();
+    let nested = match (is_layer(&file.uri) && !file.data.is_empty())
+        .then(|| layers::parse(&file.data, namespace))
+    {
+        Some(Ok(layer)) => Some(layer),
+        Some(Err(error)) => {
+            tracing::warn!(namespace, uri = %file.uri, %error, "a layer it serves does not parse, so the files it names are not fetched");
+            None
+        }
+        None => None,
+    };
     let mut state = shared.state();
     let Some(part) = state.parts.get_mut(namespace) else {
         return false;
@@ -607,7 +597,9 @@ fn take_reply(shared: &Shared, namespace: &str, file: wire::File) -> bool {
     part.files.insert(file.uri.clone(), taken);
     if let Some(layer) = nested {
         let owed_before = part.files.len();
-        want_files(part, &file.uri, &layer);
+        if let Err(error) = want_files(part, &file.uri, &layer) {
+            tracing::warn!(namespace, uri = %file.uri, %error, "the files a layer it serves names cannot be listed");
+        }
         if part.files.len() > owed_before {
             part.ask_now.notify_one();
         }

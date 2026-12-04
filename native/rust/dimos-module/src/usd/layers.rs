@@ -23,7 +23,7 @@ use openusd::sdf::{
 };
 use openusd::{tf, vt};
 
-use crate::usd::hardware::{is_url, normpath, rename_assets};
+use crate::usd::hardware::{is_url, named_assets, normpath, rename_assets};
 use crate::usd::ComposeError;
 
 /// The applied schema a HardwareModule's top prim carries, naming its tf frames.
@@ -56,8 +56,8 @@ pub fn parse(bytes: &[u8], namespace: &str) -> Result<Data, ComposeError> {
 }
 
 /// The layer as USDA text.
-pub fn export(data: Data) -> Result<String, ComposeError> {
-    sdf::Layer::from_shared("composed", Arc::new(data))
+pub fn export(data: &Data) -> Result<String, ComposeError> {
+    sdf::Layer::from_shared("composed", Arc::new(data.clone()))
         .export_to_string()
         .map_err(|error| ComposeError::Export(error.to_string()))
 }
@@ -84,63 +84,90 @@ pub fn namespace_path(namespace: &str) -> Result<Path, ComposeError> {
     path(&format!("/{namespace}"), namespace)
 }
 
-fn child_names(data: &dyn AbstractData, at: &Path, key: ChildrenKey) -> Vec<tf::Token> {
-    match data.try_field(at, key.as_str()) {
-        Ok(Some(value)) => match value.into_owned() {
-            vt::Value::TokenVec(names) => names,
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
+/// The value of `name` authored on the spec at `at`, None where nothing is authored; a failed read is an error.
+pub(crate) fn field(
+    data: &dyn AbstractData,
+    at: &Path,
+    name: &str,
+) -> Result<Option<vt::Value>, String> {
+    data.try_field(at, name)
+        .map(|value| value.map(|value| value.into_owned()))
+        .map_err(|error| format!("reading {name} of {at}: {error}"))
+}
+
+fn read(error: String) -> ComposeError {
+    ComposeError::Read(error)
+}
+
+fn child_names(
+    data: &dyn AbstractData,
+    at: &Path,
+    key: ChildrenKey,
+) -> Result<Vec<tf::Token>, ComposeError> {
+    match field(data, at, key.as_str()).map_err(read)? {
+        Some(vt::Value::TokenVec(names)) => Ok(names),
+        _ => Ok(Vec::new()),
     }
 }
 
-fn prim_children(data: &dyn AbstractData, at: &Path) -> Vec<Path> {
-    child_names(data, at, ChildrenKey::PrimChildren)
+fn prim_children(data: &dyn AbstractData, at: &Path) -> Result<Vec<Path>, ComposeError> {
+    child_names(data, at, ChildrenKey::PrimChildren)?
         .iter()
-        .filter_map(|name| at.append_child(name.as_str()).ok())
+        .map(|name| {
+            at.append_child(name.as_str())
+                .map_err(|error| read(format!("naming a child of {at}: {error}")))
+        })
         .collect()
 }
 
-fn field(data: &dyn AbstractData, at: &Path, name: &str) -> Option<vt::Value> {
-    data.try_field(at, name)
-        .ok()
-        .flatten()
-        .map(|value| value.into_owned())
-}
-
-fn is_def(data: &dyn AbstractData, at: &Path) -> bool {
-    matches!(
-        field(data, at, "specifier"),
+fn is_def(data: &dyn AbstractData, at: &Path) -> Result<bool, ComposeError> {
+    Ok(matches!(
+        field(data, at, "specifier").map_err(read)?,
         Some(vt::Value::Specifier(Specifier::Def))
-    )
+    ))
 }
 
-fn type_name(data: &dyn AbstractData, at: &Path) -> Option<String> {
-    match field(data, at, "typeName") {
-        Some(vt::Value::Token(token)) => Some(token.as_str().to_string()),
-        _ => None,
+fn type_name(data: &dyn AbstractData, at: &Path) -> Result<Option<String>, ComposeError> {
+    match field(data, at, "typeName").map_err(read)? {
+        Some(vt::Value::Token(token)) => Ok(Some(token.as_str().to_string())),
+        _ => Ok(None),
     }
 }
 
 /// Whether the prim at `at` applies `api` (read off its apiSchemas list op).
-pub fn applies_api(data: &dyn AbstractData, at: &Path, api: &str) -> bool {
-    match field(data, at, "apiSchemas") {
-        Some(vt::Value::TokenListOp(op)) => op
+pub fn applies_api(data: &dyn AbstractData, at: &Path, api: &str) -> Result<bool, String> {
+    match field(data, at, "apiSchemas")? {
+        Some(vt::Value::TokenListOp(op)) => Ok(op
             .compose_over(&[])
             .iter()
-            .any(|token| token.as_str() == api),
-        _ => false,
+            .any(|token| token.as_str() == api)),
+        _ => Ok(false),
     }
 }
 
 /// Every prim a stage would traverse (each one and its ancestors `def`), parents before children.
-fn defined_prims(data: &dyn AbstractData, under: &Path, out: &mut Vec<Path>) {
-    for child in prim_children(data, under) {
-        if is_def(data, &child) {
+fn defined_prims(
+    data: &dyn AbstractData,
+    under: &Path,
+    out: &mut Vec<Path>,
+) -> Result<(), ComposeError> {
+    for child in prim_children(data, under)? {
+        if is_def(data, &child)? {
             out.push(child.clone());
-            defined_prims(data, &child, out);
+            defined_prims(data, &child, out)?;
         }
     }
+    Ok(())
+}
+
+/// The child of `under` named as `old` is, for moving `old` there.
+fn moved_child(under: &Path, old: &Path) -> Result<Path, ComposeError> {
+    let name = old
+        .name()
+        .ok_or_else(|| read(format!("{old} has no name to move")))?;
+    under
+        .append_child(name)
+        .map_err(|error| read(format!("moving {old} under {under}: {error}")))
 }
 
 /// `path` without its leading '/', as tf names a prim path.
@@ -166,33 +193,36 @@ pub fn world_frame_prims(data: &dyn AbstractData) -> Result<BTreeMap<String, Pat
         }
     };
     let mut prims = Vec::new();
-    defined_prims(data, &Path::abs_root(), &mut prims);
-    let tops: Vec<&Path> = prims
-        .iter()
-        .filter(|at| applies_api(data, at, FRAMES_API))
-        .collect();
+    defined_prims(data, &Path::abs_root(), &mut prims)?;
+    let mut tops: Vec<&Path> = Vec::new();
+    for at in &prims {
+        if applies_api(data, at, FRAMES_API).map_err(read)? {
+            tops.push(at);
+        }
+    }
     let under_a_top = |at: &Path| tops.iter().any(|top| at.has_prefix(top));
     // What no part holds (a hand-written scene, a raw USD) is called by its prim path.
     for at in prims.iter().filter(|at| !under_a_top(at)) {
         add(frame_text(at), at)?;
     }
     for top in &tops {
-        let namespace = match field(
-            data,
-            &top.append_property(NAMESPACE_ATTR).unwrap_or_default(),
-            "default",
-        ) {
+        let namespace_attribute = top
+            .append_property(NAMESPACE_ATTR)
+            .map_err(|error| read(format!("naming {NAMESPACE_ATTR} on {top}: {error}")))?;
+        let namespace = match field(data, &namespace_attribute, "default").map_err(read)? {
             Some(vt::Value::String(text)) => text,
             Some(vt::Value::Token(token)) => token.as_str().to_string(),
             _ => String::new(),
         };
         let mut named = Vec::new();
-        for name in child_names(data, top, ChildrenKey::PropertyChildren) {
+        for name in child_names(data, top, ChildrenKey::PropertyChildren)? {
             let Some(frame) = name.as_str().strip_prefix(FRAME_REL) else {
                 continue;
             };
-            let relationship = top.append_property(name.as_str()).unwrap_or_default();
-            let targets = match field(data, &relationship, "targetPaths") {
+            let relationship = top
+                .append_property(name.as_str())
+                .map_err(|error| read(format!("naming {name} on {top}: {error}")))?;
+            let targets = match field(data, &relationship, "targetPaths").map_err(read)? {
                 Some(vt::Value::PathListOp(op)) => op.compose_over(&[]),
                 _ => Vec::new(),
             };
@@ -254,10 +284,19 @@ fn repath<'a>(
     }
 }
 
-/// A children policy dropping every PhysicsScene prim (a mounted part's scene would be the world's second).
-fn without_physics_scenes(
-    src: &dyn AbstractData,
-) -> impl FnMut(CopyChildrenArgs<'_>) -> CopyChildren + '_ {
+/// Every PhysicsScene prim spec in `data` (a mounted part's scene would be the world's second).
+fn physics_scenes(data: &dyn AbstractData) -> Result<Vec<Path>, ComposeError> {
+    let mut scenes = Vec::new();
+    for at in data.spec_paths() {
+        if type_name(data, &at)?.as_deref() == Some("PhysicsScene") {
+            scenes.push(at);
+        }
+    }
+    Ok(scenes)
+}
+
+/// A children policy dropping the prims in `scenes`.
+fn without(scenes: &[Path]) -> impl FnMut(CopyChildrenArgs<'_>) -> CopyChildren + '_ {
     move |args| {
         if !matches!(args.children_field, ChildrenKey::PrimChildren) {
             return CopyChildren::All;
@@ -266,10 +305,9 @@ fn without_physics_scenes(
             .children
             .iter()
             .filter(|name| {
-                let child = args.src_path.append_child(name.as_str());
-                child.map_or(true, |child| {
-                    type_name(src, &child).as_deref() != Some("PhysicsScene")
-                })
+                args.src_path
+                    .append_child(name.as_str())
+                    .map_or(true, |child| !scenes.contains(&child))
             })
             .map(|name| (name.clone(), name.clone()))
             .collect();
@@ -300,17 +338,16 @@ pub fn moved_under(part: &Data, namespace: &str, under: &Path) -> Result<Data, C
     } else {
         Path::abs_root()
     };
-    let moves: Vec<(Path, Path)> = prim_children(part, &holder)
+    let moves: Vec<(Path, Path)> = prim_children(part, &holder)?
         .into_iter()
-        .filter_map(|old| {
-            let new = under.append_child(old.name()?).ok()?;
-            Some((old, new))
-        })
-        .collect();
+        .map(|old| Ok::<_, ComposeError>((moved_child(under, &old)?, old)))
+        .map(|moved| moved.map(|(new, old)| (old, new)))
+        .collect::<Result<_, _>>()?;
+    let scenes = physics_scenes(part)?;
     let mut out = Data::rooted();
     define_chain(&mut out, under, namespace)?;
     for (old, new) in &moves {
-        if type_name(part, old).as_deref() == Some("PhysicsScene") {
+        if scenes.contains(old) {
             continue;
         }
         sdf::copy_spec_with(
@@ -319,7 +356,7 @@ pub fn moved_under(part: &Data, namespace: &str, under: &Path) -> Result<Data, C
             &mut out,
             new,
             repath(&moves, false),
-            without_physics_scenes(part),
+            without(&scenes),
         )
         .map_err(edit_error(namespace))?;
     }
@@ -331,7 +368,9 @@ pub fn under_namespace(raw: &Data, namespace: &str) -> Result<Data, ComposeError
     if namespace.is_empty() {
         return Ok(raw.clone());
     }
-    if let Some(vt::Value::StringVec(sublayers)) = field(raw, &Path::abs_root(), "subLayers") {
+    if let Some(vt::Value::StringVec(sublayers)) =
+        field(raw, &Path::abs_root(), "subLayers").map_err(read)?
+    {
         if !sublayers.is_empty() {
             return Err(ComposeError::Sublayers {
                 namespace: namespace.to_string(),
@@ -340,13 +379,11 @@ pub fn under_namespace(raw: &Data, namespace: &str) -> Result<Data, ComposeError
     }
     let parent = namespace_path(namespace)?;
     let root = Path::abs_root();
-    let moves: Vec<(Path, Path)> = prim_children(raw, &root)
+    let moves: Vec<(Path, Path)> = prim_children(raw, &root)?
         .into_iter()
-        .filter_map(|old| {
-            let new = parent.append_child(old.name()?).ok()?;
-            Some((old, new))
-        })
-        .collect();
+        .map(|old| Ok::<_, ComposeError>((moved_child(&parent, &old)?, old)))
+        .map(|moved| moved.map(|(new, old)| (old, new)))
+        .collect::<Result<_, _>>()?;
     let mut out = Data::rooted();
     sdf::copy_spec_with(raw, &root, &mut out, &root, repath(&moves, true), |_| {
         CopyChildren::Skip
@@ -375,7 +412,7 @@ pub fn with_frame_names(
     namespace: &str,
     named: &[(&str, &str)],
 ) -> Result<Data, ComposeError> {
-    let top = match field(raw, &Path::abs_root(), "defaultPrim") {
+    let top = match field(raw, &Path::abs_root(), "defaultPrim").map_err(read)? {
         Some(vt::Value::Token(token)) if !token.as_str().is_empty() => {
             path(&format!("/{}", token.as_str()), namespace)?
         }
@@ -386,8 +423,8 @@ pub fn with_frame_names(
         }
     };
     let mut out = raw.clone();
-    if !applies_api(&out, &top, FRAMES_API) {
-        let mut schemas = match field(&out, &top, "apiSchemas") {
+    if !applies_api(&out, &top, FRAMES_API).map_err(read)? {
+        let mut schemas = match field(&out, &top, "apiSchemas").map_err(read)? {
             Some(vt::Value::TokenListOp(op)) => op,
             _ => sdf::TokenListOp::default(),
         };
@@ -466,24 +503,18 @@ pub fn overlay(root: &Data, mounted: &[Data]) -> Result<Data, ComposeError> {
     Ok(out)
 }
 
-/// Every external file a layer names (references, payloads, sublayers, asset values, also inside dictionaries and timeSamples), as authored.
-pub fn asset_paths(data: &dyn AbstractData) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut copy = Data::from_abstract(data).unwrap_or_default();
-    rename_assets(&mut copy, &mut |asset| {
-        found.push(asset.to_string());
-        None
-    });
-    found.retain(|asset| !asset.is_empty());
+/// Every external file a layer names (references, payloads, sublayers, asset values, also inside dictionaries and timeSamples), as authored, sorted.
+pub fn asset_paths(data: &dyn AbstractData) -> Result<Vec<String>, ComposeError> {
+    let mut found = named_assets(data).map_err(read)?;
     found.sort();
     found.dedup();
-    found
+    Ok(found)
 }
 
 /// Each relative asset path in `layer` moved under `<namespace>/`, where a composition finds that part's files (paths leaving the module, absolute ones and URLs stay).
-pub fn assets_under_namespace(layer: &mut Data, namespace: &str) {
+pub fn assets_under_namespace(layer: &mut Data, namespace: &str) -> Result<(), ComposeError> {
     if namespace.is_empty() {
-        return;
+        return Ok(());
     }
     rename_assets(layer, &mut |asset| {
         if is_url(asset) || asset.contains("://") || asset.starts_with('/') {
@@ -491,7 +522,9 @@ pub fn assets_under_namespace(layer: &mut Data, namespace: &str) {
         }
         let inside = normpath(asset);
         (inside != ".." && !inside.starts_with("../")).then(|| format!("{namespace}/{inside}"))
-    });
+    })
+    .map(|_| ())
+    .map_err(read)
 }
 
 /// A raw hardware USD as a HardwareModule serves it (hardware_module.py `_hardware_files`): frame names for its `mounts` (`(prim path without '/', mount name)`, the mount's tf frame being `<namespace>/<mount name>`) on its default prim, then every root prim under `/<namespace>`.
@@ -518,5 +551,5 @@ pub fn served_usd(
         .map(|(prim, frame)| (prim.as_str(), frame.as_str()))
         .collect();
     let layer = with_frame_names(&parse(raw, namespace)?, namespace, &named)?;
-    export(under_namespace(&layer, namespace)?)
+    export(&under_namespace(&layer, namespace)?)
 }

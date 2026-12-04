@@ -239,7 +239,7 @@ fn the_m20_composes_alone_unchanged() {
         paths
     };
     assert_eq!(specs(&before), specs(&after));
-    assert_eq!(layers::asset_paths(&after).len(), 17);
+    assert_eq!(layers::asset_paths(&after).unwrap().len(), 17);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn parts_serving_the_same_relative_path_point_at_their_own_namespaces() {
     };
     assert_eq!(composition.mounted.len(), 2);
     assert_eq!(
-        layers::asset_paths(&parsed(&composition.usda)),
+        layers::asset_paths(&parsed(&composition.usda)).unwrap(),
         [
             "robot/left_arm/files/mesh.usda",
             "robot/right_arm/files/mesh.usda"
@@ -304,7 +304,7 @@ def Xform "Robot" (
 }
 "#;
     assert_eq!(
-        layers::asset_paths(&parsed(usda)),
+        layers::asset_paths(&parsed(usda)).unwrap(),
         ["files/day.png", "files/night.png", "files/robot.usda"]
     );
 }

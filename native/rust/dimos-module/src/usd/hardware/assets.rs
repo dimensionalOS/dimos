@@ -21,7 +21,8 @@ use openusd::sdf::{self, AbstractData, Data};
 use openusd::vt;
 use sha2::{Digest, Sha256};
 
-use super::{error, Result};
+use super::{error, failed, Result};
+use crate::usd::layers;
 
 const HASH_ALGORITHM: &str = "sha256";
 
@@ -97,26 +98,30 @@ pub(crate) fn resolve_asset(anchor: Option<&Path>, asset: &str) -> String {
     anchored
 }
 
-/// Offer every asset path `data` states (sublayers, references, payloads, asset values, dictionaries) to `rename`, writing back what it returns.
+/// Offer every asset path `data` states (sublayers, references, payloads, asset values, dictionaries) to `rename`, writing back what it returns; true when any changed.
 pub(crate) fn rename_assets(
     data: &mut Data,
     rename: &mut dyn FnMut(&str) -> Option<String>,
-) -> bool {
+) -> std::result::Result<bool, String> {
     let mut changed = false;
     for path in data.spec_paths() {
-        for field in data.list_fields(&path).unwrap_or_default() {
-            let Ok(Some(value)) = data.try_field(&path, &field) else {
+        let fields = data
+            .list_fields(&path)
+            .ok_or_else(|| format!("{path} is listed but holds no spec"))?;
+        for field in fields {
+            // A field listed with no value states no asset.
+            let Some(value) = layers::field(data, &path, &field)? else {
                 continue;
             };
             let renamed = if field == "subLayers" {
-                match value.as_ref() {
+                match &value {
                     vt::Value::StringVec(layers) => {
                         renamed_strings(layers, rename).map(vt::Value::StringVec)
                     }
                     _ => None,
                 }
             } else {
-                renamed_value(value.as_ref(), rename)
+                renamed_value(&value, rename)
             };
             if let Some(renamed) = renamed {
                 data.set_field(&path, &field, renamed);
@@ -124,65 +129,59 @@ pub(crate) fn rename_assets(
             }
         }
     }
-    changed
+    Ok(changed)
 }
 
 /// Every asset path `data` states, as written, URLs and empty ones left out.
-pub(crate) fn named_assets(data: &dyn AbstractData) -> Vec<String> {
+pub(crate) fn named_assets(data: &dyn AbstractData) -> std::result::Result<Vec<String>, String> {
     let mut named = Vec::new();
-    let mut copy = Data::from_abstract(data).unwrap_or_default();
+    let mut copy =
+        Data::from_abstract(data).map_err(|cause| format!("copying the layer: {cause}"))?;
     rename_assets(&mut copy, &mut |asset| {
         named.push(asset.to_string());
         None
-    });
+    })?;
     named.retain(|asset| !asset.is_empty() && !is_url(asset));
-    named
+    Ok(named)
 }
 
 /// The files one prim spec needs, as it names them: its listed references and payloads, its assetInfo identifier and its asset-valued attributes.
-pub(crate) fn spec_asset_paths(data: &dyn AbstractData, prim: &sdf::Path) -> Vec<String> {
+pub(crate) fn spec_asset_paths(data: &dyn AbstractData, prim: &sdf::Path) -> Result<Vec<String>> {
     let mut named = Vec::new();
-    let field = |at: &sdf::Path, name: &str| {
-        data.try_field(at, name)
-            .ok()
-            .flatten()
-            .map(|value| value.into_owned())
-    };
-    if let Some(vt::Value::ReferenceListOp(op)) = field(prim, "references") {
+    if let Some(vt::Value::ReferenceListOp(op)) = layers::field(data, prim, "references")? {
         named.extend(listed(&op).map(|reference| reference.asset_path.clone()));
     }
-    if let Some(vt::Value::PayloadListOp(op)) = field(prim, "payload") {
+    if let Some(vt::Value::PayloadListOp(op)) = layers::field(data, prim, "payload")? {
         named.extend(listed(&op).map(|payload| payload.asset_path.clone()));
     }
-    if let Some(vt::Value::Dictionary(info)) = field(prim, "assetInfo") {
+    if let Some(vt::Value::Dictionary(info)) = layers::field(data, prim, "assetInfo")? {
         if let Some(identifier) = info.get_at("identifier") {
             collect_assets(identifier, &mut named);
         }
     }
-    let properties = match field(prim, sdf::ChildrenKey::PropertyChildren.as_str()) {
+    let properties = match layers::field(data, prim, sdf::ChildrenKey::PropertyChildren.as_str())? {
         Some(vt::Value::TokenVec(names)) => names,
         _ => Vec::new(),
     };
     for name in properties {
-        let Ok(attribute) = prim.append_property(name.as_str()) else {
-            continue;
-        };
+        let attribute = prim
+            .append_property(name.as_str())
+            .map_err(failed("naming a prim's attribute"))?;
         let asset_typed = matches!(
-            field(&attribute, "typeName"),
+            layers::field(data, &attribute, "typeName")?,
             Some(vt::Value::Token(type_name)) if matches!(type_name.as_str(), "asset" | "asset[]")
         );
         if !asset_typed {
             continue;
         }
-        for value in ["default", "timeSamples"]
-            .iter()
-            .filter_map(|name| field(&attribute, name))
-        {
-            collect_assets(&value, &mut named);
+        for name in ["default", "timeSamples"] {
+            if let Some(value) = layers::field(data, &attribute, name)? {
+                collect_assets(&value, &mut named);
+            }
         }
     }
     named.retain(|asset| !asset.is_empty());
-    named
+    Ok(named)
 }
 
 /// The items a list op adds (explicit, added, prepended, appended), not those it deletes or orders.

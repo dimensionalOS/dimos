@@ -27,11 +27,10 @@ use super::assets::{normpath, rename_assets, resolve_asset};
 use super::files::HardwareFiles;
 use super::joints::{default_prim, usd_joints, Motion};
 use super::{error, failed, skeleton, Result};
+use crate::usd::layers::{self, FRAMES_API, FRAME_REL};
 
 pub(crate) const RIGID_BODY_API: &str = "PhysicsRigidBodyAPI";
 const SPAWN_API: &str = "DimosSpawnAPI";
-pub(crate) const FRAMES_API: &str = "DimosFramesAPI";
-const FRAME_REL: &str = "dimos:frame:";
 
 /// One parent -> child edge of tf: frame ids (or frame paths), translation, and x, y, z, w rotation (w >= 0).
 #[derive(Clone, Debug, PartialEq)]
@@ -124,7 +123,7 @@ impl HardwareUsd {
 
     /// The layer as USDA text.
     pub fn usda(&self) -> Result<String> {
-        export(&self.layer)
+        layers::export(&self.layer).map_err(failed("exporting the USD"))
     }
 
     /// This USD with each prim at `paths` a tf frame as well, on the nearest frame above it: a prim its hardware names, such as a mount.
@@ -151,20 +150,20 @@ impl HardwareUsd {
     }
 
     /// The layer with its relative asset paths anchored, as the in-memory layer Python opens beside the file reads them.
-    pub(crate) fn anchored(&self) -> Data {
+    pub(crate) fn anchored(&self) -> Result<Data> {
         let mut layer = (*self.layer).clone();
         if let Some(root) = &self.asset_root {
             rename_assets(&mut layer, &mut |asset| {
                 let resolved = resolve_asset(Some(root), asset);
                 (resolved != asset).then_some(resolved)
-            });
+            })?;
         }
-        layer
+        Ok(layer)
     }
 
     /// The composed stage, with the geom and physics schemas registered.
     pub(crate) fn stage(&self) -> Result<usd::Stage> {
-        let layer = sdf::Layer::from_shared("hardware", Arc::new(self.anchored()));
+        let layer = sdf::Layer::from_shared("hardware", Arc::new(self.anchored()?));
         usd::Stage::builder()
             .schema_registry(openusd_schemas::schema_registry())
             .open_layer(layer)
@@ -461,15 +460,7 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 pub(crate) fn parse(text: &str) -> Result<Data> {
-    let layer = sdf::Layer::from_bytes("hardware", text.as_bytes().to_vec())
-        .map_err(|cause| error(format!("the USD is not a layer openusd can read: {cause}")))?;
-    Data::from_abstract(layer.data()).map_err(failed("reading the USD"))
-}
-
-pub(crate) fn export(layer: &Data) -> Result<String> {
-    sdf::Layer::from_shared("hardware", Arc::new(layer.clone()))
-        .export_to_string()
-        .map_err(failed("exporting the USD"))
+    layers::parse(text.as_bytes(), "").map_err(failed("the USD is not a layer openusd can read"))
 }
 
 /// The tf frame a prim carries: its path without the leading '/'.
@@ -499,7 +490,7 @@ pub(crate) fn placement(transform: &Matrix4<f64>) -> (Vector3<f64>, UnitQuaterni
     let linear: Matrix3<f64> = transform.fixed_view::<3, 3>(0, 0).into_owned();
     let rotation = Rotation3::from_matrix(&linear);
     (
-        transform.fixed_view::<3, 1>(0, 3).into_owned(),
+        transform.column(3).xyz(),
         UnitQuaternion::from_rotation_matrix(&rotation),
     )
 }

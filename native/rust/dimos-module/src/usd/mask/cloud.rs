@@ -14,6 +14,10 @@
 
 //! A message-free point cloud (sensor_msgs/PointCloud2 minus the header) and masking it in one pass.
 
+use std::mem::size_of;
+
+use lcm_msgs::sensor_msgs::PointField as LcmPointField;
+
 use super::{Error, PosedBody};
 
 /// One field of a point (sensor_msgs/PointField).
@@ -27,19 +31,20 @@ pub struct PointField {
     pub count: u32,
 }
 
+// The datatype codes are sensor_msgs/PointField's, as the lcm message defines them.
 impl PointField {
-    pub const INT8: u8 = 1;
-    pub const UINT8: u8 = 2;
-    pub const INT16: u8 = 3;
-    pub const UINT16: u8 = 4;
-    pub const INT32: u8 = 5;
-    pub const UINT32: u8 = 6;
-    pub const FLOAT32: u8 = 7;
-    pub const FLOAT64: u8 = 8;
+    pub const INT8: u8 = LcmPointField::INT8 as u8;
+    pub const UINT8: u8 = LcmPointField::UINT8 as u8;
+    pub const INT16: u8 = LcmPointField::INT16 as u8;
+    pub const UINT16: u8 = LcmPointField::UINT16 as u8;
+    pub const INT32: u8 = LcmPointField::INT32 as u8;
+    pub const UINT32: u8 = LcmPointField::UINT32 as u8;
+    pub const FLOAT32: u8 = LcmPointField::FLOAT32 as u8;
+    pub const FLOAT64: u8 = LcmPointField::FLOAT64 as u8;
 }
 
 // An xyz point is three float32s, packed.
-const FLOAT32_BYTES: u32 = std::mem::size_of::<f32>() as u32;
+const FLOAT32_BYTES: u32 = size_of::<f32>() as u32;
 const XYZ_POINT_BYTES: u32 = 3 * FLOAT32_BYTES;
 
 /// A point cloud laid out as sensor_msgs/PointCloud2, without the header.
@@ -133,12 +138,14 @@ fn layout(cloud: &PointCloud) -> Result<Layout, Error> {
             .find(|f| f.name == name)
             .ok_or(Error::MissingField(name))?;
         let size = match field.datatype {
-            PointField::FLOAT32 => 4,
-            PointField::FLOAT64 => 8,
+            PointField::FLOAT32 => size_of::<f32>(),
+            PointField::FLOAT64 => size_of::<f64>(),
             other => {
                 return bad(format!(
-                    "field {name:?} has datatype {other}; x/y/z must be FLOAT32 (7) or FLOAT64 (8)"
-                ))
+                "field {name:?} has datatype {other}; x/y/z must be FLOAT32 ({}) or FLOAT64 ({})",
+                PointField::FLOAT32,
+                PointField::FLOAT64
+            ))
             }
         };
         if datatype != 0 && datatype != field.datatype {
@@ -272,11 +279,11 @@ pub fn cloud_labels(posed: &PosedBody, cloud: &PointCloud) -> Result<Vec<u32>, E
 /// The smallest unsigned datatype (and its size) that holds labels up to `count`.
 fn label_type(count: usize) -> (u8, usize) {
     if count <= u8::MAX as usize {
-        (PointField::UINT8, 1)
+        (PointField::UINT8, size_of::<u8>())
     } else if count <= u16::MAX as usize {
-        (PointField::UINT16, 2)
+        (PointField::UINT16, size_of::<u16>())
     } else {
-        (PointField::UINT32, 4)
+        (PointField::UINT32, size_of::<u32>())
     }
 }
 

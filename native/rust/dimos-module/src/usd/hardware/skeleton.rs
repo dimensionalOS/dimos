@@ -23,6 +23,7 @@ use openusd::{tf, usd, vt};
 use super::assets::{asset_hash, files_version, is_url, normpath, resolve_asset, spec_asset_paths};
 use super::model::{HardwareUsd, RIGID_BODY_API};
 use super::{failed, Result};
+use crate::usd::layers;
 
 const ARTICULATION_ROOT_API: &str = "PhysicsArticulationRootAPI";
 // Prim types besides the point-based ones whose array data a skeleton layer may not hold itself.
@@ -120,12 +121,7 @@ pub(crate) fn with_hashes(
             sdf::PrimSpec::new(&mut layer, at.clone(), sdf::Specifier::Over, "")
                 .map_err(failed("adding a prim"))?;
         }
-        let mut info = match layer
-            .try_field(&at, "assetInfo")
-            .ok()
-            .flatten()
-            .map(|value| value.into_owned())
-        {
+        let mut info = match layers::field(&layer, &at, "assetInfo")? {
             Some(vt::Value::Dictionary(info)) => info,
             _ => vt::Dictionary::new(),
         };
@@ -199,8 +195,8 @@ fn walk(usd: &HardwareUsd) -> Result<Walk> {
     };
     let no_specs = Vec::new();
     let stated = |identifier: &str| specs.get(identifier).unwrap_or(&no_specs);
-    let is_physics_layer = |identifier: &str, data: &Data| {
-        !physics_prims(data, stated(identifier), &registry).is_empty()
+    let is_physics_layer = |identifier: &str, data: &Data| -> Result<bool> {
+        Ok(!physics_prims(data, stated(identifier), &registry)?.is_empty())
     };
 
     let root = read(&stage.root_layer(), usd.asset_root().map(Path::to_path_buf))?;
@@ -217,7 +213,7 @@ fn walk(usd: &HardwareUsd) -> Result<Walk> {
         let Some(reached) = find(path)? else {
             return Ok(false);
         };
-        if !is_physics_layer(&reached.identifier, &reached.data) {
+        if !is_physics_layer(&reached.identifier, &reached.data)? {
             return Ok(false);
         }
         if seen.insert(reached.identifier.clone()) {
@@ -244,7 +240,10 @@ fn walk(usd: &HardwareUsd) -> Result<Walk> {
             &registry,
         )?);
         for (composed, spec) in stated_here {
-            for path in resolved(layer.anchor.as_deref(), spec_asset_paths(&layer.data, spec)) {
+            for path in resolved(
+                layer.anchor.as_deref(),
+                spec_asset_paths(&layer.data, spec)?,
+            ) {
                 walk.prim_files
                     .entry(composed.clone())
                     .or_default()
@@ -254,7 +253,7 @@ fn walk(usd: &HardwareUsd) -> Result<Walk> {
                 }
             }
         }
-        for path in resolved(layer.anchor.as_deref(), sublayers(&layer.data)) {
+        for path in resolved(layer.anchor.as_deref(), sublayers(&layer.data)?) {
             if !is_skeleton(&path, &mut skeleton)? {
                 walk.problems.push(format!(
                     "{shown} sublayers {path}, which is an extra, but no prim can declare a sublayer's sha256: reference it from a prim instead"
@@ -279,7 +278,7 @@ fn walk(usd: &HardwareUsd) -> Result<Walk> {
             continue;
         };
         let stated_here = stated(&layer.identifier);
-        let physics = physics_prims(&layer.data, stated_here, &registry);
+        let physics = physics_prims(&layer.data, stated_here, &registry)?;
         if !physics.is_empty() {
             walk.problems.push(format!(
                 "{path} is an extra (reached through {}) but authors joints or bodies at {}: an extra holds only heavy data, so move those into a skeleton layer",
@@ -287,11 +286,11 @@ fn walk(usd: &HardwareUsd) -> Result<Walk> {
                 physics.join(", ")
             ));
         }
-        let mut names: Vec<String> = stated_here
-            .iter()
-            .flat_map(|(_, spec)| spec_asset_paths(&layer.data, spec))
-            .collect();
-        names.extend(sublayers(&layer.data));
+        let mut names: Vec<String> = Vec::new();
+        for (_, spec) in stated_here {
+            names.extend(spec_asset_paths(&layer.data, spec)?);
+        }
+        names.extend(sublayers(&layer.data)?);
         for child in resolved(layer.anchor.as_deref(), names) {
             if visited.insert(child.clone()) {
                 reached_from.insert(child.clone(), reached_from[&path].clone());
@@ -302,15 +301,10 @@ fn walk(usd: &HardwareUsd) -> Result<Walk> {
     Ok(walk)
 }
 
-fn sublayers(data: &Data) -> Vec<String> {
-    match data
-        .try_field(&sdf::Path::abs_root(), "subLayers")
-        .ok()
-        .flatten()
-        .map(|value| value.into_owned())
-    {
-        Some(vt::Value::StringVec(layers)) => layers,
-        _ => Vec::new(),
+fn sublayers(data: &Data) -> Result<Vec<String>> {
+    match layers::field(data, &sdf::Path::abs_root(), "subLayers")? {
+        Some(vt::Value::StringVec(layers)) => Ok(layers),
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -330,19 +324,12 @@ fn resolved(anchor: Option<&Path>, assets: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn field(data: &Data, at: &sdf::Path, name: &str) -> Option<vt::Value> {
-    data.try_field(at, name)
-        .ok()
-        .flatten()
-        .map(|value| value.into_owned())
-}
-
-fn type_name(data: &Data, at: &sdf::Path) -> Option<String> {
-    match field(data, at, "typeName") {
+fn type_name(data: &Data, at: &sdf::Path) -> Result<Option<String>> {
+    match layers::field(data, at, "typeName")? {
         Some(vt::Value::Token(name)) if !name.as_str().is_empty() => {
-            Some(name.as_str().to_string())
+            Ok(Some(name.as_str().to_string()))
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 
@@ -351,15 +338,15 @@ fn physics_prims(
     data: &Data,
     specs: &[(String, sdf::Path)],
     registry: &usd::SchemaRegistry,
-) -> Vec<String> {
+) -> Result<Vec<String>> {
     let joint = tf::Token::from("PhysicsJoint");
     let mut found = BTreeSet::new();
     for (_, spec) in specs {
-        let schemas = match field(data, spec, "apiSchemas") {
+        let schemas = match layers::field(data, spec, "apiSchemas")? {
             Some(vt::Value::TokenListOp(op)) => op.compose_over(&[]),
             _ => Vec::new(),
         };
-        let is_joint = type_name(data, spec)
+        let is_joint = type_name(data, spec)?
             .is_some_and(|name| registry.is_a(&tf::Token::from(name.as_str()), &joint));
         let is_body = schemas
             .iter()
@@ -368,7 +355,7 @@ fn physics_prims(
             found.insert(spec.as_str().to_string());
         }
     }
-    found.into_iter().collect()
+    Ok(found.into_iter().collect())
 }
 
 /// The attributes every gprim has (Gprim's and its bases'), which are light: those every concrete gprim type shares.
@@ -409,19 +396,22 @@ fn inlined(
     let mut problems = Vec::new();
     // A layer composed into several prims holds each spec once.
     let mut order: Vec<&sdf::Path> = Vec::new();
-    let mut composed_of: HashMap<&sdf::Path, &str> = HashMap::new();
+    let mut composed_of: HashMap<&str, &str> = HashMap::new();
     for (composed, spec) in specs {
-        if composed_of.insert(spec, composed.as_str()).is_none() {
+        if composed_of
+            .insert(spec.as_str(), composed.as_str())
+            .is_none()
+        {
             order.push(spec);
         }
     }
     for spec in order {
         // An untyped spec (an `over`) holds the arrays of the type its prim composes to.
-        let type_name = match type_name(data, spec) {
+        let type_name = match type_name(data, spec)? {
             Some(name) => Some(name),
             None => {
                 let prim = stage
-                    .prim(composed_of[spec])
+                    .prim(composed_of[spec.as_str()])
                     .map_err(failed("reading a prim's type"))?;
                 prim.type_name()
                     .map_err(failed("reading a prim's type"))?
@@ -446,7 +436,7 @@ fn inlined(
                 }
             }
         }
-        let mut heavy: Vec<String> = attribute_specs(data, spec)
+        let mut heavy: Vec<String> = attribute_specs(data, spec)?
             .into_iter()
             .filter(|(name, value_type)| {
                 let role_is_heavy = value_type.as_ref().is_some_and(|value_type| {
@@ -474,25 +464,29 @@ fn inlined(
 }
 
 /// The attributes a prim spec holds itself, by name, with their value types.
-fn attribute_specs(data: &Data, prim: &sdf::Path) -> Vec<(String, Option<sdf::ValueTypeName>)> {
-    let names = match field(data, prim, ChildrenKey::PropertyChildren.as_str()) {
+fn attribute_specs(
+    data: &Data,
+    prim: &sdf::Path,
+) -> Result<Vec<(String, Option<sdf::ValueTypeName>)>> {
+    let names = match layers::field(data, prim, ChildrenKey::PropertyChildren.as_str())? {
         Some(vt::Value::TokenVec(names)) => names,
         _ => Vec::new(),
     };
-    names
-        .iter()
-        .filter_map(|name| {
-            let at = prim.append_property(name.as_str()).ok()?;
-            if data.spec_type(&at) != Some(SpecType::Attribute) {
-                return None;
-            }
-            let value_type = match field(data, &at, "typeName") {
-                Some(vt::Value::Token(type_name)) => sdf::ValueTypeName::find(type_name.as_str()),
-                _ => None,
-            };
-            Some((name.as_str().to_string(), value_type))
-        })
-        .collect()
+    let mut attributes = Vec::new();
+    for name in names {
+        let at = prim
+            .append_property(name.as_str())
+            .map_err(failed("naming a prim's attribute"))?;
+        if data.spec_type(&at) != Some(SpecType::Attribute) {
+            continue;
+        }
+        let value_type = match layers::field(data, &at, "typeName")? {
+            Some(vt::Value::Token(type_name)) => sdf::ValueTypeName::find(type_name.as_str()),
+            _ => None,
+        };
+        attributes.push((name.as_str().to_string(), value_type));
+    }
+    Ok(attributes)
 }
 
 /// Each file's sha256; one that is not there, or is still a Git LFS pointer, is a problem instead.
