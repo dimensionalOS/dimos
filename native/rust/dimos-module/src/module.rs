@@ -232,6 +232,43 @@ fn parse_kind<M: Module>(json: &serde_json::Value) -> io::Result<Option<crate::t
         .map_err(|e| invalid(format!("bad 'tf' section: {e}")))
 }
 
+#[cfg(feature = "usd")]
+type HardwareLaunch = crate::hardware::HardwareLaunch;
+#[cfg(not(feature = "usd"))]
+type HardwareLaunch = std::convert::Infallible;
+
+/// A hardware module's `hardware` section; only the `usd` feature can read its USD.
+fn parse_hardware<M: Module>(json: &serde_json::Value) -> io::Result<Option<HardwareLaunch>> {
+    if M::KIND != ModuleKind::Hardware {
+        return Ok(None);
+    }
+    #[cfg(feature = "usd")]
+    {
+        let section = json.get("hardware").ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a hardware module's launch has no 'hardware' section",
+            )
+        })?;
+        serde_json::from_value(section.clone())
+            .map(Some)
+            .map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("bad 'hardware' section: {e}"),
+                )
+            })
+    }
+    #[cfg(not(feature = "usd"))]
+    {
+        let _ = json;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a kind = hardware module needs dimos-module's `usd` feature",
+        ))
+    }
+}
+
 fn object_keys(value: &serde_json::Value) -> BTreeSet<String> {
     value
         .as_object()
@@ -614,6 +651,7 @@ async fn run_module_core<M, T>(
     topics: HashMap<String, String>,
     config: M::Config,
     tf_decl: Option<crate::tf::TfDecl>,
+    hardware: Option<HardwareLaunch>,
     mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()>
 where
@@ -623,11 +661,24 @@ where
     let mut builder = Builder::new(topics);
     builder.tf_decl = tf_decl;
     let mut module = M::build(&mut builder, config);
+    #[cfg(feature = "usd")]
+    let hardware_ports = hardware
+        .as_ref()
+        .map(|_| crate::hardware::HardwarePorts::claim(&mut builder));
     builder.enforce_topics_match_ports()?;
 
     subscribe_routes(transport.as_ref(), builder.routes).await?;
     // Kept alive until teardown so the subscriptions stay live.
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
+
+    // A hardware module publishes its static tf and serves its files from here until teardown.
+    #[cfg(feature = "usd")]
+    let hardware_running = match (hardware, hardware_ports) {
+        (Some(launch), Some(ports)) => Some(crate::hardware::start(launch, ports).await?),
+        _ => None,
+    };
+    #[cfg(not(feature = "usd"))]
+    let _ = hardware;
 
     module.setup().await;
 
@@ -639,6 +690,8 @@ where
     };
 
     module.teardown().await;
+    #[cfg(feature = "usd")]
+    drop(hardware_running);
 
     // if the result was an error, handle it here
     if let Some((name, res)) = failure {
@@ -671,6 +724,7 @@ where
     let (topics, config) = parse_config_value::<M::Config>(&json)?;
     validate_config(&config)?;
     let tf_decl = parse_kind::<M>(&json)?;
+    let hardware = parse_hardware::<M>(&json)?;
     transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
 
     log_wiring(&exe_name(), &topics, &config);
@@ -682,7 +736,7 @@ where
         }
     });
 
-    run_module_core::<M, T>(Arc::new(transport), topics, config, tf_decl, rx).await
+    run_module_core::<M, T>(Arc::new(transport), topics, config, tf_decl, hardware, rx).await
 }
 
 #[cfg(unix)]
@@ -1554,6 +1608,149 @@ mod tests {
             odom.tf.publish(&[body]).await.expect("declared");
             let stray = Transform::new("world", "go2/lidar", 1.0, nalgebra::Isometry3::identity());
             assert!(odom.tf.publish(&[stray]).await.is_err());
+        }
+    }
+
+    // Drives a kind = hardware module's library work end to end: tf_static, the republisher, and the files.
+    #[cfg(feature = "usd")]
+    mod hardware_kind {
+        use super::*;
+
+        const CAMERA_USD: &str = r#"#usda 1.0
+(defaultPrim = "camera")
+def Xform "camera" {
+    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "optical" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+            double3 xformOp:translate = (0.02, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def PhysicsFixedJoint "optical_joint" {
+        rel physics:body0 = </camera/camera_link>
+        rel physics:body1 = </camera/camera_link/optical>
+        point3f physics:localPos0 = (0.02, 0, 0)
+    }
+}
+"#;
+
+        #[derive(crate::Module)]
+        #[module(kind = hardware)]
+        struct Camera {}
+
+        fn launch() -> serde_json::Value {
+            serde_json::json!({
+                "kind": "hardware",
+                "config": null,
+                "tf": {
+                    "frames": {
+                        "camera": "wrist/camera",
+                        "camera/camera_link": "wrist/camera/camera_link",
+                        "camera/camera_link/optical": "wrist/optical_frame",
+                        "optical_frame": "wrist/optical_frame",
+                    },
+                    "edges": [
+                        ["wrist", "wrist/camera"],
+                        ["wrist/camera", "wrist/camera/camera_link"],
+                        ["wrist/camera/camera_link", "wrist/optical_frame"],
+                    ],
+                    "skip_tf_checks": false,
+                },
+                "hardware": {
+                    "usd": CAMERA_USD,
+                    "asset_root": null,
+                    "usd_hashes": {},
+                    "check_usd_skeleton": true,
+                    "static_tf_rate_hz": 100.0,
+                    "namespace": "wrist",
+                    "attached_to": "wrist",
+                    "tf_frames_local": [["optical_frame", "camera/camera_link/optical"]],
+                    "mounts": [],
+                },
+            })
+        }
+
+        fn output<'a>(builder: &'a mut Builder, topic: &str) -> &'a mut mpsc::Receiver<Vec<u8>> {
+            &mut builder
+                .outputs
+                .iter_mut()
+                .find(|(t, _)| t == topic)
+                .expect(topic)
+                .1
+        }
+
+        #[tokio::test]
+        async fn publishes_its_static_tf_and_serves_its_files_from_launch() {
+            let json = launch();
+            let mut builder = Builder::new(topics(&[
+                ("tf", "/tf"),
+                ("tf_static", "/tf_static"),
+                ("hardware_file_request", "/req"),
+                ("hardware_file_response", "/res"),
+            ]));
+            builder.tf_decl = parse_kind::<Camera>(&json).unwrap();
+            let hardware = parse_hardware::<Camera>(&json)
+                .unwrap()
+                .expect("a hardware section");
+            let _camera = Camera::build(&mut builder, NoConfig);
+            let ports = crate::hardware::HardwarePorts::claim(&mut builder);
+            builder
+                .enforce_topics_match_ports()
+                .expect("the library claims every hardware port");
+            let _running = crate::hardware::start(hardware, ports)
+                .await
+                .expect("starts");
+
+            let edges = |bytes: Vec<u8>| -> Vec<(String, String)> {
+                let msg = lcm_msgs::tf2_msgs::TFMessage::decode(&bytes).unwrap();
+                msg.transforms
+                    .into_iter()
+                    .map(|t| (t.header.frame_id, t.child_frame_id))
+                    .collect()
+            };
+            let expected = vec![
+                (
+                    "wrist/camera/camera_link".to_string(),
+                    "wrist/optical_frame".to_string(),
+                ),
+                (
+                    "wrist/camera".to_string(),
+                    "wrist/camera/camera_link".to_string(),
+                ),
+                ("wrist".to_string(), "wrist/camera".to_string()),
+            ];
+            assert_eq!(
+                edges(output(&mut builder, "/tf_static").recv().await.unwrap()),
+                expected
+            );
+            assert_eq!(
+                edges(output(&mut builder, "/tf").recv().await.unwrap()),
+                expected
+            );
+
+            let announced =
+                crate::usd::wire::decode_file(&output(&mut builder, "/res").recv().await.unwrap())
+                    .unwrap();
+            assert_eq!(announced.uri, "root.usda");
+            assert!(String::from_utf8(announced.data)
+                .unwrap()
+                .contains("dimos:namespace = \"wrist\""));
+
+            builder.routes["/req"][0]
+                .dispatch(&crate::usd::wire::encode_request("files/nothing.usda"));
+            let reply =
+                crate::usd::wire::decode_file(&output(&mut builder, "/res").recv().await.unwrap())
+                    .unwrap();
+            assert_eq!(
+                (reply.uri.as_str(), reply.data.len()),
+                ("files/nothing.usda", 0)
+            );
+        }
+
+        #[test]
+        fn a_hardware_launch_without_its_section_is_refused() {
+            let mut json = launch();
+            json.as_object_mut().unwrap().remove("hardware");
+            assert!(parse_hardware::<Camera>(&json).is_err());
         }
     }
 }

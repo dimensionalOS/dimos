@@ -51,7 +51,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, Any
+from typing import IO, Any, cast
 
 from pydantic import Field, model_validator
 
@@ -430,6 +430,9 @@ class NativeModule(Module):
             "static_tf_rate_hz": hardware.config.static_tf_rate_hz,
             "namespace": hardware.namespace,
             "attached_to": hardware.config.attached_to,
+            # In declaration order: the first role or mount naming a frame is its name on tf.
+            "tf_frames_local": list(hardware.config.tf_frames_local.items()),
+            "mounts": list(hardware.mounts.roles().items()),
         }
 
     @property

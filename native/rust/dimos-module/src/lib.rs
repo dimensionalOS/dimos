@@ -17,6 +17,8 @@
 #[cfg(test)]
 extern crate self as dimos_module;
 
+#[cfg(feature = "usd")]
+mod hardware;
 pub mod lcm;
 pub mod log;
 pub mod module;

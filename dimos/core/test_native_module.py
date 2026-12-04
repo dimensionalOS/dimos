@@ -520,6 +520,7 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch) -> None:
     assert hardware["usd"] == _CAMERA_USD
     assert hardware["namespace"] == "go2"
     assert hardware["static_tf_rate_hz"] == 10.0
+    assert hardware["tf_frames_local"] == [] and hardware["mounts"] == []
     # Each USD frame path is a role, under the namespace on tf.
     assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
 
