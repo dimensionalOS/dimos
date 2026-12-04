@@ -15,7 +15,7 @@
 """Print a per-stream summary table for a recorded dataset.
 
 Usage:
-    uv run dimos mem summary mid360
+    uv run dimos mem summary <dataset>
 """
 
 from __future__ import annotations
