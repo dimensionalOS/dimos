@@ -449,7 +449,7 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
         "calls": {"set_gain": address("gain/set_gain")},
         "start": address("gain/start"),
         "stop": address("gain/stop"),
-        "register": {"channel": None, "name": "gain"},
+        "register": {"channel": None, "kind": "module", "name": "gain"},
     }
 
 

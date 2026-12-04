@@ -439,7 +439,11 @@ class NativeModule(Module):
         if self._serves_rpcs:
             section["start"] = address("start")
             section["stop"] = address("stop")
-            section["register"] = {"channel": self._register_channel, "name": self._rpc_address}
+            section["register"] = {
+                "channel": self._register_channel,
+                "kind": MODULE_REGISTRATION_KIND,
+                "name": self._rpc_address,
+            }
         return section
 
     @rpc

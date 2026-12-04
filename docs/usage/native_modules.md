@@ -300,7 +300,7 @@ impl GainDemo {
 }
 ```
 
-`build()` listens on `core/register` (`dimos/core/register` on zenoh), launches the process, and waits until the process registers there. Every registration shares that channel, so it says what it registers: `{kind: "module", name: <instance name>, rpcs: [...]}`, the RPCs the process serves, and `build()` raises if they differ from the `@native_rpc` stubs. The coordinator's `start` call then reaches the process and runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
+`build()` listens on `core/register` (`dimos/core/register` on zenoh), launches the process with that channel and the kind and name to register as, and waits until the process registers there. Every registration shares that channel, so it says what it registers: `{kind: "module", name: <instance name>, rpcs: [...]}`, the RPCs the process serves, and `build()` raises if they differ from the `@native_rpc` stubs. The coordinator's `start` call then reaches the process and runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
 
 A runnable example is [rpc_counter.rs](/native/rust/dimos-module/examples/rpc_counter.rs).
 

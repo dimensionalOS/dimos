@@ -287,15 +287,17 @@ pub(crate) struct RpcWiring {
     pub(crate) register: Register,
 }
 
-/// The shared channel every registration goes on, and the name this module registers as.
+/// The shared channel every registration goes on, and the kind and name this module registers as.
 #[derive(Debug, PartialEq, serde::Deserialize)]
 pub(crate) struct Register {
     pub(crate) channel: String,
+    /// What the registration says it is, which the wrapper matches on.
+    pub(crate) kind: String,
     pub(crate) name: String,
 }
 
-/// What the module tells the wrapper once its rpcs are served: that it is a module, its name, and its rpcs.
-pub(crate) fn registration(name: &str, rpcs: &[&str]) -> Vec<u8> {
+/// What the module tells the wrapper once its rpcs are served: its kind, its name, and its rpcs.
+pub(crate) fn registration(register: &Register, rpcs: &[&str]) -> Vec<u8> {
     #[derive(Serialize)]
     struct Registration<'a> {
         kind: &'a str,
@@ -305,8 +307,8 @@ pub(crate) fn registration(name: &str, rpcs: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     ciborium::into_writer(
         &Registration {
-            kind: "module",
-            name,
+            kind: &register.kind,
+            name: &register.name,
             rpcs,
         },
         &mut out,
@@ -680,7 +682,7 @@ mod tests {
             "calls": {"set_gain": address("gain/set_gain")},
             "start": address("gain/start"),
             "stop": address("gain/stop"),
-            "register": {"channel": "core/register", "name": "gain"},
+            "register": {"channel": "core/register", "kind": "module", "name": "gain"},
         }});
         let wiring = rpc_wiring_from_launch(&launch, &["set_gain"])
             .unwrap()
@@ -708,7 +710,7 @@ mod tests {
     fn served_rpcs_need_both_start_and_stop() {
         let zenoh =
             |name: &str| serde_json::json!({"name": name, "key": format!("dimos/rpc/{name}")});
-        let launch = serde_json::json!({"rpc": {"start": zenoh("gain/start"), "stop": zenoh("gain/stop"), "register": {"channel": "r", "name": "gain"}}});
+        let launch = serde_json::json!({"rpc": {"start": zenoh("gain/start"), "stop": zenoh("gain/stop"), "register": {"channel": "r", "kind": "module", "name": "gain"}}});
         let (start, _) = rpc_wiring_from_launch(&launch, &[])
             .unwrap()
             .unwrap()
@@ -719,19 +721,28 @@ mod tests {
                 key: "dimos/rpc/gain/start".into()
             }
         );
-        let half = serde_json::json!({"rpc": {"start": zenoh("gain/start"), "register": {"channel": "r", "name": "gain"}}});
+        let half = serde_json::json!({"rpc": {"start": zenoh("gain/start"), "register": {"channel": "r", "kind": "module", "name": "gain"}}});
         assert!(rpc_wiring_from_launch(&half, &[]).is_err());
         let no_lifecycle = serde_json::json!({"rpc": {
             "calls": {"set_gain": address("gain/set_gain")},
-            "register": {"channel": "r", "name": "gain"},
+            "register": {"channel": "r", "kind": "module", "name": "gain"},
         }});
         assert!(rpc_wiring_from_launch(&no_lifecycle, &["set_gain"]).is_err());
     }
 
     #[test]
     fn the_registration_names_a_module_and_lists_its_rpcs() {
-        let decoded: Value =
-            ciborium::from_reader(&registration("gain", &["set_gain"])[..]).unwrap();
+        let decoded: Value = ciborium::from_reader(
+            &registration(
+                &Register {
+                    channel: "r".into(),
+                    kind: "module".into(),
+                    name: "gain".into(),
+                },
+                &["set_gain"],
+            )[..],
+        )
+        .unwrap();
         assert_eq!(
             decoded,
             Value::Map(vec![
