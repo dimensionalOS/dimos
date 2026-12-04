@@ -209,10 +209,6 @@ class PGOConfig(NativeModuleConfig):
     landmark_closure_icp: bool = True
     # 2D graph: x, y, yaw only (z, roll, pitch held at 0, clouds levelled), for ground robots
     planar_pose_graph: bool = False
-    # landmark solves first loosen odometry xy variance by this (<= 1 = off) so a re-sighting can close a long drifted loop
-    landmark_warm_start_xy_variance_scale: float = 1000.0
-    # ...then xy stiffens stage by stage (scale divided by this each time) so every stage's LM converges
-    landmark_warm_start_xy_variance_ladder: float = 10.0
     # a world-position frame's yaw is fitted only once the points' spread sd passes this x their noise sd; lower fits from closer points
     world_position_yaw_min_spread_over_noise: float = 2.0
     # max points per k-d tree leaf: a speed knob only (nearest neighbours are exact at any size)

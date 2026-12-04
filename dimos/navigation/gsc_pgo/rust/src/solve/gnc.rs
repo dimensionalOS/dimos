@@ -67,9 +67,6 @@ pub struct SolveConfig {
     pub seed_start: Vec<(Mat3, Vec3)>,
     /// `planar_pose_graph`: roll, pitch and z held; edges and priors weigh only x, y and yaw (GNC cutoff on 3 components).
     pub planar: bool,
-    /// With landmark sightings, warm-start with xy variances times this, shrunk by the ladder to the stated ones; <= 1 = off.
-    pub landmark_warm_start_xy_variance_scale: f64,
-    pub landmark_warm_start_xy_variance_ladder: f64,
     /// Hutchinson probes for the noise evidence's traces (`Config::odometry_error_estimate_trace_probes`).
     pub trace_probes: usize,
     /// A world-position frame's yaw needs spread sd above this x noise sd (`Config::world_position_yaw_min_spread_over_noise`).
@@ -178,64 +175,6 @@ pub(crate) fn solve_core(
     unary: &[Unary],
     sightings: &[LandmarkSighting],
     config: &SolveConfig,
-) -> Solution {
-    // a re-sighting across a drifted loop can't turn through stiff xy edges, so solve loose in xy first, then stiffen by stages
-    let (mut scale, ladder) = (
-        config.landmark_warm_start_xy_variance_scale,
-        config.landmark_warm_start_xy_variance_ladder,
-    );
-    if sightings.is_empty() || scale <= 1.0 || ladder <= 1.0 {
-        return solve_from(
-            rotations, positions, free, odometry, closures, unary, sightings, config, true,
-        );
-    }
-    let warm_config = SolveConfig {
-        learned_evidence: false,
-        ..config.clone()
-    };
-    let (mut rotations, mut positions) = (rotations.to_vec(), positions.to_vec());
-    while scale > 1.0 {
-        let loosened: Vec<Edge> = odometry
-            .iter()
-            .map(|e| {
-                let mut variances = e.variances;
-                for axis in [3, 4] {
-                    variances[axis] *= scale;
-                }
-                Edge { variances, ..*e }
-            })
-            .collect();
-        let warm = solve_from(
-            &rotations,
-            &positions,
-            free,
-            &loosened,
-            closures,
-            unary,
-            sightings,
-            &warm_config,
-            false,
-        );
-        (rotations, positions) = (warm.rotations, warm.positions);
-        scale /= ladder;
-    }
-    solve_from(
-        &rotations, &positions, free, odometry, closures, unary, sightings, config, true,
-    )
-}
-
-/// `solve_core` from the given start; `judge_sightings` false keeps every sighting in (no GNC on them).
-#[allow(clippy::too_many_arguments)]
-fn solve_from(
-    rotations: &[Mat3],
-    positions: &[Vec3],
-    free: &[bool],
-    odometry: &[Edge],
-    closures: &[Edge],
-    unary: &[Unary],
-    sightings: &[LandmarkSighting],
-    config: &SolveConfig,
-    judge_sightings: bool,
 ) -> Solution {
     let planar_edges;
     let (odometry, closures) = if config.planar {
@@ -357,11 +296,7 @@ fn solve_from(
             .map(|(s, t)| s.whitened(state) / t)
             .collect()
     };
-    let sighting_worst = if judge_sightings {
-        sighting_residuals(&state).into_iter().fold(0.0, f64::max)
-    } else {
-        0.0
-    };
+    let sighting_worst = sighting_residuals(&state).into_iter().fold(0.0, f64::max);
     let mut sighting_weights = vec![1.0; sightings.len()];
     let tracing = config.trace;
     let initial_cost = if tracing {
@@ -461,10 +396,8 @@ fn solve_from(
             for (w, &r) in unary_weights.iter_mut().zip(&u2) {
                 *w = tls(r, unary_threshold, mu);
             }
-            if judge_sightings {
-                for (w, &r) in sighting_weights.iter_mut().zip(&s2) {
-                    *w = tls(r, 1.0, mu);
-                }
+            for (w, &r) in sighting_weights.iter_mut().zip(&s2) {
+                *w = tls(r, 1.0, mu);
             }
             if config.gnc_bent_state == GncBentState::Gtsam {
                 state = start_state.clone();
@@ -542,11 +475,7 @@ fn solve_from(
         (
             verdict(&r2, threshold),
             verdict(&u2, unary_threshold),
-            if judge_sightings {
-                verdict(&s2, 1.0)
-            } else {
-                sighting_weights.clone()
-            },
+            verdict(&s2, 1.0),
         )
     } else {
         (

@@ -505,6 +505,12 @@ fn run() -> Result<(), String> {
         pgo.finish();
     }
     let finish_s = finish_started.elapsed().as_secs_f64();
+    if args.landmark_sightings.is_some() {
+        let ((solved, kept), inconsistent) = pgo.sighting_report();
+        eprintln!(
+            "pgo-eval: landmark sightings: {solved} in the newest solve, {kept} kept; left out as inconsistent: {inconsistent:?}"
+        );
+    }
     let overshoots = pgo.overshoot_report();
     let ts = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
     recorder.dump(&pgo, ts)?;

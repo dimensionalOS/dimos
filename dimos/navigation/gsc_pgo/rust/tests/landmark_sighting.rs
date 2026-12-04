@@ -89,10 +89,6 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
         lm_max_iterations: 100,
         seed_start: Vec::new(),
         planar: false,
-        landmark_warm_start_xy_variance_scale: dimos_gsc_pgo::gsc_pgo::Config::default()
-            .landmark_warm_start_xy_variance_scale,
-        landmark_warm_start_xy_variance_ladder: dimos_gsc_pgo::gsc_pgo::Config::default()
-            .landmark_warm_start_xy_variance_ladder,
         trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
             .odometry_error_estimate_trace_probes,
         yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
@@ -198,10 +194,6 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
         lm_max_iterations: 100,
         seed_start: Vec::new(),
         planar: false,
-        landmark_warm_start_xy_variance_scale: dimos_gsc_pgo::gsc_pgo::Config::default()
-            .landmark_warm_start_xy_variance_scale,
-        landmark_warm_start_xy_variance_ladder: dimos_gsc_pgo::gsc_pgo::Config::default()
-            .landmark_warm_start_xy_variance_ladder,
         trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
             .odometry_error_estimate_trace_probes,
         yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
@@ -296,7 +288,7 @@ fn factors_before_the_first_keyframe_wait_for_it() {
     assert!(!pgo.finish());
 }
 
-/// A drifting 200 m square loop with a tag seen at its start and end: the sightings' world spread (with, without) warm start.
+/// A drifting 200 m square loop with a tag seen at its start and end: the sightings' world spread (known inlier, default).
 fn drifted_loop_tag_spread() -> (f64, f64) {
     let steps = 800;
     let truth: Vec<(f64, Vec3)> = (0..steps)
@@ -360,7 +352,14 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
             )
         })
         .collect();
-    let spread = |scale: f64| {
+    let spread = |inlier_probability: f64| {
+        let sightings: Vec<LandmarkSighting> = sightings
+            .iter()
+            .map(|s| LandmarkSighting {
+                inlier_probability,
+                ..*s
+            })
+            .collect();
         let config = SolveConfig {
             gnc_inlier_probability: 0.95,
             gnc_bent_state: GncBentState::Rc4,
@@ -372,9 +371,6 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
             lm_max_iterations: 100,
             seed_start: Vec::new(),
             planar: false,
-            landmark_warm_start_xy_variance_scale: scale,
-            landmark_warm_start_xy_variance_ladder: dimos_gsc_pgo::gsc_pgo::Config::default()
-                .landmark_warm_start_xy_variance_ladder,
             trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
                 .odometry_error_estimate_trace_probes,
             yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
@@ -406,21 +402,19 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
             .flat_map(|a| world.iter().map(move |b| mat3::norm(&mat3::sub(a, b))))
             .fold(0.0, f64::max)
     };
-    let default_scale =
-        dimos_gsc_pgo::gsc_pgo::Config::default().landmark_warm_start_xy_variance_scale;
-    (spread(default_scale), spread(0.0))
+    (spread(1.0), spread(f64::NAN))
 }
 
 #[test]
-fn a_tag_re_seen_across_a_drifted_loop_closes_it() {
-    let (warm, cold) = drifted_loop_tag_spread();
+fn a_tag_re_seen_across_a_drifted_loop_closes_it_as_a_known_inlier() {
+    let (known, unmarked) = drifted_loop_tag_spread();
     assert!(
-        warm < 0.5,
-        "the tag's sightings meet once the loop closes ({warm} m apart)"
+        known < 0.5,
+        "the tag's sightings meet once the loop closes ({known} m apart)"
     );
-    // without the warm start the re-sightings are out of the solve's reach and GNC drops them
+    // at the default inlier probability the re-sightings are beyond the cutoff from the drifted start and GNC drops them
     assert!(
-        cold > 5.0,
-        "a solve from the drifted odometry leaves them {cold} m apart"
+        unmarked > 5.0,
+        "a solve from the drifted odometry leaves them {unmarked} m apart"
     );
 }

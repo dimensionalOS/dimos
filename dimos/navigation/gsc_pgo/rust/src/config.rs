@@ -342,10 +342,6 @@ pub struct Config {
     pub landmark_closure_icp: bool,
     /// 2D: odometry as x, y, yaw (cloud levelled), and the solve holds every keyframe's z, roll and pitch at 0.
     pub planar_pose_graph: bool,
-    /// A landmark solve warm-starts with odometry xy variances times this (<= 1 = off), else a long loop's re-sighting is out of reach and GNC drops it.
-    pub landmark_warm_start_xy_variance_scale: f64,
-    /// ...then a solve per stage, each from the last with that scale divided by this, down to the stated variances.
-    pub landmark_warm_start_xy_variance_ladder: f64,
     /// A world-position frame's yaw is fitted only once the points' spread sd passes this x their noise sd; lower fits from closer points.
     pub world_position_yaw_min_spread_over_noise: f64,
     /// Max points per k-d tree leaf: a speed knob only (nearest neighbours are exact at any size).
@@ -602,8 +598,6 @@ impl Default for Config {
             closure_sources: ClosureSources::ScanContext,
             landmark_closure_icp: true,
             planar_pose_graph: false,
-            landmark_warm_start_xy_variance_scale: 1000.0,
-            landmark_warm_start_xy_variance_ladder: 10.0,
             world_position_yaw_min_spread_over_noise: 2.0,
             kd_tree_leaf_points: 16,
             solve_log_path: String::new(),

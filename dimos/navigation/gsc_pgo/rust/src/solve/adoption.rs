@@ -140,6 +140,14 @@ impl GscPgo {
         self.graph_version += 1;
         self.adopted_solves += 1;
         self.full_solved_keyframes = keyframes;
+        self.sightings_solved = (
+            solution.sighting_weights.len(),
+            solution
+                .sighting_weights
+                .iter()
+                .filter(|&&w| w > 0.5)
+                .count(),
+        );
         if !landmark_ids.is_empty() {
             self.landmarks = landmark_ids
                 .into_iter()

@@ -89,8 +89,6 @@ fn a_true_closure_closes_the_drift_and_a_false_one_is_rejected() {
             lm_max_iterations: 100,
             seed_start: Vec::new(),
             planar: false,
-            landmark_warm_start_xy_variance_scale: 0.0,
-            landmark_warm_start_xy_variance_ladder: 0.0,
             trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
                 .odometry_error_estimate_trace_probes,
             yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
@@ -158,8 +156,6 @@ fn relative_covariance_of_a_chain_is_its_odometry_error_estimate() {
         lm_max_iterations: 100,
         seed_start: Vec::new(),
         planar: false,
-        landmark_warm_start_xy_variance_scale: 0.0,
-        landmark_warm_start_xy_variance_ladder: 0.0,
         trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
             .odometry_error_estimate_trace_probes,
         yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
@@ -272,8 +268,6 @@ fn look_alike_square() -> (Vec<f64>, f64, f64) {
             lm_max_iterations: 100,
             seed_start: Vec::new(),
             planar: false,
-            landmark_warm_start_xy_variance_scale: 0.0,
-            landmark_warm_start_xy_variance_ladder: 0.0,
             trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
                 .odometry_error_estimate_trace_probes,
             yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
@@ -371,8 +365,6 @@ fn closures_agree_around_a_drifting_cycle() {
         lm_max_iterations: 100,
         seed_start: Vec::new(),
         planar: false,
-        landmark_warm_start_xy_variance_scale: 0.0,
-        landmark_warm_start_xy_variance_ladder: 0.0,
         trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
             .odometry_error_estimate_trace_probes,
         yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()

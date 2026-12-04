@@ -93,6 +93,13 @@ impl GscPgo {
             }
         }
     }
+    /// The newest adopted solve's landmark sightings (in it, kept) and the landmark ids left out as their sightings disagree.
+    pub fn sighting_report(&self) -> ((usize, usize), Vec<u64>) {
+        (
+            self.sightings_solved,
+            self.inconsistent_landmark_ids.iter().copied().collect(),
+        )
+    }
     /// The newest solve's landmarks: id, map rotation (identity for a point) and map position.
     pub fn landmarks(&self) -> &[(u64, Mat3, Vec3)] {
         &self.landmarks

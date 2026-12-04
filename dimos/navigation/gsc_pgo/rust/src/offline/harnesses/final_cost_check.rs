@@ -357,8 +357,6 @@ fn main() {
             lm_relative_error_tolerance: config.solve_lm_relative_error_tolerance,
             lm_max_iterations: config.solve_lm_max_iterations,
             planar: config.planar_pose_graph,
-            landmark_warm_start_xy_variance_scale: config.landmark_warm_start_xy_variance_scale,
-            landmark_warm_start_xy_variance_ladder: config.landmark_warm_start_xy_variance_ladder,
             trace_probes: config.odometry_error_estimate_trace_probes,
             yaw_min_spread_over_noise: config.world_position_yaw_min_spread_over_noise,
             // the solve's trace (GNC stop, costs) is what this harness reads
