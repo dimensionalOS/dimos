@@ -348,10 +348,25 @@ impl GscPgo {
             .collect();
         (sightings, ids)
     }
-    /// `sightings` without the landmarks whose own sightings disagree (`inconsistent_landmarks`), renumbered; a newly dropped one is logged.
+    /// `sightings` without the landmarks whose own sightings disagree, renumbered (a newly dropped one logged); one whose
+    /// visits agree with the common drift of the others seen in both is a known inlier (`inconsistent_landmarks`).
     pub(crate) fn consistent_sightings(&mut self) -> (Vec<LandmarkSighting>, Vec<u64>) {
         let (sightings, ids) = self.sightings();
-        let inconsistent = self.inconsistent_landmarks(&sightings);
+        let (inconsistent, agreeing) = self.inconsistent_landmarks(&sightings);
+        // group agreement outweighs one sighting's chi-square against the odometry error estimate, which can be wrong
+        let sightings: Vec<LandmarkSighting> = sightings
+            .into_iter()
+            .map(|s| {
+                if agreeing.contains(&s.landmark) && !inconsistent.contains_key(&s.landmark) {
+                    LandmarkSighting {
+                        inlier_probability: 1.0,
+                        ..s
+                    }
+                } else {
+                    s
+                }
+            })
+            .collect();
         for (&landmark, reason) in &inconsistent {
             let id = ids[landmark];
             if self.inconsistent_landmark_ids.insert(id) {
@@ -376,12 +391,16 @@ impl GscPgo {
             .collect();
         (sightings, kept_ids)
     }
-    /// The landmarks that moved, with why: sightings in one visit that disagree, or an offset off the others' common drift across two visits.
+    /// The landmarks that moved (with why: sightings in one visit disagree, or an offset off the others' common drift across
+    /// two visits), and those whose offset across two visits agrees with the common drift of two or more others.
     // cutoffs are chi-square at the landmark's inlier probability, Bonferroni over its tests: a still one is dropped with chance <= 1 - p
     pub(crate) fn inconsistent_landmarks(
         &self,
         sightings: &[LandmarkSighting],
-    ) -> std::collections::BTreeMap<usize, String> {
+    ) -> (
+        std::collections::BTreeMap<usize, String>,
+        std::collections::BTreeSet<usize>,
+    ) {
         let default_probability = self.config.landmark_inlier_probability;
         // each sighting where it puts its landmark on the current map, that position's covariance, its inlier probability
         let mut placed: Vec<PlacedLandmark> = sightings
@@ -425,8 +444,8 @@ impl GscPgo {
         }
         let mut inconsistent = std::collections::BTreeMap::new();
         self.judge_within_visits(&visits, &mut inconsistent);
-        judge_across_visits(&visits, &mut inconsistent);
-        inconsistent
+        let agreeing = judge_across_visits(&visits, &mut inconsistent);
+        (inconsistent, agreeing)
     }
     /// Within each visit, any two sightings of one landmark apart beyond their covariances and the odometry between them.
     fn judge_within_visits(
@@ -524,11 +543,13 @@ fn common_drift(before: &[Vec3], after: &[Vec3]) -> (Mat3, Vec3) {
     (turn, shift)
 }
 
-/// Across two visits, a landmark off the drift fitted to the others seen in both (leave-one-out, worst first, while two others remain).
+/// Across two visits, a landmark off the drift fitted to the others seen in both (leave-one-out, worst first, while two
+/// others remain); returns the landmarks left agreeing with two or more others.
 fn judge_across_visits(
     visits: &[&[PlacedLandmark]],
     inconsistent: &mut std::collections::BTreeMap<usize, String>,
-) {
+) -> std::collections::BTreeSet<usize> {
+    let mut agreeing = std::collections::BTreeSet::new();
     // per visit and landmark: its mean position, mean covariance, lowest inlier probability, and first keyframe
     let summaries: Vec<std::collections::BTreeMap<usize, (Vec3, Mat3, f64, usize)>> = visits
         .iter()
@@ -608,6 +629,7 @@ fn judge_across_visits(
                     .expect("three or more");
                 let (landmark, squared, cutoff, apart, first, second) = worst;
                 if squared <= cutoff {
+                    agreeing.extend(common.iter().copied());
                     break;
                 }
                 inconsistent.entry(landmark).or_insert_with(|| {
@@ -621,6 +643,7 @@ fn judge_across_visits(
             }
         }
     }
+    agreeing
 }
 
 #[cfg(test)]
@@ -1049,6 +1072,45 @@ mod tests {
         assert_eq!(pgo.odometry_at(1.5).map(|o| o.1), Some([0.5, 0.0, 0.0]));
         assert_eq!(pgo.odometry_at(2.5).map(|o| o.1), Some([2.0, 0.0, 0.0]));
         assert!(pgo.odometry_at(0.5).is_none());
+    }
+
+    /// Eleven tags at both ends of an 80 m loop whose odometry drifts 77 m past its stated error: they agree on one drift, so at the default inlier probability they are all kept and close it.
+    #[test]
+    fn eleven_agreeing_tags_close_a_loop_the_odometry_estimate_cannot_explain() {
+        let truth = |time: f64| {
+            let side = ((time / 20.0).floor() as usize).min(3);
+            let along = time - 20.0 * side as f64;
+            let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
+            let heading = side as f64 * std::f64::consts::FRAC_PI_2;
+            let (c, s) = (heading.cos(), heading.sin());
+            let [x, y] = corners[side];
+            (mat3::rot_z(heading), [x + c * along, y + s * along, 0.0])
+        };
+        let drift = |time: f64| [0.96 * time, 0.0, 0.0];
+        let board = |id: u64| [-2.0, id as f64 * 0.3 - 1.5, 0.5];
+        let tags: Vec<TagSeen> = [0.2, 79.6]
+            .into_iter()
+            .flat_map(|time| {
+                (0..11).map(move |id| TagSeen {
+                    time: time + id as f64 * 0.01,
+                    id,
+                    tag: board(id),
+                    sd: 0.05,
+                    p: f64::NAN,
+                })
+            })
+            .collect();
+        // stated odometry sd 0.9 m over the loop: 77 m is 85 sd
+        let pgo = drive(truth, drift, 0.1, 80.0, &tags);
+        assert!(pgo.inconsistent_landmark_ids.is_empty());
+        let ((solved, kept), _) = pgo.sighting_report();
+        assert_eq!((solved, kept), (22, 22));
+        let last = pgo.key_poses().last().unwrap();
+        let error = mat3::norm(&mat3::sub(&last.translation_global, &truth(last.time).1));
+        assert!(
+            error < 0.5,
+            "newest keyframe {error} m off, the odometry 77 m"
+        );
     }
 
     /// Republishing sighting 3 replaces its factor: one sighting of the landmark in the solve, at the newer position.
