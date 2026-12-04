@@ -46,7 +46,6 @@ eclipse-zenoh = false
 can-motor-control = false
 md-babel-py = false
 dim-odom = false
-unitree-sdk2py-dimos = false
 mjcf-to-urdf = false
 
 [manifest]
@@ -2155,53 +2154,6 @@ unitree = [
     { name = "watchfiles" },
     { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
 ]
-unitree-dds = [
-    { name = "aioquic" },
-    { name = "av" },
-    { name = "chromadb" },
-    { name = "cyclonedds" },
-    { name = "dimos-viewer" },
-    { name = "edgetam-dimos" },
-    { name = "einops" },
-    { name = "fastapi" },
-    { name = "faster-whisper" },
-    { name = "gtsam-extended", marker = "(python_full_version >= '3.11' and platform_machine != 'arm64') or (python_full_version >= '3.11' and sys_platform != 'darwin') or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
-    { name = "httpx" },
-    { name = "huggingface-hub" },
-    { name = "hydra-core" },
-    { name = "jinja2" },
-    { name = "langchain" },
-    { name = "langchain-core" },
-    { name = "langchain-huggingface" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "mcap" },
-    { name = "moondream" },
-    { name = "ollama" },
-    { name = "omegaconf" },
-    { name = "openai" },
-    { name = "openevals" },
-    { name = "pillow" },
-    { name = "python-multipart" },
-    { name = "python-socketio" },
-    { name = "rerun-sdk" },
-    { name = "safetensors" },
-    { name = "sentencepiece" },
-    { name = "sounddevice" },
-    { name = "soundfile" },
-    { name = "sse-starlette" },
-    { name = "starlette" },
-    { name = "timm" },
-    { name = "tokenizers" },
-    { name = "transformers", extra = ["torch"] },
-    { name = "unitree-sdk2py-dimos" },
-    { name = "unitree-webrtc-connect" },
-    { name = "uvicorn" },
-    { name = "uvloop" },
-    { name = "watchfiles" },
-    { name = "yourdfpy", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
-]
 visualization = [
     { name = "dimos-viewer" },
     { name = "rerun-sdk" },
@@ -2451,13 +2403,11 @@ requires-dist = [
     { name = "coacd", marker = "extra == 'scene'", specifier = ">=1.0.0" },
     { name = "cryptography", specifier = ">=46.0.5" },
     { name = "cyclonedds", marker = "extra == 'dds'", specifier = ">=11.1.0" },
-    { name = "cyclonedds", marker = "extra == 'unitree-dds'", specifier = ">=11.1.0" },
     { name = "dimos", extras = ["agents", "web", "perception", "visualization"], marker = "extra == 'base'" },
     { name = "dimos", extras = ["apriltag", "cuda", "drone", "manipulation", "misc", "scene", "unitree", "webrtc"], marker = "extra == 'all'" },
     { name = "dimos", extras = ["base", "mapping"], marker = "extra == 'unitree'" },
     { name = "dimos", extras = ["control"], marker = "extra == 'planning'" },
     { name = "dimos", extras = ["planning", "base", "sim", "cpu"], marker = "extra == 'manipulation'" },
-    { name = "dimos", extras = ["unitree"], marker = "extra == 'unitree-dds'" },
     { name = "dimos-lcm", specifier = ">=0.1.6" },
     { name = "dimos-viewer", marker = "extra == 'visualization'", specifier = "==0.32.0a2" },
     { name = "drake", marker = "platform_machine != 'aarch64' and sys_platform == 'darwin' and extra == 'planning'", specifier = "==1.45.0" },
@@ -2497,7 +2447,6 @@ requires-dist = [
     { name = "matplotlib", specifier = ">=3.7.1" },
     { name = "mcap", specifier = ">=1.2.0" },
     { name = "mcap", marker = "extra == 'learning'", specifier = ">=1.2" },
-    { name = "mcap", marker = "extra == 'unitree-dds'", specifier = ">=1.2.0" },
     { name = "mcap-ros2-support", specifier = ">=0.5" },
     { name = "mjcf-to-urdf", marker = "extra == 'sim'", specifier = ">=0.1.1" },
     { name = "moondream", marker = "extra == 'perception'" },
@@ -2570,7 +2519,6 @@ requires-dist = [
     { name = "typer", specifier = ">=0.19.2,<1" },
     { name = "typing-extensions", marker = "python_full_version < '3.13'", specifier = ">=4.7" },
     { name = "ultralytics", marker = "extra == 'yolo'", specifier = ">=8.3.70" },
-    { name = "unitree-sdk2py-dimos", marker = "extra == 'unitree-dds'", specifier = ">=1.0.4" },
     { name = "unitree-webrtc-connect", marker = "extra == 'unitree'", specifier = ">=2.1.2" },
     { name = "usd-core", marker = "extra == 'scene'", specifier = ">=23.11" },
     { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.34.0" },
@@ -2585,7 +2533,7 @@ requires-dist = [
     { name = "yourdfpy", marker = "(platform_machine != 'aarch64' and extra == 'visualization') or (sys_platform != 'linux' and extra == 'visualization')", specifier = ">=0.0.60" },
     { name = "yourdfpy", marker = "extra == 'planning'", specifier = ">=0.0.60" },
 ]
-provides-extras = ["misc", "spot", "visualization", "learning", "agents", "web", "perception", "yolo", "unitree", "unitree-dds", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "drone", "dds", "webrtc", "base", "apriltag", "scene", "all"]
+provides-extras = ["misc", "spot", "visualization", "learning", "agents", "web", "perception", "yolo", "unitree", "control", "planning", "manipulation", "leader-teleop", "cpu", "cuda", "sim", "mapping", "drone", "dds", "webrtc", "base", "apriltag", "scene", "all"]
 
 [package.metadata.requires-dev]
 autofix = [{ name = "ruff", specifier = "==0.14.3" }]
@@ -10250,21 +10198,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/1f/63/21a32e1facfeee245dbdfb7b4669faf7a36ff7c00b50987932bdab126f4b/ultralytics_thop-2.0.18.tar.gz", hash = "sha256:21103bcd39cc9928477dc3d9374561749b66a1781b35f46256c8d8c4ac01d9cf", size = 34557, upload-time = "2025-10-29T16:58:13.526Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7f/c7/fb42228bb05473d248c110218ffb8b1ad2f76728ed8699856e5af21112ad/ultralytics_thop-2.0.18-py3-none-any.whl", hash = "sha256:2bb44851ad224b116c3995b02dd5e474a5ccf00acf237fe0edb9e1506ede04ec", size = 28941, upload-time = "2025-10-29T16:58:12.093Z" },
-]
-
-[[package]]
-name = "unitree-sdk2py-dimos"
-version = "1.0.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cyclonedds" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "opencv-python", marker = "sys_platform == 'never'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/56/86/d2f6f898c249df3c5f41154feaeeb032cb6d74eee0a0038f43f43be5108d/unitree_sdk2py_dimos-1.0.4.tar.gz", hash = "sha256:2b6b474c79a59ffbb68d97153f7910975d676a3935fe08c66a4d359744d9732a", size = 49753, upload-time = "2026-11-17T19:12:02.689Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/92/f1/048406b6ce80efbe0be9d015be34f8963c3e51a17389ae09a1c00ed3af3d/unitree_sdk2py_dimos-1.0.4-py3-none-any.whl", hash = "sha256:21f52cf2062f0d2bf44e98d544f869839ad5df155c61a56c7b42158a574a7b89", size = 111158, upload-time = "2026-11-17T19:12:01.551Z" },
 ]
 
 [[package]]

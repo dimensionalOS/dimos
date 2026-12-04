@@ -1,238 +1,38 @@
 # Unitree G1
 
-## Requirements
+The `unitree-g1` blueprint drives a real G1 over Unitree's DDS. There is no simulator for it.
 
-- Unitree G1 EDU (need SDK/SSH access)
-- Laptop/Desktop with Ubuntu 22.04/24.04/26.04 with CUDA GPU (recommended), or macOS (experimental)
+It runs:
 
-## 1. Get SSH Access
+- `G1HighLevel` (default): Unitree's own walking controller. `cmd_vel` walks the robot,
+  `fsm_command` switches its state, and it publishes `fsm_id`, `joint_state` and `imu`.
+- `G1Joints` (`--choice Controller=joints`): direct position control of the 29 joints on
+  `rt/lowcmd`. It takes `joint_command` and publishes `joint_state` and `imu`. The robot
+  damps when commands stop.
+- The Livox Mid-360 lidar at `192.168.123.120`.
 
-### Get Ethernet Working
-1. Plug an Ethernet cable from the robot into your Laptop
-2. Open up your Laptop's graphical network manager, manually set the IP addr of your system to `192.168.123.100`
-3. Run wired ssh command:
+## Run it
 
-```bash
-ssh -L 3030:localhost:3030 unitree@192.168.123.164
-# Password: 123
-```
-
-### Use Ethernet to get WiFi Working
-
-After ssh-ing in, find additional IPs:
-```bash
-hostname -I
-```
-The second address allows SSH after disconnecting Ethernet.
-
-WiFi passwords (varies by unit): `888888888` or `00000000`
-
-### Network Interface Names
-
-Common interface names needed for SDK examples:
-- `eth0` / `enp2s0`: Ethernet
-- `wlan0`: WiFi
-
-Check with: `ip addr show`
-
-### Remote Network
-
-Recommended to setup [tailscale](https://tailscale.com/tailscale-ssh) to avoid needing to setup rounter specific configuraions for wireless control.
-
-## 2. Install dimOS
-
-SSH into the robot, then:
+Run it on the robot, or on a computer wired to the robot's network (`192.168.123.x`).
+DDS uses domain 0.
 
 ```bash
-# pick the "developer" setup
-curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --mode dev
+dimos run unitree-g1                            # Unitree's walking controller
+dimos run unitree-g1 --choice Controller=joints # direct joint control
 ```
 
-#### Notes
+## FSM commands
 
-For DDS dependencies, follow the [DDS setup guide](/docs/usage/transports/dds.md). The installer does not provision every robot SDK. The G1 computer is Linux arm64, so the guide has you build CycloneDDS 11.1.0 and point `CYCLONEDDS_HOME` at it. The 0.10 build in `~/cyclonedds/install` that Unitree's own tools use doesn't work with dimos.
+`fsm_command` takes one of these strings and sets Unitree's FSM id:
 
-## 3. Get the G1 in Sport Mode
+| Command | FSM id | What it does |
+| --- | --- | --- |
+| `zero_torque` | 0 | Release all joints |
+| `damp` | 1 | Damp all joints |
+| `sit` | 3 | Sit down |
+| `walk` | 200 | Walking mode |
+| `start` | 500 | Start the walking controller |
+| `lie_to_stand` | 702 | Stand up from lying down |
+| `squat_stand_toggle` | 706 | Squat down or stand up |
 
-**WARNING**: You *need* to have the G1 in a good physical position before running this.
-
-Get the hand-held controller for the G1.
-
-Note: this button combination may vary based on the model of the G1
-
-1. If you have a gantry, hang the robot up where its feet are touching the floor, knees straight.
-   - Press **L2 + B** (no movement, color change)
-   - Press **L2 + Up** (should straighten out)
-   - Press **R2 + A** (will attempt to self-balance)
-2. If don't have a gantry, there is a make-shift way to get it working. You should get a second person to help.
-   - Make the robot lie down flat on the ground
-   - Press **L2 + B** (no movement, color change)
-   - Press **L2 + Up** (should straighten out)
-   - The robot will be super stiff now. Manually pick it up into a standing position and hold it there.
-   - Press **R2 + A** (will attempt to self-balance)
-
-## 4. Start G1 teleoperation
-
-The robot must already be standing and balancing in sport mode. Use a clear,
-level work area, keep the Unitree remote and emergency stop reachable, and use
-a gantry or spotter for the first hardware run. Keep the robot stationary while
-using WebXR arm teleoperation or planned manipulation; WebXR thumbsticks do not
-command locomotion in this blueprint.
-
-On the G1 computer:
-
-```bash
-# Activate the developer environment created by the installer first.
-uv run dimos run unitree-g1-teleop --network-interface eth0
-```
-
-The teleop blueprint excludes navigation and mapping, so no module-disable
-arguments are needed. Wait for the WebXR server to listen on port `8443`, then
-activate the robot from a second SSH session:
-
-```bash
-uv run dimos hardware g1 status
-uv run dimos hardware g1 activate
-uv run dimos hardware g1 status
-uv run dimos hardware g1 ready
-```
-
-`activate` runs the GR00T pose ramp and requires interactive confirmation before
-enabling output. Check the status before `ready` moves both arms to the
-conservative ready pose. Routine startup must use these hardware commands rather
-than `dimos shell`. `activate --ready` remains available as a combined shortcut.
-
-Open `https://<g1-computer-ip>:8443/teleop` in the Quest browser and accept the
-self-signed certificate.
-
-| Input | Operation |
-|---|---|
-| Hold both grips | Engage both arms from a shared reference pose |
-| B | Start or save a recording episode |
-| Y | Discard the current episode |
-
-The blueprint also serves the Viser manipulation panel at
-`http://<g1-computer-ip>:8095`. It can execute arm motion; only expose this port
-on a trusted robot network. WebXR arm targets preempt planned arm trajectories.
-
-When finished, cancel arm motion, enter dry-run, and disarm:
-
-```bash
-uv run dimos hardware g1 disable
-```
-
-## 5. Legacy navigation viewer example
-
-Rerun's gRPC listener binds to all interfaces even when the bridge's `host`
-is loopback. Restrict remote access with a host firewall as described in
-[Network exposure](/docs/usage/visualization.md#network-exposure).
-
-In the ssh terminal `ssh -L 3030:localhost:3030 unitree@192.168.123.164`
-
-```sh skip
-source .venv/bin/activate
-uv run dimos run unitree-g1-nav-simple --rerunbridgemodule.host 0.0.0.0 --rerunwebsocketserver.host 0.0.0.0
-# should print out something like:
-# ============================================================
-# Rerun gRPC server running (no viewer opened)
-#
-# Connect a viewer:
-#   dimos-viewer --connect rerun+http://0.0.0.0:9877/proxy --ws-url ws://0.0.0.0:3030/ws
-#   dimos-viewer --connect rerun+http://192.168.123.164:9877/proxy --ws-url ws://192.168.123.164:3030/ws  # eth0
-#   dimos-viewer --connect rerun+http://100.88.236.73:9877/proxy --ws-url ws://100.88.236.73:3030/ws  # tailscale0
-#   dimos-viewer --connect rerun+http://10.0.0.197:9877/proxy --ws-url ws://10.0.0.197:3030/ws  # wlan0
-#   dimos-viewer --connect rerun+http://172.17.0.1:9877/proxy --ws-url ws://172.17.0.1:3030/ws  # docker0
-#
-#   hostname: ubuntu
-# ============================================================
-```
-
-On your laptop:
-
-```sh skip
-# install uv
-curl -LsSf https://astral.sh/uv/install.sh | sh
-uv venv --python "3.12"
-# use uv to get the dimos viewer
-uvx dimos-viewer --version
-
-# run the connect command. NOTE: the address will be different for you
-uvx dimos-viewer --connect rerun+http://100.88.236.73:9877/proxy --ws-url ws://100.88.236.73:3030/ws
-```
-
-The viewer should open up. It'll run in faster-than-real speed until its caught up with reality, then should show what's happening in real time.
-
-## Troubleshooting
-
-### `libgomp.so.1: cannot allocate memory in static TLS block`
-
-RoboPlan 0.6.0's aarch64 wheel bundles a renamed private `libgomp`, while
-Pinocchio loads the system copy. On affected systems, start the blueprint with
-both libraries preloaded:
-
-```bash
-ROBOPLAN_GOMP="$(find "$PWD/.venv/lib/python3.12/site-packages/roboplan.libs" \
-  -maxdepth 1 -name 'libgomp-*.so*' -print -quit)"
-test -n "$ROBOPLAN_GOMP" || {
-  echo "RoboPlan's bundled libgomp was not found"
-  exit 1
-}
-
-LD_PRELOAD="$ROBOPLAN_GOMP:/lib/aarch64-linux-gnu/libgomp.so.1" \
-  uv run --no-sync dimos run unitree-g1-teleop --network-interface eth0
-```
-
-Preloading only the system library is insufficient. If startup still fails,
-confirm that `ROBOPLAN_GOMP` resolves to a file and appears first in
-`LD_PRELOAD`.
-
-### Activation or ready-pose recovery
-
-Use the individual stages to identify whether the arming ramp, output enable,
-or planned ready motion failed:
-
-```bash
-uv run dimos hardware g1 arm
-uv run dimos hardware g1 enable
-uv run dimos hardware g1 ready
-```
-
-`ready` requires completed arming, enabled output, and disengaged WebXR arm
-tracking. Run `uv run dimos hardware g1 disable` before restarting the sequence.
-
-### A mapping module tries to build with Nix
-
-Update this branch. The G1 teleop blueprint no longer includes Point-LIO, voxel
-mapping, cost mapping, route planning, or the navigation web view. Seeing one
-of those modules means the checkout predates the upper-body-only composition.
-
-### `dimos hardware g1 status` cannot connect
-
-The teleop blueprint must still be running, and both terminals must use the
-same dimOS transport configuration. Check the primary process with
-`uv run dimos status` and `uv run dimos log -f`.
-
-### Ready-pose planning fails
-
-Do not bypass the planner. Confirm that the robot is stationary, both arm and
-waist joint states are arriving, no object starts in collision with the upper
-body, and `status` lists `g1_upper_body/left_arm` and
-`g1_upper_body/right_arm`.
-
-#### Keyboard Controls Not Working
-
-This usually means port `3030` wasn't forwarded. The `3030:localhost:3030` in the ssh command is what forwards the port. If you use VS Code with the SSH plugin, ports will be forwarded automatically. However sometimes the auto-forward will map 3030 to 3031 - thus breaking the connect command. Clear whatever is on port 3030 (on the G1 sid and the Laptop) then try again.
-
-#### Viewer Crashing
-
-If the viewer keeps crashing for you, there are two options for now:
-1. On the G1 (ssh connection) change `_MAX_HZ` (inside `dimos/robot/unitree/g1/blueprints/primitive/unitree_g1_vis.py`) to a lower number, like 20 or 15
-2. Get more RAM
-
-
-
-## External Resources
-
-- [Unitree Developer Docs](https://support.unitree.com/home/en/developer)
-- [Sport Mode Services](https://support.unitree.com/home/en/developer/sports_services)
-- [Unitree SDK2 Python](https://github.com/unitreerobotics/unitree_sdk2_python)
+`fsm_id` reports the state the robot is in.

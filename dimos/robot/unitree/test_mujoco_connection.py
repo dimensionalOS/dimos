@@ -408,8 +408,8 @@ def test_expired_move_cannot_stop_a_newer_command(
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux EGL offscreen rendering")
 @pytest.mark.parametrize(
     ("robot", "viewer"),
-    [("unitree_go2", "none"), ("unitree_g1", "rerun")],
-    ids=["go2-viewer-none", "g1-no-display"],
+    [("unitree_go2", "none"), ("unitree_go2", "rerun")],
+    ids=["go2-viewer-none", "go2-no-display"],
 )
 def test_headless_simulation_delivers_frames(
     robot: str, viewer: str, monkeypatch: MonkeyPatch

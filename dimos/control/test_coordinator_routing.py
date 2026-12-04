@@ -68,16 +68,31 @@ class VelocityCapableTask(RecordingTask):
         self.velocity_commands.append((vx, vy, wz, t_now))
 
 
-class G1ShapedVelocityTask(VelocityCapableTask):
-    """Stub carrying g1_groot_wbc's twist surface, registered under its type."""
+BROADCAST_TWIST = "broadcast_twist_probe"
+
+
+@pytest.fixture
+def broadcast_twist_card() -> Iterator[str]:
+    """Register a card binding twist_command by broadcast; clean up after."""
+    control_task_registry.register_bindings(
+        BROADCAST_TWIST, consumes={"twist_command": ("on_twist_command", "broadcast")}
+    )
+    try:
+        yield BROADCAST_TWIST
+    finally:
+        control_task_registry._bindings.pop(BROADCAST_TWIST, None)
+        control_task_registry._binding_sources.pop(BROADCAST_TWIST, None)
+
+
+class BroadcastTwistTask(VelocityCapableTask):
+    """Stub with a broadcast twist handler, registered under BROADCAST_TWIST."""
 
     def __init__(self, name: str) -> None:
         super().__init__(name)
         self.twist_msgs: list[Any] = []
 
     def on_twist_command(self, msg: Any, t_now: float) -> None:
-        # Mirrors G1GrootWBCTask: the uniform handler delegates to
-        # set_velocity_command.
+        # The uniform handler delegates to set_velocity_command.
         self.twist_msgs.append(msg)
         self.set_velocity_command(msg.linear.x, msg.linear.y, msg.angular.z, t_now)
 
@@ -330,7 +345,9 @@ class TestTwistRouting:
             ),
         ],
     )
-    def test_registered_task_maps_explicit_axes(self, make_coordinator, joints, axes, expected):
+    def test_registered_task_maps_explicit_axes(
+        self, make_coordinator, broadcast_twist_card, joints, axes, expected
+    ):
         from dimos.control.task import CoordinatorState, JointStateSnapshot
 
         coordinator, taps = make_coordinator(
@@ -340,8 +357,8 @@ class TestTwistRouting:
                 )
             ]
         )
-        capable = G1ShapedVelocityTask("capable")
-        coordinator.add_task(capable, task_type="g1_groot_wbc")
+        capable = BroadcastTwistTask("capable")
+        coordinator.add_task(capable, task_type=broadcast_twist_card)
         coordinator.start()
         taps["twist_command"].emit(Twist(linear=[1.0, 2.0, 3.0], angular=[4.0, 5.0, 6.0]))
         out = coordinator.get_task("input").compute(
@@ -363,10 +380,12 @@ class TestTwistRouting:
         assert not taps["twist_command"].subscribed
         assert coordinator.get_task("velocity")._velocities is None
 
-    def test_twist_reaches_declaring_task_without_base(self, make_coordinator):
+    def test_twist_reaches_declaring_task_without_base(
+        self, make_coordinator, broadcast_twist_card
+    ):
         coordinator, taps = make_coordinator()
-        task = G1ShapedVelocityTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = BroadcastTwistTask("twist_task")
+        coordinator.add_task(task, task_type=broadcast_twist_card)
         coordinator.start()
         taps["twist_command"].emit(Twist(linear=[1.0, 2.0, 0.0], angular=[0.0, 0.0, 3.0]))
         assert len(task.velocity_commands) == 1
@@ -375,10 +394,12 @@ class TestTwistRouting:
 class TestTwistCardContract:
     """Contract introduced by the twist migration: intentional deltas and new seams."""
 
-    def test_card_routed_twist_delivers_raw_msg_to_on_twist_command(self, make_coordinator):
+    def test_card_routed_twist_delivers_raw_msg_to_on_twist_command(
+        self, make_coordinator, broadcast_twist_card
+    ):
         coordinator, taps = make_coordinator()
-        task = G1ShapedVelocityTask("g1")
-        coordinator.add_task(task, task_type="g1_groot_wbc")
+        task = BroadcastTwistTask("twist_task")
+        coordinator.add_task(task, task_type=broadcast_twist_card)
         coordinator.start()
 
         msg = Twist(linear=[1.0, 2.0, 0.0], angular=[0.0, 0.0, 3.0])

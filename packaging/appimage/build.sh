@@ -21,7 +21,7 @@ readonly PY="$APPDIR/opt/python/bin/python3"
 
 # The patch version is pinned: uv would otherwise take the newest one it knows.
 readonly PYTHON_VERSION="3.12.13"
-# dds and unitree-dds are left out: cyclonedds has no wheel for this Python and its
+# dds is left out: cyclonedds has no wheel for this Python and its
 # source build needs the CycloneDDS C library. yolo is left out: Ultralytics is AGPL-3.0.
 readonly EXTRAS="all learning"
 # Packages that Ubuntu 26.04 must have. The library check installs exactly these.
@@ -212,10 +212,7 @@ stage_data() {
 # Licence files for the archives that hold none. THIRD_PARTY.md lists them.
 add_data_notices() {
   local data="$APPDIR/opt/data"
-  cp "$HERE/notices/groot.LICENSE" "$data/groot/LICENSE"
-  echo 'Licensed by NVIDIA Corporation under the NVIDIA Open Model License' > "$data/groot/Notice.txt"
   cp "$HERE/notices/piper.LICENSE" "$data/piper/LICENSE"
-  cp "$data/go2_sim/unitree_go2/LICENSE" "$data/g1_urdf/LICENSE"
   cp "$data/xarm7/LICENSE" "$data/xarm6/LICENSE"
   cp "$data/dual_openyam_abc_box_v2/I2RT_YAM_LICENSE" "$data/yam_description/i2rt/LICENSE"
   cp /usr/share/common-licenses/Apache-2.0 "$data/yam_description/LICENSE"
@@ -299,7 +296,7 @@ stage_launcher() {
 stage_check() {
   log "check: the tree before it is packed"
   local site found notice
-  for notice in groot/LICENSE groot/Notice.txt piper/LICENSE g1_urdf/LICENSE xarm6/LICENSE \
+  for notice in piper/LICENSE xarm6/LICENSE \
     yam_description/i2rt/LICENSE yam_description/LICENSE models_edgetam/LICENSE; do
     [[ -s "$APPDIR/opt/data/$notice" ]] || die "missing data notice: $notice"
   done

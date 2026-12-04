@@ -1,0 +1,67 @@
+[package]
+name = "dimos-unitree-g1"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust modules for the Unitree G1 humanoid: its walking controller's sport API and its joints (rt/lowcmd, rt/lowstate), over DDS from pure Rust (rustdds)"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_unitree_g1"
+path = "src/lib.rs"
+
+[[bin]]
+name = "g1_high_level"
+path = "src/bin/g1_high_level.rs"
+
+[[bin]]
+name = "g1_joints"
+path = "src/bin/g1_joints.rs"
+
+[package.metadata.dimos.module.g1_high_level]
+path = "dimos_unitree_g1::high_level::G1HighLevel"
+python = "dimos.robot.unitree.g1.modules:G1HighLevel"
+
+[package.metadata.dimos.module.g1_high_level.inputs]
+cmd_vel = "geometry_msgs.Twist"
+fsm_command = "std_msgs.String"
+
+[package.metadata.dimos.module.g1_high_level.outputs]
+fsm_id = "std_msgs.Int32"
+joint_state = "sensor_msgs.JointState"
+imu = "sensor_msgs.Imu"
+
+[package.metadata.dimos.module.g1_joints]
+path = "dimos_unitree_g1::joints::G1Joints"
+python = "dimos.robot.unitree.g1.modules:G1Joints"
+
+[package.metadata.dimos.module.g1_joints.inputs]
+joint_command = "sensor_msgs.JointState"
+
+[package.metadata.dimos.module.g1_joints.outputs]
+joint_state = "sensor_msgs.JointState"
+imu = "sensor_msgs.Imu"
+
+[dependencies]
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "294473c5908e78de0402e62b5f3c8e6882d7a470" }
+lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "signal", "sync", "time"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-big-array = "0.5"
+tracing = "0.1"
+validator = { version = "0.21", features = ["derive"] }
+rustdds = "0.15.1"
+byteorder = "1"
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

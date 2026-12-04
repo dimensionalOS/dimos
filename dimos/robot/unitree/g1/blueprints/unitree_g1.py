@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2026 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -13,22 +12,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Default G1 blueprint: onboard sensors + locomotion SDK, or the GR00T WBC stack under --simulation."""
+"""The real G1: its USD, Unitree's walking controller (or its joints, --choice Controller=joints) and its Mid-360."""
 
-from dimos.core.global_config import global_config
+from pathlib import Path
 
-if global_config.simulation and global_config.simulation != "mujoco":
-    raise ValueError("unitree-g1 only supports --simulation mujoco")
+from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
+from dimos.hardware.hardware_module import HardwareModule
+from dimos.hardware.sensors.lidar.livox.module import Mid360
+from dimos.robot.assets.model import UsdModel
+from dimos.robot.unitree.g1.modules import G1HighLevel, G1Joints
 
-# imports are branched because the hardware stack needs the optional unitree-dds extra
-if global_config.simulation == "mujoco":
-    from dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc import (
-        unitree_g1_groot_wbc as _g1_stack,
-    )
-else:
-    from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_onboard import (
-        _unitree_g1_onboard_nav as _g1_stack,
-    )
+G1_USD = UsdModel.from_file(Path(__file__).parent.parent / "assets" / "g1.usda")
+# The Mid-360 on Unitree's onboard subnet.
+G1_LIDAR_IP = "192.168.123.120"
 
-# the all_blueprints generator AST-scans for a top-level `.global_config(...)` call
-unitree_g1 = _g1_stack.global_config(robot_model="unitree_g1")
+unitree_g1 = autoconnect(
+    HardwareModule.blueprint(usd=G1_USD),
+    ChoiceAtom(
+        name="Controller",
+        default="high_level",
+        choices={"high_level": G1HighLevel.blueprint(), "joints": G1Joints.blueprint()},
+    ),
+    Mid360.blueprint(lidar_ip=G1_LIDAR_IP),
+)

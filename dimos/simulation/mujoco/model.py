@@ -27,7 +27,7 @@ from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.simulation.mujoco.config import MujocoConfig
 from dimos.simulation.mujoco.input_controller import InputController
 from dimos.simulation.mujoco.logging_config import configure_mujoco_logging
-from dimos.simulation.mujoco.policy import G1OnnxController, Go1OnnxController, OnnxController
+from dimos.simulation.mujoco.policy import Go1OnnxController, OnnxController
 from dimos.utils.data import get_data
 
 
@@ -52,7 +52,6 @@ def get_assets() -> dict[str, bytes]:
     _update_assets(assets, data_dir / "scene_office1/office_split", "*.obj")
     menagerie = get_data("mujoco_menagerie")
     _update_assets(assets, menagerie / "unitree_go1" / "assets")
-    _update_assets(assets, menagerie / "unitree_g1" / "assets")
 
     return assets
 
@@ -79,11 +78,7 @@ def load_model(
 
     mujoco.mj_resetDataKeyframe(model, data, 0)
 
-    match robot:
-        case "unitree_g1":
-            sim_dt = 0.002
-        case _:
-            sim_dt = 0.005
+    sim_dt = 0.005
 
     ctrl_dt = 0.02
     n_substeps = round(ctrl_dt / sim_dt)
@@ -102,8 +97,6 @@ def load_model(
     match asset_robot:
         case "unitree_go1":
             policy: OnnxController = Go1OnnxController(**params)
-        case "unitree_g1":
-            policy = G1OnnxController(**params, drift_compensation=[-0.18, 0.0, -0.09])
         case _:
             raise ValueError(f"Unknown robot policy: {robot}")
 

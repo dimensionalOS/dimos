@@ -288,14 +288,6 @@ unitree = [
     "unitree-webrtc-connect>=2.1.2",
 ]
 
-unitree-dds = [
-    "dimos[unitree]",
-    # 1.0.4 is the first release whose messages match the robots' under cyclonedds 11.
-    "unitree-sdk2py-dimos>=1.0.4",
-    "cyclonedds>=11.1.0",
-    "mcap>=1.2.0",  # decode Go2 DDS mcap recordings (go2 dds store)
-]
-
 # Coordinators, arm hardware adapters, and keyboard/Cartesian control.
 control = [
     "piper-sdk",
@@ -383,7 +375,7 @@ base = [
     "dimos[agents,web,perception,visualization]",
 ]
 
-# All extras except dds and unitree-dds (which require special system setup).
+# All extras except dds (which requires special system setup).
 apriltag = [
     "reportlab>=4.5.0",
     # 3D-printable tag plates (--3d). manifold3d is trimesh's boolean engine; it only
@@ -555,7 +547,7 @@ docs = {requires-python = ">=3.11"}
 required-version = ">=0.9.25"
 default-groups = ["tests"]
 exclude-newer = "7 days"
-exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, dimos-lcm = false, lcm = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
+exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, dimos-lcm = false, lcm = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false }
 constraint-dependencies = [
     # TODO(PY311): drop this fork. onnxruntime(-gpu) 1.24 dropped cp310
     # wheels, so 3.10 environments resolve 1.23.x (matching what a 3.10
@@ -566,7 +558,7 @@ constraint-dependencies = [
 override-dependencies = [
     # Optional trimesh ray acceleration has no Linux ARM64 wheel.
     "embreex; sys_platform != 'linux' or platform_machine != 'aarch64'",
-    # ultralytics, unitree-sdk2py-dimos and unitree-webrtc-connect depend on
+    # ultralytics and unitree-webrtc-connect depend on
     # opencv-python, which ships the same cv2/ tree as our opencv-contrib-python
     # core dep and clobbers it. Contrib is a superset, so never install plain.
     "opencv-python; sys_platform == 'never'",
@@ -686,7 +678,6 @@ python-socketio = "socketio"
 PyTurboJPEG = "turbojpeg"
 pyyaml = "yaml"
 rerun-sdk = "rerun"
-unitree-sdk2py-dimos = "unitree_sdk2py"
 usd-core = "pxr"
 warp-lang = "warp"
 websocket-client = "websocket"
@@ -823,7 +814,6 @@ module = [
     "transformers.*",
     "turbojpeg",
     "ultralytics.*",
-    "unitree_sdk2py.*",
     "viser",
     "viser.*",
     "warp",
@@ -896,6 +886,7 @@ ignore = [
     "*/Cargo.lock",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
+    "dimos/robot/*/*/assets/*.usda",
     "misc/DimSim/scenes/apartment/objects/manifest.json",
     "misc/DimSim/src/engine.js",
     # Generated golden vectors (web/shared/fixtures/gen.ts); grows per panel kind.

@@ -254,7 +254,7 @@ def test_data_dir_setting_resolves_names_in_place(packaged_data: Path, name: str
     assert data.get_data(name) == packaged_data / name
 
 
-@pytest.mark.parametrize("name", ["go2_short.db", "mujoco_sim/unitree_g1_policy.onnx"])
+@pytest.mark.parametrize("name", ["go2_short.db", "mujoco_sim/missing_policy.onnx"])
 def test_data_dir_setting_miss_names_the_request_and_the_directory(
     packaged_data: Path, name: str
 ) -> None:

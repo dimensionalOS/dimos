@@ -133,4 +133,3 @@ The last line must not be `ping exit=0`. If it is, run the block again and say s
 - **Release check 4.2, agentic cockpit.** The typed chat and the talk button need a browser and a microphone. `agent-send` is covered by 11.1.
 - **Release check 7.1, Ollama and Hugging Face backends.** Ollama is not in the image, and the local Hugging Face model needs a GPU and a download.
 - **Release check 7.2, tool streams and capability conflicts.** The result depends on how the LLM words three tool calls.
-- **Release check 10.1, G1 agent in simulation.** The blueprint `unitree-g1-agentic-sim` no longer exists (`dimos list` does not have it). The release plan is out of date there.

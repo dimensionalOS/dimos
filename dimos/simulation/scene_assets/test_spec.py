@@ -26,7 +26,7 @@ def test_scene_package_roundtrips_mujoco_binaries(tmp_path: Path) -> None:
     package_dir = tmp_path / "store"
     mujoco_scene_path = package_dir / "mujoco" / "hash" / "wrapper.xml"
     mujoco_binary_path = package_dir / "mujoco" / "hash" / "wrapper.mjb"
-    composed_path = package_dir / "mujoco" / "composed" / "g1_static.mjb"
+    composed_path = package_dir / "mujoco" / "composed" / "go2_static.mjb"
     for path in (mujoco_scene_path, mujoco_binary_path, composed_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"asset")
@@ -38,10 +38,10 @@ def test_scene_package_roundtrips_mujoco_binaries(tmp_path: Path) -> None:
         mujoco_scene_path=mujoco_scene_path,
         mujoco_binary_path=mujoco_binary_path,
         mujoco_composed_binaries={
-            "g1_static": MujocoComposedBinary(
-                key="g1_static",
+            "go2_static": MujocoComposedBinary(
+                key="go2_static",
                 path=composed_path,
-                robot="unitree-g1-groot-wbc",
+                robot="unitree-go2",
                 entity_policy="static-only",
                 spawn={"xy": [9.2, 11.8], "yaw": -1.57},
                 metadata={"mujoco_version": "3.3.0"},
@@ -55,8 +55,8 @@ def test_scene_package_roundtrips_mujoco_binaries(tmp_path: Path) -> None:
     assert loaded.mujoco_scene_path == mujoco_scene_path.resolve()
     assert loaded.mujoco_binary_path == mujoco_binary_path.resolve()
     binary = loaded.mujoco_composed_binary(
-        key="g1_static",
-        robot="unitree-g1-groot-wbc",
+        key="go2_static",
+        robot="unitree-go2",
         entity_policy="static-only",
     )
     assert binary is not None
@@ -65,9 +65,9 @@ def test_scene_package_roundtrips_mujoco_binaries(tmp_path: Path) -> None:
     assert binary.metadata == {"mujoco_version": "3.3.0"}
     assert (
         loaded.mujoco_composed_binary_path(
-            robot="unitree-g1-groot-wbc",
+            robot="unitree-go2",
             entity_policy="static-only",
         )
         == composed_path.resolve()
     )
-    assert loaded.mujoco_composed_binary(key="g1_static", robot="other") is None
+    assert loaded.mujoco_composed_binary(key="go2_static", robot="other") is None

@@ -19,7 +19,7 @@ Since Ubuntu 26.04 PortAudio has a PulseAudio backend, and PortAudio fails to
 start when that backend cannot reach a server. A server, a container and a
 robot's onboard computer have no audio server, so `import sounddevice` raises
 there. unitree_webrtc_connect imports sounddevice without using it, which made
-the Go2 and G1 connections impossible to import on such a machine.
+the Go2 connections impossible to import on such a machine.
 
 Keep the module available for Unitree's import. Retry PortAudio when a caller
 opens an output stream or enumerates devices after the audio server starts.

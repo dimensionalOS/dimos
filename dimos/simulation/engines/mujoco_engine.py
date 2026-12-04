@@ -188,7 +188,7 @@ class MujocoEngine(SimulationEngine):
             self._model = model
         elif assets is not None:
             # MJCFs that reference meshes by bare filename (e.g. menagerie
-            # G1) need the mesh bytes injected by name; from_xml_path can't
+            # Go1) need the mesh bytes injected by name; from_xml_path can't
             # find them on disk.
             if binary_model:
                 raise ValueError("MujocoEngine cannot inject XML assets into a binary MJB model")

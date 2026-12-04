@@ -29,7 +29,6 @@ from dimos.simulation.mujoco import model, policy
     [
         ("unitree_go2", "unitree_go2_scene (unitree_go1 stand-in)", "unitree_go1"),
         ("unitree_go1", "unitree_go1_scene", "unitree_go1"),
-        ("unitree_g1", "unitree_g1_scene", "unitree_g1"),
     ],
 )
 def test_scene_identifies_requested_robot_and_keeps_asset(
@@ -78,7 +77,6 @@ def model_loading(
             0.005,
         ),
         ("unitree_go1", "unitree_go1", "unitree_go1", policy.Go1OnnxController, 0.005),
-        ("unitree_g1", "unitree_g1", "unitree_g1", policy.G1OnnxController, 0.002),
     ],
 )
 def test_loaded_policy_identifies_requested_robot_and_keeps_controller(
@@ -114,15 +112,15 @@ def test_loaded_policy_identifies_requested_robot_and_keeps_controller(
 
 
 @pytest.fixture
-def g1_model(model_loading: None, mocker: MockerFixture) -> tuple[mujoco.MjModel, mujoco.MjData]:
-    mocker.patch.object(model, "G1OnnxController")
-    return model.load_model(mocker.Mock(), robot="unitree_g1", scene_xml="")
+def go1_model(model_loading: None, mocker: MockerFixture) -> tuple[mujoco.MjModel, mujoco.MjData]:
+    mocker.patch.object(model, "Go1OnnxController")
+    return model.load_model(mocker.Mock(), robot="unitree_go1", scene_xml="")
 
 
-def test_g1_instability_warning_is_logged_without_cwd_file(
-    g1_model: tuple[mujoco.MjModel, mujoco.MjData], tmp_path: Path
+def test_instability_warning_is_logged_without_cwd_file(
+    go1_model: tuple[mujoco.MjModel, mujoco.MjData], tmp_path: Path
 ) -> None:
-    mj_model, data = g1_model
+    mj_model, data = go1_model
     data.qfrc_applied[3] = float("inf")
 
     with capture_logs() as records:

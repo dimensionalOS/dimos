@@ -132,7 +132,7 @@ It must end with `No running DimOS instance` and `left: 0`. `left:` counts the p
 
 The VM has no GPU. Everything is rendered on the CPU. This is why the checks differ from the release plan:
 
-- **The viewer makes the MuJoCo Go2 simulation slow.** With the DimOS Viewer open, `dimos --simulation run unitree-go2` runs at about a tenth of real time and navigation goals time out. Checks where that robot must move use `--viewer none`, which also turns its MuJoCo window off. Checks that need its viewer do not ask the robot to move. The G1 simulation and `go2-sim-nav` are not slowed by the viewer.
+- **The viewer makes the MuJoCo Go2 simulation slow.** With the DimOS Viewer open, `dimos --simulation run unitree-go2` runs at about a tenth of real time and navigation goals time out. Checks where that robot must move use `--viewer none`, which also turns its MuJoCo window off. Checks that need its viewer do not ask the robot to move. `go2-sim-nav` is not slowed by the viewer.
 - **Starts vary a lot.** A start takes 15 to 40 seconds. On a busy host, the first `dimos run` after the install and the first start with the viewer took 2 to 3 minutes. The wait limits in the steps cover both.
 - **Clicks are replaced by calls.** A click on the map in the viewer becomes an RPC or a skill call. The viewer is checked by its log lines and a screenshot.
 - **Recordings are not in the image.** The replay checks use recordings that the host copies in, see [2.0](02_replay-and-simulation.md#20-supplying-recordings).
@@ -219,9 +219,6 @@ release/app-image-testing/vm/vm.sh rm ait
 | [8.1](08_navigation.md#81-go2-3d-navigation-in-mujoco) | Go2 3D navigation in MuJoCo | 3 |
 | [8.2](08_navigation.md#82-go2-premap-and-relocalization) | Go2 premap and relocalization | 9 |
 | [8.5](08_navigation.md#85-mid-360-driver-and-point-lio) | Mid-360 driver and Point-LIO | 4 |
-| [10.1](10_robots.md#101-g1-in-simulation) | G1 in simulation | 1 |
-| [10.2a](10_robots.md#102a-g1-whole-body-control-in-mujoco) | G1 whole-body control in MuJoCo | 2 |
-| [10.2b](10_robots.md#102b-g1-arm-teleop-blueprint) | G1 arm teleop blueprint | 1 |
 | [10.4](10_robots.md#104-multiple-go2s) | Multiple Go2s | 4 |
 | [10.5](10_robots.md#105-go2-over-dds-on-the-jetson) | Go2 over DDS on the Jetson | 1 |
 | [11.1](11_online.md#111-the-agent-answers-and-speaks) | The agent answers and speaks | 4 |
@@ -239,14 +236,13 @@ What the release plan has and this plan does not, by reason. The chapters have t
 |---|---|
 | Needs a checkout (tests, type checking, docs, examples, `uv pip install`) | 1.1, 1.2, 5.9 (pinned as a refusal), 5.11, 5.12 |
 | Needs a robot, an arm, a lidar, a camera or a Jetson | 3.8, 3.9, 4.5, 7.7 (calibration and markers), 7.11, 8.5 (live part), 8.6, 9.1 to 9.12, 10.3, 10.5 (hardware part), 10.6 |
-| Needs a headset | 3.5 (the page is checked), 3.6, 10.2 (arm teleop: the start is checked) |
+| Needs a headset | 3.5 (the page is checked), 3.6 |
 | Needs a CUDA GPU | 3.3, 3.4, 7.6, 7.9 |
 | Not in the image: DimSim, Habitat, Ultralytics, Ollama, scene packages | 2.3, 7.1 (local models), 7.3, 7.4, 7.8 (DimSim suite), 7.10, 8.7 |
 | Needs an account, a key other than OpenAI's, Docker or a microphone | 4.2, 4.3, 4.4, 5.14 |
 | Depends on the wording of an LLM | 7.2 |
 | Too heavy for the VM (7 GB of data, 13 minutes) | 8.3 |
 | Another platform | 6.2 (macOS), 6.3 (Nix builds) |
-| The blueprint is gone | 10.1 (agent part): `unitree-g1-agentic-sim` is not in `dimos list` |
 
 Checks of this plan that the release plan does not have: 2.0, 4.1b, 5.0, 6.2 to 6.9 and 7.a.
 
@@ -272,10 +268,6 @@ These are faults of DimOS or of the release plan that the conversion found. Each
 | [5.10](05_cli-and-api.md#510-host-daemon) | `dimos host doctor` on an image warns `not a commit: <version>` and speaks of "this checkout". |
 | [7.5](07_agents.md#75-object-detection-in-replay) | `/detected_pointcloud_0` stays empty on the VM, while `/detected_image_0` has messages. On a host with a GPU it has them. |
 | [8.5](08_navigation.md#85-mid-360-driver-and-point-lio) | `--viewer none` has no effect on `mid360-pointlio-replay`. |
-| [10.1](10_robots.md#101-g1-in-simulation) | The release plan and `AGENTS.md` name `unitree-g1-agentic-sim`, which does not exist. |
-| [10.2a](10_robots.md#102a-g1-whole-body-control-in-mujoco) | `--scene-package office` of the release plan does not work on the image: it ships no scene packages. Every G1 simulation logs 236 lines `Relative asset not found ... meshes/<name>.STL`. |
-| [10.2b](10_robots.md#102b-g1-arm-teleop-blueprint) | In `unitree-g1-teleop` the simulated G1 lies on the floor after most starts. |
-| [10.2b](10_robots.md#102b-g1-arm-teleop-blueprint) | Stopping `unitree-g1-teleop` can log `Unhandled error in async task on G1CollectionRecorder._loop: ProgrammingError: Cannot operate on a closed database.` |
 | [10.5](10_robots.md#105-go2-over-dds-on-the-jetson) | The viewer cannot decode the H.264 camera stream of the recording: the image has no FFmpeg. |
 | [3.1](03_manipulation.md#31-motion-planning-in-viser) | The release plan starts the arm blueprints "without an arm address". They now need `--choice arm=mock`. |
 | Seen once in 57 starts | `Stream type warm-up failed type=PointCloud2` with `AttributeError: partially initialized module 'torch' has no attribute 'Tensor'` at a start of the agentic blueprint. The start succeeded. |

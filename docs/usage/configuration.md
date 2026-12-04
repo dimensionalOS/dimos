@@ -92,7 +92,7 @@ Scoped module environment variables are resolved by `BlueprintConfigParser`, inc
 
 | Former global setting | Owner / replacement |
 |---|---|
-| `unitree_aes_128_key` | `aes_128_key` on `GO2Connection`, `Go2FleetConnection`, or `G1HighLevelWebRtc`, as applicable |
+| `unitree_aes_128_key` | `aes_128_key` on `GO2Connection` or `Go2FleetConnection`, as applicable |
 | `obstacle_avoidance`, `replay_exit` | Go2 connection config (including fleet) |
 | `mujoco_camera_position`, `mujoco_room`, `mujoco_room_from_occupancy`, `mujoco_start_pos`, `mujoco_steps_per_frame`, `mujoco_shadows` | Nested `mujoco` config on `GO2Connection`; drop the `mujoco_` prefix. Positions are JSON arrays of six and two numbers respectively. |
 | `dimsim_scene`, `dimsim_port`, `dimsim_headless`, `dimsim_ready_timeout` | `go2connection.dimsim.scene`, `.port`, `.headless`, `.ready_timeout` |

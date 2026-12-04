@@ -19,7 +19,7 @@ from dimos.simulation.mujoco import mujoco_process
 from dimos.simulation.mujoco.config import MujocoConfig
 
 
-@pytest.mark.parametrize("robot", ["unitree_go2", "unitree_go1", "unitree_g1", None])
+@pytest.mark.parametrize("robot", ["unitree_go2", "unitree_go1", None])
 def test_simulation_preserves_requested_robot_for_labels(
     robot: str | None, mocker: MockerFixture
 ) -> None:
