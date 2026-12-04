@@ -118,7 +118,7 @@ struct GscPgoModule {
     #[input(decode = LocationConstraint::decode, handler = on_landmark_factor)]
     landmark_factor: Input<LocationConstraint>,
 
-    // a place-recognition source's match for a keyframe (`closure_candidates = external`); used from the next keyframe on
+    // a place-recognition source's match for a keyframe (`closure_candidates = external`), proposed from once its query is complete
     #[input(decode = ClosureCandidate::decode, handler = on_closure_candidate)]
     closure_candidate: Input<ClosureCandidate>,
 
@@ -232,12 +232,12 @@ impl GscPgoModule {
     }
 
     async fn on_closure_candidate(&mut self, msg: ClosureCandidate) {
-        // no wake: candidates join at the next keyframe
         self.state
             .lock()
             .expect("state")
             .closure_candidates
             .push(msg);
+        self.wake.notify_one();
     }
 
     async fn on_pose_graph_request(&mut self, _msg: std_msgs::Bool) {

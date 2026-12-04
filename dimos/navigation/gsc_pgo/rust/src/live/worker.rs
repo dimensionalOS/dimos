@@ -130,6 +130,15 @@ impl Worker {
                     self.log_solve(&pgo, last_time);
                 }
             }
+            // closure candidates are proposed from as soon as their query is complete, not at the next keyframe
+            let candidates =
+                std::mem::take(&mut self.state.lock().expect("state").closure_candidates);
+            if !candidates.is_empty() {
+                for candidate in candidates {
+                    pgo.add_closure_candidate(candidate);
+                }
+                pgo.step_closure_candidates();
+            }
             if std::mem::take(&mut self.state.lock().expect("state").pose_graph_requested) {
                 let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
                 publisher.send(&pgo, true, last_time);
@@ -149,6 +158,7 @@ impl Worker {
                     && !state.work_finished
                     && state.world_fixes.is_empty()
                     && state.landmark_factors.is_empty()
+                    && state.closure_candidates.is_empty()
                     && !state.pose_graph_requested
                 {
                     drop(self.wake.wait(state).expect("state"));
@@ -187,14 +197,9 @@ impl Worker {
             }
 
             if let Some(cloud) = pgo.newest_keyframe_cloud() {
-                let msg = build_xyz_cloud(cloud, cur_time, &body_frame);
+                let pose = &cloud_with_pose.pose;
+                let msg = build_xyz_cloud(cloud, pose.sec, pose.nsec, &body_frame);
                 self.publish(&self.keyframe_cloud, &msg, "keyframe_cloud");
-            }
-            // candidates that came in since the last keyframe join before its search
-            let candidates =
-                std::mem::take(&mut self.state.lock().expect("state").closure_candidates);
-            for candidate in candidates {
-                pgo.add_closure_candidate(candidate);
             }
             pgo.step_closure_search(false);
             let moved = pgo.update();
