@@ -211,11 +211,9 @@ class Spawner:
         for _, process, _ in self._spawned:
             if process.poll() is None:
                 process.send_signal(signal.SIGTERM)
+        # Both binaries exit on SIGTERM; one that hangs is bounded by pytest's own timeout.
         for _, process, _ in self._spawned:
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            process.wait()
 
 
 @pytest.fixture
