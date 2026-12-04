@@ -52,7 +52,6 @@ def build(checkout: Path) -> None:
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     root = UsdGeom.Xform.Define(stage, "/dex1")
     stage.SetDefaultPrim(root.GetPrim())
-    UsdPhysics.ArticulationRootAPI.Apply(root.GetPrim())
     # Wrist-to-tool translation is supplied by the G1 mount, not applied twice.
     for part in ("base", "finger_1", "finger_2"):
         vendor_name = (

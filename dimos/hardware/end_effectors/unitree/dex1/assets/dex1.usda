@@ -5,9 +5,7 @@
     upAxis = "Z"
 )
 
-def Xform "dex1" (
-    prepend apiSchemas = ["PhysicsArticulationRootAPI"]
-)
+def Xform "dex1"
 {
     def Xform "base" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
