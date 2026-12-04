@@ -16,7 +16,8 @@
 //!
 //! A driver (the live module's worker, pgo-eval) feeds every scan to `add_key_pose`; on a keyframe it then calls
 //! `step_closure_search` and `update`, and publishes the corrected odometry (`rotation_offset` / `translation_offset`
-//! times the scan's odometry pose) and the graph (`publish`). At the end of data, `finish`. The stages, in order:
+//! times the scan's odometry pose) and the graph (`publish`). Woken by `notify_when_solved` with no scan, it calls
+//! `step_finished_work`. At the end of data, `finish`. The stages, in order:
 //!
 //! 1. `keyframes`: speed sample, scan box, dedup of re-sent points, keyframe trigger, aggregation, the keyframe.
 //! 2. `candidates`: the newest keyframe's place match (scan context, else position) becomes a proposal.
@@ -142,6 +143,22 @@ impl GscPgo {
         });
         // 7. adopt it (through the merge job), then dispatch the next solve if anything arrived
         self.adopt(ready)
+    }
+
+    /// Fast mode, woken with no new keyframe: land finished closure-search jobs and start buffered ones (no new place match), then `update`; true if moved.
+    pub fn step_finished_work(&mut self) -> bool {
+        // deterministic jobs land by their holds, on scans: only the solve steps
+        if self.config.deterministic() {
+            return self.update();
+        }
+        // 3-6. finished jobs land (an accepted one is committed); 3, 6. free workers take buffered matches and verifications
+        self.land_due_closure_searches(false, false);
+        self.fill_workers();
+        // 7. a commit's zip starts and a finished zip or solve lands; the next keyframe still sees a commit made here
+        let committed = self.new_closure;
+        let moved = self.update();
+        self.new_closure |= committed;
+        moved
     }
 
     /// End of data: solve until every closure is in, then measure the learned estimate if configured.

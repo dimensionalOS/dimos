@@ -83,8 +83,8 @@ struct SharedState {
     waiting_scans: VecDeque<WaitingScan>,
     /// Posed body-frame scans waiting for the worker.
     cloud_buffer: VecDeque<CloudWithPose>,
-    /// A background solve finished and waits to be adopted.
-    solve_finished: bool,
+    /// A background solve (or, in fast mode, a closure-search job or zip) finished and waits to land.
+    work_finished: bool,
     /// A render asked for the whole pose graph and it hasn't been sent yet.
     pose_graph_requested: bool,
 }

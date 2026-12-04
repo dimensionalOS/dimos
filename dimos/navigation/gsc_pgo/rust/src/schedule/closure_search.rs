@@ -286,10 +286,16 @@ impl GscPgo {
         search.diag.dispatch_source_points = source_points;
         search.diag.dispatch_target_points = target_points;
         let finish = progress.clone();
+        let wake = self.fast_mode_wake();
         let workers = self.config.fast_match_workers;
         self.search_pool
             .get_or_insert_with(|| SearchPool::new(workers, "gsc-fast-match"))
-            .send(Box::new(move || finish.finish(search.run_stage())));
+            .send(Box::new(move || {
+                finish.finish(search.run_stage());
+                if let Some(wake) = wake {
+                    wake();
+                }
+            }));
         self.search_order += 1;
         let order = self.search_order;
         self.push_job(kind, progress, order, estimate_raw_scans, 0.0);
@@ -305,11 +311,15 @@ impl GscPgo {
         pending.diag.verification_scan_index_dispatched = self.scans_seen;
         let earlier_s = pending.fast_s;
         let finish = progress.clone();
+        let wake = self.fast_mode_wake();
         let workers = self.config.verification_workers;
         self.verification_pool
             .get_or_insert_with(|| SearchPool::new(workers, "gsc-verification"))
             .send(Box::new(move || {
-                finish.finish(SearchStage::Done(pending.run()))
+                finish.finish(SearchStage::Done(pending.run()));
+                if let Some(wake) = wake {
+                    wake();
+                }
             }));
         let estimate_raw_scans = self
             .config

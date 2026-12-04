@@ -397,6 +397,15 @@ impl GscPgo {
     fn newest_keyframe_time(&self) -> f64 {
         self.key_poses.last().map_or(f64::NAN, |k| k.time)
     }
+    /// An event's data time: in fast mode work lands between keyframes, so the newer of the newest scan and keyframe.
+    fn event_time(&self) -> f64 {
+        let keyframe_time = self.newest_keyframe_time();
+        if self.config.deterministic() || keyframe_time.is_nan() {
+            keyframe_time
+        } else {
+            keyframe_time.max(self.scan_time)
+        }
+    }
     pub(crate) fn push_edge(
         &mut self,
         source_id: usize,
@@ -406,7 +415,7 @@ impl GscPgo {
         yank_stdevs: f64,
     ) {
         self.closure_edge_events.push(ClosureEdgeEvent {
-            time: self.newest_keyframe_time(),
+            time: self.event_time(),
             source_id,
             target_id,
             state,

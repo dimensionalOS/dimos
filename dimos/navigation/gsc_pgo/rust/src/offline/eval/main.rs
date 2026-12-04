@@ -157,6 +157,7 @@ fn run() -> Result<(), String> {
         eprintln!("pgo-eval: could not cap the worker threads: {e}");
     }
     let event_thresholds = (pgo_config.event_min_shift_m, pgo_config.event_min_turn_rad);
+    let deterministic = pgo_config.deterministic();
     let mut pgo = GscPgo::new(pgo_config);
     // a lockstep replay waits for a due job that has not finished (live, it lands late)
     pgo.set_wait_for_due_jobs(!args.live);
@@ -254,8 +255,21 @@ fn run() -> Result<(), String> {
     };
     if args.live {
         // as the module: scans arrive at recorded times; closure search runs on its own thread, starting only while no scans wait
-        let queue = std::sync::Mutex::new((std::collections::VecDeque::new(), false));
-        let arrived = std::sync::Condvar::new();
+        // (scans, data ended, work finished)
+        let queue = Arc::new(std::sync::Mutex::new((
+            std::collections::VecDeque::new(),
+            false,
+            false,
+        )));
+        let arrived = Arc::new(std::sync::Condvar::new());
+        // fast mode, as the module: a finished solve, match, verification or zip wakes the loop
+        if !deterministic {
+            let (queue, arrived) = (queue.clone(), arrived.clone());
+            pgo.notify_when_solved(move || {
+                queue.lock().expect("queue").2 = true;
+                arrived.notify_one();
+            });
+        }
         let wall_start = Instant::now();
         let mut feed_error = Ok(());
         std::thread::scope(|scope| -> Result<(), String> {
@@ -300,11 +314,14 @@ fn run() -> Result<(), String> {
                 arrived.notify_all();
             });
             loop {
-                let (cloud_with_pose, ts, arrived_at) = {
+                let next = {
                     let mut queued = queue.lock().expect("queue");
                     loop {
+                        if std::mem::take(&mut queued.2) {
+                            break None;
+                        }
                         if let Some(next) = queued.0.pop_front() {
-                            break next;
+                            break Some(next);
                         }
                         if queued.1 {
                             // with a stationary tail the robot keeps running (below); without one, the old end
@@ -315,6 +332,15 @@ fn run() -> Result<(), String> {
                         }
                         queued = arrived.wait(queued).expect("queue");
                     }
+                };
+                let Some((cloud_with_pose, ts, arrived_at)) = next else {
+                    // woken by finished work with no scan: it lands and the next stage starts now, not at the next keyframe
+                    if pgo.step_finished_work() {
+                        if let Some((_, last_ts)) = &last_scan {
+                            recorder.dump(&pgo, *last_ts)?;
+                        }
+                    }
+                    continue;
                 };
                 let step_started = Instant::now();
                 if recorder.add_scan(&mut pgo, &cloud_with_pose, ts) {

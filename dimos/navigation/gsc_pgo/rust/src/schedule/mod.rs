@@ -153,6 +153,10 @@ impl GscPgo {
             }
         }
     }
+    /// The wake callback (`notify_when_solved`) for a finished closure-search job or zip, in fast mode only (deterministic jobs land by their holds).
+    pub(crate) fn fast_mode_wake(&self) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
+        self.solved.clone().filter(|_| !self.config.deterministic())
+    }
     /// Newest advancing scan's data time (-inf before any).
     pub(crate) fn newest_scan_time(&self) -> f64 {
         self.newest_advancing_time.unwrap_or(f64::NEG_INFINITY)

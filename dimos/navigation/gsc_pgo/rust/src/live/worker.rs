@@ -64,7 +64,7 @@ impl Worker {
         let mut pgo = GscPgo::new(self.config.pgo());
         let (state, wake) = (Arc::clone(&self.state), Arc::clone(&self.wake));
         pgo.notify_when_solved(move || {
-            state.lock().expect("state").solve_finished = true;
+            state.lock().expect("state").work_finished = true;
             wake.notify_one();
         });
         let frame_id = self.config.map_frame.clone();
@@ -84,10 +84,10 @@ impl Worker {
         let mut edges_sent = 0usize;
 
         while !self.stop.load(Ordering::Relaxed) {
-            // adopt a finished solve even without scans
-            let solve_finished =
-                std::mem::take(&mut self.state.lock().expect("state").solve_finished);
-            if solve_finished && pgo.update() {
+            // finished work moves on even without scans: a solve is adopted, a match or verification lands, a zip starts or lands
+            let work_finished =
+                std::mem::take(&mut self.state.lock().expect("state").work_finished);
+            if work_finished && pgo.step_finished_work() {
                 let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
                 publisher.send(&pgo, false, last_time);
                 self.log_solve(&pgo, last_time);
@@ -145,7 +145,7 @@ impl Worker {
                 let state = self.state.lock().expect("state");
                 if !self.stop.load(Ordering::Relaxed)
                     && state.cloud_buffer.is_empty()
-                    && !state.solve_finished
+                    && !state.work_finished
                     && state.world_fixes.is_empty()
                     && state.landmark_factors.is_empty()
                     && !state.pose_graph_requested

@@ -89,6 +89,7 @@ pub struct GscPgo {
     pub(crate) solve_overshoots: usize,
     /// The newest adopted solve's GNC rounds (0 before any), the next solve estimate's rounds input.
     pub(crate) last_gnc_rounds: usize,
+    /// The newest scan's data time, keyframe or not.
     pub(crate) scan_time: f64,
     /// Newest advancing scan time and count of scans whose stamp advanced (LET holds count these; repeated stamps span no time).
     pub(crate) newest_advancing_time: Option<f64>,
@@ -174,7 +175,7 @@ pub struct GscPgo {
     pub(crate) icp_cache: Option<Arc<dyn crate::closure_check::alignment_memo::AlignmentCache>>,
     /// Each keyframe's voxelized scan and range image, built once and shared by every closure search.
     pub(crate) keyframe_clouds: Arc<crate::closure_check::clouds::KeyframeClouds>,
-    /// Called when a background solve finishes (`notify_when_solved`).
+    /// Called when a background solve finishes, and in fast mode a closure-search job or zip (`notify_when_solved`).
     pub(crate) solved: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Per committed closure, when it was committed and judged by an adopted GNC solve.
     pub(crate) closure_latency: Vec<ClosureLatency>,

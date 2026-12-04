@@ -16,6 +16,8 @@
 
 use crate::schedule::hold_scans;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crate::gsc_pgo::GscPgo;
@@ -31,6 +33,8 @@ use crate::solve::world_positions::{solve_with_priors, PositionPrior};
 /// A background pose-graph solve over the first `keyframes` keyframes (all but 0 free) and `closures_dispatched` closures.
 pub(crate) struct Solving {
     pub(crate) handle: JoinHandle<(Solution, f64, Vec<u64>)>,
+    /// Set by its thread before it wakes the caller, so a woken caller sees it finished.
+    pub(crate) finished: Arc<AtomicBool>,
     pub(crate) keyframes: usize,
     /// Closures it was handed, and how many of them the newest adopted solve had rejected (its estimate's inputs).
     pub(crate) closures: usize,
@@ -112,7 +116,8 @@ impl GscPgo {
     pub(crate) fn track_solve(&mut self) {
         let scans = self.scans_seen;
         if let Some(solving) = self.solving.as_mut() {
-            if solving.schedule.finished_scan.is_none() && solving.handle.is_finished() {
+            if solving.schedule.finished_scan.is_none() && solving.finished.load(Ordering::Acquire)
+            {
                 solving.schedule.finished_scan = Some(scans);
             }
         }
@@ -149,9 +154,9 @@ impl GscPgo {
             .as_ref()
             .map(|s| (s.keyframes, s.keyframes - 1))
     }
-    /// Call `solved` (from the solve's thread) whenever a solve finishes, so a caller can sleep until then.
+    /// Call `solved` (from a worker thread) whenever a solve finishes, and in fast mode a fast match, verification or zip, so a caller can sleep until then.
     pub fn notify_when_solved(&mut self, solved: impl Fn() + Send + Sync + 'static) {
-        self.solved = Some(std::sync::Arc::new(solved));
+        self.solved = Some(Arc::new(solved));
     }
     pub(crate) fn adopt(&mut self, ready: bool) -> bool {
         self.new_closure = false;
@@ -356,6 +361,8 @@ impl GscPgo {
         });
         self.simplify.last_solve = (m, closures.len());
         let solved = self.solved.clone();
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_flag = finished.clone();
         let closures_before = self.closures_dispatched;
         let handle = std::thread::Builder::new()
             .name("gsc-pose-graph".into())
@@ -387,6 +394,7 @@ impl GscPgo {
                     None => solution,
                 };
                 let seconds = started.elapsed().as_secs_f64();
+                finished_flag.store(true, Ordering::Release);
                 if let Some(solved) = solved {
                     solved();
                 }
@@ -411,6 +419,7 @@ impl GscPgo {
         });
         self.solving = Some(Solving {
             handle,
+            finished,
             keyframes: n,
             closures: handed.0,
             rejected: handed.1,

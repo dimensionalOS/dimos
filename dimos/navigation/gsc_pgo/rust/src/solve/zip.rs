@@ -15,6 +15,7 @@
 //! Fast path (`solve_zip`): real-time de-drift. When a loop is committed, the keyframes since the newest full solve are re-solved on their own against the old map (held where that solve put it), so the recent stretch snaps onto the map at once; GNC's full solves still do the whole map and replace it.
 //! A loop the stretch can't absorb (a big loop that needs the old map to move) is left to GNC, never rejected here; it runs only once a full solve would hold the map back longer.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -27,6 +28,8 @@ use crate::solve::gnc::{solve, Solution, SolveConfig};
 /// A zip solve on its thread.
 pub(crate) struct Zipping {
     handle: JoinHandle<(Solution, f64)>,
+    /// Set by its thread before it wakes the caller, so a woken caller sees it finished.
+    finished: Arc<AtomicBool>,
     /// Its window: keyframes `start..keyframes`, the first held.
     start: usize,
     keyframes: usize,
@@ -80,7 +83,9 @@ impl GscPgo {
         if deterministic && !due && !now {
             return false;
         }
-        if !zipping.handle.is_finished() && !(now || (deterministic && self.wait_for_due_jobs)) {
+        if !zipping.finished.load(Ordering::Acquire)
+            && !(now || (deterministic && self.wait_for_due_jobs))
+        {
             return false;
         }
         let zipping = self.zipping.take().expect("checked above");
@@ -227,6 +232,9 @@ impl GscPgo {
             yaw_min_spread_over_noise: config.world_position_yaw_min_spread_over_noise,
             trace: !config.solve_log_path.is_empty(),
         };
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_flag = finished.clone();
+        let wake = self.fast_mode_wake();
         let handle = std::thread::Builder::new()
             .name("gsc-zip".into())
             .spawn(move || {
@@ -239,12 +247,18 @@ impl GscPgo {
                     &closures,
                     &solve_config,
                 );
-                (solution, started.elapsed().as_secs_f64())
+                let seconds = started.elapsed().as_secs_f64();
+                finished_flag.store(true, Ordering::Release);
+                if let Some(wake) = wake {
+                    wake();
+                }
+                (solution, seconds)
             })
             .expect("spawn zip thread");
         self.zip_stats.dispatched += 1;
         self.zipping = Some(Zipping {
             handle,
+            finished,
             start,
             keyframes: n,
             nodes,
