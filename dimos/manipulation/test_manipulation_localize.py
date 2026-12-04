@@ -468,21 +468,6 @@ def test_add_surface_takes_the_newest_view(localizer, mocker):
     localizer.rig.camera_pose.assert_called_once_with(10.0, "camera_color_optical_frame")
 
 
-def test_a_planner_that_raises_on_the_surface_box_is_a_refusal(localizer, mocker):
-    # E.g. a planner with no allowed contacts for the base inside the box.
-    _ready(localizer, mocker, [])
-    mocker.patch.object(localizer, "surfaces", return_value=[_surface()])
-    localizer._obstacles = mocker.Mock()
-    localizer._obstacles.list_planning_groups.return_value = (SimpleNamespace(base_frame="world"),)
-    localizer._obstacles.add_obstacle.side_effect = ValueError("no touch_links here")
-    localizer._box_filter = mocker.Mock()
-
-    answer = localizer.add_surface()
-
-    assert answer.startswith("the planner refused the surface box (no touch_links here)")
-    localizer._box_filter.set_box.assert_not_called()
-
-
 def test_add_surface_lists_the_surfaces_it_chose_from(localizer, mocker):
     _ready(localizer, mocker, [])
     floor = _surface(center=(0.5, 0.0, 0.0), size=(1.0, 0.6), points=26000)

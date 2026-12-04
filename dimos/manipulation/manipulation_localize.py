@@ -330,12 +330,7 @@ class ManipulationLocalize(PerceptionLocalize):
         self._surface_count += 1
         name = f"{SURFACE}/{self._surface_count}"
         # The arm's base may stand inside the box, e.g. on a mount below the surface.
-        try:
-            added = self._obstacles.add_obstacle(name, box_pose, "box", box_size, None, bases)
-        except ValueError as error:
-            # A planner that has no allowed contacts for the base inside the box.
-            return f"the planner refused the surface box ({error}); the surfaces in it are kept"
-        if not added:
+        if not self._obstacles.add_obstacle(name, box_pose, "box", box_size, None, bases):
             return "the planner refused the surface box; the surfaces in it are kept"
         # Only now that the new box is in, the old one at this height goes.
         self._remove_surfaces(self._surfaces_at(platform["height"]))
