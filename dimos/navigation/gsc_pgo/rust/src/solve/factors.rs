@@ -332,23 +332,19 @@ impl GscPgo {
     pub(crate) fn consistent_sightings(&mut self) -> (Vec<LandmarkSighting>, Vec<u64>) {
         let (sightings, ids) = self.sightings();
         let inconsistent = self.inconsistent_landmarks(&sightings);
-        for &(landmark, first, second, squared, cutoff) in &inconsistent {
+        for (&landmark, reason) in &inconsistent {
             let id = ids[landmark];
             if self.inconsistent_landmark_ids.insert(id) {
-                eprintln!(
-                    "gsc_pgo: landmark {id} left out: its sightings from keyframes {first} and {second} disagree \
-                     (squared Mahalanobis {squared:.1} > {cutoff:.1})"
-                );
+                eprintln!("gsc_pgo: landmark {id} left out: {reason}");
             }
         }
         if inconsistent.is_empty() {
             return (sightings, ids);
         }
-        let dropped: Vec<usize> = inconsistent.iter().map(|d| d.0).collect();
         let mut kept_ids: Vec<u64> = Vec::new();
         let sightings = sightings
             .into_iter()
-            .filter(|s| !dropped.contains(&s.landmark))
+            .filter(|s| !inconsistent.contains_key(&s.landmark))
             .map(|s| {
                 let id = ids[s.landmark];
                 let landmark = kept_ids.iter().position(|&i| i == id).unwrap_or_else(|| {
@@ -360,73 +356,250 @@ impl GscPgo {
             .collect();
         (sightings, kept_ids)
     }
-    /// PCM-style per landmark: its worst pair of sightings placing it apart beyond their covariances plus the odometry between (landmark, keyframes, distance², cutoff).
-    // the cutoff is chi-square at the pair's inlier probability, Bonferroni over the landmark's pairs: a real one is dropped with chance <= 1 - p
+    /// The landmarks that moved, with why: sightings in one visit that disagree, or an offset off the others' common drift across two visits.
+    // cutoffs are chi-square at the landmark's inlier probability, Bonferroni over its tests: a still one is dropped with chance <= 1 - p
     pub(crate) fn inconsistent_landmarks(
         &self,
         sightings: &[LandmarkSighting],
-    ) -> Vec<(usize, usize, usize, f64, f64)> {
-        let landmark_count = sightings.iter().map(|s| s.landmark + 1).max().unwrap_or(0);
-        let mut by_landmark: Vec<Vec<(usize, Vec3, Mat3, f64)>> = vec![Vec::new(); landmark_count];
+    ) -> std::collections::BTreeMap<usize, String> {
         let default_probability = self.config.closure_gnc_inlier_probability;
-        for s in sightings {
-            let full = crate::solve::landmarks::known_inverse(&s.information);
-            let covariance: Mat3 =
-                std::array::from_fn(|i| std::array::from_fn(|j| full[3 + i][3 + j]));
-            if (0..3).any(|i| covariance[i][i] <= 0.0) {
-                continue;
+        // each sighting where it puts its landmark on the current map, that position's covariance, its inlier probability
+        let mut placed: Vec<PlacedLandmark> = sightings
+            .iter()
+            .filter_map(|s| {
+                let full = crate::solve::landmarks::known_inverse(&s.information);
+                let covariance: Mat3 =
+                    std::array::from_fn(|i| std::array::from_fn(|j| full[3 + i][3 + j]));
+                if (0..3).any(|i| covariance[i][i] <= 0.0) {
+                    return None;
+                }
+                let rotation = self.key_poses.get(s.keyframe).rotation_global;
+                Some(PlacedLandmark {
+                    landmark: s.landmark,
+                    keyframe: s.keyframe,
+                    world: mat3::add(
+                        &self.key_poses.position(s.keyframe),
+                        &mat3::mat_vec(&rotation, &s.position),
+                    ),
+                    covariance: mat3::mat_mul(
+                        &mat3::mat_mul(&rotation, &covariance),
+                        &mat3::transpose(&rotation),
+                    ),
+                    inlier_probability: crate::solve::landmarks::inlier_probability_or(
+                        s.inlier_probability,
+                        default_probability,
+                    ),
+                })
+            })
+            .collect();
+        placed.sort_by_key(|p| p.keyframe);
+        // a visit: sightings each within the target submap's half range of keyframes of the one before (as `landmark_proposal`)
+        let half_range = self.config.target_half_range(1);
+        let mut visits: Vec<&[PlacedLandmark]> = Vec::new();
+        let mut start = 0;
+        for i in 1..=placed.len() {
+            if i == placed.len() || placed[i].keyframe > placed[i - 1].keyframe + half_range {
+                visits.push(&placed[start..i]);
+                start = i;
             }
-            // the landmark where this sighting puts it on the current map, and that position's covariance
-            let rotation = self.key_poses.get(s.keyframe).rotation_global;
-            let world = mat3::add(
-                &self.key_poses.position(s.keyframe),
-                &mat3::mat_vec(&rotation, &s.position),
-            );
-            let covariance = mat3::mat_mul(
-                &mat3::mat_mul(&rotation, &covariance),
-                &mat3::transpose(&rotation),
-            );
-            let p = crate::solve::landmarks::inlier_probability_or(
-                s.inlier_probability,
-                default_probability,
-            );
-            by_landmark[s.landmark].push((s.keyframe, world, covariance, p));
         }
-        if by_landmark.iter().all(|seen| seen.len() < 2) {
-            return Vec::new();
-        }
-        let sums = crate::loop_overlap::odometry_error_estimate_sums(
-            &self.key_poses,
-            &self.config,
-            self.odometry_error_estimate(),
-        );
-        let mut inconsistent = Vec::new();
-        for (landmark, seen) in by_landmark.iter().enumerate() {
-            let pairs = (seen.len() * seen.len().saturating_sub(1) / 2) as f64;
-            let worst = (0..seen.len())
-                .flat_map(|a| (a + 1..seen.len()).map(move |b| (a, b)))
-                .filter_map(|(a, b)| {
-                    let (first, second) = if seen[a].0 <= seen[b].0 {
-                        (&seen[a], &seen[b])
-                    } else {
-                        (&seen[b], &seen[a])
-                    };
-                    let p = first.3.min(second.3);
+        let mut inconsistent = std::collections::BTreeMap::new();
+        self.judge_within_visits(&visits, &mut inconsistent);
+        judge_across_visits(&visits, &mut inconsistent);
+        inconsistent
+    }
+    /// Within each visit, any two sightings of one landmark apart beyond their covariances and the odometry between them.
+    fn judge_within_visits(
+        &self,
+        visits: &[&[PlacedLandmark]],
+        inconsistent: &mut std::collections::BTreeMap<usize, String>,
+    ) {
+        let mut sums = None;
+        for visit in visits {
+            let mut by_landmark: std::collections::BTreeMap<usize, Vec<&PlacedLandmark>> =
+                Default::default();
+            for seen in visit.iter() {
+                by_landmark.entry(seen.landmark).or_default().push(seen);
+            }
+            for (landmark, seen) in by_landmark {
+                let pairs = (seen.len() * seen.len().saturating_sub(1) / 2) as f64;
+                if pairs == 0.0 {
+                    continue;
+                }
+                let sums = sums.get_or_insert_with(|| {
+                    crate::loop_overlap::odometry_error_estimate_sums(
+                        &self.key_poses,
+                        &self.config,
+                        self.odometry_error_estimate(),
+                    )
+                });
+                for (a, b) in (0..seen.len()).flat_map(|a| (a + 1..seen.len()).map(move |b| (a, b)))
+                {
+                    let (first, second) = (seen[a], seen[b]);
+                    let p = first.inlier_probability.min(second.inlier_probability);
                     let cutoff = crate::solve::landmarks::inlier_cutoff(1.0 - (1.0 - p) / pairs, 3);
                     let drift = crate::loop_overlap::odometry_covariance(
-                        &sums, first.0, second.0, &second.1,
+                        sums,
+                        first.keyframe,
+                        second.keyframe,
+                        &second.world,
                     );
-                    let covariance = mat3::add_mat(&mat3::add_mat(&first.2, &second.2), &drift);
-                    let apart = mat3::sub(&second.1, &first.1);
-                    let back = mat3::inverse(&covariance)?;
-                    let scaled = mat3::mat_vec(&back, &apart);
-                    let squared: f64 = (0..3).map(|i| apart[i] * scaled[i]).sum();
-                    (squared > cutoff).then_some((landmark, first.0, second.0, squared, cutoff))
-                })
-                .max_by(|x, y| (x.3 / x.4).total_cmp(&(y.3 / y.4)));
-            inconsistent.extend(worst);
+                    let covariance = mat3::add_mat(
+                        &mat3::add_mat(&first.covariance, &second.covariance),
+                        &drift,
+                    );
+                    let squared =
+                        squared_mahalanobis(&mat3::sub(&second.world, &first.world), &covariance);
+                    if squared > cutoff {
+                        inconsistent.entry(landmark).or_insert_with(|| {
+                            format!(
+                                "its sightings from keyframes {} and {} in one visit disagree (squared Mahalanobis {squared:.1} > {cutoff:.1})",
+                                first.keyframe, second.keyframe
+                            )
+                        });
+                    }
+                }
+            }
         }
-        inconsistent
+    }
+}
+
+/// A sighting placed on the current map for the consistency check: landmark, keyframe, map position, covariance, inlier probability.
+pub(crate) struct PlacedLandmark {
+    landmark: usize,
+    keyframe: usize,
+    world: Vec3,
+    covariance: Mat3,
+    inlier_probability: f64,
+}
+
+/// `v^T m^-1 v`; infinite for a singular `m`.
+fn squared_mahalanobis(v: &Vec3, m: &Mat3) -> f64 {
+    match mat3::inverse(m) {
+        Some(back) => {
+            let scaled = mat3::mat_vec(&back, v);
+            (0..3).map(|i| v[i] * scaled[i]).sum()
+        }
+        None => f64::INFINITY,
+    }
+}
+
+/// The odometry drift between two visits as a turn about z then a shift, fitted to landmark positions (`before`, `after`).
+fn common_drift(before: &[Vec3], after: &[Vec3]) -> (Mat3, Vec3) {
+    let count = before.len() as f64;
+    let mean = |points: &[Vec3]| -> Vec3 {
+        std::array::from_fn(|axis| points.iter().map(|p| p[axis]).sum::<f64>() / count)
+    };
+    let (centre_before, centre_after) = (mean(before), mean(after));
+    // the turn: 2D Procrustes on the centred xy (none from a single landmark)
+    let (mut cross, mut dot) = (0.0, 0.0);
+    for (b, a) in before.iter().zip(after) {
+        let (bx, by) = (b[0] - centre_before[0], b[1] - centre_before[1]);
+        let (ax, ay) = (a[0] - centre_after[0], a[1] - centre_after[1]);
+        cross += bx * ay - by * ax;
+        dot += bx * ax + by * ay;
+    }
+    let turn = mat3::rot_z(cross.atan2(dot));
+    let shift = mat3::sub(&centre_after, &mat3::mat_vec(&turn, &centre_before));
+    (turn, shift)
+}
+
+/// Across two visits, a landmark off the drift fitted to the others seen in both (leave-one-out, worst first, while two others remain).
+fn judge_across_visits(
+    visits: &[&[PlacedLandmark]],
+    inconsistent: &mut std::collections::BTreeMap<usize, String>,
+) {
+    // per visit and landmark: its mean position, mean covariance, lowest inlier probability, and first keyframe
+    let summaries: Vec<std::collections::BTreeMap<usize, (Vec3, Mat3, f64, usize)>> = visits
+        .iter()
+        .map(|visit| {
+            let mut by_landmark: std::collections::BTreeMap<usize, Vec<&PlacedLandmark>> =
+                Default::default();
+            for seen in visit.iter() {
+                by_landmark.entry(seen.landmark).or_default().push(seen);
+            }
+            by_landmark
+                .into_iter()
+                .map(|(landmark, seen)| {
+                    let count = seen.len() as f64;
+                    let world = std::array::from_fn(|axis| {
+                        seen.iter().map(|s| s.world[axis]).sum::<f64>() / count
+                    });
+                    let covariance = std::array::from_fn(|i| {
+                        std::array::from_fn(|j| {
+                            seen.iter().map(|s| s.covariance[i][j]).sum::<f64>() / count
+                        })
+                    });
+                    let p = seen
+                        .iter()
+                        .map(|s| s.inlier_probability)
+                        .fold(1.0, f64::min);
+                    (landmark, (world, covariance, p, seen[0].keyframe))
+                })
+                .collect()
+        })
+        .collect();
+    for (a, before) in summaries.iter().enumerate() {
+        for after in &summaries[a + 1..] {
+            let mut common: Vec<usize> = before
+                .keys()
+                .filter(|l| after.contains_key(l))
+                .copied()
+                .collect();
+            let tests = common.len() as f64;
+            while common.len() >= 3 {
+                // each landmark against the drift fitted to the others
+                let worst = common
+                    .iter()
+                    .map(|&landmark| {
+                        let others: Vec<usize> =
+                            common.iter().copied().filter(|&o| o != landmark).collect();
+                        let positions = |side: &std::collections::BTreeMap<
+                            usize,
+                            (Vec3, Mat3, f64, usize),
+                        >|
+                         -> Vec<Vec3> {
+                            others.iter().map(|o| side[o].0).collect()
+                        };
+                        let (turn, shift) = common_drift(&positions(before), &positions(after));
+                        let (from, to) = (&before[&landmark], &after[&landmark]);
+                        let predicted = mat3::add(&mat3::mat_vec(&turn, &from.0), &shift);
+                        // its own two covariances, plus the fit's: the others' mean pair covariance over their count
+                        let fit: Mat3 = std::array::from_fn(|i| {
+                            std::array::from_fn(|j| {
+                                others
+                                    .iter()
+                                    .map(|o| before[o].1[i][j] + after[o].1[i][j])
+                                    .sum::<f64>()
+                                    / (others.len() * others.len()) as f64
+                            })
+                        });
+                        let turned =
+                            mat3::mat_mul(&mat3::mat_mul(&turn, &from.1), &mat3::transpose(&turn));
+                        let covariance = mat3::add_mat(&mat3::add_mat(&turned, &to.1), &fit);
+                        let off = mat3::sub(&to.0, &predicted);
+                        let squared = squared_mahalanobis(&off, &covariance);
+                        let p = from.2.min(to.2);
+                        let cutoff =
+                            crate::solve::landmarks::inlier_cutoff(1.0 - (1.0 - p) / tests, 3);
+                        (landmark, squared, cutoff, mat3::norm(&off), from.3, to.3)
+                    })
+                    .max_by(|x, y| (x.1 / x.2).total_cmp(&(y.1 / y.2)))
+                    .expect("three or more");
+                let (landmark, squared, cutoff, apart, first, second) = worst;
+                if squared <= cutoff {
+                    break;
+                }
+                inconsistent.entry(landmark).or_insert_with(|| {
+                    format!(
+                        "it moved between its visits at keyframes {first} and {second}: {apart:.2} m off the drift the other {} \
+                         landmarks seen in both share (squared Mahalanobis {squared:.1} > {cutoff:.1})",
+                        common.len() - 1
+                    )
+                });
+                common.retain(|&l| l != landmark);
+            }
+        }
     }
 }
 
@@ -770,7 +943,7 @@ mod tests {
         );
     }
 
-    /// An 80 m loop whose odometry drifts 80 m: a 2 m-sd tag marked a known inlier (p = 1) is kept and closes it to its sd; unmarked, it is rejected.
+    /// An 80 m loop whose odometry drifts 80 m: a 2 m-sd tag marked a known inlier (p = 1) is kept and closes it; unmarked, GNC rejects it.
     #[test]
     fn a_known_inlier_tag_closes_a_badly_drifted_loop() {
         // a 20 m square at 1 m/s
@@ -784,8 +957,7 @@ mod tests {
             (mat3::rot_z(heading), [x + c * along, y + s * along, 0.0])
         };
         let drift = |time: f64| [time, 0.0, 0.0];
-        // stated odometry sd 22 m over the loop: loose enough for a 2 m tag to pull the end back, yet 80 m is a
-        // chi-square 12.6 surprise for the two sightings, over the default's 7.8 cutoff
+        // stated odometry sd 9 m over the loop: 80 m is far past the default cutoff, so GNC drops an unmarked tag
         let end_error = |p: f64| {
             let tags = [0.3, 79.9].map(|time| TagSeen {
                 time,
@@ -794,15 +966,54 @@ mod tests {
                 sd: 2.0,
                 p,
             });
-            let pgo = drive(truth, drift, 2.5, 80.0, &tags);
+            let pgo = drive(truth, drift, 1.0, 80.0, &tags);
             let last = pgo.key_poses().last().unwrap();
             mat3::norm(&mat3::sub(&last.translation_global, &truth(last.time).1))
         };
         let (known, unmarked) = (end_error(1.0), end_error(f64::NAN));
-        assert!(known < 2.0, "known inlier: newest keyframe {known} m off");
+        // the two 2 m sightings (relative variance 8 m²) against the odometry's 80 m² leave 80 x 8 / 88 = 7.3 m of the 80
+        assert!(known < 10.0, "known inlier: newest keyframe {known} m off");
         assert!(
             unmarked > 70.0,
             "unmarked: newest keyframe {unmarked} m off"
+        );
+    }
+
+    /// Seven still tags seen at both ends of an 80 m loop whose odometry drifts 80 m: none is taken for moved, and they close the loop.
+    #[test]
+    fn seven_still_tags_across_a_badly_drifted_loop_are_kept_and_close_it() {
+        let truth = |time: f64| {
+            let side = ((time / 20.0).floor() as usize).min(3);
+            let along = time - 20.0 * side as f64;
+            let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
+            let heading = side as f64 * std::f64::consts::FRAC_PI_2;
+            let (c, s) = (heading.cos(), heading.sin());
+            let [x, y] = corners[side];
+            (mat3::rot_z(heading), [x + c * along, y + s * along, 0.0])
+        };
+        // the drift turns the end too, so the board's tags shift and rotate together
+        let drift = |time: f64| [time, 0.1 * time, 0.0];
+        let board = |id: u64| [-2.0, id as f64 * 0.5 - 1.5, 0.5];
+        let tags: Vec<TagSeen> = [0.2, 79.8]
+            .into_iter()
+            .flat_map(|time| {
+                (0..7).map(move |id| TagSeen {
+                    time: time + id as f64 * 0.01,
+                    id,
+                    tag: board(id),
+                    sd: 0.05,
+                    p: 0.999,
+                })
+            })
+            .collect();
+        let pgo = drive(truth, drift, 2.5, 80.0, &tags);
+        assert!(pgo.inconsistent_landmark_ids.is_empty());
+        assert_eq!(pgo.landmarks().len(), 7);
+        let last = pgo.key_poses().last().unwrap();
+        let error = mat3::norm(&mat3::sub(&last.translation_global, &truth(last.time).1));
+        assert!(
+            error < 0.5,
+            "newest keyframe {error} m off, the odometry 80 m"
         );
     }
 
