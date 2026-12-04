@@ -16,8 +16,8 @@ from pathlib import Path
 import socket
 import subprocess
 
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, Response
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
@@ -25,7 +25,7 @@ from dimos.core.global_config import global_config
 from dimos.utils.generic import connect_host, get_local_ips
 
 BRAND_DIR = Path(__file__).parent / "brand"
-TEMPLATES_DIR = Path(__file__).parent / "templates"
+HOME_PAGE = Path(__file__).parent / "templates" / "home.html"
 
 
 class FastAPIServer:
@@ -42,8 +42,8 @@ class FastAPIServer:
         self.app.mount("/brand", StaticFiles(directory=BRAND_DIR), name="brand")
         self.app.get("/")(self.home)
 
-    async def home(self, request: Request) -> Response:
-        return FileResponse(TEMPLATES_DIR / "home.html")
+    async def home(self) -> FileResponse:
+        return FileResponse(HOME_PAGE)
 
     @staticmethod
     def _ensure_certs(certs_dir: Path) -> tuple[str, str]:
