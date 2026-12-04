@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Write the USD fixtures and Python's answers for them (<case>/golden.json), which tests/usd_hardware.rs holds the Rust port to: python dump_usd_hardware_golden.py data/dimos_module_usd_fixtures/usd_hardware, then bin/lfs_push (after deleting data/.lfs/dimos_module_usd_fixtures.tar.gz)."""
+"""Write the USD fixtures and Python's answers for them (<case>/golden.json), which tests/usd_hardware.rs holds the Rust port to: python dump_usd_hardware_golden.py data/dimos_module_usd_fixtures/usd_hardware, then bin/lfs_push (after deleting data/.lfs/dimos_module_usd_fixtures.tar.gz) and copy the new pointer's oid and size into native/rust/flake.nix."""
 
 import json
 from pathlib import Path
