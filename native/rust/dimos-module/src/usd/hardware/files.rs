@@ -21,12 +21,11 @@ use openusd::sdf::{self, AbstractData, Data};
 use openusd::{tf, vt};
 
 use super::assets::{is_url, named_assets, normpath, rename_assets, resolve_asset};
-use super::model::{export, parse, HardwareUsd, FRAMES_API};
+use super::model::{parse, HardwareUsd};
 use super::{error, failed, Result};
-use crate::usd::layers;
+use crate::usd::layers::{self, FRAMES_API};
+use crate::usd::wire::HARDWARE_USD;
 
-/// The uri of the hardware's USD, announced whole once it can answer requests.
-pub const HARDWARE_USD: &str = "root.usda";
 /// The folder every other provided file is named under, so none can be named root.usda.
 pub const FILES: &str = "files";
 const LAYER_EXTENSIONS: [&str; 4] = ["usd", "usda", "usdc", "usdz"];
@@ -52,9 +51,9 @@ impl HardwareFiles {
             rename_assets(&mut layer, &mut |asset| {
                 let anchored = !is_url(asset) && !Path::new(asset).is_absolute();
                 anchored.then(|| root.join(asset).to_string_lossy().into_owned())
-            });
+            })?;
         }
-        add_frames_api(&mut layer);
+        add_frames_api(&mut layer)?;
         let named: Vec<(&str, &str)> = renamed
             .iter()
             .map(|(frame, id)| (frame.as_str(), id.as_str()))
@@ -82,7 +81,7 @@ impl HardwareFiles {
             let anchor = location
                 .as_deref()
                 .and_then(|path| Path::new(path).parent());
-            for name in named_assets(&layer) {
+            for name in named_assets(&layer)? {
                 if location.is_some()
                     && Path::new(&name).is_absolute()
                     && absolute_in_nested.is_none()
@@ -154,9 +153,11 @@ impl HardwareFiles {
             Path::new(name)
                 .is_absolute()
                 .then(|| served(&normpath(name), &folder))
-        });
+        })?;
         Ok(Self {
-            root_usda: export(&root)?.into_bytes(),
+            root_usda: layers::export(&root)
+                .map_err(failed("exporting the USD"))?
+                .into_bytes(),
             files,
         })
     }
@@ -199,30 +200,20 @@ impl HardwareFiles {
 }
 
 /// DimosFramesAPI applied to the default prim as pxr's AddAppliedSchema does: last of an explicit list, else last of the prepended ones.
-fn add_frames_api(layer: &mut Data) {
-    let top = match layer
-        .try_field(&sdf::Path::abs_root(), "defaultPrim")
-        .ok()
-        .flatten()
-        .map(|value| value.into_owned())
-    {
+fn add_frames_api(layer: &mut Data) -> Result<()> {
+    let root = sdf::Path::abs_root();
+    let top = match layers::field(layer, &root, "defaultPrim")? {
         Some(vt::Value::Token(name)) if !name.as_str().is_empty() => {
             sdf::Path::new(&format!("/{}", name.as_str()))
+                .map_err(failed("naming the default prim"))?
         }
-        _ => return,
+        // No default prim: naming the frames refuses it next, saying so.
+        _ => return Ok(()),
     };
-    let Ok(top) = top else {
-        return;
-    };
-    if layer.spec_type(&top).is_none() || layers::applies_api(layer, &top, FRAMES_API) {
-        return;
+    if layer.spec_type(&top).is_none() || layers::applies_api(layer, &top, FRAMES_API)? {
+        return Ok(());
     }
-    let mut schemas = match layer
-        .try_field(&top, "apiSchemas")
-        .ok()
-        .flatten()
-        .map(|value| value.into_owned())
-    {
+    let mut schemas = match layers::field(layer, &top, "apiSchemas")? {
         Some(vt::Value::TokenListOp(op)) => op,
         _ => sdf::TokenListOp::default(),
     };
@@ -235,6 +226,7 @@ fn add_frames_api(layer: &mut Data) {
     schemas.remove_item(sdf::ListOpType::Deleted, &api);
     schemas.append_to(kind, api);
     layer.set_field(&top, "apiSchemas", vt::Value::TokenListOp(schemas));
+    Ok(())
 }
 
 /// The uri the file at `path` is provided as.

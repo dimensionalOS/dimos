@@ -47,6 +47,8 @@ pub enum ComposeError {
     Edit { namespace: String, message: String },
     /// Writing the composition as USDA failed.
     Export(String),
+    /// Reading a value or naming a path in a layer failed.
+    Read(String),
     /// More than one part has no other part above it; pass `Options::root_namespace` to pick one.
     SeveralRoots(Vec<String>),
     /// Two prims claim one tf frame id.
@@ -72,6 +74,7 @@ impl std::fmt::Display for ComposeError {
             ComposeError::Edit { namespace, message } => {
                 write!(f, "editing the USD of {namespace:?} failed: {message}")
             }
+            ComposeError::Read(message) => write!(f, "reading a USD failed: {message}"),
             ComposeError::Export(message) => {
                 write!(f, "exporting the composed USD failed: {message}")
             }
@@ -180,7 +183,7 @@ pub(crate) fn compose_parsed(
                 continue;
             };
             let mut moved = layers::moved_under(layer, namespace, &under)?;
-            layers::assets_under_namespace(&mut moved, namespace);
+            layers::assets_under_namespace(&mut moved, namespace)?;
             prims.extend(layers::world_frame_prims(&moved)?);
             mounted_layers.push(moved);
             mounted.push(Mounted {
@@ -190,8 +193,8 @@ pub(crate) fn compose_parsed(
         }
     }
     let mut root_with_assets = root_layer.clone();
-    layers::assets_under_namespace(&mut root_with_assets, &root);
-    let usda = layers::export(layers::overlay(&root_with_assets, &mounted_layers)?)?;
+    layers::assets_under_namespace(&mut root_with_assets, &root)?;
+    let usda = layers::export(&layers::overlay(&root_with_assets, &mounted_layers)?)?;
     Ok(Some(Composition {
         usda,
         root,
