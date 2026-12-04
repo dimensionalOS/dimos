@@ -1100,9 +1100,22 @@ class ManipulationModule(Module):
                 base_frame=group.base_link,
                 tip_frame=group.tip_link,
                 has_gripper=self._group_gripper_task(group) is not None,
+                hand_links=self._group_hand_links(group),
             )
             for group in self._world_monitor.planning_groups.list()
         )
+
+    def _group_hand_links(self, group: PlanningGroup) -> tuple[str, ...]:
+        """The links past a group's last joint, e.g. the gripper's and the tool tip."""
+        assert self._world_monitor is not None
+        joints = self._world_monitor.get_prepared_model().description.joints
+        last = next((j for j in joints if j.name == group.joint_names[-1]), None)
+        if last is None:
+            return ()
+        links = [last.child_link]
+        for parent in links:
+            links += [j.child_link for j in joints if j.parent_link == parent]
+        return tuple(links[1:])
 
     def _group_joint_presets(self, group: PlanningGroup) -> dict[str, JointState]:
         config = self.config.model

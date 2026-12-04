@@ -89,6 +89,8 @@ class PlanningGroupInfo:
     base_frame: str
     tip_frame: str | None
     has_gripper: bool
+    # The links past the group's last joint: the hand, which may touch what it holds.
+    hand_links: tuple[str, ...] = ()
 
     def __repr__(self) -> str:
         return (
