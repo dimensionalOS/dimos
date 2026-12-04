@@ -23,25 +23,30 @@ use dimos_gsc_pgo::gsc_pgo::{
 use dimos_gsc_pgo::mat3::{self, Vec3};
 use dimos_scan_context::index::ScanContextIndex;
 
-/// A 12 m room (floor, 2 m walls) and two pillars, every 0.2 m.
+/// A 12 m room (floor, ceiling, 2 m walls) and three pillars, every 0.1 m.
 fn room() -> Vec<Vec3> {
-    let steps = |from: f64, to: f64| {
-        let n = ((to - from) / 0.2).round() as usize;
-        (0..=n).map(move |i| from + i as f64 * 0.2)
-    };
     let mut points = Vec::new();
+    let steps = |from: f64, to: f64| {
+        let n = ((to - from) / 0.1).round() as usize;
+        (0..=n).map(move |i| from + i as f64 * 0.1)
+    };
     for x in steps(-6.0, 6.0) {
         for y in steps(-6.0, 6.0) {
-            points.push([x, y, 0.0]);
+            points.extend([[x, y, 0.0], [x, y, 2.0]]);
         }
     }
     for z in steps(0.0, 2.0) {
         for s in steps(-6.0, 6.0) {
             points.extend([[s, -6.0, z], [s, 6.0, z], [-6.0, s, z], [6.0, s, z]]);
         }
-        for (cx, cy, half) in [(0.0, 0.0, 0.8), (4.0, -1.0, 0.5)] {
+        for (cx, cy, half) in [(0.0, 0.0, 0.8), (-4.5, 1.5, 0.4), (4.0, -1.0, 0.5)] {
             for s in steps(-half, half) {
-                points.extend([[cx + s, cy - half, z], [cx - half, cy + s, z]]);
+                points.extend([
+                    [cx + s, cy - half, z],
+                    [cx + s, cy + half, z],
+                    [cx - half, cy + s, z],
+                    [cx + half, cy + s, z],
+                ]);
             }
         }
     }
@@ -64,7 +69,7 @@ fn scan(world: &[Vec3], yaw: f64, at: Vec3, time: f64) -> CloudWithPose {
     }
 }
 
-/// Two laps of a 6 m square, lockstep; `external` indexes each keyframe cloud outside and sends its candidates over the wire.
+/// Three laps of a 6 m square, lockstep; `external` indexes each keyframe cloud outside and sends its candidates over the wire.
 fn laps(candidates: ClosureCandidates) -> GscPgo {
     let config = Config {
         mode: Mode::Deterministic,
@@ -77,7 +82,7 @@ fn laps(candidates: ClosureCandidates) -> GscPgo {
     let mut pgo = GscPgo::new(config);
     pgo.set_wait_for_due_jobs(true);
     let world = room();
-    let corners = [
+    let corners: [[f64; 2]; 5] = [
         [-3.0, -3.0],
         [3.0, -3.0],
         [3.0, 3.0],
@@ -85,11 +90,11 @@ fn laps(candidates: ClosureCandidates) -> GscPgo {
         [-3.0, -3.0],
     ];
     let mut time = 0.0;
-    for leg in corners.windows(2).cycle().take(2 * 4) {
+    for leg in corners.windows(2).cycle().take(3 * 4) {
         let (a, b) = (leg[0], leg[1]);
         let yaw = (b[1] - a[1]).atan2(b[0] - a[0]);
-        for i in 0..=30 {
-            let f = i as f64 / 30.0;
+        for i in 0..=60 {
+            let f = i as f64 / 60.0;
             let at = [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), 0.5];
             if pgo.add_key_pose(&scan(&world, yaw, at, time)) {
                 if candidates == ClosureCandidates::External {
