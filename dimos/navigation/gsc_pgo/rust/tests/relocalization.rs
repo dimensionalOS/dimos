@@ -151,8 +151,7 @@ fn cross_map(query_time: f64, target: usize) -> ClosureCandidate {
     }
 }
 
-/// Walk the hall west to east (exact odometry, map = world); at each live x in `candidates` send one cross-map
-/// candidate onto the premap keyframe at x + offset (offset 0 = the same place).
+/// Walk the hall west to east (exact odometry); at each live x in `candidates`, a cross-map candidate onto the premap keyframe at x + offset.
 fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
     let world = hall();
     let config = Config {
@@ -211,8 +210,7 @@ fn poses(pgo: &GscPgo) -> Vec<[u64; 6]> {
         .collect()
 }
 
-/// One false cross-map candidate (a look-alike place 10 m off, which ICP fits) is only a hypothesis: the premap is
-/// never placed, no premap tf goes out, and the live map and its odometry correction are bit for bit a run without it.
+/// One false cross-map candidate (a look-alike 10 m off that ICP fits) stays a hypothesis: no placement, no tf, live map bit-identical.
 #[test]
 fn one_false_cross_map_candidate_changes_nothing() {
     let baseline = walk(&[], PremapTfMode::PremapOnly);
@@ -240,8 +238,7 @@ fn one_false_cross_map_candidate_changes_nothing() {
     );
 }
 
-/// Separated cross-map fits of the right places agree and place the premap where it is (the false one left out); a
-/// later one passes the yank gate as a closure; the live map stays pinned at its start; both tf modes publish it.
+/// Separated right fits agree and place the premap (the false one left out), a later one passes the yank gate, both tf modes publish.
 #[test]
 fn separated_agreeing_cross_map_fits_place_the_premap() {
     let candidates = [(-20.0, 10.0), (2.0, 0.0), (12.0, 0.0), (22.0, 0.0)];

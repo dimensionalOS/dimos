@@ -204,8 +204,7 @@ impl Recorder {
         Ok(())
     }
 
-    /// The premap's replay log: a header (its keyframes in its own frame), then each new cross-map event, and every
-    /// premap pose change (placement and solves: each keyframe's map x, y, yaw) at data time `ts`.
+    /// The premap replay log: a header (its keyframes in its frame), each new cross-map event, each premap pose change at `ts`.
     fn dump_premap(&mut self, pgo: &GscPgo, ts: f64) -> std::io::Result<()> {
         let (Some(premap), Some(path)) = (pgo.premap(), &self.event_dump) else {
             return Ok(());

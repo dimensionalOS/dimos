@@ -74,9 +74,7 @@ fn turn_matrix(yaw: f64) -> [[f64; 2]; 2] {
     [[c, -s], [s, c]]
 }
 
-/// Whether fits `f` and `g` place the premap alike: `f`'s placement puts `g`'s premap point where `g`'s live source is,
-/// and their yaws match, within chi-square at `probability` on both fits' covariances plus the live `drift` between
-/// their sources (yaw variance, position covariance).
+/// Whether `f`'s placement puts `g`'s premap point on `g`'s live source with matching yaw, chi-square on both fits plus the live `drift`.
 pub fn agree(f: &PlanarFit, g: &PlanarFit, drift: &(f64, Mat3), probability: f64) -> bool {
     mahalanobis_squared(f, g, drift) <= crate::solve::landmarks::chi2_inverse(probability, 3)
 }

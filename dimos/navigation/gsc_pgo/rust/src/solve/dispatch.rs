@@ -308,8 +308,7 @@ impl GscPgo {
                 landmark_ids,
             )
         };
-        // a placed premap: its keyframes after the live nodes, its saved edges and anchors with the odometry (never
-        // judged), its later cross-map closures after the live ones (GNC), its landmarks a live sighting shares
+        // a placed premap: nodes after the live ones, saved edges + anchors as odometry, later cross-map closures for GNC, shared landmarks
         let live_closures = closures.len();
         let (mut odometry, mut closures, mut sightings, mut landmark_ids) =
             (odometry, closures, sightings, landmark_ids);

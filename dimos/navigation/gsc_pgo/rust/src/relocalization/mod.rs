@@ -175,8 +175,7 @@ pub(crate) fn yaw_of(rotation: &Mat3) -> f64 {
 }
 
 impl GscPgo {
-    /// Relocalize against `premap` (call before the first scan): its scan context settings become this run's, so both
-    /// maps' descriptors compare; cross-map candidates name it by `premap.name`.
+    /// Relocalize against `premap` (before the first scan); its scan context settings become this run's so descriptors compare.
     pub fn load_premap(&mut self, premap: Premap) {
         if let Some(settings) = premap.scan_context {
             self.config.adopt_premap_scan_context(&settings);
@@ -231,8 +230,7 @@ impl GscPgo {
         })
     }
 
-    /// The tf edges the premap adds (parent, child, rotation, translation), per `premap_tf_mode`; none while unplaced
-    /// except the relocalization-module mode's identity world -> map, so the live tree hangs off world from the start.
+    /// The premap's tf edges (parent, child, rotation, translation) per `premap_tf_mode`; unplaced: none, or identity world -> map.
     pub fn premap_transforms(
         &self,
         map_frame: &str,
@@ -709,8 +707,7 @@ impl GscPgo {
         })
     }
 
-    /// A solve's premap part: start poses, saved and anchor edges (odometry-like), closures (GNC), landmark sightings.
-    /// `node` maps a live keyframe to (solve node, its pose in that node's frame); `start` is a live node's start pose.
+    /// A solve's premap part (starts, saved + anchor edges, GNC closures, sightings); `node`: keyframe -> (node, offset), `start`: node pose.
     pub(crate) fn premap_solve_inputs(
         &self,
         live_nodes: usize,
@@ -949,8 +946,7 @@ mod tests {
         assert_eq!((tf[0].2, tf[0].3), current);
     }
 
-    /// relocalization_module: world -> map identity while unplaced; once placed, world -> map/v1 stays at the first
-    /// placement and a later correction moves world -> map (= first * current⁻¹), so map/v1 seen from map is current.
+    /// relocalization_module: world -> map identity unplaced; then world -> map/v1 stays at the first placement, corrections move world -> map.
     #[test]
     fn relocalization_module_keeps_the_premap_and_moves_the_map() {
         let mut pgo = with_premap(PremapTfMode::RelocalizationModule);

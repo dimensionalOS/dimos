@@ -372,8 +372,7 @@ pub struct Config {
     pub premap_tf_mode: PremapTfMode,
     /// The premap's tf frame ("" = `map/<premap name>`).
     pub premap_frame: String,
-    /// The chance a premap placement is right before it is accepted (0 = `closure_gnc_inlier_probability`):
-    /// agreeing fits' chi-square cutoff, and how few may all be wrong.
+    /// The chance a premap placement is right before acceptance (0 = `closure_gnc_inlier_probability`): agreement cutoff and wrong-chance bar.
     pub relocalization_accept_probability: f64,
     /// With `inputs_only`: a landmark re-seen on a later visit proposes an ICP closure between its two sighting keyframes.
     pub landmark_closure_icp: bool,

@@ -28,8 +28,7 @@ use crate::pointcloud::transform_cloud;
 use crate::relocalization::premap::{Premap, PremapKeyframe, PremapLandmark, PremapScanContext};
 use crate::solve::{Edge, Noise};
 
-/// Premap `name` from the .db at `path`, its keyframes and edges moved from the frame the Map Editor posed them in to
-/// `body_frame` (through the file's static tf); `landmark_id` numbers a landmark as live sightings of it are numbered.
+/// Premap `name` from the .db at `path`, moved into `body_frame` by the file's static tf; `landmark_id` numbers its landmarks as live ones.
 pub fn load_premap(
     path: &std::path::Path,
     name: &str,
