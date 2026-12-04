@@ -57,6 +57,9 @@ pub struct GscPgo {
     /// Landmark sightings (`add_landmark_factor`), how many were dispatched, and the newest solve's landmarks (id, map rotation, position).
     pub(crate) landmark_sightings: Vec<LandmarkSightingRecord>,
     pub(crate) landmark_sightings_dispatched: usize,
+    /// The fixes' and sightings' indices the newest solve left out as newer than every scan (`note_waiting_measurements`).
+    pub(crate) world_positions_waiting: Vec<usize>,
+    pub(crate) landmark_sightings_waiting: Vec<usize>,
     /// Each superseding sighting id's index in `landmark_sightings`; the bool below: one was replaced since the newest solve.
     pub(crate) landmark_sighting_index: std::collections::HashMap<u64, usize>,
     pub(crate) landmark_sighting_replaced: bool,

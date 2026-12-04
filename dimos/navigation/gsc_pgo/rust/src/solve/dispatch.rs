@@ -176,7 +176,7 @@ impl GscPgo {
             && self.heat_held.is_none()
             && !self.unsolved()
     }
-    /// Whether a closure or a world position arrived after the newest solve started.
+    /// Whether a closure, fix or sighting arrived (or a waiting one became placeable) after the newest solve started.
     pub(crate) fn unsolved(&self) -> bool {
         // nothing to solve before the first keyframe (a fix or sighting can arrive before it)
         !self.key_poses.is_empty()
@@ -184,6 +184,7 @@ impl GscPgo {
                 || self.world_positions.len() > self.world_positions_dispatched
                 || self.landmark_sightings.len() > self.landmark_sightings_dispatched
                 || self.landmark_sighting_replaced
+                || self.waiting_measurement_ready()
                 || self.evidence_solve_due)
     }
 
@@ -405,6 +406,7 @@ impl GscPgo {
         self.world_positions_dispatched = self.world_positions.len();
         self.landmark_sightings_dispatched = self.landmark_sightings.len();
         self.landmark_sighting_replaced = false;
+        self.note_waiting_measurements();
         self.evidence_solve_due = false;
         let dispatched = (!self.config.solve_log_path.is_empty()).then(|| SolveDispatch {
             keyframe_time: self.key_poses.fixed(n - 1).time,

@@ -86,7 +86,7 @@ impl GscPgo {
     pub fn world_alignment(&self) -> &[(u32, f64, Vec3)] {
         &self.world_alignment
     }
-    /// World positions as priors on their nearest keyframes, the mount carried through the odometry between them; out-of-range ones wait.
+    /// World positions as priors on their nearest keyframes, the mount carried through the odometry between them; ones newer than every scan wait.
     pub(crate) fn position_priors(&self) -> Vec<PositionPrior> {
         self.world_positions
             .iter()
@@ -120,11 +120,11 @@ impl GscPgo {
             })
             .collect()
     }
-    /// The keyframe nearest `time`; None outside the keyframes' time span.
+    /// The keyframe nearest `time` (the newest for a time after it); None before the first keyframe.
     pub(crate) fn nearest_keyframe(&self, time: f64) -> Option<usize> {
         let n = self.key_poses.len();
         let time_of = |k: usize| self.key_poses.fixed(k).time;
-        if n < 2 || time < time_of(0) || time > time_of(n - 1) {
+        if n == 0 || time < time_of(0) {
             return None;
         }
         // the first keyframe at or after `time` (keyframe times rise), a binary search
@@ -137,12 +137,44 @@ impl GscPgo {
                 hi = mid;
             }
         }
-        let after = lo.clamp(1, n - 1);
-        Some(if time - time_of(after - 1) <= time_of(after) - time {
-            after - 1
-        } else {
-            after
-        })
+        if lo == n {
+            return Some(n - 1);
+        }
+        let after = lo.max(1);
+        Some(
+            if after == n || time - time_of(after - 1) <= time_of(after) - time {
+                after - 1
+            } else {
+                after
+            },
+        )
+    }
+    /// The newest scan's time, if any scan since the first keyframe.
+    pub(crate) fn newest_odometry_time(&self) -> Option<f64> {
+        self.scan_odometry.last()?.last().map(|scan| scan.0)
+    }
+    /// Whether a fix or sighting the newest solve left out (newer than every scan then) now has a scan at or after it.
+    pub fn waiting_measurement_ready(&self) -> bool {
+        let Some(newest) = self.newest_odometry_time() else {
+            return false;
+        };
+        self.world_positions_waiting
+            .iter()
+            .any(|&i| self.world_positions[i].0 <= newest)
+            || self
+                .landmark_sightings_waiting
+                .iter()
+                .any(|&i| self.landmark_sightings[i].0 <= newest)
+    }
+    /// The fixes and sightings newer than the newest scan, which a solve now leaves out (`waiting_measurement_ready`).
+    pub(crate) fn note_waiting_measurements(&mut self) {
+        let newest = self.newest_odometry_time().unwrap_or(f64::NEG_INFINITY);
+        self.world_positions_waiting = (0..self.world_positions.len())
+            .filter(|&i| self.world_positions[i].0 > newest)
+            .collect();
+        self.landmark_sightings_waiting = (0..self.landmark_sightings.len())
+            .filter(|&i| self.landmark_sightings[i].0 > newest)
+            .collect();
     }
     /// The raw odometry pose (rotation, translation) at `time`, interpolated between the scans around it; None outside them.
     pub(crate) fn odometry_at(&self, time: f64) -> Option<(Mat3, Vec3)> {
@@ -168,10 +200,10 @@ impl GscPgo {
             }),
         ))
     }
-    /// The raw odometry from `time`'s nearest keyframe to `time` (`KeyframeGap`); None outside the keyframes.
+    /// The raw odometry from `time`'s nearest keyframe to `time` (`KeyframeGap`); None before the first keyframe or after the newest scan.
     pub(crate) fn keyframe_gap(&self, time: f64) -> Option<KeyframeGap> {
         let keyframe = self.nearest_keyframe(time)?;
-        // every scan from the first keyframe on is in `scan_odometry`, so inside the keyframes this always finds both
+        // every scan from the first keyframe on is in `scan_odometry`: only a time newer than the newest scan finds none
         let &(_, keyframe_rotation, keyframe_translation) =
             self.scan_odometry.get(keyframe)?.first()?;
         let (rotation_at, translation_at) = self.odometry_at(time)?;
@@ -398,6 +430,96 @@ mod tests {
         // only the gap's odometry error estimate on top of the fix's own
         assert!((0..3).all(|i| prior.covariance[i][i] >= fix_variance));
         assert!((0..3).all(|i| prior.covariance[i][i] < fix_variance * 1.5));
+    }
+
+    /// The robot stops after its newest keyframe and sees a tag: a solve places it from that keyframe at once, and a later keyframe keeps it there.
+    #[test]
+    fn a_sighting_after_the_newest_keyframe_is_solved() {
+        let mut pgo = GscPgo::new(Config {
+            mode: Mode::Deterministic,
+            odometry_error_estimate_from_lidar_range: false,
+            auto_aggregate_cloud_size: 0,
+            drop_reseen_points: false,
+            ..Config::default()
+        });
+        pgo.set_wait_for_due_jobs(true);
+        // 1 m/s for 5 s, then standing still at x = 5.0 (between keyframe distances)
+        let position_at = |time: f64| [time.min(5.0), 0.0, 0.0];
+        let mut add_scan = |pgo: &mut GscPgo, scan: i32| {
+            let mut pose = PoseWithTime::new(mat3::identity(), position_at(scan as f64 / 10.0));
+            pose.set_time(scan / 10, (scan % 10) as u32 * 100_000_000);
+            pgo.add_key_pose(&CloudWithPose {
+                cloud: None::<Arc<Vec<[f32; 3]>>>,
+                pose,
+            });
+            // as the module: a solve step on a keyframe or when a waiting fix or sighting became placeable
+            pgo.update();
+        };
+        for scan in 0..60 {
+            add_scan(&mut pgo, scan);
+        }
+        let newest_keyframe_time = pgo.key_poses().last().expect("keyframes").time;
+        let seen_at = 6.5;
+        assert!(seen_at > newest_keyframe_time + 1.0);
+        let tag = [7.0, 1.0, 0.3];
+        let body = mat3::sub(&tag, &position_at(seen_at));
+        let tag_variance = 0.0025;
+        let covariance = [
+            [tag_variance, 0.0, 0.0],
+            [0.0, tag_variance, 0.0],
+            [0.0, 0.0, tag_variance],
+        ];
+        let sighting = LandmarkSighting::point(0, 0, body, covariance);
+        // seen before the scan at its time arrived: it waits, then the scans standing still bring it in
+        pgo.add_landmark_factor(
+            seen_at,
+            7,
+            sighting.rotation,
+            sighting.position,
+            sighting.information,
+        );
+        // standing still: the scan at its time places it on the newest keyframe, no new keyframe needed
+        for scan in 60..90 {
+            add_scan(&mut pgo, scan);
+        }
+        let keyframes = pgo.key_poses().len();
+        assert_eq!(pgo.key_poses().last().unwrap().time, newest_keyframe_time);
+        let (sightings, _) = pgo.sightings();
+        assert_eq!(sightings.len(), 1);
+        assert_eq!(sightings[0].keyframe, keyframes - 1);
+        // a deterministic solve lands on advancing scans, which standing still has none of: settle it here
+        pgo.finish();
+        assert_eq!(pgo.key_poses().len(), keyframes);
+        let &(_, _, solved) = pgo
+            .landmarks()
+            .first()
+            .expect("landmark solved without a new keyframe");
+        assert!(
+            mat3::norm(&mat3::sub(&solved, &tag)) < tag_variance.sqrt(),
+            "{solved:?}"
+        );
+        let scan = 90;
+        // driving on: the sighting may move to a nearer keyframe, through the same odometry, so the tag stays put
+        let moves_at = scan as f64 / 10.0;
+        let later = |pgo: &mut GscPgo, scan: i32| {
+            let time = scan as f64 / 10.0;
+            let mut pose = PoseWithTime::new(mat3::identity(), [5.0 + (time - moves_at), 0.0, 0.0]);
+            pose.set_time(scan / 10, (scan % 10) as u32 * 100_000_000);
+            pgo.add_key_pose(&CloudWithPose {
+                cloud: None::<Arc<Vec<[f32; 3]>>>,
+                pose,
+            });
+            pgo.update();
+        };
+        for scan in scan..scan + 40 {
+            later(&mut pgo, scan);
+        }
+        pgo.finish();
+        let &(_, _, solved) = pgo.landmarks().first().expect("landmark solved");
+        assert!(
+            mat3::norm(&mat3::sub(&solved, &tag)) < tag_variance.sqrt(),
+            "{solved:?}"
+        );
     }
 
     /// Republishing sighting 3 replaces its factor: one sighting of the landmark in the solve, at the newer position.

@@ -168,8 +168,11 @@ impl Worker {
                     );
                 }
             }
-            // a correction landing on a non-keyframe scan goes out with its graph before scans carry it
-            if !keyframe && pgo.adopted_since_update() && pgo.update() {
+            // a correction landing on a non-keyframe scan goes out with its graph before scans carry it; so does a fix or sighting this scan reached
+            if !keyframe
+                && (pgo.adopted_since_update() || pgo.waiting_measurement_ready())
+                && pgo.update()
+            {
                 publisher.send(&pgo, true, cur_time);
                 self.log_solve(&pgo, cur_time);
             }

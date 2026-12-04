@@ -440,6 +440,10 @@ fn run() -> Result<(), String> {
             last_scan = Some((cloud_with_pose.clone(), ts));
             let step_started = Instant::now();
             if !recorder.add_scan(&mut pgo, &cloud_with_pose, ts) {
+                // as the module: a fix or sighting this scan reached starts a solve
+                if pgo.waiting_measurement_ready() && pgo.wait_for_due_solve() {
+                    recorder.dump(&pgo, ts)?;
+                }
                 return Ok(());
             }
             pgo.search_for_closure_pairs();
