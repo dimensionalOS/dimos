@@ -110,7 +110,6 @@ dependencies = [
     # Transport Protocols
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
     "eclipse-zenoh==1.10.2",
-    "PyTurboJPEG==1.8.2",
     "imagecodecs>=2024.6.1", # JPEG-XL for CompressedImage
     "jsonlines>=4,<5",
     # Core
@@ -174,6 +173,7 @@ dependencies = [
     # at module load; DimSim is a non-extra-gated robot connection backend.
     "websocket-client>=1.8",
     "websockets>=16.0", # Rerun viewer bridge (visualization/rerun/websocket_server.py)
+    "simplejpeg==1.10.1",
 ]
 
 
@@ -684,7 +684,6 @@ plum-dispatch = "plum"
 python-can = "can"
 python-dotenv = "dotenv"
 python-socketio = "socketio"
-PyTurboJPEG = "turbojpeg"
 pyyaml = "yaml"
 rerun-sdk = "rerun"
 unitree-sdk2py-dimos = "unitree_sdk2py"
@@ -819,12 +818,12 @@ module = [
     "scservo_sdk",
     "scservo_sdk.*",
     "sensor_msgs.*",
+    "simplejpeg",
     "sqlite_vec",
     "std_msgs.*",
     "tf2_msgs.*",
     "transformers",
     "transformers.*",
-    "turbojpeg",
     "ultralytics.*",
     "unitree_sdk2py.*",
     "viser",

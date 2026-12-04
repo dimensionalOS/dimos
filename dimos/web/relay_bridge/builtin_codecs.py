@@ -56,7 +56,7 @@ def _check_jpeg_params(params: Mapping[str, Any]) -> None:
 
 @web_encoder("jpeg.v1", check_params=_check_jpeg_params)
 def encode_jpeg(msg: Image, params: Mapping[str, Any]) -> EncodedPayload:
-    # TurboJPEG via the message's own encoder (handles BGR/RGB/gray inputs).
+    # libjpeg-turbo via the message's own encoder (handles BGR/RGB/gray inputs).
     return EncodedPayload(
         msg.to_jpeg_bytes(quality=params.get("quality", _DEFAULT_JPEG_QUALITY)),
         {"w": msg.width, "h": msg.height},

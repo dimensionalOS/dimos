@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs a DimOS AppImage by extracting it. This needs no FUSE. Run it as root:
 #
-#   sudo sh install.sh dimos-<version>-<arch>.AppImage
+#   sudo sh install.sh dimos-<version>-<target>.AppImage
 #
 # The tree goes to /opt/dimos/<version>. /opt/dimos/current points at it and
 # /usr/local/bin/dimos runs it. An update is the same command with a newer image.

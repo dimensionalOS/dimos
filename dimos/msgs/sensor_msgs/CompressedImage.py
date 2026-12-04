@@ -22,7 +22,7 @@ from dimos.msgs.raw.sensor_msgs.CompressedImage import CompressedImage as LCMCom
 from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped, to_human_readable
 
-# cv2/turbojpeg/Image are imported lazily so this module stays cheap for
+# cv2/simplejpeg/Image are imported lazily so this module stays cheap for
 # byte-level consumers that never encode or decode pixels.
 if TYPE_CHECKING:
     from dimos.msgs.sensor_msgs.Image import Image
@@ -110,9 +110,9 @@ class CompressedImage(Timestamped):
         from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
         if self.format.startswith("jpeg"):
-            from turbojpeg import TJPF_RGB, TurboJPEG
+            import simplejpeg
 
-            arr = TurboJPEG().decode(self.data, pixel_format=TJPF_RGB)
+            arr = simplejpeg.decode_jpeg(self.data, colorspace="RGB")
             fmt = ImageFormat.RGB
         elif self.format.startswith(("png", "webp")):
             import cv2
