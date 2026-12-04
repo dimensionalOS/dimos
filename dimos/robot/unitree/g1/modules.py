@@ -35,19 +35,15 @@ UNITREE_KP = [*_LEG_KP, *_LEG_KP, 60.0, 40.0, 40.0, *_ARM_KP, *_ARM_KP]
 UNITREE_KD = [*_LEG_KD, *_LEG_KD, 1.0, 1.0, 1.0, *_ARM_KD, *_ARM_KD]
 
 
-class G1DdsConfig(NativeModuleConfig):
+class G1HighLevelConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/robot/unitree/g1/rust"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
-
     domain_id: int = Field(default=0, ge=0, le=232)
     # Unitree's example retries the motion switcher every 5 s.
     switch_recheck_s: float = Field(default=5.0, gt=0.0)
     # The pelvis's frame in assets/g1.usda.
     imu_frame_id: str = "G1/pelvis"
-
-
-class G1HighLevelConfig(G1DdsConfig):
     executable: str = "result/bin/g1_high_level"
     motion_mode: str = "ai"
     # Unitree's SetVelocity default duration: the robot stops this long after the last cmd_vel.
@@ -66,7 +62,15 @@ class G1HighLevel(NativeModule):
     pelvis_imu: Out[Imu]
 
 
-class G1JointsConfig(G1DdsConfig):
+class G1JointsConfig(NativeModuleConfig):
+    source_dir: str | None = "dimos/robot/unitree/g1/rust"
+    build_command: str | None = "nix build -L path:."
+    stdin_config: bool = True
+    domain_id: int = Field(default=0, ge=0, le=232)
+    # Unitree's example retries the motion switcher every 5 s.
+    switch_recheck_s: float = Field(default=5.0, gt=0.0)
+    # The pelvis's frame in assets/g1.usda.
+    imu_frame_id: str = "G1/pelvis"
     executable: str = "result/bin/g1_joints"
     kp: list[float] = Field(default_factory=lambda: list(UNITREE_KP))
     kd: list[float] = Field(default_factory=lambda: list(UNITREE_KD))
