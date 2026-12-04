@@ -235,7 +235,12 @@ fn run() -> Result<(), String> {
     let mut scans_dropped = 0usize;
     let mut scan_latency_ms: Vec<f32> = Vec::new();
     // each scan paired with the newest odometry and brought into the body frame, as the module receives it
+    let mut stream_start: Option<f64> = None;
     let mut prepare = |scan: memory2::ScanRow| -> Result<Option<(CloudWithPose, f64)>, String> {
+        // `--start-s`: the robot starts this far into the recording
+        if scan.ts - *stream_start.get_or_insert(scan.ts) < args.start_s {
+            return Ok(None);
+        }
         match &lidar_frame {
             Some(frame) if *frame != scan.frame_id => {
                 return Err(format!(
@@ -452,17 +457,28 @@ fn run() -> Result<(), String> {
             None => Vec::new(),
         };
         let mut next_sighting = 0;
+        let mut first_scan_ts: Option<f64> = None;
         for_each_scan(&connection, &args.lidar_stream, args.until_s, |scan| {
             let Some((cloud_with_pose, ts)) = prepare(scan)? else {
                 return Ok(());
             };
+            // a fix or sighting before the robot's first scan (`--start-s`) was never received
+            let robot_start = *first_scan_ts.get_or_insert(ts);
             // the fixes up to this scan's time, as the module would have received them
             while next_fix < fixes.len() && fixes[next_fix].0 <= ts {
                 let (time, frame, lever, position, covariance) = fixes[next_fix];
-                pgo.add_coordinate_factor(time, frame, lever, position, covariance);
                 next_fix += 1;
+                // before the robot started (`--start-s`): never received
+                if time < robot_start {
+                    continue;
+                }
+                pgo.add_coordinate_factor(time, frame, lever, position, covariance);
             }
             while next_sighting < sightings.len() && sightings[next_sighting].0 <= ts {
+                if sightings[next_sighting].2 < robot_start {
+                    next_sighting += 1;
+                    continue;
+                }
                 let (
                     _,
                     sighting,

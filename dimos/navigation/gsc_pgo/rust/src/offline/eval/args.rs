@@ -65,6 +65,8 @@ pub(crate) struct Args {
     pub(crate) landmark_sightings: Option<PathBuf>,
     /// `--until-s <seconds>`: replay only the lidar stream's first this many seconds (a quick speed check on a crop).
     pub(crate) until_s: f64,
+    /// `--start-s <seconds>`: drop the lidar stream's first this many seconds (and fixes, sightings before); keyframe 0 is the first scan after.
+    pub(crate) start_s: f64,
     /// `--stationary-tail-s <s>`: after the last scan the robot stands still for s seconds (lockstep only); no finish().
     pub(crate) stationary_tail_s: f64,
     /// `--keyframe-clouds <path>`: write every keyframe's cloud there (and the scan context config at `<path>.json`) for `scan-context-offline`.
@@ -90,6 +92,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
     let mut landmark_sightings = None;
     let mut icp_cache = None;
     let mut until_s = f64::INFINITY;
+    let mut start_s = 0.0;
     let mut stationary_tail_s = 0.0;
     let mut neighbour_fits = false;
     let mut keyframe_clouds = None;
@@ -110,6 +113,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
             "--live" => live = true,
             "--neighbour-fits" => neighbour_fits = true,
             "--until-s" => until_s = value()?.parse().map_err(|e| format!("{e}"))?,
+            "--start-s" => start_s = value()?.parse().map_err(|e| format!("{e}"))?,
             "--stationary-tail-s" => {
                 stationary_tail_s = value()?.parse().map_err(|e| format!("{e}"))?
             }
@@ -147,6 +151,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
         landmark_sightings,
         icp_cache,
         until_s,
+        start_s,
         stationary_tail_s,
         neighbour_fits,
         keyframe_clouds,
