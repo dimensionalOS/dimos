@@ -16,7 +16,7 @@ path = "src/bin/depth2depth_cloud.rs"
 [workspace]
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1af8d693a1021691d2088930388eb866768e2bc2" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "146109e33a3c8055bf393463e7c493e2838394f8" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
