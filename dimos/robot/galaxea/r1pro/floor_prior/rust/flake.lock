@@ -106,6 +106,9 @@
         "flake-utils": [
           "flake-utils"
         ],
+        "lcm-sensor_msgs-CameraInfo": "lcm-sensor_msgs-CameraInfo",
+        "lcm-sensor_msgs-CompressedImage": "lcm-sensor_msgs-CompressedImage",
+        "lcm-sensor_msgs-RegionOfInterest": "lcm-sensor_msgs-RegionOfInterest",
         "nix-filter": [
           "nix-filter"
         ],
@@ -115,11 +118,11 @@
       },
       "locked": {
         "dir": "dimos/perception/depth2depth_cloud/rust",
-        "lastModified": 1796357201,
-        "narHash": "sha256-B+p/gfxOMP/KvNUg1GE5uicBDEGEq+b04J3rzLNPaYs=",
+        "lastModified": 1796357290,
+        "narHash": "sha256-ClLSVF8RtW9FNBNXZoMkI0amABB4D0nLTtxBiaNZvbM=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "ea3e1d39586114b274438885870fdd1aea58d1ae",
+        "rev": "757ab07b97b24c0c07b449e12ab1ba216aff48ec",
         "type": "github"
       },
       "original": {
@@ -271,6 +274,42 @@
         "owner": "hercules-ci",
         "repo": "gitignore.nix",
         "type": "github"
+      }
+    },
+    "lcm-sensor_msgs-CameraInfo": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-3yhNkI3kI8pRan911rjYPsDfv9Jdia/OhQUGx6poljg=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CameraInfo.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CameraInfo.lcm"
+      }
+    },
+    "lcm-sensor_msgs-CompressedImage": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-rnLpvR6tIzRcKwvssEhv/JTu7q2Yd9K86fMnyTV8YLk=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/CompressedImage.lcm"
+      }
+    },
+    "lcm-sensor_msgs-RegionOfInterest": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-0aaXRTz7r0WAo7LR4Ry9tDcAQ6/GaAk0Ll4O2K1C4tU=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/RegionOfInterest.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/fc20ce86f16175ae7698889e5238335b0e352be4/dimos/messages/sensor_msgs/RegionOfInterest.lcm"
       }
     },
     "nix-filter": {
