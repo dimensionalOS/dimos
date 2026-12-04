@@ -37,7 +37,7 @@ use crate::closure_check::connection_fit::{self, IcpParams};
 use crate::config::{Config, PremapTfMode};
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{transform_cloud, voxel_downsample, KdTree, PointCloud};
-use crate::relocalization::placement::{agree, implied_placement, PlanarFit};
+use crate::relocalization::placement::{implied_placement, mahalanobis_squared, PlanarFit};
 use crate::relocalization::premap::Premap;
 use crate::solve::{Edge, Noise};
 use crate::state::GscPgo;
@@ -438,9 +438,34 @@ impl GscPgo {
             let (sa, sb) = (fits[a].source_xy, fits[b].source_xy);
             ((sa[0] - sb[0]).powi(2) + (sa[1] - sb[1]).powi(2)).sqrt() > reach
         };
-        let consistent = |a: usize, b: usize| {
-            let drift = self.live_drift(fits[a].source, fits[b].source);
-            agree(&fits[a], &fits[b], &drift, probability)
+        // each pair judged once, every live source's drift model built once (both cost a pass over the keyframes)
+        let cutoff = crate::solve::landmarks::chi2_inverse(probability, 3);
+        let snapshot = self.overlap_snapshot();
+        let inputs = snapshot.inputs();
+        let estimate = self.odometry_error_estimate();
+        let step = crate::solve::edges::mean_step_variances(&self.key_poses, &self.config);
+        let models = std::cell::RefCell::new(std::collections::HashMap::new());
+        let judged = std::cell::RefCell::new(std::collections::HashMap::new());
+        let consistent = |a: usize, b: usize| -> bool {
+            // `f`'s placement judged at `g`'s point: not symmetric
+            let key = (a, b);
+            if let Some(&verdict) = judged.borrow().get(&key) {
+                return verdict;
+            }
+            let (newer, older) = (
+                fits[a].source.max(fits[b].source),
+                fits[a].source.min(fits[b].source),
+            );
+            let position = models
+                .borrow_mut()
+                .entry(newer)
+                .or_insert_with(|| inputs.overlap_model(newer))
+                .as_ref()
+                .map(|model| model.relative(older));
+            let drift = live_drift_of(newer - older, &step, &estimate, position);
+            let verdict = mahalanobis_squared(&fits[a], &fits[b], &drift) <= cutoff;
+            judged.borrow_mut().insert(key, verdict);
+            verdict
         };
         let mut order: Vec<usize> = (0..fits.len()).collect();
         order.sort_by(|&a, &b| {
@@ -560,19 +585,13 @@ impl GscPgo {
     pub(crate) fn live_drift(&self, a: usize, b: usize) -> (f64, Mat3) {
         let (newer, older) = (a.max(b), a.min(b));
         let estimate = self.odometry_error_estimate();
-        let steps = (newer - older) as f64;
         let step = crate::solve::edges::mean_step_variances(&self.key_poses, &self.config);
-        let yaw = steps * step[2] * estimate[2];
         let snapshot = self.overlap_snapshot();
         let position = snapshot
             .inputs()
             .overlap_model(newer)
-            .map(|model| model.relative(older))
-            .unwrap_or_else(|| {
-                let xy = steps * step[0] * estimate[0];
-                [[xy, 0.0, 0.0], [0.0, xy, 0.0], [0.0, 0.0, xy]]
-            });
-        (yaw, position)
+            .map(|model| model.relative(older));
+        live_drift_of(newer - older, &step, &estimate, position)
     }
 
     /// ICP of live keyframe `query` onto premap keyframe `target`'s submap (in its frame), through the live search's gates.
@@ -886,6 +905,21 @@ pub(crate) struct PremapSolveInputs {
     pub(crate) odometry: Vec<Edge>,
     pub(crate) closures: Vec<Edge>,
     pub(crate) sightings: Vec<crate::solve::LandmarkSighting>,
+}
+
+/// The live odometry's (yaw variance, position covariance) over `steps` keyframes: the overlap model's, else the mean step's.
+fn live_drift_of(
+    steps: usize,
+    step: &[f64; 4],
+    estimate: &[f64; 4],
+    position: Option<Mat3>,
+) -> (f64, Mat3) {
+    let steps = steps as f64;
+    let position = position.unwrap_or_else(|| {
+        let xy = steps * step[0] * estimate[0];
+        [[xy, 0.0, 0.0], [0.0, xy, 0.0], [0.0, 0.0, xy]]
+    });
+    (steps * step[2] * estimate[2], position)
 }
 
 /// x, y, z, yaw of a placement.
