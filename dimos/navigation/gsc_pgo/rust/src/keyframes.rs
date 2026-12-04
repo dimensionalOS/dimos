@@ -259,6 +259,27 @@ impl GscPgo {
                 self.keyframe_reach.1 += 1;
             }
         }
+        // with a premap: its own and the keyframes before it, as the premap's are aggregated (`Premap::place_recognition_clouds`)
+        let cloud = if self.relocalization.is_some() {
+            let half_range = self.config.target_half_range(1);
+            let first = self.key_poses.len().saturating_sub(half_range);
+            let before = (first..self.key_poses.len()).map(|k| {
+                let fixed = self.key_poses.fixed(k);
+                (
+                    fixed.rotation_local,
+                    fixed.translation_local,
+                    self.key_poses.body_cloud(k),
+                )
+            });
+            let own = std::iter::once((pose.rotation, pose.translation, cloud.clone()));
+            crate::relocalization::premap::aggregate_cloud(
+                (&pose.rotation, &pose.translation),
+                before.chain(own),
+                self.config.submap_resolution,
+            )
+        } else {
+            cloud
+        };
         // the cloud as it arrived is what place recognition indexes: in process, or by a module from `keyframe_cloud`
         if let Some(index) = &mut self.scan_context_index {
             index.add_keyframe(cloud.as_deref().map(|cloud| &cloud[..]));

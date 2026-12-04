@@ -89,6 +89,24 @@ impl Premap {
             ),
         ))
     }
+    /// Each keyframe's place-recognition cloud: its own and the `half_range` before it, in its body frame, on a `resolution` grid.
+    pub fn place_recognition_clouds(
+        &self,
+        half_range: usize,
+        resolution: f64,
+    ) -> Vec<Option<Arc<PointCloud>>> {
+        (0..self.keyframes.len())
+            .map(|k| {
+                let window = k.saturating_sub(half_range)..=k;
+                let poses = window.clone().map(|j| {
+                    let keyframe = &self.keyframes[j];
+                    (keyframe.rotation, keyframe.position, keyframe.cloud.clone())
+                });
+                let here = &self.keyframes[k];
+                aggregate_cloud((&here.rotation, &here.position), poses, resolution)
+            })
+            .collect()
+    }
     /// The mean xy variance (m²) of its odometry edges' translations: how loosely the saved map holds its keyframes.
     pub fn mean_step_xy_variance(&self) -> f64 {
         if self.odometry_edges.is_empty() {
@@ -100,4 +118,41 @@ impl Premap {
             .sum::<f64>()
             / self.odometry_edges.len() as f64
     }
+}
+
+/// Clouds posed in one frame (rotation, position, body cloud) moved into the body frame at `here` and voxelized; None if none has a cloud.
+pub fn aggregate_cloud(
+    here: (&Mat3, &Vec3),
+    clouds: impl Iterator<Item = (Mat3, Vec3, Option<Arc<PointCloud>>)>,
+    resolution: f64,
+) -> Option<Arc<PointCloud>> {
+    let back = mat3::transpose(here.0);
+    let mut stacked = PointCloud::new();
+    let mut any = false;
+    for (rotation, position, cloud) in clouds {
+        let Some(cloud) = cloud else {
+            continue;
+        };
+        any = true;
+        let rotation_here = mat3::mat_mul(&back, &rotation);
+        let position_here = mat3::mat_vec(&back, &mat3::sub(&position, here.1));
+        let thinned = if resolution > 0.0 {
+            crate::pointcloud::voxel_downsample(&cloud, resolution)
+        } else {
+            cloud.to_vec()
+        };
+        stacked.extend(crate::pointcloud::transform_cloud(
+            &thinned,
+            &rotation_here,
+            &position_here,
+        ));
+    }
+    if !any {
+        return None;
+    }
+    Some(Arc::new(if resolution > 0.0 {
+        crate::pointcloud::voxel_downsample(&stacked, resolution)
+    } else {
+        stacked
+    }))
 }

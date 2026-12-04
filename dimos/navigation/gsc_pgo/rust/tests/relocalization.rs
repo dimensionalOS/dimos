@@ -21,7 +21,7 @@ use dimos_gsc_pgo::gsc_pgo::{
     ClosureCandidates, CloudWithPose, Config, GscPgo, Mode, PoseWithTime, PremapTfMode,
 };
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
-use dimos_gsc_pgo::relocalization::premap::{Premap, PremapKeyframe};
+use dimos_gsc_pgo::relocalization::premap::{Premap, PremapKeyframe, PremapLandmark};
 use dimos_gsc_pgo::solve::{Edge, Noise};
 
 /// A 60 m hall (floor, 2 m walls at y = ±5): pillars every 10 m west of x = 0 (look-alike places), unique ones east.
@@ -303,4 +303,135 @@ fn separated_agreeing_cross_map_fits_place_the_premap() {
         &tf[1].3,
     );
     assert!(mat3::norm(&mat3::sub(&premap_in_world, &tf[0].3)) < 1e-9);
+}
+
+/// Tags fixed in the hall (id, world xy at 1 m height): far enough apart that each is its own place.
+const TAGS: [(u64, [f64; 2]); 3] = [(21, [-20.0, 3.0]), (30, [0.0, -3.0]), (31, [20.0, 3.0])];
+
+/// Walk the hall with no cross-map candidate at all, sighting each tag (body frame, 5 cm sd) once level with it.
+fn walk_with_tags(premap_tags: &[u64]) -> GscPgo {
+    let world = hall();
+    let config = Config {
+        mode: Mode::Deterministic,
+        closure_candidates: ClosureCandidates::External,
+        ..Config::default()
+    };
+    let mut pgo = GscPgo::new(config);
+    pgo.set_wait_for_due_jobs(true);
+    let mut with_tags = premap(&world);
+    let (placement_rotation, placement_translation) = truth();
+    let back = mat3::transpose(&placement_rotation);
+    let variance = 0.05f64.powi(2);
+    let covariance = [
+        [variance, 0.0, 0.0],
+        [0.0, variance, 0.0],
+        [0.0, 0.0, variance],
+    ];
+    for &(id, [x, y]) in TAGS.iter().filter(|(id, _)| premap_tags.contains(id)) {
+        let world_position = [x, y, 1.0];
+        with_tags.landmarks.push(PremapLandmark {
+            id,
+            time: 5000.0 + ((x + 28.0) / 0.5).round(),
+            position: mat3::mat_vec(&back, &mat3::sub(&world_position, &placement_translation)),
+            covariance: mat3::mat_mul(&mat3::mat_mul(&back, &covariance), &placement_rotation),
+        });
+    }
+    pgo.load_premap(with_tags);
+    let mut information = [[0.0; 6]; 6];
+    for i in 0..3 {
+        information[3 + i][3 + i] = 1.0 / variance;
+    }
+    let mut seen = [false; TAGS.len()];
+    for i in 0..=560 {
+        let x = -28.0 + 0.1 * i as f64;
+        let time = 0.1 * i as f64;
+        let at = [x, 0.0, 0.5];
+        for (t, &(id, [tx, ty])) in TAGS.iter().enumerate() {
+            if !seen[t] && x >= tx {
+                seen[t] = true;
+                pgo.add_landmark_factor(
+                    time,
+                    id,
+                    mat3::identity(),
+                    [tx - x, ty, 0.5],
+                    information,
+                    0.9999,
+                );
+            }
+        }
+        let mut pose = PoseWithTime::new(mat3::identity(), at);
+        pose.set_time(time.floor() as i32, (time.fract() * 1e9).round() as u32);
+        let scan = CloudWithPose {
+            cloud: Some(Arc::new(cloud(&world, 0.0, at))),
+            pose,
+        };
+        if pgo.add_key_pose(&scan) {
+            pgo.search_for_closure_pairs();
+        }
+        pgo.wait_for_due_solve();
+    }
+    pgo.land_remaining_closure_search();
+    pgo.finish();
+    pgo
+}
+
+/// Tags alone place it: two separated tags the premap also placed give its yaw and position, a third agrees.
+#[test]
+fn separated_tags_alone_place_the_premap() {
+    let pgo = walk_with_tags(&[21, 30, 31]);
+    let placement = pgo.premap_placement().expect("placed by tags");
+    let (rotation, translation) = truth();
+    let error = mat3::norm(&mat3::sub(&placement.first_translation, &translation));
+    let yaw_error = mat3::angular_distance(&placement.first_rotation, &rotation);
+    assert!(
+        error < 0.3 && yaw_error < 1f64.to_radians(),
+        "{error} m, {yaw_error} rad"
+    );
+    assert!(
+        pgo.relocalization_events().is_empty(),
+        "no lidar fit was involved"
+    );
+    // the solve keeps it there: the tags bridge the two maps
+    let solved = pgo.premap_placement().unwrap();
+    assert!(mat3::norm(&mat3::sub(&solved.translation, &translation)) < 0.3);
+}
+
+/// One tag the premap knows gives no yaw: it never places the premap on its own.
+#[test]
+fn one_tag_alone_never_places_the_premap() {
+    let pgo = walk_with_tags(&[30]);
+    assert!(pgo.premap_placement().is_none());
+}
+
+/// With a premap, place recognition indexes each keyframe's cloud with the ones before it (as the premap's are aggregated).
+#[test]
+fn with_a_premap_place_recognition_sees_the_keyframes_before() {
+    let world = hall();
+    let keyframe_clouds = |with_premap: bool| -> Vec<usize> {
+        let mut pgo = GscPgo::new(Config {
+            closure_candidates: ClosureCandidates::External,
+            ..Config::default()
+        });
+        if with_premap {
+            pgo.load_premap(premap(&world));
+        }
+        let mut sizes = Vec::new();
+        for i in 0..60 {
+            let at = [-28.0 + 0.1 * i as f64, 0.0, 0.5];
+            let mut pose = PoseWithTime::new(mat3::identity(), at);
+            pose.set_time(i / 10, (i % 10) as u32 * 100_000_000);
+            let scan = CloudWithPose {
+                cloud: Some(Arc::new(cloud(&world, 0.0, at))),
+                pose,
+            };
+            if pgo.add_key_pose(&scan) {
+                sizes.push(pgo.newest_keyframe_cloud().unwrap().len());
+            }
+        }
+        sizes
+    };
+    let (alone, aggregated) = (keyframe_clouds(false), keyframe_clouds(true));
+    assert!(alone.len() > 3 && alone.len() == aggregated.len());
+    // without one, the scan as it arrived; with one, later keyframes reach farther than any single scan
+    assert!(aggregated[aggregated.len() - 1] != alone[alone.len() - 1]);
 }

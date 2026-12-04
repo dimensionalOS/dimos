@@ -169,19 +169,18 @@ fn run() -> Result<(), String> {
                 BODY_FRAME,
                 &mut landmark_id_of,
             )?;
-            if let Some(settings) = &premap.scan_context {
-                pgo_config.adopt_premap_scan_context(settings);
-            }
+            let clouds = pgo_config.adopt_premap(&premap);
             eprintln!(
-                "pgo-eval: premap {:?}: {} keyframes, {} odometry + {} loop edges, {} landmarks, scan context {:?}",
+                "pgo-eval: premap {:?}: {} keyframes, {} odometry + {} loop edges, {} landmarks, scan context {:?}, ring range from its aggregated keyframes {:.2} m",
                 premap.name,
                 premap.keyframes.len(),
                 premap.odometry_edges.len(),
                 premap.loop_edges.len(),
                 premap.landmarks.len(),
-                premap.scan_context
+                premap.scan_context,
+                pgo_config.scan_context_max_range_m
             );
-            Some(premap)
+            Some((premap, clouds))
         }
         None => None,
     };
@@ -189,10 +188,10 @@ fn run() -> Result<(), String> {
     let event_thresholds = (pgo_config.event_min_shift_m, pgo_config.event_min_turn_rad);
     let deterministic = pgo_config.deterministic();
     let mut pgo = GscPgo::new(pgo_config);
-    if let Some(premap) = premap {
-        // its keyframes beside the live ones for `scan-context-offline --premap-keyframes`
+    if let Some((premap, clouds)) = premap {
+        // its place-recognition clouds beside the live ones for `scan-context-offline --premap-keyframes`
         if let Some(path) = &args.keyframe_clouds {
-            write_premap_keyframes(&premap, path)?;
+            write_premap_keyframes(&premap, &clouds, path)?;
         }
         pgo.load_premap(premap);
     }
@@ -969,21 +968,22 @@ fn landmark_id_of(to_id: &str) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-/// The premap's keyframe clouds (body frame) at `<keyframe-clouds>.premap`, in the keyframe-cloud format.
+/// The premap's place-recognition clouds (body frame, aggregated) at `<keyframe-clouds>.premap`, in the keyframe-cloud format.
 fn write_premap_keyframes(
     premap: &dimos_gsc_pgo::relocalization::premap::Premap,
+    clouds: &[Option<std::sync::Arc<dimos_gsc_pgo::pointcloud::PointCloud>>],
     keyframe_clouds: &std::path::Path,
 ) -> Result<(), String> {
     let path = format!("{}.premap", keyframe_clouds.display());
     let mut out = std::io::BufWriter::new(
         std::fs::File::create(&path).map_err(|e| format!("create {path}: {e}"))?,
     );
-    for keyframe in &premap.keyframes {
+    for (keyframe, cloud) in premap.keyframes.iter().zip(clouds) {
         dimos_scan_context::keyframe_clouds::write_keyframe(
             &mut out,
             keyframe.time,
             0.0,
-            keyframe.cloud.as_deref().map(|c| &c[..]),
+            cloud.as_deref().map(|c| &c[..]),
         )
         .map_err(|e| format!("write {path}: {e}"))?;
     }
