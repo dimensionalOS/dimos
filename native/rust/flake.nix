@@ -16,6 +16,26 @@
 
         src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
 
+        # The USD test fixtures (data/.lfs/dimos_module_usd_fixtures.tar.gz), fetched by their LFS object id: this flake sees nothing outside native/rust.
+        usdFixtures = let
+          object = { oid = "69f295defc637cbce29601d79196c50a6353aba054188c39d9e649d9747540c9"; size = 27743; };
+          archive = pkgs.runCommand "dimos_module_usd_fixtures.tar.gz" {
+            nativeBuildInputs = [ pkgs.curl pkgs.jq ];
+            SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+            outputHashMode = "flat";
+            outputHashAlgo = "sha256";
+            outputHash = object.oid;
+          } ''
+            href=$(curl -sfS -X POST https://lfs.dimensionalos.com/dimensionalOS/dimos/objects/batch \
+              -H 'Accept: application/vnd.git-lfs+json' -H 'Content-Type: application/vnd.git-lfs+json' \
+              -d '${builtins.toJSON { operation = "download"; transfers = [ "basic" ]; objects = [ object ]; }}' \
+              | jq -r '.objects[0].actions.download.href')
+            curl -sfSL "$href" -o $out
+          '';
+        in pkgs.runCommand "dimos_module_usd_fixtures" { } ''
+          mkdir $out && tar -xzf ${archive} -C $out --strip-components=1
+        '';
+
         # The features each crate is linted and tested with (so dimos-module's usd code is checked too), and the tests the build sandbox cannot run.
         crateOf = name: { features ? [ ], sandboxSkips ? [ ] }:
           let
@@ -50,10 +70,10 @@
               runTests = true;
               testCrateFlags = [ "--list" ];
             };
-            # Tests run from a fresh copy of the source, so they find their fixtures there as under cargo.
+            # Tests run from a fresh copy of the source; the USD fixtures come from the LFS fetch above.
             tests = (buildOf (callWith "test")).override {
               runTests = true;
-              testPreRun = "export CARGO_MANIFEST_DIR=$PWD";
+              testPreRun = "export CARGO_MANIFEST_DIR=$PWD DIMOS_MODULE_FIXTURES=${usdFixtures}";
               testCrateFlags = pkgs.lib.concatMap (test: [ "--skip" test ]) sandboxSkips;
             };
           };

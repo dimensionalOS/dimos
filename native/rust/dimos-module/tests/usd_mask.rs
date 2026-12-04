@@ -12,18 +12,26 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#[path = "common/fixtures.rs"]
+mod fixtures;
+
 use std::f64::consts::FRAC_PI_2;
+use std::sync::LazyLock;
 
 use dimos_module::usd::mask::{
     cloud_labels, mask_cloud, mask_cloud_with_labels, Body, BodyMask, Error, Mode, Options,
     PointCloud, PointField, Transform,
 };
 
-const ARM: &str = include_str!("fixtures/usd/base_and_arm.usda");
+static ARM: LazyLock<String> = LazyLock::new(|| fixture("usd/base_and_arm.usda"));
+
+fn fixture(path: &str) -> String {
+    std::fs::read_to_string(fixtures::fixtures().join(path)).expect("the fixture reads")
+}
 
 fn arm(padding_m: f64) -> Body {
     Body::from_usd(
-        ARM,
+        ARM.as_str(),
         &Options {
             padding_m,
             links: None,
@@ -138,7 +146,7 @@ fn padding_puts_a_point_near_the_surface_on_the_body() {
     );
     assert!(matches!(
         Body::from_usd(
-            ARM,
+            ARM.as_str(),
             &Options {
                 padding_m: -1.0,
                 links: None
@@ -301,15 +309,15 @@ fn links_are_chosen_by_path_or_name() {
         padding_m: 0.0,
         links: Some(links.iter().map(|s| s.to_string()).collect()),
     };
-    let body = Body::from_usd(ARM, &only(&["arm"])).unwrap();
+    let body = Body::from_usd(ARM.as_str(), &only(&["arm"])).unwrap();
     assert_eq!(body.label_names(), ["/robot/arm"]);
-    let body = Body::from_usd(ARM, &only(&["/robot/base"])).unwrap();
+    let body = Body::from_usd(ARM.as_str(), &only(&["/robot/base"])).unwrap();
     assert_eq!(body.label_names(), ["/robot/base"]);
     // the base alone needs no joint
     assert_eq!(body.needed_joints().count(), 0);
     assert!(body.pose(|_| None, &Transform::IDENTITY).is_ok());
     assert!(matches!(
-        Body::from_usd(ARM, &only(&["leg"])),
+        Body::from_usd(ARM.as_str(), &only(&["leg"])),
         Err(Error::UnknownLink(_))
     ));
 }

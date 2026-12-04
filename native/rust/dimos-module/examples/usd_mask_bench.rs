@@ -14,14 +14,22 @@
 
 //! Microseconds per cloud around the M20 at its default joint pose, in both modes. Run: `cargo run --release --features usd --example usd_mask_bench -- <points> <rounds> <warmup_rounds> <padding_m> <near_m> <far_m>` (e.g. `20000 500 50 0.02 1 10`)
 
+#[path = "../tests/common/fixtures.rs"]
+mod fixtures;
+
 use std::hint::black_box;
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use dimos_module::usd::mask::{
     cloud_labels, mask_cloud, Body, Mode, Options, PointCloud, Transform,
 };
 
-const M20: &str = include_str!("../tests/fixtures/usd/m20.usda");
+static M20: LazyLock<String> = LazyLock::new(|| fixture("usd/m20.usda"));
+
+fn fixture(path: &str) -> String {
+    std::fs::read_to_string(fixtures::fixtures().join(path)).expect("the fixture reads")
+}
 
 /// What to time, from the command line: points per cloud, timed and untimed rounds, the body's padding, and how far the near and far halves of the cloud reach (m).
 struct Args {
@@ -92,7 +100,7 @@ fn time(what: &str, args: &Args, mut run: impl FnMut() -> usize) {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = args()?;
     let body = Body::from_usd(
-        M20,
+        M20.as_str(),
         &Options {
             padding_m: args.padding_m,
             links: None,

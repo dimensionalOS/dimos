@@ -12,13 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#[path = "common/fixtures.rs"]
+mod fixtures;
+
+use std::sync::LazyLock;
+
 use dimos_module::usd::mask::{mask_cloud, Body, Mode, Options, PointCloud, Transform};
 
-const M20: &str = include_str!("fixtures/usd/m20.usda");
+static M20: LazyLock<String> = LazyLock::new(|| fixture("usd/m20.usda"));
+
+fn fixture(path: &str) -> String {
+    std::fs::read_to_string(fixtures::fixtures().join(path)).expect("the fixture reads")
+}
 
 fn m20() -> Body {
     Body::from_usd(
-        M20,
+        M20.as_str(),
         &Options {
             padding_m: 0.0,
             links: None,

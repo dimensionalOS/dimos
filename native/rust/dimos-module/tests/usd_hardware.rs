@@ -12,10 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The Rust port of HardwareModule's USD handling answers as Python does, for every case in tests/fixtures/usd_hardware/<case>/golden.json.
+//! The Rust port of HardwareModule's USD handling answers as Python does, for every case in the fixtures' usd_hardware/<case>/golden.json (tests/common/fixtures.rs).
+
+#[path = "common/fixtures.rs"]
+mod fixtures;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use dimos_module::usd::hardware::{Hardware, HardwareUsd, TfEdge};
 use openusd::sdf;
@@ -26,11 +29,8 @@ const TOLERANCE: f64 = 1e-6;
 // Python's resolve_usd_assets anchors a URL as if it were a relative file, so its HardwareFiles refuses it; the port leaves URLs alone.
 const PYTHON_ANCHORS_URLS: &str = "skel_url";
 
-// Read when the test runs, as cargo (and the nix test run) sets it, since the build's own checkout may be gone by then.
 fn fixtures() -> PathBuf {
-    let crate_dir =
-        std::env::var_os("CARGO_MANIFEST_DIR").expect("the test runner sets CARGO_MANIFEST_DIR");
-    Path::new(&crate_dir).join("tests/fixtures/usd_hardware")
+    fixtures::fixtures().join("usd_hardware")
 }
 
 fn pairs(value: &Value) -> Vec<(String, String)> {

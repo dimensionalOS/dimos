@@ -1,2 +1,0 @@
-# The skin.png fixtures are 3-byte stand-ins the tests read byte for byte, so they stay out of LFS.
-*.png -filter -diff -merge -text
