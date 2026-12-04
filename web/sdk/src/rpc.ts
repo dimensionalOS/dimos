@@ -103,7 +103,8 @@ class Writer {
       this.#view.setUint8(at, type | 27);
       this.#view.setBigUint64(at + 1, BigInt(n));
     } else if (n < 24) {
-      this.#view.setUint8(this.#reserve(1), type | n);
+      const at = this.#reserve(1);
+      this.#view.setUint8(at, type | n);
     } else if (n < 0x100) {
       const at = this.#reserve(2);
       this.#view.setUint8(at, type | 24);
@@ -134,7 +135,8 @@ class Writer {
 
   bytes(bytes: Uint8Array): void {
     if (bytes.byteLength < BY_REFERENCE) {
-      this.#buf.set(bytes, this.#reserve(bytes.byteLength));
+      const at = this.#reserve(bytes.byteLength);
+      this.#buf.set(bytes, at);
       return;
     }
     this.#flush();

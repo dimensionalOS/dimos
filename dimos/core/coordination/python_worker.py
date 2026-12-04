@@ -258,6 +258,8 @@ class PythonWorker:
         module_class: type[ModuleBase],
         global_config: GlobalConfig = global_config,
         kwargs: dict[str, Any] | None = None,
+        *,
+        module_rpc_namespace: str = "",
     ) -> Actor:
         if self._conn is None:
             raise RuntimeError("Worker process not started")
@@ -266,7 +268,7 @@ class PythonWorker:
         kwargs["g"] = global_config
         module_id = _module_ids.next()
 
-        request = DeployModuleRequest(module_id=module_id, module_class=module_class, kwargs=kwargs)
+        request = DeployModuleRequest(module_id, module_class, kwargs, module_rpc_namespace)
         try:
             payload = encode(request)
             with self._lock:
@@ -477,6 +479,7 @@ def _handle_request(request: Any, state: _WorkerState) -> WorkerResponse:
                 global_config.update(**host_config.model_dump())
 
             instance = module_class(**kwargs)
+            instance._module_rpc_namespace = request.module_rpc_namespace
             state.instances[module_id] = instance
             _start_warm_up(instance)
 

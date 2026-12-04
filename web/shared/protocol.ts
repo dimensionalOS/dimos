@@ -459,10 +459,10 @@ const isIceServer = (v: unknown) =>
   isRecord(v) &&
   Array.isArray(v.urls) && v.urls.length >= 1 && v.urls.every((u) => typeof u === "string") &&
   absentOrString(v.username) && absentOrString(v.credential);
-const methodOk = (v: unknown): v is string =>
+export const rpcMethodOk = (v: unknown): v is string =>
   typeof v === "string" && v.length >= 1 && v.length <= MAX_RPC_METHOD_LEN;
 const isRpcAccess = (v: unknown) =>
-  isRecord(v) && Array.isArray(v.methods) && v.methods.every(methodOk) &&
+  isRecord(v) && Array.isArray(v.methods) && v.methods.every(rpcMethodOk) &&
   typeof v.local === "boolean";
 const isRtcTrack = (v: unknown) =>
   isRecord(v) &&
@@ -518,7 +518,7 @@ export function msgFromUnknown(value: unknown): Msg | null {
 
 /** Validated meta of an @rpc call frame; null if malformed. */
 export function rpcCallMeta(meta: unknown): RpcCallMeta | null {
-  return isRecord(meta) && requestIdOk(meta.id) && methodOk(meta.method) &&
+  return isRecord(meta) && requestIdOk(meta.id) && rpcMethodOk(meta.method) &&
       absentOrString(meta.robot)
     ? meta as unknown as RpcCallMeta
     : null;

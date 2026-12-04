@@ -15,6 +15,7 @@
 """Page values to typed arguments and back (rpc_codec.py)."""
 
 import base64
+from collections import namedtuple
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import enum
@@ -108,6 +109,8 @@ class Robot:
     ) -> None: ...
 
     def records(self, goal: Goal, limits: Limits, options: Options) -> None: ...
+
+    def span(self, span: Span) -> None: ...
 
     def arrays(
         self, a: np.ndarray, b: NDArray[np.float64], c: Any = None, path: Path | None = None
@@ -279,7 +282,7 @@ def test_results_are_plain_data() -> None:
             "flags": np.array([True, False]),
         }
     ) == {
-        "span": [1, 2],
+        "span": {"start": 1, "stop": 2},
         "limits": {
             "speed": 1.0,
             "goal": {"x": 1.0, "y": 0.0, "tags": [], "gait": "walk", "pose": None, "distance": 1.0},
@@ -293,6 +296,20 @@ def test_results_are_plain_data() -> None:
     grid = to_wire(np.zeros((2, 2), dtype=np.int64))
     assert grid == {"shape": [2, 2], "data": CBORTag(79, bytes(32))}
     assert to_wire(np.array([1.5], dtype=">f4")) == CBORTag(85, np.float32(1.5).tobytes())
+
+
+def test_a_named_tuple_result_can_be_passed_back_by_field() -> None:
+    fields = loads(dumps(Span(1, 2)))
+    args, kwargs = binder(Robot.span)({"span": fields})
+    assert args == []
+    assert type(kwargs["span"]) is Span
+    assert kwargs["span"] == Span(1, 2)
+
+
+def test_unannotated_named_tuple_fields_accept_plain_page_values() -> None:
+    Pair = namedtuple("Pair", ["name", "value"])
+    original = Pair("readings", [2, 3])
+    assert converter(Pair)(loads(dumps(original)), "pair") == original
 
 
 @pytest.mark.parametrize(

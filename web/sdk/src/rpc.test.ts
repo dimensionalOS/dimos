@@ -68,6 +68,11 @@ describe("module RPC values", () => {
     expect(decoded.image.data.buffer).toBe(encoded.buffer);
   });
 
+  it("preserves headers and payloads across buffer growth", () => {
+    const value = { text: "x".repeat(1500), flags: Array(1500).fill(true) };
+    expect(decodeRpc(encodeRpc(value))).toEqual(value);
+  });
+
   it("sends views, buffers and clamped arrays as their bytes", () => {
     const backing = new Uint8Array([9, 1, 2, 3, 9]);
     expect(decodeRpc(encodeRpc(backing.subarray(1, 4)))).toEqual(new Uint8Array([1, 2, 3]));

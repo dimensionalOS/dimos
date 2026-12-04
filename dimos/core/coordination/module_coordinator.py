@@ -26,6 +26,7 @@ import threading
 import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from uuid import uuid4
 
 from dimos.constants import RUNTIME_MODULES_DIR
 from dimos.core.coordination.blueprint_config.fields import (
@@ -101,9 +102,13 @@ class ModuleCoordinator(Resource):
         self._global_config = g
         # The process config may later be updated by another embedded coordinator.
         self._serve_coordinator_rpc = g.serve_coordinator_rpc
+        self._module_rpc_namespace = module_rpc_namespace or f"runs/{uuid4().hex}/modules"
         manager_types: list[type[WorkerManager]] = [WorkerManagerPython]
         self._managers = {
-            cls.deployment_identifier: cls(g=g, module_rpc_namespace=module_rpc_namespace)
+            cls.deployment_identifier: cls(
+                g=g,
+                module_rpc_namespace=self._module_rpc_namespace,
+            )
             for cls in manager_types
         }
         self._deployed_modules = {}
@@ -171,13 +176,15 @@ class ModuleCoordinator(Resource):
             return
         with self._rpc_lock:
             if self._coordinator_rpc is None:
-                self._coordinator_rpc = CoordinatorRPC.serve(self, name=name)
+                self._coordinator_rpc = CoordinatorRPC.serve(
+                    self, name=name, module_rpc_namespace=self._module_rpc_namespace
+                )
             elif name is not None and self._coordinator_rpc.name != name:
                 raise RuntimeError(
                     f"Coordinator RPC is already running as {self._coordinator_rpc.name!r}"
                 )
             else:
-                self._coordinator_rpc.publish(self)
+                self._coordinator_rpc.publish(self, module_rpc_namespace=self._module_rpc_namespace)
 
     @property
     def rpcs(self) -> dict[str, Callable[..., Any]]:

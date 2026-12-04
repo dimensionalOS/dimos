@@ -15,9 +15,8 @@
 """Module RPC calls from web pages (docs/web/rpc.md).
 
 The relay forwards a page's call as an @rpc frame. The bridge checks that the
-method may be called, finds the module through the Coordinator, builds the
-arguments from the method's own signature, calls it over the module RPC system
-and answers with one result frame. Every call gets exactly one answer:
+method may be called, finds the module through the Coordinator and sends it
+the arguments to bind against its live signature. Every call gets one result:
 
 - rejected: the method did not run (not allowed, unknown, bad argument, busy).
 - failed: it ran and raised, or its result cannot be sent.
@@ -30,8 +29,8 @@ time in a module that died and came back, so the bridge sends that one query
 itself (`_ask_once`).
 
 Threading: frames arrive on the module loop, which only admits a call and
-starts its timeout. Lookup, decoding and the call itself run on an executor
-thread, the result is encoded on the RPC transport's thread, and a call is
+starts its timeout. Lookup and dispatch run on an executor thread. The module
+decodes the arguments, the bridge encodes the result on its RPC thread, and a call is
 settled on the loop again, so a large body never holds the loop.
 """
 
@@ -39,9 +38,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import functools
-import importlib
 import threading
 import time
 from typing import Any, Literal
@@ -49,9 +47,10 @@ from typing import Any, Literal
 import zenoh
 import zenoh.handlers
 
+from dimos.core.coordination.coordinator_rpc import CoordinatorRPC
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.rpc.rpc_utils import RemoteError, deserialize_exception
-from dimos.protocol.rpc.spec import Args, RPCClient
+from dimos.protocol.rpc.spec import Args, RPCClient, WebRpcCall
 from dimos.protocol.rpc.zenohrpc import EXCEPTION_ENCODING, ZenohRPC
 from dimos.utils.logging_config import setup_logger
 from dimos.web.relay_bridge import rpc_codec
@@ -63,7 +62,6 @@ RPC_TIMEOUT_S = 120.0
 # Calls in flight at once. One more is rejected as busy. A call in flight
 # holds a timer here, and its result (16 MiB at most) until the relay took it.
 MAX_CALLS = 256
-COORDINATOR = "Coordinator"
 # How long a module listing answers lookups. A name it does not hold asks for
 # a new one at once: a module may have started after the blueprint.
 _LISTING_TTL_S = 2.0
@@ -132,10 +130,22 @@ def _ask_once(
 
 @dataclass(slots=True)
 class _Call:
+    id: str
     send: Send
+    deadline: float
     timer: asyncio.TimerHandle
+    done: threading.Event = field(default_factory=threading.Event)
     # Removes the response callback of a call nobody waits for any more.
     cancel: Callable[[], Any] | None = None
+
+    def pending(self) -> bool:
+        return not self.done.is_set() and time.monotonic() < self.deadline
+
+    def close(self) -> None:
+        self.done.set()
+        self.timer.cancel()
+        if self.cancel is not None:
+            self.cancel()
 
 
 class RpcHandler:
@@ -144,8 +154,7 @@ class RpcHandler:
     Args:
         rpc: The bridge module's own RPC client.
         loop: The bridge module's loop. `on_frame` and `close` run on it.
-        namespace: The RPC address prefix of this run's modules. A module
-            outside it is never called.
+        namespace: The run namespace where the owning coordinator serves its module listing.
         methods: The declared "Instance.method" names.
         allow_all: Local access: every RPC of every module is callable.
     """
@@ -161,15 +170,14 @@ class RpcHandler:
     ) -> None:
         self._rpc = rpc
         self._loop = loop
-        self._namespace = namespace
+        self._listing_address = f"{namespace or CoordinatorRPC.NAME}/list_modules"
+        self._namespace = f"{namespace}/" if namespace else ""
         self._methods = methods
         self._allow_all = allow_all
         self._calls: dict[str, _Call] = {}
         self._lock = threading.Lock()
-        # Instance name to (RPC address, class path, RPC names), and when it was listed.
-        self._modules: dict[str, tuple[str, str, frozenset[str]]] = {}
+        self._modules: dict[str, tuple[str, frozenset[str]]] = {}
         self._listed_at = float("-inf")
-        self._binders: dict[tuple[str, str], Callable[..., tuple[list[Any], dict[str, Any]]]] = {}
 
     def on_frame(self, frame: DataFrame, send: Send) -> None:
         """Admit one call frame. `send` carries its result back, at most once."""
@@ -185,71 +193,66 @@ class RpcHandler:
             message = f"{MAX_CALLS} calls are already in flight"
             send(_error(call_id, "rejected", "busy", message), b"")
             return
-        timer = self._loop.call_later(
-            RPC_TIMEOUT_S,
-            self._settle,
-            call_id,
-            _error(call_id, "unknown", "timeout", f"no result within {RPC_TIMEOUT_S:.0f} s"),
-            b"",
-        )
-        self._calls[call_id] = _Call(send, timer)
-        self._loop.run_in_executor(None, self._run, call_id, method, frame.payload)
+        deadline = time.monotonic() + RPC_TIMEOUT_S
+        timer = self._loop.call_later(RPC_TIMEOUT_S, self._timeout, call_id)
+        call = self._calls[call_id] = _Call(call_id, send, deadline, timer)
+        work = self._loop.run_in_executor(None, self._run, call, method, frame.payload)
+        call.cancel = work.cancel
+
+    def _timeout(self, call_id: str) -> None:
+        meta = _error(call_id, "unknown", "timeout", f"no result within {RPC_TIMEOUT_S:.0f} s")
+        self._settle(self._calls[call_id], meta, b"")
 
     def close(self) -> None:
         """Drop the calls in flight. Their pages see the connection end."""
         for call in self._calls.values():
-            call.timer.cancel()
-            if call.cancel is not None:
-                call.cancel()
+            call.close()
         self._calls.clear()
 
-    def _run(self, call_id: str, method: Any, payload: bytes) -> None:
+    def _run(self, call: _Call, method: Any, payload: bytes) -> None:
         """Executor thread: everything up to handing the call to the module."""
+        if not call.pending():
+            return
         try:
             if not isinstance(method, str) or not (self._allow_all or method in self._methods):
                 raise RpcRefusedError(
                     "not_allowed", "this robot does not let pages call the method"
                 )
-            address, bind = self._resolve(method)
-            try:
-                arguments = bind(rpc_codec.loads(payload))
-            except rpc_codec.WireError as e:
-                raise RpcRefusedError("bad_argument", str(e)) from e
-            answered = functools.partial(self._on_result, call_id)
+            address = self._resolve(method)
+            arguments: Args = ([WebRpcCall(payload, call.deadline)], {})
+            answered = functools.partial(self._on_result, call)
             gone = _error(
-                call_id, "unknown", "no_answer", "the module went away before it answered"
+                call.id, "unknown", "no_answer", "the module went away before it answered"
             )
             cancel = None
-            try:
-                if isinstance(self._rpc, ZenohRPC):
-                    unanswered = functools.partial(self._settle_soon, call_id, gone, b"")
-                    _ask_once(self._rpc, address, arguments, answered, unanswered)
-                else:
-                    # A bus that publishes a request once, such as LCM.
-                    cancel = self._rpc.call(address, arguments, answered)
-            except TypeError as e:  # an argument the module RPC system cannot carry
-                raise RpcRefusedError("bad_argument", str(e)) from e
+            if not call.pending():
+                return
+            if isinstance(self._rpc, ZenohRPC):
+                unanswered = functools.partial(self._settle_soon, call, gone, b"")
+                _ask_once(self._rpc, address, arguments, answered, unanswered)
+            else:
+                # A bus that publishes a request once, such as LCM.
+                cancel = self._rpc.call(address, arguments, answered)
         except RpcRefusedError as e:
-            self._settle_soon(call_id, _error(call_id, "rejected", e.code, str(e)), b"")
+            self._settle_soon(call, _error(call.id, "rejected", e.code, str(e)), b"")
             return
         except Exception as e:
             # Nothing was sent to the module, and the page must still get its answer.
             logger.exception("relay bridge: preparing an RPC call failed", method=method)
             message = f"{type(e).__name__}: {e}"
-            self._settle_soon(call_id, _error(call_id, "rejected", "internal", message), b"")
+            self._settle_soon(call, _error(call.id, "rejected", "internal", message), b"")
             return
         if cancel is not None:
-            self._loop.call_soon_threadsafe(self._sent, call_id, cancel)
+            self._loop.call_soon_threadsafe(self._sent, call, cancel)
 
-    def _sent(self, call_id: str, cancel: Callable[[], Any]) -> None:
-        call = self._calls.get(call_id)
-        if call is None:
+    def _sent(self, call: _Call, cancel: Callable[[], Any]) -> None:
+        if call.done.is_set():
             cancel()  # already settled: the result came first, or the timeout
         else:
             call.cancel = cancel
 
-    def _resolve(self, method: str) -> tuple[str, Callable[..., tuple[list[Any], dict[str, Any]]]]:
-        """The RPC address of "Instance.method" and the function that builds its arguments."""
+    def _resolve(self, method: str) -> str:
+        """The native RPC address of a declared method on this run."""
         instance, _, name = method.rpartition(".")
         with self._lock:
             stale = time.monotonic() - self._listed_at > _LISTING_TTL_S
@@ -258,66 +261,58 @@ class RpcHandler:
             module = self._modules.get(instance)
             if module is None:
                 raise RpcRefusedError("unknown_module", f"no running module is named {instance!r}")
-            address, class_path, rpc_names = module
+            address, rpc_names = module
             if name not in rpc_names:
                 raise RpcRefusedError("unknown_method", f"{instance} has no RPC named {name!r}")
-            bind = self._binders.get((class_path, name))
-            if bind is None:
-                module_path, _, class_name = class_path.rpartition(".")
-                try:
-                    cls = getattr(importlib.import_module(module_path), class_name)
-                except (ImportError, AttributeError) as e:
-                    raise RpcRefusedError(
-                        "unsupported", f"the class of {instance} cannot be imported: {e}"
-                    ) from e
-                bind = self._binders[class_path, name] = rpc_codec.binder(getattr(cls, name))
-        return f"{address}/{name}", bind
+        return f"{address}/{name}"
 
     def _list_modules(self) -> None:
         try:
             descriptors, _ = self._rpc.call_sync(
-                f"{COORDINATOR}/list_modules", ([], {}), rpc_timeout=_LISTING_TIMEOUT_S
+                self._listing_address, ([], {}), rpc_timeout=_LISTING_TIMEOUT_S
             )
         except TimeoutError as e:
             raise RpcRefusedError("unavailable", "no Coordinator answers on this robot") from e
         self._modules = {
-            d.display_name: (d.rpc_name, d.qualified_path, frozenset(d.rpc_names))
+            d.display_name: (d.rpc_name, frozenset(d.rpc_names))
             for d in descriptors
             if d.rpc_name.startswith(self._namespace)
         }
         self._listed_at = time.monotonic()
 
-    def _on_result(self, call_id: str, result: Any) -> None:
+    def _on_result(self, call: _Call, result: Any) -> None:
         """RPC transport thread: the module answered with a value or an exception."""
+        if not call.pending():
+            return
+        if isinstance(result, rpc_codec.RefusedCall):
+            self._settle_soon(call, _error(call.id, "rejected", result.code, result.message), b"")
+            return
         if isinstance(result, BaseException):
             name = result.remote_type if isinstance(result, RemoteError) else type(result).__name__
             text = ", ".join(str(arg) for arg in result.args)
-            self._settle_soon(
-                call_id, _error(call_id, "failed", "exception", f"{name}: {text}"), b""
-            )
+            self._settle_soon(call, _error(call.id, "failed", "exception", f"{name}: {text}"), b"")
             return
         try:
             payload = rpc_codec.dumps(result)
         except rpc_codec.WireError as e:
-            self._settle_soon(call_id, _error(call_id, "failed", "result_unsupported", str(e)), b"")
+            self._settle_soon(call, _error(call.id, "failed", "result_unsupported", str(e)), b"")
             return
         if len(payload) > MAX_RPC_BODY_BYTES:
             message = f"the result is {len(payload)} bytes, over the {MAX_RPC_BODY_BYTES} limit"
-            self._settle_soon(call_id, _error(call_id, "failed", "result_too_large", message), b"")
+            self._settle_soon(call, _error(call.id, "failed", "result_too_large", message), b"")
             return
-        self._settle_soon(call_id, {"id": call_id}, payload)
+        self._settle_soon(call, {"id": call.id}, payload)
 
-    def _settle_soon(self, call_id: str, meta: dict[str, Any], payload: bytes) -> None:
-        self._loop.call_soon_threadsafe(self._settle, call_id, meta, payload)
+    def _settle_soon(self, call: _Call, meta: dict[str, Any], payload: bytes) -> None:
+        if not call.done.is_set():
+            self._loop.call_soon_threadsafe(self._settle, call, meta, payload)
 
-    def _settle(self, call_id: str, meta: dict[str, Any], payload: bytes) -> None:
+    def _settle(self, call: _Call, meta: dict[str, Any], payload: bytes) -> None:
         """Loop: answer a call unless it was answered already."""
-        call = self._calls.pop(call_id, None)
-        if call is None:
+        if call.done.is_set():
             return
-        call.timer.cancel()
-        if call.cancel is not None:
-            call.cancel()
+        del self._calls[call.id]
+        call.close()
         call.send(meta, payload)
 
 
