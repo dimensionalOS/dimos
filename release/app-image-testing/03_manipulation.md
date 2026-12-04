@@ -256,9 +256,10 @@ The WebXR blueprint starts the xArm7 in MuJoCo and serves the teleop page over H
    Wait up to 60 s. It took 8 to 9 s. The output of a good run:
 
    ```text
-   page status=200 bytes=717
-   linked /static/teleop.css status=200 bytes=1561
-   linked /static/teleop.js status=200 bytes=26112
+   page status=200 bytes=740
+   linked /brand/tokens.css status=200 bytes=3803
+   linked /static/teleop.css status=200 bytes=1728
+   linked /static/teleop.js status=200 bytes=26027
    config status=200 session_modes=['immersive-ar', 'immersive-vr']
    RESULT ok
    2
@@ -272,7 +273,7 @@ Pass:
 - Step 2 prints `RESULT ok` twice.
 - Step 2: the count of `WebXR teleop web server started` is 1 or more. Measured: 2, one line for `https://localhost:8443/teleop` and one for the address of the VM.
 - Step 2: the count of MuJoCo windows is `1`.
-- Step 2 has `status=200` on the `page` line, on both `linked` lines and on the `config` line.
+- Step 2 has `status=200` on the `page` line, on every `linked` line and on the `config` line.
 
 Known issues:
 

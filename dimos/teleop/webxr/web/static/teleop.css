@@ -5,13 +5,9 @@
 }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: #fff;
-    color: #333;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    font-family: var(--font-body);
+    background-color: var(--color-bone);
+    color: var(--color-ink);
     height: 100vh;
     overflow: hidden;
 }
@@ -26,66 +22,69 @@ body {
     flex-direction: column;
     align-items: center;
     justify-content: center;
+    padding: 0 16px;
+    text-align: center;
     z-index: 100;
 }
 
 h1 {
-    font-size: 42px;
+    font-size: var(--text-42);
     font-weight: 600;
-    margin-bottom: 40px;
-    color: #28283b;
+    letter-spacing: var(--tracking-42);
+    margin-bottom: 12px;
 }
 
 #status {
-    font-size: 28px;
-    font-weight: 500;
-    color: #0077b6;
-    padding: 16px 32px;
-    background-color: #fff;
-    border: 2px solid #0077b6;
-    border-radius: 12px;
-    margin-bottom: 24px;
-    min-width: 300px;
-    text-align: center;
+    font-size: var(--text-21);
+    color: var(--color-neutral-700);
+    margin-bottom: 40px;
 }
 
 button {
-    padding: 20px 48px;
-    font-size: 24px;
+    min-width: 240px;
+    padding: 18px 40px;
+    font-family: inherit;
+    font-size: var(--text-21);
     font-weight: 600;
-    color: white;
-    background-color: #0077b6;
-    border: none;
-    border-radius: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-paper);
+    background-color: var(--color-cobalt);
+    border: 2px solid var(--color-cobalt);
+    border-radius: 0;
     cursor: pointer;
-    transition: background-color 0.2s;
 }
 
 button:hover {
-    background-color: #005f8a;
+    background-color: var(--color-cobalt-800);
+    border-color: var(--color-cobalt-800);
+}
+
+button:focus-visible {
+    outline: 3px solid var(--color-cobalt);
+    outline-offset: 3px;
 }
 
 button:disabled {
-    background-color: #adb5bd;
+    color: var(--color-neutral-700);
+    background-color: var(--color-mist);
+    border-color: var(--color-mist);
     cursor: not-allowed;
 }
 
 button.disconnect {
-    background-color: #6c757d;
-    margin-top: 16px;
+    color: var(--color-ink);
+    background-color: transparent;
+    border-color: var(--color-ink);
 }
 
 button.disconnect:hover {
-    background-color: #545b62;
+    color: var(--color-paper);
+    background-color: var(--color-ink);
 }
 
 #canvas {
     display: none;
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
 }
 
 .hidden {
