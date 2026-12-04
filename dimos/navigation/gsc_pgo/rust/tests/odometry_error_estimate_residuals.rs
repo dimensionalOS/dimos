@@ -96,6 +96,11 @@ fn residuals_measure_translation_and_heading_noise_apart() {
         planar: false,
         landmark_warm_start_xy_variance_scale: 0.0,
         landmark_warm_start_xy_variance_ladder: 0.0,
+        trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .odometry_error_estimate_trace_probes,
+        yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .world_position_yaw_min_spread_over_noise,
+        trace: false,
     };
     // Helmert's iteration: rescale each source by its ratio and re-solve until the ratios settle at 1
     let mut odometry = odometry;

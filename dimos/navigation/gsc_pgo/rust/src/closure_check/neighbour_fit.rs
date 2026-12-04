@@ -31,7 +31,7 @@ pub struct NeighbourFit {
     pub converged: bool,
     pub source_points: usize,
     pub target_points: usize,
-    /// The fit's structure (`connection_fit::fit_structure`), when GSC_FIT_STRUCTURE is set.
+    /// The fit's structure (`connection_fit::fit_structure`), when `Config::fit_structure_diagnostics` is on.
     pub structure: Option<crate::closure_check::connection_fit::FitStructure>,
 }
 
@@ -58,10 +58,10 @@ impl GscPgo {
         if source_cloud.is_empty() || target_cloud.is_empty() {
             return None;
         }
-        let tree = KdTree::build(&target_cloud);
+        let tree = KdTree::build(&target_cloud, search.config.kd_tree_leaf_points);
         // the clouds' surface thickness, which sets the inlier distance, as the single fit measures it
         let samples = search.config.closure_likelihood_width_samples;
-        let source_tree = KdTree::build(&source_cloud);
+        let source_tree = KdTree::build(&source_cloud, search.config.kd_tree_leaf_points);
         let thickness = [
             crate::closure_check::connection_fit::noise_and_spacing(
                 &source_cloud,
@@ -93,8 +93,11 @@ impl GscPgo {
             &params,
             None,
             search.config.closure_icp_target_resolution_m,
+            search.config.kd_tree_leaf_points,
         );
-        let structure = crate::closure_check::connection_fit::fit_structure_on()
+        let structure = search
+            .config
+            .fit_structure_diagnostics
             .then(|| {
                 let moved = crate::pointcloud::transform_cloud(
                     &source_cloud,

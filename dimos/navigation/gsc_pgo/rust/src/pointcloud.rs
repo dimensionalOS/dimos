@@ -82,7 +82,7 @@ pub struct KdTree {
     buckets: BucketTree,
 }
 
-/// Points reordered so each leaf's (<= `BUCKET`) sit together; `original[i]` is `points[i]`'s index in the input cloud.
+/// Points reordered so each leaf's (<= `Config::kd_tree_leaf_points`) sit together; `original[i]` is `points[i]`'s index in the input cloud.
 #[derive(Default)]
 struct BucketTree {
     points: Vec<[f32; 3]>,
@@ -100,22 +100,25 @@ struct BucketNode {
     end: u32,
 }
 
-/// Max points per leaf bucket: a speed knob only (the nearest neighbour found is exact at any size).
-const BUCKET: usize = 16;
-
 impl BucketTree {
-    fn build(points: &[[f32; 3]]) -> BucketTree {
+    fn build(points: &[[f32; 3]], leaf_points: usize) -> BucketTree {
         let mut indices: Vec<u32> = (0..points.len() as u32).collect();
         let mut tree = BucketTree::default();
         if !points.is_empty() {
-            tree.build_node(points, &mut indices, 0);
+            tree.build_node(points, &mut indices, 0, leaf_points);
         }
         tree.points = indices.iter().map(|&i| points[i as usize]).collect();
         tree.original = indices;
         tree
     }
     /// Build the node over indices[..], which start at `offset` in the final order; returns its index.
-    fn build_node(&mut self, points: &[[f32; 3]], indices: &mut [u32], offset: usize) -> u32 {
+    fn build_node(
+        &mut self,
+        points: &[[f32; 3]],
+        indices: &mut [u32],
+        offset: usize,
+        leaf_points: usize,
+    ) -> u32 {
         let node = self.nodes.len() as u32;
         self.nodes.push(BucketNode {
             axis: 0,
@@ -125,7 +128,7 @@ impl BucketTree {
             start: offset as u32,
             end: (offset + indices.len()) as u32,
         });
-        if indices.len() <= BUCKET {
+        if indices.len() <= leaf_points {
             return node;
         }
         // split the widest axis at its median
@@ -146,8 +149,8 @@ impl BucketTree {
         });
         let split = points[indices[mid] as usize][axis];
         let (left_half, right_half) = indices.split_at_mut(mid);
-        let left = self.build_node(points, left_half, offset);
-        let right = self.build_node(points, right_half, offset + mid);
+        let left = self.build_node(points, left_half, offset, leaf_points);
+        let right = self.build_node(points, right_half, offset + mid, leaf_points);
         let n = &mut self.nodes[node as usize];
         (n.axis, n.split, n.left, n.right) = (axis as u8, split, left, right);
         node
@@ -193,12 +196,13 @@ impl BucketTree {
 }
 
 impl KdTree {
-    pub fn build(points: &[[f32; 3]]) -> KdTree {
+    /// `leaf_points`: max points per leaf bucket (`Config::kd_tree_leaf_points`).
+    pub fn build(points: &[[f32; 3]], leaf_points: usize) -> KdTree {
         let mut tree = KdTree {
             points: points.to_vec(),
             nodes: Vec::with_capacity(points.len()),
             root: -1,
-            buckets: BucketTree::build(points),
+            buckets: BucketTree::build(points, leaf_points),
         };
         let mut indices: Vec<u32> = (0..points.len() as u32).collect();
         tree.root = tree.build_recursive(&mut indices, 0);
@@ -322,13 +326,13 @@ impl KdForest {
     pub fn points(&self) -> &[[f32; 3]] {
         &self.points
     }
-    pub fn push(&mut self, new: &[[f32; 3]]) {
+    pub fn push(&mut self, new: &[[f32; 3]], leaf_points: usize) {
         if new.is_empty() {
             return;
         }
         let first = self.points.len();
         self.points.extend_from_slice(new);
-        self.trees.push((first, KdTree::build(new)));
+        self.trees.push((first, KdTree::build(new, leaf_points)));
         while self.trees.len() >= 2 {
             let n = self.trees.len();
             let (older, newer) = (self.trees[n - 2].1.len(), self.trees[n - 1].1.len());
@@ -338,7 +342,7 @@ impl KdForest {
             self.trees.pop();
             let (start, _) = self.trees.pop().unwrap();
             self.trees
-                .push((start, KdTree::build(&self.points[start..])));
+                .push((start, KdTree::build(&self.points[start..], leaf_points)));
         }
     }
 }
@@ -397,7 +401,10 @@ mod bucket_tree_tests {
                 ]
             })
             .collect();
-        let tree = KdTree::build(&cloud);
+        let tree = KdTree::build(
+            &cloud,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+        );
         for _ in 0..2000 {
             let q = [
                 next() * 30.0 - 13.0,

@@ -68,7 +68,7 @@ pub struct ClosureSearch {
     pub(crate) surface_variance: SharedF64,
     /// Every debug dump's seconds in this search (`closure_icp_dump_dir`), left out of `TimingStats::search_s`.
     pub(crate) dump_s: Arc<std::sync::Mutex<f64>>,
-    /// Diagnostics (`connection_fit::fit_structure_on`): each fit's structure, by memo tag ("icpr" single, "xi<j>" round).
+    /// Diagnostics (`Config::fit_structure_diagnostics`): each fit's structure, by memo tag ("icpr" single, "xi<j>" round).
     pub(crate) fit_structures:
         Arc<std::sync::Mutex<Vec<(String, crate::closure_check::connection_fit::FitStructure)>>>,
     /// The keyframes' mean scan reach (m), which spaces an extension's separate source clouds.
@@ -460,7 +460,7 @@ impl ClosureSearch {
         let moved = transform_cloud(source, &icp.rotation, &icp.translation);
         let samples = self.config.closure_likelihood_width_samples;
         if !self.config.closure_likelihood_visibility {
-            let tree_points = KdTree::build(target);
+            let tree_points = KdTree::build(target, self.config.kd_tree_leaf_points);
             return connection_fit::likelihood_ratio(
                 &moved,
                 target,
@@ -469,6 +469,7 @@ impl ClosureSearch {
                 inliers,
                 samples,
                 None,
+                self.config.kd_tree_leaf_points,
             );
         }
         let views: Vec<connection_fit::RangeImage> = target_ids
@@ -491,6 +492,7 @@ impl ClosureSearch {
             inliers,
             samples,
             Some(&views),
+            self.config.kd_tree_leaf_points,
         )
     }
 

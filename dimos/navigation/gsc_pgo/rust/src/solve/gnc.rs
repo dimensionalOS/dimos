@@ -21,7 +21,6 @@ use crate::solve::landmarks::{self, LandmarkSighting, Sighting};
 use crate::solve::levenberg_marquardt::{cost_resolution, levenberg_marquardt, Pattern};
 use crate::solve::odometry_evidence::{consistent_closures, odometry_error_estimate_evidence};
 use crate::solve::residuals::{cost, cost_parts, whitened_squared, State};
-use crate::solve::solve_log::solve_log_path;
 
 /// `gnc_bent_state_handling`: LM from GNC's last state can't undo a bend from its loose rounds, so it would publish it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +70,12 @@ pub struct SolveConfig {
     /// With landmark sightings, warm-start with xy variances times this, shrunk by the ladder to the stated ones; <= 1 = off.
     pub landmark_warm_start_xy_variance_scale: f64,
     pub landmark_warm_start_xy_variance_ladder: f64,
+    /// Hutchinson probes for the noise evidence's traces (`Config::odometry_error_estimate_trace_probes`).
+    pub trace_probes: usize,
+    /// A world-position frame's yaw needs spread sd above this x noise sd (`Config::world_position_yaw_min_spread_over_noise`).
+    pub yaw_min_spread_over_noise: f64,
+    /// Keep GNC's trace (costs, stop) for the solve log (`Config::solve_log_path` set).
+    pub trace: bool,
 }
 
 pub struct Solution {
@@ -95,7 +100,7 @@ pub struct Solution {
     pub gnc_rounds: usize,
     /// Per source (xy, z, yaw, tilt, closure rotation, translation): (whitened sum of squares, redundancy).
     pub odometry_error_estimate_evidence: Option<[(f64, f64); 6]>,
-    /// How GNC reached this solution, only when `GSC_SOLVE_LOG` is set (`solve_log_path`).
+    /// How GNC reached this solution, only when `Config::solve_log_path` is set.
     pub trace: Option<SolveTrace>,
     /// Whether it started from `SolveConfig::seed_start`.
     pub seeded: bool,
@@ -351,7 +356,7 @@ fn solve_from(
         0.0
     };
     let mut sighting_weights = vec![1.0; sightings.len()];
-    let tracing = solve_log_path().is_some();
+    let tracing = config.trace;
     let initial_cost = if tracing {
         cost_parts(
             &state,
@@ -691,6 +696,7 @@ fn solve_from(
                     &unary_kept,
                     sightings,
                     &sighting_kept,
+                    config.trace_probes,
                 )
             })
             .flatten()

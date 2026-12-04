@@ -69,7 +69,7 @@ pub fn solve_with_priors(
                 )
             })
             .collect();
-        align_priors(&sensors, &chosen)
+        align_priors(&sensors, &chosen, config.yaw_min_spread_over_noise)
     };
     // map -> frame, for every frame its priors make observable
     let first: Vec<(u32, (f64, Vec3))> = frames
@@ -243,8 +243,12 @@ fn horizontal_information(covariance: &Mat3) -> Mat3 {
     ]
 }
 
-/// Weighted yaw + translation putting `points` on the priors' world positions; None while spread sd <= 2x noise sd.
-fn align_priors(points: &[Vec3], priors: &[PositionPrior]) -> Option<(f64, Vec3)> {
+/// Weighted yaw + translation putting `points` on the priors' world positions; None while spread sd <= `min_spread_over_noise` x noise sd.
+fn align_priors(
+    points: &[Vec3],
+    priors: &[PositionPrior],
+    min_spread_over_noise: f64,
+) -> Option<(f64, Vec3)> {
     let used: Vec<(Vec3, &PositionPrior, f64)> = priors
         .iter()
         .zip(points)
@@ -281,7 +285,8 @@ fn align_priors(points: &[Vec3], priors: &[PositionPrior]) -> Option<(f64, Vec3)
         spread += w * (g[0] * g[0] + g[1] * g[1]) / total;
         noise += w * (p.covariance[0][0] + p.covariance[1][1]) / total;
     }
-    if spread <= 4.0 * noise {
+    // squared ratio, as spread and noise are variances
+    if spread <= min_spread_over_noise * min_spread_over_noise * noise {
         return None;
     }
     let yaw = sxy.atan2(sxx);

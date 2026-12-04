@@ -250,6 +250,12 @@ pub struct Config {
     pub closure_icp_dump_dir: String,
     /// Max source clouds an uncertain candidate's extension fits, one more per round (0 = off); a compute budget, past it a candidate is decided at once.
     pub closure_extended_icp_max_keyframes: usize,
+    /// Least source clouds an extended candidate is budgeted (the single scan plus one); raise to always extend further.
+    pub closure_extended_icp_min_keyframes: usize,
+    /// Extension rounds: gap between consecutive rounds' placements, in same-place rulers (m), counted at most this; a fit that failed counts as it.
+    pub extension_round_landing_gap_cap_rulers: f64,
+    /// Evidence (yank units) a round adds when it lands where the last did, times 1 - gap^2; higher trusts repeat landings more.
+    pub extension_round_same_landing_score: f64,
     /// How the solve undoes GNC's looser-round bend: "rc4" warm-starts rounds and keeps the lower cost vs a from-start final solve; "gtsam" restarts every round.
     pub gnc_bent_state_handling: crate::solve::GncBentState,
     /// Closure ICP iteration cap per fit, a compute budget the deterministic job estimates cover.
@@ -288,6 +294,8 @@ pub struct Config {
     pub learned_odometry_error_estimate_from_closures: bool,
     /// Noise learner reads only kept closures that agree pairwise around raw-odometry cycles (the PCM core).
     pub odometry_error_estimate_evidence_core: bool,
+    /// Random probes estimating that evidence's trace (Hutchinson): error ~ sqrt(2 / this), compute linear in it.
+    pub odometry_error_estimate_trace_probes: usize,
     /// Recompute loop-overlap pressure every this-many-th scan (0 = never), only if the graph changed: how many scans it may lag.
     pub pressure_check_frequency: usize,
     /// Display-only `soft_pressure`: 50% where log10 loop hazard is this, 0% `soft_pressure_decades` decades below.
@@ -322,6 +330,14 @@ pub struct Config {
     pub landmark_warm_start_xy_variance_scale: f64,
     /// ...then a solve per stage, each from the last with that scale divided by this, down to the stated variances.
     pub landmark_warm_start_xy_variance_ladder: f64,
+    /// A world-position frame's yaw is fitted only once the points' spread sd passes this x their noise sd; lower fits from closer points.
+    pub world_position_yaw_min_spread_over_noise: f64,
+    /// Max points per k-d tree leaf: a speed knob only (nearest neighbours are exact at any size).
+    pub kd_tree_leaf_points: usize,
+    /// When set, one JSON line per finished solve (adopted, rejected or superseded) is appended to this file (debugging solves).
+    pub solve_log_path: String,
+    /// Record each closure fit's structure (occupied cells, residual correlogram) in the diagnostics; costs time, for studying point-error correlation.
+    pub fit_structure_diagnostics: bool,
     /// A loop_closure_event goes out once a keyframe moved past this (m) or `event_min_turn_rad`; 4 cm = the ray tracer's reform min_shift_m.
     pub event_min_shift_m: f64,
     pub event_min_turn_rad: f64,
@@ -439,6 +455,11 @@ impl Config {
             ),
         ];
         for (name, count) in [
+            (
+                "odometry_error_estimate_trace_probes",
+                self.odometry_error_estimate_trace_probes,
+            ),
+            ("kd_tree_leaf_points", self.kd_tree_leaf_points),
             ("fast_match_workers", self.fast_match_workers),
             ("sc_buffer_size", self.sc_buffer_size),
             ("verification_workers", self.verification_workers),
@@ -512,6 +533,9 @@ impl Default for Config {
             solve_speed_window_poses: 500,
             closure_icp_dump_dir: String::new(),
             closure_extended_icp_max_keyframes: 16,
+            closure_extended_icp_min_keyframes: 2,
+            extension_round_landing_gap_cap_rulers: 5.0,
+            extension_round_same_landing_score: 1.5,
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
@@ -532,6 +556,7 @@ impl Default for Config {
             closure_likelihood_width_samples: 500,
             learned_odometry_error_estimate_from_closures: true,
             odometry_error_estimate_evidence_core: true,
+            odometry_error_estimate_trace_probes: 32,
             pressure_check_frequency: 5,
             soft_pressure_half_log10_hazard: -0.5,
             soft_pressure_decades: 100.0,
@@ -550,6 +575,10 @@ impl Default for Config {
             planar_pose_graph: false,
             landmark_warm_start_xy_variance_scale: 1000.0,
             landmark_warm_start_xy_variance_ladder: 10.0,
+            world_position_yaw_min_spread_over_noise: 2.0,
+            kd_tree_leaf_points: 16,
+            solve_log_path: String::new(),
+            fit_structure_diagnostics: false,
             event_min_shift_m: 0.04,
             event_min_turn_rad: 0.004,
         }

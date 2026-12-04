@@ -154,7 +154,7 @@ impl Stack {
                 }
             }
         }
-        self.index.push(&fresh);
+        self.index.push(&fresh, search.config.kd_tree_leaf_points);
     }
 }
 
@@ -269,7 +269,7 @@ impl ClosureSearch {
             0,
             &mut || {
                 let target = self.stacked_cloud(window.iter().copied());
-                let tree = KdTree::build(&target);
+                let tree = KdTree::build(&target, self.config.kd_tree_leaf_points);
                 let icp = crate::closure_check::connection_fit::icp_thinned(
                     source,
                     &target,
@@ -285,6 +285,7 @@ impl ClosureSearch {
                     },
                     self.config.closure_icp_early_stop.then_some(&fitness_gate),
                     self.config.closure_icp_target_resolution_m,
+                    self.config.kd_tree_leaf_points,
                 );
                 let evidence = if icp.converged && fitness_gate.passes(&icp) {
                     self.likelihood_ratio(source, &target, &tree, &icp, &window, inliers)
@@ -339,7 +340,7 @@ impl ClosureSearch {
                 params,
             );
             // diagnostics: the target place's round fits only (look-alikes' tags start "la")
-            if crate::closure_check::connection_fit::fit_structure_on() && tag.starts_with("xi") {
+            if self.config.fit_structure_diagnostics && tag.starts_with("xi") {
                 let moved = transform_cloud(&source, &icp.rotation, &icp.translation);
                 if let Some(structure) = crate::closure_check::connection_fit::fit_structure(
                     &moved,
@@ -722,14 +723,16 @@ impl ClosureSearch {
             let turn = mat3::angular_distance(&previous.rotation, &current.rotation);
             let apart = ((shift.powi(2) + (self.mean_reach * turn).powi(2)).sqrt()
                 / self.config.closure_agreement_ruler_m)
-                .min(AGREEMENT_APART_CAP);
+                .min(self.config.extension_round_landing_gap_cap_rulers);
             let apart = if apart.is_finite() && icp.converged {
                 apart
             } else {
-                AGREEMENT_APART_CAP
+                self.config.extension_round_landing_gap_cap_rulers
             };
-            let (round_agreement, distance2) =
-                (AGREEMENT_NATS * (1.0 - apart * apart), apart * apart);
+            let (round_agreement, distance2) = (
+                self.config.extension_round_same_landing_score * (1.0 - apart * apart),
+                apart * apart,
+            );
             agreement += round_agreement;
             previous = current;
             diag.cloud_agreement.push(round_agreement);
@@ -783,11 +786,6 @@ impl ClosureSearch {
 
 /// Where an extension round's likelihood ratio sits in its memo entry: after the source size and `encode_icp_logged`.
 const ROUND_LIKELIHOOD_AT: usize = 1 + crate::closure_check::alignment_memo::ICP_LOGGED_LEN;
-
-/// 0.0.6's cap on the agreement gap (in rulers); a cloud that did not fit counts as this.
-const AGREEMENT_APART_CAP: f64 = 5.0;
-/// 0.0.6's agreement score per round, ln of its multiplier (nats at zero gap).
-const AGREEMENT_NATS: f64 = 1.5;
 
 /// Time of independent jobs on `width` threads: the larger of sum / width and the longest (makespan bounds, Graham 1969).
 pub(crate) fn parallel_scans(scans: &[f64], width: f64) -> f64 {
@@ -1079,7 +1077,7 @@ mod extension_tests {
 
     /// Evidence (nats, clipped at 0) of one scan fit onto a place from `seed`, with the extension's own fit code.
     fn place_evidence(scan: &[[f32; 3]], place: &[[f32; 3]], seed: &[f64; 3]) -> f64 {
-        let tree = KdTree::build(place);
+        let tree = KdTree::build(place, crate::gsc_pgo::Config::default().kd_tree_leaf_points);
         let params = IcpParams {
             max_iterations: 30,
             max_correspondence_distance: 0.3,
@@ -1091,7 +1089,14 @@ mod extension_tests {
         let moved = crate::pointcloud::transform_cloud(scan, &fit.rotation, &fit.translation);
         let samples = crate::gsc_pgo::Config::default().closure_likelihood_width_samples;
         let ratio = crate::closure_check::connection_fit::likelihood_ratio(
-            &moved, place, &tree, 10.0, 0.04, samples, None,
+            &moved,
+            place,
+            &tree,
+            10.0,
+            0.04,
+            samples,
+            None,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
         )
         .0;
         if fit.converged && ratio.is_finite() {
@@ -1255,9 +1260,12 @@ mod extension_tests {
         }
         let mut forest = KdForest::default();
         for chunk in points.chunks(173) {
-            forest.push(chunk);
+            forest.push(chunk, crate::gsc_pgo::Config::default().kd_tree_leaf_points);
         }
-        let tree = KdTree::build(&points);
+        let tree = KdTree::build(
+            &points,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+        );
         for q in points.iter().step_by(37) {
             let probe = [q[0] + 0.01, q[1] - 0.02, q[2]];
             assert_eq!(

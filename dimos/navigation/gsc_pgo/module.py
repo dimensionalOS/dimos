@@ -185,6 +185,12 @@ class PGOConfig(NativeModuleConfig):
     closure_icp_dump_dir: str = ""
     # re-check a weak match on the last 2, 4, 8, ... (up to this many) keyframes (0 = off)
     closure_extended_icp_max_keyframes: int = 16
+    # least source clouds an extended candidate is budgeted (the single scan plus one); raise to always extend further
+    closure_extended_icp_min_keyframes: int = 2
+    # extension rounds: gap between consecutive rounds' placements, in same-place rulers (m), counted at most this; a failed fit counts as it
+    extension_round_landing_gap_cap_rulers: float = 5.0
+    # evidence (yank units) a round adds when it lands where the last did, times 1 - gap^2; higher trusts repeat landings more
+    extension_round_same_landing_score: float = 1.5
     # closure likelihood ratio ignores source points no target scan saw
     closure_likelihood_visibility: bool = True
     # points per cloud the likelihood's width is measured on: error ~1.25/sqrt(this) of the spread, compute linear in it
@@ -193,6 +199,8 @@ class PGOConfig(NativeModuleConfig):
     learned_odometry_error_estimate_from_closures: bool = True
     # noise learner reads only pairwise-consistent (PCM core) kept closures
     odometry_error_estimate_evidence_core: bool = True
+    # random probes estimating that evidence's trace (Hutchinson): error ~ sqrt(2 / this), compute linear in it
+    odometry_error_estimate_trace_probes: int = 32
     # "scan_context" = place recognition proposes closures; "inputs_only" = odometry plus external inputs (landmarks seed ICP)
     closure_sources: str = "scan_context"
     # with inputs_only: run that landmark-seeded ICP closure (false = landmarks and world positions alone)
@@ -203,6 +211,14 @@ class PGOConfig(NativeModuleConfig):
     landmark_warm_start_xy_variance_scale: float = 1000.0
     # ...then xy stiffens stage by stage (scale divided by this each time) so every stage's LM converges
     landmark_warm_start_xy_variance_ladder: float = 10.0
+    # a world-position frame's yaw is fitted only once the points' spread sd passes this x their noise sd; lower fits from closer points
+    world_position_yaw_min_spread_over_noise: float = 2.0
+    # max points per k-d tree leaf: a speed knob only (nearest neighbours are exact at any size)
+    kd_tree_leaf_points: int = 16
+    # append one JSON line per finished solve (adopted, rejected or superseded) to this file, for debugging solves ("" = off)
+    solve_log_path: str = ""
+    # record each closure fit's structure (occupied cells, residual correlogram) in the diagnostics; costs time, for studying point-error correlation
+    fit_structure_diagnostics: bool = False
     # closure ICP iteration cap, a compute budget per fit
     closure_icp_max_iterations: int = 50
 

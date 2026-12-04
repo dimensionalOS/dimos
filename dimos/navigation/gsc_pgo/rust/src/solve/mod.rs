@@ -32,7 +32,6 @@ pub mod world_positions;
 pub use edges::*;
 pub use gnc::*;
 pub use odometry_evidence::consistent_closures;
-pub use solve_log::solve_log_path;
 
 pub use landmarks::LandmarkSighting;
 pub use noise::{blocks6, mat6_mul, transpose6, Mat6, Noise};

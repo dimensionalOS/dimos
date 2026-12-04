@@ -83,6 +83,9 @@ config! {
     solve_speed_window_poses: usize,
     closure_icp_dump_dir: String,
     closure_extended_icp_max_keyframes: usize,
+    closure_extended_icp_min_keyframes: usize,
+    extension_round_landing_gap_cap_rulers: f64,
+    extension_round_same_landing_score: f64,
     gnc_bent_state_handling: dimos_gsc_pgo::solve::GncBentState,
     closure_icp_max_iterations: u64,
     closure_gnc_inlier_probability: f64,
@@ -103,6 +106,7 @@ config! {
     closure_likelihood_width_samples: usize,
     learned_odometry_error_estimate_from_closures: bool,
     odometry_error_estimate_evidence_core: bool,
+    odometry_error_estimate_trace_probes: usize,
     pressure_check_frequency: usize,
     soft_pressure_half_log10_hazard: f64,
     soft_pressure_decades: f64,
@@ -125,6 +129,10 @@ config! {
     landmark_warm_start_xy_variance_scale: f64,
     // ...and each later stage's scale is the last one's divided by this, down to the stated variances
     landmark_warm_start_xy_variance_ladder: f64,
+    world_position_yaw_min_spread_over_noise: f64,
+    kd_tree_leaf_points: usize,
+    solve_log_path: String,
+    fit_structure_diagnostics: bool,
     // loop_closure_event only once a keyframe moved past this (m, default 4 cm = the ray tracer's reform min_shift_m) or turn (rad)
     event_min_shift_m: f64,
     event_min_turn_rad: f64,

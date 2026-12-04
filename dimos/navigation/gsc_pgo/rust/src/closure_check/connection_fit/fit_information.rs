@@ -112,7 +112,7 @@ pub(crate) fn fit_information(
 /// Correlation-length ladder of `fit_structure`: cells and correlogram bins at the inlier cell times 2^0 .. 2^(LADDER-1).
 pub const FIT_STRUCTURE_LADDER: usize = 5;
 
-/// Diagnostics only (GSC_FIT_STRUCTURE): occupied cells and residual correlogram per ladder step, for point-error correlation length.
+/// Diagnostics only (`Config::fit_structure_diagnostics`): occupied cells and residual correlogram per ladder step, for point-error correlation length.
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "native", derive(serde::Serialize))]
 pub struct FitStructure {
@@ -126,12 +126,6 @@ pub struct FitStructure {
 
 /// Inliers the correlogram subsamples (evenly by index; all pairs among them).
 const CORRELOGRAM_SAMPLE: usize = 512;
-
-/// Whether the fit-structure diagnostics are on (`GSC_FIT_STRUCTURE`).
-pub(crate) fn fit_structure_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GSC_FIT_STRUCTURE").is_some())
-}
 
 /// `FitStructure` of the placed `moved` points against `target`; None without inliers.
 pub(crate) fn fit_structure(
@@ -264,7 +258,10 @@ mod fit_information_tests {
     #[test]
     fn a_plane_leaves_its_slide_and_spin_loose_but_finite() {
         let target = plane(0.0);
-        let tree = KdTree::build(&target);
+        let tree = KdTree::build(
+            &target,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+        );
         // the source sits 1 cm above, offset in-plane by half a spacing, so every residual is the same gap
         let source: Vec<[f32; 3]> = plane(0.01)
             .iter()
@@ -309,7 +306,10 @@ mod fit_information_tests {
     #[test]
     fn a_corner_pins_every_translation_direction() {
         let target = corner(0.1);
-        let tree = KdTree::build(&target);
+        let tree = KdTree::build(
+            &target,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+        );
         let params = IcpParams {
             max_iterations: 1,
             max_correspondence_distance: 1.0,
@@ -365,7 +365,10 @@ mod fit_information_tests {
                 })
             })
             .collect();
-        let tree = KdTree::build(&target);
+        let tree = KdTree::build(
+            &target,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+        );
         let params = IcpParams {
             max_iterations: 1,
             max_correspondence_distance: 1.0,
@@ -427,7 +430,10 @@ mod fit_information_tests {
     #[test]
     fn the_closure_covariance_never_drops_below_the_grid_floor() {
         let target = corner(0.1);
-        let tree = KdTree::build(&target);
+        let tree = KdTree::build(
+            &target,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+        );
         let params = IcpParams {
             max_iterations: 1,
             max_correspondence_distance: 1.0,

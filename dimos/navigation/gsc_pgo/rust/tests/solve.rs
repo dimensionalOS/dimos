@@ -91,6 +91,11 @@ fn a_true_closure_closes_the_drift_and_a_false_one_is_rejected() {
             planar: false,
             landmark_warm_start_xy_variance_scale: 0.0,
             landmark_warm_start_xy_variance_ladder: 0.0,
+            trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
+                .odometry_error_estimate_trace_probes,
+            yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
+                .world_position_yaw_min_spread_over_noise,
+            trace: false,
         },
     );
     assert_eq!(solution.closure_weights, vec![1.0, 0.0]);
@@ -155,6 +160,11 @@ fn relative_covariance_of_a_chain_is_its_odometry_error_estimate() {
         planar: false,
         landmark_warm_start_xy_variance_scale: 0.0,
         landmark_warm_start_xy_variance_ladder: 0.0,
+        trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .odometry_error_estimate_trace_probes,
+        yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .world_position_yaw_min_spread_over_noise,
+        trace: false,
     };
     let solution = solve(&rotations, &positions, &free, &odometry, &[], &config);
     assert_eq!(solution.relative_position_covariance.len(), n);
@@ -264,6 +274,11 @@ fn look_alike_square() -> (Vec<f64>, f64, f64) {
             planar: false,
             landmark_warm_start_xy_variance_scale: 0.0,
             landmark_warm_start_xy_variance_ladder: 0.0,
+            trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
+                .odometry_error_estimate_trace_probes,
+            yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
+                .world_position_yaw_min_spread_over_noise,
+            trace: false,
         },
     );
     let gap = |positions: &[Vec3]| mat3::norm(&mat3::sub(&positions[4 * SIDE], &positions[0]));
@@ -358,6 +373,11 @@ fn closures_agree_around_a_drifting_cycle() {
         planar: false,
         landmark_warm_start_xy_variance_scale: 0.0,
         landmark_warm_start_xy_variance_ladder: 0.0,
+        trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .odometry_error_estimate_trace_probes,
+        yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .world_position_yaw_min_spread_over_noise,
+        trace: false,
     };
     assert_eq!(
         consistent_closures(&closures, &odometry, &config),

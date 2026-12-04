@@ -93,6 +93,11 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
             .landmark_warm_start_xy_variance_scale,
         landmark_warm_start_xy_variance_ladder: dimos_gsc_pgo::gsc_pgo::Config::default()
             .landmark_warm_start_xy_variance_ladder,
+        trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .odometry_error_estimate_trace_probes,
+        yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .world_position_yaw_min_spread_over_noise,
+        trace: false,
     };
     let solution = solve_with_priors(
         &rotations,
@@ -196,6 +201,11 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
             .landmark_warm_start_xy_variance_scale,
         landmark_warm_start_xy_variance_ladder: dimos_gsc_pgo::gsc_pgo::Config::default()
             .landmark_warm_start_xy_variance_ladder,
+        trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .odometry_error_estimate_trace_probes,
+        yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
+            .world_position_yaw_min_spread_over_noise,
+        trace: false,
     };
     let solution = solve_with_priors(
         &rotations,
@@ -357,6 +367,11 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
             landmark_warm_start_xy_variance_scale: scale,
             landmark_warm_start_xy_variance_ladder: dimos_gsc_pgo::gsc_pgo::Config::default()
                 .landmark_warm_start_xy_variance_ladder,
+            trace_probes: dimos_gsc_pgo::gsc_pgo::Config::default()
+                .odometry_error_estimate_trace_probes,
+            yaw_min_spread_over_noise: dimos_gsc_pgo::gsc_pgo::Config::default()
+                .world_position_yaw_min_spread_over_noise,
+            trace: false,
         };
         let free: Vec<bool> = (0..steps).map(|k| k > 0).collect();
         let solution = solve_with_priors(

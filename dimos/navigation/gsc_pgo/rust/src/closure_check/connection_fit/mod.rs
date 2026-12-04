@@ -16,7 +16,7 @@
 
 use fit_information::fit_information;
 pub(crate) use fit_information::{
-    closure_noise, fit_structure, fit_structure_on, quantization_floor, weakest_translation_sd,
+    closure_noise, fit_structure, quantization_floor, weakest_translation_sd,
 };
 pub use fit_information::{FitStructure, FIT_STRUCTURE_LADDER};
 pub(crate) use likelihood::least_spread_direction;
@@ -348,7 +348,7 @@ fn normal_at(
     })
 }
 
-/// `icp_with_early_stop` against `target` voxelized at `resolution` (0 = full), fitness re-measured on the full `tree`.
+/// `icp_with_early_stop` against `target` voxelized at `resolution` (0 = full, else a tree with `leaf_points`), fitness re-measured on the full `tree`.
 #[allow(clippy::too_many_arguments)]
 pub fn icp_thinned(
     source: &[[f32; 3]],
@@ -359,6 +359,7 @@ pub fn icp_thinned(
     params: &IcpParams,
     fitness_gate: Option<&FitnessGate>,
     resolution: f64,
+    leaf_points: usize,
 ) -> IcpResult {
     if resolution <= 0.0 {
         return icp_with_early_stop(
@@ -372,7 +373,7 @@ pub fn icp_thinned(
         );
     }
     let thin = crate::pointcloud::voxel_downsample(target, resolution);
-    let thin_tree = crate::pointcloud::KdTree::build(&thin);
+    let thin_tree = crate::pointcloud::KdTree::build(&thin, leaf_points);
     let mut result = icp_with_early_stop(
         source,
         &thin,
@@ -660,7 +661,10 @@ mod fitness_gate_tests {
         assert_eq!(independent_inliers(points.iter(), 0.1f64.powi(2)), 3);
         // fit_quality counts only the overlapping ones: half the source is far from the target
         let target: Vec<[f32; 3]> = points.to_vec();
-        let tree = KdTree::build(&target);
+        let tree = KdTree::build(
+            &target,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+        );
         let source: Vec<[f32; 3]> = points
             .iter()
             .copied()
@@ -719,7 +723,10 @@ mod coarse_to_fine_tests {
     #[test]
     fn coarse_to_fine_pairing_is_not_held_off_by_unmatched_clutter() {
         let target = corner(0.05, 6.0, 99);
-        let tree = crate::pointcloud::KdTree::build(&target);
+        let tree = crate::pointcloud::KdTree::build(
+            &target,
+            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+        );
         let mut source = corner(0.08, 6.0, 7);
         source.extend(clutter([0.9, 0.7], 0.8, 0.04));
         source.extend(clutter([2.6, 0.5], 0.6, 0.04));

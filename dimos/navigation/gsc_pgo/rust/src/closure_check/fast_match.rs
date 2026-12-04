@@ -49,7 +49,7 @@ impl ClosureSearch {
                     target_idx.saturating_sub(half_range)
                         ..=(target_idx + half_range).min(self.key_poses.len() - 1),
                 );
-                let target_tree = KdTree::build(&target_cloud);
+                let target_tree = KdTree::build(&target_cloud, self.config.kd_tree_leaf_points);
                 built_s.set(built_s.get() + started.elapsed().as_secs_f64());
                 (source.clone(), target_cloud, target_tree)
             })
@@ -102,7 +102,7 @@ impl ClosureSearch {
         let thickness = memo("pn", &mut || {
             let (source_cloud, target_cloud, target_tree) = clouds();
             let samples = self.config.closure_likelihood_width_samples;
-            let source_tree = KdTree::build(source_cloud);
+            let source_tree = KdTree::build(source_cloud, self.config.kd_tree_leaf_points);
             vec![
                 noise_and_spacing(source_cloud, &source_tree, samples).0,
                 noise_and_spacing(target_cloud, target_tree, samples).0,
@@ -134,12 +134,13 @@ impl ClosureSearch {
                         },
                         self.config.closure_icp_early_stop.then_some(&fitness_gate),
                         self.config.closure_icp_target_resolution_m,
+                        self.config.kd_tree_leaf_points,
                     ),
                 )
             },
         ));
         // diagnostics: the single fit's structure (`connection_fit::fit_structure`), full target, the fit's own gates
-        if crate::closure_check::connection_fit::fit_structure_on() {
+        if self.config.fit_structure_diagnostics {
             let (source_cloud, target_cloud, target_tree) = clouds();
             let moved =
                 crate::pointcloud::transform_cloud(source_cloud, &icp.rotation, &icp.translation);
@@ -328,14 +329,15 @@ impl ClosureSearch {
             self.config.barely_fail_uncertainty_range,
             self.config.barely_pass_uncertainty_range,
         );
-        // clouds of this scan's evidence it takes to reach the range's top (at least 2; no evidence: as far as allowed)
+        // clouds of this scan's evidence it takes to reach the range's top (at least the min; no evidence: as far as allowed)
         let clouds = if evidence > 0.0 {
             (single_required * high / evidence).ceil()
         } else {
             f64::INFINITY
         };
-        diag.extension_budget =
-            (clouds.max(2.0) as usize).min(self.config.closure_extended_icp_max_keyframes);
+        diag.extension_budget = (clouds.max(self.config.closure_extended_icp_min_keyframes as f64)
+            as usize)
+            .min(self.config.closure_extended_icp_max_keyframes);
         diag.required_confidence = 1.0 - (-single_required).exp();
         // each cloud adds about the single scan's evidence: one that can't reach its bar at full stack is decided now
         let reachable = !self.config.closure_extension_skip_unreachable

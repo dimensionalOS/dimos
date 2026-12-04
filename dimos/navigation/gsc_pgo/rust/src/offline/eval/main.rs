@@ -48,18 +48,6 @@ fn advance_latest<'a>(odoms: &'a [OdomRow], ts: f64, cursor: &mut usize) -> Opti
 
 fn run() -> Result<(), String> {
     let args = parse_args()?;
-    // every adopted solve's record (`solve_log_path`) goes next to the output unless GSC_SOLVE_LOG names a file
-    if std::env::var_os("GSC_SOLVE_LOG").is_none() {
-        let path = args.output.with_file_name("solve.jsonl");
-        // solve lines are appended, so a previous run's file must go; a missing one is the normal case
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("remove {path:?}: {e}")),
-        }
-        std::env::set_var("GSC_SOLVE_LOG", path);
-    }
-
     let connection =
         Connection::open_with_flags(&args.db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("open {:?}: {e}", args.db))?;
@@ -131,6 +119,17 @@ fn run() -> Result<(), String> {
     let mut pgo_config = config.pgo.clone();
     if args.icp_cache.is_some() {
         pgo_config.closure_icp_dump_dir.clear();
+    }
+    // every finished solve's record goes next to the output unless the config's solve_log_path names a file
+    if pgo_config.solve_log_path.is_empty() {
+        let path = args.output.with_file_name("solve.jsonl");
+        // solve lines are appended, so a previous run's file must go; a missing one is the normal case
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("remove {path:?}: {e}")),
+        }
+        pgo_config.solve_log_path = path.to_string_lossy().into_owned();
     }
     // the rayon pool ICP and the solver's factorization run on, as the module builds it (`worker_threads`)
     if let Err(e) = rayon::ThreadPoolBuilder::new()

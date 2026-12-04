@@ -28,10 +28,6 @@ struct Chain {
 }
 
 fn main() {
-    // the solve's trace (GNC iterations) is only kept when GSC_SOLVE_LOG is set
-    if std::env::var_os("GSC_SOLVE_LOG").is_none() {
-        std::env::set_var("GSC_SOLVE_LOG", "/dev/null");
-    }
     let args: Vec<String> = std::env::args().collect();
     let run = std::path::Path::new(&args[1]);
     let step: usize = args.get(2).map_or(1, |s| s.parse().unwrap());
@@ -166,6 +162,10 @@ fn main() {
                 landmark_warm_start_xy_variance_scale: config.landmark_warm_start_xy_variance_scale,
                 landmark_warm_start_xy_variance_ladder: config
                     .landmark_warm_start_xy_variance_ladder,
+                trace_probes: config.odometry_error_estimate_trace_probes,
+                yaw_min_spread_over_noise: config.world_position_yaw_min_spread_over_noise,
+                // the solve's trace (GNC stop, costs) is what this harness reads
+                trace: true,
             };
             let started = std::time::Instant::now();
             let solution = solve(

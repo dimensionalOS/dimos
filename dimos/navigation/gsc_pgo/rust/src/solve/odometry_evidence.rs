@@ -45,6 +45,7 @@ pub(crate) fn odometry_error_estimate_evidence(
     unary_weights: &[f64],
     sightings: &[Sighting],
     sighting_weights: &[f64],
+    probes: usize,
 ) -> Option<[(f64, f64); 6]> {
     let size = pattern.size;
     let factor = |cw: &[f64], uw: &[f64], sw: &[f64]| {
@@ -81,13 +82,12 @@ pub(crate) fn odometry_error_estimate_evidence(
         }
     };
     // r_c = tr(K_c D K_c^T), D = N_odo^-1 - N^-1 (eigenvalues in [0, 1]): ±1 probes estimate it to ~sqrt(2 r_c / probes)
-    const PROBES: usize = 32;
     for (source, source_evidence) in evidence.iter_mut().enumerate().take(ODOMETRY_SOURCES) {
         let rows: Vec<(usize, usize)> = (0..odometry.len())
             .flat_map(|e| (0..6).map(move |k| (e, k)))
             .filter(|&(_, k)| RESIDUAL_SOURCE[k] == source)
             .collect();
-        for probe in 0..PROBES {
+        for probe in 0..probes {
             // u = K_c^T w
             let mut u = Mat::<f64>::zeros(size, 1);
             for (index, &(e, k)) in rows.iter().enumerate() {
@@ -125,7 +125,7 @@ pub(crate) fn odometry_error_estimate_evidence(
                 }
                 estimate += weight * jy;
             }
-            source_evidence.1 += estimate / PROBES as f64;
+            source_evidence.1 += estimate / probes as f64;
         }
     }
     // closure rotation/translation as two more sources (redundancy tr(I - K N^-1 K^T), same probes)
@@ -152,7 +152,7 @@ pub(crate) fn odometry_error_estimate_evidence(
             let (i, .., divisor) = closure_linear[c];
             (closure_weights[i] / divisor[k]).sqrt()
         };
-        for probe in 0..PROBES {
+        for probe in 0..probes {
             let mut u = Mat::<f64>::zeros(size, 1);
             let mut norm = 0.0;
             for (index, &(c, k)) in rows.iter().enumerate() {
@@ -187,7 +187,7 @@ pub(crate) fn odometry_error_estimate_evidence(
                 }
                 projected += weight * jy;
             }
-            evidence[ODOMETRY_SOURCES + group].1 += (norm - projected) / PROBES as f64;
+            evidence[ODOMETRY_SOURCES + group].1 += (norm - projected) / probes as f64;
         }
     }
     Some(evidence)

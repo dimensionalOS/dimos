@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `GSC_SOLVE_LOG`: one JSON line per finished solve (adopted, rejected or superseded).
+//! `Config::solve_log_path`: one JSON line per finished solve (adopted, rejected or superseded).
 
 use crate::gsc_pgo::GscPgo;
 use crate::solve::adoption::FinishedSolve;
@@ -56,7 +56,7 @@ fn json_number(value: f64) -> String {
 }
 
 impl GscPgo {
-    /// One `GSC_SOLVE_LOG` line for an adopted solve (`solve_log_path`).
+    /// One solve-log line for an adopted solve (`Config::solve_log_path`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn log_solve(
         &self,
@@ -112,9 +112,9 @@ impl GscPgo {
             histogram,
             json_number(largest_move),
         );
-        append_solve_log(&line);
+        self.append_solve_log(&line);
     }
-    /// A `GSC_SOLVE_LOG` line for a solve not adopted (LM did not converge), with why and the previous final cost.
+    /// A solve-log line for a solve not adopted (LM did not converge), with why and the previous final cost.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn log_rejected_solve(
         &self,
@@ -132,7 +132,7 @@ impl GscPgo {
             json_number(solution.error),
             json_number(previous_error),
         );
-        append_solve_log(&line);
+        self.append_solve_log(&line);
     }
     /// The fields every solve log line has: dispatch/finish times, schedule in scans, closures and the GNC's path.
     fn solve_fields(
@@ -183,7 +183,7 @@ impl GscPgo {
 }
 
 impl GscPgo {
-    /// A `GSC_SOLVE_LOG` line for a finished solve a newer one replaced before the merge took it.
+    /// A solve-log line for a finished solve a newer one replaced before the merge took it.
     pub(crate) fn log_superseded_solve(&self, finished: &FinishedSolve) {
         let Some(dispatched) = &finished.dispatched else {
             return;
@@ -199,32 +199,22 @@ impl GscPgo {
             ),
             finished.arrived_keyframes,
         );
-        append_solve_log(&line);
+        self.append_solve_log(&line);
     }
-}
-
-/// Append one line to the `GSC_SOLVE_LOG` file.
-fn append_solve_log(line: &str) {
-    let Some(path) = solve_log_path() else {
-        return;
-    };
-    use std::io::Write;
-    let written = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|mut file| file.write_all(line.as_bytes()));
-    if let Err(error) = written {
-        eprintln!(
-            "gsc_pgo: could not append to GSC_SOLVE_LOG {}: {error}",
-            path.display()
-        );
+    /// Append one line to the `Config::solve_log_path` file (none set: nothing).
+    fn append_solve_log(&self, line: &str) {
+        let path = &self.config.solve_log_path;
+        if path.is_empty() {
+            return;
+        }
+        use std::io::Write;
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(line.as_bytes()));
+        if let Err(error) = written {
+            eprintln!("gsc_pgo: could not append to solve log {path}: {error}");
+        }
     }
-}
-
-/// `GSC_SOLVE_LOG=<path>`: one JSON line per adopted solve (`GscPgo::apply_solve`); read once, unset costs nothing.
-pub fn solve_log_path() -> Option<&'static std::path::Path> {
-    static PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-    PATH.get_or_init(|| std::env::var_os("GSC_SOLVE_LOG").map(std::path::PathBuf::from))
-        .as_deref()
 }

@@ -170,11 +170,12 @@ pub fn likelihood_ratio(
     inlier_squared_distance: f64,
     samples: usize,
     visible: Option<&[RangeImage]>,
+    leaf_points: usize,
 ) -> (f64, usize, f64) {
     if source.len() < 3 || target.len() < 3 {
         return (f64::NEG_INFINITY, 0, f64::NAN);
     }
-    let source_tree = KdTree::build(source);
+    let source_tree = KdTree::build(source, leaf_points);
     let (source_noise, source_gap) = noise_and_spacing(source, &source_tree, samples);
     let (target_noise, target_gap) = noise_and_spacing(target, target_tree, samples);
     let magnitude = (source

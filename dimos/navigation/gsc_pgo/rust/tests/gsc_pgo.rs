@@ -90,7 +90,10 @@ fn icp_recovers_known_transform() {
     let result = icp(
         &source,
         &target,
-        &KdTree::build(&target),
+        &KdTree::build(
+            &target,
+            dimos_gsc_pgo::gsc_pgo::Config::default().kd_tree_leaf_points,
+        ),
         &mat3::identity(),
         &[0.0; 3],
         &IcpParams {

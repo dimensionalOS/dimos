@@ -23,7 +23,7 @@ use crate::mat3;
 use crate::solve::edges::{closure_edges, odometry_edges, pass_grouped};
 use crate::solve::gnc::{solve, Solution, SolveConfig};
 use crate::solve::landmarks::LandmarkSighting;
-use crate::solve::solve_log::{solve_log_path, wall_time};
+use crate::solve::solve_log::wall_time;
 use crate::solve::world_positions::{solve_with_priors, PositionPrior};
 
 // ---- the pose graph GSC keeps, re-solved on a background thread whenever closures arrive ----
@@ -37,7 +37,7 @@ pub(crate) struct Solving {
     pub(crate) rejected: usize,
     pub(crate) previous_gnc_rounds: usize,
     pub(crate) schedule: SolveSchedule,
-    /// What the solve was handed, only when `GSC_SOLVE_LOG` is set.
+    /// What the solve was handed, only when `Config::solve_log_path` is set.
     pub(crate) dispatched: Option<SolveDispatch>,
 }
 
@@ -325,6 +325,9 @@ impl GscPgo {
             planar: config.planar_pose_graph,
             landmark_warm_start_xy_variance_scale: config.landmark_warm_start_xy_variance_scale,
             landmark_warm_start_xy_variance_ladder: config.landmark_warm_start_xy_variance_ladder,
+            trace_probes: config.odometry_error_estimate_trace_probes,
+            yaw_min_spread_over_noise: config.world_position_yaw_min_spread_over_noise,
+            trace: !config.solve_log_path.is_empty(),
         };
         let (solve_config_learned_evidence, prior_count, sighting_count) =
             (solve_config.learned_evidence, priors.len(), sightings.len());
@@ -390,7 +393,7 @@ impl GscPgo {
         self.landmark_sightings_dispatched = self.landmark_sightings.len();
         self.landmark_sighting_replaced = false;
         self.evidence_solve_due = false;
-        let dispatched = solve_log_path().map(|_| SolveDispatch {
+        let dispatched = (!self.config.solve_log_path.is_empty()).then(|| SolveDispatch {
             keyframe_time: self.key_poses.fixed(n - 1).time,
             wall_time: wall_time(),
             closures: self.closures_dispatched,
