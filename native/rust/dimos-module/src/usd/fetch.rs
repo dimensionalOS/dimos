@@ -121,7 +121,8 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
-            reask_interval: None,
+            // The interval Jeff's usd-hardware-compose crate used; a ready module also announces itself.
+            reask_interval: Some(Duration::from_secs(1)),
             usd_uris: vec![wire::HARDWARE_USD.to_string()],
             fetch_referenced_files: false,
             root_namespace: None,
@@ -472,9 +473,9 @@ async fn ask<T: Transport>(
         let (wanted, reask_interval) = (live.wanted(&namespace), live.options.reask_interval);
         drop(live);
         for uri in wanted {
-            // Held until the module subscribes, as a put before zenoh routes it is lost; a module up but not ready announces later.
+            // A request sent before the module subscribes is lost, so it is asked again every reask_interval until answered.
             if let Err(error) = transport
-                .publish_once_heard(&request_channel, wire::encode_request(&uri))
+                .publish(&request_channel, wire::encode_request(&uri))
                 .await
             {
                 tracing::warn!(namespace, uri, %error, "Could not ask a HardwareModule for a file.");
