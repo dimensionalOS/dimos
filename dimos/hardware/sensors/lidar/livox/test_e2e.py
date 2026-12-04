@@ -290,7 +290,7 @@ def test_real_capture_replay_publishes_streams(spawn: Spawner) -> None:
     pcap = get_data("mid360_shake_stairs/mid360_shake_stairs.pcap")
     config = Mid360Config(
         pcap=str(pcap),
-        replay_rate=1.0,
+        replay_rate=None,
         multicast_ip=None,
         point_format="full",
     )
