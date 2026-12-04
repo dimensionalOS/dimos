@@ -48,6 +48,7 @@ from dimos.control.task import (
     JointCommandOutput,
     ResourceClaim,
 )
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.service.spec import BaseConfig
@@ -57,6 +58,7 @@ from dimos.robot.unitree.g1.control_safety import (
     check_joint_velocities,
 )
 from dimos.robot.unitree.g1.jetson_clocks import require_jetson_clocks
+from dimos.robot.unitree.g1.sonic_arm_teleop import sonic_arm_teleop
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
 from dimos.teleop.webxr.controller_types import Buttons
 from dimos.utils.logging_config import setup_logger
@@ -69,6 +71,7 @@ _ARM_REFERENCE_VELOCITY_LIMIT = 1.0
 
 class G1SonicWBCTaskConfig(BaseConfig):
     webxr_enabled: bool = False
+    controller_teleop_enabled: bool = False
     encoder_onnx: Path = Field(
         default_factory=lambda: sonic_model_directory() / "sonic_v1_1/model_encoder.onnx"
     )
@@ -115,6 +118,9 @@ class G1SonicWBCTask(BaseControlTask):
         self.config = config
         if config.webxr_enabled and not math.isclose(config.tick_rate / config.decimation, 50.0):
             raise ValueError("SONIC WebXR references require a 50 Hz policy loop")
+        if config.webxr_enabled and config.controller_teleop_enabled:
+            raise ValueError("Choose full-body tracking or controller arm references")
+        self._arm_teleop = sonic_arm_teleop() if config.controller_teleop_enabled else None
         self._webxr = WebXRReference() if config.webxr_enabled else None
         self._connection = connection
         self._priority = priority
@@ -274,6 +280,13 @@ class G1SonicWBCTask(BaseControlTask):
                 check_joint_velocities(
                     self._cached_dq_29.tolist(), self.config.joint_velocity_limit
                 )
+                if (
+                    self._arm_teleop is not None
+                    and self._control_state is SonicControlState.CONTROL
+                ):
+                    reference = self._arm_teleop.compute(state)
+                    if reference is not None and reference.positions is not None:
+                        self.set_upper_body(reference.positions)
                 targets = self._compute_policy(state.t_now, imu)
                 if not self._connection.ready_for_control():
                     raise G1ControlError("SONIC feedback expired during inference")
@@ -728,6 +741,9 @@ class G1SonicWBCTask(BaseControlTask):
             self._cmd[:] = 0.0
             self._last_cmd_time = 0.0
         self._policy.reset()
+        if self._arm_teleop is not None:
+            self._arm_teleop.set_estop(True)
+            self._arm_teleop.set_estop(False)
         if self._webxr is not None:
             self._webxr.reset()
         self._arm_reference = self._default_29[15:].copy()
@@ -746,9 +762,15 @@ class G1SonicWBCTask(BaseControlTask):
             if self._webxr is not None:
                 self._webxr.body(snapshot, time.perf_counter())
 
+    def on_left_cartesian_command(self, pose: PoseStamped, t_now: float) -> None:
+        if self._arm_teleop is not None:
+            self._arm_teleop.on_left_cartesian_command(pose, t_now)
+
+    def on_right_cartesian_command(self, pose: PoseStamped, t_now: float) -> None:
+        if self._arm_teleop is not None:
+            self._arm_teleop.on_right_cartesian_command(pose, t_now)
+
     def on_teleop_buttons(self, buttons: Buttons, t_now: float) -> None:
-        if self._webxr is None:
-            return
         # Suppress further targets; the connection deadman applies damping.
         if all(
             (
@@ -761,6 +783,10 @@ class G1SonicWBCTask(BaseControlTask):
             self.set_estop(True)
             return
         with self._control_lock:
+            if self._arm_teleop is not None and self._control_state is SonicControlState.CONTROL:
+                self._arm_teleop.on_teleop_buttons(buttons, t_now)
+            if self._webxr is None:
+                return
             self._webxr.buttons(
                 buttons,
                 time.perf_counter(),

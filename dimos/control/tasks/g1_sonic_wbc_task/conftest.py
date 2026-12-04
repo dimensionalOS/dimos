@@ -42,6 +42,8 @@ def task(mocker, tmp_path, clock_check, request):
     source = ConnectionSource(
         G1WholeBodyConnectionConfig(), ["position_command"], ["joint_state", "imu"], 60.0
     )
+    settings = getattr(request, "param", False)
+    settings = {"webxr_enabled": settings} if isinstance(settings, bool) else settings
     task = G1SonicWBCTask(
         "sonic",
         G1SonicWBCTaskConfig(
@@ -49,7 +51,7 @@ def task(mocker, tmp_path, clock_check, request):
             decoder_onnx=model,
             planner_onnx=model,
             simulation=True,
-            webxr_enabled=getattr(request, "param", False),
+            **settings,
             auto_dry_run=False,
         ),
         source,

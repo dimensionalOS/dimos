@@ -18,6 +18,8 @@ TASK_FACTORIES = {
 
 TASK_CONSUMES: dict[str, dict[str, tuple[str, str]]] = {
     "g1_sonic_wbc": {
+        "left_cartesian_command": ("on_left_cartesian_command", "broadcast"),
+        "right_cartesian_command": ("on_right_cartesian_command", "broadcast"),
         "body_tracking": ("on_body_tracking", "broadcast"),
         "teleop_buttons": ("on_teleop_buttons", "broadcast"),
         "twist_command": ("on_twist_command", "broadcast"),

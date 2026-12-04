@@ -20,6 +20,7 @@ import pytest
 from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS
 from dimos.control.sonic.webxr._test_helpers import body_snapshot
 from dimos.control.task import CoordinatorState, SensorStateSnapshot
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -413,3 +414,25 @@ def test_policy_targets_respect_connection_joint_limits(task):
     assert result[5] == pytest.approx(-0.2618)
     assert result[:4] == pytest.approx(targets[:4])
     assert task.fault_reason is None
+
+
+@pytest.mark.parametrize("task", [{"controller_teleop_enabled": True}], indirect=True)
+def test_controller_ik_changes_only_sonics_arm_reference_and_clutches_on_release(task):
+    _arm(task)
+    buttons = Buttons()
+    buttons.left_grip = buttons.right_grip = True
+    task.on_teleop_buttons(buttons, 3.02)
+    task.on_left_cartesian_command(PoseStamped(position=Vector3(0, 0.3, 1)), 3.02)
+    task.on_right_cartesian_command(PoseStamped(position=Vector3(0, -0.3, 1)), 3.02)
+    _step(task, 3.04)
+    before = task._arm_reference.copy()
+    task.on_left_cartesian_command(PoseStamped(position=Vector3(0.03, 0.3, 1)), 3.06)
+    output = _step(task, 3.06)
+    assert output == pytest.approx([0.1] * 29)
+    assert np.linalg.norm(task._arm_reference - before) > 1e-5
+    task._policy.set_upper_body.assert_called()
+    after = task._arm_reference.copy()
+    task.on_teleop_buttons(Buttons(), 3.08)
+    task.on_left_cartesian_command(PoseStamped(position=Vector3(0.3, 0.3, 1)), 3.08)
+    _step(task, 3.10)
+    np.testing.assert_array_equal(task._arm_reference, after)
