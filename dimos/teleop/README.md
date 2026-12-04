@@ -20,7 +20,7 @@ TeleopModule (WebXR or Phone)
 PoseStamped / TwistStamped / Buttons outputs
 ```
 
-Each teleop module embeds a `FastAPIServer` (FastAPI + uvicorn) that:
+Each teleop module embeds a `TeleopWebServer` (FastAPI + uvicorn) that:
 - Serves the teleop web app at `/teleop`
 - Accepts WebSocket connections at `/ws`
 - Handles SSL certificate generation for HTTPS (required by mobile sensor APIs)
@@ -94,7 +94,8 @@ teleop/
 │   ├── recorder.py              # Generic SQLite recorder (writes .db + report_<ts>.json on stop)
 │   ├── report.py                # generate_report(db_path) — read .db, emit report_<ts>.json
 │   ├── stream_stats.py          # LiveStreamStats + pcts (shared latency/jitter math)
-│   └── video_stats.py           # VideoStats msg + loss_pct (operator-reported video health)
+│   ├── video_stats.py           # VideoStats msg + loss_pct (operator-reported video health)
+│   └── web_server.py            # TeleopWebServer (HTTPS server of the WebXR and phone modules)
 └── blueprints.py                # Module blueprints for easy instantiation
 ```
 

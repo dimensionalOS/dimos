@@ -24,7 +24,7 @@ from dimos.core.global_config import global_config
 from dimos.utils.generic import connect_host, get_local_ips
 
 
-class FastAPIServer:
+class TeleopWebServer:
     """The HTTPS server the phone and WebXR teleop modules put their routes on."""
 
     def __init__(self, port: int, host: str | None = None) -> None:

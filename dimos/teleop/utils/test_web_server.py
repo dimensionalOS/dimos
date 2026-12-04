@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dimos.web.fastapi_server import FastAPIServer
+from dimos.teleop.utils.web_server import TeleopWebServer
 
 
 @pytest.mark.parametrize(
@@ -51,7 +51,7 @@ def test_browser_urls_respect_bind_address_and_include_page(host, expected, mock
             ],
         },
     )
-    server = FastAPIServer(host=host, port=9443)
+    server = TeleopWebServer(host=host, port=9443)
 
     assert server.get_urls("/teleop", ssl=True) == [
         f"https://{address}:9443/teleop" for address in expected
