@@ -74,6 +74,7 @@ class FakeWorld:
         return "obstacle-1"
 
     def remove_obstacle(self, obstacle_id):
+        self.attached.discard(obstacle_id)
         return True
 
     def update_obstacle(self, obstacle):
@@ -88,10 +89,6 @@ class FakeWorld:
 
     def attach_obstacle(self, obstacle_id, link, touch_links=()):
         self.attached.add(obstacle_id)
-        return True
-
-    def detach_obstacle(self, obstacle_id):
-        self.attached.discard(obstacle_id)
         return True
 
     def attached_obstacles(self):
@@ -347,11 +344,10 @@ def test_world_monitor_draws_a_carried_obstacle_where_the_robot_has_it() -> None
     monitor.update_visualization_state()
     assert drawn() == ["held"]
 
-    # Left where it is: drawn there once, then no longer followed.
-    assert monitor.detach_obstacle("held")
-    assert drawn() == ["held", "held"]
+    # Removed: no longer followed.
+    assert monitor.remove_obstacle("held")
     monitor.update_visualization_state()
-    assert drawn() == ["held", "held"]
+    assert drawn() == ["held"]
 
 
 def test_obstacle_monitor_routes_mutations_through_parent_world_monitor(

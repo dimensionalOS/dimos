@@ -153,14 +153,6 @@ class WorldMonitor:
         with self._lock:
             return self._world.attach_obstacle(obstacle_id, link, touch_links)
 
-    def detach_obstacle(self, obstacle_id: str) -> bool:
-        """Leave an attached obstacle where it is now, static again."""
-        with self._lock:
-            detached = self._world.detach_obstacle(obstacle_id)
-            if detached:
-                self._show_obstacle_pose(obstacle_id)
-            return detached
-
     def _show_obstacle_pose(self, obstacle_id: str) -> None:
         """Draw an obstacle where the world has it now; call under ``self._lock``."""
         if self._visualization is None:

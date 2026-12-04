@@ -95,10 +95,6 @@ class WorldSpec(Protocol):
         """
         ...
 
-    def detach_obstacle(self, obstacle_id: str) -> bool:
-        """Leave an attached obstacle where it is. Returns True if detached."""
-        ...
-
     def attached_obstacles(self) -> set[str]:
         """The ids of the obstacles a robot link carries."""
         ...

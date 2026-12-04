@@ -206,9 +206,8 @@ class FakeScene:
         self.geometry_shapes: dict[str, object] = {}
         self.collision_settings: dict[tuple[str, str], bool] = {}
         self.attached: dict[str, tuple[str, list[str]]] = {}
-        # The joint positions at attach and detach: RoboPlan places the object there.
+        # The joint positions at attach: RoboPlan places the object there.
         self.attached_at: dict[str, np.ndarray] = {}
-        self.detached_at: dict[str, np.ndarray] = {}
         self.groups: dict[str, list[str]] = {}
         self.native_joint_names = self._read_joint_names(urdf)
         self.current_positions = np.zeros(len(self.native_joint_names), dtype=np.float64)
@@ -376,7 +375,6 @@ class FakeScene:
 
     def detachObject(self, object_name: str) -> None:
         del self.attached[object_name]
-        self.detached_at[object_name] = self.current_positions.copy()
 
     def forwardKinematics(self, q: np.ndarray, frame_name: str, base_frame: str = "") -> np.ndarray:
         mat = np.eye(4)
@@ -829,13 +827,6 @@ def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
     assert ("map", "held") not in scene.collision_settings
     assert scene.collision_settings[("map", "table")] is False
 
-    assert world.detach_obstacle("held")
-    assert "held" not in scene.attached
-    assert scene.collision_settings[("held", "table")] is False
-    assert scene.collision_settings[("held", "map")] is False
-    assert not world.detach_obstacle("held")
-
-    assert world.attach_obstacle("held", link)
     assert world.remove_obstacle("held")
     assert "held" not in scene.attached
 
@@ -858,30 +849,6 @@ def test_attach_rejects_an_unknown_link_and_leaves_the_world_usable(
         world.attach_obstacle("held", "tcp", ["no_such_finger"])
     assert "held" not in world._scene.attached
     assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]
-
-
-def test_a_released_obstacle_stays_checked_against_one_still_carried(
-    fake_roboplan: None,
-    robot_config: RobotModelConfig,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
-    world = _make_world(fake_roboplan, robot_config)
-    link = "tcp"
-    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
-    for name in ("left", "right", "table"):
-        world.add_obstacle(
-            Obstacle(
-                name=name, obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1)
-            )
-        )
-    scene = world._scene
-    assert world.attach_obstacle("left", link)
-    assert world.attach_obstacle("right", link)
-    scene.collision_settings.clear()
-
-    assert world.detach_obstacle("left")
-    assert scene.collision_settings == {("left", "table"): False}
 
 
 def test_a_carried_obstacle_reports_where_the_link_has_it(
@@ -920,20 +887,16 @@ def test_a_carried_obstacle_reports_where_the_link_has_it(
     assert not world.update_obstacle_pose("held", start)
     assert not world.update_obstacle(world.get_obstacles()[0])
 
-    assert world.detach_obstacle("held")
-    assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5 + moved)
-    world.sync_from_joint_state(JointState(name=names, position=[0.0, 0.0]))
-    assert x_of(world.get_obstacles()[0].pose) == pytest.approx(0.5 + moved)
     assert world.get_obstacle_pose("missing") is None
 
 
-def test_attach_and_detach_place_the_obstacle_at_the_live_state(
+def test_attach_places_the_obstacle_at_the_live_state(
     fake_roboplan: None,
     robot_config: RobotModelConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A collision check leaves the scene's joints at the pose it checked; attach
-    # and detach must still place the object against the link at the live state.
+    # must still place the object against the link at the live state.
     monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
     world = _make_world(fake_roboplan, robot_config)
     names = list(robot_config.joint_names)
@@ -955,10 +918,6 @@ def test_attach_and_detach_place_the_obstacle_at_the_live_state(
     live = live_scene_q([0.2, 0.3])
     assert world.attach_obstacle("held", "tcp")
     np.testing.assert_allclose(scene.attached_at["held"], live)
-
-    live = live_scene_q([0.4, -0.1])
-    assert world.detach_obstacle("held")
-    np.testing.assert_allclose(scene.detached_at["held"], live)
 
 
 def test_attach_needs_a_live_joint_state(

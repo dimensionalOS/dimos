@@ -221,36 +221,6 @@ class RoboPlanWorld:
             self._attached[obstacle_id] = (link, in_link)
             return True
 
-    def detach_obstacle(self, obstacle_id: str) -> bool:
-        """Leave an attached obstacle where it is now, a static obstacle again.
-
-        The links that held it are checked against it again: a link still touching
-        it puts every plan's start in collision. Back the link off with an unchecked
-        move, or remove the obstacle.
-        """
-        with self._lock:
-            self._require_finalized()
-            if obstacle_id not in self._attached:
-                return False
-            scene = self._require_scene()
-            with self._live_scratch_context() as ctx:
-                live_q = self._full_scene_q(ctx)
-                left_at = self._carried_pose(ctx, obstacle_id)
-            try:
-                # As in attach_obstacle: "where it is now" is at the live robot state.
-                scene.setJointPositions(live_q)
-                scene.detachObject(obstacle_id)
-                # Static again: unchecked against the other static obstacles, still
-                # checked against what a link carries.
-                if others := self._static_pairs(obstacle_id):
-                    scene.setCollisions(others, False)
-            except Exception:
-                self._usable = False
-                raise
-            del self._attached[obstacle_id]
-            self._obstacles[obstacle_id] = replace(self._obstacles[obstacle_id], pose=left_at)
-            return True
-
     def update_obstacle(self, obstacle: Obstacle) -> bool:
         """Atomically replace a complete obstacle. False while a link carries it."""
         with self._lock:

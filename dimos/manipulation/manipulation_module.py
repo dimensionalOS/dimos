@@ -1486,18 +1486,6 @@ class ManipulationModule(Module):
         return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])
 
     @rpc
-    def detach_obstacle(self, obstacle_id: str) -> bool:
-        """Leave an attached obstacle where it is now; remove it with ``remove_obstacle``.
-
-        The fingers are checked against it again. While they still touch it, every
-        plan starts in collision: back off with ``move_linear(check_collision=False)``
-        or remove the obstacle first.
-        """
-        if self._world_monitor is None:
-            return False
-        return self._world_monitor.detach_obstacle(obstacle_id)
-
-    @rpc
     def remove_obstacle(self, obstacle_id: str) -> bool:
         """Remove an obstacle from the planning world."""
         if self._world_monitor is None:

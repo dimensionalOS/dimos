@@ -596,10 +596,6 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
         logger.warning("DrakeWorld cannot attach obstacle '%s' to a link", obstacle_id)
         return False
 
-    def detach_obstacle(self, obstacle_id: str) -> bool:
-        """Not supported here: nothing is ever attached."""
-        return False
-
     def remove_obstacle(self, obstacle_id: str) -> bool:
         """Remove an obstacle by ID."""
         with self._lock:

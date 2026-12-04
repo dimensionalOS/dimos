@@ -312,7 +312,7 @@ def test_real_touch_links_and_overlapping_obstacles(scalar_world):
         world.add_obstacle(cube("held", 1.05, touch_links=("hand",)))
 
 
-def test_real_attach_and_detach_use_the_live_state_not_the_last_checked_one(scalar_world):
+def test_real_attach_uses_the_live_state_not_the_last_checked_one(scalar_world):
     world = scalar_world
 
     def at(x: float) -> JointState:
@@ -347,18 +347,18 @@ def test_real_attach_and_detach_use_the_live_state_not_the_last_checked_one(scal
     assert not world.check_config_collision_free(at(0.4))
     assert world.remove_obstacle("probe")
 
-    # Carried to slide 0.3 (held at x = 1.5), then left there, though a check
-    # again left the scene's joints elsewhere.
+    # Carried to slide 0.3 (held at x = 1.5), though a check again left the
+    # scene's joints elsewhere.
     world.sync_from_joint_state(at(0.3))
     world.check_edge_collision_free(at(-0.5), at(-0.4))
     np.testing.assert_allclose(scene_q(), [-0.5])
     # While carried it is reported where the arm has it.
     assert world.get_obstacle_pose("held").position.x == pytest.approx(1.5)
-    assert world.detach_obstacle("held")
-    world.sync_from_joint_state(at(0.0))
-    assert world.get_obstacle_pose("held").position.x == pytest.approx(1.5)
-    assert not world.check_config_collision_free(at(0.5))
-    assert world.check_config_collision_free(at(-0.3))
+    # Removed while carried: it is gone from the checks.
+    world.add_obstacle(cube("probe", 1.9))
+    assert not world.check_config_collision_free(at(0.7))
+    assert world.remove_obstacle("held")
+    assert world.check_config_collision_free(at(0.7))
 
 
 def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types, monkeypatch):
