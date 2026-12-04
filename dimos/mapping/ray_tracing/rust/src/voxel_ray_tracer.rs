@@ -65,6 +65,19 @@ fn voxel_center(key: VoxelKey, voxel_size: f32) -> (f32, f32, f32) {
     )
 }
 
+/// How far from its center a voxel's emitted point may sit, in voxels. Short of the
+/// face, so f32 rounding cannot put the point in the next voxel.
+const CENTROID_REACH: f32 = 0.49;
+
+/// The point a voxel is emitted at: the centroid of its returns, or its center before any.
+#[inline]
+fn voxel_point(key: VoxelKey, voxel: &Voxel, voxel_size: f32) -> (f32, f32, f32) {
+    let (x, y, z) = voxel_center(key, voxel_size);
+    let reach = CENTROID_REACH * voxel_size;
+    let off = voxel.mean_offset().map(|c| c.clamp(-reach, reach));
+    (x + off.x, y + off.y, z + off.z)
+}
+
 #[native_config]
 #[validate(schema(function = "validate_config"))]
 #[derive(Clone)]
@@ -529,6 +542,15 @@ impl Voxel {
         self.stamp = frame;
     }
 
+    /// Mean of the returns folded in, as an offset from the voxel center.
+    fn mean_offset(&self) -> Vector3<f32> {
+        if self.num_pts == 0 {
+            Vector3::zeros()
+        } else {
+            self.sum / self.num_pts as f32
+        }
+    }
+
     /// Fold a centered point into the running moments. True when the count
     /// crosses the refit milestone, which then advances geometrically.
     fn observe(&mut self, q: Vector3<f32>) -> bool {
@@ -878,7 +900,8 @@ pub fn chunk_points(map: &VoxelMap, voxel_size: f32, chunks: &[ChunkKey]) -> Vec
 
 /// Points for an emitted cloud, flat (x, y, z) triples: healthy surface voxels
 /// within `bounds` that clear the map's support gate, plus this frame's `live`
-/// voxels within `bounds`, gate or not. No bounds means the whole map.
+/// voxels within `bounds`, gate or not. No bounds means the whole map. Each voxel
+/// is one point at the centroid of its returns, and is in `bounds` by its center.
 pub fn emit_points(
     map: &VoxelMap,
     voxel_size: f32,
@@ -931,8 +954,9 @@ fn emit_points_impl(
             if gated && !voxel_supported(hv.support, map.support_min) && !live.contains(&hv.key) {
                 return;
             }
-            let (x, y, z) = voxel_center(hv.key, voxel_size);
-            if chunk_inside || bounds.is_none_or(|b| b.contains(x, y, z)) {
+            let (cx, cy, cz) = voxel_center(hv.key, voxel_size);
+            if chunk_inside || bounds.is_none_or(|b| b.contains(cx, cy, cz)) {
+                let (x, y, z) = voxel_point(hv.key, hv.voxel, voxel_size);
                 part.extend_from_slice(&[x, y, z]);
                 if with_flags {
                     part.push(f32::from_bits(hv.voxel.flags().bits()));
@@ -946,10 +970,14 @@ fn emit_points_impl(
         if map.voxels.is_healthy(&key) {
             continue;
         }
-        let (x, y, z) = voxel_center(key, voxel_size);
-        if !bounds.is_none_or(|b| b.contains(x, y, z)) {
+        let (cx, cy, cz) = voxel_center(key, voxel_size);
+        if !bounds.is_none_or(|b| b.contains(cx, cy, cz)) {
             continue;
         }
+        let (x, y, z) = match map.voxels.get(&key) {
+            Some(voxel) => voxel_point(key, voxel, voxel_size),
+            None => (cx, cy, cz),
+        };
         out.extend_from_slice(&[x, y, z]);
         if with_flags {
             out.push(f32::from_bits(0));

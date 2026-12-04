@@ -338,12 +338,15 @@ mod tests {
             position: (10.0, 0.0, 0.0),
             orientation: (0.0, 0.0, half, half),
         };
-        mapper.add_frame(vec![(3.5, 0.0, 0.5)], pose);
+        mapper.add_frame(vec![(3.5, -0.5, 0.5)], pose);
         let world = mapper.registered_points();
-        assert!((world[0].0 - 10.0).abs() < 1e-5);
+        assert!((world[0].0 - 10.5).abs() < 1e-5);
         assert!((world[0].1 - 3.5).abs() < 1e-5);
         let global = mapper.global_points();
-        assert_eq!(global, vec![10.5, 3.5, 0.5]);
+        assert_eq!(global.len(), 3);
+        for (got, want) in global.iter().zip([10.5, 3.5, 0.5]) {
+            assert!((got - want).abs() < 1e-5, "{global:?}");
+        }
     }
 
     #[test]
