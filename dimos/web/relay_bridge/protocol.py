@@ -105,7 +105,8 @@ logger = setup_logger()
 # onto one persistent stream. Bump on any change an old peer would silently
 # misparse.
 # v8: authenticated topic sources, dynamic routes and ordered upstream streams.
-PROTOCOL_VERSION = 8
+# v9: module RPC. @rpc frames on their own persistent streams, hello.rpc.
+PROTOCOL_VERSION = 9
 
 # The reserved data-frame channel carrying robot-leg control messages (v5+:
 # the robot's hello; the relay never forwards @-prefixed frames to viewers).
@@ -121,6 +122,17 @@ MAX_CONTROL_PAYLOAD_BYTES = 64 * 1024
 # Cap for a pub message's serialized `data` JSON. The SDK checks it before
 # sending; the relay enforces it independently (callers can bypass the SDK).
 MAX_PUB_DATA_BYTES = 32 * 1024
+
+# Module RPC (docs/web/rpc.md): a call and its result are @rpc data frames whose
+# payload is CBOR, on persistent streams of their own. The viewer opens one
+# that starts with the magic ("DIMR").
+RPC_CHANNEL = "@rpc"
+RPC_STREAM_MAGIC = 0x524D4944
+MAX_RPC_BODY_BYTES = 16 * 1024 * 1024
+MAX_RPC_METHOD_LEN = 256
+# Bound for the id the relay gives a call on the robot leg: the viewer's own
+# request id behind the viewer it came from.
+MAX_RPC_TOKEN_LEN = 96
 
 # Bound for pub request ids (and the error requestId correlating a failure
 # to its publish). Ids are opaque: the SDK sends random-prefix + counter,
@@ -207,6 +219,14 @@ _WireOptToken = Annotated[
 ]
 
 
+class RpcAccess(_WireModel):
+    """What a robot lets pages call: the declared "Instance.method" names, or
+    with `local` every RPC of every module (honoured by a loopback relay only)."""
+
+    methods: list[Annotated[str, Field(min_length=1, max_length=MAX_RPC_METHOD_LEN)]]
+    local: bool = False
+
+
 class Hello(_WireModel):
     t: Literal["hello"] = "hello"
     v: int | float
@@ -223,6 +243,8 @@ class Hello(_WireModel):
     topicCapabilities: Annotated[
         TopicCapabilities | None, BeforeValidator(_optional_reject_wire_null)
     ] = None
+    # role=robot only: the module RPCs a page may call.
+    rpc: Annotated[RpcAccess | None, BeforeValidator(_optional_reject_wire_null)] = None
 
     @field_validator("robot", "manifest", mode="before")
     @classmethod

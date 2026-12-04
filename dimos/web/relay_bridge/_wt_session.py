@@ -62,6 +62,7 @@ from dimos.web.relay_bridge.protocol import (
     CONTROL_CHANNEL,
     MAX_CONTROL_PAYLOAD_BYTES,
     MAX_PUB_DATA_BYTES,
+    RPC_CHANNEL,
     ControlFrameReader,
     DataFrame,
     DataFrameStreamError,
@@ -296,6 +297,9 @@ class SessionProtocol(QuicConnectionProtocol):
         # reset, or an end of one fails the session instead of poisoning or
         # dropping the stream (see _carrier_stream).
         self.incoming_is_carrier: bool = False
+        # Robot role: receives every @rpc frame (a page's module call) as it
+        # arrives. Not queued with control: a call is never dropped.
+        self.on_rpc: Callable[[DataFrame], None] | None = None
         self.control_must_not_drop = False
         self.session_id: int | None = None
         self._pong_waiters: dict[int | float, asyncio.Future[Pong]] = {}
@@ -599,6 +603,13 @@ class SessionProtocol(QuicConnectionProtocol):
                     except BufferError:
                         self.fail_session("topic publication queue overflow")
                         return
+                    continue
+                if frame.header.ch == RPC_CHANNEL and self.on_rpc is not None:
+                    try:
+                        self.on_rpc(frame)
+                    except Exception:
+                        # Network ingress, as above: one call must not end the session.
+                        logger.exception("unexpected error handling an RPC frame")
                     continue
                 if frame.header.ch == CONTROL_CHANNEL:
                     # Robot control carrier frames feed the control consumer,

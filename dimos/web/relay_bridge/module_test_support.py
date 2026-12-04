@@ -117,6 +117,10 @@ class FakeClient:
     def __init__(self, hello_error: Exception | None = None) -> None:
         self.hello_args: tuple[Any, Any] | None = None
         self.hello_token: str | None = None
+        self.hello_rpc: Any = None
+        # The bridge's handler of @rpc frames, and the results it sent back.
+        self.rpc_handler: Callable[[DataFrame], None] | None = None
+        self.rpc_results: list[tuple[dict[str, Any], bytes]] = []
         self.hello_error = hello_error
         self.control_msgs: asyncio.Queue[Msg | DataFrame] = asyncio.Queue()
         self.closed = asyncio.Event()
@@ -133,15 +137,23 @@ class FakeClient:
         *,
         robot: Any = None,
         manifest: Any = None,
+        rpc: Any = None,
         token: str | None = None,
     ) -> None:
         self.hello_args = (robot, manifest)
         self.hello_token = token
+        self.hello_rpc = rpc
         if self.hello_error is not None:
             raise self.hello_error
 
     def start_keepalive(self) -> None:
         self.keepalive_started = True
+
+    def on_rpc(self, handler: Callable[[DataFrame], None]) -> None:
+        self.rpc_handler = handler
+
+    def send_rpc(self, meta: dict[str, Any], payload: bytes = b"") -> None:
+        self.rpc_results.append((meta, payload))
 
     def latest_writer(self, ch: str, *, stale_after: float = 0.5) -> FakeWriter:
         writer = FakeWriter()

@@ -122,6 +122,7 @@ class FakeRobot implements RobotPeer {
   info: RobotInfo | null;
   channels: ChannelSpec[];
   manifest = null;
+  rpc = null;
   closed: string | null = null;
   control: Msg[] = [];
   msgs: Msg[] = [];
@@ -140,6 +141,10 @@ class FakeRobot implements RobotPeer {
   }
 
   sendPub(): void {}
+
+  sendRpc(): boolean {
+    return true;
+  }
 
   carrierStats(): CarrierStats {
     return { queued: 0, queuedBytes: 0, sent: 0, bytesOut: 0 };

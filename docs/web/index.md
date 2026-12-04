@@ -65,6 +65,7 @@ Using it:
 
 - [Cockpit](/docs/web/cockpit.md): the prebuilt app, and how to describe its panels and layout in Python.
 - [Web SDK](/docs/web/web_sdk.md): build your own page or app against the relay.
+- [Module RPC](/docs/web/rpc.md): call a module's `@rpc` and `@skill` methods from a page.
 - [Bridge](/docs/web/bridge.md): the module inside the robot process that feeds the relay, with its channels, encodings and codecs.
 
 Deploying it:

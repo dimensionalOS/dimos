@@ -61,6 +61,7 @@ from dimos.web.relay_bridge.manifest import (
     Publish,
     parse_manifest,
 )
+from dimos.web.relay_bridge.protocol import MAX_RPC_METHOD_LEN
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
@@ -277,6 +278,31 @@ class Channel:
         except (TypeError, ValueError) as e:
             raise ValueError(f"params must be JSON-shaped: {e}") from e
         object.__setattr__(self, "params", _freeze_params(params))
+
+
+@dataclass(frozen=True)
+class Rpc:
+    """One module RPC a web page may call (docs/web/rpc.md).
+
+    Attributes:
+        method: "Instance.method", the name a page passes to session.call().
+            The instance is the name of a running module: its class name
+            unless the blueprint named the instance. The method is one of its
+            @rpc or @skill methods. The instance may start after the blueprint.
+    """
+
+    method: str
+
+    def __post_init__(self) -> None:
+        instance, _, name = (
+            self.method.rpartition(".") if isinstance(self.method, str) else ("",) * 3
+        )
+        if not instance or not name.isidentifier() or name.startswith("_"):
+            raise ValueError(
+                f'Rpc needs "Instance.method" naming a public method, got {self.method!r}'
+            )
+        if len(self.method) > MAX_RPC_METHOD_LEN:
+            raise ValueError(f"Rpc name {self.method!r} is longer than {MAX_RPC_METHOD_LEN} chars")
 
 
 def _request_of(channel: Channel) -> ChannelRequest:
@@ -893,9 +919,10 @@ def cockpit(
     layout: Panel | Row | Col | None = None,
     pages: Sequence[Panel] = (),
     channels: Sequence[Channel] = (),
+    rpcs: Sequence[Rpc] = (),
 ) -> Blueprint:
     """Cockpit blueprint for the given layout (default: `_default_preset`)
-    plus explicitly exposed channels.
+    plus explicitly exposed channels and the module RPCs a page may call.
 
     Walks the tree, merges panel requests with the `channels` declarations,
     compiles the manifest, validates it eagerly, resolves every rx channel's
@@ -912,6 +939,13 @@ def cockpit(
     channels are given; cockpit(channels=[...]) alone compiles with no
     panels and no layout.
     """
+    methods = []
+    for rpc in rpcs:
+        if not isinstance(rpc, Rpc):
+            raise ValueError(f"rpcs entries must be Rpc, got {rpc!r}")
+        if rpc.method in methods:
+            raise ValueError(f"duplicate Rpc declaration for {rpc.method!r}")
+        methods.append(rpc.method)
     declared: dict[str, Channel] = {}
     for entry in channels:
         if not isinstance(entry, Channel):
@@ -1041,7 +1075,7 @@ def cockpit(
     # Generated classes carry only the custom ports; the built-ins are
     # inherited. No custom streams means the plain static class.
     module_class = make_relay_bridge_class(ports) if ports else RelayBridgeModule
-    blueprint = module_class.blueprint(manifest=data, channels=tuple(specs))
+    blueprint = module_class.blueprint(manifest=data, channels=tuple(specs), rpcs=tuple(methods))
     if any(isinstance(p, Stats) for p in (*_panels(layout), *_panels(tuple(pages)))):
         # Blueprint-level config is the lowest-precedence source, applied by
         # ModuleCoordinator.build before the worker pool (and its

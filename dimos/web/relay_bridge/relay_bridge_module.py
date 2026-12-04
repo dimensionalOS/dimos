@@ -51,6 +51,7 @@ from pathlib import Path
 import threading
 import time
 from typing import TYPE_CHECKING, Any, TypeVar
+from urllib.parse import urlparse
 import webbrowser
 
 from reactivex.disposable import Disposable
@@ -88,6 +89,7 @@ from dimos.web.relay_bridge.protocol import (
     Msg,
     RobotInfo,
     RobotManifest,
+    RpcAccess,
     RtcAnswer,
     RtcIce,
     RtcOffer,
@@ -100,8 +102,10 @@ from dimos.web.relay_bridge.protocol import (
 )
 from dimos.web.relay_bridge.publish import PublishHandler
 from dimos.web.relay_bridge.relay_process import RelayProcess, ensure_web_dist, probe_local_port
+from dimos.web.relay_bridge.rpc import RpcHandler
 from dimos.web.relay_bridge.teleop import Teleop, resolve_teleop_params
 from dimos.web.relay_bridge.wt_client import (
+    LOOPBACK_HOSTS,
     RelayClient,
     RelayInfo,
     RelayRejectedError,
@@ -245,6 +249,8 @@ class RelayBridgeModule(Module):
         # Viewer publishes on tx channels (decoder resolved); the rx machinery
         # (_reconcile, rate gates, encode counters) never sees them.
         self._publish: PublishHandler | None = None
+        # Page calls of module RPCs; its calls in flight outlive a relay session.
+        self._rpc_handler: RpcHandler | None = None
         self._min_interval: dict[str, float] = {}
         # Per-channel sampling schedule (next due time) for the maxHz gate.
         self._next_due: dict[str, float] = {}
@@ -310,6 +316,14 @@ class RelayBridgeModule(Module):
             else:
                 self._channel_specs = self._resolve_builtin_specs(rx_wire)
             self._publish = PublishHandler(self._robot_info.id, pub_specs, self.outputs)
+            own_name = self.config.instance_name or type(self).__name__
+            self._rpc_handler = RpcHandler(
+                self.rpc,
+                asyncio.get_running_loop(),
+                namespace=(self.config.rpc_name or "").removesuffix(own_name),
+                methods=frozenset(self.config.rpcs),
+                allow_all=self.config.g.rpc_local,
+            )
             self._min_interval = {s.ch: 1.0 / s.max_hz for s in self._channel_specs}
             self.encoded = {s.ch: 0 for s in self._channel_specs}
             by_tx = {ch: (encoding, delivery) for ch, encoding, delivery in TX_CHANNELS}
@@ -393,6 +407,8 @@ class RelayBridgeModule(Module):
             try:
                 await _cancel_task(supervisor, "supervisor")
                 await self._disconnect()
+                if self._rpc_handler is not None:
+                    self._rpc_handler.close()
             finally:
                 if self._relay is not None:
                     try:
@@ -664,11 +680,23 @@ class RelayBridgeModule(Module):
         info = await fetch_relay_info(self._url, cafile=self._ca)
         self._relay_info = info
         manifest, rtc_channels = self._wire_manifest(info)
+        if self.config.g.rpc_local and urlparse(info.wt_url).hostname not in LOOPBACK_HOSTS:
+            raise ValueError(
+                "--rpc-local needs a relay on this machine (--local-relay, or a loopback "
+                "--relay-url): any other relay only gets the RPCs declared with cockpit(rpcs=[...])"
+            )
+        rpc = RpcAccess(methods=sorted(self.config.rpcs), local=self.config.g.rpc_local)
         client = await RelayClient.connect(
             info.wt_url, "robot", insecure=info.cert_hash is not None, cafile=self._ca
         )
+        client.on_rpc(functools.partial(self._on_rpc_frame, client))
         try:
-            await client.hello(robot=self._robot_info, manifest=manifest, token=self._key)
+            await client.hello(
+                robot=self._robot_info,
+                manifest=manifest,
+                rpc=rpc if rpc.methods or rpc.local else None,
+                token=self._key,
+            )
             client.start_keepalive()
             senders = self._build_senders(client, rtc_channels)
         except BaseException:
@@ -856,6 +884,18 @@ class RelayBridgeModule(Module):
             # A session death racing the result is routine; the relay's
             # publish timeout covers the viewer side.
             logger.warning(f"relay bridge: sending a publish result failed: {e}")
+
+    def _on_rpc_frame(self, client: RelayClient, frame: DataFrame) -> None:
+        assert self._rpc_handler is not None  # main() builds it before the first connect
+        self._rpc_handler.on_frame(frame, functools.partial(self._send_rpc_result, client))
+
+    def _send_rpc_result(self, client: RelayClient, meta: dict[str, Any], payload: bytes) -> None:
+        try:
+            client.send_rpc(meta, payload)
+        except ConnectionError:
+            # The session the call came in on ended. Its page saw the robot
+            # leave and settled the call as unknown.
+            logger.warning("relay bridge: dropping an RPC result for a closed relay session")
 
     async def _watch_child(self) -> None:
         """Close the session promptly when the local relay child dies (a kill

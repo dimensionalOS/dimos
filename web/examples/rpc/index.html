@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<!-- Module RPC @dimos/sdk page: call any @rpc or @skill method of a running
+     module and show what came back. Every call settles: a result, or an
+     error whose outcome says if the method ran ("rejected", "failed",
+     "unknown").
+     Run:  dimos run <blueprint> --local-relay --rpc-local --serve-dir web/examples/rpc -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>DimOS module RPC</title>
+    <style>
+    body {
+      font-family: monospace;
+      margin: 1rem;
+    }
+    #log div {
+      margin-top: 0.25rem;
+      white-space: pre-wrap;
+    }
+    </style>
+  </head>
+  <body>
+    <h1>DimOS module RPC</h1>
+    <div id="status">status: connecting</div>
+    <p>
+      <input id="method" size="36" value="RelayBridgeModule.relay_endpoint" />
+      <input id="args" size="36" value="{}" />
+      <button id="call">Call</button>
+    </p>
+    <div id="log"></div>
+    <script type="module">
+    import { connect } from "/sdk.js";
+
+    const statusEl = document.querySelector("#status");
+    const logEl = document.querySelector("#log");
+
+    const session = connect();
+    // For the browser console: await session.call("Instance.method", {...})
+    globalThis.session = session;
+    session.status.subscribe(() => {
+      const status = session.status.get();
+      const robot = status.manifest === null ? "no robot" : status.watchedRobot.id;
+      statusEl.textContent = `status: ${status.transport.phase}, ${robot}`;
+    });
+
+    const log = (text) => {
+      const line = document.createElement("div");
+      line.textContent = text;
+      logEl.prepend(line);
+    };
+
+    // Binary data arrives as typed arrays: show their size, not their bytes.
+    const show = (key, value) =>
+      ArrayBuffer.isView(value)
+        ? `${value.constructor.name}(${value.length})`
+        : typeof value === "bigint"
+        ? value.toString()
+        : value;
+
+    document.querySelector("#call").addEventListener("click", async () => {
+      const method = document.querySelector("#method").value;
+      try {
+        const args = JSON.parse(document.querySelector("#args").value);
+        const result = await session.call(method, args);
+        log(`${method} -> ${JSON.stringify(result, show, 2)}`);
+      } catch (e) {
+        log(`${method}: ${e.outcome ?? "error"} ${e.message}`);
+      }
+    });
+    </script>
+  </body>
+</html>

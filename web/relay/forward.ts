@@ -8,9 +8,11 @@ import {
   type FrameHeader,
   frameHeaderFromUnknown,
   MAX_CONTROL_PAYLOAD_BYTES,
+  MAX_RPC_BODY_BYTES,
   MAX_TOPIC_PAYLOAD_BYTES,
   peekDataFrameLengths,
   RESERVED_CHANNEL_PREFIX,
+  RPC_CHANNEL,
   topicRouteOk,
 } from "@dimos/shared";
 
@@ -71,6 +73,9 @@ export interface FrameWriter {
 export interface PolicyOptions {
   staleMs?: number;
   now?: () => number;
+  /** Reliable only: the queue bounds past which the viewer is kicked. */
+  maxQueue?: number;
+  maxBytes?: number;
 }
 
 export interface ChannelPolicy {
@@ -374,9 +379,13 @@ export class ReliableChannel implements ChannelPolicy {
   #writer: FrameWriter | null = null;
   #disposed = false;
   readonly #now: () => number;
+  readonly #maxQueue: number;
+  readonly #maxBytes: number;
 
   constructor(readonly sink: ViewerSink, opts: PolicyOptions = {}) {
     this.#now = opts.now ?? Date.now;
+    this.#maxQueue = opts.maxQueue ?? RELIABLE_MAX_QUEUE;
+    this.#maxBytes = opts.maxBytes ?? RELIABLE_MAX_BYTES;
   }
 
   queued(): number {
@@ -392,8 +401,8 @@ export class ReliableChannel implements ChannelPolicy {
     this.#fifo.push(bytes);
     this.#bytes += bytes.byteLength;
     if (
-      this.#fifo.length > RELIABLE_MAX_QUEUE ||
-      (this.#bytes > RELIABLE_MAX_BYTES && this.#fifo.length > 1)
+      this.#fifo.length > this.#maxQueue ||
+      (this.#bytes > this.#maxBytes && this.#fifo.length > 1)
     ) {
       this.sink.kick("reliable channel overflow");
       // wt.closed teardown is async; until it runs, later offers must be
@@ -537,12 +546,14 @@ export class ControlPayloadTooLargeError extends Error {
  * header validity, so sessions fail closed on malformed control instead of
  * misfiling it as ordinary data. Reserved channels are capped at
  * MAX_CONTROL_PAYLOAD_BYTES before their payload is buffered -
- * pre-authentication control must not allocate unbounded state.
+ * pre-authentication control must not allocate unbounded state. A registered
+ * robot's @rpc frames (`allowRpc`) take MAX_RPC_BODY_BYTES instead.
  */
 export async function readRobotFrame(
   rs: ReadableStream<Uint8Array>,
   allowTopics = false,
   retain?: (bytes: number) => void,
+  allowRpc = false,
 ): Promise<{ header: FrameHeader | null; bytes: Uint8Array; reserved: boolean }> {
   const reader = rs.getReader({ mode: "byob" });
   const chunks: Uint8Array[] = [];
@@ -589,7 +600,11 @@ export async function readRobotFrame(
           if (topic && lens.payloadLen > MAX_TOPIC_PAYLOAD_BYTES) {
             throw new Error("topic payload exceeds byte bound");
           }
-          if (reserved && !topic && lens.payloadLen > MAX_CONTROL_PAYLOAD_BYTES) {
+          const rpc = allowRpc && ch === RPC_CHANNEL;
+          if (rpc && lens.payloadLen > MAX_RPC_BODY_BYTES) {
+            throw new Error("RPC result exceeds byte bound");
+          }
+          if (reserved && !topic && !rpc && lens.payloadLen > MAX_CONTROL_PAYLOAD_BYTES) {
             throw new ControlPayloadTooLargeError(
               `control frame claims a ${lens.payloadLen} B payload ` +
                 `(cap ${MAX_CONTROL_PAYLOAD_BYTES})`,
