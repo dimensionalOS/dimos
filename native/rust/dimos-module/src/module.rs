@@ -595,8 +595,8 @@ where
 
     module.setup().await;
     if let Some(rpc) = &rpc {
-        let (transport, channel) = (Arc::clone(&transport), rpc.register.clone());
-        let registration = crate::rpc::registration(M::rpc_names());
+        let (transport, channel) = (Arc::clone(&transport), rpc.register.channel.clone());
+        let registration = crate::rpc::registration(&rpc.register.name, M::rpc_names());
         tokio::spawn(async move {
             if let Err(e) = transport.publish_once_heard(&channel, registration).await {
                 error!(channel = %channel, error = %e, "failed to register with the wrapper");

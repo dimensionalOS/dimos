@@ -439,7 +439,7 @@ class NativeModule(Module):
         if self._serves_rpcs:
             section["start"] = address("start")
             section["stop"] = address("stop")
-            section["register"] = self._register_channel
+            section["register"] = {"channel": self._register_channel, "name": self._rpc_address}
         return section
 
     @rpc
@@ -479,11 +479,20 @@ class NativeModule(Module):
         self._prepare_native()
         topics = self._collect_topics()
         # Heard before the spawn, so the process cannot register before anyone listens.
-        register = make_transport(f"_module_register/{self._rpc_address}")
+        register = make_transport("core/register")
         registrations: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._registrations = registrations
         self._registered = False
-        unsubscribe = register.subscribe(registrations.put)
+
+        def heard(registration: dict[str, Any]) -> None:
+            # Every registration shares core/register; keep only this module's.
+            if (
+                registration.get("kind") == "module"
+                and registration.get("name") == self._rpc_address
+            ):
+                registrations.put(registration)
+
+        unsubscribe = register.subscribe(heard)
         try:
             self._register_channel = register.channel
             stdin_blob = self._stdin_blob(topics)
