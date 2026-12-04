@@ -523,8 +523,11 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
     localizer._riding = mocker.Mock()
     localizer._obstacles = mocker.Mock()
     localizer._obstacles.list_planning_groups.return_value = (
-        SimpleNamespace(tip_frame="link_tcp", has_gripper=True),
+        SimpleNamespace(tip_frame="link_tcp", has_gripper=True, hand_links=("finger", "link_tcp")),
     )
+    localizer._obstacles.add_obstacle.return_value = HELD
+    localizer._obstacles.attach_obstacle.return_value = True
+    localizer._surfaces = {"s": _surface(center=(0.5, 0.0, 0.12))}
     # The tip 2 cm over the block's centre, pointing down: turned half round x.
     localizer.rig.tf.get.return_value = Transform(
         translation=Vector3(0.5, 0.1, 0.16),
@@ -536,7 +539,19 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
 
     answer = localizer.hold_object("b1")
 
-    assert answer == "holding object b1: it rides on link_tcp, out of the map"
+    assert answer == (
+        "holding object b1: it rides on link_tcp, out of the map; "
+        "the planner keeps it clear of obstacles"
+    )
+    # In the planner: the points' own bounds, 1 cm off the table at z 0.12, attached
+    # to the tip, with the hand allowed to touch it.
+    name, box_pose, shape, box_size = localizer._obstacles.add_obstacle.call_args.args
+    assert (name, shape) == (HELD, "box")
+    assert box_pose.position.z == pytest.approx(0.145)
+    assert box_size == pytest.approx([0.04, 0.04, 0.03])
+    localizer._obstacles.attach_obstacle.assert_called_once_with(
+        HELD, "link_tcp", ["finger", "link_tcp"]
+    )
     # The tip as it is now, not at the last image's time.
     localizer.rig.tf.get.assert_called_once_with("world", "link_tcp")
     name, pose, size, frame = localizer._riding.ride_box.call_args.args
@@ -552,6 +567,45 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
     assert cut_name == TARGET
     assert [cut_pose.position.x, cut_pose.position.y] == pytest.approx([0.5, 0.1])
     forget.assert_called_once_with("b1")
+
+
+def test_an_object_the_planner_cannot_attach_is_not_left_as_a_static_box(localizer, mocker):
+    _block_on_table(localizer, mocker)
+    localizer._riding = mocker.Mock()
+    localizer._obstacles = mocker.Mock()
+    localizer._obstacles.list_planning_groups.return_value = (
+        SimpleNamespace(tip_frame="link_tcp", has_gripper=True, hand_links=()),
+    )
+    localizer._obstacles.add_obstacle.return_value = HELD
+    localizer._obstacles.attach_obstacle.return_value = False
+    localizer.rig.tf.get.return_value = Transform(
+        translation=Vector3(0.5, 0.1, 0.16), frame_id="world", child_frame_id="link_tcp"
+    )
+
+    answer = localizer.hold_object("b1")
+
+    assert answer.endswith("the planner does not check it, so lift it clear before moving sideways")
+    localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
+    # It still rides out of the map.
+    localizer._riding.ride_box.assert_called_once()
+
+    localizer._obstacles.remove_obstacle.reset_mock()
+    localizer._obstacles.attach_obstacle.side_effect = RuntimeError("No live joint state yet")
+    localizer._objects = {"b1": ("block", _hit("b1", [[0.48, 0.08, 0.12], [0.52, 0.12, 0.16]]))}
+    assert "does not check it" in localizer.hold_object("b1")
+    localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
+
+
+def test_release_object_takes_the_held_box_out_of_the_planner(localizer, mocker):
+    _block_on_table(localizer, mocker)
+    localizer._obstacles = mocker.Mock()
+    localizer._obstacles.remove_obstacle.return_value = True
+    localizer._box_filter.clear_box.return_value = False
+    localizer._carried = HELD
+
+    assert localizer.release_object() == "released"
+    localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
+    assert localizer.release_object() == "nothing held or ignored"
 
 
 def test_release_object_lets_the_held_and_ignored_boxes_go(localizer, mocker):
