@@ -17,7 +17,7 @@ required-features = ["module"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "be1a11e1642ee32df1bdaa3f73cfc5c109608714", optional = true }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "4077e6abc4beec90f2fd5bebd323b343731b245b", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
