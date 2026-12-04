@@ -42,7 +42,7 @@ from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.utils.logging_config import setup_logger
-from dimos.web.robot_web_interface import RobotWebInterface
+from dimos.web.fastapi_server import FastAPIServer
 
 logger = setup_logger()
 
@@ -84,8 +84,7 @@ class PhoneTeleopModule(Module):
         self._control_loop_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
 
-        # Embedded web server — RobotWebInterface provides FastAPI app + run()/shutdown()
-        self._web_server = RobotWebInterface(port=self.config.server_port)
+        self._web_server = FastAPIServer(port=self.config.server_port)
         self._web_server_thread: threading.Thread | None = None
 
         # Fingerprint-based message dispatch table
@@ -104,10 +103,9 @@ class PhoneTeleopModule(Module):
             index_path = STATIC_DIR / "index.html"
             return HTMLResponse(content=index_path.read_text())
 
-        if STATIC_DIR.is_dir():
-            self._web_server.app.mount(
-                "/static", StaticFiles(directory=str(STATIC_DIR)), name="teleop_static"
-            )
+        self._web_server.app.mount(
+            "/static", StaticFiles(directory=str(STATIC_DIR)), name="teleop_static"
+        )
 
         @self._web_server.app.websocket("/ws")
         async def websocket_endpoint(ws: WebSocket) -> None:

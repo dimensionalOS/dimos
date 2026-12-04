@@ -29,7 +29,7 @@ import math
 from pathlib import Path
 import threading
 import time
-from typing import Any, TypeVar
+from typing import Any
 
 from dimos_lcm.geometry_msgs import PoseStamped as LCMPoseStamped
 from dimos_lcm.sensor_msgs import Joy as LCMJoy
@@ -53,7 +53,7 @@ from dimos.teleop.webxr.body_tracking import BodyTrackingMode, BodyTrackingSnaps
 # Hand is re-exported for callers; it lives in controller_types.
 from dimos.teleop.webxr.controller_types import Buttons, Hand, WebXRControllerState
 from dimos.utils.logging_config import setup_logger
-from dimos.web.robot_web_interface import RobotWebInterface
+from dimos.web.fastapi_server import FastAPIServer
 
 logger = setup_logger()
 
@@ -90,9 +90,6 @@ class WebXRTeleopConfig(ModuleConfig):
     body_tracking_mode: BodyTrackingMode = "off"
     # Quest button (e.g. "B") whose press moves ArmTeleopModule's arms to the zero joint pose.
     zero_button: str | None = None
-
-
-_Config = TypeVar("_Config", bound=WebXRTeleopConfig)
 
 
 class WebXRTeleopModule(Module):
@@ -150,7 +147,7 @@ class WebXRTeleopModule(Module):
         self._stop_event = threading.Event()
 
         # Embedded web server, initialized during the module start lifecycle.
-        self._web_server: RobotWebInterface | None = None
+        self._web_server: FastAPIServer | None = None
         self._web_server_thread: threading.Thread | None = None
 
         # Fingerprint-based message dispatch table
@@ -187,10 +184,9 @@ class WebXRTeleopModule(Module):
         async def teleop_config() -> dict[str, Any]:
             return self._webxr_client_config()
 
-        if STATIC_DIR.is_dir():
-            self._web_server.app.mount(
-                "/static", StaticFiles(directory=str(STATIC_DIR)), name="teleop_static"
-            )
+        self._web_server.app.mount(
+            "/static", StaticFiles(directory=str(STATIC_DIR)), name="teleop_static"
+        )
 
         @self._web_server.app.websocket("/ws")
         async def websocket_endpoint(ws: WebSocket) -> None:
@@ -385,7 +381,7 @@ class WebXRTeleopModule(Module):
         self._body_report_started_at = None
         self._body_snapshots_since_report = 0
         self._body_tracking_acquired = False
-        self._web_server = RobotWebInterface(host="0.0.0.0", port=self.config.server_port)
+        self._web_server = FastAPIServer(host="0.0.0.0", port=self.config.server_port)
         self._setup_routes()
         self._start_server()
         self._start_control_loop()

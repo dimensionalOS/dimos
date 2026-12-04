@@ -15,6 +15,7 @@
 import socket
 from types import SimpleNamespace
 
+from fastapi.testclient import TestClient
 import pytest
 
 from dimos.web.fastapi_server import FastAPIServer
@@ -56,3 +57,14 @@ def test_browser_urls_respect_bind_address_and_include_page(host, expected, mock
     assert server.get_urls("/teleop", ssl=True) == [
         f"https://{address}:9443/teleop" for address in expected
     ]
+
+
+def test_home_shows_only_the_dimensional_wordmark() -> None:
+    client = TestClient(FastAPIServer(port=9443).app)
+
+    home = client.get("/")
+
+    assert home.status_code == 200
+    assert '<img src="/brand/dimensional-wordmark.svg"' in home.text
+    assert client.get("/brand/dimensional-wordmark.svg").status_code == 200
+    assert client.post("/submit_query", data={"query": "hello"}).status_code == 404

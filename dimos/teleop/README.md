@@ -20,10 +20,10 @@ TeleopModule (WebXR or Phone)
 PoseStamped / TwistStamped / Buttons outputs
 ```
 
-Each teleop module embeds a `RobotWebInterface` (FastAPI + uvicorn) that:
+Each teleop module embeds a `FastAPIServer` (FastAPI + uvicorn) that:
 - Serves the teleop web app at `/teleop`
 - Accepts WebSocket connections at `/ws`
-- Handles SSL certificate generation for HTTPS (required by mobile sensor APIs)
+- Handles SSL certificate generation for HTTPS (WebXR and the phone's motion sensors need it)
 
 ## Modules
 
