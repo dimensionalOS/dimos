@@ -148,7 +148,9 @@ class Spawner:
         # One read end per binary; it reads EOF once that binary exits, which wakes collect.
         self._exit_pipes: list[int] = []
 
-    def __call__(self, binary: Path, blob: Mapping[str, object]) -> subprocess.Popen[bytes]:
+    def __call__(
+        self, binary: Path, blob: Mapping[str, object], must_keep_running: bool = True
+    ) -> subprocess.Popen[bytes]:
         stderr = self._stderr_dir / f"{len(self._spawned)}-{binary.name}.stderr"
         exit_read, exit_write = os.pipe()
         with stderr.open("wb") as handle:
@@ -161,7 +163,8 @@ class Spawner:
                 pass_fds=(exit_write,),
             )
         os.close(exit_write)
-        self._exit_pipes.append(exit_read)
+        # A finite source (the fake sensor) may finish before collection does; only the others fail it by exiting.
+        self._exit_pipes.append(exit_read if must_keep_running else -1)
         self._spawned.append((binary, process, stderr))
         assert process.stdin is not None
         process.stdin.write(json.dumps(blob).encode() + b"\n")
@@ -188,11 +191,12 @@ class Spawner:
                 subscriptions.append(lc.subscribe(f"{topic}#{msg_type.msg_name}", on_msg))
             yield raw
             while not all(len(raw[topic]) >= count for topic, count in enough.items()):
-                readable, _, _ = select.select([lc.fileno(), *self._exit_pipes], [], [])
+                watched = [pipe for pipe in self._exit_pipes if pipe >= 0]
+                readable, _, _ = select.select([lc.fileno(), *watched], [], [])
                 if lc.fileno() in readable:
                     lc.handle()
                 for index, pipe in enumerate(self._exit_pipes):
-                    if pipe in readable:
+                    if pipe >= 0 and pipe in readable:
                         self._fail_on_exit(index)
         finally:
             for subscription in subscriptions:
@@ -207,7 +211,8 @@ class Spawner:
 
     def terminate(self) -> None:
         for pipe in self._exit_pipes:
-            os.close(pipe)
+            if pipe >= 0:
+                os.close(pipe)
         for _, process, _ in self._spawned:
             if process.poll() is None:
                 process.send_signal(signal.SIGTERM)
@@ -345,7 +350,6 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
 
     virtual_config = VirtualMid360Config(
         pcap=str(synth_pcap),
-        rate=0.5,
         # A positive delay also enables streaming without a handshake. Wait for
         # the driver's request instead, which comes after its receive sockets bind.
         delay=0.0,
@@ -366,13 +370,15 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
     )
     driver_blob = _mid360_launch(config, "/e2e_live")
 
-    # Subscribe before either process can publish the finite, half-rate capture.
+    # Subscribe before either process can publish the finite capture.
+    spawned_at = time.time()
     with spawn.collect(
         {"/e2e_live_lidar": PointCloud2, "/e2e_live_imu": Imu},
         enough={"/e2e_live_lidar": 3, "/e2e_live_imu": 120},
     ) as received:
         spawn(driver_binary, driver_blob)
-        spawn(virtual_binary, virtual_blob)
+        spawn(virtual_binary, virtual_blob, must_keep_running=False)
+    collected_at = time.time()
 
     clouds = [PointCloud2.lcm_decode(data) for data in received["/e2e_live_lidar"]]
     imus = [Imu.lcm_decode(data) for data in received["/e2e_live_imu"]]
@@ -396,7 +402,8 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
     assert sample.orientation_covariance[0] == -1.0
     assert sample.frame_id == "imu_link"
 
-    # Live stamps are anchored to the host clock, whatever the device reports.
-    now = time.time()
+    # Live stamps are anchored to the host clock: each lands between spawning and the end of collection.
     for msg in (clouds[-1], imus[-1]):
-        assert abs(msg.ts - now) < 15.0, f"stamp {msg.ts} vs host {now}"
+        assert spawned_at <= msg.ts <= collected_at, (
+            f"stamp {msg.ts} outside {spawned_at}..{collected_at}"
+        )
