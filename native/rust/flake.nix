@@ -14,7 +14,7 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
 
-        # dimos-module-macros embeds dimos/messages/*.lcm (its build.rs reads ../../../dimos/messages).
+        # dimos-module-macros embeds dimos-module's .lcm files (its build.rs reads ../../../dimos/messages), and its tests read them all.
         src = pkgs.lib.fileset.toSource {
           root = ../..;
           fileset = pkgs.lib.fileset.unions [ ./. ../../dimos/messages ];

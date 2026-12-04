@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `messages!`: Rust types for dimos/messages/*.lcm, byte-compatible with lcm-gen (and so Python).
+//! `messages!`: Rust types for the .lcm files in the first dimos/messages at or above the calling crate, byte-compatible with lcm-gen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -29,15 +29,22 @@ const DIMOS_MODULE_MESSAGES: &[&str] = &[
     "tf2_msgs.TFMessage",
 ];
 
-// MESSAGES_DIR and LCM_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
+// DIMOS_MODULE_FILES: the <pkg>/<Type>.lcm files of DIMOS_MODULE_MESSAGES and what they include, embedded by build.rs.
 include!(concat!(env!("OUT_DIR"), "/lcm_files.rs"));
 
-fn lcm_source(package: &str, name: &str) -> Option<&'static str> {
+fn dimos_module_source(package: &str, name: &str) -> Option<&'static str> {
     let key = format!("{package}/{name}");
-    LCM_FILES
+    DIMOS_MODULE_FILES
         .binary_search_by(|(k, _)| k.cmp(&key.as_str()))
         .ok()
-        .map(|i| LCM_FILES[i].1)
+        .map(|i| DIMOS_MODULE_FILES[i].1)
+}
+
+/// The first `dimos/messages` folder at or above `dir`.
+fn find_messages_dir(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .map(|a| a.join("dimos/messages"))
+        .find(|d| d.is_dir())
 }
 
 /// One `messages!` argument: a dimos type name, or a path to one of the calling crate's own .lcm files.
@@ -123,9 +130,9 @@ pub fn expand(input: TokenStream2, dimos_module_itself: bool) -> syn::Result<Tok
         shared_registry.structs.into_keys().collect()
     };
 
-    // Rebuild when a local .lcm changes.
+    // Rebuild when a .lcm file it read changes.
     let mut out = String::new();
-    for path in &local_paths {
+    for path in local_paths.iter().chain(&registry.read_files) {
         writeln!(
             out,
             "const _: &[u8] = include_bytes!({:?});",
@@ -469,25 +476,59 @@ struct Registry {
     structs: BTreeMap<String, LcmStruct>,
     /// Structs from the calling crate's own .lcm files, with the file each came from.
     local: BTreeMap<String, (LcmStruct, PathBuf)>,
+    /// Where dimos messages are read from: the calling crate's checkout (see the module docs).
+    messages_dir: Result<PathBuf, String>,
+    /// The dimos .lcm files read from `messages_dir`.
+    read_files: Vec<PathBuf>,
 }
 
 impl Registry {
     fn new() -> Self {
+        let manifest_dir = std::env::var("CARGO_MANIFEST_DIR");
+        #[cfg(test)]
+        let manifest_dir = manifest_dir.or(Ok::<_, std::env::VarError>(
+            env!("CARGO_MANIFEST_DIR").into(),
+        ));
+        let messages_dir = match manifest_dir {
+            Ok(dir) => find_messages_dir(Path::new(&dir))
+                .ok_or_else(|| format!("there is no dimos/messages folder at or above {dir}")),
+            Err(_) => Err(
+                "CARGO_MANIFEST_DIR is not set, so there is no checkout to find dimos/messages in"
+                    .into(),
+            ),
+        };
         Self {
             structs: BTreeMap::new(),
             local: BTreeMap::new(),
+            messages_dir,
+            read_files: Vec::new(),
         }
+    }
+
+    /// The source of dimos message `package.name`: dimos-module's own copy, else the file in `messages_dir`.
+    fn dimos_source(&mut self, package: &str, name: &str) -> Result<(String, String), String> {
+        let file = format!("{package}/{name}.lcm");
+        if let Some(source) = dimos_module_source(package, name) {
+            return Ok((source.to_string(), format!("dimos-module's {file}")));
+        }
+        let dir = self.messages_dir.as_ref().map_err(|e| {
+            format!("no message `{package}::{name}`: {e} (a Nix build has to add {file} there)")
+        })?;
+        let path = dir.join(&file);
+        let source = std::fs::read_to_string(&path).map_err(|_| {
+            format!("no message `{package}::{name}`: {} does not exist (a Nix build has to add {file} there)", path.display())
+        })?;
+        self.read_files.push(path.clone());
+        Ok((source, path.display().to_string()))
     }
 
     /// Register a struct from a local file; it may not shadow a dimos message or another local one.
     fn add_local(&mut self, s: LcmStruct, path: &Path) -> Result<(), String> {
         let full_name = s.full_name();
-        if lcm_source(&s.package, &s.name).is_some() {
+        if let Ok((_, dimos_file)) = self.dimos_source(&s.package, &s.name) {
             return Err(format!(
-                "{} defines {full_name}, which dimos already defines in {MESSAGES_DIR}/{}/{}.lcm; rename it or use another package",
-                path.display(),
-                s.package,
-                s.name
+                "{} defines {full_name}, which dimos already defines in {dimos_file}; rename it or use another package",
+                path.display()
             ));
         }
         if let Some((_, other)) = self.local.get(&full_name) {
@@ -521,11 +562,8 @@ impl Registry {
         let found = if let Some((s, _)) = self.local.get(full_name) {
             s.clone()
         } else {
-            let path = format!("{MESSAGES_DIR}/{package}/{name}.lcm");
-            let source = lcm_source(package, name).ok_or_else(|| {
-                format!("no message `{package}::{name}`: not in the listed .lcm files, and {path} does not exist")
-            })?;
-            let parsed = parse_source(source).map_err(|e| format!("{path}: {e}"))?;
+            let (source, path) = self.dimos_source(package, name)?;
+            let parsed = parse_source(&source).map_err(|e| format!("{path}: {e}"))?;
             parsed
                 .into_iter()
                 .find(|s| s.package == package && s.name == name)
@@ -1231,11 +1269,35 @@ mod tests {
     #[test]
     fn every_message_generates_tokens() {
         let mut registry = Registry::new();
-        for (key, _) in LCM_FILES {
-            registry.load(&key.replace('/', ".")).unwrap();
+        let dir = registry.messages_dir.clone().unwrap();
+        for package in std::fs::read_dir(&dir).unwrap() {
+            let package = package.unwrap().path();
+            for file in std::fs::read_dir(&package).into_iter().flatten() {
+                let file = file.unwrap().path();
+                if file.extension().is_some_and(|e| e == "lcm") {
+                    let pkg = package.file_name().unwrap().to_str().unwrap();
+                    let name = file.file_stem().unwrap().to_str().unwrap();
+                    registry.load(&format!("{pkg}.{name}")).unwrap();
+                }
+            }
         }
         assert!(registry.structs.len() > 200);
         syn::parse2::<syn::File>(registry.generate(&BTreeSet::new())).unwrap();
+    }
+
+    #[test]
+    fn build_rs_embeds_exactly_what_dimos_module_messages_include() {
+        let mut registry = Registry::new();
+        for name in DIMOS_MODULE_MESSAGES {
+            registry.load(name).unwrap();
+        }
+        let needed: Vec<String> = registry
+            .structs
+            .keys()
+            .map(|k| k.replace('.', "/"))
+            .collect();
+        let embedded: Vec<&str> = DIMOS_MODULE_FILES.iter().map(|(k, _)| *k).collect();
+        assert_eq!(needed, embedded);
     }
 
     #[test]
@@ -1254,7 +1316,16 @@ mod tests {
         let file =
             syn::parse2::<syn::File>(expand(quote!(geometry_msgs::PoseStamped), false).unwrap())
                 .unwrap();
-        let [syn::Item::Mod(lcm_msgs)] = file.items.as_slice() else {
+        // Besides the module: one include_bytes! per .lcm file read, so cargo rebuilds when it changes.
+        let mods: Vec<&syn::ItemMod> = file
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                syn::Item::Mod(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        let [lcm_msgs] = mods.as_slice() else {
             panic!("expected one top-level module");
         };
         assert_eq!(lcm_msgs.ident, "lcm_msgs");

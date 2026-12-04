@@ -7,15 +7,27 @@
     flake-utils.url = "github:numtide/flake-utils";
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
+    # The dimos messages its messages! names, and what they include: one pin per file.
+    lcm-geometry_msgs-Twist = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Twist.lcm"; flake = false; };
+    lcm-sensor_msgs-Image = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Image.lcm"; flake = false; };
   };
 
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix }:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         name = "dimos-native-module-examples";
 
-        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
+        own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
+        # messages! reads dimos .lcm files from <crate>/dimos/messages in a Nix build: put each lcm-<package>-<Type> input there.
+        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
+          let parts = pkgs.lib.splitString "-" input;
+          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
+        src = pkgs.runCommand "${name}-src" { } ''
+          cp -r ${own} $out && chmod -R u+w $out
+          ${addMessages "$out" inputs}
+        '';
 
         generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
 

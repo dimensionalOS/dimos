@@ -12,13 +12,22 @@
   # packages.default: software JPEG. packages.l4t-r36 and packages.l4t-r39 (aarch64-linux): the hardware JPEG path,
   # built against NVIDIA's multimedia packages of that L4T release (JetPack 6 and JetPack 7.2). The JPEG ABI changed
   # in r38 and again in r39, on Orin and Thor alike, so a build only encodes on the release it names.
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix }:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
         name = "dimos-v4l2-camera";
 
-        src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "result-l4t-r36" "result-l4t-r39" "__pycache__" ]; };
+        own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "result-l4t-r36" "result-l4t-r39" "__pycache__" ]; };
+        # messages! reads dimos .lcm files from <crate>/dimos/messages in a Nix build: put each lcm-<package>-<Type> input there.
+        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
+          let parts = pkgs.lib.splitString "-" input;
+          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
+        src = pkgs.runCommand "${name}-src" { } ''
+          cp -r ${own} $out && chmod -R u+w $out
+          ${addMessages "$out" inputs}
+        '';
         generated = crate2nix.tools.${system}.generatedCargoNix { inherit name src; };
 
         nvidiaDeb = version: repo: pname: hash: pkgs.fetchurl {

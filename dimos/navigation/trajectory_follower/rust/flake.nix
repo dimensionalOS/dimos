@@ -13,9 +13,11 @@
     dimos-local-planner.inputs.nix-filter.follows = "nix-filter";
     dimos-local-planner.inputs.flake-utils.follows = "flake-utils";
     dimos-local-planner.inputs.crate2nix.follows = "crate2nix";
+    # The dimos messages its messages! names, and what they include: one pin per file.
+    lcm-std_msgs-Bool = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/std_msgs/Bool.lcm"; flake = false; };
   };
 
-  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, dimos-local-planner }:
+  outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, dimos-local-planner, ... }@inputs:
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
@@ -23,11 +25,19 @@
         here = "navigation/trajectory_follower/rust";
 
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
+        # messages! reads dimos .lcm files from <crate>/dimos/messages in a Nix build: put each lcm-<package>-<Type> input there.
+        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
+          let parts = pkgs.lib.splitString "-" input;
+          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
         # The two crates at their repo-relative places, so the path dependency resolves.
         src = pkgs.runCommand "${name}-src" { } ''
           mkdir -p $out/${here} $out/navigation/local_planner
           cp -r ${own}/. $out/${here}
           cp -r ${dimos-local-planner} $out/navigation/local_planner/rust
+          chmod -R u+w $out
+          ${addMessages "$out/${here}" inputs}
+          ${addMessages "$out/navigation/local_planner/rust" dimos-local-planner.inputs}
         '';
         generated = crate2nix.tools.${system}.generatedCargoNix {
           inherit name src;

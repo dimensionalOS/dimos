@@ -37,11 +37,18 @@
         name = "dimos-r1pro-floor-prior";
         here = "robot/galaxea/r1pro/floor_prior/rust";
         own = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
+        # messages! reads dimos .lcm files from <crate>/dimos/messages in a Nix build: put each lcm-<package>-<Type> input there.
+        addMessages = dir: lcmInputs: pkgs.lib.concatStrings (pkgs.lib.mapAttrsToList (input: file:
+          let parts = pkgs.lib.splitString "-" input;
+          in "install -D -m 444 ${file} ${dir}/dimos/messages/${builtins.elemAt parts 1}/${builtins.elemAt parts 2}.lcm\n")
+          (pkgs.lib.filterAttrs (input: _: pkgs.lib.hasPrefix "lcm-" input) lcmInputs));
         # The two crates at their repo-relative places, so the path dependency resolves.
         src = pkgs.runCommand "${name}-src" { } ''
           mkdir -p $out/${here} $out/perception/depth2depth_cloud
           cp -r ${own}/. $out/${here}
           cp -r ${dimos-depth2depth-cloud} $out/perception/depth2depth_cloud/rust
+          chmod -R u+w $out
+          ${addMessages "$out/perception/depth2depth_cloud/rust" dimos-depth2depth-cloud.inputs}
         '';
         generated = crate2nix.tools.${system}.generatedCargoNix {
           inherit name src;
