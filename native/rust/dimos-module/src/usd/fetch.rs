@@ -432,7 +432,7 @@ impl<T: Transport> HardwareUsds<T> {
             .map(|(_, usd)| usd.clone())
     }
 
-    /// The referenced files received from `namespace`'s module (uri relative to its USD -> bytes).
+    /// The referenced files received from `namespace`'s module (uri relative to its USD -> bytes); the composition names each at `<namespace>/<uri>`.
     pub fn files(&self, namespace: &str) -> BTreeMap<String, Arc<[u8]>> {
         let state = self.shared.state();
         let Some(part) = state.parts.get(namespace) else {

@@ -241,3 +241,49 @@ fn the_m20_composes_alone_unchanged() {
     assert_eq!(specs(&before), specs(&after));
     assert_eq!(layers::asset_paths(&after).len(), 17);
 }
+
+#[test]
+fn parts_serving_the_same_relative_path_point_at_their_own_namespaces() {
+    let arm_with_mesh = String::from_utf8_lossy(ARM).replacen(
+        "def Xform \"link1\" (\n",
+        "def Xform \"link1\" (\n        prepend references = @./files/mesh.usda@\n",
+        1,
+    );
+    let frame_mounts = [
+        ("Frame/base_link/left_mount", "left_arm"),
+        ("Frame/base_link/right_mount", "right_arm"),
+    ];
+    let serve = |raw: &[u8], namespace, mounts: &[(&str, &str)]| match layers::served_usd(
+        raw, namespace, mounts,
+    ) {
+        Ok(usda) => usda,
+        Err(error) => panic!("serving {namespace}: {error}"),
+    };
+    let parts = [
+        ("robot", serve(FRAME, "robot", &frame_mounts)),
+        (
+            "robot/left_arm",
+            serve(arm_with_mesh.as_bytes(), "robot/left_arm", &[]),
+        ),
+        (
+            "robot/right_arm",
+            serve(arm_with_mesh.as_bytes(), "robot/right_arm", &[]),
+        ),
+    ];
+    let inputs: Vec<(&str, &[u8])> = parts
+        .iter()
+        .map(|(namespace, usda)| (*namespace, usda.as_bytes()))
+        .collect();
+    let composition = match compose(&inputs, None) {
+        Ok(Some(composition)) => composition,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(composition.mounted.len(), 2);
+    assert_eq!(
+        layers::asset_paths(&parsed(&composition.usda)),
+        [
+            "robot/left_arm/files/mesh.usda",
+            "robot/right_arm/files/mesh.usda"
+        ]
+    );
+}

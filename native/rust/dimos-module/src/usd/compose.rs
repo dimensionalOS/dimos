@@ -30,6 +30,7 @@ pub struct Mounted {
 /// One composed USD: the root part with every part whose mount was found under it.
 #[derive(Debug, Clone)]
 pub struct Composition {
+    /// Each part's relative asset paths point at `<namespace>/<uri>`, `uri` as its module serves the file.
     pub usda: String,
     pub root: String,
     pub mounted: Vec<Mounted>,
@@ -178,7 +179,8 @@ pub(crate) fn compose_parsed(
             else {
                 continue;
             };
-            let moved = layers::moved_under(layer, namespace, &under)?;
+            let mut moved = layers::moved_under(layer, namespace, &under)?;
+            layers::assets_under_namespace(&mut moved, namespace);
             prims.extend(layers::world_frame_prims(&moved)?);
             mounted_layers.push(moved);
             mounted.push(Mounted {
@@ -187,7 +189,9 @@ pub(crate) fn compose_parsed(
             });
         }
     }
-    let usda = layers::export(layers::overlay(root_layer, &mounted_layers)?)?;
+    let mut root_with_assets = root_layer.clone();
+    layers::assets_under_namespace(&mut root_with_assets, &root);
+    let usda = layers::export(layers::overlay(&root_with_assets, &mounted_layers)?)?;
     Ok(Some(Composition {
         usda,
         root,

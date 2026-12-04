@@ -21,6 +21,7 @@ mod model;
 mod skeleton;
 
 pub use assets::{asset_hash, files_version, is_url};
+pub(crate) use assets::{normpath, rename_assets};
 pub use files::{HardwareFiles, FILES, HARDWARE_USD};
 pub use model::{Hardware, HardwareUsd, TfEdge};
 

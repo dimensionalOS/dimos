@@ -23,6 +23,7 @@ use openusd::sdf::{
 };
 use openusd::{tf, vt};
 
+use crate::usd::hardware::{is_url, normpath, rename_assets};
 use crate::usd::ComposeError;
 
 /// The applied schema a HardwareModule's top prim carries, naming its tf frames.
@@ -494,6 +495,20 @@ pub fn asset_paths(data: &dyn AbstractData) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Each relative asset path in `layer` moved under `<namespace>/`, where a composition finds that part's files (paths leaving the module, absolute ones and URLs stay).
+pub fn assets_under_namespace(layer: &mut Data, namespace: &str) {
+    if namespace.is_empty() {
+        return;
+    }
+    rename_assets(layer, &mut |asset| {
+        if is_url(asset) || asset.contains("://") || asset.starts_with('/') {
+            return None;
+        }
+        let inside = normpath(asset);
+        (inside != ".." && !inside.starts_with("../")).then(|| format!("{namespace}/{inside}"))
+    });
 }
 
 /// A raw hardware USD as a HardwareModule serves it (hardware_module.py `_hardware_files`): frame names for its `mounts` (`(prim path without '/', mount name)`, the mount's tf frame being `<namespace>/<mount name>`) on its default prim, then every root prim under `/<namespace>`.
