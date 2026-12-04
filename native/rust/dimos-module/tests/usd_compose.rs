@@ -287,3 +287,24 @@ fn parts_serving_the_same_relative_path_point_at_their_own_namespaces() {
         ]
     );
 }
+
+#[test]
+fn assets_inside_dictionaries_and_time_samples_are_named() {
+    let usda = r#"#usda 1.0
+def Xform "Robot" (
+    assetInfo = {
+        asset identifier = @files/robot.usda@
+    }
+)
+{
+    asset texture.timeSamples = {
+        0: @files/day.png@,
+        1: @files/night.png@,
+    }
+}
+"#;
+    assert_eq!(
+        layers::asset_paths(&parsed(usda)),
+        ["files/day.png", "files/night.png", "files/robot.usda"]
+    );
+}

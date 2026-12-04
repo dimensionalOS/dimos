@@ -466,31 +466,14 @@ pub fn overlay(root: &Data, mounted: &[Data]) -> Result<Data, ComposeError> {
     Ok(out)
 }
 
-/// Every external file a layer names (references, payloads, asset attributes, sublayers), as authored.
+/// Every external file a layer names (references, payloads, sublayers, asset values, also inside dictionaries and timeSamples), as authored.
 pub fn asset_paths(data: &dyn AbstractData) -> Vec<String> {
     let mut found = Vec::new();
-    for at in data.spec_paths() {
-        for name in data.list_fields(&at).unwrap_or_default() {
-            match field(data, &at, &name) {
-                Some(vt::Value::AssetPath(asset)) => found.push(asset.authored_path),
-                Some(vt::Value::AssetPathVec(assets)) => {
-                    found.extend(assets.into_iter().map(|a| a.authored_path))
-                }
-                Some(vt::Value::ReferenceListOp(op)) => found.extend(
-                    op.compose_over(&[])
-                        .into_iter()
-                        .map(|reference| reference.asset_path),
-                ),
-                Some(vt::Value::PayloadListOp(op)) => found.extend(
-                    op.compose_over(&[])
-                        .into_iter()
-                        .map(|payload| payload.asset_path),
-                ),
-                Some(vt::Value::StringVec(layers)) if name == "subLayers" => found.extend(layers),
-                _ => {}
-            }
-        }
-    }
+    let mut copy = Data::from_abstract(data).unwrap_or_default();
+    rename_assets(&mut copy, &mut |asset| {
+        found.push(asset.to_string());
+        None
+    });
     found.retain(|asset| !asset.is_empty());
     found.sort();
     found.dedup();
