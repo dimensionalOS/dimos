@@ -177,7 +177,7 @@ These parts predate the TypeScript agent and serve dimOS blueprints and Claude C
 - [agent_spec.py](/dimos/agents/agent_spec.py), [vlm_agent.py](/dimos/agents/vlm_agent.py), [vlm_agent_spec.py](/dimos/agents/vlm_agent_spec.py) and
   [ollama_agent.py](/dimos/agents/ollama_agent.py) are the Spec and modules of the vision agent. [typesafe/](/dimos/agents/typesafe/) is an agent
   whose input streams become a JSON state that one model request answers typed questions about.
-- [voice_input.py](/dimos/agents/voice_input.py) and [web_human_input.py](/dimos/agents/web_human_input.py) turn speech and web input into agent
+- [voice_input.py](/dimos/agents/voice_input.py) turns the cockpit chat's push-to-talk speech into agent
   text. [llm_trace.py](/dimos/agents/llm_trace.py) captures every provider request and response byte for byte.
 - [testing/](/dimos/agents/testing/), [demos/](/dimos/agents/demos/), [fixtures/](/dimos/agents/fixtures/) and [demo_agent.py](/dimos/agents/demo_agent.py) support the Python
   tests and demos.

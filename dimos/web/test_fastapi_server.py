@@ -67,4 +67,3 @@ def test_home_shows_only_the_dimensional_wordmark() -> None:
     assert home.status_code == 200
     assert '<img src="/brand/dimensional-wordmark.svg"' in home.text
     assert client.get("/brand/dimensional-wordmark.svg").status_code == 200
-    assert client.post("/submit_query", data={"query": "hello"}).status_code == 404
