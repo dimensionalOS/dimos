@@ -121,8 +121,8 @@ def replay(urdf: Path, impedance: bool, *, soft_position: bool = False) -> NDArr
                 {**dict(zip(UPPER, measured, strict=True)), **dict.fromkeys(JAWS, 0.05)}, now
             )
             joylo.set_joycon(
-                JoyConReading(),
-                JoyConReading(frozenset({"X"}) if i in (100, 12400) else frozenset()),
+                JoyConReading(frozenset({"minus"}) if i in (100, 12400) else frozenset()),
+                JoyConReading(frozenset({"plus"}) if i in (100, 12400) else frozenset()),
                 now,
             )
             output = joylo.step(now, 0.02)

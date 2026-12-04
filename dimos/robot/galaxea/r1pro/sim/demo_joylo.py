@@ -73,12 +73,18 @@ def main() -> None:
             truth = sim.inspect().joint_truth
             return dict(zip(truth.name, truth.position, strict=True))
 
+        def active() -> bool:
+            """Whether an arm follows or the chassis and torso are on, with no input late."""
+            status = profile.status()
+            on = any(status["arm_following"]) or status["chassis_torso_on"]
+            return on and not status["recovering"]
+
         neutral = [0.0] * len(ARMS)
         send(1.0, neutral)
         start = positions()
-        assert not profile.status()["active"], profile.status()
-        send(0.15, neutral, right=["X"])
-        assert profile.status()["active"], profile.status()
+        assert not active(), profile.status()
+        send(0.15, neutral, left=["minus", "capture"], right=["plus"])
+        assert active(), profile.status()
         target = neutral.copy()
         # Joint 4 flexion stays away from the torso in the model's zero pose.
         target[3], target[10] = 0.18, 0.15
@@ -110,16 +116,16 @@ def main() -> None:
         # Moving the leader while paused must not establish a new zero on enable.
         resume_errors = []
         for elbows in ((0.35, 0.32), (0.18, 0.15)):
-            send(0.15, target, right=["home"])
-            assert not profile.status()["active"], profile.status()
+            send(0.15, target, right=["stick"])
+            assert not active(), profile.status()
             held = positions()
             target[3], target[10] = elbows
             send(0.3, target)
             paused = positions()
             assert max(abs(paused[n] - held[n]) for n in ARMS) < 0.02, (held, paused)
-            send(0.15, target, right=["X"])
+            send(0.15, target, left=["minus", "capture"], right=["plus"])
             send(2.0, target)
-            assert profile.status()["active"], profile.status()
+            assert active(), profile.status()
             resumed = positions()
             error = max(abs(resumed[n] - q) for n, q in zip(ARMS, target, strict=True))
             assert error < 0.02, (error, resumed, target)
@@ -136,11 +142,11 @@ def main() -> None:
         assert distance > 0.03, (before, after)
         # Stop the input stream. The receiver must latch a pause, including the base.
         deadline = time.monotonic() + 3
-        while profile.status()["active"] and time.monotonic() < deadline:
+        while active() and time.monotonic() < deadline:
             time.sleep(0.02)
-        assert not profile.status()["active"], profile.status()
+        assert not active(), profile.status()
         send(0.5, target)  # Fresh, released input must not re-enable following.
-        assert not profile.status()["active"], profile.status()
+        assert not active(), profile.status()
         stopped = base_pose()
         send(0.5, target)
         drift = math.dist(stopped[:2], base_pose()[:2])
@@ -156,7 +162,7 @@ def main() -> None:
             "torso_lowered_m": lowered,
             "paused_base_drift_m": drift,
             "resume_max_joint_error_rad": resume_errors,
-            "timeout_latched": not profile.status()["active"],
+            "timeout_latched": not active(),
             "sim": status,
         }
         print(json.dumps(result, indent=2))
