@@ -14,6 +14,8 @@
 
 //! Fetching from fake HardwareModules speaking dimos's wire format, over an in-memory transport, zenoh and LCM.
 
+mod common;
+
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -136,7 +138,7 @@ async fn parts_are_fetched_and_composed<T: Transport>(
     channels: HardwareFileChannels,
 ) {
     let served = |raw, namespace, mounts: &[(&str, &str)]| {
-        layers::served_usd(raw, namespace, mounts)
+        common::served_usd(raw, namespace, mounts)
             .expect("served")
             .into_bytes()
     };

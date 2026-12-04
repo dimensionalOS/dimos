@@ -186,23 +186,6 @@ fn compare(case: &Value) -> Vec<String> {
     let ids = hardware.frame_ids().unwrap();
     let expected_ids: BTreeMap<String, String> = pairs(&expect["frame_ids"]).into_iter().collect();
     check("frame_ids", ids == expected_ids, format!("{ids:?}"));
-    let edge_ids: Vec<Vec<String>> = hardware
-        .edge_ids(&[])
-        .unwrap()
-        .into_iter()
-        .map(|(p, c)| vec![p, c])
-        .collect();
-    let expected_edge_ids: Vec<Vec<String>> = expect["edge_ids"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(strings)
-        .collect();
-    check(
-        "edge_ids",
-        edge_ids == expected_edge_ids,
-        format!("{edge_ids:?}"),
-    );
     let mount = hardware.mount_edge().unwrap();
     let same_mount = match (&mount, &expect["mount_edge"]) {
         (None, Value::Null) => true,

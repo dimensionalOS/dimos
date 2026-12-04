@@ -14,6 +14,8 @@
 
 //! Composing served hardware USDs: one root, mounted parts under their mounts' prims, paths repathed.
 
+mod common;
+
 use dimos_module::usd::{compose, layers, ComposeError};
 use openusd::sdf::{AbstractData, Data, Path, SpecType};
 use openusd::vt;
@@ -32,7 +34,7 @@ fn served() -> Vec<(&'static str, String)> {
         ("Frame/base_link/right_mount", "right_arm"),
     ];
     let arm_mounts = [("Arm/link1/link2/wrist", "gripper")];
-    let serve = |raw, namespace, mounts: &[(&str, &str)]| match layers::served_usd(
+    let serve = |raw, namespace, mounts: &[(&str, &str)]| match common::served_usd(
         raw, namespace, mounts,
     ) {
         Ok(usda) => usda,
@@ -253,7 +255,7 @@ fn parts_serving_the_same_relative_path_point_at_their_own_namespaces() {
         ("Frame/base_link/left_mount", "left_arm"),
         ("Frame/base_link/right_mount", "right_arm"),
     ];
-    let serve = |raw: &[u8], namespace, mounts: &[(&str, &str)]| match layers::served_usd(
+    let serve = |raw: &[u8], namespace, mounts: &[(&str, &str)]| match common::served_usd(
         raw, namespace, mounts,
     ) {
         Ok(usda) => usda,

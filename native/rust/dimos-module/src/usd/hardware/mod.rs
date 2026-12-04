@@ -27,6 +27,9 @@ pub use model::{Hardware, HardwareUsd, TfEdge};
 
 use std::fmt;
 
+/// What a Git LFS pointer file starts with, where its content was never pulled.
+const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
+
 /// Why a hardware USD cannot be read, checked or provided; the message says what to change, as Python's ValueError does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsdError(pub String);

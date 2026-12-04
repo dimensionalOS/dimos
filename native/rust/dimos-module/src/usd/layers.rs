@@ -526,30 +526,3 @@ pub fn assets_under_namespace(layer: &mut Data, namespace: &str) -> Result<(), C
     .map(|_| ())
     .map_err(read)
 }
-
-/// A raw hardware USD as a HardwareModule serves it (hardware_module.py `_hardware_files`): frame names for its `mounts` (`(prim path without '/', mount name)`, the mount's tf frame being `<namespace>/<mount name>`) on its default prim, then every root prim under `/<namespace>`.
-pub fn served_usd(
-    raw: &[u8],
-    namespace: &str,
-    mounts: &[(&str, &str)],
-) -> Result<String, ComposeError> {
-    let frames: Vec<(String, String)> = mounts
-        .iter()
-        .map(|(prim, name)| {
-            (
-                prim.to_string(),
-                if namespace.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{namespace}/{name}")
-                },
-            )
-        })
-        .collect();
-    let named: Vec<(&str, &str)> = frames
-        .iter()
-        .map(|(prim, frame)| (prim.as_str(), frame.as_str()))
-        .collect();
-    let layer = with_frame_names(&parse(raw, namespace)?, namespace, &named)?;
-    export(&under_namespace(&layer, namespace)?)
-}
