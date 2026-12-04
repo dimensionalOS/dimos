@@ -949,6 +949,12 @@ robots:
         learning-collect-leader-dual-openyam:
           title: Dual OpenYAM leader demonstration recording
           description: Drive both OpenYAM arms from the leader arms and record demonstrations.
+        dual-openyam-quest-d405-collection:
+          title: Dual OpenYAM VR recording with three D405 cameras
+          description: Teleoperate two OpenYAM arms in VR and record demonstrations with the overhead and wrist D405 cameras.
+        dual-openyam-lerobot-rollout:
+          title: Dual OpenYAM policy rollout
+          description: Run a trained LeRobot policy on two OpenYAM arms with the overhead and wrist D405 cameras.
         dual-openyam-calibrate:
           title: Dual OpenYAM calibration
           description: Gravity and gain calibration on the real arm.

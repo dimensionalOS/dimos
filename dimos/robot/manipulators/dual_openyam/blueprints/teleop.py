@@ -74,11 +74,18 @@ _dual_openyam_webxr_tasks = {
 
 
 def build_dual_openyam_webxr(
-    *, visualization: ManipulationVisualizationConfig = ViserVisualizationConfig()
+    *,
+    visualization: ManipulationVisualizationConfig = ViserVisualizationConfig(),
+    zero_button: str | None = "B",
 ) -> MetaBlueprint:
-    """Compose dual-arm teleop with deployment-specific visualization."""
+    """Compose dual-arm teleop with deployment-specific visualization.
+
+    Args:
+        zero_button: Quest button that plans both arms to the zero pose, e.g. ``"B"``.
+            None when another module uses that button.
+    """
     return autoconnect(
-        ArmTeleopModule.blueprint(zero_button="B"),
+        ArmTeleopModule.blueprint(zero_button=zero_button),
         autoconnect(
             DamiaoTeleopCoordinator.blueprint(
                 instance_name="ControlCoordinator",
