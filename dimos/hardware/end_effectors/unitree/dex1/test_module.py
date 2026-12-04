@@ -1,0 +1,137 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import math
+
+import pytest
+from unitree_sdk2py.idl.default import unitree_go_msg_dds__MotorState_
+from unitree_sdk2py.idl.unitree_go.msg.dds_ import MotorStates_
+
+from dimos.hardware.end_effectors.unitree.dex1.kinematics import Dex1Calibration
+from dimos.hardware.end_effectors.unitree.dex1.model import DEX1_USD
+from dimos.hardware.end_effectors.unitree.dex1.module import Dex1
+from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
+
+MODULE = "dimos.hardware.end_effectors.unitree.dex1.module"
+
+
+@pytest.fixture
+def device(mocker):
+    clock = mocker.patch(
+        "dimos.hardware.end_effectors.unitree.dex1.base.time.monotonic", return_value=10.0
+    )
+    mocker.patch(f"{MODULE}.ChannelFactoryInitialize")
+    publisher = mocker.patch(f"{MODULE}.ChannelPublisher").return_value
+    publisher.Write.return_value = True
+    subscriber = mocker.patch(f"{MODULE}.ChannelSubscriber").return_value
+    module = Dex1(side="left", instance_name="left/dex1")
+    module.connect()
+    try:
+        yield module, publisher, subscriber, clock
+    finally:
+        module.stop()
+
+
+def reading(module, q=1.0):
+    motor = unitree_go_msg_dds__MotorState_()
+    motor.q = q
+    module._receive(MotorStates_(states=[motor]))
+
+
+def target(module, q):
+    return {"dex1/finger_1/position": module.config.calibration.finger_position(q)}
+
+
+def test_commands_use_output_shaft_radians_and_bound_target_speed(device):
+    module, publisher, _, clock = device
+    reading(module, 1.0)
+    module.write(target(module, 5.4))
+    command = publisher.Write.call_args.args[0].cmds[0]
+    assert (command.q, command.dq, command.tau, command.kp, command.kd) == pytest.approx(
+        (1.06, 0, 0, 5, 0.05)
+    )
+    assert command.reserve == [0, 0, 0]
+    clock.return_value = 10.02
+    module.write(target(module, 5.4))
+    assert publisher.Write.call_args.args[0].cmds[0].q == pytest.approx(1.12)
+
+
+def test_missing_or_stale_feedback_never_generates_a_position_command(device):
+    module, publisher, _, clock = device
+    with pytest.raises(RuntimeError, match="absent or stale"):
+        module.write(target(module, 2.0))
+    reading(module)
+    clock.return_value = 10.2
+    with pytest.raises(RuntimeError, match="absent or stale"):
+        module.write(target(module, 2.0))
+    publisher.Write.assert_not_called()
+
+
+def test_invalid_samples_do_not_refresh_feedback_or_hide_unknown_motor_faults(device):
+    module, _, _, clock = device
+    reading(module)
+    clock.return_value = 10.2
+    reading(module, math.nan)
+    status = module.dex1_status()
+    assert status["dds_feedback_age_s"] == pytest.approx(0.2)
+    assert status["dds_feedback_fresh"] is False
+    assert status["motor_fault"] is None
+    assert status["serial_feedback_age_s"] is None
+    assert status["motor_position_rad"] == 1.0
+
+
+def test_halt_removes_effort_and_resumes_from_feedback(device):
+    module, publisher, _, clock = device
+    reading(module, 1.0)
+    module.write(target(module, 5.4))
+    module.halt()
+    command = publisher.Write.call_args.args[0].cmds[0]
+    assert (command.q, command.dq, command.tau, command.kp, command.kd) == (0, 0, 0, 0, 0)
+    clock.return_value = 20.0
+    reading(module, 3.0)
+    module.write(target(module, 5.4))
+    assert publisher.Write.call_args.args[0].cmds[0].q == pytest.approx(3.06)
+
+
+def test_dds_write_failure_is_reported(device):
+    module, publisher, _, _ = device
+    reading(module)
+    publisher.Write.return_value = False
+    with pytest.raises(RuntimeError, match="write failed"):
+        module.write(target(module, 2.0))
+
+
+@pytest.mark.parametrize("opening", [math.nan, math.inf, -0.1, 1.1])
+def test_invalid_opening_is_refused(opening):
+    with pytest.raises(ValueError, match="opening"):
+        Dex1Calibration().opening_position(opening)
+
+
+def test_vendor_endpoint_mapping_preserves_units():
+    calibration = Dex1Calibration()
+    assert calibration.finger_position(0.0) == -0.02
+    assert calibration.finger_position(math.radians(322)) == pytest.approx(0.0245)
+    assert calibration.motor_position(-0.02) == 0.0
+    assert calibration.opening_position(1.0) == 5.4
+
+
+def test_usd_is_a_skeleton_with_opposed_finger_axes_and_hashed_assets():
+    assert usd_skeleton_problems(DEX1_USD) == []
+    joints = DEX1_USD.joints
+    assert [(j.name, j.axis) for j in joints] == [
+        ("finger_1_joint", (0, -1, 0)),
+        ("finger_2_joint", (0, 1, 0)),
+    ]
+    assert [j.upper for j in joints] == pytest.approx([0.0245, 0.0245])
+    assert [j.lower for j in joints] == pytest.approx([-0.02, -0.02])
