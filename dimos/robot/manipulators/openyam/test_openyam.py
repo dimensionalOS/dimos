@@ -14,6 +14,7 @@
 
 from typing import Any, get_origin, get_type_hints
 
+import numpy as np
 import pytest
 
 from dimos.control.contract.limits import movable_joints
@@ -25,6 +26,7 @@ from dimos.core.global_config import global_config
 from dimos.core.stream import In, Out
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.robot.manipulators.damiao.arm import PhysicalModel
 from dimos.robot.manipulators.openyam.blueprints.basic import (
     coordinator_openyam,
     openyam_planner_coordinator,
@@ -36,8 +38,10 @@ from dimos.robot.manipulators.openyam.blueprints.teleop import (
     teleop_webxr_openyam,
 )
 from dimos.robot.manipulators.openyam.config import (
+    OPENYAM,
     OPENYAM_ARM_JOINTS,
     OPENYAM_HOME_JOINTS,
+    OPENYAM_MAX_JOINT_SPEEDS,
     OPENYAM_MODEL_PATH,
     make_openyam_model_config,
 )
@@ -121,6 +125,16 @@ def test_openyam_jaw_is_joint7_and_joint8_copies_it() -> None:
     assert follower.mimic == ("arm/joint7", 1.0, 0.0)
 
 
+@pytest.mark.self_hosted
+def test_openyam_gravity_torques_are_the_calibrated_v2_arms() -> None:
+    arm = PhysicalModel(OPENYAM.gravity_model, list(OPENYAM_ARM_JOINTS), gravity_comp=True)
+
+    torques = arm.gravity(np.asarray([0.3, 0.8, 0.6, -0.3, 0.9, 0.4]))
+
+    # N m, the mean of two arms' gravity fits at this pose.
+    np.testing.assert_allclose(torques, [0.0, -0.9340, 8.5915, 1.5807, 0.3329, 0.0484], atol=1e-4)
+
+
 def test_make_openyam_model_config_preserves_explicit_home() -> None:
     configured_home = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
 
@@ -136,7 +150,7 @@ def test_simulated_quest_keeps_pink_response_tuning(monkeypatch) -> None:
 
     assert teleop.params["pink"].gain == 1.0
     assert teleop.params["solver_type"] is OpenYamPinkPoseTargetSolver
-    assert teleop.params["max_joint_velocity_rad_s"] == 2.0
+    assert teleop.params["max_joint_velocity_rad_s"] == max(OPENYAM_MAX_JOINT_SPEEDS)
     assert teleop.params["joint_command_filter_cutoff_hz"] == 30.0
 
 
