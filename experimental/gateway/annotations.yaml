@@ -955,6 +955,12 @@ robots:
         dual-openyam-lerobot-rollout:
           title: Dual OpenYAM policy rollout
           description: Run a trained LeRobot policy on two OpenYAM arms with the overhead and wrist D405 cameras.
+        teleop-webxr-dual-openyam-anvil:
+          title: Dual OpenYAM VR teleoperation with home buttons
+          description: Teleoperate two OpenYAM arms in VR on Anvil's mass model, with home buttons and an operator console.
+        learning-collect-webxr-dual-openyam-anvil:
+          title: Dual OpenYAM VR recording on Anvil's mass model
+          description: Teleoperate two OpenYAM arms in VR on Anvil's mass model and record demonstrations with three cameras.
         dual-openyam-calibrate:
           title: Dual OpenYAM calibration
           description: Gravity and gain calibration on the real arm.

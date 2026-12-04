@@ -20,17 +20,23 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.hardware.sensors.camera.realsense.camera import RealSenseCamera
 from dimos.imitation.collection.episode_monitor import EpisodeMonitorModule
+from dimos.manipulation.arm_home import ArmHomeModule
 from dimos.robot.manipulators.dual_openyam.blueprints.learning_d405_collection import (
     dual_openyam_quest_d405_collection,
+)
+from dimos.robot.manipulators.dual_openyam.blueprints.learning_home import (
+    DUAL_OPENYAM_HOME_STATE,
 )
 from dimos.robot.manipulators.dual_openyam.blueprints.learning_rollout import (
     dual_openyam_lerobot_rollout,
 )
+from dimos.robot.manipulators.dual_openyam.connection import DualOpenYamConnection
 from dimos.robot.manipulators.dual_openyam.joints import DUAL_OPENYAM_JOINTS
 from dimos.robot.manipulators.dual_openyam.policy import (
     DUAL_OPENYAM_POLICY_CAMERAS,
     DualOpenYamLeRobotPolicyModule,
 )
+from dimos.teleop.console.module import OperatorConsoleModule
 from dimos.teleop.webxr.extensions import ArmTeleopModule
 
 JOINTS = [f"arm/{name}" for name in DUAL_OPENYAM_JOINTS]
@@ -79,6 +85,7 @@ def test_d405_collection_keeps_b_for_episodes_only() -> None:
 
     assert _kwargs(blueprint, ArmTeleopModule)["zero_button"] is None
     assert "button_map" not in _kwargs(blueprint, EpisodeMonitorModule)
+    assert _kwargs(blueprint, EpisodeMonitorModule)["confirm_save"] is True
     parsed = BlueprintConfigParser(blueprint).parse(
         ["--recorder.recording", "/tmp/unused", "--episodes.task", "fold towel", *CAN_PORTS],
         environ={},
@@ -147,3 +154,34 @@ def test_rollout_takes_checkpoint_task_and_buses_from_the_command_line() -> None
     assert parsed.module_kwargs("policy")["task"] == "fold towel"
     assert parsed.module_kwargs("policy")["device"] == "cuda"
     assert parsed.module_kwargs("dualopenyamconnection")["right_can_port"] == "follower_r"
+
+
+def _modules(blueprint: Blueprint) -> list[type]:
+    return [atom.module for atom in blueprint.active_blueprints]
+
+
+def test_collection_and_rollout_share_connection_and_saved_homes() -> None:
+    collection = dual_openyam_quest_d405_collection.solidify()
+    rollout = dual_openyam_lerobot_rollout.solidify()
+
+    for blueprint in (collection, rollout):
+        assert DualOpenYamConnection in _modules(blueprint)
+        assert OperatorConsoleModule in _modules(blueprint)
+        assert _kwargs(blueprint, ArmHomeModule)["robot"] == DUAL_OPENYAM_HOME_STATE
+    recorded, rolled = (
+        _kwargs(blueprint, ArmHomeModule)["arms"] for blueprint in (collection, rollout)
+    )
+    assert {arm: pose["home"] for arm, pose in recorded.items()} == {
+        arm: pose["home"] for arm, pose in rolled.items()
+    }
+
+
+def test_home_buttons_exist_only_where_a_headset_drives_the_arms() -> None:
+    collection = _kwargs(dual_openyam_quest_d405_collection.solidify(), ArmHomeModule)["arms"]
+    rollout = _kwargs(dual_openyam_lerobot_rollout.solidify(), ArmHomeModule)["arms"]
+
+    assert {arm: pose["button"] for arm, pose in collection.items()} == {
+        "left_manipulator": "X",
+        "right_manipulator": "A",
+    }
+    assert all("button" not in pose for pose in rollout.values())

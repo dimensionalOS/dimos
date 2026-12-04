@@ -32,11 +32,12 @@ from dimos.robot.manipulators._modeling import named_for_robot
 from dimos.robot.manipulators.damiao.robot import DamiaoRobot
 from dimos.robot.manipulators.dual_openyam.config import (
     DUAL_OPENYAM,
+    DUAL_OPENYAM_JOINT_LIMITS,
     DUAL_OPENYAM_SIDES,
-    dual_openyam_arm_joints,
     dual_openyam_control_model,
     dual_openyam_model_config,
 )
+from dimos.robot.manipulators.openyam.config import OPENYAM_MAX_JOINT_SPEEDS
 
 #: Position gains per arm joint, joint1 to joint6.
 ANVIL_OPENYAM_KP = [40.0, 65.0, 65.0, 25.0, 12.0, 12.0]
@@ -238,18 +239,12 @@ def anvil_dual_openyam_gravity_urdf() -> str:
 
 
 def _with_anvil_limits(model: RobotModel) -> RobotModel:
-    """Anvil's position and speed limits on the twelve arm joints, by their URDF names."""
-    speeds: dict[str, float] = {}
-    for side in DUAL_OPENYAM_SIDES:
-        for name, (lower, upper), speed in zip(
-            dual_openyam_arm_joints(side),
-            ANVIL_OPENYAM_JOINT_LIMITS,
-            ANVIL_OPENYAM_MAX_JOINT_SPEED,
-            strict=True,
-        ):
-            model = model.with_joint_position_limits(name, lower=lower, upper=upper)
-            speeds[name] = speed
-    return model.with_joint_velocity_limits(speeds)
+    """The shared dual OpenYAM model, which already carries Anvil's limits and speeds."""
+    if tuple(DUAL_OPENYAM_JOINT_LIMITS) != ANVIL_OPENYAM_JOINT_LIMITS or tuple(
+        OPENYAM_MAX_JOINT_SPEEDS
+    ) != tuple(ANVIL_OPENYAM_MAX_JOINT_SPEED):
+        raise ValueError("the shared OpenYAM limits no longer match Anvil's")
+    return model
 
 
 def anvil_dual_openyam_model_config(*, robot: str | None = None) -> RobotModelConfig:

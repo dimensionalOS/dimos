@@ -12,10 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Run a LeRobot checkpoint on dual OpenYAM with the three collection cameras."""
+"""Run a LeRobot checkpoint on dual OpenYAM with the three collection cameras.
+
+The arms run on the same connection, gains and mass model as the Quest
+collection. The operator console page moves each arm to the home saved while
+recording, without the planner, and stops the robot. Move home before starting
+the policy and stop the policy before moving home: both use the one trajectory
+task, and the later command replaces the earlier.
+"""
 
 from dimos.control.tasks.trajectory_task.trajectory_task import joint_trajectory_task
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.manipulation.manipulation_module import ManipulationModule
+from dimos.manipulation.visualization.viser.config import ViserVisualizationConfig
 from dimos.robot.manipulators.damiao.damiao_blueprint import (
     DamiaoCoordinator,
     arm_connection,
@@ -27,13 +36,16 @@ from dimos.robot.manipulators.dual_openyam.blueprints.leader_collection import (
     DUAL_OPENYAM_COLLECTION_JOINTS,
     dual_openyam_collection_camera,
 )
+from dimos.robot.manipulators.dual_openyam.blueprints.learning_home import dual_openyam_arm_home
+from dimos.robot.manipulators.dual_openyam.config import dual_openyam_model_config
 from dimos.robot.manipulators.dual_openyam.connection import DualOpenYamConnection
 from dimos.robot.manipulators.dual_openyam.policy import DualOpenYamLeRobotPolicyModule
 
 _FPS = 30.0
 
 # The policy commands all 14 joints as one trajectory, jaws included, in the
-# order and units the collection profiles record.
+# order and units the collection profiles record. The planner is here because
+# the home module asks it for each arm's joints.
 dual_openyam_lerobot_rollout = autoconnect(
     DualOpenYamLeRobotPolicyModule.blueprint(
         instance_name="policy",
@@ -52,5 +64,10 @@ dual_openyam_lerobot_rollout = autoconnect(
         ),
         arm_connection(DualOpenYamConnection),
     ).remappings(arm_remaps(DualOpenYamConnection, DamiaoCoordinator)),
+    ManipulationModule.blueprint(
+        model=dual_openyam_model_config(robot="arm"),
+        visualization=ViserVisualizationConfig(host="0.0.0.0"),
+    ),
+    dual_openyam_arm_home(quest_buttons=False),
     *[dual_openyam_collection_camera(name) for name in DUAL_OPENYAM_CAMERAS],
 )
