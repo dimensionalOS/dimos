@@ -34,18 +34,14 @@ def _identity(value: Any) -> Any:
 
 
 def test_parsed_bridge_config_preserves_callable_factories(tmp_path: Path) -> None:
-    root = "world/odometry/robot"
-    joint_state = UrdfRobotJointStateRerunFactory("robot/robot.urdf", root)
-    static_robot = UrdfRobotStaticRerunFactory("robot/robot.urdf", root)
+    root = "world/odometry/g1"
+    joint_state = UrdfRobotJointStateRerunFactory("g1_urdf/g1.fixed.urdf", root)
+    static_robot = UrdfRobotStaticRerunFactory("g1_urdf/g1.fixed.urdf", root)
     scene = SceneVisualFactory(tmp_path / "missing.glb", SceneMeshAlignment())
     blueprint = RerunBridgeModule.blueprint(
-        visual_override={
-            "world/robot/joints": joint_state,
-            "world/path": _identity,
-            "hidden": None,
-        },
+        visual_override={"world/g1/joints": joint_state, "world/path": _identity, "hidden": None},
         static={root: static_robot, "world/scene": scene},
-        max_hz={"world/robot/joints": 20.0},
+        max_hz={"world/g1/joints": 20.0},
     )
 
     parsed = BlueprintConfigParser(blueprint).parse(environ={})
@@ -55,17 +51,17 @@ def test_parsed_bridge_config_preserves_callable_factories(tmp_path: Path) -> No
 
     assert config.visual_override == blueprint.blueprints[0].kwargs["visual_override"]
     assert config.static == blueprint.blueprints[0].kwargs["static"]
-    assert callable(config.visual_override["world/robot/joints"])
+    assert callable(config.visual_override["world/g1/joints"])
     assert callable(config.static[root])
     assert config.static["world/scene"](None) == []
     assert config.visual_override["world/path"] is _identity
     assert config.visual_override["hidden"] is None
-    assert config.max_hz == {"world/robot/joints": 20.0}
+    assert config.max_hz == {"world/g1/joints": 20.0}
 
 
 @pytest.mark.parametrize("field_name", ["visual_override", "static"])
 def test_parsed_bridge_config_rejects_dictionary_callbacks(field_name: str) -> None:
-    blueprint = RerunBridgeModule.blueprint(**{field_name: {"world/robot": {"root_path": "robot"}}})
+    blueprint = RerunBridgeModule.blueprint(**{field_name: {"world/g1": {"root_path": "g1"}}})
 
     with pytest.raises(BlueprintConfigError, match="callable"):
         BlueprintConfigParser(blueprint).parse(environ={})
