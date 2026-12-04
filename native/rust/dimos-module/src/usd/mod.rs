@@ -16,6 +16,7 @@
 
 pub mod compose;
 pub mod fetch;
+pub mod hardware;
 pub mod layers;
 pub mod mask;
 pub mod wire;

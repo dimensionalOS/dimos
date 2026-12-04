@@ -1,0 +1,67 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [
+      [
+        "robot",
+        "robot/leg"
+      ]
+    ],
+    "files": {
+      "root_usda": "#usda 1.0\n(\n    defaultPrim = \"robot\"\n)\n\ndef Xform \"robot\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsArticulationRootAPI\", \"DimosFramesAPI\"]\n)\n{\n    string dimos:namespace = \"\"\n\n    def PhysicsFixedJoint \"mount\"\n    {\n    }\n\n    def Xform \"leg\" (\n        prepend references = @files/joints.usda@\n    )\n    {\n    }\n\n    def Mesh \"hull\" (\n        assetInfo = {\n            string version = \"sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a\"\n        }\n        prepend references = @files/mesh.usda@\n    )\n    {\n    }\n}\n\n",
+      "uris": {
+        "files/joints.usda": "{root}/joints.usda",
+        "files/materials.usda": "{root}/materials.usda",
+        "files/mesh.usda": "{root}/mesh.usda",
+        "files/skin.png": "{root}/skin.png"
+      }
+    },
+    "frame_ids": {
+      "robot": "robot",
+      "robot/leg": "robot/leg"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [
+      "{root}/joints.usda is a skeleton layer but holds points on /leg/shin itself: move that data into its own file, referenced from /leg/shin",
+      "/robot/leg names {root}/joints.usda but declares no assetInfo version: set its assetInfo version to 'sha256:1161e87d783442672b1d18f8e6a327758593fc6870619eed3a128b9110879743' (UsdModel.with_hashes() writes it)",
+      "/robot/leg/shin names {root}/mesh.usda but declares no assetInfo version: set its assetInfo version to 'sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a' (UsdModel.with_hashes() writes it)"
+    ],
+    "skeleton_report": "{root}/robot.usda is not a skeleton USD (3 problem(s)). A skeleton keeps joints and rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim whose assetInfo[\"version\"] declares its sha256:\n  - {root}/joints.usda is a skeleton layer but holds points on /leg/shin itself: move that data into its own file, referenced from /leg/shin\n  - /robot/leg names {root}/joints.usda but declares no assetInfo version: set its assetInfo version to 'sha256:1161e87d783442672b1d18f8e6a327758593fc6870619eed3a128b9110879743' (UsdModel.with_hashes() writes it)\n  - /robot/leg/shin names {root}/mesh.usda but declares no assetInfo version: set its assetInfo version to 'sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a' (UsdModel.with_hashes() writes it)",
+    "static_transforms": [
+      [
+        "robot",
+        "robot/leg",
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    ],
+    "tf_edges": [
+      [
+        "robot",
+        "robot/leg"
+      ]
+    ],
+    "tf_frames": [
+      "robot",
+      "robot/leg"
+    ],
+    "top_frame": "robot"
+  },
+  "inline": null,
+  "local": {},
+  "mounts": {},
+  "name": "skel_joints_layer",
+  "namespace": "",
+  "usd": "robot.usda",
+  "usd_hashes": {}
+}

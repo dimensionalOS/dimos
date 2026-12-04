@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "leg"
+)
+
+def Xform "leg" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+)
+{
+    def Mesh "shin" (
+        prepend references = @mesh.usda@
+    )
+    {
+        point3f[] points = [(0, 0, 0)]
+    }
+
+    def PhysicsRevoluteJoint "knee"
+    {
+    }
+}

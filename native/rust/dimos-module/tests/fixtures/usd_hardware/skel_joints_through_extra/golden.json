@@ -1,0 +1,65 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [
+      [
+        "robot",
+        "robot/hull"
+      ]
+    ],
+    "files": {
+      "root_usda": "#usda 1.0\n(\n    defaultPrim = \"robot\"\n)\n\ndef Xform \"robot\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsArticulationRootAPI\", \"DimosFramesAPI\"]\n)\n{\n    string dimos:namespace = \"\"\n\n    def PhysicsFixedJoint \"mount\"\n    {\n    }\n\n    def Mesh \"hull\" (\n        assetInfo = {\n            string version = \"sha256:4fd884c0ceaaef532e4a031cd01fa1c78fee79e3c10355fedefd4b3715eec4b5\"\n        }\n        prepend references = @files/mesh.usda@\n    )\n    {\n    }\n}\n\n",
+      "uris": {
+        "files/joints.usda": "{root}/joints.usda",
+        "files/materials.usda": "{root}/materials.usda",
+        "files/mesh.usda": "{root}/mesh.usda",
+        "files/skin.png": "{root}/skin.png"
+      }
+    },
+    "frame_ids": {
+      "robot": "robot",
+      "robot/hull": "robot/hull"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [
+      "{root}/joints.usda is an extra (reached through {root}/mesh.usda) but authors joints or bodies at /leg, /leg/knee: an extra holds only heavy data, so move those into a skeleton layer"
+    ],
+    "skeleton_report": "{root}/robot.usda is not a skeleton USD (1 problem(s)). A skeleton keeps joints and rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim whose assetInfo[\"version\"] declares its sha256:\n  - {root}/joints.usda is an extra (reached through {root}/mesh.usda) but authors joints or bodies at /leg, /leg/knee: an extra holds only heavy data, so move those into a skeleton layer",
+    "static_transforms": [
+      [
+        "robot",
+        "robot/hull",
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    ],
+    "tf_edges": [
+      [
+        "robot",
+        "robot/hull"
+      ]
+    ],
+    "tf_frames": [
+      "robot",
+      "robot/hull"
+    ],
+    "top_frame": "robot"
+  },
+  "inline": null,
+  "local": {},
+  "mounts": {},
+  "name": "skel_joints_through_extra",
+  "namespace": "",
+  "usd": "robot.usda",
+  "usd_hashes": {}
+}

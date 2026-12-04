@@ -1,0 +1,100 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [
+      [
+        "left/arm",
+        "left/arm/base"
+      ],
+      [
+        "left/arm/base",
+        "left/arm/base/forearm"
+      ],
+      [
+        "left/arm/base/forearm",
+        "left/wrist"
+      ]
+    ],
+    "files": {
+      "root_usda": "#usda 1.0\n(\n    defaultPrim = \"left\"\n)\n\ndef \"left\"\n{\n    def Xform \"arm\" (\n        prepend apiSchemas = [\"DimosFramesAPI\"]\n        prepend references = @files/part.usda@\n    )\n    {\n        rel dimos:frame:left:wrist = </left/arm/base/forearm/wrist>\n        string dimos:namespace = \"left\"\n\n        def Xform \"base\" (\n            prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n        )\n        {\n            def Xform \"forearm\" (\n                prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n            )\n            {\n                double3 xformOp:translate = (0, 0, 0.5)\n                uniform token[] xformOpOrder = [\"xformOp:translate\"]\n\n                def Xform \"wrist\"\n                {\n                    double3 xformOp:translate = (0, 0, 0.1)\n                    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n                }\n            }\n        }\n\n        def PhysicsRevoluteJoint \"elbow\"\n        {\n            uniform token physics:axis = \"Z\"\n            rel physics:body0 = </left/arm/base>\n            rel physics:body1 = </left/arm/base/forearm>\n            point3f physics:localPos0 = (0, 0, 0.5)\n            float physics:lowerLimit = -171.88734\n            float physics:upperLimit = 171.88734\n        }\n    }\n}\n\n",
+      "uris": {
+        "files/part.usda": "{root}/robot/part.usda"
+      }
+    },
+    "frame_ids": {
+      "arm": "left/arm",
+      "arm/base": "left/arm/base",
+      "arm/base/forearm": "left/arm/base/forearm",
+      "arm/base/forearm/wrist": "left/wrist",
+      "wrist": "left/wrist"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [
+      "/arm names {root}/robot/part.usda but declares no assetInfo version: set its assetInfo version to 'sha256:44ec5d989991e8c091a74b934e8575bc02e68f07ecc19758c6b7accebdae7ba6' (UsdModel.with_hashes() writes it)"
+    ],
+    "skeleton_report": "{root}/robot/robot.usda is not a skeleton USD (1 problem(s)). A skeleton keeps joints and rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim whose assetInfo[\"version\"] declares its sha256:\n  - /arm names {root}/robot/part.usda but declares no assetInfo version: set its assetInfo version to 'sha256:44ec5d989991e8c091a74b934e8575bc02e68f07ecc19758c6b7accebdae7ba6' (UsdModel.with_hashes() writes it)",
+    "static_transforms": [
+      [
+        "arm",
+        "arm/base",
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      [
+        "arm/base/forearm",
+        "arm/base/forearm/wrist",
+        [
+          0.0,
+          0.0,
+          0.1
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    ],
+    "tf_edges": [
+      [
+        "arm",
+        "arm/base"
+      ],
+      [
+        "arm/base/forearm",
+        "arm/base/forearm/wrist"
+      ],
+      [
+        "arm/base",
+        "arm/base/forearm"
+      ]
+    ],
+    "tf_frames": [
+      "arm",
+      "arm/base",
+      "arm/base/forearm",
+      "arm/base/forearm/wrist"
+    ],
+    "top_frame": "arm"
+  },
+  "inline": null,
+  "local": {},
+  "mounts": {
+    "wrist": "arm/base/forearm/wrist"
+  },
+  "name": "arm_on_part",
+  "namespace": "left",
+  "usd": "robot/robot.usda",
+  "usd_hashes": {}
+}

@@ -1,0 +1,37 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [],
+    "files": {
+      "root_usda": "#usda 1.0\n(\n    defaultPrim = \"robot\"\n)\n\ndef Xform \"robot\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsArticulationRootAPI\", \"DimosFramesAPI\"]\n)\n{\n    string dimos:namespace = \"\"\n\n    def PhysicsFixedJoint \"mount\"\n    {\n        float x.timeSamples = {\n            0: 1,\n            1: 2,\n        }\n    }\n\n    def GeomSubset \"faces\"\n    {\n        int[] indices = [0, 1]\n    }\n\n    def PhysicsFixedJoint \"unused\"\n    {\n    }\n\n    def Mesh \"hull\" (\n        prepend references = @files/mesh.usda@\n    )\n    {\n    }\n}\n\n",
+      "uris": {
+        "files/materials.usda": "{root}/materials.usda",
+        "files/mesh.usda": "{root}/mesh.usda",
+        "files/skin.png": "{root}/skin.png"
+      }
+    },
+    "frame_ids": {
+      "robot": "robot"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [
+      "{root}/robot.usda is a skeleton layer but holds indices on /robot/faces itself: move that data into its own file, referenced from /robot/faces",
+      "/robot/hull names {root}/mesh.usda but declares no assetInfo version: set its assetInfo version to 'sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a' (UsdModel.with_hashes() writes it)"
+    ],
+    "skeleton_report": "{root}/robot.usda is not a skeleton USD (2 problem(s)). A skeleton keeps joints and rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim whose assetInfo[\"version\"] declares its sha256:\n  - {root}/robot.usda is a skeleton layer but holds indices on /robot/faces itself: move that data into its own file, referenced from /robot/faces\n  - /robot/hull names {root}/mesh.usda but declares no assetInfo version: set its assetInfo version to 'sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a' (UsdModel.with_hashes() writes it)",
+    "static_transforms": [],
+    "tf_edges": [],
+    "tf_frames": [
+      "robot"
+    ],
+    "top_frame": "robot"
+  },
+  "inline": null,
+  "local": {},
+  "mounts": {},
+  "name": "skel_subset",
+  "namespace": "",
+  "usd": "robot.usda",
+  "usd_hashes": {}
+}

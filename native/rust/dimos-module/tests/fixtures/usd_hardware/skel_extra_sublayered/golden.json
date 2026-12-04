@@ -1,0 +1,36 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [],
+    "files": {
+      "root_usda": "#usda 1.0\n(\n    defaultPrim = \"robot\"\n    subLayers = [\n        @files/materials.usda@\n    ]\n)\n\ndef Xform \"robot\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsArticulationRootAPI\", \"DimosFramesAPI\"]\n)\n{\n    string dimos:namespace = \"\"\n\n    def PhysicsFixedJoint \"mount\"\n    {\n    }\n\n    def Mesh \"hull\" (\n        assetInfo = {\n            string version = \"sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a\"\n        }\n        prepend references = @files/mesh.usda@\n    )\n    {\n    }\n}\n\n",
+      "uris": {
+        "files/materials.usda": "{root}/materials.usda",
+        "files/mesh.usda": "{root}/mesh.usda",
+        "files/skin.png": "{root}/skin.png"
+      }
+    },
+    "frame_ids": {
+      "robot": "robot"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [
+      "{root}/robot.usda sublayers {root}/materials.usda, which is an extra, but no prim can declare a sublayer's sha256: reference it from a prim instead"
+    ],
+    "skeleton_report": "{root}/robot.usda is not a skeleton USD (1 problem(s)). A skeleton keeps joints and rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim whose assetInfo[\"version\"] declares its sha256:\n  - {root}/robot.usda sublayers {root}/materials.usda, which is an extra, but no prim can declare a sublayer's sha256: reference it from a prim instead",
+    "static_transforms": [],
+    "tf_edges": [],
+    "tf_frames": [
+      "robot"
+    ],
+    "top_frame": "robot"
+  },
+  "inline": null,
+  "local": {},
+  "mounts": {},
+  "name": "skel_extra_sublayered",
+  "namespace": "",
+  "usd": "robot.usda",
+  "usd_hashes": {}
+}

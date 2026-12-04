@@ -1,0 +1,34 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [],
+    "files": {
+      "root_usda": "#usda 1.0\n(\n    defaultPrim = \"robot\"\n)\n\ndef Xform \"robot\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsArticulationRootAPI\", \"DimosFramesAPI\"]\n)\n{\n    string dimos:namespace = \"\"\n\n    def PhysicsFixedJoint \"mount\"\n    {\n    }\n\n    def Mesh \"hull\" (\n        assetInfo = {\n            string version = \"sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a\"\n        }\n        prepend references = @files/mesh.usda@\n    )\n    {\n    }\n}\n\n",
+      "uris": {
+        "files/materials.usda": "{root}/materials.usda",
+        "files/mesh.usda": "{root}/mesh.usda",
+        "files/skin.png": "{root}/skin.png"
+      }
+    },
+    "frame_ids": {
+      "robot": "robot"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [],
+    "skeleton_report": null,
+    "static_transforms": [],
+    "tf_edges": [],
+    "tf_frames": [
+      "robot"
+    ],
+    "top_frame": "robot"
+  },
+  "inline": null,
+  "local": {},
+  "mounts": {},
+  "name": "skel_ok",
+  "namespace": "",
+  "usd": "robot.usda",
+  "usd_hashes": {}
+}

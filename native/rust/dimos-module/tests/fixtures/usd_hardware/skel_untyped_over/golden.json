@@ -1,0 +1,67 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [
+      [
+        "robot",
+        "robot/legs"
+      ]
+    ],
+    "files": {
+      "root_usda": "#usda 1.0\n(\n    defaultPrim = \"robot\"\n)\n\ndef Xform \"robot\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsArticulationRootAPI\", \"DimosFramesAPI\"]\n)\n{\n    string dimos:namespace = \"\"\n\n    def PhysicsFixedJoint \"mount\"\n    {\n    }\n\n    def Xform \"legs\" (\n        prepend references = @files/legs.usda@\n    )\n    {\n        def Mesh \"shell\"\n        {\n        }\n    }\n\n    def Mesh \"hull\" (\n        prepend references = @files/mesh.usda@\n    )\n    {\n    }\n}\n\n",
+      "uris": {
+        "files/legs.usda": "{root}/legs.usda",
+        "files/materials.usda": "{root}/materials.usda",
+        "files/mesh.usda": "{root}/mesh.usda",
+        "files/skin.png": "{root}/skin.png"
+      }
+    },
+    "frame_ids": {
+      "robot": "robot",
+      "robot/legs": "robot/legs"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [
+      "{root}/legs.usda is a skeleton layer but holds faceVertexIndices, points on /leg/shell itself: move that data into its own file, referenced from /leg/shell",
+      "/robot/hull names {root}/mesh.usda but declares no assetInfo version: set its assetInfo version to 'sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a' (UsdModel.with_hashes() writes it)",
+      "/robot/legs names {root}/legs.usda but declares no assetInfo version: set its assetInfo version to 'sha256:df911be8f9033081a17839dcfdd45c4f6724b393215379206b5ed570eed23017' (UsdModel.with_hashes() writes it)"
+    ],
+    "skeleton_report": "{root}/robot.usda is not a skeleton USD (3 problem(s)). A skeleton keeps joints and rigid bodies in light layers, and names every heavy file (mesh, image, ...) from a prim whose assetInfo[\"version\"] declares its sha256:\n  - {root}/legs.usda is a skeleton layer but holds faceVertexIndices, points on /leg/shell itself: move that data into its own file, referenced from /leg/shell\n  - /robot/hull names {root}/mesh.usda but declares no assetInfo version: set its assetInfo version to 'sha256:5e0f1c46e2d52acda394e1be29eed08a8f97edf77525db62f382e96811efe38a' (UsdModel.with_hashes() writes it)\n  - /robot/legs names {root}/legs.usda but declares no assetInfo version: set its assetInfo version to 'sha256:df911be8f9033081a17839dcfdd45c4f6724b393215379206b5ed570eed23017' (UsdModel.with_hashes() writes it)",
+    "static_transforms": [
+      [
+        "robot",
+        "robot/legs",
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    ],
+    "tf_edges": [
+      [
+        "robot",
+        "robot/legs"
+      ]
+    ],
+    "tf_frames": [
+      "robot",
+      "robot/legs"
+    ],
+    "top_frame": "robot"
+  },
+  "inline": null,
+  "local": {},
+  "mounts": {},
+  "name": "skel_untyped_over",
+  "namespace": "",
+  "usd": "robot.usda",
+  "usd_hashes": {}
+}

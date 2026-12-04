@@ -1,0 +1,29 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [],
+    "files": {
+      "error": "this hardware's USD names files that are not there: ['{root}/omniverse:/localhost/Robot/arm.usd']"
+    },
+    "frame_ids": {
+      "robot": "robot"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [],
+    "skeleton_report": null,
+    "static_transforms": [],
+    "tf_edges": [],
+    "tf_frames": [
+      "robot"
+    ],
+    "top_frame": "robot"
+  },
+  "inline": null,
+  "local": {},
+  "mounts": {},
+  "name": "skel_url",
+  "namespace": "",
+  "usd": "robot.usda",
+  "usd_hashes": {}
+}

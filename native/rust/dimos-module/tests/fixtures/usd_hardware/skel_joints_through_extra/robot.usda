@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "robot"
+)
+
+def Xform "robot" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsArticulationRootAPI"]
+)
+{
+    def PhysicsFixedJoint "mount"
+    {
+    }
+
+    def Mesh "hull" (
+        assetInfo = { string version = "sha256:4fd884c0ceaaef532e4a031cd01fa1c78fee79e3c10355fedefd4b3715eec4b5" }
+        prepend references = @mesh.usda@
+    )
+    {
+    }
+}

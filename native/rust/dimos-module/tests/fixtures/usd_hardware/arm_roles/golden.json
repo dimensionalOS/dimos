@@ -1,0 +1,101 @@
+{
+  "attached_to": null,
+  "expect": {
+    "edge_ids": [
+      [
+        "robots/left/arm/base",
+        "robots/left/forearm_link"
+      ],
+      [
+        "robots/left/forearm_link",
+        "robots/left/hand"
+      ],
+      [
+        "robots/left/root",
+        "robots/left/arm/base"
+      ]
+    ],
+    "files": {
+      "root_usda": "#usda 1.0\n(\n    defaultPrim = \"robots\"\n)\n\ndef \"robots\"\n{\n    def \"left\"\n    {\n        def Xform \"arm\" (\n            prepend apiSchemas = [\"DimosFramesAPI\"]\n        )\n        {\n            rel dimos:frame:robots:left:forearm_link = </robots/left/arm/base/forearm>\n            rel dimos:frame:robots:left:hand = </robots/left/arm/base/forearm/wrist>\n            rel dimos:frame:robots:left:root = </robots/left/arm>\n            string dimos:namespace = \"robots/left\"\n\n            def Xform \"base\" (\n                prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n            )\n            {\n                def Xform \"forearm\" (\n                    prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n                )\n                {\n                    double3 xformOp:translate = (0, 0, 0.5)\n                    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n\n                    def Xform \"wrist\"\n                    {\n                        double3 xformOp:translate = (0, 0, 0.1)\n                        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n                    }\n                }\n            }\n\n            def PhysicsRevoluteJoint \"elbow\"\n            {\n                uniform token physics:axis = \"Z\"\n                rel physics:body0 = </robots/left/arm/base>\n                rel physics:body1 = </robots/left/arm/base/forearm>\n                point3f physics:localPos0 = (0, 0, 0.5)\n                float physics:lowerLimit = -171.88734\n                float physics:upperLimit = 171.88734\n            }\n        }\n    }\n}\n\n",
+      "uris": {}
+    },
+    "frame_ids": {
+      "arm": "robots/left/root",
+      "arm/base": "robots/left/arm/base",
+      "arm/base/forearm": "robots/left/forearm_link",
+      "arm/base/forearm/wrist": "robots/left/hand",
+      "forearm_link": "robots/left/forearm_link",
+      "hand": "robots/left/hand",
+      "root": "robots/left/root"
+    },
+    "hashed_usd": null,
+    "mount_edge": null,
+    "skeleton_problems": [],
+    "skeleton_report": null,
+    "static_transforms": [
+      [
+        "arm",
+        "arm/base",
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      [
+        "arm/base/forearm",
+        "arm/base/forearm/wrist",
+        [
+          0.0,
+          0.0,
+          0.1
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    ],
+    "tf_edges": [
+      [
+        "arm",
+        "arm/base"
+      ],
+      [
+        "arm/base/forearm",
+        "arm/base/forearm/wrist"
+      ],
+      [
+        "arm/base",
+        "arm/base/forearm"
+      ]
+    ],
+    "tf_frames": [
+      "arm",
+      "arm/base",
+      "arm/base/forearm",
+      "arm/base/forearm/wrist"
+    ],
+    "top_frame": "arm"
+  },
+  "inline": "#usda 1.0\n(defaultPrim = \"arm\")\ndef Xform \"arm\" {\n    def Xform \"base\" (prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]) {\n        def Xform \"forearm\" (prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]) {\n            double3 xformOp:translate = (0, 0, 0.5)\n            uniform token[] xformOpOrder = [\"xformOp:translate\"]\n            def Xform \"wrist\" {\n                double3 xformOp:translate = (0, 0, 0.1)\n                uniform token[] xformOpOrder = [\"xformOp:translate\"]\n            }\n        }\n    }\n    def PhysicsRevoluteJoint \"elbow\" {\n        uniform token physics:axis = \"Z\"\n        rel physics:body0 = </arm/base>\n        rel physics:body1 = </arm/base/forearm>\n        point3f physics:localPos0 = (0, 0, 0.5)\n        float physics:lowerLimit = -171.88734\n        float physics:upperLimit = 171.88734\n    }\n}\n",
+  "local": {
+    "forearm_link": "arm/base/forearm",
+    "root": "arm"
+  },
+  "mounts": {
+    "hand": "arm/base/forearm/wrist"
+  },
+  "name": "arm_roles",
+  "namespace": "robots/left",
+  "usd": null,
+  "usd_hashes": {}
+}

@@ -58,3 +58,7 @@ required-features = ["usd"]
 [[test]]
 name = "usd_mask_m20"
 required-features = ["usd"]
+
+[[test]]
+name = "usd_hardware"
+required-features = ["usd"]

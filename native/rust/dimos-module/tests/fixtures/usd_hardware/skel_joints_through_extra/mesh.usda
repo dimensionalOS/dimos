@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "mesh"
+)
+
+def Mesh "mesh" (
+    prepend references = [@materials.usda@, @joints.usda@]
+)
+{
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    int[] faceVertexIndices = [0, 1, 2]
+    int[] faceVertexCounts = [3]
+}

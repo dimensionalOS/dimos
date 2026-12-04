@@ -1,0 +1,15 @@
+#usda 1.0
+(
+    defaultPrim = "leg"
+)
+
+def Xform "leg" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+)
+{
+    over "shell"
+    {
+        point3f[] points = [(0, 0, 0)]
+        int[] faceVertexIndices = [0]
+    }
+}

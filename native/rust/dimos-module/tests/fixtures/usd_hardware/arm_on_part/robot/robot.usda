@@ -1,0 +1,22 @@
+#usda 1.0
+(defaultPrim = "arm")
+def Xform "arm" (prepend references = @part.usda@) {
+    def Xform "base" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "forearm" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+            double3 xformOp:translate = (0, 0, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            def Xform "wrist" {
+                double3 xformOp:translate = (0, 0, 0.1)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+    def PhysicsRevoluteJoint "elbow" {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </arm/base>
+        rel physics:body1 = </arm/base/forearm>
+        point3f physics:localPos0 = (0, 0, 0.5)
+        float physics:lowerLimit = -171.88734
+        float physics:upperLimit = 171.88734
+    }
+}
