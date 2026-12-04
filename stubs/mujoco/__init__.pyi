@@ -54,6 +54,7 @@ class MjSpec:
 
 class MjvOption:
     geomgroup: NDArray[np.uint8]
+    flags: NDArray[np.uint8]
     def __init__(self) -> None: ...
 
 class MjvCamera:
@@ -67,6 +68,8 @@ class MjvScene:
     flags: NDArray[np.uint8]
     geoms: Any
     ngeom: int
+    lights: Any
+    nlight: int
 
 class Renderer:
     def __init__(self, model: MjModel, height: int = ..., width: int = ...) -> None: ...
@@ -154,6 +157,11 @@ class mjtCamera:
 
 class mjtRndFlag:
     mjRND_REFLECTION: int
+    mjRND_SHADOW: int
+    mjRND_SKYBOX: int
+
+class mjtVisFlag:
+    mjVIS_TEXTURE: int
 
 class mjtGeom:
     mjGEOM_PLANE: int
