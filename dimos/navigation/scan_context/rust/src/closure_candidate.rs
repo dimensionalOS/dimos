@@ -47,6 +47,8 @@ pub struct ClosureCandidate {
     pub walked: i32,
     /// Optional trailing field; NaN = unset.
     pub inlier_probability: f64,
+    /// Optional trailing field after it: the map the match is in; empty = the live run, else a prior map's name.
+    pub match_map: String,
 }
 
 /// Reads big-endian fields off the front of a buffer.
@@ -82,7 +84,7 @@ impl Reader<'_> {
 }
 
 impl ClosureCandidate {
-    /// ts, source, query_time, match_time, guess (xyz, xyzw), covariance, score, look_alikes, distinctiveness, rank, proposed, guess_yaw, walked[, inlier_probability].
+    /// ts, source, query_time, match_time, guess (xyz, xyzw), covariance, score, look_alikes, distinctiveness, rank, proposed, guess_yaw, walked[, inlier_probability[, match_map]].
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let mut reader = Reader(bytes);
         let ts = reader.f64()?;
@@ -108,6 +110,11 @@ impl ClosureCandidate {
         } else {
             reader.f64()?
         };
+        let match_map = if reader.0.is_empty() {
+            String::new()
+        } else {
+            reader.text()?
+        };
         Ok(Self {
             ts,
             source,
@@ -124,9 +131,10 @@ impl ClosureCandidate {
             guess_yaw,
             walked,
             inlier_probability,
+            match_map,
         })
     }
-    /// The wire bytes `decode` reads (the trailing inlier_probability only when set).
+    /// The wire bytes `decode` reads (the trailing inlier_probability only when it or a match_map is set, the match_map only when set).
     pub fn encode(&self) -> Vec<u8> {
         let mut bytes = self.ts.to_be_bytes().to_vec();
         bytes.extend((self.source.len() as u32).to_be_bytes());
@@ -146,8 +154,12 @@ impl ClosureCandidate {
         bytes.push(self.proposed as u8);
         bytes.extend(self.guess_yaw.to_be_bytes());
         bytes.extend(self.walked.to_be_bytes());
-        if !self.inlier_probability.is_nan() {
+        if !self.inlier_probability.is_nan() || !self.match_map.is_empty() {
             bytes.extend(self.inlier_probability.to_be_bytes());
+        }
+        if !self.match_map.is_empty() {
+            bytes.extend((self.match_map.len() as u32).to_be_bytes());
+            bytes.extend(self.match_map.as_bytes());
         }
         bytes
     }
@@ -211,6 +223,7 @@ pub fn candidates_of(
             walked as i32
         },
         inlier_probability: f64::NAN,
+        match_map: String::new(),
     };
     if sent.is_empty() {
         return vec![base];
@@ -230,6 +243,42 @@ pub fn candidates_of(
             }
         })
         .collect()
+}
+
+/// A query's best match in prior map `premap` as the one cross-map candidate a source sends for it (proposed, no look-alikes).
+#[allow(clippy::too_many_arguments)]
+pub fn premap_candidate(
+    distinctiveness: f64,
+    found: &Match,
+    query_time: f64,
+    match_time: f64,
+    premap: &str,
+    n_sectors: usize,
+    source: &str,
+    ts: f64,
+) -> ClosureCandidate {
+    let half_sector = std::f64::consts::PI / n_sectors as f64;
+    let mut yaw_covariance = [0.0; 36];
+    yaw_covariance[2 * 6 + 2] = half_sector * half_sector;
+    let half_yaw = found.yaw / 2.0;
+    ClosureCandidate {
+        ts,
+        source: source.to_string(),
+        query_time,
+        match_time,
+        guess_position: [0.0; 3],
+        guess_orientation_xyzw: [0.0, 0.0, half_yaw.sin(), half_yaw.cos()],
+        guess_covariance: yaw_covariance,
+        score: score_of_distance(found.distance),
+        look_alikes: 0,
+        distinctiveness,
+        rank: -1,
+        proposed: true,
+        guess_yaw: found.yaw,
+        walked: -1,
+        inlier_probability: f64::NAN,
+        match_map: premap.to_string(),
+    }
 }
 
 /// A candidate file (`scan-context-offline --output`): each candidate's wire bytes after their length (u32, little-endian).
@@ -277,6 +326,7 @@ mod tests {
             guess_yaw: -0.0,
             walked: 40,
             inlier_probability: f64::NAN,
+            match_map: String::new(),
         }
     }
 
@@ -304,6 +354,24 @@ mod tests {
         super::write_candidates(&mut file, &[tail.clone(), expected.clone()]).unwrap();
         let read = super::read_candidates(&file).unwrap();
         assert_eq!((read[0].clone(), read[1].inlier_probability), (tail, 0.0));
+    }
+
+    /// A cross-map candidate carries its map name after a NaN inlier probability; one without decodes as the live run.
+    #[test]
+    fn match_map_round_trips_after_the_inlier_probability() {
+        let mut cross = sample();
+        cross.match_map = "v1".into();
+        let bytes = cross.encode();
+        assert_eq!(bytes.len(), sample().encode().len() + 8 + 4 + 2);
+        let decoded = ClosureCandidate::decode(&bytes).expect("decodes");
+        assert_eq!(decoded.match_map, "v1");
+        assert!(decoded.inlier_probability.is_nan());
+        assert_eq!(
+            ClosureCandidate::decode(&sample().encode())
+                .expect("decodes")
+                .match_map,
+            ""
+        );
     }
 
     /// The bytes ClosureCandidate.lcm_encode packs decode here (field order and widths agree with the Python codec).

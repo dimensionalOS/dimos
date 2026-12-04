@@ -41,6 +41,8 @@ Field meanings:
 - ``walked``: how deep the source's look-alike walk went for this query (matches ranked past it were not looked
   for, so GSC reads no deeper); -1 = every ranked keyframe.
 - ``inlier_probability``: optional trailing field, as planned on LocationConstraint; missing or NaN = unset.
+- ``match_map``: optional trailing field after it: the map the match keyframe is in; empty (or missing) = the live run,
+  else a prior map's name (a cross-map candidate). When it is set, ``inlier_probability`` is sent too (NaN if unset).
 """
 
 from __future__ import annotations
@@ -78,6 +80,7 @@ class ClosureCandidate(Timestamped):
     guess_yaw: float
     walked: int
     inlier_probability: float
+    match_map: str
 
     def __init__(
         self,
@@ -94,6 +97,7 @@ class ClosureCandidate(Timestamped):
         guess_yaw: float = math.nan,
         walked: int = -1,
         inlier_probability: float = math.nan,
+        match_map: str = "",
         ts: float = 0.0,
     ) -> None:
         self.ts = ts if ts != 0 else time.time()
@@ -118,6 +122,7 @@ class ClosureCandidate(Timestamped):
         self.guess_yaw = guess_yaw
         self.walked = walked
         self.inlier_probability = inlier_probability
+        self.match_map = match_map
 
     def lcm_encode(self) -> bytes:
         source = self.source.encode("utf-8")
@@ -151,8 +156,11 @@ class ClosureCandidate(Timestamped):
             ),
         ]
         # the optional tail rides only when set, so a decoder that stops before it still reads the message
-        if not math.isnan(self.inlier_probability):
+        if not math.isnan(self.inlier_probability) or self.match_map:
             parts.append(struct.pack(">d", self.inlier_probability))
+        if self.match_map:
+            match_map = self.match_map.encode("utf-8")
+            parts += [struct.pack(">I", len(match_map)), match_map]
         return b"".join(parts)
 
     @classmethod
@@ -174,9 +182,14 @@ class ClosureCandidate(Timestamped):
             layout, buf, offset
         )
         offset += struct.calcsize(layout)
-        inlier_probability = math.nan
+        inlier_probability, match_map = math.nan, ""
         if offset + 8 <= len(buf):
             (inlier_probability,) = struct.unpack_from(">d", buf, offset)
+            offset += 8
+        if offset + 4 <= len(buf):
+            (length,) = struct.unpack_from(">I", buf, offset)
+            offset += 4
+            match_map = buf[offset : offset + length].decode("utf-8")
         guess = Pose()
         guess.position = Vector3(px, py, pz)
         guess.orientation = Quaternion(qx, qy, qz, qw)
@@ -194,5 +207,6 @@ class ClosureCandidate(Timestamped):
             guess_yaw=guess_yaw,
             walked=walked,
             inlier_probability=inlier_probability,
+            match_map=match_map,
             ts=ts,
         )

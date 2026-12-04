@@ -293,6 +293,7 @@ mod tests {
             guess_yaw: f64::NAN,
             walked: -1,
             inlier_probability: f64::NAN,
+            match_map: String::new(),
         }
     }
 

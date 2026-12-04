@@ -256,6 +256,96 @@ impl ScanContextIndex {
     }
 }
 
+impl ScanContextIndex {
+    /// Keyframe `query`'s occupied cells over all cells (NaN without a descriptor), as `query_at` reports it.
+    pub fn distinctiveness(&self, query: usize) -> f64 {
+        match self.descriptors.get(query) {
+            Some(d) if !d.is_empty() => {
+                descriptor::descriptor_occupancy(&d.descriptor) as f64
+                    / d.descriptor.data.len() as f64
+            }
+            _ => f64::NAN,
+        }
+    }
+    /// Keyframe `query`'s best match in a prior map (`PremapIndex`): its ring key's top k there, the closest under the threshold.
+    pub fn query_premap(&self, query: usize, premap: &PremapIndex) -> Option<Match> {
+        let descriptor = self.descriptors.get(query)?;
+        if descriptor.is_empty() {
+            return None;
+        }
+        premap.best_match(descriptor, &self.ring_keys[query])
+    }
+}
+
+/// A prior map's keyframes, apart from the live ones (their own numbering and times): a live query's best match there is a cross-map candidate.
+pub struct PremapIndex {
+    name: String,
+    config: Config,
+    descriptors: Vec<Arc<PreparedDescriptor>>,
+    ring_keys: Vec<RingKey>,
+    times: Vec<f64>,
+}
+
+impl PremapIndex {
+    /// An empty index for map `name`, describing keyframes with `config` (the live index's, so descriptors compare).
+    pub fn new(name: &str, config: Config) -> PremapIndex {
+        PremapIndex {
+            name: name.to_string(),
+            config,
+            descriptors: Vec::new(),
+            ring_keys: Vec::new(),
+            times: Vec::new(),
+        }
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn len(&self) -> usize {
+        self.descriptors.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.descriptors.is_empty()
+    }
+    /// The premap keyframe `k`'s data time (in the premap's recording).
+    pub fn time(&self, k: usize) -> f64 {
+        self.times[k]
+    }
+    /// Add the premap's next keyframe: its data time and body-frame cloud, described at the config's ring range (none set: no descriptor).
+    pub fn add_keyframe(&mut self, time: f64, cloud: Option<&[[f32; 3]]>) {
+        let descriptor = match cloud {
+            Some(cloud) if self.config.max_range_m > 0.0 => {
+                descriptor::make_descriptor(cloud, &self.config.descriptor())
+            }
+            _ => Descriptor::empty(),
+        };
+        self.ring_keys.push(descriptor::make_ring_key(&descriptor));
+        self.descriptors
+            .push(Arc::new(PreparedDescriptor::new(descriptor)));
+        self.times.push(time);
+    }
+    /// The closest of `ring_key`'s top k premap keyframes under the match threshold, as `query_at` picks a proposal.
+    fn best_match(&self, descriptor: &PreparedDescriptor, ring_key: &RingKey) -> Option<Match> {
+        let mut ranked = descriptor::ring_key_distances(ring_key, &self.ring_keys);
+        let top_k = self.config.candidate_top_k;
+        descriptor::order_closest(&mut ranked, 0, top_k);
+        let mut best: Option<Match> = None;
+        let mut best_distance = self.config.match_threshold as f32;
+        for &(_, idx) in ranked.iter().take(top_k) {
+            let (distance, shift) = descriptor.best_distance(&self.descriptors[idx]);
+            if distance < best_distance {
+                best_distance = distance;
+                best = Some(Match {
+                    keyframe: idx,
+                    rank: None,
+                    distance,
+                    yaw: descriptor::yaw_from_shift(shift, self.config.n_sectors),
+                });
+            }
+        }
+        best
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Config, ScanContextIndex};
@@ -315,5 +405,21 @@ mod tests {
             .matches(usize::MAX)
             .iter()
             .all(|m| m.keyframe != 0));
+    }
+
+    /// A live keyframe matches the prior map's keyframe of the same place, even with no live keyframe old enough to query.
+    #[test]
+    fn a_live_keyframe_matches_its_place_in_a_prior_map() {
+        let mut config = config();
+        config.max_range_m = 8.0;
+        let mut premap = super::PremapIndex::new("v1", config);
+        for (time, offset) in [(10.0, 6.0), (11.0, 0.0), (12.0, 3.0)] {
+            premap.add_keyframe(time, Some(&room(offset)));
+        }
+        let mut index = ScanContextIndex::new(config);
+        index.add_keyframe(Some(&room(0.0)));
+        let found = index.query_premap(0, &premap).expect("same room");
+        assert_eq!((found.keyframe, premap.time(found.keyframe)), (1, 11.0));
+        assert_eq!(premap.name(), "v1");
     }
 }

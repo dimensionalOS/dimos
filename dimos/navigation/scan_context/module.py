@@ -51,6 +51,11 @@ class ScanContextConfig(NativeModuleConfig):
     # the newest keyframes before a query never match it: GscPGO's target_half_range(1) + 1 at its defaults
     # (a target's submap must leave out the query's own scan)
     recent_keyframes_skipped: int = 6
+    # a prior map's keyframes (body frame; `pgo-eval --premap` writes them as `<keyframe-clouds>.premap`), "" = none.
+    # Its best match for each keyframe goes out as a cross-map candidate (match_map = premap_name); max_range_m must
+    # then be the premap's stored ring range, so both maps' descriptors compare.
+    premap_keyframes: str = ""
+    premap_name: str = ""
 
 
 class ScanContext(NativeModule):

@@ -74,6 +74,20 @@ def test_optional_inlier_probability_rides_at_the_tail() -> None:
     assert ClosureCandidate.lcm_decode(with_tail.lcm_encode()).inlier_probability == 0.95
 
 
+def test_match_map_rides_after_the_inlier_probability() -> None:
+    plain = _candidate()
+    cross = _candidate(match_map="v1")
+    # an unset inlier probability is sent as NaN so the map name has a fixed place
+    assert len(cross.lcm_encode()) == len(plain.lcm_encode()) + 8 + 4 + 2
+    decoded = ClosureCandidate.lcm_decode(cross.lcm_encode())
+    assert decoded.match_map == "v1" and math.isnan(decoded.inlier_probability)
+    assert ClosureCandidate.lcm_decode(plain.lcm_encode()).match_map == ""
+    both = ClosureCandidate.lcm_decode(
+        _candidate(inlier_probability=0.5, match_map="m").lcm_encode()
+    )
+    assert (both.inlier_probability, both.match_map) == (0.5, "m")
+
+
 def test_a_query_with_no_match_keeps_nan_and_sign_bits() -> None:
     nothing = _candidate(match_time=math.nan, rank=-1, proposed=False, guess_yaw=-0.0)
     decoded = ClosureCandidate.lcm_decode(nothing.lcm_encode())

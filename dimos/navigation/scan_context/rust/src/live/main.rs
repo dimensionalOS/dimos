@@ -16,8 +16,8 @@
 
 use dimos_module::pointcloud::extract_xyz;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use dimos_scan_context::closure_candidate::{candidates_of, ClosureCandidate};
-use dimos_scan_context::index::{self, look_alike_cap, ScanContextIndex};
+use dimos_scan_context::closure_candidate::{candidates_of, premap_candidate, ClosureCandidate};
+use dimos_scan_context::index::{self, look_alike_cap, PremapIndex, ScanContextIndex};
 use lcm_msgs::sensor_msgs::PointCloud2;
 use lcm_msgs::std_msgs::Float32;
 use tracing::{error, info};
@@ -34,6 +34,10 @@ pub struct Config {
     lidar_height_m: f64,
     scan_reach_share: f64,
     recent_keyframes_skipped: usize,
+    // a prior map's keyframes (`pgo-eval --premap ... --keyframe-clouds` writes them beside its dump as `<file>.premap`), "" = none
+    premap_keyframes: String,
+    // the prior map's name: its cross-map candidates' match_map
+    premap_name: String,
 }
 
 impl Config {
@@ -70,6 +74,8 @@ struct ScanContextModule {
     config: Config,
 
     index: Option<ScanContextIndex>,
+    /// The prior map's keyframes (`premap_keyframes`), if any.
+    premap: Option<PremapIndex>,
     /// Every keyframe's time so far, index = keyframe.
     keyframe_times: Vec<f64>,
     /// The latest pressure GSC sent (0 before any, as GSC counts it).
@@ -79,6 +85,15 @@ struct ScanContextModule {
 impl ScanContextModule {
     async fn start(&mut self) {
         self.index = Some(ScanContextIndex::new(self.config.index()));
+        if !self.config.premap_keyframes.is_empty() {
+            match load_premap(&self.config) {
+                Ok(premap) => {
+                    info!(keyframes = premap.len(), map = %premap.name(), "prior map indexed");
+                    self.premap = Some(premap);
+                }
+                Err(e) => error!(error = %e, "prior map not loaded; no cross-map candidates"),
+            }
+        }
         info!("scan context module started");
     }
 
@@ -102,13 +117,33 @@ impl ScanContextModule {
             .get_or_insert_with(|| ScanContextIndex::new(self.config.index()));
         index.add_keyframe((!cloud.is_empty()).then_some(&cloud[..]));
         self.keyframe_times.push(time);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        // the prior map's best match goes out as its own one-candidate query (match_map = its name)
+        let query = index.len() - 1;
+        let cross_map = self.premap.as_ref().and_then(|premap| {
+            let found = index.query_premap(query, premap)?;
+            Some(premap_candidate(
+                index.distinctiveness(query),
+                &found,
+                time,
+                premap.time(found.keyframe),
+                premap.name(),
+                self.config.num_sectors,
+                "scan_context",
+                now,
+            ))
+        });
+        if let Some(candidate) = cross_map {
+            if let Err(e) = self.closure_candidate.publish(&candidate).await {
+                error!(error = %e, "closure_candidate failed to publish");
+            }
+        }
         let Some(answer) = index.query_newest() else {
             return;
         };
         let times = &self.keyframe_times;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
         // as deep as GSC's look-alike count asks at the latest pressure; GSC flags a search whose cap went deeper
         let depth = look_alike_cap(self.config.top_k, self.latest_pressure as f64);
         let matches = answer.walk.matches(depth);
@@ -126,6 +161,22 @@ impl ScanContextModule {
             }
         }
     }
+}
+
+/// The prior map's keyframe file (`premap_keyframes`) indexed at the module's config (its ring range must be the premap's).
+fn load_premap(config: &Config) -> Result<PremapIndex, String> {
+    if config.max_range_m <= 0.0 {
+        return Err("premap_keyframes needs max_range_m set to the premap's ring range".into());
+    }
+    let path = &config.premap_keyframes;
+    let mut file = std::fs::File::open(path).map_err(|e| format!("open {path}: {e}"))?;
+    let records = dimos_scan_context::keyframe_clouds::read_keyframes(&mut file)
+        .map_err(|e| format!("read {path}: {e}"))?;
+    let mut premap = PremapIndex::new(&config.premap_name, config.index());
+    for record in &records {
+        premap.add_keyframe(record.time, record.cloud.as_deref());
+    }
+    Ok(premap)
 }
 
 #[tokio::main]

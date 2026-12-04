@@ -18,16 +18,21 @@
 //! derived from that run's GSC config). Every keyframe is added in order and queried as it arrives, as the module does,
 //! its look-alike walk as deep as the pressure GSC had then asks (`index::look_alike_cap`); the
 //! output is a candidate file (`closure_candidate::write_candidates`) whose `ts` is each query's keyframe time.
+//!
+//! `--premap-keyframes <kf> --premap-name <name>`: a prior map's keyframes (the same file format, body frame, as
+//! `pgo-eval --premap` writes them) indexed apart; each keyframe's best match there follows its own candidates as one
+//! cross-map candidate (`match_map` = the name).
 
 use std::path::PathBuf;
 
-use dimos_scan_context::closure_candidate::{candidates_of, write_candidates};
-use dimos_scan_context::index::{look_alike_cap, Config, ScanContextIndex};
+use dimos_scan_context::closure_candidate::{candidates_of, premap_candidate, write_candidates};
+use dimos_scan_context::index::{look_alike_cap, Config, PremapIndex, ScanContextIndex};
 use dimos_scan_context::keyframe_clouds::read_keyframes;
 use rayon::prelude::*;
 
 fn run() -> Result<(), String> {
     let (mut keyframes, mut config, mut output) = (None, None, None);
+    let (mut premap_keyframes, mut premap_name) = (None, String::new());
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -35,6 +40,8 @@ fn run() -> Result<(), String> {
             "--keyframes" => keyframes = Some(PathBuf::from(value()?)),
             "--config" => config = Some(PathBuf::from(value()?)),
             "--output" => output = Some(PathBuf::from(value()?)),
+            "--premap-keyframes" => premap_keyframes = Some(PathBuf::from(value()?)),
+            "--premap-name" => premap_name = value()?,
             other => return Err(format!("unknown flag {other}")),
         }
     }
@@ -53,6 +60,27 @@ fn run() -> Result<(), String> {
         &mut std::fs::File::open(&keyframes).map_err(|e| format!("open {keyframes:?}: {e}"))?,
     )
     .map_err(|e| format!("read {keyframes:?}: {e}"))?;
+    let premap = match &premap_keyframes {
+        Some(path) => {
+            if premap_name.is_empty() {
+                return Err("--premap-keyframes needs --premap-name".into());
+            }
+            let records = read_keyframes(
+                &mut std::fs::File::open(path).map_err(|e| format!("open {path:?}: {e}"))?,
+            )
+            .map_err(|e| format!("read {path:?}: {e}"))?;
+            // descriptors compare only at one ring range: the premap's, which GSC's config took when it loaded the premap
+            if config.max_range_m <= 0.0 {
+                return Err("--premap-keyframes needs the config's max_range_m set (the premap's ring range)".into());
+            }
+            let mut premap = PremapIndex::new(&premap_name, config);
+            for record in &records {
+                premap.add_keyframe(record.time, record.cloud.as_deref());
+            }
+            Some(premap)
+        }
+        None => None,
+    };
     let started = std::time::Instant::now();
     let mut index = ScanContextIndex::new(config);
     for record in &records {
@@ -64,13 +92,27 @@ fn run() -> Result<(), String> {
     let answers: Vec<Vec<_>> = (0..records.len())
         .into_par_iter()
         .map(|k| {
+            // the prior map's best match, after the query's own candidates (a keyframe too new to query its own run still has one)
+            let cross_map = premap.as_ref().and_then(|premap| {
+                let found = index.query_premap(k, premap)?;
+                Some(premap_candidate(
+                    index.distinctiveness(k),
+                    &found,
+                    records[k].time,
+                    premap.time(found.keyframe),
+                    premap.name(),
+                    config.n_sectors,
+                    "scan_context",
+                    records[k].time,
+                ))
+            });
             let Some(answer) = index.query_at(k) else {
-                return Vec::new();
+                return cross_map.into_iter().collect();
             };
             // as deep as GSC's pressure when it made this keyframe asks (what the module heard on `pressure` then)
             let depth = look_alike_cap(config.candidate_top_k, records[k].pressure as f64);
             let matches = answer.walk.matches(depth);
-            candidates_of(
+            let mut candidates = candidates_of(
                 &answer,
                 &matches,
                 depth,
@@ -78,7 +120,9 @@ fn run() -> Result<(), String> {
                 config.n_sectors,
                 "scan_context",
                 records[k].time,
-            )
+            );
+            candidates.extend(cross_map);
+            candidates
         })
         .collect();
     let candidates: Vec<_> = answers.into_iter().flatten().collect();
