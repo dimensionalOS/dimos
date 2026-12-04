@@ -491,6 +491,20 @@ def _block_on_table(localizer, mocker):
     localizer._box_filter = mocker.Mock()
 
 
+def test_the_cut_reaches_a_tilted_surface_under_the_object(localizer, mocker):
+    # The surface drops 0.2 m per metre in x: 0.10 m at the origin, -0.004 m under
+    # the block's far edge at x = 0.52.
+    _block_on_table(localizer, mocker)
+    tilted = _surface(center=(0.5, 0.0, 0.0), size=(2.0, 2.0))
+    tilted["height"] = 0.10
+    tilted["coefficients"] = [0.2, 0.0, 1.0, -0.10]
+    localizer._surfaces = {"s": tilted}
+
+    centre, size = localizer._object_box(localizer._objects["b1"][1], 0.0)
+
+    assert centre[2] - size[2] / 2.0 == pytest.approx(-0.004)
+
+
 def test_ignore_object_cuts_one_box_round_the_target(localizer, mocker):
     _block_on_table(localizer, mocker)
 

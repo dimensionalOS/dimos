@@ -21,7 +21,7 @@ use openusd::{gf, usd, vt};
 use openusd_schemas::geom::{XformOpKind, Xformable, XformableExt};
 
 use super::model::{frame_path, matrix_of, placement, prims, RIGID_BODY_API};
-use super::{failed, Result};
+use super::{error, failed, Result};
 
 /// Whether a joint has one position, and whether that is fixed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,10 +166,10 @@ fn joints_of(
         Some("PhysicsJoint") => Motion::Unposable,
         _ => Motion::Fixed,
     };
-    let rot0 = rotation_of(attribute(prim, "physics:localRot0")?);
-    let rot1 = rotation_of(attribute(prim, "physics:localRot1")?);
-    let pos0 = vector_of(attribute(prim, "physics:localPos0")?);
-    let pos1 = vector_of(attribute(prim, "physics:localPos1")?);
+    let rot0 = rotation_of(attribute(prim, "physics:localRot0")?, "physics:localRot0")?;
+    let rot1 = rotation_of(attribute(prim, "physics:localRot1")?, "physics:localRot1")?;
+    let pos0 = vector_of(attribute(prim, "physics:localPos0")?, "physics:localPos0")?;
+    let pos1 = vector_of(attribute(prim, "physics:localPos1")?, "physics:localPos1")?;
     let mut child_rotation = rot0 * rot1.inverse();
     let mut child_xyz = pos0 - child_rotation * pos1;
     if named.is_none() {
@@ -301,21 +301,27 @@ fn attribute(prim: &usd::Prim, name: &str) -> Result<Option<vt::Value>> {
         .map_err(failed("reading a joint's pose"))
 }
 
-fn rotation_of(value: Option<vt::Value>) -> UnitQuaternion<f64> {
+// Unauthored is the identity, as in USD; any other type is an error, not a silent default.
+fn rotation_of(value: Option<vt::Value>, name: &str) -> Result<UnitQuaternion<f64>> {
     let (w, x, y, z) = match value {
+        None => return Ok(UnitQuaternion::identity()),
         Some(vt::Value::Quatf(q)) => (q.w as f64, q.x as f64, q.y as f64, q.z as f64),
         Some(vt::Value::Quatd(q)) => (q.w, q.x, q.y, q.z),
         Some(vt::Value::Quath(q)) => (q.w.to_f64(), q.x.to_f64(), q.y.to_f64(), q.z.to_f64()),
-        _ => return UnitQuaternion::identity(),
+        Some(other) => return Err(error(format!("{name} is {other:?}, not a quaternion"))),
     };
-    UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(w, x, y, z))
+    Ok(UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+        w, x, y, z,
+    )))
 }
 
-fn vector_of(value: Option<vt::Value>) -> Vector3<f64> {
+// Unauthored is the origin, as in USD; any other type is an error, not a silent default.
+fn vector_of(value: Option<vt::Value>, name: &str) -> Result<Vector3<f64>> {
     match value {
-        Some(vt::Value::Vec3f(v)) => Vector3::new(v.x as f64, v.y as f64, v.z as f64),
-        Some(vt::Value::Vec3d(v)) => Vector3::new(v.x, v.y, v.z),
-        Some(vt::Value::Vec3h(v)) => Vector3::new(v.x.to_f64(), v.y.to_f64(), v.z.to_f64()),
-        _ => Vector3::zeros(),
+        None => Ok(Vector3::zeros()),
+        Some(vt::Value::Vec3f(v)) => Ok(Vector3::new(v.x as f64, v.y as f64, v.z as f64)),
+        Some(vt::Value::Vec3d(v)) => Ok(Vector3::new(v.x, v.y, v.z)),
+        Some(vt::Value::Vec3h(v)) => Ok(Vector3::new(v.x.to_f64(), v.y.to_f64(), v.z.to_f64())),
+        Some(other) => Err(error(format!("{name} is {other:?}, not a 3-vector"))),
     }
 }

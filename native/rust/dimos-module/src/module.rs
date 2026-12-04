@@ -1699,83 +1699,6 @@ def Xform "camera" {
             })
         }
 
-        fn output<'a>(builder: &'a mut Builder, topic: &str) -> &'a mut mpsc::Receiver<Vec<u8>> {
-            &mut builder
-                .outputs
-                .iter_mut()
-                .find(|(t, _)| t == topic)
-                .expect(topic)
-                .1
-        }
-
-        #[tokio::test]
-        async fn publishes_its_static_tf_and_serves_its_files_from_launch() {
-            let json = launch();
-            let mut builder = Builder::new(topics(&[
-                ("tf", "/tf"),
-                ("tf_static", "/tf_static"),
-                ("hardware_file_request", "/req"),
-                ("hardware_file_response", "/res"),
-            ]));
-            builder.tf_decl = parse_kind::<Camera>(&json).unwrap();
-            let hardware = parse_hardware::<Camera>(&json)
-                .unwrap()
-                .expect("a hardware section");
-            let _camera = Camera::build(&mut builder, NoConfig);
-            let ports = crate::hardware::HardwarePorts::claim(&mut builder);
-            builder
-                .enforce_topics_match_ports()
-                .expect("the library claims every hardware port");
-            let _running = crate::hardware::start(hardware, ports)
-                .await
-                .expect("starts");
-
-            let edges = |bytes: Vec<u8>| -> Vec<(String, String)> {
-                let msg = lcm_msgs::tf2_msgs::TFMessage::decode(&bytes).unwrap();
-                msg.transforms
-                    .into_iter()
-                    .map(|t| (t.header.frame_id, t.child_frame_id))
-                    .collect()
-            };
-            let expected = vec![
-                (
-                    "wrist/camera/camera_link".to_string(),
-                    "wrist/optical_frame".to_string(),
-                ),
-                (
-                    "wrist/camera".to_string(),
-                    "wrist/camera/camera_link".to_string(),
-                ),
-                ("wrist".to_string(), "wrist/camera".to_string()),
-            ];
-            assert_eq!(
-                edges(output(&mut builder, "/tf_static").recv().await.unwrap()),
-                expected
-            );
-            assert_eq!(
-                edges(output(&mut builder, "/tf").recv().await.unwrap()),
-                expected
-            );
-
-            let announced =
-                crate::usd::wire::decode_file(&output(&mut builder, "/res").recv().await.unwrap())
-                    .unwrap();
-            assert_eq!(announced.uri, "root.usda");
-            assert!(String::from_utf8(announced.data)
-                .unwrap()
-                .contains("dimos:namespace = \"wrist\""));
-
-            builder.routes["/req"][0]
-                .dispatch(&crate::usd::wire::encode_request("files/nothing.usda"));
-            let reply =
-                crate::usd::wire::decode_file(&output(&mut builder, "/res").recv().await.unwrap())
-                    .unwrap();
-            assert_eq!(
-                (reply.uri.as_str(), reply.data.len()),
-                ("files/nothing.usda", 0)
-            );
-        }
-
         type Publishes = mpsc::UnboundedSender<(String, Vec<u8>)>;
 
         /// Records each publish's channel and hands each subscription back to the test.
@@ -1824,36 +1747,67 @@ def Xform "camera" {
                 parse_hardware::<Camera>(&json).unwrap(),
                 shutdown,
             ));
-            next_on(&mut publishes, &mut running, "/tf_static").await;
-            next_on(&mut publishes, &mut running, "/res").await;
+            let edges = |bytes: Vec<u8>| -> Vec<(String, String)> {
+                let msg = lcm_msgs::tf2_msgs::TFMessage::decode(&bytes).unwrap();
+                msg.transforms
+                    .into_iter()
+                    .map(|t| (t.header.frame_id, t.child_frame_id))
+                    .collect()
+            };
+            let expected = vec![
+                (
+                    "wrist/camera/camera_link".to_string(),
+                    "wrist/optical_frame".to_string(),
+                ),
+                (
+                    "wrist/camera".to_string(),
+                    "wrist/camera/camera_link".to_string(),
+                ),
+                ("wrist".to_string(), "wrist/camera".to_string()),
+            ];
+            let mut first =
+                first_on_each(&mut publishes, &mut running, &["/tf_static", "/tf", "/res"]).await;
+            assert_eq!(edges(first.remove("/tf_static").unwrap()), expected);
+            assert_eq!(edges(first.remove("/tf").unwrap()), expected);
+            let announced = crate::usd::wire::decode_file(&first.remove("/res").unwrap()).unwrap();
+            assert_eq!(announced.uri, "root.usda");
+            assert!(String::from_utf8(announced.data)
+                .unwrap()
+                .contains("dimos:namespace = \"wrist\""));
             // A request answered after tf_static went out shows the module is still serving.
             let request = transport.subscribed.lock().unwrap()["/req"].clone();
             request.deliver(&crate::usd::wire::encode_request("files/nothing.usda"));
-            let reply =
-                crate::usd::wire::decode_file(&next_on(&mut publishes, &mut running, "/res").await)
-                    .unwrap();
-            assert_eq!(reply.uri, "files/nothing.usda");
+            let reply = crate::usd::wire::decode_file(
+                &first_on_each(&mut publishes, &mut running, &["/res"]).await["/res"],
+            )
+            .unwrap();
+            assert_eq!(
+                (reply.uri.as_str(), reply.data.len()),
+                ("files/nothing.usda", 0)
+            );
             stop.send(true).unwrap();
             running.await.unwrap().expect("a clean stop");
         }
 
-        /// The next message published on `channel`, failing as soon as the module stops instead.
-        async fn next_on(
+        /// The first message published on each of `channels`, failing as soon as the module stops instead.
+        async fn first_on_each(
             publishes: &mut mpsc::UnboundedReceiver<(String, Vec<u8>)>,
             running: &mut tokio::task::JoinHandle<io::Result<()>>,
-            channel: &str,
-        ) -> Vec<u8> {
-            loop {
+            channels: &[&str],
+        ) -> HashMap<String, Vec<u8>> {
+            let mut first = HashMap::new();
+            while first.len() < channels.len() {
                 tokio::select! {
                     published = publishes.recv() => {
                         let (on, data) = published.expect("the transport outlives the test");
-                        if on == channel {
-                            return data;
+                        if channels.contains(&on.as_str()) {
+                            first.entry(on).or_insert(data);
                         }
                     }
-                    stopped = &mut *running => panic!("the module stopped before publishing on {channel}: {stopped:?}"),
+                    stopped = &mut *running => panic!("the module stopped before publishing on {channels:?}: {stopped:?}"),
                 }
             }
+            first
         }
 
         /// Delivers each publish to every subscriber of its channel in this process.

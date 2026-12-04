@@ -29,7 +29,7 @@ use crate::module::{Builder, Input, Output};
 use crate::tf::{Tf, Transform};
 use crate::time::now_secs;
 use crate::usd::hardware::{Hardware, HardwareFiles, HardwareUsd, TfEdge};
-use crate::usd::wire::{decode_request, encode_file, File};
+use crate::usd::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
 
 /// The launch's `hardware` section: the USD and how it is published and checked.
 #[derive(Clone, Debug, Deserialize)]
@@ -59,8 +59,8 @@ impl HardwarePorts {
         Self {
             tf: builder.tf(),
             tf_static: builder.output("tf_static", encode_tf),
-            request: builder.input("hardware_file_request", decode_uri),
-            response: builder.output("hardware_file_response", encode_file),
+            request: builder.input(REQUEST_STREAM, decode_uri),
+            response: builder.output(RESPONSE_STREAM, encode_file),
         }
     }
 }

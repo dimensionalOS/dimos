@@ -355,26 +355,6 @@ impl Hardware {
             .collect())
     }
 
-    /// What tf and tf_static may carry, as frame ids: the declared edges (by role), the USD's, and the mount (namespace -> top frame).
-    pub fn edge_ids(&self, declared: &[(String, String)]) -> Result<BTreeSet<(String, String)>> {
-        let frames = self.frame_ids()?;
-        let id = |key: &str| {
-            frames.get(key).cloned().ok_or_else(|| {
-                error(format!(
-                    "{key:?} is neither a frame nor a role of this hardware"
-                ))
-            })
-        };
-        let mut edges = BTreeSet::new();
-        for (parent, child) in declared.iter().cloned().chain(self.tf_usd().tf_edges()?) {
-            edges.insert((id(&parent)?, id(&child)?));
-        }
-        if self.attached_to.is_some() {
-            edges.insert((self.namespace.clone(), id(&self.usd.top_frame()?)?));
-        }
-        Ok(edges)
-    }
-
     /// The edges that never move (the USD's static ones and the mount), between frame ids: what HardwareModule publishes on tf_static at start.
     pub fn static_edges(&self) -> Result<Vec<TfEdge>> {
         let frames = self.frame_ids()?;
@@ -459,7 +439,7 @@ fn absolute(path: &Path) -> PathBuf {
     PathBuf::from(normpath(&joined.to_string_lossy()))
 }
 
-pub(crate) fn parse(text: &str) -> Result<Data> {
+fn parse(text: &str) -> Result<Data> {
     layers::parse(text.as_bytes(), "").map_err(failed("the USD is not a layer openusd can read"))
 }
 

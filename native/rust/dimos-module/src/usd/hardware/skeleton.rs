@@ -22,7 +22,7 @@ use openusd::{tf, usd, vt};
 
 use super::assets::{asset_hash, files_version, is_url, normpath, resolve_asset, spec_asset_paths};
 use super::model::{HardwareUsd, RIGID_BODY_API};
-use super::{failed, Result};
+use super::{failed, Result, LFS_POINTER};
 use crate::usd::layers;
 
 const ARTICULATION_ROOT_API: &str = "PhysicsArticulationRootAPI";
@@ -30,7 +30,6 @@ const ARTICULATION_ROOT_API: &str = "PhysicsArticulationRootAPI";
 const HEAVY_TYPES: [&str; 3] = ["GeomSubset", "PointInstancer", "BlendShape"];
 // Attributes a skeleton layer may not hold on any prim (skinning weights).
 const HEAVY_ATTRIBUTES: [&str; 2] = ["primvars:skel:jointWeights", "primvars:skel:jointIndices"];
-const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
 
 /// A composed USD sorted into skeleton layers and extras, with the files each prim names.
 struct Walk {

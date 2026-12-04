@@ -232,15 +232,6 @@ class NativeModuleConfig(ModuleConfig):
             )
         return self
 
-    @model_validator(mode="after")
-    def _tf_needs_the_stdin_line(self) -> NativeModuleConfig:
-        if isinstance(self, TfModuleConfig) and not self.stdin_config:
-            raise ValueError(
-                f"{self.executable} is a TfModule, whose frames and edges only reach the "
-                "process on the stdin line; set stdin_config"
-            )
-        return self
-
     def _ignore_fields(self) -> set[str]:
         # A tf module's frames and edges go in the launch's tf section, not its config.
         tf_fields = set(TfModuleConfig.model_fields) if isinstance(self, TfModuleConfig) else set()
@@ -436,6 +427,11 @@ class NativeModule(Module):
         }
 
     @property
+    def _sends_the_launch_line(self) -> bool:
+        """Whether the process gets the stdin launch line: when asked, and always for a tf or hardware module, whose frames reach it no other way."""
+        return self.config.stdin_config or self._kind != "basic"
+
+    @property
     def _kind(self) -> str:
         """Which base wraps the process (basic, tf or hardware); its Rust `#[module(kind = ...)]` must match."""
         from dimos.hardware.hardware_module import HardwareModule
@@ -461,7 +457,7 @@ class NativeModule(Module):
 
         # Built before the spawn: a config that cannot be serialized must fail
         # without leaving a child blocked on a stdin line it will never get.
-        stdin_blob = self._stdin_blob(topics) if self.config.stdin_config else None
+        stdin_blob = self._stdin_blob(topics) if self._sends_the_launch_line else None
 
         env = self._spawn_env()
         cwd = self._cwd or str(Path(self._executable).resolve().parent)

@@ -21,15 +21,14 @@ use openusd::sdf::{self, AbstractData, Data};
 use openusd::{tf, vt};
 
 use super::assets::{is_url, named_assets, normpath, rename_assets, resolve_asset};
-use super::model::{parse, HardwareUsd};
-use super::{error, failed, Result};
+use super::model::HardwareUsd;
+use super::{error, failed, Result, LFS_POINTER};
 use crate::usd::layers::{self, FRAMES_API};
 use crate::usd::wire::HARDWARE_USD;
 
 /// The folder every other provided file is named under, so none can be named root.usda.
 pub const FILES: &str = "files";
 const LAYER_EXTENSIONS: [&str; 4] = ["usd", "usda", "usdc", "usdz"];
-const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/v1";
 
 /// root.usda, and the file on this machine each `files/...` uri is.
 #[derive(Clone, Debug)]
@@ -63,11 +62,6 @@ impl HardwareFiles {
         let layer = layers::under_namespace(&layer, namespace)
             .map_err(failed("moving it under its namespace"))?;
         Self::from_layer(layer)
-    }
-
-    /// What a USD layer naming its files by absolute path provides; the layers it reaches name theirs relative to themselves.
-    pub fn from_usda(usda: &str) -> Result<Self> {
-        Self::from_layer(parse(usda)?)
     }
 
     fn from_layer(mut root: Data) -> Result<Self> {
