@@ -647,6 +647,10 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             for obs_id in obstacle_ids:
                 self.remove_obstacle(obs_id)
 
+    def attached_obstacles(self) -> set[str]:
+        """Always empty: nothing is ever attached here."""
+        return set()
+
     def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
         """Where an obstacle is; None if there is no such obstacle."""
         with self._lock:

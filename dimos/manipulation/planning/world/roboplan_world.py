@@ -202,22 +202,18 @@ class RoboPlanWorld:
             if unknown := sorted({link, *touch_links} - links):
                 raise ValueError(f"attach_obstacle names links the robot does not have: {unknown}")
             scene = self._require_scene()
-            live_q = self._live_scene_q()
-            in_link = np.linalg.inv(self._link_matrix(scene, live_q, link)) @ pose_to_matrix(
-                self._obstacles[obstacle_id].pose
-            )
+            with self._live_scratch_context() as ctx:
+                live_q = self._full_scene_q(ctx)
+                in_link = np.linalg.inv(self.get_link_pose(ctx, link)) @ pose_to_matrix(
+                    self._obstacles[obstacle_id].pose
+                )
             try:
                 # attachObject keeps the object where it is relative to the link at the
                 # scene's joint positions, which the last collision check or plan left
                 # anywhere: put the scene at the live robot state first.
                 scene.setJointPositions(live_q)
                 scene.attachObject(obstacle_id, link, list(touch_links))
-                others = [
-                    (obstacle_id, other)
-                    for other in self._obstacles
-                    if other != obstacle_id and other not in self._attached
-                ]
-                if others:
+                if others := self._static_pairs(obstacle_id):
                     scene.setCollisions(others, True)
             except Exception:
                 self._usable = False
@@ -226,26 +222,27 @@ class RoboPlanWorld:
             return True
 
     def detach_obstacle(self, obstacle_id: str) -> bool:
-        """Leave an attached obstacle where it is now, a static obstacle again."""
+        """Leave an attached obstacle where it is now, a static obstacle again.
+
+        The links that held it are checked against it again: a link still touching
+        it puts every plan's start in collision. Back the link off with an unchecked
+        move, or remove the obstacle.
+        """
         with self._lock:
             self._require_finalized()
             if obstacle_id not in self._attached:
                 return False
             scene = self._require_scene()
-            live_q = self._live_scene_q()
-            left_at = self._carried_pose(scene, live_q, obstacle_id)
+            with self._live_scratch_context() as ctx:
+                live_q = self._full_scene_q(ctx)
+                left_at = self._carried_pose(ctx, obstacle_id)
             try:
                 # As in attach_obstacle: "where it is now" is at the live robot state.
                 scene.setJointPositions(live_q)
                 scene.detachObject(obstacle_id)
                 # Static again: unchecked against the other static obstacles, still
                 # checked against what a link carries.
-                others = [
-                    (obstacle_id, other)
-                    for other in self._obstacles
-                    if other != obstacle_id and other not in self._attached
-                ]
-                if others:
+                if others := self._static_pairs(obstacle_id):
                     scene.setCollisions(others, False)
             except Exception:
                 self._usable = False
@@ -321,7 +318,13 @@ class RoboPlanWorld:
                 return None
             if obstacle_id not in self._attached:
                 return deepcopy(self._obstacles[obstacle_id].pose)
-            return self._carried_pose(self._require_scene(), self._live_scene_q(), obstacle_id)
+            with self._live_scratch_context() as ctx:
+                return self._carried_pose(ctx, obstacle_id)
+
+    def attached_obstacles(self) -> set[str]:
+        """The ids of the obstacles a robot link carries."""
+        with self._lock:
+            return set(self._attached)
 
     # Lifecycle
 
@@ -598,30 +601,31 @@ class RoboPlanWorld:
             self._query_context(ctx).toFullJointPositions(group.name, q), dtype=np.float64
         )
 
-    def _live_scene_q(self) -> NDArray[np.float64]:
-        """Full scene joint positions at the live robot state; call under ``self._lock``."""
-        with self._state_lock:
-            if not self._has_authoritative_state:
-                raise RuntimeError("No live joint state yet: the robot pose is unknown")
-            ctx = RoboPlanContext(q=self._live_context.q.copy())
-        return self._full_scene_q(ctx)
+    @contextmanager
+    def _live_scratch_context(self) -> Generator[RoboPlanContext, None, None]:
+        """A scratch context at the live robot state; raises before the first joint state."""
+        if not self._has_authoritative_state:
+            raise RuntimeError("No live joint state yet: the robot pose is unknown")
+        with self.scratch_context() as ctx:
+            yield ctx
 
-    def _link_matrix(
-        self, scene: Any, scene_q: NDArray[np.float64], link: str
-    ) -> NDArray[np.float64]:
-        return np.asarray(scene.forwardKinematics(scene_q, link, ""), dtype=np.float64)
-
-    def _carried_pose(
-        self, scene: Any, scene_q: NDArray[np.float64], obstacle_id: str
-    ) -> PoseStamped:
-        """The world pose of an attached obstacle with the robot at ``scene_q``."""
+    def _carried_pose(self, ctx: RoboPlanContext, obstacle_id: str) -> PoseStamped:
+        """The world pose of an attached obstacle with the robot as in ``ctx``."""
         link, in_link = self._attached[obstacle_id]
-        pose = matrix_to_pose(self._link_matrix(scene, scene_q, link) @ in_link)
+        pose = matrix_to_pose(self.get_link_pose(ctx, link) @ in_link)
         return PoseStamped(
             frame_id=self._obstacles[obstacle_id].pose.frame_id,
             position=pose.position,
             orientation=pose.orientation,
         )
+
+    def _static_pairs(self, obstacle_id: str) -> list[tuple[str, str]]:
+        """An obstacle paired with every other obstacle that no link carries."""
+        return [
+            (obstacle_id, other)
+            for other in self._obstacles
+            if other != obstacle_id and other not in self._attached
+        ]
 
     def _robot_links(self) -> set[str]:
         joints = self.get_prepared_model().description.joints
@@ -679,11 +683,7 @@ class RoboPlanWorld:
         # in collision. The robot is still checked against every obstacle.
         # An attached obstacle moves with the robot, so it is still checked against
         # this one.
-        pairs = [
-            (obstacle_id, other)
-            for other in self._obstacles
-            if other != obstacle_id and other not in self._attached
-        ]
+        pairs = self._static_pairs(obstacle_id)
         pairs += [(obstacle_id, link) for link in obstacle.touch_links]
         if pairs:
             scene.setCollisions(pairs, False)

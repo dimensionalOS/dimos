@@ -1477,6 +1477,9 @@ class ManipulationModule(Module):
         Attach it only after lifting it clear: while it still touches another
         obstacle (the table, a pile), every plan starts in collision. False on a
         planner that cannot attach (Drake); the object is then not checked.
+
+        Raises ``ValueError`` for a link the robot does not have, and
+        ``RuntimeError`` before the first joint state arrives.
         """
         if self._world_monitor is None:
             return False
@@ -1484,7 +1487,12 @@ class ManipulationModule(Module):
 
     @rpc
     def detach_obstacle(self, obstacle_id: str) -> bool:
-        """Leave an attached obstacle where it is now; remove it with ``remove_obstacle``."""
+        """Leave an attached obstacle where it is now; remove it with ``remove_obstacle``.
+
+        The fingers are checked against it again. While they still touch it, every
+        plan starts in collision: back off with ``move_linear(check_collision=False)``
+        or remove the obstacle first.
+        """
         if self._world_monitor is None:
             return False
         return self._world_monitor.detach_obstacle(obstacle_id)

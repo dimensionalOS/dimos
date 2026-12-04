@@ -99,6 +99,10 @@ class WorldSpec(Protocol):
         """Leave an attached obstacle where it is. Returns True if detached."""
         ...
 
+    def attached_obstacles(self) -> set[str]:
+        """The ids of the obstacles a robot link carries."""
+        ...
+
     def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
         """Where an obstacle is now, also while a link carries it. None if unknown."""
         ...

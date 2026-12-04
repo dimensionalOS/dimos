@@ -60,6 +60,7 @@ class FakeWorld:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
         self.config: RobotModelConfig | None = None
+        self.attached: set[str] = set()
 
     def load_model(self, config):
         self.calls.append(("load_model", config))
@@ -86,10 +87,15 @@ class FakeWorld:
         return None
 
     def attach_obstacle(self, obstacle_id, link, touch_links=()):
+        self.attached.add(obstacle_id)
         return True
 
     def detach_obstacle(self, obstacle_id):
+        self.attached.discard(obstacle_id)
         return True
+
+    def attached_obstacles(self):
+        return set(self.attached)
 
     def get_obstacle_pose(self, obstacle_id):
         self.calls.append(("get_obstacle_pose", obstacle_id))
