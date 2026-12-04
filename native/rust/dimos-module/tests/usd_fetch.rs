@@ -17,7 +17,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use dimos_module::transport::Dispatch;
 use dimos_module::usd::wire::{self, HardwareFileChannels, HARDWARE_USD};
@@ -113,24 +112,22 @@ async fn fake_module<T: Transport>(
     seen
 }
 
-/// Wait until `done` holds for the fetcher, waking on each new composition and every 50 ms.
+/// Wait until `done` holds for the fetcher, checking again after each reply it stores.
 async fn until<T: Transport>(
     usds: &HardwareUsds<T>,
     what: &str,
     done: impl Fn(&HardwareUsds<T>) -> bool,
 ) {
-    let mut changes = usds.changes();
-    for _ in 0..200 {
-        if done(usds) {
-            return;
+    let mut replies = usds.replies();
+    while !done(usds) {
+        if replies.changed().await.is_err() {
+            panic!(
+                "the fetcher stopped before {what}; waiting: {:?}; problems: {:?}",
+                usds.waiting(),
+                usds.problems()
+            );
         }
-        let _ = tokio::time::timeout(Duration::from_millis(50), changes.changed()).await;
     }
-    panic!(
-        "timed out waiting for {what}; waiting: {:?}; problems: {:?}",
-        usds.waiting(),
-        usds.problems()
-    );
 }
 
 /// Two modules answer, a third only announces itself; the tf frames of the gripper find all three namespaces.
@@ -255,7 +252,7 @@ async fn the_m20_and_its_meshes_are_fetched_when_asked<T: Transport>(
 ) {
     let usd = layers::parse(M20, "").expect("the M20 parses");
     let mut files = BTreeMap::from([(HARDWARE_USD.to_string(), M20.to_vec())]);
-    for mesh in layers::asset_paths(&usd) {
+    for mesh in layers::asset_paths(&usd).expect("the M20 lists its meshes") {
         files.insert(mesh.clone(), format!("mesh {mesh}").into_bytes());
     }
     let _m20 = fake_module(&transport, &channels, "", files).await;

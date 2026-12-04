@@ -63,22 +63,6 @@ impl Transform {
         }
     }
 
-    /// From a translation and URDF roll, pitch, yaw (fixed axes: `Rz(yaw) * Ry(pitch) * Rx(roll)`).
-    pub fn from_xyz_rpy(translation: [f64; 3], [roll, pitch, yaw]: [f64; 3]) -> Transform {
-        let (sr, cr) = roll.sin_cos();
-        let (sp, cp) = pitch.sin_cos();
-        let (sy, cy) = yaw.sin_cos();
-        let rotation = [
-            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
-            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
-            [-sp, cp * sr, cp * cr],
-        ];
-        Transform {
-            rotation,
-            translation,
-        }
-    }
-
     /// A rotation of `angle` radians about the unit `axis`.
     pub fn from_axis_angle(axis: [f64; 3], angle: f64) -> Transform {
         let [x, y, z] = axis;

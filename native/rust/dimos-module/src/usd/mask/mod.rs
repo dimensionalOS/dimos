@@ -133,29 +133,9 @@ pub struct Body {
     padding_m: f64,
 }
 
-/// The label field's name for these label names: `["enum",["<name1>",...]]` with JSON string escaping.
+/// The label field's name for these label names: `["enum",["<name1>",...]]`, as JSON.
 pub fn label_field_name(names: &[String]) -> String {
-    let mut out = String::from(r#"["enum",["#);
-    for (i, name) in names.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push('"');
-        for c in name.chars() {
-            match c {
-                '"' => out.push_str("\\\""),
-                '\\' => out.push_str("\\\\"),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-                c => out.push(c),
-            }
-        }
-        out.push('"');
-    }
-    out.push_str("]]");
-    out
+    serde_json::json!(["enum", names]).to_string()
 }
 
 impl Body {
@@ -372,20 +352,6 @@ impl Body {
     /// How many collision shapes are masked against.
     pub fn shape_count(&self) -> usize {
         self.labeled.iter().map(|l| l.shapes.len()).sum()
-    }
-
-    /// The padding (m) this body was loaded with.
-    pub fn padding_m(&self) -> f64 {
-        self.padding_m
-    }
-
-    /// Each rigid body's pose in the root body at the joint positions `position_of` gives (by prim path).
-    pub fn link_poses(
-        &self,
-        position_of: impl Fn(&str) -> Option<f64>,
-    ) -> Result<Vec<(&str, Transform)>, Error> {
-        let poses = self.root_from_links(&position_of)?;
-        Ok(self.links.iter().map(String::as_str).zip(poses).collect())
     }
 
     fn root_from_links(
