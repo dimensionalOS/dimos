@@ -25,7 +25,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use crate::transport::{Deliver, Dispatch, Transport};
+use crate::transport::{Deliver, Dispatch, ModuleTransport, Transport};
 
 /// Marker trait for a config checked by `#[native_config]`: every field required,
 /// no Rust-side defaults, no unknown fields. Implemented only by the macro.
@@ -401,6 +401,8 @@ pub struct Builder {
     tf: Option<crate::tf::Tf>,
     // Only a tf or hardware module gets one.
     tf_decl: Option<crate::tf::TfDecl>,
+    // Connected to the module's own transport once it runs, so helpers built here share its session.
+    transport: ModuleTransport,
 }
 
 impl Builder {
@@ -412,7 +414,29 @@ impl Builder {
             outputs: Vec::new(),
             tf: None,
             tf_decl: None,
+            transport: ModuleTransport::default(),
         }
+    }
+
+    /// A handle to the transport this module runs on, usable from `setup` on.
+    pub fn transport(&self) -> ModuleTransport {
+        self.transport.clone()
+    }
+
+    /// A USD fetcher for `base_namespace` and below on the module's own transport (no second session); add namespaces from `setup` on.
+    #[cfg(feature = "usd")]
+    pub fn hardware_usds(
+        &self,
+        channels: crate::usd::HardwareFileChannels,
+        base_namespace: &str,
+        options: crate::usd::Options,
+    ) -> Result<crate::usd::HardwareUsds<ModuleTransport>, crate::usd::FetchError> {
+        crate::usd::HardwareUsds::new(
+            Arc::new(self.transport()),
+            channels,
+            base_namespace,
+            options,
+        )
     }
 
     /// The module's frame ids by role. `#[frames]` calls this.
@@ -661,6 +685,7 @@ where
     let mut builder = Builder::new(topics);
     builder.tf_decl = tf_decl;
     let mut module = M::build(&mut builder, config);
+    builder.transport.connect(Arc::clone(&transport));
     #[cfg(feature = "usd")]
     let hardware_ports = hardware
         .as_ref()
@@ -1816,6 +1841,138 @@ def Xform "camera" {
                 .expect("stops on shutdown")
                 .unwrap()
                 .expect("a clean stop");
+        }
+
+        /// Delivers each publish to every subscriber of its channel in this process.
+        #[derive(Default)]
+        struct Loopback {
+            subscribers: std::sync::Mutex<HashMap<String, Vec<Dispatch>>>,
+        }
+
+        impl Transport for Loopback {
+            async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
+                let subscribers = self.subscribers.lock().unwrap().get(channel).cloned();
+                for subscriber in subscribers.unwrap_or_default() {
+                    subscriber.deliver(&data);
+                }
+                Ok(())
+            }
+
+            async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {
+                self.subscribers
+                    .lock()
+                    .unwrap()
+                    .entry(channel.to_string())
+                    .or_default()
+                    .push(on_msg);
+                Ok(())
+            }
+        }
+
+        /// Fetches the wrist camera's USD on its own transport and publishes the composition once.
+        struct Watcher {
+            usds: crate::usd::HardwareUsds<ModuleTransport>,
+            composed: Output<String>,
+        }
+
+        impl Module for Watcher {
+            type Config = NoConfig;
+
+            fn build(builder: &mut Builder, _: NoConfig) -> Self {
+                Watcher {
+                    usds: builder
+                        .hardware_usds(
+                            crate::usd::HardwareFileChannels::lcm(),
+                            "wrist",
+                            crate::usd::Options::default(),
+                        )
+                        .expect("a fetcher"),
+                    composed: builder.output("composed", |usda: &String| usda.as_bytes().to_vec()),
+                }
+            }
+
+            async fn setup(&mut self) {
+                self.usds
+                    .add_namespace("wrist")
+                    .await
+                    .expect("subscribes on the module's transport");
+            }
+
+            async fn handle(&mut self) {
+                let mut changes = self.usds.changes();
+                let composed = loop {
+                    if let Some(composed) = self.usds.composed() {
+                        break composed;
+                    }
+                    changes
+                        .changed()
+                        .await
+                        .expect("the fetcher lives as long as the module");
+                };
+                self.composed
+                    .publish(&composed.usda.to_string())
+                    .await
+                    .expect("published");
+                std::future::pending::<()>().await;
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_modules_usd_fetcher_runs_on_the_modules_own_transport() {
+            let json = launch();
+            let transport = Arc::new(Loopback::default());
+            let (composed_tx, mut composed_rx) = mpsc::unbounded_channel();
+            transport
+                .subscribe(
+                    "/composed",
+                    Arc::new(move |bytes: &[u8]| {
+                        composed_tx
+                            .send(String::from_utf8_lossy(bytes).into_owned())
+                            .expect("the test listens until the watcher publishes");
+                    }),
+                )
+                .await
+                .unwrap();
+            let channels = crate::usd::HardwareFileChannels::lcm();
+            let (stop, shutdown) = watch::channel(false);
+            let camera = tokio::spawn(run_module_core::<Camera, Loopback>(
+                Arc::clone(&transport),
+                topics(&[
+                    ("tf", "/tf"),
+                    ("tf_static", "/tf_static"),
+                    ("hardware_file_request", &channels.request_channel("wrist")),
+                    (
+                        "hardware_file_response",
+                        &channels.response_channel("wrist"),
+                    ),
+                ]),
+                NoConfig,
+                parse_kind::<Camera>(&json).unwrap(),
+                parse_hardware::<Camera>(&json).unwrap(),
+                shutdown.clone(),
+            ));
+            let watcher = tokio::spawn(run_module_core::<Watcher, Loopback>(
+                Arc::clone(&transport),
+                topics(&[("composed", "/composed")]),
+                NoConfig,
+                None,
+                None,
+                shutdown,
+            ));
+            let deadline = std::time::Duration::from_secs(10);
+            let usda = tokio::time::timeout(deadline, composed_rx.recv())
+                .await
+                .expect("the watcher composes the camera's USD")
+                .expect("a composition");
+            assert!(usda.contains("dimos:namespace = \"wrist\""), "{usda}");
+            stop.send(true).unwrap();
+            for module in [camera, watcher] {
+                tokio::time::timeout(deadline, module)
+                    .await
+                    .expect("stops on shutdown")
+                    .unwrap()
+                    .expect("a clean stop");
+            }
         }
 
         #[test]
