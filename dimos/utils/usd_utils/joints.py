@@ -24,7 +24,8 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.robot.assets.model import JointDescription
-from dimos.robot.assets.usd_utils.pxr import (
+from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.pxr import (
     Prim,
     Pxr,
     Stage,
@@ -34,7 +35,6 @@ from dimos.robot.assets.usd_utils.pxr import (
     open_stage,
     unused_name,
 )
-from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

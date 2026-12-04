@@ -6,7 +6,7 @@
 #   packaging/appimage/build.sh deps image   run only the named stages
 #
 # Run it from a clean checkout. DIMOS_APPIMAGE_OUT names the output folder (default:
-# target/appimage). The result is <out>/dimos-<version>-<arch>.AppImage. See README.md.
+# target/appimage). The result is <out>/dimos-<version>-<target>.AppImage. See README.md.
 
 set -euo pipefail
 
@@ -21,22 +21,22 @@ readonly PY="$APPDIR/opt/python/bin/python3"
 
 # The patch version is pinned: uv would otherwise take the newest one it knows.
 readonly PYTHON_VERSION="3.12.13"
-# dds and unitree-dds are left out: cyclonedds has no wheel for this Python and its
-# source build needs the CycloneDDS C library. yolo is left out: Ultralytics is AGPL-3.0.
-readonly EXTRAS="all learning"
-# Packages that Ubuntu 26.04 must have. The library check installs exactly these.
+# Packages that the target must have. The library check installs exactly these.
 readonly TARGET_PACKAGES="libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0"
-# The image must stay below this size.
-readonly MAX_IMAGE_MB=6500
 
 # The static runtime needs no libfuse on the target, only the fusermount3 binary.
 readonly RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/20251108"
 
 ARCH="$(uname -m)"
 readonly ARCH
+# Both builds omit dds and unitree-dds (CycloneDDS C build dependency) and yolo (AGPL).
+# The image must stay below MAX_IMAGE_MB.
 case "$ARCH" in
   x86_64)
-    readonly LOADER="/lib64/ld-linux-x86-64.so.2"
+    readonly TARGET_NAME="x86_64"
+    readonly EXTRAS="all learning"
+    readonly TARGET_UBUNTU=26.04
+    readonly MAX_IMAGE_MB=6500
     readonly LDCONFIG_TAG="x86-64"
     readonly RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     # Libraries the Python packages load that a stock Ubuntu desktop does not have.
@@ -44,10 +44,21 @@ case "$ARCH" in
     readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libquadmath.so.0"
     # onnxruntime and onnxruntime-gpu are both locked and own the same folder.
     readonly SKIP_PACKAGES="onnxruntime"
-    # The dim_slam build for the CUDA 12 of the NVIDIA wheels.
-    readonly DIM_SLAM_PACKAGE="x86_64-cuda12"
     # dim_slam's CUDA libraries, as paths in the NVIDIA wheels (ticket 03 checked these six).
     readonly DIM_SLAM_CUDA="cublas/lib/libcublasLt.so.12 cublas/lib/libcublas.so.12 cusparse/lib/libcusparse.so.12 cusolver/lib/libcusolver.so.11 nvjitlink/lib/libnvJitLink.so.12 cuda_runtime/lib/libcudart.so.12"
+    ;;
+  aarch64)
+    # The image only runs on a Thor with JetPack 7.2, so the file is named after it.
+    readonly TARGET_NAME="thor"
+    # The all extra includes scene, whose usd-core dependency has no ARM wheel.
+    readonly EXTRAS="apriltag cuda drone manipulation misc unitree webrtc learning"
+    readonly TARGET_UBUNTU=24.04
+    readonly MAX_IMAGE_MB=2700
+    readonly LDCONFIG_TAG="AArch64"
+    readonly RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
+    # The same for a Thor. PortAudio links libjack, Open3D loads libatomic and libgfortran.
+    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libatomic.so.1 libgfortran.so.5"
+    readonly SKIP_PACKAGES=""
     ;;
   *)
     echo "build.sh: no settings for $ARCH yet" >&2
@@ -59,7 +70,6 @@ log() { printf '\n==> %s\n' "$*"; }
 die() { echo "build.sh: $*" >&2; exit 1; }
 project_version() { sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1; }
 site_packages() { "$PY" -c 'import sysconfig; print(sysconfig.get_path("purelib"))'; }
-patchelf() { uvx --quiet patchelf@0.19.3.0 "$@"; }
 # download <url> <file>: keeps no partial file.
 download() { [[ -f "$2" ]] || { curl -fL -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 # rows <file.tsv>: the rows below the header.
@@ -158,33 +168,11 @@ stage_relay() {
 stage_native() {
   log "native: Nix-built module binaries"
   "$REPO/bin/native-modules" --build
-  (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L "path:.#$DIM_SLAM_PACKAGE")
-  local flake binary name dest lib
-  rm -rf "$APPDIR/opt/native"
-  : > "$OUT/native-libraries.tsv"
-  git -C "$REPO" ls-files -z 'dimos/**/flake.nix' | while IFS= read -r -d '' flake; do
-    for binary in "$REPO/$(dirname "$flake")"/result/bin/*; do
-      [[ -f "$binary" ]] || continue
-      name="$(basename "$binary")"
-      dest="$APPDIR/opt/native/$name"
-      mkdir -p "$dest/bin" "$dest/lib"
-      # ldd resolves through the binary's own Nix loader, so the paths are the Nix ones.
-      ldd "$binary" | awk '$3 ~ "^/nix/store/" && $3 !~ "-glibc-" {print $3}' |
-        while read -r lib; do
-          cp -L --no-preserve=mode "$lib" "$dest/lib/"
-          printf '%s\t%s\t%s\n' "$name" "$(basename "$lib")" "$(cut -d/ -f4 <<<"$lib" | cut -d- -f2-)" >> "$OUT/native-libraries.tsv"
-        done
-      cp -L --no-preserve=mode "$binary" "$dest/bin/$name"
-      chmod 755 "$dest/bin/$name"
-      patchelf --set-interpreter "$LOADER" --set-rpath '$ORIGIN/../lib' "$dest/bin/$name"
-      for lib in "$dest"/lib/*; do
-        [[ ! -e "$lib" ]] || patchelf --set-rpath '$ORIGIN' "$lib"
-      done
-      echo "  $name: $(find "$dest/lib" -type f | wc -l) libraries"
-    done
-  done
-  [[ -x "$APPDIR/opt/native/dim_slam/bin/dim_slam" ]] || die "no native modules were staged"
-  link_cuda
+  if [[ "$ARCH" == x86_64 ]]; then
+    (cd "$REPO/dimos/mapping/dim_slam/rust" && nix build -L path:.#x86_64-cuda12)
+  fi
+  bash "$HERE/native.sh" "$OUT"
+  if [[ "$ARCH" == x86_64 ]]; then link_cuda; fi
 }
 
 # dim_slam's Nix build brings its own CUDA. The NVIDIA wheels hold the same libraries,
@@ -214,8 +202,10 @@ stage_syslibs() {
     cp -L "$path" "$APPDIR/usr/lib/$soname"
     printf '%s\t%s\n' "$soname" "$(dpkg -S "$(readlink -f "$path")" | cut -d: -f1)" >> "$OUT/system-libraries.tsv"
   done
-  # Numba loads TBB by soname. Reuse the copy shipped by the Open3D wheel.
-  ln -sr "$site/open3d/libtbb.so.12" "$APPDIR/usr/lib/libtbb.so.12"
+  # Only the x86 Numba wheel has a TBB backend. It loads TBB by soname.
+  if [[ "$ARCH" == x86_64 ]]; then
+    ln -sr "$site/open3d/libtbb.so.12" "$APPDIR/usr/lib/libtbb.so.12"
+  fi
   # sitecustomize.py makes ctypes.util.find_library see the bundled libraries.
   cp "$HERE/sitecustomize.py" "$site/"
   ls "$APPDIR/usr/lib"
@@ -340,15 +330,21 @@ stage_check() {
   found="$(find "$APPDIR" \( -path "$site/ultralytics*" -o -iname 'yolo*.pt' -o -iname 'fastsam*.pt' -o -iname 'mobileclip*' \) -print -quit)"
   [[ -z "$found" ]] || die "Ultralytics is in the image: $found"
   found="$(find "$APPDIR" -type f -name 'libcublasLt.so*')"
-  [[ "$(grep -c . <<<"$found")" == 1 ]] || die "expected one libcublasLt, got: $found"
+  if [[ "$ARCH" == x86_64 ]]; then
+    [[ "$(grep -c . <<<"$found")" == 1 ]] || die "expected one libcublasLt, got: $found"
+  else
+    [[ -z "$found" ]] || die "Thor uses JetPack CUDA, found: $found"
+  fi
   found="$(find "$APPDIR" -type f -size -1024c -exec grep -lI -m1 '^version https://git-lfs.github.com/spec/' {} +)" || true
   [[ -z "$found" ]] || die "LFS pointers instead of files: $found"
-  # Ubuntu 26.04 with the documented packages and no network after the install.
+  # The target distribution with the documented packages and no network after the install.
   docker build -q -t dimos-appimage-check - <<EOF
-FROM ubuntu:26.04
+FROM ubuntu:$TARGET_UBUNTU
 RUN apt-get update && apt-get install -y --no-install-recommends $TARGET_PACKAGES && rm -rf /var/lib/apt/lists/*
 EOF
-  docker run --rm --network none -v "$APPDIR:/app:ro" -v "$HERE:/packaging:ro" \
+  # The navigation modules use Zenoh shared-memory pools.
+  docker run --rm --init --network none --shm-size=1g --ulimit memlock=-1 \
+    -v "$APPDIR:/app:ro" -v "$HERE:/packaging:ro" \
     -v "$REPO/.github/scripts/wheel_smoke.py:/wheel_smoke.py:ro" dimos-appimage-check \
     bash /packaging/check_target.sh
 }
@@ -356,7 +352,7 @@ EOF
 stage_image() {
   log "image: squashfs + runtime"
   local runtime="$CACHE/runtime-$ARCH" image size
-  image="$OUT/dimos-$(project_version)-$ARCH.AppImage"
+  image="$OUT/dimos-$(project_version)-$TARGET_NAME.AppImage"
   download "$RUNTIME_URL/runtime-$ARCH" "$runtime"
   echo "$RUNTIME_SHA256  $runtime" | sha256sum --check --quiet
   rm -f "$OUT/dimos.squashfs"
