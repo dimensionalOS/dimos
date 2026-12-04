@@ -35,7 +35,8 @@ import lcm as lcm_module
 import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.hardware.sensors.lidar.livox.module import Mid360Config
+from dimos.hardware.hardware_module import hardware_frame_ids
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_HOST_POINT_DATA_PORT,
     SDK_IMU_DATA_PORT,
@@ -43,8 +44,10 @@ from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_POINT_DATA_PORT,
 )
 from dimos.hardware.sensors.lidar.virtual_mid360.module import VirtualMid360Config
+from dimos.msgs.files.File import File
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.data import get_data
 
 _LIDAR = DIMOS_PROJECT_ROOT / "dimos" / "hardware" / "sensors" / "lidar"
@@ -160,7 +163,10 @@ class Spawner:
 
     @contextmanager
     def collect(
-        self, topics: dict[str, type[PointCloud2 | Imu]], seconds: float, enough: dict[str, int]
+        self,
+        topics: dict[str, type[PointCloud2 | Imu | TFMessage | File]],
+        seconds: float,
+        enough: dict[str, int],
     ) -> Iterator[dict[str, list[bytes]]]:
         """Subscribe before yielding, then collect after the caller starts the binaries."""
         raw: dict[str, list[bytes]] = {topic: [] for topic in topics}
@@ -173,9 +179,7 @@ class Spawner:
                     raw[topic].append(data)
 
                 msg_type = topics[topic]
-                subscriptions.append(
-                    lc.subscribe(f"{topic}#sensor_msgs.{msg_type.__name__}", on_msg)
-                )
+                subscriptions.append(lc.subscribe(f"{topic}#{msg_type.msg_name}", on_msg))
             yield raw
             end = time.monotonic() + seconds
             while not all(len(raw[topic]) >= count for topic, count in enough.items()):
@@ -220,6 +224,40 @@ def spawn(tmp_path: Path) -> Iterator[Spawner]:
     spawner.terminate()
 
 
+def _mid360_launch(config: Mid360Config, prefix: str) -> dict[str, object]:
+    """The launch line Mid360's wrapper sends at the top level, every port on a topic under ``prefix``."""
+    frames = hardware_frame_ids(config.usd, config.tf_frames_local, "", Mid360.mounts)
+    return {
+        "kind": "hardware",
+        "topics": {
+            "lidar": f"{prefix}_lidar#sensor_msgs.PointCloud2",
+            "imu": f"{prefix}_imu#sensor_msgs.Imu",
+            "tf": f"{prefix}_tf#tf2_msgs.TFMessage",
+            "tf_static": f"{prefix}_tf_static#tf2_msgs.TFMessage",
+            "hardware_file_request": f"{prefix}_file_request#std_msgs.String",
+            "hardware_file_response": f"{prefix}_file_response#files.File",
+        },
+        "config": config.to_config_dict(),
+        "session": {"id": "pointlio-e2e", "links": []},
+        "tf": {
+            "frames": frames,
+            "edges": sorted(Mid360.hardware_edge_ids(config, frames, "")),
+            "skip_tf_checks": False,
+        },
+        "hardware": {
+            "usd": config.usd.usd,
+            "asset_root": str(config.usd.asset_root.absolute()) if config.usd.asset_root else None,
+            "usd_hashes": config.usd_hashes,
+            "check_usd_skeleton": config.check_usd_skeleton,
+            "static_tf_rate_hz": config.static_tf_rate_hz,
+            "namespace": "",
+            "attached_to": None,
+            "tf_frames_local": list(config.tf_frames_local.items()),
+            "mounts": list(Mid360.mounts.roles().items()),
+        },
+    }
+
+
 def _magnitude(sample: Imu) -> float:
     acc = sample.linear_acceleration
     return math.sqrt(acc.x**2 + acc.y**2 + acc.z**2)
@@ -254,18 +292,21 @@ def test_real_capture_replay_publishes_streams(spawn: Spawner) -> None:
         multicast_ip=None,
         point_format="full",
     )
-    blob = {
-        "topics": {
-            "lidar": "/e2e_real_lidar#sensor_msgs.PointCloud2",
-            "imu": "/e2e_real_imu#sensor_msgs.Imu",
-        },
-        "config": config.to_config_dict(),
-        "session": {"id": "pointlio-e2e", "links": []},
-    }
+    blob = _mid360_launch(config, "/e2e_real")
     with spawn.collect(
-        {"/e2e_real_lidar": PointCloud2, "/e2e_real_imu": Imu},
+        {
+            "/e2e_real_lidar": PointCloud2,
+            "/e2e_real_imu": Imu,
+            "/e2e_real_tf_static": TFMessage,
+            "/e2e_real_file_response": File,
+        },
         seconds=15.0,
-        enough={"/e2e_real_lidar": 20, "/e2e_real_imu": 800},
+        enough={
+            "/e2e_real_lidar": 20,
+            "/e2e_real_imu": 800,
+            "/e2e_real_tf_static": 1,
+            "/e2e_real_file_response": 1,
+        },
     ) as received:
         spawn(binary, blob)
 
@@ -282,6 +323,13 @@ def test_real_capture_replay_publishes_streams(spawn: Spawner) -> None:
     assert 5.0 < median < 15.0, f"median accel magnitude {median}"
     assert imus[0].orientation_covariance[0] == -1.0
     assert imus[0].frame_id == "imu_link"
+    # As a HardwareModule: its USD's static edges on tf_static, and its root.usda announced.
+    static = TFMessage.lcm_decode(received["/e2e_real_tf_static"][0])
+    assert {(t.frame_id, t.child_frame_id) for t in static.transforms} >= {
+        ("lidar_link", "imu_link")
+    }
+    announced = File.lcm_decode(received["/e2e_real_file_response"][0])
+    assert announced.uri == "root.usda" and b"lidar_link" in announced.data
 
     # Replayed stamps sit on the recording's clock, not the sensor's power-on
     # clock: within the collected window of the first capture record. The offset
@@ -317,14 +365,7 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
         multicast_ip=None,
         point_format="full",
     )
-    driver_blob = {
-        "topics": {
-            "lidar": "/e2e_live_lidar#sensor_msgs.PointCloud2",
-            "imu": "/e2e_live_imu#sensor_msgs.Imu",
-        },
-        "config": config.to_config_dict(),
-        "session": {"id": "pointlio-e2e", "links": []},
-    }
+    driver_blob = _mid360_launch(config, "/e2e_live")
 
     # Subscribe before either process can publish the finite, half-rate capture.
     with spawn.collect(
