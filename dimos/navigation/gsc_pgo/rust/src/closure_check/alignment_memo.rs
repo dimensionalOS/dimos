@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A closure search's alignments as stored values: relative to the target (so a stored fit survives graph moves), the
-//! fit's information as the closure edge's, and the `AlignmentCache` a search may route them through (`offline::icp_cache`).
+//! A closure search's alignments as stored values, relative to the target so a stored fit survives graph moves.
 
 use crate::closure_check::connection_fit::IcpResult;
 use crate::mat3::{self, Mat3, Vec3};
@@ -62,8 +61,7 @@ pub fn relative_icp(
         }
         encoded[10 + i] = translation[i];
     }
-    // the information is about a correction in the world frame, so it is stored in the target's frame:
-    // δ_target = M δ_world with M = [[Rtᵀ, 0], [-Rtᵀ [pt]x, Rtᵀ]] (I_target = M⁻ᵀ I_world M⁻¹)
+    // the information is about a world-frame correction, so it is stored in the target's frame (I_target = M⁻ᵀ I_world M⁻¹)
     if let Some(values) = encoded.get_mut(INFORMATION_AT..INFORMATION_AT + 36) {
         let information: Mat6 = std::array::from_fn(|i| std::array::from_fn(|j| values[6 * i + j]));
         let to_world = world_from_target((rt, pt));
@@ -79,9 +77,7 @@ pub fn relative_icp(
     }
 }
 
-/// A world correction's information (`IcpResult::information`) as the information of the closure edge's residual
-/// (`Edge` order) it measures from `target` as `measurement` (R, t): the correction (ω, τ) in the target's frame
-/// (`target_from_world`) is the residual rotation Rᵀ ω, translation τ - [t]x ω, so I_edge = K⁻ᵀ I K⁻¹ for K that map.
+/// A world correction's information as the closure edge residual's (`Edge` order): I_edge = K⁻ᵀ I K⁻¹ for the residual map K.
 pub(crate) fn closure_information(
     information: &Mat6,
     target: (&Mat3, &Vec3),
@@ -120,8 +116,17 @@ pub fn encode_icp(icp: &IcpResult) -> Vec<f64> {
     v
 }
 
+/// Where `encode_icp_logged` puts the iterations, after `encode_icp`'s 15 values.
+const ITERATIONS_AT: usize = 15;
+
+/// Where `encode_icp_logged` puts the stop reason.
+const STOP_AT: usize = ITERATIONS_AT + 1;
+
+/// Where `encode_icp_logged` puts the target points.
+const TARGET_POINTS_AT: usize = STOP_AT + 1;
+
 /// Where `encode_icp_logged` puts the fit's information (36 values, row-major; NaN when there is none).
-const INFORMATION_AT: usize = 18;
+const INFORMATION_AT: usize = TARGET_POINTS_AT + 1;
 
 /// Where `encode_icp_logged` puts the independent overlapping points (`IcpResult::independent`), after the information.
 const INDEPENDENT_AT: usize = INFORMATION_AT + 36;
@@ -129,8 +134,7 @@ const INDEPENDENT_AT: usize = INFORMATION_AT + 36;
 /// The length of `encode_icp_logged`'s encoding.
 pub const ICP_LOGGED_LEN: usize = INDEPENDENT_AT + 1;
 
-/// `encode_icp` with the iterations, stop reason, target points, information and independent overlapping points after
-/// it (`decode_icp` reads either).
+/// `encode_icp` followed by iterations, stop reason, target points, information and independent points (`decode_icp` reads either).
 pub fn encode_icp_logged(icp: &IcpResult) -> Vec<f64> {
     let mut v = encode_icp(icp);
     v.push(icp.iterations as f64);
@@ -151,7 +155,7 @@ pub fn decode_icp(v: &[f64]) -> IcpResult {
         translation: [v[10], v[11], v[12]],
         fitness: v[13],
         overlap: v[14],
-        target_points: v.get(17).map_or(0, |&n| n as usize),
+        target_points: v.get(TARGET_POINTS_AT).map_or(0, |&n| n as usize),
         independent: v.get(INDEPENDENT_AT).map_or(0, |&n| n as usize),
         // entries cached before the information was logged have none
         information: v
@@ -159,8 +163,8 @@ pub fn decode_icp(v: &[f64]) -> IcpResult {
             .filter(|values| values.iter().all(|x| x.is_finite()))
             .map(|values| std::array::from_fn(|i| std::array::from_fn(|j| values[6 * i + j]))),
         // entries cached before these were logged read as 0 iterations, stop by `converged`
-        iterations: v.get(15).map_or(0, |&n| n as u32),
-        stop: v.get(16).map_or(
+        iterations: v.get(ITERATIONS_AT).map_or(0, |&n| n as u32),
+        stop: v.get(STOP_AT).map_or(
             if v[0] != 0.0 {
                 crate::closure_check::connection_fit::IcpStop::Converged
             } else {
@@ -253,8 +257,7 @@ mod relative_icp_tests {
             .sum()
     }
 
-    /// A small world correction δ = (ω, τ) to an alignment moves its closure edge's residual to r, with
-    /// δᵀ I δ = rᵀ I_edge r (`closure_information`), to first order.
+    /// A small world correction δ moving the closure edge's residual to r keeps δᵀ I δ = rᵀ I_edge r to first order.
     #[test]
     fn closure_information_weighs_the_edge_residual_as_the_correction() {
         let (rs, ps) = (rot([1.0, 0.2, 0.1], -0.4), [8.0, 1.0, -0.3]);

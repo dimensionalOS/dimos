@@ -31,8 +31,7 @@ pub(crate) fn csv_rows(path: &PathBuf) -> Result<Vec<(String, Vec<f64>)>, String
         .collect()
 }
 
-/// A `--landmark-sightings` row: when the module would get it, its sighting id (None: never replaced), time, landmark,
-/// body-frame rotation, position and information.
+/// A `--landmark-sightings` row: arrival time, sighting id, time, landmark, body-frame rotation, position, information.
 pub(crate) type LandmarkSightingRow = (
     f64,
     Option<u64>,
@@ -91,10 +90,16 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
     Ok(sightings)
 }
 
+/// Below this angle (rad) the rotation is taken as identity, so the axis is never divided by ~0.
+const IDENTITY_ANGLE: f64 = 1e-12;
+
+/// `--world-positions` columns: time, frame, xyz, row-major 3x3 covariance, lever xyz.
+const WORLD_POSITION_COLUMNS: usize = 17;
+
 /// Rotation by axis-angle `w` (Rodrigues).
 pub(crate) fn rotation_vector(w: [f64; 3]) -> [[f64; 3]; 3] {
     let angle = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
-    if angle < 1e-12 {
+    if angle < IDENTITY_ANGLE {
         return dimos_gsc_pgo::mat3::identity();
     }
     let axis = [w[0] / angle, w[1] / angle, w[2] / angle];
@@ -114,9 +119,9 @@ pub(crate) type WorldPositionFix = (f64, u32, [f64; 3], [f64; 3], [[f64; 3]; 3])
 pub(crate) fn read_world_positions(path: &PathBuf) -> Result<Vec<WorldPositionFix>, String> {
     let mut fixes = Vec::new();
     for (line, v) in csv_rows(path)? {
-        if v.len() != 17 {
+        if v.len() != WORLD_POSITION_COLUMNS {
             return Err(format!(
-                "{line}: needs 17 values (time, frame, xyz, 3x3 covariance, lever xyz)"
+                "{line}: needs {WORLD_POSITION_COLUMNS} values (time, frame, xyz, 3x3 covariance, lever xyz)"
             ));
         }
         fixes.push((

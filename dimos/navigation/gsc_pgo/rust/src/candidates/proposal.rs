@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 2, finding candidates: the newest keyframe's place match (scan context, else the nearest keyframe by position)
-//! becomes the waiting proposal.
+//! Stage 2: the newest keyframe's place match (scan context, else the nearest keyframe) becomes the waiting proposal.
 
 use crate::candidates::landmark_proposal::LandmarkPair;
 use crate::candidates::similarity_discovery;

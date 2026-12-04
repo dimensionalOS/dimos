@@ -1,10 +1,5 @@
 {
-  # Build/test workflow (this crate lives inside a larger git repo, so use
-  # the path: ref to keep nix from copying the whole repo to the store):
-  #
-  #   cd dimos/navigation/gsc_pgo/rust
-  #   nix develop path:. --command cargo test
-  #   nix build path:.#checks.<system>.lint    # clippy, warnings as errors
+  # Use `path:.` (e.g. `nix develop path:. --command cargo test`) so nix doesn't copy the whole dimos repo to the store.
   description = "dimos-gsc-pgo: lidar loop closure (Scan Context + ICP) and pose graph optimization, all Rust";
 
   inputs = {
@@ -26,17 +21,13 @@
           filter = path: _type: !(builtins.elem (baseNameOf path) [ "target" "result" ]);
         };
 
-        # crate2nix turns Cargo.lock into one derivation per crate, so there is
-        # no vendor-tarball `cargoHash` to regenerate whenever a dependency
-        # moves. `crate-hashes.json` pins the git dependencies (lcm-msgs, dimos-module);
-        # refresh it with `crate2nix generate` when that ref changes.
+        # crate2nix: one derivation per crate (no cargoHash); rerun `crate2nix generate` when a git dependency's ref changes.
         generated = crate2nix.tools.${system}.generatedCargoNix {
           name = "dimos-gsc-pgo";
           inherit src;
         };
         crateOverrides = pkgs.defaultCrateOverrides;
-        # mode null: the release module; "lint": clippy with warnings as errors; "test": a debug build
-        # that runs the tests. Only our own crates change; dependencies build as for the module.
+        # mode null = release module, "lint" = clippy -D warnings, "test" = debug build; only our own crates change.
         ours = [ "dimos-gsc-pgo" "dimos-module" "dimos-module-macros" ];
         cargoNixWith = mode: pkgs.callPackage generated {
           buildRustCrateForPkgs = cratePkgs: crate:
@@ -55,9 +46,7 @@
         cargoNix = cargoNixWith null;
       in {
         devShells.default = pkgs.mkShell {
-          # clippy + rustfmt come from the same nixpkgs pin as cargo/rustc so the
-          # `cargo fmt` / `cargo clippy` subcommands resolve to a matching toolchain
-          # (CI runs them inside this shell; no rustup is present there).
+          # clippy + rustfmt from the same pin as cargo, since CI runs them in this shell without rustup.
           packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rustfmt pkgs.pkg-config ];
         };
 

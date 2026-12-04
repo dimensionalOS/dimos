@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `GscPgo`'s state: everything the pipeline keeps between scans (keyframes, closures, the running jobs, the newest solve's
-//! results), and the read-only accessors drivers use.
+//! `GscPgo`'s state kept between scans (keyframes, closures, running jobs, newest solve), and its read-only accessors.
 
 use std::sync::Arc;
 
@@ -58,8 +57,7 @@ pub struct GscPgo {
     /// Landmark sightings (`add_landmark_factor`), how many were dispatched, and the newest solve's landmarks (id, map rotation, position).
     pub(crate) landmark_sightings: Vec<LandmarkSightingRecord>,
     pub(crate) landmark_sightings_dispatched: usize,
-    /// Each superseding sighting id's index in `landmark_sightings` (`replace_landmark_factor`), and whether one was
-    /// replaced since the newest solve started.
+    /// Each superseding sighting id's index in `landmark_sightings`; the bool below: one was replaced since the newest solve.
     pub(crate) landmark_sighting_index: std::collections::HashMap<u64, usize>,
     pub(crate) landmark_sighting_replaced: bool,
     pub(crate) landmarks: Vec<(u64, Mat3, Vec3)>,
@@ -78,8 +76,7 @@ pub struct GscPgo {
     pub(crate) merge_waiting: Option<crate::solve::adoption::FinishedSolve>,
     pub(crate) merge_pool: Option<crate::schedule::closure_search::SearchPool>,
     pub(crate) adoption_inline: bool,
-    /// Graph change heat (m): recent published-pose jumps let through, decayed per scan since `heat_scan`; and the
-    /// newest finished solve it is holding (`schedule::heat`).
+    /// Heat (m): published-pose jumps let through, decayed per scan since `heat_scan`, plus the solve it holds (`schedule::heat`).
     pub(crate) heat: f64,
     pub(crate) heat_scan: usize,
     pub(crate) heat_held: Option<crate::solve::adoption::FinishedSolve>,

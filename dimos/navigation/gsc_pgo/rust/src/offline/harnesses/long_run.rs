@@ -12,15 +12,37 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A synthetic long run (no recording, no ICP): a robot circling a finite area for many hours with drifting odometry and
-//! scans of a fixed point world; closures come from ground truth onto keyframes that still hold their clouds. Prints one
-//! JSON line per report interval (keyframes, solve nodes, RSS, solve / pressure / scan-context time) and the final error.
-//! usage: long_run <hours> [config overlay JSON] [--report-minutes M] [--seed S]
+//! Synthetic hours-long run (drifting odometry, truth closures), one JSON line per report; usage: long_run <hours> [overlay JSON] [--report-minutes M] [--seed S]
 
 use std::sync::Arc;
 
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Vec3};
+
+/// xorshift64*'s published output multiplier (Vigna 2016).
+const XORSHIFT64_STAR_MULTIPLIER: u64 = 0x2545F4914F6CDD1D;
+/// Smallest uniform draw fed to Box-Muller, so ln(u) stays finite.
+const SMALLEST_UNIFORM: f64 = 1e-300;
+/// Default seed: the 64-bit golden-ratio constant, any nonzero value works.
+const DEFAULT_SEED: u64 = 0x9E3779B97F4A7C15;
+/// Spacing of the synthetic world's wall points (m).
+const WALL_POINT_SPACING_M: f64 = 0.25;
+/// First scan's timestamp (s), a plausible epoch time rather than zero.
+const START_TIME_S: f64 = 1.0e9;
+/// The synthetic robot's top turn rate (rad/s).
+const MAX_TURN_RATE: f64 = 0.8;
+/// Share of in-range world points one scan sees, so consecutive scans differ.
+const POINT_KEEP_PROBABILITY: f64 = 0.3;
+/// Farthest truth distance (m) at which a synthetic closure is made.
+const CLOSURE_MAX_DISTANCE_M: f64 = 2.0;
+/// Share of synthetic closures that are outliers, to exercise GNC.
+const OUTLIER_PROBABILITY: f64 = 0.02;
+/// Yaw noise (rad) on a synthetic closure, ICP-sized.
+const CLOSURE_YAW_NOISE: f64 = 0.003;
+/// Score (isotropic variance) of a synthetic closure.
+const CLOSURE_SCORE: f64 = 0.01;
+/// Seconds per minute, for --report-minutes.
+const SECONDS_PER_MINUTE: f64 = 60.0;
 
 /// xorshift64*, for a run that is the same on every machine.
 struct Rng(u64);
@@ -30,10 +52,10 @@ impl Rng {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
-        (self.0.wrapping_mul(0x2545F4914F6CDD1D) >> 11) as f64 / (1u64 << 53) as f64
+        (self.0.wrapping_mul(XORSHIFT64_STAR_MULTIPLIER) >> 11) as f64 / (1u64 << 53) as f64
     }
     fn normal(&mut self) -> f64 {
-        let (u, v) = (self.next().max(1e-300), self.next());
+        let (u, v) = (self.next().max(SMALLEST_UNIFORM), self.next());
         (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
     }
 }
@@ -110,8 +132,9 @@ fn main() {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
-    let report_s = flag("--report-minutes").map_or(30.0, |m| m.parse::<f64>().unwrap()) * 60.0;
-    let mut rng = Rng(flag("--seed").map_or(0x9E3779B97F4A7C15, |s| s.parse().unwrap()));
+    let report_s =
+        flag("--report-minutes").map_or(30.0, |m| m.parse::<f64>().unwrap()) * SECONDS_PER_MINUTE;
+    let mut rng = Rng(flag("--seed").map_or(DEFAULT_SEED, |s| s.parse().unwrap()));
     let mut config_json = serde_json::to_value(Config::default()).unwrap();
     if let Some(overlay) = args.get(2).filter(|a| a.starts_with('{')) {
         let overlay: serde_json::Value = serde_json::from_str(overlay).unwrap();
@@ -132,8 +155,8 @@ fn main() {
     let mut world: std::collections::HashMap<(i64, i64), Vec<Vec3>> = Default::default();
     let mut wall = |a: [f64; 2], b: [f64; 2], rng: &mut Rng| {
         let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-        for i in 0..(length / 0.25) as usize {
-            let f = i as f64 * 0.25 / length;
+        for i in 0..(length / WALL_POINT_SPACING_M) as usize {
+            let f = i as f64 * WALL_POINT_SPACING_M / length;
             for h in 0..6 {
                 let p = [
                     a[0] + f * (b[0] - a[0]) + 0.05 * rng.normal(),
@@ -167,13 +190,13 @@ fn main() {
     let mut gt = [0.0f64, 0.0, 0.0]; // x, y, yaw
     let (mut odom_xy, mut odom_yaw) = ([0.0f64, 0.0], 0.0f64);
     let mut keyframe_truth: Vec<[f64; 3]> = Vec::new();
-    let mut time = 1.0e9;
+    let mut time = START_TIME_S;
     let total_scans = (hours * 3600.0 * rate) as usize;
     let started = std::time::Instant::now();
     let mut last_report = (0.0f64, 0usize, 0usize, 0usize, [0.0f64; 9]);
     let (mut peak_rss, mut peak_heap) = (0.0f64, 0.0f64);
     for scan in 0..total_scans {
-        // drive toward the next corner, turning at up to 0.8 rad/s
+        // drive toward the next corner, turning at up to MAX_TURN_RATE
         let corner = routes[route][(leg + 1) % routes[route].len()];
         let (dx, dy) = (corner[0] - gt[0], corner[1] - gt[1]);
         if dx.hypot(dy) < 0.5 {
@@ -185,7 +208,7 @@ fn main() {
         let want = dy.atan2(dx);
         let turn = (want - gt[2] + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
             - std::f64::consts::PI;
-        let turn = turn.clamp(-0.8 / rate, 0.8 / rate);
+        let turn = turn.clamp(-MAX_TURN_RATE / rate, MAX_TURN_RATE / rate);
         let step = speed / rate;
         gt[2] += turn;
         gt[0] += step * gt[2].cos();
@@ -205,7 +228,7 @@ fn main() {
             for cy in -3..=3 {
                 for p in world.get(&(cell.0 + cx, cell.1 + cy)).into_iter().flatten() {
                     let (rx, ry) = (p[0] - gt[0], p[1] - gt[1]);
-                    if rx.hypot(ry) < 15.0 && rng.next() < 0.3 {
+                    if rx.hypot(ry) < 15.0 && rng.next() < POINT_KEEP_PROBABILITY {
                         cloud.push([
                             (cos * rx + sin * ry + 0.01 * rng.normal()) as f32,
                             (-sin * rx + cos * ry + 0.01 * rng.normal()) as f32,
@@ -238,7 +261,7 @@ fn main() {
                             k,
                         )
                     })
-                    .filter(|&(d, _)| d < 2.0)
+                    .filter(|&(d, _)| d < CLOSURE_MAX_DISTANCE_M)
                     .min_by(|a, b| a.partial_cmp(b).unwrap());
                 if let Some((_, target)) = target {
                     // relative pose from truth (yaw only), source in the target's frame, plus ICP-sized noise
@@ -246,18 +269,18 @@ fn main() {
                     let (t_yaw, s_yaw) = (t[2], s[2]);
                     let (c, si) = (t_yaw.cos(), t_yaw.sin());
                     let (rx, ry) = (s[0] - t[0], s[1] - t[1]);
-                    let outlier = rng.next() < 0.02;
+                    let outlier = rng.next() < OUTLIER_PROBABILITY;
                     let noise = if outlier { 3.0 } else { 0.02 };
                     pgo.commit_closure(
                         n - 1,
                         target,
-                        mat3::rot_z(s_yaw - t_yaw + 0.003 * rng.normal()),
+                        mat3::rot_z(s_yaw - t_yaw + CLOSURE_YAW_NOISE * rng.normal()),
                         [
                             c * rx + si * ry + noise * rng.normal(),
                             -si * rx + c * ry + noise * rng.normal(),
                             0.0,
                         ],
-                        0.01,
+                        CLOSURE_SCORE,
                     );
                 }
             }

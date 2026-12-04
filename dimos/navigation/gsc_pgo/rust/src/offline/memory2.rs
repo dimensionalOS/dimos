@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Minimal reader for a dimos memory2 SQLite recording: stream `S` is tables `"S"` (id, ts, ...) and `"S_blob"` (id, data).
-//! A blob is `value.lcm_encode()` (8-byte fingerprint + message), so a stream's type is found by trying each decoder.
-//! Pose values in the metadata columns are deprecated; everything here comes from decoding the blob.
+//! Minimal memory2 SQLite reader: stream `S` is tables `"S"` and `"S_blob"`, each blob an LCM message decoded by trying each type.
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::publish::extract_xyz;
@@ -195,6 +193,11 @@ pub struct Rigid {
     pub translation: Vec3,
 }
 
+/// Float noise allowed when deciding a mount is the identity transform.
+const IDENTITY_TOLERANCE: f64 = 1e-12;
+/// Float noise allowed between repeats of a tf edge that still counts as a static mount.
+const STATIC_EDGE_TOLERANCE: f64 = 1e-9;
+
 impl Rigid {
     pub fn identity() -> Rigid {
         Rigid {
@@ -226,8 +229,8 @@ impl Rigid {
     pub fn is_identity(&self) -> bool {
         let r = &self.rotation;
         let i = mat3::identity();
-        (0..3).all(|a| (0..3).all(|b| (r[a][b] - i[a][b]).abs() < 1e-12))
-            && mat3::norm(&self.translation) < 1e-12
+        (0..3).all(|a| (0..3).all(|b| (r[a][b] - i[a][b]).abs() < IDENTITY_TOLERANCE))
+            && mat3::norm(&self.translation) < IDENTITY_TOLERANCE
     }
 }
 
@@ -276,10 +279,11 @@ impl TfTree {
                 {
                     Some(edge) => {
                         let same = (0..3).all(|a| {
-                            (edge.transform.translation[a] - transform.translation[a]).abs() < 1e-9
+                            (edge.transform.translation[a] - transform.translation[a]).abs()
+                                < STATIC_EDGE_TOLERANCE
                                 && (0..3).all(|b| {
                                     (edge.transform.rotation[a][b] - transform.rotation[a][b]).abs()
-                                        < 1e-9
+                                        < STATIC_EDGE_TOLERANCE
                                 })
                         });
                         edge.constant &= same;

@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Graph change heat, a debounce on the published map: a solve that would move the published pose by `jump` m goes to
-//! the map only while jump x heat < `graph_change_heat_limit_m2`; each jump let through adds to the heat, which decays
-//! every scan. GNC does not see it: a held solve waits (the newest replaces it) until the heat has cooled enough.
+//! Graph change heat: a debounce on the published map; a solve moving it by `jump` waits while jump x heat >= the limit, heat decays per scan.
 
 use crate::gsc_pgo::GscPgo;
 use crate::mat3;

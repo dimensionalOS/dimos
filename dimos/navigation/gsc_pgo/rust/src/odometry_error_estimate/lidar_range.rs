@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Odometry error estimate from the lidar's range (`odometry_error_estimate_from_lidar_range`): a decaying blend of
-//! median scan ranges, mapped linearly between the calibrated Go2 L1 and Mid-360 estimates (clamped outside them).
+//! Odometry error estimate from the lidar's range: blended median scan range, linear between the calibrated L1 and Mid-360.
 
 use std::collections::VecDeque;
 
@@ -27,18 +26,13 @@ pub type OdometryErrorEstimate = [[f64; 2]; 4];
     serde(default, deny_unknown_fields)
 )]
 pub struct LidarRangeConfig {
-    /// Scans the median range is taken over. Rule: enough that the median ignores the scans that see little (a wall
-    /// up close, the sky), a few seconds of scans.
+    /// Scans the median range is taken over: a few seconds, so scans that see little (a near wall, the sky) are ignored.
     pub window_scans: usize,
-    /// Scans between blends (a median is blended every this many scans). Rule: how often the estimate may move; each
-    /// blend reads a window that overlaps the last by window_scans - this.
+    /// Scans between blends: how often the estimate may move (consecutive windows overlap by window_scans - this).
     pub blend_interval_scans: usize,
-    /// Blends after which a new median's blend weight has halved. Rule: the first blends set the estimate (a lidar's
-    /// range is known after its first seconds), later ones only refine it; the estimate settles after a few half-lives.
+    /// Blends after which a new median's weight has halved: the first seconds set the estimate, later blends only refine it.
     pub decay_half_life_updates: f64,
-    /// Go2 L1 median scan range (m) and its calibrated odometry error estimate (leg odometry). Rule for both tables:
-    /// calibrated data, each lidar's median scan range measured on its recordings and its estimate fit to GT on a
-    /// different recording than the ones it is tested on.
+    /// Go2 L1 median scan range (m) and its odometry error estimate (leg odometry), both calibrated on held-out recordings.
     pub l1_range_m: f64,
     pub l1_odometry_error_estimate: OdometryErrorEstimate,
     /// Mid-360 median scan range (m) and its calibrated odometry error estimate (FAST-LIO / Point-LIO).
@@ -72,21 +66,22 @@ impl Default for LidarRangeConfig {
 
 impl LidarRangeConfig {
     /// An error naming the first setting out of its allowed range, if any.
-    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), String> {
+        let not_positive = |x: f64| x.is_nan() || x <= 0.0;
         if self.window_scans == 0 {
             return Err("lidar_range.window_scans must be > 0".into());
         }
         if self.blend_interval_scans == 0 {
             return Err("lidar_range.blend_interval_scans must be > 0".into());
         }
-        if !(self.decay_half_life_updates > 0.0) {
+        if not_positive(self.decay_half_life_updates) {
             return Err(format!(
                 "lidar_range.decay_half_life_updates must be > 0 (got {})",
                 self.decay_half_life_updates
             ));
         }
-        if !(self.l1_range_m > 0.0 && self.mid360_range_m > 0.0)
+        if not_positive(self.l1_range_m)
+            || not_positive(self.mid360_range_m)
             || self.l1_range_m == self.mid360_range_m
         {
             return Err(format!(

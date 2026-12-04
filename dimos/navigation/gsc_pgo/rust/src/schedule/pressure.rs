@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Loop-overlap pressure as a logical-execution-time job: one worker, one pending request (newest replaces it); a
-//! result lands at dispatch + estimate, and readers see the newest landed value.
+//! Loop-overlap pressure as a logical-execution-time job: one worker, newest request replaces a pending one, lands at dispatch + estimate.
 
 use crate::schedule::hold_scans;
 

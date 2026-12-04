@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 2, finding candidates: per keyframe, its place match (`similarity_discovery`: scan context, else the nearest
-//! keyframe by position) becomes the waiting proposal (`proposal`), or a re-seen landmark proposes one
-//! (`landmark_proposal`, `inputs_only`); `schedule::closure_search` then runs proposals as search jobs.
+//! Stage 2, finding candidates: a keyframe's place match or a re-seen landmark becomes a proposal for a search job.
 
 pub mod landmark_proposal;
 pub mod proposal;

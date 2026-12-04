@@ -22,10 +22,7 @@ use crate::pointcloud::NearestIndex;
 use crate::solve::noise::Mat6;
 use crate::solve::Noise;
 
-/// The fit's information about its correction (Censi 2007): JᵀJ / σ² over the inlier pairs of the placed `moved` points,
-/// J the residuals' Jacobian in the step the fit takes (p -> p + ω x p + τ, `plane_fit` / `rigid_fit`, the target cloud's
-/// frame), counted as n_eff independent residuals of the n: scaled by n_eff / n, σ² = Σ r² / (n (1 - 6 / n_eff)) with the
-/// fit's 6 dof taken out of n_eff; None under 7 independent residuals.
+/// The fit's information JᵀJ / σ² (Censi 2007) scaled to its n_eff independent residuals; None under 7 of them.
 pub(crate) fn fit_information(
     moved: &[[f32; 3]],
     target: &[[f32; 3]],
@@ -48,8 +45,7 @@ pub(crate) fn fit_information(
     }
     let mut information = [[0.0; 6]; 6];
     let (mut squares, mut residuals, mut magnitude, mut used) = (0.0, 0usize, 0.0, 0usize);
-    // points closer than the inlier distance can pair with each other's targets, so they share their errors: each
-    // occupied cell of that side is one independent measurement
+    // points in one inlier-distance cell share their errors, so each occupied cell is one independent measurement
     let cell = params.inlier_squared_distance.sqrt();
     let mut cells = std::collections::HashSet::new();
     for (p, q, _, i) in &pairs {
@@ -116,10 +112,7 @@ pub(crate) fn fit_information(
 /// Correlation-length ladder of `fit_structure`: cells and correlogram bins at the inlier cell times 2^0 .. 2^(LADDER-1).
 pub const FIT_STRUCTURE_LADDER: usize = 5;
 
-/// Diagnostics (GSC_FIT_STRUCTURE set; no decision reads it): how a fit's inlier residuals are spread, for an estimate of
-/// the length over which point errors are correlated. Per ladder step i (cell = inlier distance x 2^i): the inliers'
-/// occupied cells, and the correlogram of their residuals (mean r_a r_b / mean r^2 over pairs whose separation falls in
-/// [cell_(i-1), cell_i), cell_(-1) = 0) on an even subsample of the inliers.
+/// Diagnostics only (GSC_FIT_STRUCTURE): occupied cells and residual correlogram per ladder step, for point-error correlation length.
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "native", derive(serde::Serialize))]
 pub struct FitStructure {
@@ -140,8 +133,7 @@ pub(crate) fn fit_structure_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("GSC_FIT_STRUCTURE").is_some())
 }
 
-/// `FitStructure` of the placed `moved` points against `target` (the residual: along the target normal when
-/// point-to-plane, else the gap's length); None without inliers.
+/// `FitStructure` of the placed `moved` points against `target`; None without inliers.
 pub(crate) fn fit_structure(
     moved: &[[f32; 3]],
     target: &[[f32; 3]],
@@ -214,10 +206,7 @@ pub(crate) fn fit_structure(
     Some(out)
 }
 
-/// The closure covariance's floor (`Edge` order: rotation, then translation) from the clouds' voxel grids: a cloud's offset
-/// from its grid is common to all its points, so no point count averages it out. Each grid's offset is uniform over its
-/// cell (variance r² / 12 per axis) and the two clouds' grids are independent, so their variances add; the same shared
-/// offset at the cloud's extent (`reach`, the lever arm) turns the cloud by offset / reach.
+/// The closure covariance's floor (`Edge` order) from both voxel grids' offsets (r² / 12 each), which no point count averages out.
 pub(crate) fn quantization_floor(
     target_resolution: f64,
     source_resolution: f64,
@@ -239,8 +228,7 @@ pub(crate) fn quantization_floor(
     ]
 }
 
-/// A closure's noise (`Edge` order) from its fit's information: the fit's covariance plus the grids' floor
-/// (`quantization_floor`); independent error sources, so their covariances add.
+/// A closure's noise (`Edge` order): the fit's covariance plus the independent grid floor (`quantization_floor`).
 pub(crate) fn closure_noise(information: &Mat6, floor: &[f64; 6]) -> Option<Noise> {
     let fit = Noise::from_information(information)?.covariance;
     Noise::from_covariance(&std::array::from_fn(|i| {
@@ -248,8 +236,7 @@ pub(crate) fn closure_noise(information: &Mat6, floor: &[f64; 6]) -> Option<Nois
     }))
 }
 
-/// A closure's sd (m) along its least-constrained translation direction: the square root of its translation block's
-/// largest eigenvalue.
+/// A closure's sd (m) along its least-constrained translation direction.
 pub(crate) fn weakest_translation_sd(noise: &Noise) -> f64 {
     let translation: [[f64; 3]; 3] =
         std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
@@ -345,8 +332,7 @@ mod fit_information_tests {
         );
     }
 
-    /// A room corner (floor and two walls) sampled every `step` along one axis and 0.1 m along the other, each point
-    /// pushed off its surface by up to 1 cm (a fixed pseudo-random sequence).
+    /// A room corner (floor and two walls) sampled every `step` by 0.1 m, each point jittered off its surface by up to 1 cm.
     fn corner(step: f32) -> Vec<[f32; 3]> {
         let mut state = 12345u64;
         let mut jitter = move || {
@@ -437,8 +423,7 @@ mod fit_information_tests {
         }
     }
 
-    /// The closure's covariance is never below the grids' floor (covariance - floor is positive semidefinite), and a
-    /// perfect fit, the source on the target, gives the floor itself.
+    /// The closure's covariance is never below the grids' floor, and a perfect fit gives the floor itself.
     #[test]
     fn the_closure_covariance_never_drops_below_the_grid_floor() {
         let target = corner(0.1);

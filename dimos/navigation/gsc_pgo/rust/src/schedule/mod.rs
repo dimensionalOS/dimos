@@ -12,14 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 11, deterministic mode: every job (fast match, verification, solve, merge, pressure) holds until dispatch +
-//! ceil(estimate) scans; overshoots are counted, and a fast run measures what the estimates should be.
+//! Stage 11, deterministic mode: every job holds until dispatch + ceil(estimate) scans; overshoots are counted.
 
 use crate::keyframes::PoseWithTime;
 use crate::state::GscPgo;
 
-/// One landed job's timing, as a timing refit reads it: its LET kind, wall seconds, those seconds in scans at the run's
-/// scan rate, the estimate it was held to (raw scans), and the inputs that estimate read (e.g. a solve's keyframes).
+/// One landed job's timing for a refit: LET kind, wall seconds, those in scans, its raw estimate, and the inputs the estimate read.
 #[derive(Clone, Debug)]
 pub struct TimingRecord {
     /// The LET: fast_match, look_alike_count, verification, solve, merge or pressure.
@@ -51,13 +49,11 @@ pub mod closure_search;
 pub mod heat;
 pub mod pressure;
 
-/// A job that ran past its hold (deterministic mode): where it was, what it was sized by, its estimate against what
-/// it took, and how long the scan thread then waited for it (0 when it did not wait: a live run lands it late).
+/// A job that ran past its hold: where, its size inputs, estimate vs measured, and how long the scan thread waited (0 live).
 #[derive(Clone, Debug)]
 pub struct OvershootRecord {
     pub stage: &'static str,
-    /// The keyframe the job was about (a closure search's source; a solve's or pressure's newest) and the data time it
-    /// landed at.
+    /// The keyframe the job was about (a closure search's source; a solve's or pressure's newest) and the data time it landed.
     pub keyframe: usize,
     pub data_time: f64,
     /// Its size inputs, as the estimate counts them.
@@ -161,8 +157,7 @@ impl GscPgo {
     pub(crate) fn newest_scan_time(&self) -> f64 {
         self.newest_advancing_time.unwrap_or(f64::NEG_INFINITY)
     }
-    /// Record measured scans (seconds x scan rate) / raw estimate for `runtime_profile`, and the job's `TimingRecord` with
-    /// the inputs its estimate read (`inputs`); diagnostics only.
+    /// Record measured scans / raw estimate for `runtime_profile`, and the job's `TimingRecord` with its estimate's inputs (diagnostics only).
     pub(crate) fn record_job_ratio(
         &mut self,
         kind: &'static str,
@@ -189,8 +184,7 @@ impl GscPgo {
             inputs,
         });
     }
-    /// `deterministic_config` with each LET's coefficients scaled by its largest measured/estimated ratio (diagnostics):
-    /// the smallest scale under which every job of this run fits its hold; benchmark/fit_timing.py fits the timing files.
+    /// `deterministic_config` with each LET scaled by its largest measured/estimated ratio: the smallest scale that fits this run's jobs.
     pub fn suggested_deterministic_config(&self) -> crate::gsc_pgo::DeterministicConfig {
         let mut suggested = self.config.deterministic_config.clone();
         for (_, ratio, _, coefficients) in self.runtime_profile() {

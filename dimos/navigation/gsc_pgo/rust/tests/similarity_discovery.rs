@@ -181,8 +181,7 @@ fn auto_max_range_tracks_the_cloud_extent_and_ignores_outliers() {
     assert_eq!(auto_max_range(&[[0.0, 0.0, 1.0]], 0.95), 0.0);
 }
 
-/// The look-alike count reports its work (the fast match's LET charge): every candidate scored, and one same-place check
-/// per place already counted for each match; three distinct matching places take 0 + 1 + 2 checks.
+/// The look-alike count reports every candidate scored and one check per counted place (three places: 0 + 1 + 2).
 #[test]
 fn look_alike_count_reports_candidates_scored_and_place_checks() {
     let config = Config::default();

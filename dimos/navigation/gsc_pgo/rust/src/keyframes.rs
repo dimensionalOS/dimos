@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 1, inputs and keyframes: per scan, the speed sample, the scan box, dedup of re-sent points, the keyframe trigger and
-//! aggregation; then the keyframe itself (voxelized cloud, reach, scan context descriptor).
+//! Stage 1: per scan, speed sample, scan box, re-sent point dedup, keyframe trigger and aggregation, then the keyframe itself.
 
 use std::sync::Arc;
 
@@ -90,8 +89,7 @@ impl GscPgo {
         };
         Some((level, tilt))
     }
-    /// The speed sample (`recent_speed`): an odometry that repeats each pose with a fresh stamp (huge's
-    /// fastlio_odometry, ~2.7x) counts each pose once.
+    /// The speed sample (`recent_speed`); a pose repeated with a fresh stamp (some odometries do, ~2.7x) counts once.
     pub(crate) fn note_motion(&mut self, pose: &PoseWithTime) {
         if self
             .recent_motion
@@ -152,8 +150,7 @@ impl GscPgo {
         }
         scan_box
     }
-    /// The scan's cloud as a keyframe gathers it: without the points the scan before already sent (`drop_reseen_points`),
-    /// levelled by `tilt` (`planar_pose_graph`).
+    /// The scan's cloud minus points the previous scan already sent (`drop_reseen_points`), levelled by `tilt`.
     pub(crate) fn fresh_cloud(
         &mut self,
         cloud_with_pose: &CloudWithPose,
@@ -170,8 +167,7 @@ impl GscPgo {
             (_, cloud) => cloud,
         }
     }
-    /// Gather the scan; a due keyframe is made once gathered points reach `auto_aggregate_cloud_size` (cloud in its body
-    /// frame), else it waits; with 0, every due scan is a keyframe of its own cloud.
+    /// Gather the scan; a due keyframe waits until `auto_aggregate_cloud_size` points are gathered (0: no waiting).
     pub(crate) fn gather(
         &mut self,
         pose: &PoseWithTime,
@@ -307,9 +303,7 @@ pub(crate) struct ReseenPoint {
 }
 
 impl ReseenPoint {
-    /// The point's rounding: each f32 coordinate it passed through (body frame, odometry frame) rounds by up to half
-    /// an ulp, at most f32::EPSILON / 2 of that frame's largest coordinate, and a rotation moves a body-frame error by
-    /// its length at most.
+    /// Rounding bound: half an f32 ulp (EPSILON / 2) of the odometry frame's largest coordinate plus the body point's length.
     fn new(odom: [f32; 3], body: &[f32; 3]) -> ReseenPoint {
         let largest = |p: &[f32; 3]| p.iter().fold(0.0f64, |m, v| m.max((*v as f64).abs()));
         let length = |p: &[f32; 3]| p.iter().map(|v| (*v as f64).powi(2)).sum::<f64>().sqrt();
@@ -320,9 +314,7 @@ impl ReseenPoint {
     }
 }
 
-/// Which of `scan`'s points are a re-sent copy of one of `previous`'s: the two lie within both points' rounding of each
-/// other on every axis. The grid's cell is at least twice the largest such tolerance, so a copy lies in the point's own
-/// cell or the neighbour on the side the point is nearer, per axis (2 x 2 x 2 cells; no pair is split by a boundary).
+/// Which `scan` points re-send a `previous` point (within both roundings per axis); cell = 2x max tolerance, so 2x2x2 cells suffice.
 pub(crate) fn reseen(previous: &[ReseenPoint], scan: &[ReseenPoint]) -> Vec<bool> {
     let largest = |points: &[ReseenPoint]| points.iter().fold(0.0f64, |m, p| m.max(p.rounding));
     let cell = 2.0 * (largest(previous) + largest(scan));
@@ -385,9 +377,7 @@ mod reseen_tests {
             .collect()
     }
 
-    /// The next scan re-sends half of this one's points from a new pose, near the origin and 500 m from it: every copy is
-    /// found (round-off differs per pose, so an exact or fixed-grid match misses some), and a new point 1 mm from an old
-    /// one is not a copy.
+    /// Half the points re-sent from a new pose, near and 500 m from the origin: every copy found, a point 1 mm away is not.
     #[test]
     fn re_sent_points_are_found_at_any_distance_from_the_origin() {
         for origin in [[0.0, 0.0, 0.0], [512.3, -487.9, 3.1]] {

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Observational records (never read back into the pipeline): per-search diagnostics, closure latencies, closure-edge
-//! lifecycle events and per-stage wall time.
+//! Observational records (never read back into the pipeline): search diagnostics, latencies, closure-edge events, stage times.
 
 use crate::mat3::{Mat3, Vec3};
 use crate::state::GscPgo;
@@ -81,8 +80,7 @@ pub struct ClosureCandidateDiag {
     pub icp_fitness: f64,
     /// Fraction of the source scan that overlaps the target after ICP (see `IcpResult`); NaN if ICP did not run.
     pub icp_overlap: f64,
-    /// The fitness gate (`FitnessGate`): the overlapping points' mean squared distance (m²), the bound it must be within
-    /// (m²) and the independent overlapping points the bound counts; NaN / 0 if ICP did not run.
+    /// Fitness gate (`FitnessGate`): overlap mean squared distance (m²), its bound (m²), independent points counted; NaN / 0 without ICP.
     pub icp_inlier_mean_square: f64,
     pub icp_fitness_bound: f64,
     pub icp_independent: usize,
@@ -113,25 +111,20 @@ pub struct ClosureCandidateDiag {
     pub cloud_ratios: Vec<f64>,
     /// The single scan's and every extension cloud's fit evidence summed (nats); the score is this plus agreement over the bar.
     pub extension_evidence: f64,
-    /// The look-alike places the extension fit (keyframes), each one's summed fit evidence (nats, same clouds as the
-    /// target's), the bar's share from them (`extension::look_alike_evidence`, nats; NaN before a round) and the fits made.
+    /// Look-alike places the extension fit, each one's summed fit evidence (nats), their share of the bar (NaN before a round), fits made.
     pub look_alike_keyframes: Vec<usize>,
     pub look_alike_summed_evidence: Vec<f64>,
     pub look_alike_evidence: f64,
     pub look_alike_fits: usize,
-    /// Each look-alike's prior cost from the graph (nats, `place_cost` at its own yank), and the look-alikes whose
-    /// rounds were skipped as negligible.
+    /// Each look-alike's prior cost from the graph (nats, `place_cost` at its yank), and how many rounds were skipped as negligible.
     pub look_alike_costs: Vec<f64>,
     pub look_alike_skipped: usize,
-    /// The fast match's look-alike count: candidates scored, same-place checks, seconds, and its deterministic estimate
-    /// (scans, `look_alike_count_scans_*`).
+    /// Fast-match look-alike count: candidates scored, same-place checks, seconds, deterministic estimate (`look_alike_count_scans_*`).
     pub look_alike_scored: usize,
     pub look_alike_place_checks: usize,
     pub look_alike_count_s: f64,
     pub look_alike_count_estimate_scans: f64,
-    /// Each extension step's agreement evidence (nats, `extension::agreement_evidence`, <= 0): how far its alignment of the
-    /// source disagrees with the previous fit's beyond both fits' covariance and the drift between them; -inf for a cloud
-    /// that did not fit.
+    /// Per extension step, agreement evidence (nats, <= 0) between its alignment and the previous fit's; -inf if the cloud did not fit.
     pub cloud_agreement: Vec<f64>,
     /// Each step's squared Mahalanobis distance between the two alignments (NaN without a fit covariance).
     pub cloud_agreement_distance2: Vec<f64>,
@@ -184,9 +177,7 @@ pub struct ClosureCandidateDiag {
     /// Commonality (`commonality`): committed to GNC because the loops around it ask for the same move.
     pub commonality_committed: bool,
 }
-/// An extension round's alignment of the source minus the original single fit's (turn, shift; `Edge` order), both fits'
-/// raw covariances there summed, and the odometry drift between their clouds; the round's keyframe and the target-pass
-/// keyframes each landed on (equal ones share the target cloud).
+/// An extension round's alignment minus the original single fit's, both fits' summed covariances, and the odometry drift between them.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "native", derive(serde::Serialize))]
 pub struct RoundDifference {
@@ -347,7 +338,10 @@ pub struct ClosureEdgeEvent {
 }
 
 /// Bytes per packed closure-edge record (`ClosureEdgeEvent::put_record`).
-pub const CLOSURE_EDGE_RECORD_BYTES: usize = 52;
+pub const CLOSURE_EDGE_RECORD_BYTES: usize = std::mem::size_of::<[f32; 6]>()
+    + std::mem::size_of::<[u32; 3]>()
+    + std::mem::size_of::<[f32; 2]>()
+    + std::mem::size_of::<f64>();
 
 impl ClosureEdgeEvent {
     /// Append one packed record: source then target xyz (f32, current pose), ids u32, state u32, confidence f32, yank_stdevs f32, time f64.

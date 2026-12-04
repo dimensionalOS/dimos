@@ -14,9 +14,7 @@
 
 //! Stage 5, the uncertainty range: the evidence/bar band an extension narrows round by round, stretched by pressure.
 
-/// Evidence/bar ratio band: >= high accepts, <= low rejects; each end closes linearly from its configured value to 1 over
-/// the extension's rounds, stretched by 1/(1-pressure)^rate (so at step k of n: low = 1 - (1 - barely_fail)·(1 - k/n'),
-/// high = 1 + (barely_pass - 1)·(1 - k/n'), n' = n / (1 - pressure)^rate).
+/// Evidence/bar ratio band (>= high accepts, <= low rejects), each end closing linearly to 1 over n / (1 - pressure)^rate rounds.
 pub(crate) struct UncertaintyRange {
     low: f64,
     high: f64,

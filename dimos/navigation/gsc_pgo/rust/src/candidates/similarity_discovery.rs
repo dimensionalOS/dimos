@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 2, similarity discovery: which earlier keyframes this one might be, by position or by Scan Context
-//! (Kim & Kim 2018): a polar max-z grid, ring-key retrieval then column-shifted cosine distance.
+//! Stage 2, similarity discovery: earlier keyframes this one might be, by position or by Scan Context (Kim & Kim 2018).
 
 use std::f64::consts::PI;
+
+/// The largest cosine distance (opposite descriptors): the "nothing matched yet" start of a minimum.
+const MAX_COSINE_DISTANCE: f32 = 2.0;
 
 use std::sync::Arc;
 
@@ -35,8 +37,7 @@ pub struct Config {
     pub lidar_height_m: f64,
 }
 
-/// Standalone defaults (tests): Kim & Kim 2018's published grid, range, top k and threshold, and a 2 m lidar height;
-/// the pipeline builds its own from `gsc_pgo::Config::scan_context_*`, whose docs state the rule for each.
+/// Standalone defaults (tests): Kim & Kim 2018's published parameters; the pipeline builds its own from `gsc_pgo::Config`.
 impl Default for Config {
     fn default() -> Config {
         Config {
@@ -144,8 +145,7 @@ pub fn make_descriptor(points: &[[f32; 3]], config: &Config) -> Descriptor {
     descriptor
 }
 
-/// The planar range within which `share` of a scan's points lie (`Config::scan_reach_share`; 0.0 if empty); resolve the
-/// scan-context range once, since descriptors only compare at equal binning.
+/// The planar range within which `share` of a scan's points lie (0.0 if empty); resolved once, as descriptors need equal binning.
 pub fn auto_max_range(points: &[[f32; 3]], share: f64) -> f64 {
     let mut ranges: Vec<f64> = points
         .iter()
@@ -219,7 +219,7 @@ pub fn column_cosine_distance(query: &Descriptor, candidate: &Descriptor, shift:
 /// (min distance, its shift) over all column shifts; `yaw_from_shift` turns the shift into yaw.
 pub fn best_distance(query: &Descriptor, candidate: &Descriptor) -> (f32, i32) {
     let cols = query.n_sectors as i32;
-    let mut min_distance = 2.0f32;
+    let mut min_distance = MAX_COSINE_DISTANCE;
     let mut best_shift = 0i32;
     for shift in 0..cols {
         let distance = column_cosine_distance(query, candidate, shift);
@@ -363,7 +363,7 @@ impl crate::gsc_pgo::GscPgo {
     }
     /// Ring-key rank earlier keyframes, score the closest `candidate_top_k` on the full descriptor.
     pub(crate) fn search_by_scan_context(&self) -> ScanContextMatch {
-        let (mut best_dist, mut second_dist) = (2.0f32, 2.0f32);
+        let (mut best_dist, mut second_dist) = (MAX_COSINE_DISTANCE, MAX_COSINE_DISTANCE);
         let Some(query) = self
             .key_poses
             .len()

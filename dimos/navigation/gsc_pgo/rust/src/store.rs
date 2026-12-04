@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! O(1)-snapshot stores for the off-scan-thread jobs: `Appended<T>` (append-only chunked arena read without locks),
-//! `KeyFrames`/`Closures` (fixed data appended; the adopted solve's poses/weights swapped in as an `Arc`).
+//! O(1)-snapshot stores for off-scan-thread jobs: lock-free `Appended<T>`, and `KeyFrames`/`Closures` with solved data as an `Arc`.
 
 use crate::candidates::similarity_discovery::Descriptor;
 use crate::gsc_pgo::{CommittedClosure, KeyPoseWithCloud};
@@ -25,8 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// One arena segment: segment k holds slots 2^k - 1 .. 2^(k+1) - 1, so `usize::BITS` segments cover every index.
 type Segment<T> = Box<[OnceLock<T>]>;
 
-/// A segmented arena, each slot set once; readers only read slots below a length they were handed. Segments double
-/// in size (Dechev et al. 2006's lock-free vector layout), so it has no capacity limit and no chunk size to pick.
+/// Set-once slots read lock-free below a handed-out length; segments double (Dechev et al. 2006), so no capacity or chunk size.
 struct Arena<T> {
     segments: [OnceLock<Segment<T>>; usize::BITS as usize],
 }
@@ -213,7 +211,6 @@ impl KeyFrames {
     pub fn fixed(&self, k: usize) -> &KeyFixed {
         self.fixed.get(k)
     }
-    /// Keyframe `k`'s global pose: the newest solve's, or its odometry pose ridden on that solve's newest correction.
     /// Keyframe `k`'s box around its scans, in its own frame (`KeyFixed::scan_box`).
     pub fn scan_box(&self, k: usize) -> [f32; 6] {
         self.fixed.get(k).scan_box
@@ -272,8 +269,7 @@ impl KeyFrames {
         }
         self.fixed.get(k).heavy.lock().unwrap().descriptor.clone()
     }
-    /// Simplify keyframe `k` away: newer snapshots no longer see its cloud or descriptor. Returns the guard older snapshots hold;
-    /// `release` the keyframe once no one else holds it.
+    /// Simplify keyframe `k` away from newer snapshots; returns the guard older snapshots hold (`release` it once no one else does).
     pub(crate) fn remove(&mut self, k: usize) -> Arc<()> {
         self.removals += 1;
         self.fixed

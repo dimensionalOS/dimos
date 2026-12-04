@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Closure search as two stages of logical-execution-time jobs: scan-context buffer -> fast match -> (if uncertain)
-//! verification buffer -> rounds. Jobs land at dispatch + ceil(estimate) scans (deterministic) or on finish (fast).
+//! Closure search as logical-execution-time jobs: fast match, then (if uncertain) verification rounds; each lands at dispatch + estimate.
 
 use crate::schedule::hold_scans;
 
@@ -133,8 +132,7 @@ pub struct SearchJob {
 }
 
 impl SearchJob {
-    /// Raw estimate (scans) including the charges reported so far (verification rounds; a fast match's look-alike
-    /// count); `rounds` is the count the caller read.
+    /// Raw estimate (scans) including charges reported so far (verification rounds, look-alike count); `rounds` is the count the caller read.
     fn estimate_raw_scans(&self, rounds: usize) -> f64 {
         let (counted, round_scans) = self.progress.rounds();
         // newer rounds only raise the hold, so reading the newer sum is safe
@@ -172,7 +170,6 @@ impl GscPgo {
     pub fn buffer_drops(&self) -> (usize, usize) {
         (self.sc_dropped, self.verification_dropped)
     }
-    /// Whether a closure search is running, held or buffered.
     /// Fast matches dispatched so far.
     pub fn fast_matches_dispatched(&self) -> u64 {
         self.search_order
@@ -240,8 +237,7 @@ impl GscPgo {
             self.finish_closure_search(ClosureSearchResult::dropped(*pending));
         }
     }
-    /// Index of the best verification entry: the highest log posterior odds after its single scan (the statistic the
-    /// verification decides on), earlier dispatch winning ties.
+    /// Index of the best verification entry: highest log posterior odds after its single scan, earlier dispatch winning ties.
     fn verification_rank(&self, best: bool) -> usize {
         let entries = self.verification_entries();
         if best {
@@ -614,9 +610,7 @@ fn best_verification(entries: &[(f64, u64, (usize, usize))]) -> usize {
         .expect("not empty")
 }
 
-/// Index of the entry to drop from a full verification buffer: first one whose pass group is already represented (by a
-/// committed closure or another buffered entry, `edges::in_pass_group_of` at `span`), since the solve counts the whole
-/// group as one measurement and it adds none; among those, or among all if none, the lowest odds, later dispatch first.
+/// Entry to drop from a full buffer: lowest odds (later dispatch first), preferring an already-represented pass group.
 fn drop_verification(
     entries: &[(f64, u64, (usize, usize))],
     committed: &[(usize, usize)],
@@ -665,8 +659,7 @@ mod verification_buffer_tests {
         assert_eq!(best_verification(&entries), 1);
     }
 
-    /// A full buffer drops a match whose pass group is already represented before any new one, even a likelier one;
-    /// with none represented it drops the lowest odds.
+    /// A full buffer drops a match whose pass group is already represented before any new one, else the lowest odds.
     #[test]
     fn a_full_buffer_drops_a_represented_pass_group_first() {
         let span = 10;

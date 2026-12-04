@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Native PGO module (`dimos_module`): scans wait until tf covers their stamp, are posed (odom -> body) and put in the
-//! body frame from tf, and a worker thread feeds them to GscPgo oldest-first and publishes the corrected odometry, tf,
-//! graph records and debug_log.
+//! Native PGO module: scans wait for tf to cover their stamp, get posed in the body frame, and a worker feeds GscPgo.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,8 +47,7 @@ struct WaitingScan {
     points: dimos_gsc_pgo::pointcloud::PointCloud,
 }
 
-/// A landmark sighting in the body frame, waiting for the worker (`GscPgo::replace_landmark_factor` when it has a
-/// sighting id, else `add_landmark_factor`).
+/// A landmark sighting in the body frame, waiting for the worker (a sighting id replaces that sighting's earlier one).
 struct LandmarkFix {
     sighting: Option<u64>,
     ts: f64,
@@ -114,8 +111,7 @@ struct GscPgoModule {
     #[input(decode = Odometry::decode, handler = on_coordinate_factor)]
     coordinate_factor: Input<Odometry>,
 
-    // Landmark sighting: frame_id = sensor, to_id = name, a repeated constraint_instance_id replaces its sighting;
-    // non-positive variance or zero quaternion = unknown.
+    // Landmark sighting: a repeated constraint_instance_id replaces its sighting; zero quaternion or variance = unknown.
     #[input(decode = LocationConstraint::decode, handler = on_landmark_factor)]
     landmark_factor: Input<LocationConstraint>,
 
@@ -210,9 +206,16 @@ impl GscPgoModule {
         }) = self.worker.take()
         {
             tf_matcher.abort();
+            // under the state lock, so the worker's idle check cannot miss it
+            let guard = self.state.lock().expect("state");
             stop.store(true, Ordering::Relaxed);
+            drop(guard);
             self.wake.notify_all();
-            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+            match tokio::task::spawn_blocking(move || thread.join()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => error!("PGO worker thread panicked"),
+                Err(e) => error!(error = %e, "joining the PGO worker thread failed"),
+            }
         }
     }
 

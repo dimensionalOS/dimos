@@ -100,6 +100,7 @@ struct BucketNode {
     end: u32,
 }
 
+/// Max points per leaf bucket: a speed knob only (the nearest neighbour found is exact at any size).
 const BUCKET: usize = 16;
 
 impl BucketTree {

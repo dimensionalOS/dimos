@@ -12,11 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Replays a pgo-eval run's solves every `step` closures, unseeded vs seeded (poses / poses+verdicts); JSON line per solve.
-//! usage: seeded_resolve <run dir> [step, 1]
+//! Replays a pgo-eval run's solves every `step` closures, unseeded vs seeded; usage: seeded_resolve <run dir> [step, 1]
 
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 use dimos_gsc_pgo::solve::{motion_variances, solve, Edge, Solution, SolveConfig};
+
+/// Floor on a recorded closure's score used as its variance, so a zero score can't make a singular factor.
+const MIN_CLOSURE_VARIANCE: f64 = 1e-6;
 
 struct Chain {
     previous: Option<(usize, Solution)>,
@@ -88,7 +90,7 @@ fn main() {
             to: e["source_id"].as_u64().unwrap() as usize,
             rotation: serde_json::from_value(e["rotation"].clone()).unwrap(),
             translation: serde_json::from_value(e["translation"].clone()).unwrap(),
-            variances: [e["score"].as_f64().unwrap().max(1e-6); 6],
+            variances: [e["score"].as_f64().unwrap().max(MIN_CLOSURE_VARIANCE); 6],
             noise: None,
         })
         .collect();

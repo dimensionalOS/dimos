@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A finished solve reaches the graph via a logical-execution-time merge job (changed verdicts off-thread, then swap in),
-//! which keeps only the newest waiting solve.
+//! A finished solve reaches the graph via a logical-execution-time merge job that keeps only the newest waiting solve.
 
 use crate::gsc_pgo::GscPgo;
 use crate::schedule::closure_search::SearchPool;

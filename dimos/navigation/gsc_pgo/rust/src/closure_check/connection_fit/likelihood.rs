@@ -12,16 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The likelihood ratio a fit's evidence is: per point half-normal at the clouds' combined thickness vs uniform out to
-//! the match distance, and the range images that tell a miss seen through from one never seen.
+//! A fit's likelihood ratio (per point half-normal at the clouds' thickness vs uniform), and range images for seen-through misses.
 
 use rayon::prelude::*;
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::{KdTree, NearestIndex};
 
-/// (median local thickness, median NN spacing) in meters over about `samples` evenly strided points: a point's thickness
-/// is the sd along the least-spread direction of its `SURFACE_PATCH` nearest points (at least the 3 a plane needs).
+/// (median local thickness, median NN spacing) in meters over about `samples` evenly strided points.
 pub fn noise_and_spacing(
     cloud: &[[f32; 3]],
     tree: &impl NearestIndex,
@@ -164,9 +162,6 @@ impl RangeImage {
 }
 
 /// (mean log ratio/point, half-normal vs uniform-to-`reach`; points; width); `visible`: only inliers + seen-through points.
-/// The width is the clouds' thicknesses and half their coarser spacing (how far a point can sit from the nearest sample of
-/// its surface), independent so added in quadrature, and never under the f32 points' rounding (ulp / sqrt(12)).
-#[allow(clippy::too_many_arguments)]
 pub fn likelihood_ratio(
     source: &[[f32; 3]],
     target: &[[f32; 3]],

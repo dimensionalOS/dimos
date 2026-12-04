@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The odometry error estimate in use: the stated one (set from the lidar range when `odometry_error_estimate_from_lidar_range`),
-//! and the learned one measured from the kept closures after a solve (logged for the next run, never used).
+//! The stated odometry error estimate (maybe from lidar range) and the one learned from kept closures (logged, never used).
 
 use crate::state::GscPgo;
 

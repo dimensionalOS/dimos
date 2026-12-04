@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 3, checking one candidate: a `ClosureSearch` snapshot runs off the scan thread (`fast_match`: degeneracy, ICP,
-//! uninformative and evidence gates, then the yank gate), and its result is applied back (`finish_closure_search`).
+//! Stage 3, checking one candidate: a `ClosureSearch` snapshot runs its gates off the scan thread (`fast_match`).
 
 use std::sync::Arc;
 
@@ -65,8 +64,7 @@ pub struct ClosureSearch {
     pub(crate) keyframe_clouds: Arc<crate::closure_check::clouds::KeyframeClouds>,
     /// Seconds spent writing debug dumps (`closure_icp_dump_dir`), taken out of the stage timings.
     pub(crate) debug_io_s: SharedF64,
-    /// The source scan's and target submap's squared surface thicknesses, summed (m²; `inlier_squared_distance`), measured
-    /// once at the fast match; NaN before.
+    /// Source and target squared surface thicknesses, summed (m²), measured once at the fast match; NaN before.
     pub(crate) surface_variance: SharedF64,
     /// Every debug dump's seconds in this search (`closure_icp_dump_dir`), left out of `TimingStats::search_s`.
     pub(crate) dump_s: Arc<std::sync::Mutex<f64>>,
@@ -77,8 +75,7 @@ pub struct ClosureSearch {
     pub(crate) mean_reach: f64,
     /// Where the search reports each extension round's start and end.
     pub(crate) progress: Option<Arc<crate::schedule::closure_search::SearchProgress>>,
-    /// A landmark-seeded search (`inputs_only`): the covariance (m², map frame) of the seed the two sightings imply, which the yank
-    /// is then measured from instead of the current graph.
+    /// A landmark-seeded search: the seed's covariance (m², map frame), which the yank is measured from instead of the graph.
     pub(crate) landmark_seed_covariance: Option<Mat3>,
 }
 
@@ -103,11 +100,13 @@ impl SharedF64 {
         )
     }
     pub(crate) fn add(&self, value: f64) {
-        let _ = self.0.fetch_update(
-            std::sync::atomic::Ordering::Relaxed,
-            std::sync::atomic::Ordering::Relaxed,
-            |bits| Some((f64::from_bits(bits) + value).to_bits()),
-        );
+        self.0
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |bits| Some((f64::from_bits(bits) + value).to_bits()),
+            )
+            .expect("the update always returns Some");
     }
 }
 
@@ -185,7 +184,6 @@ impl ClosureSearch {
             }
         }
     }
-    /// Search setup from its snapshots on its own thread: kept closures, judged yanks, mean step variance, target overlap and covariance.
     /// `prepare`, for a diagnostic fit outside the search's stages.
     pub(crate) fn prepare_for_diagnostics(&mut self) {
         self.prepare();
@@ -220,9 +218,7 @@ impl ClosureSearch {
         diag.target_overlap = model
             .as_ref()
             .map_or(0.0, |model| model.overlap(target_idx).0);
-        // the covariance of the source's offset from this target along the odometry chain alone, at the odometry error
-        // estimate in use: the solved graph already trusts closures no later closure has confirmed, so a first wrong one
-        // would veto the right ones after it (huge_l1: a wrong 77 m closure kept, the real 59 m start closure then at 250 sd)
+        // odometry chain alone, not the solved graph: a first wrong closure kept there would veto the right ones after it
         let odometry_only = crate::loop_overlap::OverlapInputs {
             solved_relative_covariance: None,
             ..inputs
@@ -231,8 +227,7 @@ impl ClosureSearch {
             diag.innovation_covariance = model.relative(target_idx);
         }
     }
-    /// The graph's covariance of the source's offset from each keyframe in `places` (`OverlapModel::relative`, as
-    /// `prepare` takes the target's); NaN without a model.
+    /// The graph's covariance of the source's offset from each keyframe in `places`; NaN without a model.
     pub(crate) fn graph_relative_covariances(&self, places: &[usize]) -> Vec<Mat3> {
         let inputs = crate::loop_overlap::OverlapInputs {
             key_poses: &self.key_poses,
@@ -314,9 +309,7 @@ impl ClosureSearch {
             value
         })
     }
-    /// The closure measurement's noise (`Edge` order), LIO-SAM's: its fit's inliers' mean squared distance
-    /// (`IcpResult::inlier_mean_square`, PCL's fitness score) as the variance of all 6 dims, m² on translation and the same
-    /// number as rad² on rotation; None for a fit without a covariance (under 7 independent residuals: no measurement).
+    /// LIO-SAM's closure noise (`Edge` order): the fit's inlier mean square as the variance of all 6 dims; None without one.
     pub(crate) fn measured_noise(
         &self,
         icp: &crate::closure_check::connection_fit::IcpResult,
@@ -324,9 +317,7 @@ impl ClosureSearch {
         icp.information?;
         Noise::isotropic(icp.inlier_mean_square())
     }
-    /// The fit's own covariance (`Edge` order) from its information (`IcpResult::information`,
-    /// `alignment_memo::closure_information`) plus its clouds' grid floor (`connection_fit::quantization_floor`): which
-    /// directions the fit constrains, for the degeneracy gate (`degenerate`).
+    /// The fit's own covariance (`Edge` order) from its information plus the grid floor, for the degeneracy gate.
     pub(crate) fn fit_noise(
         &self,
         icp: &crate::closure_check::connection_fit::IcpResult,
@@ -348,17 +339,13 @@ impl ClosureSearch {
         );
         crate::closure_check::connection_fit::closure_noise(&information, &floor)
     }
-    /// Whether a closure of this noise is degenerate: along its least-constrained translation direction its sd exceeds
-    /// `closure_search_radius`, so the fit places the scan no better than the area searched (a plane or corridor it
-    /// slides along). Its weakest sd goes in the diagnostics.
+    /// Degenerate: its weakest translation sd exceeds `closure_search_radius` (a plane or corridor the scan slides along).
     pub(crate) fn degenerate(&self, noise: &Noise, diag: &mut ClosureCandidateDiag) -> bool {
         diag.weakest_translation_sd_m =
             crate::closure_check::connection_fit::weakest_translation_sd(noise);
         !(diag.weakest_translation_sd_m <= self.config.closure_search_radius)
     }
-    /// The variance (m²) of each axis of the gap a correct fit against a target on `target_grid` leaves between a source
-    /// point and its nearest target point: at most σ² = the grids' floor ((target_grid² + submap_resolution²) / 12,
-    /// `quantization_floor`) + both clouds' surface thickness² (`surface_variance`).
+    /// Per-axis variance (m²) of a correct fit's point gap: the grids' quantization floor plus both surface thicknesses².
     pub(crate) fn point_variance(&self, target_grid: f64) -> f64 {
         let floor = crate::closure_check::connection_fit::quantization_floor(
             target_grid,
@@ -367,16 +354,12 @@ impl ClosureSearch {
         )[3];
         floor + self.surface_variance.get()
     }
-    /// The squared gap (m²) a correct fit against a target on `target_grid` leaves between a source point and its nearest
-    /// target point with probability `closure_gnc_inlier_probability`: the inlier gate (refinement pairing, overlap, the
-    /// fit's independent cells, the likelihood's seen-through test). The 3-D gap² is σ² χ²₃ (`point_variance`), so it stays
-    /// under σ² χ²₃⁻¹(p) with at least that probability.
+    /// The inlier gate (m²): a correct fit's 3-D point gap² (σ² χ²₃) stays under σ² χ²₃⁻¹(p) with probability p.
     pub(crate) fn inlier_squared_distance(&self, target_grid: f64) -> f64 {
         crate::solve::landmarks::chi2_inverse(self.config.closure_gnc_inlier_probability, 3)
             * self.point_variance(target_grid)
     }
-    /// The fitness gate for a fit against a target on `target_grid` (`connection_fit::FitnessGate`), at
-    /// `closure_gnc_inlier_probability`.
+    /// The fitness gate for a fit against a target on `target_grid`, at `closure_gnc_inlier_probability`.
     pub(crate) fn fitness_gate(
         &self,
         target_grid: f64,
@@ -392,8 +375,7 @@ impl ClosureSearch {
             .closure_icp_target_resolution_m
             .max(self.config.submap_resolution)
     }
-    /// The finest a fit against a target on `target_grid` resolves (m): the grid floor's translation sd per axis
-    /// (`quantization_floor`; the source is on the submap grid).
+    /// The finest a fit against a target on `target_grid` resolves (m): the grid floor's per-axis translation sd.
     pub(crate) fn grid_resolution(&self, target_grid: f64) -> f64 {
         crate::closure_check::connection_fit::quantization_floor(
             target_grid,
@@ -402,9 +384,7 @@ impl ClosureSearch {
         )[3]
         .sqrt()
     }
-    /// How far the single fit pairs a source point (m): as far as its seed can be off. The seed sits at the target's
-    /// position (a same place is within `closure_search_radius` of it) turned by the scan-context yaw (off by up to a
-    /// sector, which moves a point at the mean scan reach R by its chord 2 R sin(min(π / sectors, π / 2))).
+    /// How far the single fit pairs a source point (m): the search radius plus a one-sector yaw error's chord at scan reach.
     pub(crate) fn seed_correspondence_distance(&self) -> f64 {
         self.config.closure_search_radius + 2.0 * self.mean_reach * self.seed_half_sector().sin()
     }
@@ -413,18 +393,7 @@ impl ClosureSearch {
         (std::f64::consts::PI / self.scan_context_config.n_sectors as f64)
             .min(std::f64::consts::FRAC_PI_2)
     }
-    /// Where an extension round's refinement can land from the shared seed, the extension's different-place alternative
-    /// (`extension::AgreementSupport::landing`): it pairs only within the inlier distance `inliers.sqrt()`, so it moves no
-    /// point further than that from the seed's placement.
-    pub(crate) fn agreement_support(&self, inliers: f64) -> crate::extension::AgreementSupport {
-        crate::extension::AgreementSupport::landing(
-            inliers.sqrt(),
-            self.mean_reach,
-            self.config.planar_pose_graph,
-        )
-    }
-    /// A yank-gate rejection; with `closure_commonality` on it keeps its single fit's measurement, so commonality can
-    /// still send it to GNC.
+    /// A yank-gate rejection; with `closure_commonality` on it keeps its measurement so commonality can still use it.
     pub(crate) fn yank_rejected(
         &self,
         diag: ClosureCandidateDiag,
@@ -478,8 +447,7 @@ impl ClosureSearch {
         }
     }
 
-    /// `connection_fit::likelihood_ratio` of `source` moved by `icp` against `target`. A wrong placement puts a point
-    /// anywhere within the scan's extent of the nearest structure, so the alternative is uniform out to the mean scan reach.
+    /// `connection_fit::likelihood_ratio` of the moved `source`, against a wrong placement uniform out to the mean scan reach.
     pub(crate) fn likelihood_ratio(
         &self,
         source: &[[f32; 3]],
@@ -528,10 +496,7 @@ impl ClosureSearch {
 
     /// The ICP cache key suffix: what besides the pair changes a cloud computation's result.
     pub(crate) fn icp_key_suffix(&self) -> String {
-        // ":ne": the stored information counts independent residuals (`fit_information`); ":fp": fixed-point stop,
-        // settled cap, radius normals, derived pairing distance and reach-wide likelihood; ":pn": the inlier gate from the
-        // point noise at this inlier probability; ":fg": the early stop on the fitness gate (`FitnessGate`) and the stored
-        // independent overlapping points; ":cf": coarse-to-fine pairing (`icp_with_early_stop`); older entries miss
+        // each tag marks an ICP behaviour change, so entries cached before it miss
         format!(
             ":ne:fp:fg:cf:pn{}{}{}{}",
             self.config.closure_gnc_inlier_probability,

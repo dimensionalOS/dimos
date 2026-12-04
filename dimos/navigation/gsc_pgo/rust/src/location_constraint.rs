@@ -12,13 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `gsc_msgs.LocationConstraint` (dimos/msgs/gsc_msgs/LocationConstraint.py), the landmark sighting GSC takes: its
-//! hand-packed big-endian wire format, decoded.
+//! Decodes the big-endian wire format of `gsc_msgs.LocationConstraint`, the landmark sighting GSC takes.
 
 use std::io;
 
-/// A sighting of location `to_id` from `frame_id`; a later one with the same non-empty `constraint_instance_id`
-/// replaces it. `covariance` is 6x6 row-major in (rotation, position) order; a non-positive variance is unknown.
+/// Sighting of `to_id` from `frame_id`, replaced by a later same `constraint_instance_id`; covariance 6x6 (rot, pos), <=0 = unknown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocationConstraint {
     pub ts: f64,
@@ -48,11 +46,17 @@ impl Reader<'_> {
     }
     fn f64(&mut self) -> io::Result<f64> {
         Ok(f64::from_be_bytes(
-            self.take(8)?.try_into().expect("8 bytes"),
+            self.take(std::mem::size_of::<f64>())?
+                .try_into()
+                .expect("8 bytes"),
         ))
     }
     fn text(&mut self) -> io::Result<String> {
-        let length = u32::from_be_bytes(self.take(4)?.try_into().expect("4 bytes")) as usize;
+        let length = u32::from_be_bytes(
+            self.take(std::mem::size_of::<u32>())?
+                .try_into()
+                .expect("4 bytes"),
+        ) as usize;
         String::from_utf8(self.take(length)?.to_vec())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }

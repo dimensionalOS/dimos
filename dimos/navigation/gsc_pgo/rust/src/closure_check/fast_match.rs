@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 3's fast match (`ClosureSearch::search_stage`): single-scan ICP, degeneracy, the uninformative bound, evidence, then the
-//! yank gate on the single scan: a clear pass or fail is decided here, a match inside the uncertainty range goes to the extension.
+//! Stage 3's fast match: single-scan ICP and gates decide a clear pass or fail; one inside the uncertainty range goes to the extension.
 
 use crate::candidates::similarity_discovery;
 use crate::closure_check::connection_fit::{dump_icp, noise_and_spacing, IcpParams};
@@ -185,9 +184,10 @@ impl ClosureSearch {
             );
             // diagnostics: both keyframes' graph poses at this fit, beside the dump
             let pose = |k: usize| (self.key_poses.rotation(k), self.key_poses.position(k));
-            let _ = std::fs::write(
-                std::path::Path::new(&self.config.closure_icp_dump_dir)
-                    .join(format!("{cur_idx}_{target_idx}.poses.json")),
+            let poses_path = std::path::Path::new(&self.config.closure_icp_dump_dir)
+                .join(format!("{cur_idx}_{target_idx}.poses.json"));
+            if let Err(e) = std::fs::write(
+                &poses_path,
                 format!(
                     "{{\"source\":{:?},\"target\":{:?}}}",
                     pose(cur_idx),
@@ -195,7 +195,12 @@ impl ClosureSearch {
                 )
                 .replace('(', "[")
                 .replace(')', "]"),
-            );
+            ) {
+                eprintln!(
+                    "closure_icp_dump_dir: could not write {}: {e}",
+                    poses_path.display()
+                );
+            }
             *self.dump_s.lock().expect("dump seconds") += dump_started.elapsed().as_secs_f64();
         }
         diag.icp_converged = icp.converged;
@@ -243,8 +248,7 @@ impl ClosureSearch {
             &mat3::transpose(&target_rotation),
         );
         diag.closure_translation_covariance = closure_covariance;
-        // uninformative: the closure is no surer than the graph in any direction (its covariance minus the graph's is
-        // positive semidefinite; for an isotropic closure this is its variance >= the graph's largest eigenvalue)
+        // uninformative: the closure is no surer than the graph in any direction (covariance minus the graph's is PSD)
         let excess = mat3::sub_mat(&closure_covariance, &known);
         if self.config.closure_uninformative_gate && mat3::jacobi_eigen(excess).0[0] >= 0.0 {
             return SearchStage::Done(rejected(diag, "uninformative", timing));
@@ -274,8 +278,7 @@ impl ClosureSearch {
         let measured = |rotation: &Mat3, translation: &Vec3| self.measured(rotation, translation);
         let (rotation_offset, translation_offset) = measured(&icp.rotation, &icp.translation);
 
-        // graph yank: how far this constraint pulls the source from the current graph's relative pose (large = likely false closure);
-        // a landmark-seeded search measures it from the pose the landmark implies, at that seed's covariance
+        // graph yank: how far this closure pulls the source from the graph's (or a landmark seed's) relative pose
         let (current_relative_rotation, current_relative_translation) =
             match self.landmark_seed_covariance {
                 Some(covariance) => {
@@ -304,9 +307,7 @@ impl ClosureSearch {
 
         self.score_candidate(&mut diag);
         diag.keep_rate = self.keep_rate(diag.yank_stdevs);
-        // stage 4b, look-alike places: the candidates checked grow with pressure (top_k / (1 - pressure): the candidates it
-        // takes to meet top_k that are not the unclosed place, each candidate being that place with chance pressure; all
-        // of them at pressure 1)
+        // stage 4b, look-alike places: top_k / (1 - pressure) candidates are needed to meet top_k that are not this place
         let cap = (self.scan_context_config.candidate_top_k as f64 / (1.0 - diag.pressure))
             .ceil()
             .min(usize::MAX as f64) as usize;
@@ -314,8 +315,7 @@ impl ClosureSearch {
         let base = self.required_evidence(&diag);
         let mut error_estimate_sums: Option<Vec<crate::loop_overlap::Sums>> = None;
         let evidence = -(1.0 - diag.confidence).ln();
-        // the look-alikes only lower the target's log odds (ln(Σ e^(S_l - c_l) + 1) >= 0), so its own cost is the least
-        // bar: a single scan short of it is decided now, one past it with look-alikes is not yet
+        // look-alikes only lower the target's log odds, so its own cost is the least bar a single scan must clear
         let single_required = base;
         diag.look_alike_places = 1;
         // evidence over its bar, both in yank units (an unmet bar of 0 counts as passed)
@@ -328,8 +328,7 @@ impl ClosureSearch {
             self.config.barely_fail_uncertainty_range,
             self.config.barely_pass_uncertainty_range,
         );
-        // extend as far as the clouds' summed evidence takes to reach the range's top at this scan's evidence per cloud
-        // (the single scan and at least one more; no evidence: as far as allowed)
+        // clouds of this scan's evidence it takes to reach the range's top (at least 2; no evidence: as far as allowed)
         let clouds = if evidence > 0.0 {
             (single_required * high / evidence).ceil()
         } else {
@@ -345,8 +344,7 @@ impl ClosureSearch {
         if ratio <= low || (ratio < 1.0 && !reachable) {
             return SearchStage::Done(self.yank_rejected(diag, timing, &icp));
         }
-        // a pass stands only with no look-alike place; else the extension weighs each look-alike's own fit and prior from
-        // the single scans on (`extended_icp`, step 0), where their fits are charged to the verification estimate
+        // a pass stands only with no look-alike place; else the extension weighs each look-alike's own fit
         let look_alike_seeds =
             self.look_alike_seeds(&mut diag, &mut look_alikes, &mut error_estimate_sums);
         // inside the uncertainty range the extension decides (`PendingExtension::extend`, the verification stage)

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The odometry's real noise, measured per source (xy, z, yaw, tilt) from the solved graph's residuals (Helmert /
-//! Förstner variance components), the reported noise as the prior (`learned_odometry_error_estimate_prior_ln_sd_*`).
+//! The odometry's real noise per source (xy, z, yaw, tilt) from the solved graph's residuals (Helmert / Förstner variance components).
 
 pub mod learned;
 pub mod lidar_range;
@@ -42,8 +41,7 @@ pub fn residual_ln_ratio(
 /// `residual_ln_ratio` with the prior's weight given.
 fn residual_ln_ratio_weighted(sum: f64, redundancy: f64, dispatched: f64, weight: f64) -> f64 {
     let f = |u: f64| redundancy * (u - dispatched) + sum * (dispatched - u).exp() + weight * u * u;
-    // Newton on a convex function, from the likelihood's own maximum, until its steps stop shrinking (converging, each
-    // step is smaller than the last; past f64's resolution of u they no longer are)
+    // Newton on a convex function from the likelihood's maximum, until steps stop shrinking (f64's resolution of u)
     let mut u = dispatched + (sum / redundancy).max(f64::MIN_POSITIVE).ln();
     let mut last_step = f64::INFINITY;
     loop {

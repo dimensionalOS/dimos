@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 3, connection fit quality: how well a connection's two places line up without the graph (ICP of the
-//! source scan onto the target submap, its fitness and likelihood ratio).
+//! Stage 3, connection fit quality: ICP of the source scan onto the target submap, its fitness and likelihood ratio.
 
 use fit_information::fit_information;
 pub(crate) use fit_information::{
@@ -43,8 +42,7 @@ pub struct IcpParams {
     pub inlier_squared_distance: f64,
     /// Minimise distance along the target normal instead of point-to-point, letting points slide along surfaces.
     pub point_to_plane: bool,
-    /// Meters: the finest the measurement resolves, the clouds' grid floor sd (`quantization_floor`); a step moving the
-    /// points less than this has settled (what it still moves is below what the closure can tell).
+    /// Meters: a step moving the points less than this (the grid floor sd, `quantization_floor`) has settled.
     pub settled_motion: f64,
 }
 
@@ -105,17 +103,11 @@ pub struct IcpResult {
     pub overlap: f64,
     /// Overlapping points counted as independent measurements (`independent_inliers`; 0 from an old cache entry).
     pub independent: usize,
-    /// What the fit knows of its correction (`fit_information`), in the target cloud's frame; None under 7 independent
-    /// residuals.
+    /// What the fit knows of its correction (`fit_information`, target frame); None under 7 independent residuals.
     pub information: Option<[[f64; 6]; 6]>,
 }
 
-/// The fitness gate: the overlapping points' mean squared distance a correct fit stays under with probability
-/// `probability`. Each axis of a correct fit's gap has variance at most `variance` (σ², `ClosureSearch::point_variance`),
-/// so one point's 3-D squared gap is σ² χ²₃ and the sum over n independent points σ² χ²₃ₙ: the mean stays under
-/// σ² χ²₃ₙ⁻¹(p) / n (tending to its expectation 3σ² as n grows). Overlapping points are the gap-truncated ones (under the
-/// inlier gate), whose mean is lower, so the untruncated bound never fails a correct fit more often than 1 - p. How much
-/// overlaps is not judged here: the likelihood ratio scores the points that miss.
+/// The fitness gate: a correct fit's mean squared overlap gap stays under σ² χ²₃ₙ⁻¹(p) / n with probability p.
 #[derive(Clone, Copy, Debug)]
 pub struct FitnessGate {
     pub variance: f64,
@@ -137,8 +129,7 @@ impl FitnessGate {
     }
 }
 
-/// Overlapping points closer than the inlier distance can pair with each other's targets, so they share their errors:
-/// each occupied cell of that size is one independent measurement (as `fit_information` counts them).
+/// Independent overlapping points: each occupied inlier-distance cell counts once, since points in it share errors.
 fn independent_inliers<'a>(
     points: impl Iterator<Item = &'a [f32; 3]>,
     inlier_squared_distance: f64,
@@ -165,20 +156,7 @@ pub fn icp(
     icp_with_early_stop(source, target, tree, rotation, translation, params, None)
 }
 
-/// `icp` that gives up once its overlapping points' mean squared distance cannot get under `fitness_gate`'s bound even
-/// if every remaining iteration improved it as much as the largest improvement since it settled (a step under `IcpParams::settled_motion`; in refinement improvements
-/// shrink, so this never stops a fit that would get there).
-///
-/// Coarse to fine: pairs are taken out to `max_correspondence_distance`, and each time the fit settles there (a step
-/// under `settled_motion`, or a fixed point) the distance halves, down to the inlier gate (sqrt `inlier_squared_distance`,
-/// the distance the refinement pairs at); far pairs pull the fit while it is far off, and once it has settled they only
-/// bias it. Halving is the dyadic step of a multiresolution schedule (a convention, not derived from the data).
-///
-/// At the final distance, converged: at a fixed point to the data's precision, a step that moves the points less than the
-/// f32 rounding of their coordinates (ε32 x their RMS distance from the origin) or changes the pairs' mean squared
-/// distance by less than the f32 rounding of the squared distances (relative ε32). At `max_iterations` (a compute budget,
-/// over all distances) a fit whose last step had settled at the final distance is converged (`IcpStop::Settled`), else
-/// not (`IcpStop::MaxIterations`). The early stop is judged at the final distance only.
+/// Coarse-to-fine `icp` (pair distance halves each time it settles, down to the inlier gate) that stops once `fitness_gate` is out of reach.
 pub fn icp_with_early_stop(
     source: &[[f32; 3]],
     target: &[[f32; 3]],
@@ -354,12 +332,10 @@ pub fn icp_with_early_stop(
     }
 }
 
-/// The points a surface normal or thickness is fit to: a point's 3 x 3 patch on a voxelized surface (itself and its 8
-/// grid neighbours), as its nearest points so a patch stays whole where returns are sparser than the grid (far range).
+/// Points a surface normal or thickness is fit to: a voxelized point's 3 x 3 patch (itself and its 8 grid neighbours).
 pub const SURFACE_PATCH: usize = 9;
 
-/// Target point `i`'s surface normal, found once per ICP: the least-spread direction of its `SURFACE_PATCH` nearest
-/// target points, None under the 3 points a plane needs.
+/// Target point `i`'s surface normal (least-spread direction of its patch), found once per ICP; None under 3 points.
 fn normal_at(
     i: usize,
     target: &[[f32; 3]],
@@ -421,8 +397,7 @@ impl IcpResult {
     }
 }
 
-/// (fitness, overlap, independent overlapping points) of `points` against the tree's cloud (see `IcpResult`);
-/// non-overlapping points are not scored.
+/// (fitness, overlap, independent overlapping points) of `points` against the tree's cloud (see `IcpResult`).
 pub fn fit_quality(
     points: &[[f32; 3]],
     tree: &impl NearestIndex,
@@ -444,8 +419,7 @@ pub fn fit_quality(
     )
 }
 
-/// Linearised point-to-plane step; unconstrained directions stay unmoved; None under 6 pairs on a surface (one row each,
-/// 6 unknowns).
+/// Linearised point-to-plane step (unconstrained directions stay unmoved); None under 6 pairs for its 6 unknowns.
 fn plane_fit(
     pairs: &[Correspondence],
     target: &[[f32; 3]],
@@ -741,10 +715,7 @@ mod coarse_to_fine_tests {
         points
     }
 
-    /// A scan with clutter its target lacks (two boxes standing in the room), seeded 0.6 m and 4 deg off: paired out to the
-    /// seed's reach to the end, the clutter's wrong pairs hold the fit 0.29 m and 2.8 deg off; halving the pairing
-    /// distance each time it settles, down to the inlier gate, lets it reach the room's true pose (left: the boxes' foot
-    /// within the gate of the floor), for point-to-plane and point-to-point alike.
+    /// Clutter the target lacks holds a one-stage fit off the true pose; coarse-to-fine pairing reaches it.
     #[test]
     fn coarse_to_fine_pairing_is_not_held_off_by_unmatched_clutter() {
         let target = corner(0.05, 6.0, 99);

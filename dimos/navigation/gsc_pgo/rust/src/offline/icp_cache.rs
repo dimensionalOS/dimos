@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Cache of every cloud computation a closure search makes, keyed by (source, target, what), so a replay can rerun the
-//! downstream pipeline without clouds; replay computes and counts as misses any entry the recording lacks.
+//! Cache of every cloud computation a closure search makes, keyed by (source, target, what), so a replay needs no clouds.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -94,13 +93,15 @@ pub fn from_bytes(bytes: &[u8]) -> Result<HashMap<String, Vec<f64>>, String> {
         *at += n;
         Ok(slice)
     };
+    const U32_BYTES: usize = std::mem::size_of::<u32>();
+    const F64_BYTES: usize = std::mem::size_of::<f64>();
     let u32_at = |slice: &[u8]| u32::from_le_bytes(slice.try_into().unwrap()) as usize;
     while at < bytes.len() {
-        let key_len = u32_at(take(&mut at, 4)?);
+        let key_len = u32_at(take(&mut at, U32_BYTES)?);
         let key = String::from_utf8(take(&mut at, key_len)?.to_vec()).map_err(|e| e.to_string())?;
-        let count = u32_at(take(&mut at, 4)?);
-        let value = take(&mut at, 8 * count)?
-            .as_chunks::<8>()
+        let count = u32_at(take(&mut at, U32_BYTES)?);
+        let value = take(&mut at, F64_BYTES * count)?
+            .as_chunks::<F64_BYTES>()
             .0
             .iter()
             .map(|c| f64::from_le_bytes(*c))

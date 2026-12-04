@@ -12,14 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Re-drives a pgo-eval run's graph through `GscPgo` without its clouds: its keyframes (raw odometry, each followed by
-//! the scans that came before the next) and its committed closures, each committed at the scan its search landed at, with
-//! the deterministic solve schedule. A fast stand-in for a full replay to compare graph settings (e.g. `graph_simplify`)
-//! on the same closures; writes `<out>/a.kf` for score_gt.py.
-//! usage: simplify_redrive <run dir> <out dir> [config overlay JSON]
+//! Re-drives a run's keyframes and closures without clouds to compare graph settings; usage: simplify_redrive <run dir> <out dir> [overlay JSON]
 
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3;
+
+/// Position of the optional config overlay in argv (after the run and out dirs).
+const OVERLAY_ARG: usize = 3;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -36,7 +35,7 @@ fn main() {
     // cloud-less: a keyframe is made as soon as it is due, and the stated drift stays as the run ended with it
     config_json["auto_aggregate_cloud_size"] = 0.into();
     config_json["odometry_error_estimate_from_lidar_range"] = false.into();
-    if let Some(overlay) = args.get(3).filter(|a| a.starts_with('{')) {
+    if let Some(overlay) = args.get(OVERLAY_ARG).filter(|a| a.starts_with('{')) {
         let overlay: serde_json::Value = serde_json::from_str(overlay).unwrap();
         for (k, v) in overlay.as_object().unwrap() {
             config_json[k] = v.clone();

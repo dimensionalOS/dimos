@@ -12,12 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Re-solves a pgo-eval run's logged solves (solve.jsonl) in order, each from the keyframes' odometry (a.json
-//! `keyframe_odometry`) and the closures committed by then with their full noise (`committed_closure_edges`), seeded
-//! as the run seeded it: from the map of the adopted solve it logged as `seed_adopted`, here this harness's own re-solve
-//! of it. Prints a JSON line per solve: GNC's verdicts, final cost, the farthest keyframe from the raw odometry chain
-//! (an all-rejected solve's optimum is that chain), time, and whether it matches the run's logged solve (verdicts,
-//! costs, GNC iterations and μ, bit for bit); then a summary line.
+//! Re-solves a pgo-eval run's logged solves seeded as the run seeded them; a JSON line each (verdicts, cost, bit-for-bit match).
 //! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K] [--drop s:t,...] [--closure-scale F] [--odometry-variance-scale F] [--dump-final PATH]
 
 use dimos_gsc_pgo::gsc_pgo::Config;
@@ -151,9 +146,7 @@ fn main() {
     let rho = |a: &Edge, b: &Edge| {
         dimos_gsc_pgo::solve::shared_scans((a.from, a.to), (b.from, b.to), half)
     };
-    // `--pair-estimate`: each pair of committed closures that overlap directly (both ends within the span) and have
-    // different sources, as one JSON line: d = closure j's residual predicted from closure i through the odometry, the
-    // two closure covariances summed, the odometry steps' variances between the ends, and their shared-scan correlation
+    // `--pair-estimate`: per directly overlapping closure pair, j's residual predicted from i plus their summed variances
     if args.iter().any(|a| a == "--pair-estimate") {
         let last: serde_json::Value = std::fs::read_to_string(run.join("solve.jsonl"))
             .unwrap()
@@ -238,8 +231,7 @@ fn main() {
     let mut adopted: Vec<(Vec<Mat3>, Vec<Vec3>, Mat3, Vec3, Vec<f64>)> = Vec::new();
     // the run's own verdicts as its adopted solves left them (each line lists the closures it changed)
     let mut run_kept: Vec<bool> = Vec::new();
-    // `--heat DECAY`: a solve is adopted only if heat lets its published-pose jump through (jump / heat < 0.5 or > 2, heat
-    // += jump, heat *= DECAY per scan); every solve is then seeded from the last solve heat let through
+    // `--heat DECAY`: adopt a solve only if jump / heat < 0.5 or > 2 (heat += jump, *= DECAY per scan), seeding from it
     let heat_decay: Option<f64> = option("--heat").map(|v| v.parse().unwrap());
     // `--heat-inverse C`: instead let a jump through only if jump x heat < C (m^2): hot takes only small jumps
     let heat_inverse: Option<f64> = option("--heat-inverse").map(|v| v.parse().unwrap());
@@ -390,8 +382,7 @@ fn main() {
             &solve_config,
         );
         let seconds = started.elapsed().as_secs_f64();
-        // `--dump-final PATH`: each solve's keyframe poses (n x (position 3, row-major rotation 9) f64, little-endian)
-        // overwrite PATH, so it ends holding the last solve's map (to score a re-solve against GT and tags offline)
+        // `--dump-final PATH`: last solve's poses as n x (position 3, row-major rotation 9) little-endian f64, to score offline
         if let Some(path) = option("--dump-final") {
             let bytes: Vec<u8> = solution
                 .positions

@@ -36,8 +36,7 @@ pub struct CommittedClosure {
 }
 
 impl GscPgo {
-    /// Commit a closure known only by a scalar variance `score` (m², > 0) on every component, e.g. from a record without
-    /// the fit's covariance; the next `update` starts a solve with it.
+    /// Commit a closure known only by a scalar variance `score` (m², > 0) on every component; the next `update` solves it.
     pub fn commit_closure(
         &mut self,
         source_id: usize,

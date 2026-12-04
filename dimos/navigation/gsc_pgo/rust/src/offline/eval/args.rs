@@ -61,13 +61,14 @@ pub(crate) struct Args {
     pub(crate) live: bool,
     /// `--world-positions` CSV per line: time, frame id, xyz, row-major 3x3 covariance (m²), body-frame lever xyz. Lockstep only.
     pub(crate) world_positions: Option<PathBuf>,
-    /// `--landmark-sightings` CSV: [publish time, sighting id,] time, id, body xyz, then 3x3 cov (point) or rotvec +
-    /// LandmarkSighting-order 6x6 cov. With a sighting id a row replaces that sighting's earlier one. Lockstep only.
+    /// `--landmark-sightings` CSV: [publish time, sighting id,] time, id, xyz, 3x3 cov or rotvec + 6x6 cov; lockstep only.
     pub(crate) landmark_sightings: Option<PathBuf>,
     /// `--until-s <seconds>`: replay only the lidar stream's first this many seconds (a quick speed check on a crop).
     pub(crate) until_s: f64,
     /// `--stationary-tail-s <s>`: after the last scan the robot stands still for s seconds (lockstep only); no finish().
     pub(crate) stationary_tail_s: f64,
+    /// `--neighbour-fits`: also write every keyframe's fit onto the one before it (diagnostics) to neighbour_fits.jsonl.
+    pub(crate) neighbour_fits: bool,
 }
 
 pub(crate) fn parse_args() -> Result<Args, String> {
@@ -83,6 +84,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
     let mut icp_cache = None;
     let mut until_s = f64::INFINITY;
     let mut stationary_tail_s = 0.0;
+    let mut neighbour_fits = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -95,6 +97,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
             "--output" => output = Some(PathBuf::from(value()?)),
             "--event-dump" => event_dump = Some(PathBuf::from(value()?)),
             "--live" => live = true,
+            "--neighbour-fits" => neighbour_fits = true,
             "--until-s" => until_s = value()?.parse().map_err(|e| format!("{e}"))?,
             "--stationary-tail-s" => {
                 stationary_tail_s = value()?.parse().map_err(|e| format!("{e}"))?
@@ -130,6 +133,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
         icp_cache,
         until_s,
         stationary_tail_s,
+        neighbour_fits,
     })
 }
 

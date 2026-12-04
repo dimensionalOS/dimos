@@ -12,12 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The worker thread (the PGO main loop): feeds posed scans to GscPgo oldest-first and publishes the corrected odometry,
-//! tf, graph records and debug_log.
+//! The PGO worker thread: feeds posed scans to GscPgo oldest-first and publishes corrected odometry, tf, graph and logs.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar};
-use std::time::Duration;
 
 use dimos_gsc_pgo::gsc_pgo::{GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
@@ -77,9 +75,6 @@ impl Worker {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64());
         self.publish_tf(&mat3::identity(), &[0.0; 3], now, &frame_id, &odom_frame);
-
-        // backstop in case a notify is missed
-        let wake_timeout = Duration::from_secs(1);
 
         let publisher = GraphPublisher::spawn(&self, frame_id.clone());
         // progress already sent on debug_log / closure_edges
@@ -146,15 +141,16 @@ impl Worker {
                 state.cloud_buffer.pop_front()
             };
             let Some(cloud_with_pose) = cloud_with_pose else {
-                // idle: re-check under the lock to avoid a lost wakeup, then wait
+                // idle: re-check under the lock (stop is set under it too) so no wakeup is lost, then wait
                 let state = self.state.lock().expect("state");
-                if state.cloud_buffer.is_empty()
+                if !self.stop.load(Ordering::Relaxed)
+                    && state.cloud_buffer.is_empty()
                     && !state.solve_finished
                     && state.world_fixes.is_empty()
                     && state.landmark_factors.is_empty()
                     && !state.pose_graph_requested
                 {
-                    let _ = self.wake.wait_timeout(state, wake_timeout);
+                    drop(self.wake.wait(state).expect("state"));
                 }
                 continue;
             };
@@ -245,8 +241,7 @@ impl Worker {
         *logged = pgo.closure_diagnostics().len();
     }
 
-    /// Log each new landed job's timing as `kind` "timing" (`TimingRecord::to_json`): `benchmark/fit_timing.py` refits
-    /// the timing json from a recording's debug_log.
+    /// Log each new landed job's timing as `kind` "timing", which `benchmark/fit_timing.py` refits the timing json from.
     fn log_timings(&self, pgo: &GscPgo, logged: &mut usize) {
         for record in &pgo.timing_records()[*logged..] {
             self.log("timing", record.data_time, record.to_json());

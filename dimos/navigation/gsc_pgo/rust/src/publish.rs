@@ -26,8 +26,9 @@ use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
 use lcm_msgs::std_msgs::{Header, Time};
 
-/// Bytes per pose-change record: a keyframe record (40) then the delta (28).
-const POSE_CHANGE_RECORD_BYTES: usize = 68;
+/// Bytes per pose-change record: a keyframe record then the delta.
+const POSE_CHANGE_RECORD_BYTES: usize =
+    record_bytes(&KEYFRAME_FIELDS) + record_bytes(&DELTA_FIELDS);
 
 pub fn make_header(frame_id: &str, ts: f64) -> Header {
     let stamp = Time {
@@ -98,11 +99,7 @@ fn record_cloud(fields: &[(&str, u8)], data: Vec<u8>, frame_id: &str, ts: f64) -
                 datatype,
                 count: 1,
             };
-            offset += if datatype == PointField::FLOAT64 as u8 {
-                8
-            } else {
-                4
-            };
+            offset += field_bytes(datatype) as i32;
             field
         })
         .collect();
@@ -118,6 +115,26 @@ fn record_cloud(fields: &[(&str, u8)], data: Vec<u8>, frame_id: &str, ts: f64) -
         data,
         is_dense: true,
     }
+}
+
+/// Bytes of one packed field: f64 is 8, every other type used here (f32, u32) is 4.
+const fn field_bytes(datatype: u8) -> usize {
+    if datatype == PointField::FLOAT64 as u8 {
+        std::mem::size_of::<f64>()
+    } else {
+        std::mem::size_of::<u32>()
+    }
+}
+
+/// Bytes of one packed record with these fields.
+const fn record_bytes(fields: &[(&str, u8)]) -> usize {
+    let mut total = 0;
+    let mut i = 0;
+    while i < fields.len() {
+        total += field_bytes(fields[i].1);
+        i += 1;
+    }
+    total
 }
 
 const F32: u8 = PointField::FLOAT32 as u8;
@@ -164,7 +181,9 @@ pub fn build_new_keyframe_records(
     ts: f64,
     frame_id: &str,
 ) -> PointCloud2 {
-    let mut data = Vec::with_capacity(range.len() * 64);
+    let mut data = Vec::with_capacity(
+        range.len() * (record_bytes(&KEYFRAME_FIELDS) + record_bytes(&BOX_FIELDS)),
+    );
     for k in range {
         let kp = key_poses.get(k);
         put_keyframe_record(
@@ -184,7 +203,7 @@ pub fn build_new_keyframe_records(
 
 /// pose_graph as packed records, one per keyframe at its current pose.
 pub fn build_pose_graph_records(key_poses: &KeyFrames, ts: f64, frame_id: &str) -> PointCloud2 {
-    let mut data = Vec::with_capacity(key_poses.len() * 40);
+    let mut data = Vec::with_capacity(key_poses.len() * record_bytes(&KEYFRAME_FIELDS));
     for (i, kp) in key_poses.iter().enumerate() {
         put_keyframe_record(
             &mut data,
@@ -197,8 +216,7 @@ pub fn build_pose_graph_records(key_poses: &KeyFrames, ts: f64, frame_id: &str) 
     record_cloud(&KEYFRAME_FIELDS, data, frame_id, ts)
 }
 
-/// loop_closure_event from `HeardPoses::take_changes` records (record i is keyframe i), each followed by the event's
-/// `version` and the keyframe a closure since the previous event paired it with (`closed_with`, the newest such).
+/// loop_closure_event records from `HeardPoses::take_changes` (record i is keyframe i), plus `version` and each one's newest `closed_with`.
 pub fn build_loop_closure_records(
     changes: &[u8],
     version: u32,
@@ -214,7 +232,8 @@ pub fn build_loop_closure_records(
             closed_with[b] = a as u32;
         }
     }
-    let mut data = Vec::with_capacity(count * (POSE_CHANGE_RECORD_BYTES + 8));
+    let mut data =
+        Vec::with_capacity(count * (POSE_CHANGE_RECORD_BYTES + record_bytes(&CLOSURE_ID_FIELDS)));
     for (record, partner) in changes
         .chunks_exact(POSE_CHANGE_RECORD_BYTES)
         .zip(closed_with)
@@ -232,8 +251,7 @@ pub fn build_loop_closure_records(
     record_cloud(&fields, data, frame_id, ts)
 }
 
-/// What one graph snapshot publishes: new keyframes, a loop_closure_event (with the raw pose changes, for dumping), and
-/// the pose graph when a render asked for it.
+/// What one graph snapshot publishes: new keyframes, a loop_closure_event (with raw pose changes), and the pose graph if asked.
 #[derive(Default)]
 pub struct GraphMessages {
     pub new_keyframe: Option<PointCloud2>,
@@ -260,8 +278,7 @@ impl GraphOutputs {
         }
     }
 
-    /// The messages for this snapshot; `pose_graph_requested` is or-ed over skipped snapshots. Closures committed since
-    /// the last event ride the next one (one with no significant move sends none).
+    /// This snapshot's messages (`pose_graph_requested` or-ed over skipped ones); new closures ride the next event that moves.
     pub fn step(
         &mut self,
         key_poses: &KeyFrames,
@@ -321,8 +338,7 @@ impl HeardPoses {
             .extend((self.poses.len()..key_poses.len()).map(|k| key_poses.global(k)));
     }
 
-    /// Once a keyframe moved past min_shift_m / min_turn_rad since last heard: per keyframe, pre-pose record + delta
-    /// (post = delta * pre). Smaller moves stay unheard, so they add up.
+    /// Per keyframe moved past min_shift_m / min_turn_rad since last heard: pre-pose + delta (post = delta * pre); small moves accumulate.
     pub fn take_changes(&mut self, key_poses: &KeyFrames) -> Option<Vec<u8>> {
         let moved = key_poses
             .iter()
@@ -366,7 +382,8 @@ impl HeardPoses {
 
 /// Append one `take_changes` to a pose-change dump (`<keyframes>.closures`): f64 ts, u32 record count, the records.
 pub fn append_pose_changes(file: &mut impl Write, ts: f64, records: &[u8]) -> std::io::Result<()> {
-    let mut bytes = Vec::with_capacity(12 + records.len());
+    let mut bytes =
+        Vec::with_capacity(std::mem::size_of::<f64>() + std::mem::size_of::<u32>() + records.len());
     bytes.extend_from_slice(&ts.to_le_bytes());
     bytes.extend_from_slice(&((records.len() / POSE_CHANGE_RECORD_BYTES) as u32).to_le_bytes());
     bytes.extend_from_slice(records);
@@ -375,7 +392,7 @@ pub fn append_pose_changes(file: &mut impl Write, ts: f64, records: &[u8]) -> st
 
 /// Atomically write per keyframe 15 LE f64s: ts, local xyz + qxyzw, global xyz + qxyzw.
 pub fn write_keyframes(path: &Path, key_poses: &KeyFrames) -> std::io::Result<()> {
-    let mut bytes = Vec::with_capacity(key_poses.len() * 15 * 8);
+    let mut bytes = Vec::with_capacity(key_poses.len() * std::mem::size_of::<[f64; 15]>());
     for kp in key_poses.iter() {
         let mut values = vec![kp.time];
         for (rotation, translation) in [

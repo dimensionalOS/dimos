@@ -27,8 +27,7 @@ pub(crate) struct PlacedSighting {
     pub(crate) covariance: Mat3,
 }
 
-/// One landmark's sightings so far: its first visit's best (nearest) sighting, that visit's newest keyframe and whether it ended,
-/// and the newest keyframe a closure was proposed from.
+/// One landmark's sightings so far: its first visit's nearest sighting and newest keyframe, and its newest proposal.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LandmarkVisits {
     pub(crate) first_visit_best: PlacedSighting,
@@ -48,8 +47,7 @@ pub(crate) struct LandmarkPair {
 pub(crate) type LandmarkSightingRecord = (f64, u64, Mat3, Vec3, [[f64; 6]; 6]);
 
 impl GscPgo {
-    /// `inputs_only`: place the sightings up to the newest keyframe; a landmark seen on a later visit than its first proposes a
-    /// closure from that sighting's keyframe onto the first visit's nearest sighting, at most one per target submap span per landmark.
+    /// `inputs_only`: a landmark re-seen on a later visit proposes a closure onto its first visit (one per submap span).
     pub(crate) fn propose_from_landmarks(&mut self) {
         let Some(newest_time) = self.key_poses.last().map(|k| k.time) else {
             return;

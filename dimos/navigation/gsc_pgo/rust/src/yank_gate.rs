@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 4, the yank gate: the evidence a match needs grows with its yank (stdevs of predicted spread) and with the
-//! look-alike places that fit as well; evidence / bar is the match's ratio.
+//! Stage 4, the yank gate: a match's evidence bar grows with its yank and its look-alike places; evidence / bar is its ratio.
 
 use crate::candidates::similarity_discovery;
 use crate::closure_check::ClosureSearch;
@@ -39,15 +38,12 @@ impl ClosureSearch {
         self.place_cost(diag.yank_stdevs, diag.keep_rate)
     }
 
-    /// A place's prior cost from the graph (nats): `yank_evidence` of its yank + max(0, ln((1 - keep_rate) / keep_rate)),
-    /// the prior odds against a keep at that yank (never a bonus).
+    /// A place's prior cost from the graph (nats): `yank_evidence` of its yank plus the prior odds against a keep (never a bonus).
     pub(crate) fn place_cost(&self, yank_stdevs: f64, keep_rate: f64) -> f64 {
         place_cost(&self.config, yank_stdevs, keep_rate)
     }
 
-    /// The solve's record on closures that pulled about as hard as `yank_stdevs`, so a gentle closure isn't charged for
-    /// rejected hard pullers: a Gaussian kernel of one yank sd (the yank's own noise unit), and Laplace's rule of
-    /// succession (uniform prior) on the share kept.
+    /// Share kept of closures that pulled about as hard (one-sd Gaussian kernel, Laplace's rule), so gentle ones aren't charged for hard.
     pub(crate) fn keep_rate(&self, yank_stdevs: f64) -> f64 {
         let (kept, judged) =
             self.judged_yanks
@@ -59,9 +55,7 @@ impl ClosureSearch {
         (kept + 1.0) / (judged + 2.0)
     }
 
-    /// The yank (stdevs) an alignment `icp` of the source onto keyframe `place` makes, as `score_candidate` takes the
-    /// target's: its measured offset from the graph's, against the graph's covariance there (`graph_covariance`) plus
-    /// the closure's translation covariance (`measured_noise`); None for a fit without a covariance (no measurement).
+    /// The yank (stdevs) of `icp` onto keyframe `place` against graph plus closure covariance; None for a fit without a covariance.
     pub(crate) fn place_yank_stdevs(
         &self,
         place: usize,
@@ -82,8 +76,7 @@ impl ClosureSearch {
         Some(yank_stdevs(&v, &mat3::add_mat(graph_covariance, &closure)))
     }
 
-    /// The look-alike places besides the target's, counted to the counter's cap, each seeded as the candidate was
-    /// (`GscPgo::begin`): at its position, turned by its scan-context yaw. None off scan context.
+    /// The look-alike places besides the target's, up to the cap, each seeded as the candidate was; None off scan context.
     pub(crate) fn look_alike_seeds(
         &self,
         diag: &mut ClosureCandidateDiag,
@@ -190,8 +183,7 @@ impl ClosureSearch {
     }
 }
 
-/// A yank in predicted stdevs: the Mahalanobis length of `innovation` (m) against `covariance` (m², the graph's plus
-/// the closure's translation covariance); infinite when either is unusable.
+/// A yank in predicted stdevs: the Mahalanobis length of `innovation` against `covariance`; infinite when either is unusable.
 pub(crate) fn yank_stdevs(innovation: &mat3::Vec3, covariance: &mat3::Mat3) -> f64 {
     match mat3::inverse(covariance) {
         Some(inverse) if innovation.iter().all(|x| x.is_finite()) => {
@@ -217,9 +209,7 @@ pub(crate) fn place_cost(config: &crate::config::Config, yank_stdevs: f64, keep_
     ) + record
 }
 
-/// Evidence cost of a `z`-stdev yank with drift scale s log-uniform in [1, drift_range]: ln N(0) - ln N(z), where
-/// N(z) = ∫ s⁻³ e^(-z²/2s²) d(ln s) is the 3-D Gaussian's density at the yank averaged over the scale; z²/2 at range 1,
-/// ~3 ln z when wide. In closed form (u = z²/2s²): N(0) = (1 - R⁻³)/3 and N(z) = √(π/2) z⁻³ (P(3/2, z²/2) - P(3/2, z²/2R²)).
+/// Evidence cost ln N(0) - ln N(z) of a `z`-stdev yank, N the 3-D Gaussian averaged over a log-uniform drift scale in [1, drift_range].
 pub(crate) fn yank_evidence(z: f64, drift_range: f64) -> f64 {
     let range = drift_range.max(1.0);
     if range <= 1.0 || !z.is_finite() {

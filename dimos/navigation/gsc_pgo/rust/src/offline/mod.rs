@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Offline only (pgo-eval and the harnesses): the recording reader and the ICP cache a replay records or answers from.
-//! The live module never uses it.
+//! Offline only (pgo-eval and the harnesses, never the live module): the recording reader and the replay ICP cache.
 
 pub mod icp_cache;
 pub mod memory2;

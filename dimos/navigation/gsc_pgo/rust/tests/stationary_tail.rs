@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A live run's stationary tail (`pgo-eval --live --stationary-tail-s`): with the robot standing still, scans handled as
-//! the live module does (the closure search steps only on a keyframe) start no fast match and the solve goes idle; a
-//! closure search step on every repeated scan re-proposes the newest keyframe and never goes idle.
+//! Stationary tail: standing still, the live handling goes idle; stepping the closure search every scan never does.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -68,8 +66,7 @@ fn scan(world: &[Vec3], yaw: f64, at: Vec3, time: f64) -> CloudWithPose {
     }
 }
 
-/// Three times round the 6 m square from (-3, -3), 0.1 m a scan, live (fast mode, the closure search stepped on keyframes);
-/// returns the pgo, the last scan and its time.
+/// Three live laps of the 6 m square, 0.1 m a scan; returns the pgo, the last scan and its time.
 fn walk() -> (GscPgo, Vec<Vec3>, (f64, Vec3, f64)) {
     let world = room();
     let mut pgo = GscPgo::new(Config {
@@ -104,8 +101,7 @@ fn walk() -> (GscPgo, Vec<Vec3>, (f64, Vec3, f64)) {
     (pgo, world, last)
 }
 
-/// Repeats the last scan every 10 ms for at most `cap`, stepping the closure search on every one (`every_scan`) or only
-/// on keyframes; returns whether the solve went idle with the closure search's state settled, and fast matches started.
+/// Repeat the last scan until idle (or `cap`), stepping the closure search every scan or on keyframes; (idle, fast matches).
 fn stand_still(every_scan: bool, cap: Duration) -> (bool, u64) {
     let (mut pgo, world, (yaw, at, mut time)) = walk();
     let before = pgo.fast_matches_dispatched();
@@ -122,6 +118,10 @@ fn stand_still(every_scan: bool, cap: Duration) -> (bool, u64) {
         pgo.update();
         if pgo.solve_idle() && (!every_scan || !pgo.closure_search_running()) {
             idle = true;
+            break;
+        }
+        // stepping every scan: two fast matches already show it keeps starting them, so `cap` only bounds a failure
+        if every_scan && pgo.fast_matches_dispatched() - before > 1 {
             break;
         }
     }

@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Diagnostics only (no decision reads it): keyframe k fit onto keyframe k - 1 by the closure ICP, seeded where the
-//! odometry puts it, for an estimate of how much a keyframe cloud's alignment error exceeds its fit's covariance from
-//! neighbours (they share no scans) instead of loops.
+//! Diagnostics only: keyframe k fit onto k - 1 by the closure ICP, to compare alignment error with the fit's covariance.
 
 use crate::candidates::proposal::ClosureProposal;
 use crate::closure_check::connection_fit::{closure_noise, icp_thinned, IcpParams};
@@ -24,8 +22,7 @@ use crate::pointcloud::KdTree;
 use crate::solve::Mat6;
 use crate::state::GscPgo;
 
-/// Keyframe `source` fit onto keyframe `source - 1`: the measured relative pose (target -> source, the closure edge's
-/// form), the fit's own covariance (fit + grid floor), and the fit's iterations and stop.
+/// Keyframe `source` fit onto `source - 1`: measured relative pose (closure edge form), its covariance, iterations and stop.
 pub struct NeighbourFit {
     pub source: usize,
     pub rotation: Mat3,

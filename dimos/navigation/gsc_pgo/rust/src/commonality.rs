@@ -12,21 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Commonality (`closure_commonality`): a loop the yank gate rejects alone can still be right when the loops found
-//! around it all ask for the same move. Each loop is a string from its new keyframe to where it says that keyframe
-//! belongs (start + innovation). On every judged loop, the loops whose new keyframes lie within one mean scan reach of
-//! travel form a rolling buffer, and one rigid 6-dof move (Horn's quaternion fit) is fit to all their strings. They are
-//! judged as one hypothesis, "all right": the yank of the shared move is charged once (`yank_gate::place_cost` at the
-//! newest loop), and paid with the buffer's own evidence plus the commonality bonus, all in yank units. The bonus is
-//! positive only: each loop adds max(0, how much likelier its far end is under the others' shared move, missing only
-//! by what a right loop can, than as an unrelated point among the others' far ends). When the buffer pays, every loop
-//! with a positive share goes to GNC (once), and GNC still has the final say.
-//!
-//! Assumes the loops are independent. Loops in one scan reach share lidar scans, so their evidence and agreement are
-//! partly the same data counted again. If that matters: (practical) estimate each loop's scan overlap with the others
-//! from local movement and scan range and discount its share by it; (strict) skip loops until one uses none of the
-//! scans, start or end, already counted; (aggressive) take local odometry as right, bound all used lidar points with
-//! polygons, and treat a loop whose clouds fall inside as dependent.
+//! Commonality (`closure_commonality`): a yank-rejected loop can still be right when the loops within one scan reach ask
+//! for the same rigid move: they are judged as one, its yank charged once and paid with their evidence plus agreement.
+//! Assumes the loops are independent, though loops in one scan reach share lidar scans (partly double-counted evidence).
 
 use std::collections::VecDeque;
 
@@ -71,8 +59,7 @@ pub struct Commonality {
     pub(crate) call_buffer: Vec<u32>,
 }
 
-/// Running sums of a set of strings: count, start sum, end sum, sum of start x end (outer), sum of end x end (outer).
-/// Removing one string is a subtraction, so a fit to "all but one" costs the same as one fit: O(1), not O(set).
+/// Running sums of a set of strings, so a fit to "all but one" is a subtraction: O(1), not O(set).
 #[derive(Clone, Copy, Default)]
 struct Sums {
     n: f64,
@@ -154,9 +141,7 @@ fn log_normal(e: &Vec3, covariance: &Mat3) -> f64 {
     }
 }
 
-/// Per loop: ln N(its end; the others' shared move of its start, `noise`) - ln N(its end; the others' ends' mean and
-/// covariance + `noise`), what its end gains from agreeing with the others (yank units). Needs 3 others. O(n): each
-/// "others" is the whole set's sums minus that loop's.
+/// Per loop: the log likelihood its end gains from the others' shared move over their ends' spread (yank units); needs 3 others.
 pub(crate) fn member_shares(starts: &[Vec3], ends: &[Vec3], noise: &Mat3) -> Vec<f64> {
     let n = starts.len();
     if n < 4 {
@@ -204,8 +189,7 @@ impl GscPgo {
         }
         arc[k]
     }
-    /// A judged loop (accepted, or yank-rejected with its single fit's `measurement`) through commonality, before
-    /// `record_search` keeps `diag`: returns the buffer's loops to commit if it now pays for its shared move.
+    /// A judged loop through commonality: returns the buffer's loops to commit if it now pays for its shared move.
     pub(crate) fn commonality_admit(
         &mut self,
         diag: &ClosureCandidateDiag,
@@ -220,8 +204,7 @@ impl GscPgo {
         let started = std::time::Instant::now();
         let reach = self.mean_reach();
         let arc = self.commonality_arc(diag.source_id);
-        // what a right loop's end can miss the shared move by: the map grid's quantization plus the odometry error
-        // estimate's drift over one scan reach of travel (the buffer's span), per axis
+        // a right loop's per-axis miss: grid quantization plus the odometry error estimate's drift over one scan reach
         let xy_drift = self.odometry_error_estimate_for_next_run().0[0][0];
         let variance = self.config.submap_resolution.powi(2) / 12.0 + xy_drift.powi(2) * reach;
         let noise = [

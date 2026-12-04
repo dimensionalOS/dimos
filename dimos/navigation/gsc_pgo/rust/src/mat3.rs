@@ -201,8 +201,13 @@ pub fn angular_distance(r1: &Mat3, r2: &Mat3) -> f64 {
     2.0 * (dx * dx + dy * dy + dz * dz).sqrt().atan2(dw.abs())
 }
 
-/// Symmetric N x N eigendecomposition: (values ascending, vectors) with column `vectors[..][i]` the vector of `values[i]`.
-#[allow(clippy::needless_range_loop)] // index-pair sweeps read clearer than iterators here
+/// Jacobi sweeps stop once the off-diagonal sum of squares is below this (converged to f64 precision).
+const JACOBI_CONVERGED_OFF_DIAGONAL: f64 = 1e-30;
+/// An off-diagonal entry this small is already zero; rotating it would divide by ~0.
+const JACOBI_ZERO_ENTRY: f64 = 1e-300;
+
+/// Symmetric N x N eigendecomposition: (values ascending, vectors), column `vectors[..][i]` for `values[i]`; index loops read clearer here.
+#[allow(clippy::needless_range_loop)]
 pub fn jacobi_eigen<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
     let mut v = [[0.0; N]; N];
     for (i, row) in v.iter_mut().enumerate() {
@@ -215,12 +220,12 @@ pub fn jacobi_eigen<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N
                 off += a[p][q] * a[p][q];
             }
         }
-        if off < 1e-30 {
+        if off < JACOBI_CONVERGED_OFF_DIAGONAL {
             break;
         }
         for p in 0..(N - 1) {
             for q in (p + 1)..N {
-                if a[p][q].abs() < 1e-300 {
+                if a[p][q].abs() < JACOBI_ZERO_ENTRY {
                     continue;
                 }
                 let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);

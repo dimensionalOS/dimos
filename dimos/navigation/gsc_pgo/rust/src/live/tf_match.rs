@@ -32,8 +32,7 @@ const ANY_TIME_S: f64 = 1e9;
 /// How long a scan's wait for tf goes before tf warns that it is still missing (the wait then carries on).
 const TF_WAIT_WARN_S: u64 = 10;
 
-/// The tf queries a scan needs: `parent -> child` from the sample nearest `ts`, or from the nearest sample within
-/// `tolerance` of `ts`; and the stamp of the path's stalest newest sample (asked silently, as it misses while waiting).
+/// A scan's tf queries: the nearest sample (optionally within `tolerance`), and the path's stalest newest stamp.
 trait TfLookup {
     fn newest(&self, parent: &str, child: &str) -> Option<f64>;
     fn transform(
@@ -77,8 +76,7 @@ enum ScanMatch {
     Ready(CloudWithPose),
 }
 
-/// Pose a scan from tf (`odom_frame -> body_frame`) and put its points in `body_frame` (`body_frame -> frame_id`),
-/// each from the samples nearest the scan's stamp once every edge has a sample on both sides of it.
+/// Pose a scan and put its points in `body_frame` from tf, once every edge has a sample on both sides of its stamp.
 fn match_scan(
     tf: &impl TfLookup,
     scan: &WaitingScan,

@@ -14,9 +14,7 @@
 
 //! The graph publisher thread: new_keyframe, loop_closure_event and pose_graph records, newest snapshot first.
 
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 
 use dimos_gsc_pgo::gsc_pgo::GscPgo;
 use dimos_gsc_pgo::publish::{append_pose_changes, write_keyframes, GraphOutputs};
@@ -24,8 +22,7 @@ use tracing::{error, warn};
 
 use crate::worker::Worker;
 
-/// Next publish: O(1) graph and closure snapshots, whether a render asked for the graph since the last send (or-ed over
-/// skips), data time.
+/// Next publish: graph and closure snapshots, pose graph asked for since the last send (or-ed over skips), data time.
 struct Publish {
     keys: dimos_gsc_pgo::store::KeyFrames,
     closures: dimos_gsc_pgo::store::Closures,
@@ -44,7 +41,7 @@ pub(crate) struct GraphPublisher {
 impl GraphPublisher {
     pub(crate) fn spawn(worker: &Worker, frame_id: String) -> GraphPublisher {
         let pending: PendingPublish = Arc::default();
-        let (shared, stop) = (Arc::clone(&pending), Arc::clone(&worker.stop));
+        let shared = Arc::clone(&pending);
         let (pose_graph, loop_closure_event) =
             (worker.pose_graph.clone(), worker.loop_closure_event.clone());
         let new_keyframe = worker.new_keyframe.clone();
@@ -64,13 +61,7 @@ impl GraphPublisher {
                         let (lock, ready) = &*shared;
                         let mut state = lock.lock().expect("publisher");
                         while state.0.is_none() && !state.1 {
-                            let (guard, _) = ready
-                                .wait_timeout(state, Duration::from_secs(1))
-                                .expect("publisher");
-                            state = guard;
-                            if stop.load(Ordering::Relaxed) && state.0.is_none() {
-                                return;
-                            }
+                            state = ready.wait(state).expect("publisher");
                         }
                         match state.0.take() {
                             Some(next) => next,

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Chance the newest scan overlaps an earlier, unclosed stretch: PPK of each keyframe's relative position uncertainty
-//! (solved covariance, then odometry chain) with a sensor-range blob, weighted by P(off by > `closure_search_radius`).
+//! Chance the newest scan overlaps an earlier, unclosed stretch: PPK of each keyframe's position uncertainty with a sensor-range blob.
 
 use crate::gsc_pgo::{Config, GscPgo};
 use crate::mat3::{self, add_mat, det, skew, sub_mat, Mat3, Vec3};
@@ -109,9 +108,7 @@ pub(crate) fn odometry_covariance(sums: &[Sums], j: usize, to: usize, newest: &V
     add_mat(&between[0], &swing)
 }
 
-/// The odometry chain's covariance (`Edge` order) of keyframe `to`'s pose relative to keyframe `j`, its translation taken
-/// at the point `at` carried by `to`'s frame: rotation A (prefix sums [1]), translation `odometry_covariance`, and their
-/// cross term Σ (S_k - [at]x) A_k = [2]ᵀ - [at]x [1] (each step's turn δθ_k moves `at` by (S_k - [at]x) δθ_k).
+/// The odometry chain's covariance (`Edge` order) of keyframe `to`'s pose relative to `j`, translation taken at point `at`.
 pub(crate) fn odometry_relative_covariance(
     sums: &[Sums],
     j: usize,
@@ -137,8 +134,7 @@ pub(crate) fn chi2_inverse_3dof(p: f64) -> f64 {
     crate::solve::landmarks::chi2_inverse(p, 3)
 }
 
-/// The x where the increasing `cdf` reaches `p`: the upper bound doubled from 1 until it brackets p, then bisected until
-/// no f64 lies between the bounds.
+/// The x where the increasing `cdf` reaches `p`: bracketed by doubling, then bisected until no f64 lies between the bounds.
 pub(crate) fn chi2_inverse(p: f64, cdf: impl Fn(f64) -> f64) -> f64 {
     let (mut lo, mut hi) = (0.0f64, 1.0f64);
     while hi.is_finite() && cdf(hi) < p {
@@ -285,8 +281,7 @@ impl<'a> OverlapInputs<'a> {
             last_counted = Some(position);
             let (probability, unresolved, ln_chance) = model.overlap(j);
             let chance = (probability * unresolved).clamp(0.0, 1.0);
-            // ln of hazard -ln(1 - chance), as ln(chance) + ln(-ln(1 - chance) / chance): the first term is finite where
-            // chance underflows, the second goes to 0 with chance
+            // ln hazard as ln(chance) + ln(-ln(1 - chance) / chance), which stays finite where chance underflows
             let ratio = if chance > 0.0 {
                 -(-chance).ln_1p() / chance
             } else {
@@ -399,8 +394,7 @@ impl OverlapModel<'_> {
 mod odometry_relative_covariance_tests {
     use super::*;
 
-    /// The prefix-sum form equals the direct sum over steps of J_k Cov_k J_kᵀ, J_k mapping a step's (turn, shift) at its
-    /// keyframe q_k to the pose change it causes at `at`: (δθ, t + δθ x (at - q_k)).
+    /// The prefix-sum form equals the direct sum over steps of J_k Cov_k J_kᵀ.
     #[test]
     fn the_prefix_sums_give_the_stepwise_covariance() {
         let steps: [(Vec3, [f64; 3], [f64; 3]); 3] = [

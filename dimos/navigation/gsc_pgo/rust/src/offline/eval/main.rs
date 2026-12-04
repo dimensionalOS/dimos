@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Offline PGO eval: replay a recorded db through `GscPgo` as fast as possible, then dump an eval.py-shaped JSON.
-//! Reads the SQLite recording directly (no module/transport scaffolding) and drives the same worker loop as the live module (`live/worker.rs`).
-//! Usage: pgo-eval --db <db> --odom-stream <s> --lidar-stream <s> --output <json> [--config <json>] [--live] ...
+//! pgo-eval: replay a recorded db through `GscPgo` with the live module's worker loop, then dump an eval.py-shaped JSON.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -53,7 +51,12 @@ fn run() -> Result<(), String> {
     // every adopted solve's record (`solve_log_path`) goes next to the output unless GSC_SOLVE_LOG names a file
     if std::env::var_os("GSC_SOLVE_LOG").is_none() {
         let path = args.output.with_file_name("solve.jsonl");
-        let _ = std::fs::remove_file(&path);
+        // solve lines are appended, so a previous run's file must go; a missing one is the normal case
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("remove {path:?}: {e}")),
+        }
         std::env::set_var("GSC_SOLVE_LOG", path);
     }
 
@@ -308,10 +311,7 @@ fn run() -> Result<(), String> {
             }
         })?;
         feed_error?;
-        // --live with a stationary tail: the robot stands still after the last scan, getting the same scan at the
-        // recording's rate in real time, handled as the live module does (closure search steps only on keyframes), until
-        // the solve is idle (none running, no merge out, nothing new to dispatch) or the tail's length; it is the live
-        // run's end of data, not finish()
+        // live stationary tail: the last scan repeats in real time, handled as the module does, until the solve is idle
         if args.stationary_tail_s > 0.0 {
             if let Some((last, last_scan_ts)) = last_scan.take() {
                 let period = if scans_processed > 1 {
@@ -340,8 +340,7 @@ fn run() -> Result<(), String> {
                             pgo.update();
                         })?;
                     } else if pgo.update() {
-                        // as the live module: a scan that isn't a keyframe only steps the solve (a closure search step
-                        // re-proposes the newest keyframe, starting a fast match on it every scan)
+                        // as the live module: a non-keyframe scan only steps the solve, not the closure search
                         recorder.dump(&pgo, ts)?;
                     }
                     // standing still, the closure search moves only on a keyframe: idle once the solve is
@@ -408,10 +407,7 @@ fn run() -> Result<(), String> {
             Ok(())
         })?;
     }
-    // --stationary-tail-s: the robot stands still after the last scan. The live module keeps getting the same scan at the
-    // recording's scan rate (no new keyframes, so no closure search steps) and adopts a solve when it finishes past its
-    // hold (its solve-finished wake): each repeat steps the solver that way. No finish(): a live robot runs it only at
-    // shutdown, so nothing it does (settle, evidence solve) reaches a live map.
+    // stationary tail: each repeat of the last scan steps the solver as the module would; no finish(), it is shutdown-only
     let stationary = args.stationary_tail_s > 0.0;
     if stationary && !args.live {
         if let Some((last, last_scan_ts)) = last_scan.take() {
@@ -631,8 +627,8 @@ fn run() -> Result<(), String> {
 
     let json = serde_json::to_string_pretty(&output).map_err(|e| e.to_string())?;
     std::fs::write(&args.output, json).map_err(|e| format!("write {:?}: {e}", args.output))?;
-    // diagnostics (GSC_NEIGHBOUR_FITS set): every keyframe fit onto the one before it, after the run (no decision reads it)
-    if std::env::var_os("GSC_NEIGHBOUR_FITS").is_some() {
+    // diagnostics: every keyframe fit onto the one before it, after the run (no decision reads it)
+    if args.neighbour_fits {
         let path = args.output.with_file_name("neighbour_fits.jsonl");
         let mut lines = String::new();
         for k in 1..pgo.key_poses().len() {

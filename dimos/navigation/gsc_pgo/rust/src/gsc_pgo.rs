@@ -71,8 +71,7 @@ impl GscPgo {
         }
     }
 
-    /// Per scan: add it as a keyframe if it moved far enough (returns whether it did); every `pressure_check_frequency`-th
-    /// scan checks pressure, and a finished merge lands on any scan.
+    /// Per scan: adds it as a keyframe if it moved far enough (returns whether); also checks pressure and lands a finished merge.
     pub fn add_key_pose(&mut self, cloud_with_pose: &CloudWithPose) -> bool {
         let started = std::time::Instant::now();
         // 10. the scan's range feeds the lidar-range odometry error estimate
@@ -114,8 +113,7 @@ impl GscPgo {
         keyframe
     }
 
-    /// Per keyframe, the closure search: land due jobs (`wait`: lockstep), buffer this keyframe's proposal, and fill free
-    /// workers.
+    /// Per keyframe, the closure search: land due jobs (`wait`: lockstep), buffer this keyframe's proposal, fill free workers.
     pub fn step_closure_search(&mut self, wait: bool) {
         // 3-6. searches whose hold passed land: an accepted one is committed (`closures`)
         self.land_due_closure_searches(wait, false);
@@ -146,8 +144,7 @@ impl GscPgo {
         self.adopt(ready)
     }
 
-    /// End of data: solve until every closure is in, then measure the learned estimate
-    /// (`learned_odometry_error_estimate_from_closures`).
+    /// End of data: solve until every closure is in, then measure the learned estimate if configured.
     pub fn finish(&mut self) -> bool {
         // 3-6. a closure search still running lands now; 7. from here on the merge runs inline
         self.land_remaining_closure_search();
@@ -159,8 +156,7 @@ impl GscPgo {
         moved |= self.release_heat_held();
         eprintln!("gsc_pgo: graph change heat held {} solves", self.heat_holds);
         moved |= self.settle();
-        // 10. the learned estimate for the next run's config: one more solve of the final graph with the evidence on
-        // (a planar solve measures none)
+        // 10. the learned estimate for the next run's config: one more solve of the final graph (a planar solve measures none)
         if self.config.learned_odometry_error_estimate_from_closures
             && !self.config.planar_pose_graph
             && self.committed_closures.iter().any(|c| c.gnc_weight > 0.5)

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! GSC: lidar keyframe loop closure (Scan Context + ICP) and pose graph optimization. `gsc_pgo` is the entrypoint: its
-//! `GscPgo` methods run the stages below in order, one call per step.
+//! GSC: lidar keyframe loop closure (Scan Context + ICP) and pose graph optimization; `gsc_pgo::GscPgo` is the entrypoint.
 
 pub mod gsc_pgo;
 
