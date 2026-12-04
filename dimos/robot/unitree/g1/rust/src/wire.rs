@@ -163,8 +163,7 @@ pub(crate) mod tests {
     use super::*;
     use byteorder::LittleEndian;
 
-    // Reference samples serialized by Unitree's own IDL classes (unitree_sdk2_python b7fec60 idl/, cyclonedds 0.10),
-    // encapsulation header included; the generator is tests/reference_samples.py.
+    // Unitree's own serialization of each message (with its 4-byte header), written by tests/reference_samples.py.
     const LOW_CMD: &str = include_str!("../tests/fixtures/lowcmd.hex");
     const LOW_STATE: &str = include_str!("../tests/fixtures/lowstate.hex");
     const REQUEST: &str = include_str!("../tests/fixtures/request.hex");

@@ -52,7 +52,7 @@ def global_schema_defaults() -> dict[str, Any]:
 # Environment names of former GlobalConfig fields and where each setting lives
 # now. A leftover one would otherwise configure nothing, silently.
 REMOVED_ENVIRONMENT_NAMES: dict[str, str] = {
-    "UNITREE_AES_128_KEY": "GO2CONNECTION__AES_128_KEY",
+    "UNITREE_AES_128_KEY": "GO2CONNECTION__AES_128_KEY (or the G1 connection's AES_128_KEY)",
     "XARM7_IP": "XARMCONNECTION__IP",
     "XARM6_IP": "XARMCONNECTION__IP",
     "LITE6_IP": "XARMCONNECTION__IP",

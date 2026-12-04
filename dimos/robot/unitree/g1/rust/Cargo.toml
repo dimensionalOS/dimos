@@ -28,7 +28,7 @@ fsm_command = "std_msgs.String"
 [package.metadata.dimos.module.g1_high_level.outputs]
 fsm_id = "std_msgs.Int32"
 joint_state = "sensor_msgs.JointState"
-imu = "sensor_msgs.Imu"
+pelvis_imu = "sensor_msgs.Imu"
 
 [package.metadata.dimos.module.g1_joints]
 path = "dimos_unitree_g1::joints::G1Joints"
@@ -39,10 +39,10 @@ joint_command = "sensor_msgs.JointState"
 
 [package.metadata.dimos.module.g1_joints.outputs]
 joint_state = "sensor_msgs.JointState"
-imu = "sensor_msgs.Imu"
+pelvis_imu = "sensor_msgs.Imu"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "294473c5908e78de0402e62b5f3c8e6882d7a470" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "7c838b4355e8dd788d5d6205c5069ed9de5ff160" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "signal", "sync", "time"] }
 futures = "0.3"
@@ -52,6 +52,8 @@ serde-big-array = "0.5"
 tracing = "0.1"
 validator = { version = "0.21", features = ["derive"] }
 rustdds = "0.15.1"
+
+[dev-dependencies]
 byteorder = "1"
 
 [workspace]

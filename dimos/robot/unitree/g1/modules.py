@@ -65,7 +65,7 @@ class G1HighLevel(NativeModule):
     fsm_command: In[String]
     fsm_id: Out[Int32]
     joint_state: Out[JointState]
-    imu: Out[Imu]
+    pelvis_imu: Out[Imu]
 
 
 class G1JointsConfig(G1DdsConfig):
@@ -85,7 +85,7 @@ class G1Joints(NativeModule):
 
     joint_command: In[JointState]
     joint_state: Out[JointState]
-    imu: Out[Imu]
+    pelvis_imu: Out[Imu]
 
 
 if TYPE_CHECKING:

@@ -584,7 +584,7 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=294473c5908e78de0402e62b5f3c8e6882d7a470#294473c5908e78de0402e62b5f3c8e6882d7a470"
+source = "git+https://github.com/dimensionalOS/dimos?rev=7c838b4355e8dd788d5d6205c5069ed9de5ff160#7c838b4355e8dd788d5d6205c5069ed9de5ff160"
 dependencies = [
  "async-channel",
  "dimos-lcm",
@@ -605,7 +605,7 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=294473c5908e78de0402e62b5f3c8e6882d7a470#294473c5908e78de0402e62b5f3c8e6882d7a470"
+source = "git+https://github.com/dimensionalOS/dimos?rev=7c838b4355e8dd788d5d6205c5069ed9de5ff160#7c838b4355e8dd788d5d6205c5069ed9de5ff160"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3355,7 +3355,7 @@ version = "1.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "97fee6b57c6a41524a810daee9286c02d7752c4253064d0b05472833a438f675"
 dependencies = [
- "cfg-if 1.0.5",
+ "cfg-if 0.1.10",
  "static_assertions",
 ]
 

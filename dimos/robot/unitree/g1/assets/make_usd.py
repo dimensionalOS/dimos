@@ -25,8 +25,11 @@ import mujoco
 import numpy as np
 import trimesh
 
+from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import asset_hash, files_version
 from dimos.utils.usd_utils.pxr import Pxr, Stage, load_pxr, unused_name
+
+logger = setup_logger()
 
 UPSTREAM_URL = "https://github.com/unitreerobotics/unitree_mujoco"
 UPSTREAM_SHA = "1eb6642e3f3fdfb7fb13a9794fd6a2dd93ea0e7d"
@@ -53,14 +56,14 @@ def fetch_upstream(into: Path) -> Path:
     """A sparse, blobless checkout of only the G1 MJCF and its meshes at UPSTREAM_SHA; the MJCF's path."""
 
     # dimos.robot.assets.git_cache pins a ref but clones the whole repo, so this checks out just the G1 files.
-    def git(*args: str) -> None:
+    for args in (
+        ["init", "--quiet"],
+        ["remote", "add", "origin", UPSTREAM_URL],
+        ["sparse-checkout", "set", "--no-cone", f"/{UPSTREAM_MJCF}", f"/{UPSTREAM_DIR}/meshes/"],
+        ["fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", UPSTREAM_SHA],
+        ["checkout", "--quiet", "FETCH_HEAD"],
+    ):
         subprocess.run(["git", *args], cwd=into, check=True)
-
-    git("init", "--quiet")
-    git("remote", "add", "origin", UPSTREAM_URL)
-    git("sparse-checkout", "set", "--no-cone", f"/{UPSTREAM_MJCF}", f"/{UPSTREAM_DIR}/meshes/")
-    git("fetch", "--quiet", "--depth", "1", "--filter=blob:none", "origin", UPSTREAM_SHA)
-    git("checkout", "--quiet", "FETCH_HEAD")
     return into / UPSTREAM_MJCF
 
 
@@ -261,8 +264,10 @@ def main() -> None:
         worst = check_against_mujoco(pxr, model)
     meshes = sorted(MESHES_DIR.glob("*.usdc"))
     size = sum(path.stat().st_size for path in meshes)
-    print(f"wrote {USD_PATH} and {len(meshes)} meshes ({size / 1e6:.1f} MB) from {UPSTREAM_SHA}")
-    print(f"largest body pose difference from MuJoCo at the zero pose: {worst:.2e}")
+    logger.info(
+        f"wrote {USD_PATH} and {len(meshes)} meshes ({size / 1e6:.1f} MB) from {UPSTREAM_SHA}"
+    )
+    logger.info(f"largest body pose difference from MuJoCo at the zero pose: {worst:.2e}")
 
 
 if __name__ == "__main__":

@@ -85,7 +85,7 @@ pub struct G1HighLevel {
     #[output(encode = JointState::encode)]
     joint_state: Output<JointState>,
     #[output(encode = Imu::encode)]
-    imu: Output<Imu>,
+    pelvis_imu: Output<Imu>,
 
     #[config]
     config: Config,
@@ -111,7 +111,7 @@ impl G1HighLevel {
             fsm_id: self.fsm_id.clone(),
             state: StateOutputs {
                 joint_state: self.joint_state.clone(),
-                imu: self.imu.clone(),
+                pelvis_imu: self.pelvis_imu.clone(),
                 imu_frame_id: self.config.imu_frame_id.clone(),
             },
         };
@@ -149,8 +149,8 @@ impl G1HighLevel {
             warn!(command = %msg.data, ?known, "unknown fsm_command");
             return;
         };
-        if let Some(fsm) = &self.fsm {
-            let _ = fsm.send(id);
+        if let Some(Err(error)) = self.fsm.as_ref().map(|fsm| fsm.send(id)) {
+            warn!(%error, "the sport client is not running; fsm_command dropped");
         }
     }
 }

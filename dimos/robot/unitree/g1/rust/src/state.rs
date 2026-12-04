@@ -101,11 +101,11 @@ pub fn imu(state: &LowState, frame_id: &str) -> Imu {
     }
 }
 
-/// Where rt/lowstate goes: the joint_state and pelvis imu outputs.
+/// Where rt/lowstate goes: the joint_state and pelvis_imu outputs.
 #[derive(Clone)]
 pub struct StateOutputs {
     pub joint_state: Output<JointState>,
-    pub imu: Output<Imu>,
+    pub pelvis_imu: Output<Imu>,
     pub imu_frame_id: String,
 }
 
@@ -113,7 +113,9 @@ impl StateOutputs {
     pub async fn publish(&self, low_state: &LowState) {
         let results = [
             self.joint_state.publish(&joint_state(low_state)).await,
-            self.imu.publish(&imu(low_state, &self.imu_frame_id)).await,
+            self.pelvis_imu
+                .publish(&imu(low_state, &self.imu_frame_id))
+                .await,
         ];
         for error in results.into_iter().filter_map(Result::err) {
             warn!(%error, "cannot publish the G1's state");

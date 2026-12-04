@@ -23,7 +23,7 @@ pub fn crc32(words: &[u32]) -> u32 {
     let mut crc = u32::MAX;
     for &word in words {
         for bit in (0..32).rev() {
-            let carry = crc & 0x8000_0000 != 0;
+            let carry = crc >> 31 == 1;
             crc <<= 1;
             if carry {
                 crc ^= POLYNOMIAL;

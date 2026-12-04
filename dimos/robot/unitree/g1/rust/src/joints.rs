@@ -77,7 +77,7 @@ pub struct G1Joints {
     #[output(encode = JointState::encode)]
     joint_state: Output<JointState>,
     #[output(encode = Imu::encode)]
-    imu: Output<Imu>,
+    pelvis_imu: Output<Imu>,
 
     #[config]
     config: Config,
@@ -93,7 +93,7 @@ impl G1Joints {
         let (stop_tx, stop_rx) = watch::channel(false);
         let outputs = StateOutputs {
             joint_state: self.joint_state.clone(),
-            imu: self.imu.clone(),
+            pelvis_imu: self.pelvis_imu.clone(),
             imu_frame_id: self.config.imu_frame_id.clone(),
         };
         let config = self.config.clone();
@@ -118,8 +118,8 @@ impl G1Joints {
     }
 
     async fn on_joint_command(&mut self, msg: JointState) {
-        if let Some(commands) = &self.commands {
-            let _ = commands.send(msg);
+        if let Some(Err(error)) = self.commands.as_ref().map(|commands| commands.send(msg)) {
+            warn!(%error, "the joint controller is not running; joint_command dropped");
         }
     }
 }
