@@ -521,3 +521,54 @@ def test_materialized_cartesian_plan_respects_reduced_joint_speeds(
     assert np.max(np.abs(velocities) / limits) <= 1.01
     assert np.max(np.abs(np.diff(positions, axis=0) / np.diff(times)[:, None]) / limits) <= 1.01
     assert np.linalg.norm(positions[-1] - positions[0]) > 0.01
+
+
+def test_real_xarm7_carries_a_held_box_clear_of_the_table(roboplan_types):
+    from dimos.robot.manipulators.xarm.config import make_xarm7_model_config
+
+    config = make_xarm7_model_config(add_gripper=True)
+    prepared = prepare_robot_model(config)
+    world = roboplan_types[0]()
+    world.load_model(prepared)
+    world.finalize()
+    names = list(config.joint_names)
+
+    def at(joint4: float) -> JointState:
+        return JointState(name=names, position=[0.0, 0.2, 0.0, joint4, 0.0, 1.0, 0.0])
+
+    def box(name: str, position: list[float], size: tuple[float, float, float]) -> Obstacle:
+        return Obstacle(
+            name=name,
+            obstacle_type=ObstacleType.BOX,
+            dimensions=size,
+            pose=PoseStamped(frame_id="world", position=position),
+        )
+
+    # The gripper points down, its tip 5 cm over a table.
+    world.sync_from_joint_state(at(1.2))
+    with world.scratch_context() as ctx:
+        x, y, z = (float(v) for v in world.get_link_pose(ctx, "link_tcp")[:3, 3])
+    table_top = z - 0.05
+    world.add_obstacle(box("table", [x, y, table_top - 0.015], (0.6, 0.6, 0.03)))
+    # A 4 cm block in the fingers, as hold_object adds it: 1 cm off the table,
+    # attached to the tip, the hand allowed to touch it.
+    world.add_obstacle(box("held", [x, y, table_top + 0.03], (0.04, 0.04, 0.04)))
+    hand = [
+        "link_eef",
+        "xarm_gripper_base_link",
+        "left_outer_knuckle",
+        "left_inner_knuckle",
+        "right_outer_knuckle",
+        "right_inner_knuckle",
+        "link_tcp",
+        "left_finger",
+        "right_finger",
+    ]
+    assert world.attach_obstacle("held", "link_tcp", hand)
+
+    # The grasp pose is free, so plans can start from it.
+    assert world.check_config_collision_free(at(1.2))
+    # 2 cm lower the block is in the table; the arm alone is not.
+    assert not world.check_config_collision_free(at(1.14))
+    assert world.remove_obstacle("held")
+    assert world.check_config_collision_free(at(1.14))
