@@ -84,8 +84,8 @@ def test_invalid_samples_do_not_refresh_feedback_or_hide_unknown_motor_faults(de
     clock.return_value = 10.2
     reading(module, math.nan)
     status = module.dex1_status()
-    assert status["dds_feedback_age_s"] == pytest.approx(0.2)
-    assert status["dds_feedback_fresh"] is False
+    assert status["feedback_age_s"] == pytest.approx(0.2)
+    assert status["feedback_fresh"] is False
     assert status["motor_fault"] is None
     assert status["serial_feedback_age_s"] is None
     assert status["motor_position_rad"] == 1.0
@@ -135,3 +135,27 @@ def test_usd_is_a_skeleton_with_opposed_finger_axes_and_hashed_assets():
     ]
     assert [j.upper for j in joints] == pytest.approx([0.0245, 0.0245])
     assert [j.lower for j in joints] == pytest.approx([-0.02, -0.02])
+
+
+def test_failed_connect_closes_every_allocated_channel(mocker):
+    mocker.patch(f"{MODULE}.ChannelFactoryInitialize")
+    publisher = mocker.patch(f"{MODULE}.ChannelPublisher").return_value
+    subscriber = mocker.patch(f"{MODULE}.ChannelSubscriber").return_value
+    subscriber.Init.side_effect = RuntimeError("subscriber failed")
+    module = Dex1(side="right")
+    with pytest.raises(RuntimeError, match="subscriber failed"):
+        module.connect()
+    publisher.Close.assert_called_once()
+    subscriber.Close.assert_called_once()
+    with pytest.raises(RuntimeError, match="not connected"):
+        module._send(1.0, 5.0, 0.05)
+    module.stop()
+
+
+def test_stop_closes_publisher_even_if_subscriber_close_fails(device):
+    module, publisher, subscriber, _ = device
+    subscriber.Close.side_effect = RuntimeError("close failed")
+    with pytest.raises(RuntimeError, match="close failed"):
+        module.stop()
+    publisher.Close.assert_called_once()
+    module.stop()

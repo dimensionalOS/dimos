@@ -34,12 +34,28 @@ class Dex1(Dex1Base):
         self._subscriber: ChannelSubscriber | None = None
 
     def connect(self) -> None:
+        if self._publisher is not None or self._subscriber is not None:
+            raise RuntimeError("Dex1 transport is already connected")
         ChannelFactoryInitialize(self.config.domain_id, self.config.network_interface)
         prefix = f"rt/dex1/{self.config.side}"
-        self._publisher = ChannelPublisher(f"{prefix}/cmd", MotorCmds_)
-        self._publisher.Init()
-        self._subscriber = ChannelSubscriber(f"{prefix}/state", MotorStates_)
-        self._subscriber.Init(self._receive, 1)
+        try:
+            self._publisher = ChannelPublisher(f"{prefix}/cmd", MotorCmds_)
+            self._publisher.Init()
+            self._subscriber = ChannelSubscriber(f"{prefix}/state", MotorStates_)
+            self._subscriber.Init(self._receive, 1)
+        except Exception:
+            self._close_channels()
+            raise
+
+    def _close_channels(self) -> None:
+        subscriber, publisher = self._subscriber, self._publisher
+        self._subscriber = self._publisher = None
+        try:
+            if subscriber is not None:
+                subscriber.Close()
+        finally:
+            if publisher is not None:
+                publisher.Close()
 
     def _receive(self, message: MotorStates_) -> None:
         if len(message.states) == 1:
@@ -48,6 +64,8 @@ class Dex1(Dex1Base):
 
     def _send(self, q: float, kp: float, kd: float) -> None:
         if self._publisher is None:
+            if kp or kd:
+                raise RuntimeError("Dex1 transport is not connected")
             return
         message = MotorCmds_(
             cmds=[MotorCmd_(mode=1, q=q, dq=0.0, tau=0.0, kp=kp, kd=kd, reserve=[0, 0, 0])]
@@ -60,9 +78,4 @@ class Dex1(Dex1Base):
         try:
             super().stop()
         finally:
-            if self._subscriber is not None:
-                self._subscriber.Close()
-                self._subscriber = None
-            if self._publisher is not None:
-                self._publisher.Close()
-                self._publisher = None
+            self._close_channels()
