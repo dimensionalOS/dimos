@@ -56,11 +56,27 @@ impl ServiceClient {
         })
     }
 
-    /// Sends `parameter` to `api_id`; with `reply`, the service answers and `accept` returns it.
-    pub fn send(&mut self, api_id: i64, parameter: String, reply: bool) {
+    /// Asks `api_id` (answered through `accept`), waiting for the service's reader if it is not matched yet.
+    pub fn query(&mut self, api_id: i64, parameter: String) {
+        let request = self.request(api_id, parameter, true);
+        self.queued.push(request);
+        self.flush();
+    }
+
+    /// Sends an action to `api_id` now, or drops it while the service is not matched, so it never runs late.
+    pub fn command(&mut self, api_id: i64, parameter: String, reply: bool) {
+        if self.matched.is_empty() {
+            warn!(service = %self.service, api_id, "the service is not up; command dropped");
+            return;
+        }
+        let request = self.request(api_id, parameter, reply);
+        self.write(request);
+    }
+
+    fn request(&mut self, api_id: i64, parameter: String, reply: bool) -> Request {
         let id = self.next_id;
         self.next_id += 1;
-        self.queued.push(Request {
+        Request {
             header: RequestHeader {
                 identity: RequestIdentity { id, api_id },
                 noreply: !reply,
@@ -68,8 +84,21 @@ impl ServiceClient {
             },
             parameter,
             binary: Vec::new(),
-        });
-        self.flush();
+        }
+    }
+
+    fn write(&mut self, request: Request) {
+        let identity = request.header.identity;
+        let reply = !request.header.noreply;
+        match self.writer.write(request, None) {
+            Ok(()) if reply => {
+                self.pending.insert(identity.id, identity.api_id);
+            }
+            Ok(()) => {}
+            Err(error) => {
+                warn!(service = %self.service, api_id = identity.api_id, ?error, "cannot send a request")
+            }
+        }
     }
 
     /// Tracks which of the service's readers are matched, and sends what waited for one.
@@ -97,17 +126,7 @@ impl ServiceClient {
             return;
         }
         for request in std::mem::take(&mut self.queued) {
-            let identity = request.header.identity;
-            let reply = !request.header.noreply;
-            match self.writer.write(request, None) {
-                Ok(()) if reply => {
-                    self.pending.insert(identity.id, identity.api_id);
-                }
-                Ok(()) => {}
-                Err(error) => {
-                    warn!(service = %self.service, api_id = identity.api_id, ?error, "cannot send a request")
-                }
-            }
+            self.write(request);
         }
     }
 
@@ -152,12 +171,20 @@ mod tests {
     }
 
     #[test]
+    fn commands_are_dropped_while_the_service_is_down() {
+        let dds = Dds::open(232).unwrap();
+        let mut client = ServiceClient::open(&dds, "test_service").unwrap();
+        client.command(7105, "{}".into(), false);
+        assert!(client.queued.is_empty() && client.pending.is_empty());
+    }
+
+    #[test]
     fn accepts_only_its_own_replies_once() {
         let dds = Dds::open(232).unwrap();
         let mut client = ServiceClient::open(&dds, "test_service").unwrap();
-        client.send(7001, "{}".into(), true);
+        client.query(7001, "{}".into());
         let id = client.next_id - 1;
-        // no service is up, so the request waits rather than being lost
+        // no service is up, so the query waits rather than being lost
         assert_eq!(client.queued.len(), 1);
         client.pending.insert(id, 7001);
         assert_eq!(client.accept(response(id + 100, 7001)), None);

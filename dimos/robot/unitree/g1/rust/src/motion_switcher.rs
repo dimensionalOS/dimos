@@ -68,7 +68,7 @@ impl MotionSwitcher {
     /// Asks for the mode, again after `recheck` unless the robot answers in the wanted mode.
     pub fn check(&mut self) {
         self.next_check = Some(Instant::now() + self.recheck);
-        self.client.send(CHECK_MODE, "{}".into(), true);
+        self.client.query(CHECK_MODE, "{}".into());
     }
 
     pub fn on_response(&mut self, response: Response) {
@@ -113,11 +113,11 @@ impl MotionSwitcher {
             Some(wanted) => {
                 info!(from = mode, to = %wanted, "selecting the vendor controller");
                 self.client
-                    .send(SELECT_MODE, json!({ "name": wanted }).to_string(), true);
+                    .command(SELECT_MODE, json!({ "name": wanted }).to_string(), true);
             }
             None => {
                 info!(from = mode, "releasing the vendor controller");
-                self.client.send(RELEASE_MODE, "{}".into(), true);
+                self.client.command(RELEASE_MODE, "{}".into(), true);
             }
         }
     }

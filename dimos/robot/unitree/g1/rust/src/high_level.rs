@@ -174,7 +174,7 @@ async fn run(
         std::time::Duration::from_secs_f64(config.switch_recheck_s),
     )?;
     let mut low_state = dds.reader::<LowState>("rt/lowstate", LOW_STATE_TYPE)?;
-    sport.send(GET_FSM_ID, "{}".into(), true);
+    sport.query(GET_FSM_ID, "{}".into());
     info!(motion_mode = %config.motion_mode, "G1 sport client up");
     let listener = dds.participant().status_listener();
     let mut events = listener.as_async_status_stream();
@@ -187,10 +187,10 @@ async fn run(
             }
             Ok(()) = velocity.changed() => {
                 if let Some(command) = *velocity.borrow_and_update() {
-                    sport.send(SET_VELOCITY, velocity_request(command, config.command_timeout_s), false);
+                    sport.command(SET_VELOCITY, velocity_request(command, config.command_timeout_s), false);
                 }
             }
-            Some(id) = fsm.recv() => sport.send(SET_FSM_ID, json!({ "data": id }).to_string(), true),
+            Some(id) = fsm.recv() => sport.command(SET_FSM_ID, json!({ "data": id }).to_string(), true),
             Some(Ok(sample)) = sport.responses.next() => {
                 if let Some(reply) = sport.accept(sample.into_value()) {
                     on_sport_reply(&mut sport, &outputs, reply).await;
@@ -201,7 +201,7 @@ async fn run(
             Some(Ok(sample)) = low_state.next() => outputs.state.publish(&sample.into_value()).await,
         }
     }
-    sport.send(
+    sport.command(
         SET_VELOCITY,
         velocity_request([0.0; 3], config.command_timeout_s),
         false,
@@ -215,7 +215,7 @@ async fn on_sport_reply(sport: &mut ServiceClient, outputs: &Outputs, reply: Rep
         return;
     }
     match reply.api_id {
-        SET_FSM_ID => sport.send(GET_FSM_ID, "{}".into(), true),
+        SET_FSM_ID => sport.query(GET_FSM_ID, "{}".into()),
         GET_FSM_ID => {
             match motion_switcher::json_field(&reply.data, "data").and_then(|v| v.as_i64()) {
                 Some(id) => {

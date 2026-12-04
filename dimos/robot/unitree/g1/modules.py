@@ -28,7 +28,6 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 
-_SOURCE_DIR = "dimos/robot/unitree/g1/rust"
 # Unitree's G1 low-level example gains (unitree_sdk2 example/g1/low_level/g1_ankle_swing_example.cpp), in motor order.
 _LEG_KP = [60.0, 60.0, 60.0, 100.0, 40.0, 40.0]
 _LEG_KD = [1.0, 1.0, 1.0, 2.0, 1.0, 1.0]
@@ -39,7 +38,7 @@ UNITREE_KD = [*_LEG_KD, *_LEG_KD, 1.0, 1.0, 1.0, *_ARM_KD, *_ARM_KD]
 
 
 class G1DdsConfig(NativeModuleConfig):
-    source_dir: str | None = _SOURCE_DIR
+    source_dir: str | None = "dimos/robot/unitree/g1/rust"
     build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
 

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The 29 joints on rt/lowcmd after releasing the vendor controller; damps once joint_command goes stale.
+//! The 29 joints on rt/lowcmd after releasing the vendor controller; damps whenever there is no fresh joint_command.
 
 use std::time::Duration;
 
@@ -223,6 +223,11 @@ async fn run(
                     warn!("joint_command before any rt/lowstate; ignored");
                     continue;
                 };
+                // after damping, joints the command leaves out hold where they are now, not an old target
+                let resuming = !last_command.is_some_and(|sent| sent.elapsed() < command_timeout);
+                if resuming {
+                    targets = None;
+                }
                 let current = targets.get_or_insert_with(|| Targets::holding(measured));
                 let unknown = current.apply(&command);
                 if !unknown.is_empty() {
@@ -238,16 +243,16 @@ async fn run(
             Some(Ok(sample)) = switcher.client.responses.next() => switcher.on_response(sample.into_value()),
             _ = motion_switcher::until(switcher.next_check) => switcher.check(),
             _ = ticks.tick() => {
-                let (Some(state), Some(sent)) = (&measured, last_command) else { continue };
+                let Some(state) = &measured else { continue };
                 if !switcher.ready() {
                     continue;
                 }
-                let fresh = sent.elapsed() < command_timeout;
+                let fresh = last_command.is_some_and(|sent| sent.elapsed() < command_timeout);
                 write(low_cmd(&config, state.mode_machine, targets.as_ref().filter(|_| fresh)));
             }
         }
     }
-    if let (Some(state), Some(_)) = (&measured, last_command) {
+    if let (Some(state), true) = (&measured, switcher.ready()) {
         write(low_cmd(&config, state.mode_machine, None));
     }
     Ok(())
