@@ -344,7 +344,6 @@ def test_world_monitor_draws_a_carried_obstacle_where_the_robot_has_it() -> None
     monitor.update_visualization_state()
     assert drawn() == ["held"]
 
-    # Removed: no longer followed.
     assert monitor.remove_obstacle("held")
     monitor.update_visualization_state()
     assert drawn() == ["held"]

@@ -206,7 +206,6 @@ class FakeScene:
         self.geometry_shapes: dict[str, object] = {}
         self.collision_settings: dict[tuple[str, str], bool] = {}
         self.attached: dict[str, tuple[str, list[str]]] = {}
-        # The joint positions at attach: RoboPlan places the object there.
         self.attached_at: dict[str, np.ndarray] = {}
         self.groups: dict[str, list[str]] = {}
         self.native_joint_names = self._read_joint_names(urdf)
@@ -810,7 +809,6 @@ def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
             )
         )
     scene = world._scene
-    # Static obstacles are not checked against each other.
     assert scene.collision_settings[("held", "table")] is False
     link = "tcp"
 
@@ -820,7 +818,6 @@ def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
     assert not world.attach_obstacle("held", link)
     assert not world.attach_obstacle("missing", link)
 
-    # An obstacle added while it is held is checked against it.
     world.add_obstacle(
         Obstacle(name="map", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
     )
@@ -873,7 +870,6 @@ def test_a_carried_obstacle_reports_where_the_link_has_it(
         with world.scratch_context() as ctx:
             return float(np.sum(world._full_scene_q(ctx)))
 
-    # The fake link sits at x = the sum of the joint positions.
     world.sync_from_joint_state(JointState(name=names, position=[0.2, 0.3]))
     before = scene_x()
     assert world.attach_obstacle("held", link)
@@ -883,7 +879,6 @@ def test_a_carried_obstacle_reports_where_the_link_has_it(
     moved = scene_x() - before
     assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5 + moved)
     assert x_of(world.get_obstacles()[0].pose) == pytest.approx(0.5 + moved)
-    # A carried obstacle is where the link has it: it cannot be placed or replaced.
     assert not world.update_obstacle_pose("held", start)
     assert not world.update_obstacle(world.get_obstacles()[0])
 
@@ -895,8 +890,6 @@ def test_attach_places_the_obstacle_at_the_live_state(
     robot_config: RobotModelConfig,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # A collision check leaves the scene's joints at the pose it checked; attach
-    # must still place the object against the link at the live state.
     monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
     world = _make_world(fake_roboplan, robot_config)
     names = list(robot_config.joint_names)
@@ -937,7 +930,6 @@ def test_attach_needs_a_live_joint_state(
     with pytest.raises(RuntimeError, match="No live joint state"):
         world.attach_obstacle("held", "tcp")
     assert "held" not in world._scene.attached
-    # Nothing changed, so the world stays usable.
     assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]
 
 

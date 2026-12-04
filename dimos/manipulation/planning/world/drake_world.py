@@ -592,7 +592,6 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
         )
 
     def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
-        """Not supported here: obstacles stay where they were added."""
         logger.warning("DrakeWorld cannot attach obstacle '%s' to a link", obstacle_id)
         return False
 
@@ -644,11 +643,9 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
                 self.remove_obstacle(obs_id)
 
     def attached_obstacles(self) -> set[str]:
-        """Always empty: nothing is ever attached here."""
         return set()
 
     def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
-        """Where an obstacle is; None if there is no such obstacle."""
         with self._lock:
             data = self._obstacles.get(obstacle_id)
             return None if data is None else deepcopy(data.obstacle.pose)

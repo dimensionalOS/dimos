@@ -1469,18 +1469,7 @@ class ManipulationModule(Module):
     def attach_obstacle(
         self, obstacle_id: str, link: str, touch_links: list[str] | None = None
     ) -> bool:
-        """Carry an obstacle on a robot link as it is now, e.g. an object the gripper holds.
-
-        Plans then keep the object, too, clear of everything else. ``touch_links`` are
-        links that may touch it, such as the fingers holding it.
-
-        Attach it only after lifting it clear: while it still touches another
-        obstacle (the table, a pile), every plan starts in collision. False on a
-        planner that cannot attach (Drake); the object is then not checked.
-
-        Raises ``ValueError`` for a link the robot does not have, and
-        ``RuntimeError`` before the first joint state arrives.
-        """
+        """Carry an obstacle on a robot link. Attach only after lifting it clear."""
         if self._world_monitor is None:
             return False
         return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])

@@ -104,7 +104,6 @@ class RoboPlanWorld:
         self._model_data: _RoboPlanRobotData | None = None
         self._planning_groups = PlanningGroupRegistry()
         self._obstacles: dict[str, Obstacle] = {}
-        # Obstacles carried by a robot link, by id: the link and the obstacle's pose in it.
         self._attached: dict[str, tuple[str, NDArray[np.float64]]] = {}
         self._has_authoritative_state = False
         self._finalized = False
@@ -184,16 +183,6 @@ class RoboPlanWorld:
             return True
 
     def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
-        """Carry an obstacle on a robot link, as it is now, e.g. an object in the gripper.
-
-        From here it moves with ``link`` and is checked against every other obstacle
-        (static obstacles are not checked against each other); it may touch ``link``
-        and ``touch_links``, such as the fingers holding it. False if there is no such
-        obstacle or it is already attached.
-
-        Attach it only once it is clear of the other obstacles: an object still
-        touching one puts every plan's start in collision.
-        """
         with self._lock:
             self._require_finalized()
             if obstacle_id not in self._obstacles or obstacle_id in self._attached:
@@ -208,9 +197,6 @@ class RoboPlanWorld:
                     self._obstacles[obstacle_id].pose
                 )
             try:
-                # attachObject keeps the object where it is relative to the link at the
-                # scene's joint positions, which the last collision check or plan left
-                # anywhere: put the scene at the live robot state first.
                 scene.setJointPositions(live_q)
                 scene.attachObject(obstacle_id, link, list(touch_links))
                 if others := self._static_pairs(obstacle_id):
@@ -222,7 +208,7 @@ class RoboPlanWorld:
             return True
 
     def update_obstacle(self, obstacle: Obstacle) -> bool:
-        """Atomically replace a complete obstacle. False while a link carries it."""
+        """Atomically replace a complete obstacle."""
         with self._lock:
             self._require_finalized()
             self._validate_obstacle(obstacle)
@@ -241,7 +227,7 @@ class RoboPlanWorld:
             return True
 
     def update_obstacle_pose(self, obstacle_id: str, pose: PoseStamped) -> bool:
-        """Atomically update only an obstacle pose. False while a link carries it."""
+        """Atomically update only an obstacle pose."""
         with self._lock:
             self._require_finalized()
             replacement_pose = deepcopy(pose)
@@ -270,7 +256,7 @@ class RoboPlanWorld:
                 self.remove_obstacle(obstacle_id)
 
     def get_obstacles(self) -> list[Obstacle]:
-        """Get all obstacles currently tracked by DimOS, carried ones where they are now."""
+        """Get all obstacles currently tracked by DimOS."""
         with self._lock:
             self._require_finalized()
             obstacles = deepcopy(self._obstacles)
@@ -281,7 +267,6 @@ class RoboPlanWorld:
             return list(obstacles.values())
 
     def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
-        """Where an obstacle is now; one a link carries is at the live robot state."""
         with self._lock:
             self._require_finalized()
             if obstacle_id not in self._obstacles:
@@ -292,7 +277,6 @@ class RoboPlanWorld:
                 return self._carried_pose(ctx, obstacle_id)
 
     def attached_obstacles(self) -> set[str]:
-        """The ids of the obstacles a robot link carries."""
         with self._lock:
             return set(self._attached)
 
@@ -573,14 +557,12 @@ class RoboPlanWorld:
 
     @contextmanager
     def _live_scratch_context(self) -> Generator[RoboPlanContext, None, None]:
-        """A scratch context at the live robot state; raises before the first joint state."""
         if not self._has_authoritative_state:
             raise RuntimeError("No live joint state yet: the robot pose is unknown")
         with self.scratch_context() as ctx:
             yield ctx
 
     def _carried_pose(self, ctx: RoboPlanContext, obstacle_id: str) -> PoseStamped:
-        """The world pose of an attached obstacle with the robot as in ``ctx``."""
         link, in_link = self._attached[obstacle_id]
         pose = matrix_to_pose(self.get_link_pose(ctx, link) @ in_link)
         return PoseStamped(
@@ -590,7 +572,6 @@ class RoboPlanWorld:
         )
 
     def _static_pairs(self, obstacle_id: str) -> list[tuple[str, str]]:
-        """An obstacle paired with every other obstacle that no link carries."""
         return [
             (obstacle_id, other)
             for other in self._obstacles
@@ -651,8 +632,6 @@ class RoboPlanWorld:
         # Obstacles are not checked against each other: they never move, and an
         # overlap (the object and the scene at its edge) would put every robot pose
         # in collision. The robot is still checked against every obstacle.
-        # An attached obstacle moves with the robot, so it is still checked against
-        # this one.
         pairs = self._static_pairs(obstacle_id)
         pairs += [(obstacle_id, link) for link in obstacle.touch_links]
         if pairs:

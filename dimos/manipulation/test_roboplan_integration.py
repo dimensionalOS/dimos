@@ -330,31 +330,22 @@ def test_real_attach_uses_the_live_state_not_the_last_checked_one(scalar_world):
         with world.parametrization_model() as model:
             return np.asarray(model.scene.getCurrentJointPositions())
 
-    # The arm's cube is at x = 1 + slide. The held cube sits 0.2 ahead of it.
     world.add_obstacle(cube("held", 1.2))
-    # An edge check leaves the scene's joints at its start, away from the live 0.
     world.check_edge_collision_free(at(0.5), at(0.6))
     np.testing.assert_allclose(scene_q(), [0.5])
-    # A bad link is refused without harm to the world.
     with pytest.raises(ValueError, match="no_such_link"):
         world.attach_obstacle("held", "no_such_link")
     assert world.attach_obstacle("held", "arm")
 
-    # Carried 0.2 ahead of the arm: at slide 0.4 it reaches a cube at x = 1.6
-    # that the arm itself (at x = 1.4) does not touch.
     world.add_obstacle(cube("probe", 1.6))
     assert world.check_config_collision_free(at(0.0))
     assert not world.check_config_collision_free(at(0.4))
     assert world.remove_obstacle("probe")
 
-    # Carried to slide 0.3 (held at x = 1.5), though a check again left the
-    # scene's joints elsewhere.
     world.sync_from_joint_state(at(0.3))
     world.check_edge_collision_free(at(-0.5), at(-0.4))
     np.testing.assert_allclose(scene_q(), [-0.5])
-    # While carried it is reported where the arm has it.
     assert world.get_obstacle_pose("held").position.x == pytest.approx(1.5)
-    # Removed while carried: it is gone from the checks.
     world.add_obstacle(cube("probe", 1.9))
     assert not world.check_config_collision_free(at(0.7))
     assert world.remove_obstacle("held")

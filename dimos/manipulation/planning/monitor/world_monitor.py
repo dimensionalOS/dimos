@@ -149,12 +149,11 @@ class WorldMonitor:
             return removed
 
     def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
-        """Carry an obstacle on a robot link as it is now, e.g. an object in the gripper."""
         with self._lock:
             return self._world.attach_obstacle(obstacle_id, link, touch_links)
 
     def _show_obstacle_pose(self, obstacle_id: str) -> None:
-        """Draw an obstacle where the world has it now; call under ``self._lock``."""
+        """Call under ``self._lock``."""
         if self._visualization is None:
             return
         try:
@@ -575,7 +574,6 @@ class WorldMonitor:
         if self._visualization is not None:
             with self._visualization_lock:
                 self._visualization.update_state(self.visualization_state_frame())
-            # Obstacles a link carries move with the robot.
             with self._lock:
                 for obstacle_id in self._world.attached_obstacles():
                     self._show_obstacle_pose(obstacle_id)
