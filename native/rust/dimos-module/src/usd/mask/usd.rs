@@ -238,10 +238,13 @@ fn nested_fixed_joints(model: &mut Model, world_from_body: &[Transform], joints:
             continue;
         };
         let base = format!("{}_fixed", short_name(child));
-        let name = std::iter::once(base.clone())
-            .chain((2..).map(|n| format!("{base}_{n}")))
-            .find(|candidate| model.joints.iter().all(|j| &j.name != candidate))
-            .expect("an unbounded sequence of names has one not taken");
+        let mut name = base.clone();
+        for n in 2.. {
+            if model.joints.iter().all(|j| j.name != name) {
+                break;
+            }
+            name = format!("{base}_{n}");
+        }
         model.joints.push(Joint {
             name,
             type_name: "Fixed".into(),
