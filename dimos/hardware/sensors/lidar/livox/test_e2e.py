@@ -299,7 +299,8 @@ def test_real_capture_replay_publishes_streams(spawn: Spawner) -> None:
     pcap = get_data("mid360_shake_stairs/mid360_shake_stairs.pcap")
     config = Mid360Config(
         pcap=str(pcap),
-        replay_rate=None,
+        # Paced like the sensor, so a slow subscriber is not flooded; the waits still end on messages, not time.
+        replay_rate=1.0,
         multicast_ip=None,
         point_format="full",
     )
