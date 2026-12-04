@@ -69,6 +69,9 @@ impl HardwarePorts {
 /// The running hardware work; dropping it stops all of it, as Python's stop does.
 pub(crate) struct HardwareRunning {
     tasks: Vec<JoinHandle<()>>,
+    // Held until teardown: dropping an output ends its publish worker, which stops the whole module.
+    _tf: Tf,
+    _tf_static: Output<lcm_msgs::tf2_msgs::TFMessage>,
 }
 
 impl Drop for HardwareRunning {
@@ -123,7 +126,7 @@ pub(crate) async fn start(
             .await?;
         if launch.static_tf_rate_hz > 0.0 {
             let period = Duration::from_secs_f64(1.0 / launch.static_tf_rate_hz);
-            tasks.push(tokio::spawn(republish(tf, static_edges, period)));
+            tasks.push(tokio::spawn(republish(tf.clone(), static_edges, period)));
         }
     }
     tasks.push(tokio::spawn(provide_files(
@@ -132,7 +135,11 @@ pub(crate) async fn start(
         request,
         response,
     )));
-    Ok(HardwareRunning { tasks })
+    Ok(HardwareRunning {
+        tasks,
+        _tf: tf,
+        _tf_static: tf_static,
+    })
 }
 
 async fn republish(tf: Tf, static_edges: Vec<TfEdge>, period: Duration) {

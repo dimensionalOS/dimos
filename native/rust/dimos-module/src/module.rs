@@ -1746,6 +1746,78 @@ def Xform "camera" {
             );
         }
 
+        /// Records each publish's channel and hands each subscription back to the test.
+        #[derive(Default)]
+        struct Recording {
+            published: std::sync::Mutex<Option<mpsc::UnboundedSender<(String, Vec<u8>)>>>,
+            subscribed: std::sync::Mutex<HashMap<String, Dispatch>>,
+        }
+
+        impl Transport for Recording {
+            async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
+                if let Some(published) = self.published.lock().unwrap().as_ref() {
+                    published
+                        .send((channel.to_string(), data))
+                        .map_err(|_| io::Error::other("the test stopped listening"))?;
+                }
+                Ok(())
+            }
+
+            async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {
+                self.subscribed
+                    .lock()
+                    .unwrap()
+                    .insert(channel.to_string(), on_msg);
+                Ok(())
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_hardware_module_keeps_running_after_publishing_its_static_tf() {
+            let json = launch();
+            let transport = Arc::new(Recording::default());
+            let (published, mut publishes) = mpsc::unbounded_channel();
+            *transport.published.lock().unwrap() = Some(published);
+            let (stop, shutdown) = watch::channel(false);
+            let mut running = tokio::spawn(run_module_core::<Camera, Recording>(
+                Arc::clone(&transport),
+                topics(&[
+                    ("tf", "/tf"),
+                    ("tf_static", "/tf_static"),
+                    ("hardware_file_request", "/req"),
+                    ("hardware_file_response", "/res"),
+                ]),
+                NoConfig,
+                parse_kind::<Camera>(&json).unwrap(),
+                parse_hardware::<Camera>(&json).unwrap(),
+                shutdown,
+            ));
+            let deadline = std::time::Duration::from_secs(10);
+            let mut next_on = async |channel: &str| loop {
+                let (on, data) = tokio::time::timeout(deadline, publishes.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("nothing on {channel}: the module stopped"))
+                    .expect("the module publishes");
+                if on == channel {
+                    return data;
+                }
+            };
+            next_on("/tf_static").await;
+            next_on("/res").await;
+            // A request answered after tf_static went out shows the module is still serving.
+            let request = transport.subscribed.lock().unwrap()["/req"].clone();
+            request.deliver(&crate::usd::wire::encode_request("files/nothing.usda"));
+            let reply = crate::usd::wire::decode_file(&next_on("/res").await).unwrap();
+            assert_eq!(reply.uri, "files/nothing.usda");
+            assert!(!running.is_finished());
+            stop.send(true).unwrap();
+            tokio::time::timeout(deadline, &mut running)
+                .await
+                .expect("stops on shutdown")
+                .unwrap()
+                .expect("a clean stop");
+        }
+
         #[test]
         fn a_hardware_launch_without_its_section_is_refused() {
             let mut json = launch();
