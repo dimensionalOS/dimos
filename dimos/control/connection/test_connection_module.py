@@ -291,8 +291,8 @@ def test_stopping_halts_once_and_a_second_stop_is_harmless(rig: Callable[..., Ri
 
 
 def test_frame_takes_the_config_prefix(rig: Callable[..., Rig]) -> None:
-    assert rig().module.frame("odom") == "odom"
-    assert rig(frame_id_prefix="go2b").module.frame("odom") == "go2b/odom"
+    assert rig().module.reading_frame("odom") == "odom"
+    assert rig(frame_id_prefix="go2b").module.reading_frame("odom") == "go2b/odom"
 
 
 def test_status_is_an_rpc_that_crosses_processes(rig: Callable[..., Rig]) -> None:
