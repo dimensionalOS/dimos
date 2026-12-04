@@ -16,11 +16,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from pathlib import Path
 from typing import Literal, cast
 
-from dimos.constants import RECORDINGS_DIR
 from dimos.control.contract.keys import SEPARATOR
 from dimos.control.coordinator import ControlCoordinator
 from dimos.core.coordination.blueprint_config.fields import module_config_cls
@@ -148,9 +145,8 @@ def _collection_components(
         },
         actions={"action": state.model_copy(deep=True)},
     )
-    directory: Path = RECORDINGS_DIR / f"session_{robot}_{datetime.now():%Y%m%d_%H%M%S_%f}"
     return (
-        collect(profile=profile, recording=directory, format="sqlite"),
+        collect(profile=profile, format="sqlite"),
         EpisodeMonitorModule.blueprint(task=task, button_map=button_map),
         producers,
     )

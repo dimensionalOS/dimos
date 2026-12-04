@@ -37,6 +37,7 @@ from dimos.control.contract.keys import Interface
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from dimos.control.contract.limits import Limits
     from dimos.msgs.geometry_msgs.Pose import Pose
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
@@ -92,6 +93,7 @@ class JointStateSnapshot:
         joint_efforts: Joint name -> effort (Nm)
         timestamp: Unix timestamp when state was read
         joint_command_interfaces: Declared interfaces, available even when feedback is stale.
+        joint_position_limits: Declared position-command limits, not feedback limits.
     """
 
     joint_positions: dict[JointName, float] = field(default_factory=dict)
@@ -99,6 +101,17 @@ class JointStateSnapshot:
     joint_efforts: dict[JointName, float] = field(default_factory=dict)
     timestamp: float = 0.0
     joint_command_interfaces: dict[JointName, frozenset[Interface]] = field(default_factory=dict)
+    joint_position_limits: dict[JointName, Limits] = field(default_factory=dict)
+
+    def bound_position_command(self, joint_name: JointName, position: float) -> float:
+        """Project a finite, measured-derived target without changing raw feedback."""
+        limit = self.joint_position_limits.get(joint_name)
+        if limit is not None:
+            if limit.lo is not None:
+                position = max(position, limit.lo)
+            if limit.hi is not None:
+                position = min(position, limit.hi)
+        return position
 
     def get_position(self, joint_name: JointName) -> float | None:
         """Get position for a specific joint."""

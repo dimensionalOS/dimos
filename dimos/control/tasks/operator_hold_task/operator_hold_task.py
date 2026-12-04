@@ -211,7 +211,7 @@ class OperatorHoldTask(BaseControlTask):
                 if self._estopped or name in self._held or name not in eligible:
                     continue
                 if math.isfinite(position):
-                    self._held[name] = position
+                    self._held[name] = state.joints.bound_position_command(name, position)
                     self._unheld.discard(name)
                 elif name not in self._unheld:
                     self._unheld.add(name)

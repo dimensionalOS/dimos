@@ -76,7 +76,8 @@ class TaskConfig:
     priority: int = 10
     auto_start: bool = False
     params: dict[str, Any] = field(default_factory=dict)
-    stream_bind: dict[str, str] = field(default_factory=dict)
+    # Remap a card input to a coordinator port, or disable it with None.
+    stream_bind: dict[str, str | None] = field(default_factory=dict)
 
 
 class ControlCoordinatorConfig(ModuleConfig):
@@ -325,7 +326,9 @@ class ControlCoordinator(Module):
         return self._tick_loop.joint_positions if self._tick_loop is not None else {}
 
     @rpc
-    def execute_trajectory(self, trajectory: JointTrajectory) -> TrajectoryExecutionResult:
+    def execute_trajectory(
+        self, trajectory: JointTrajectory, *, advance_first_tick: bool = False
+    ) -> TrajectoryExecutionResult:
         """Execute a trajectory through the coordinator's sole trajectory task."""
         with self._task_lock:
             if self._trajectory_task is None:
@@ -333,7 +336,9 @@ class ControlCoordinator(Module):
                     TrajectoryExecutionStatus.NO_TRAJECTORY_TASK,
                     "Control coordinator has no trajectory task",
                 )
-            return self._trajectory_task.execute(trajectory, self.get_joint_positions())
+            return self._trajectory_task.execute(
+                trajectory, self.get_joint_positions(), advance_first_tick=advance_first_tick
+            )
 
     @rpc
     def cancel_trajectory(self) -> TrajectoryCancellationResult:
@@ -351,11 +356,11 @@ class ControlCoordinator(Module):
         self,
         task: ControlTask,
         task_type: str | None = None,
-        stream_bind: dict[str, str] | None = None,
+        stream_bind: dict[str, str | None] | None = None,
     ) -> bool:
         """Register a task; ``task_type`` binds its card's input streams (if any).
 
-        ``stream_bind`` remaps those inputs to other ports (see ``TaskConfig``).
+        ``stream_bind`` remaps those inputs to other ports or disables them with ``None``.
         """
         if not isinstance(task, ControlTask):
             raise TypeError("task must implement ControlTask")
@@ -407,7 +412,7 @@ class ControlCoordinator(Module):
         return True
 
     def _register_routes(
-        self, task: ControlTask, task_type: str, stream_bind: dict[str, str] | None = None
+        self, task: ControlTask, task_type: str, stream_bind: dict[str, str | None] | None = None
     ) -> None:
         # Inline: importing the registry runs task-manifest discovery at import time.
         from dimos.control.tasks.registry import control_task_registry
@@ -435,7 +440,7 @@ class ControlCoordinator(Module):
         ports = {name: binds.get(name, name) for name in inputs}
         # All ports first: one typo must not leave the task half-wired.
         for port in ports.values():
-            if not isinstance(getattr(self, port, None), In):
+            if port is not None and not isinstance(getattr(self, port, None), In):
                 raise ValueError(
                     f"{where}: this coordinator has no input port {port!r} — add "
                     f"`{port}: In[...]` to your coordinator subclass, or fix the stream_bind entry"
@@ -443,6 +448,8 @@ class ControlCoordinator(Module):
 
         for binding in bindings.consumes:
             port = ports[binding.stream]
+            if port is None:
+                continue
             handler = getattr(task, binding.handler, None)
             if not callable(handler):
                 raise TypeError(

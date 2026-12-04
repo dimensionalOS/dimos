@@ -213,8 +213,9 @@ def scalar_world(tmp_path, roboplan_types):
 
 
 @pytest.mark.parametrize("selected", [False, True], ids=["full", "selected"])
+@pytest.mark.parametrize("tolerance, overshoot", [(0.05, 0.05), (0.10, 0.081)])
 def test_real_rrt_tolerates_only_bounded_measured_start_overshoot(
-    tmp_path, roboplan_types, selected
+    tmp_path, roboplan_types, selected, tolerance, overshoot
 ):
     model_path = tmp_path / "stop.urdf"
     model_path.write_text("""
@@ -239,7 +240,9 @@ def test_real_rrt_tolerates_only_bounded_measured_start_overshoot(
     world = roboplan_types[0]()
     world.load_model(prepare_robot_model(config))
     world.finalize()
-    planner = roboplan_types[1](world, RoboPlanPlannerConfig())
+    planner = roboplan_types[1](
+        world, RoboPlanPlannerConfig(measured_start_limit_tolerance_rad=tolerance)
+    )
     selection = world._planning_groups.select(("arm",))
 
     def state(q: float) -> JointState:
@@ -250,12 +253,12 @@ def test_real_rrt_tolerates_only_bounded_measured_start_overshoot(
             return planner.plan_selected_joint_path(world, selection, start, goal, timeout=1.0)
         return planner.plan_joint_path(world, start, goal, timeout=1.0)
 
-    measured = state(-0.05)
+    measured = state(-overshoot)
     world.sync_from_joint_state(measured)
     result = plan(measured, state(0.1))
     assert result.status == PlanningStatus.SUCCESS, result.message
     assert result.path[0].position == [0.0]
-    assert measured.position == [-0.05]
+    assert measured.position == [-overshoot]
     assert plan(state(-0.2), state(0.1)).status == PlanningStatus.INVALID_START
     assert plan(state(0.1), state(-0.00019)).status == PlanningStatus.INVALID_GOAL
 

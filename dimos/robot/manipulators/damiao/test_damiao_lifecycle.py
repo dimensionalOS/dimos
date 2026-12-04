@@ -49,7 +49,7 @@ ARMS = [
     ),
     pytest.param(
         DualOpenYamConnection,
-        {"left_can_port": "can0", "right_can_port": "can1"},
+        {"left_can_port": "can0", "right_can_port": "can1", "use_rl_policy": False},
         id="dual-openyam",
         marks=_LFS,
     ),

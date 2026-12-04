@@ -414,13 +414,13 @@ class TestJointTrajectoryTask:
 
     def test_status_snapshot_is_non_destructive(self, trajectory_task, simple_trajectory):
         trajectory_task.execute(simple_trajectory, trajectory_start_positions(simple_trajectory))
-        trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=10.0, dt=0.01))
+        trajectory_task.compute(CoordinatorState(joints=JointStateSnapshot(), t_now=10.0, dt=0.01))
 
         active = trajectory_task.get_status(10.25)
         assert active.state is TrajectoryState.EXECUTING
         assert active.progress == pytest.approx(0.25)
 
-        trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=11.5, dt=0.01))
+        trajectory_task.compute(CoordinatorState(joints=JointStateSnapshot(), t_now=11.5, dt=0.01))
         terminal = trajectory_task.get_status(11.5)
         assert terminal.state is TrajectoryState.COMPLETED
         assert terminal.progress == pytest.approx(1.0)
@@ -524,7 +524,9 @@ class TestJointTrajectoryTask:
         )
         assert trajectory_task.get_state() == TrajectoryState.IDLE
         assert (
-            trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=0.0, dt=0.01))
+            trajectory_task.compute(
+                CoordinatorState(joints=JointStateSnapshot(), t_now=0.0, dt=0.01)
+            )
             is None
         )
 
@@ -540,18 +542,24 @@ class TestJointTrajectoryTask:
             trajectory_task.execute(trajectory, trajectory_start_positions(trajectory)).status
             is TrajectoryExecutionStatus.ACCEPTED
         )
-        trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=10.0, dt=0.01))
-        output = trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=10.5, dt=0.01))
+        trajectory_task.compute(CoordinatorState(joints=JointStateSnapshot(), t_now=10.0, dt=0.01))
+        output = trajectory_task.compute(
+            CoordinatorState(joints=JointStateSnapshot(), t_now=10.5, dt=0.01)
+        )
         assert output is not None
         assert output.joint_names == ["arm/joint2"]
         assert output.positions == [pytest.approx(0.5)]
 
-        final = trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=11.5, dt=0.01))
+        final = trajectory_task.compute(
+            CoordinatorState(joints=JointStateSnapshot(), t_now=11.5, dt=0.01)
+        )
         assert final is not None
         assert final.joint_names == ["arm/joint2"]
         assert trajectory_task.get_state() == TrajectoryState.COMPLETED
         assert (
-            trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=12.0, dt=0.01))
+            trajectory_task.compute(
+                CoordinatorState(joints=JointStateSnapshot(), t_now=12.0, dt=0.01)
+            )
             is None
         )
 
@@ -578,13 +586,17 @@ class TestJointTrajectoryTask:
             trajectory_task.execute(second, trajectory_start_positions(second)).status
             is TrajectoryExecutionStatus.ACCEPTED
         )
-        trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=1.0, dt=0.01))
-        output = trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=1.5, dt=0.01))
+        trajectory_task.compute(CoordinatorState(joints=JointStateSnapshot(), t_now=1.0, dt=0.01))
+        output = trajectory_task.compute(
+            CoordinatorState(joints=JointStateSnapshot(), t_now=1.5, dt=0.01)
+        )
         assert output is not None
         assert output.joint_names == ["arm/joint1", "arm/joint3"]
         assert trajectory_task.cancel().status is TrajectoryCancellationStatus.CANCELLED
         assert (
-            trajectory_task.compute(CoordinatorState(joints=MagicMock(), t_now=2.0, dt=0.01))
+            trajectory_task.compute(
+                CoordinatorState(joints=JointStateSnapshot(), t_now=2.0, dt=0.01)
+            )
             is None
         )
         assert trajectory_task.reset() is True

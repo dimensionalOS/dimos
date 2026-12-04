@@ -112,7 +112,9 @@ def test_non_six_axis_history_advances_only_on_accepted_submissions():
         (1.03, 0.2, 0.3, "invalid policy feedback"),
         (0.1, 1.01, 0.3, "out-of-range planned reference"),
         (1.01, 0.2, 1.06, "out-of-range q_des"),
+        (-1.01, 0.2, -1.06, "out-of-range q_des"),
         (0.1, 0.2, float("nan"), "non-finite"),
+        (0.1, 0.2, float("inf"), "non-finite"),
     ],
 )
 def test_bad_sample_reference_or_action_never_submits(measured, goal, output, error):
@@ -131,3 +133,37 @@ def test_bad_sample_reference_or_action_never_submits(measured, goal, output, er
             tracker._step(JointGoal("session", 0, 1, (goal, 0.0)))
     finally:
         tracker.close()
+
+
+def test_policy_passes_through_q_des_within_tolerance_and_records_it_in_history():
+    observations = []
+    submitted = []
+    measured = (1.01, -1.01)
+
+    def actor(obs):
+        observations.append(obs.copy())
+        return np.array(
+            [[1.04, -1.04] if len(observations) == 1 else [0.8, -0.8]], dtype=np.float32
+        )
+
+    def submit(goal, sample, q_des):
+        submitted.append(q_des)
+        return True
+
+    tracker = PolicyTracker(
+        _config(),
+        lambda _: ArmSample(0.0, measured, (0.0, 0.0)),
+        submit,
+        lambda _: pytest.fail("unexpected policy failure"),
+        actor=actor,
+    )
+    try:
+        goal = JointGoal("recovery", 0, 1, (0.8, -0.8))
+        tracker._step(goal)
+        tracker._step(goal)
+    finally:
+        tracker.close()
+    assert submitted[0] == tuple(np.array([1.04, -1.04], dtype=np.float32).tolist())
+    assert submitted[1] == pytest.approx((0.8, -0.8))
+    assert observations[1][0, 14:16] == pytest.approx(measured)
+    np.testing.assert_array_equal(observations[1][0, 18:20], submitted[0])

@@ -26,6 +26,7 @@ import pytest_mock
 
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.String import String
 from dimos.teleop.webxr.body_tracking import BodyTrackingSnapshot
@@ -498,6 +499,84 @@ def test_zero_button_moves_every_group_to_zero(mocker: pytest_mock.MockerFixture
     manipulation.execute.assert_called_once_with(
         blocking=False, plan_id=manipulation.plan_to_joints.return_value.plan.plan_id
     )
+
+
+@pytest.mark.parametrize(
+    ("button", "grip", "moves"),
+    [
+        ("left_secondary", None, True),
+        ("left_secondary", "left_grip", False),
+        ("left_secondary", "right_grip", False),
+        ("right_secondary", None, False),  # B: recording toggle
+        ("right_primary", None, False),  # A: discard
+        ("left_primary", None, False),  # X: unbound
+    ],
+)
+def test_home_button_uses_both_presets_without_interfering_with_recording(
+    mocker: pytest_mock.MockerFixture, button: str, grip: str | None, moves: bool
+) -> None:
+    module = ArmTeleopModule(server_port=9443, home_button="Y")
+    manipulation = mocker.Mock()
+    targets = {
+        "left_manipulator": JointState(name=["left_joint"], position=[1.0]),
+        "right_manipulator": JointState(name=["right_joint"], position=[1.5]),
+    }
+    manipulation.get_state.return_value = SimpleNamespace(
+        groups={
+            name: SimpleNamespace(joint_presets={"home": state}) for name, state in targets.items()
+        }
+    )
+    module._manipulation = manipulation
+    thread = mocker.patch("dimos.teleop.webxr.extensions.threading.Thread")
+    buttons = Buttons()
+    setattr(buttons, button, True)
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            times = iter([0.0, 0.1, 0.2, 0.3])
+            patch.setattr("dimos.teleop.webxr.module.time.monotonic", lambda: next(times))
+            module._publish_buttons(buttons)
+            if grip is not None:
+                # Already blocks Home even if the grip hasn't been debounced yet.
+                setattr(buttons, grip, True)
+            module._publish_buttons(buttons)
+            if grip is not None:
+                setattr(buttons, grip, False)
+            module._publish_buttons(buttons)
+            module._publish_buttons(buttons)
+    finally:
+        module.stop()
+
+    manipulation.plan_to_joints.assert_not_called()
+    if not moves:
+        thread.assert_not_called()
+        return
+    thread.assert_called_once_with(target=module._move_to_home, daemon=True)
+    thread.return_value.start.assert_called_once()
+    thread.call_args.kwargs["target"]()
+    manipulation.plan_to_joints.assert_called_once_with(targets)
+    manipulation.execute.assert_called_once_with(
+        blocking=False, plan_id=manipulation.plan_to_joints.return_value.plan.plan_id
+    )
+
+
+def test_home_button_does_not_plan_a_partial_move(mocker: pytest_mock.MockerFixture) -> None:
+    module = ArmTeleopModule(home_button="Y")
+    manipulation = mocker.Mock()
+    manipulation.get_state.return_value = SimpleNamespace(
+        groups={
+            "left_manipulator": SimpleNamespace(
+                joint_presets={"home": JointState(name=["left_joint"], position=[1.0])}
+            ),
+            "right_manipulator": SimpleNamespace(joint_presets={}),
+        }
+    )
+    module._manipulation = manipulation
+    try:
+        module._move_to_home()
+        manipulation.plan_to_joints.assert_not_called()
+        manipulation.execute.assert_not_called()
+    finally:
+        module.stop()
 
 
 def test_go2_stale_input_publishes_zero_velocity(mocker: pytest_mock.MockerFixture) -> None:

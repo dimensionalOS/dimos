@@ -760,9 +760,14 @@ class PoseTargetIKTask(BaseControlTask):
             if not all(math.isfinite(q) for q in measured_state.position):
                 return None
             hold_positions = [
-                max(lo, min(q, hi))
-                for q, (lo, hi) in zip(
-                    measured_state.position, self._direct_hold_bounds, strict=True
+                state.joints.bound_position_command(name, q)
+                if name in state.joints.joint_position_limits
+                else max(lo, min(q, hi))
+                for name, q, (lo, hi) in zip(
+                    self._joint_names,
+                    measured_state.position,
+                    self._direct_hold_bounds,
+                    strict=True,
                 )
             ]
             hold = self._position_output(hold_positions, snapshot)

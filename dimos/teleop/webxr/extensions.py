@@ -170,11 +170,33 @@ class ArmTeleopModule(WebXRTeleopModule):
     def stop(self) -> None:
         super().stop()
 
-    def _on_buttons_pressed(self, pressed: Buttons) -> None:
-        """Move to the zero joint pose, off the control loop, when zero_button is pressed."""
+    def _on_buttons_pressed(self, pressed: Buttons, held: Buttons) -> None:
+        home_button = self.config.home_button
+        if home_button is not None and getattr(
+            pressed, BUTTON_ALIASES.get(home_button, home_button)
+        ):
+            if not (held.left_grip or held.right_grip):
+                threading.Thread(target=self._move_to_home, daemon=True).start()
+
         button = self.config.zero_button
         if button is not None and getattr(pressed, BUTTON_ALIASES.get(button, button)):
             threading.Thread(target=self._move_to_zero, daemon=True).start()
+
+    def _move_to_home(self) -> None:
+        if (manipulation := self._manipulation) is None:
+            return
+        targets = {}
+        for group_id, group in manipulation.get_state().groups.items():
+            home = group.joint_presets.get("home")
+            if home is None:
+                logger.warning("Cannot move to Home: missing joint preset", group=group_id)
+                return
+            targets[group_id] = home
+        if not targets:
+            return
+        plan = manipulation.plan_to_joints(targets)
+        if plan.succeeded and plan.plan is not None:
+            manipulation.execute(blocking=False, plan_id=plan.plan.plan_id)
 
     def _move_to_zero(self) -> None:
         if self._manipulation is None:

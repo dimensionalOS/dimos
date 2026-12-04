@@ -348,14 +348,10 @@ registry, since a subclass can declare ports the registry never sees. A missing
 port fails `add_task()` with the annotation to add, before any route registers.
 
 `TaskConfig.stream_bind` remaps a card input per instance, so two tasks of the
-same type can read different ports (task-level remapping, ROS sense). The
-dual-arm teleop coordinator declares `left_cartesian` / `right_cartesian` and
-binds each arm's `teleop_ik` task to its side:
-
-```python
-TaskConfig(name="teleop_xarm", type="teleop_ik",
-           stream_bind={"cartesian_command": "left_cartesian"})
-```
+same type can read different ports (task-level remapping, ROS sense). Use
+`None` to disable a card input for one instance. For example, the left task in
+dual-arm WebXR teleop disables `right_cartesian_command`; it still receives
+`left_cartesian_command` and the shared `teleop_buttons` broadcast.
 
 ## Joint State Views
 

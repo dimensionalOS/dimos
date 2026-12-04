@@ -264,5 +264,7 @@ class PolicyTracker:
         q_des = tuple(output[0].tolist())
         if not bounded(q_des, cfg.joint_bounds, tolerance=cfg.q_des_limit_tolerance):
             raise ValueError(f"non-finite or out-of-range q_des: {q_des}")
+        # The MIT PD setpoint can sit past a travel limit to generate torque.
+        # Reject implausible outputs above, but submit and remember the raw setpoint.
         if self._submit(goal, sample, q_des):
             self._history_session, self._history, self._previous = history_session, history, q_des

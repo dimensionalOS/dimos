@@ -86,7 +86,7 @@ class CollectionProfile(BaseConfig):
             action={
                 key: FeatureSpec(**feature.model_dump()) for key, feature in self.actions.items()
             },
-            sync=SyncConfig(anchor=anchor, rate_hz=DEFAULT_FPS, tolerance_ms=20),
+            sync=SyncConfig(anchor=anchor, rate_hz=DEFAULT_FPS, tolerance_ms=50.0),
         )
 
     def dataprep_config(self, *, source: str = "", output: OutputConfig) -> DataPrepConfig:
