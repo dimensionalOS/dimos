@@ -38,6 +38,10 @@ impl PointField {
     pub const FLOAT64: u8 = 8;
 }
 
+// An xyz point is three float32s, packed.
+const FLOAT32_BYTES: u32 = std::mem::size_of::<f32>() as u32;
+const XYZ_POINT_BYTES: u32 = 3 * FLOAT32_BYTES;
+
 /// A point cloud laid out as sensor_msgs/PointCloud2, without the header.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PointCloud {
@@ -67,10 +71,14 @@ impl PointCloud {
         PointCloud {
             height: 1,
             width,
-            fields: vec![field("x", 0), field("y", 4), field("z", 8)],
+            fields: vec![
+                field("x", 0),
+                field("y", FLOAT32_BYTES),
+                field("z", 2 * FLOAT32_BYTES),
+            ],
             is_bigendian: false,
-            point_step: 12,
-            row_step: width.saturating_mul(12),
+            point_step: XYZ_POINT_BYTES,
+            row_step: width.saturating_mul(XYZ_POINT_BYTES),
             data: points
                 .iter()
                 .flatten()

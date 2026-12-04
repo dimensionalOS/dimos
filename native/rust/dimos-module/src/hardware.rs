@@ -17,7 +17,6 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -159,10 +158,10 @@ async fn provide_files(
     mut request: Input<String>,
     response: Output<File>,
 ) {
-    let ready: Arc<AtomicBool> = Arc::default();
+    // Set once the files are built, which is when requests start being answered.
     let files: Arc<std::sync::OnceLock<HardwareFiles>> = Arc::default();
     let build = {
-        let (ready, files) = (Arc::clone(&ready), Arc::clone(&files));
+        let files = Arc::clone(&files);
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             if check_usd_skeleton {
                 let problems = hardware.skeleton_problems().map_err(|e| e.to_string())?;
@@ -174,9 +173,9 @@ async fn provide_files(
                 }
             }
             let built = hardware.files().map_err(|e| e.to_string())?;
-            let _ = files.set(built);
-            ready.store(true, Ordering::Release);
-            Ok(())
+            files
+                .set(built)
+                .map_err(|_| "the hardware files were built twice".to_string())
         })
     };
     let announce = {
@@ -185,7 +184,7 @@ async fn provide_files(
         async move {
             match build.await {
                 Ok(Ok(())) => {
-                    let (uri, data) = files.get().expect("set before ready").announcement();
+                    let (uri, data) = files.get().expect("set by the build").announcement();
                     let file = File {
                         ts: now_secs(),
                         uri: uri.to_string(),
@@ -202,10 +201,10 @@ async fn provide_files(
     };
     let serve = async {
         while let Some(uri) = request.recv().await {
-            if !ready.load(Ordering::Acquire) {
+            let Some(files) = files.get() else {
                 continue;
-            }
-            let data = files.get().expect("set before ready").reply(&uri);
+            };
+            let data = files.reply(&uri);
             if let Err(e) = response
                 .publish(&File {
                     ts: now_secs(),

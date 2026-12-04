@@ -37,7 +37,7 @@ pub use module::{
     run, Builder, Input, Io, Module, ModuleConfig, ModuleKind, NativeConfig, NoConfig, Output,
 };
 pub use tf::{Frames, Lookup, Tf, Transform};
-pub use transport::Transport;
+pub use transport::{ModuleTransport, Transport};
 pub use workers::worker_pool;
 pub use zenoh::ZenohTransport;
 

@@ -360,13 +360,10 @@ async fn a_namespace_outside_the_base_is_refused_without_subscribing_anything() 
     // The asker re-asks every reask_interval, so it may have asked more than once by now.
     let published_now =
         |transport: &Loopback| transport.published.lock().expect("unpoisoned").clone();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while published_now(&transport).is_empty() {
-            transport.publish_happened.notified().await;
-        }
-    })
-    .await
-    .expect("the asker publishes a request");
+    // Notify keeps a wake that lands before the wait, so this ends on the first publish.
+    while published_now(&transport).is_empty() {
+        transport.publish_happened.notified().await;
+    }
     let published = published_now(&transport);
     assert!(
         published

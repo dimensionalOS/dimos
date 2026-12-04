@@ -24,9 +24,8 @@
     )
 )]
 
+mod body;
 mod cloud;
-#[allow(clippy::module_inception)]
-mod mask;
 mod shape;
 mod transform;
 mod usd;
@@ -34,11 +33,11 @@ mod usd;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub use body::{BodyMask, JointHistory};
 pub use cloud::{
     cloud_labels, cloud_labels_into, mask_cloud, mask_cloud_with_labels, Mode, PointCloud,
     PointField,
 };
-pub use mask::{BodyMask, JointHistory};
 pub use shape::Shape;
 pub use transform::Transform;
 

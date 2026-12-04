@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Microseconds per 20,000-point cloud around the M20 at its default joint pose, in both modes. Run: `cargo run --release --features usd --example usd_mask_bench`
+//! Microseconds per cloud around the M20 at its default joint pose, in both modes. Run: `cargo run --release --features usd --example usd_mask_bench -- <points> <rounds> <padding_m>` (e.g. `20000 500 0.02`)
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -22,8 +22,28 @@ use dimos_module::usd::mask::{
 };
 
 const M20: &str = include_str!("../tests/fixtures/usd/m20.usda");
-const POINTS: usize = 20_000;
-const ROUNDS: usize = 500;
+
+/// What to time, from the command line: points per cloud, timed rounds, and the body's padding in meters.
+struct Args {
+    points: usize,
+    rounds: usize,
+    padding_m: f64,
+}
+
+fn args() -> Result<Args, String> {
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    let [points, rounds, padding_m] = given.as_slice() else {
+        return Err("usage: usd_mask_bench <points> <rounds> <padding_m>".to_string());
+    };
+    let number = |name: &str, text: &str| format!("{name} must be a number, not {text:?}");
+    Ok(Args {
+        points: points.parse().map_err(|_| number("points", points))?,
+        rounds: rounds.parse().map_err(|_| number("rounds", rounds))?,
+        padding_m: padding_m
+            .parse()
+            .map_err(|_| number("padding_m", padding_m))?,
+    })
+}
 
 /// xorshift64*, in [-1, 1)
 fn uniform(state: &mut u64) -> f32 {
@@ -34,11 +54,12 @@ fn uniform(state: &mut u64) -> f32 {
     bits as f32 / (1u64 << 23) as f32 - 1.0
 }
 
-fn time(what: &str, mut run: impl FnMut() -> usize) {
-    for _ in 0..20 {
+fn time(what: &str, rounds: usize, mut run: impl FnMut() -> usize) {
+    // A tenth of the rounds again, untimed, to warm caches and the allocator first.
+    for _ in 0..rounds / 10 {
         black_box(run());
     }
-    let mut per_cloud: Vec<f64> = (0..ROUNDS)
+    let mut per_cloud: Vec<f64> = (0..rounds)
         .map(|_| {
             let start = Instant::now();
             black_box(run());
@@ -60,17 +81,22 @@ fn time(what: &str, mut run: impl FnMut() -> usize) {
     );
 }
 
-fn main() -> Result<(), dimos_module::usd::mask::Error> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Args {
+        points: point_count,
+        rounds,
+        padding_m,
+    } = args()?;
     let body = Body::from_usd(
         M20,
         &Options {
-            padding_m: 0.02,
+            padding_m,
             links: None,
         },
     )?;
     let mut seed = 0x9E37_79B9_7F4A_7C15;
     // half the points within 1 m of the body (many on it), half out to 10 m like a lidar sweep
-    let points: Vec<[f32; 3]> = (0..POINTS)
+    let points: Vec<[f32; 3]> = (0..point_count)
         .map(|i| {
             let reach = if i % 2 == 0 { 1.0 } else { 10.0 };
             [
@@ -87,21 +113,21 @@ fn main() -> Result<(), dimos_module::usd::mask::Error> {
         .filter(|l| **l != 0)
         .count();
     println!(
-        "{} shapes on {} links, {POINTS} points, {on_body} on the body",
+        "{} shapes on {} links, {point_count} points, {on_body} on the body",
         body.shape_count(),
         body.label_names().len()
     );
-    time("pose (per cloud)", || {
+    time("pose (per cloud)", rounds, || {
         body.pose(|_| Some(0.0), &Transform::IDENTITY)
             .map_or(0, |p| p.label_names().len())
     });
-    time("mask_cloud Filter", || {
+    time("mask_cloud Filter", rounds, || {
         mask_cloud(&posed, &cloud, Mode::Filter).map_or(0, |c| c.data.len())
     });
-    time("mask_cloud Label", || {
+    time("mask_cloud Label", rounds, || {
         mask_cloud(&posed, &cloud, Mode::Label).map_or(0, |c| c.data.len())
     });
-    time("cloud_labels", || {
+    time("cloud_labels", rounds, || {
         cloud_labels(&posed, &cloud).map_or(0, |l| l.len())
     });
     Ok(())

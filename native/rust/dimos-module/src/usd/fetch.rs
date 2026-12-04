@@ -288,8 +288,9 @@ impl<T: Transport> HardwareUsds<T> {
         let owner = namespace.to_string();
         let on_reply = move |bytes: &[u8]| {
             if let Some(file) = wire::decode_file(bytes) {
-                // Only fails once the fetcher is gone, when nothing wants the reply.
-                let _ = replies.send((owner.clone(), file));
+                if replies.send((owner.clone(), file)).is_err() {
+                    tracing::debug!(namespace = %owner, "a reply arrived after the fetcher was dropped");
+                }
             }
         };
         self.transport
@@ -482,8 +483,14 @@ async fn ask<T: Transport>(
             }
         }
         match reask_interval {
+            // Either a wake or the interval passing means: ask again.
             Some(interval) => {
-                let _ = tokio::time::timeout(interval, ask_now.notified()).await;
+                if tokio::time::timeout(interval, ask_now.notified())
+                    .await
+                    .is_err()
+                {
+                    tracing::trace!(namespace, "re-asking after reask_interval");
+                }
             }
             None => ask_now.notified().await,
         }

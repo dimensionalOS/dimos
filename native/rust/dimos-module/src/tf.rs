@@ -29,7 +29,7 @@ use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion, Vector3};
 use serde::Deserialize;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::module::Route;
 use crate::time::now_secs;
@@ -711,8 +711,9 @@ impl Route for TfRoute {
             return;
         };
         if let Some(updates) = self.updates.get() {
-            // A closed channel means the module is stopping.
-            let _ = updates.send_blocking(received);
+            if updates.send_blocking(received).is_err() {
+                debug!(topic = %self.topic, "tf handler closed, the module is stopping");
+            }
         }
     }
 
@@ -1025,17 +1026,20 @@ mod tests {
     async fn within_is_woken_by_a_transform_dispatched_through_the_route() {
         let (tx, _rx) = mpsc::channel(8);
         let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            route.dispatch(&stamped_message("a", "b", 5.0, 1.0));
-        });
-        let t = tf
+        let waiter = tf
             .lookup("a", "b")
             .at(5.0)
             .tolerance(0.1)
-            .within(Duration::from_secs(30))
-            .await
-            .expect("route dispatch woke the waiter");
+            .within(Duration::from_secs(30));
+        tokio::pin!(waiter);
+        // Polled once so the waiter is parked on the graph before the dispatch lands.
+        tokio::select! {
+            biased;
+            _ = &mut waiter => panic!("resolved before anything was dispatched"),
+            _ = std::future::ready(()) => {}
+        }
+        route.dispatch(&stamped_message("a", "b", 5.0, 1.0));
+        let t = waiter.await.expect("route dispatch woke the waiter");
         assert!((t.translation().x - 1.0).abs() < 1e-9);
     }
 
@@ -1497,7 +1501,7 @@ mod tests {
     #[should_panic(expected = "undeclared tf frame \"map\"")]
     fn a_checked_tf_refuses_a_lookup_of_an_undeclared_frame() {
         let (tf, _rx) = checked_tf(false);
-        let _ = tf.get_latest("map", "go2/base_link");
+        tf.get_latest("map", "go2/base_link");
     }
 
     #[tokio::test]

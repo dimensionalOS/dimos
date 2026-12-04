@@ -58,3 +58,55 @@ pub trait Transport: Send + Sync + 'static {
     /// without per-topic QoS ignore it.
     fn set_publisher_qos(&self, _qos: &serde_json::Value) {}
 }
+
+type BoxedIo<'a> = std::pin::Pin<Box<dyn Future<Output = io::Result<()>> + Send + 'a>>;
+
+// The object-safe face of a Transport, so a handle can hold whichever one the module runs on.
+trait ErasedTransport: Send + Sync {
+    fn publish<'a>(&'a self, channel: &'a str, data: Vec<u8>) -> BoxedIo<'a>;
+    fn subscribe<'a>(&'a self, channel: &'a str, on_msg: Dispatch) -> BoxedIo<'a>;
+}
+
+impl<T: Transport> ErasedTransport for T {
+    fn publish<'a>(&'a self, channel: &'a str, data: Vec<u8>) -> BoxedIo<'a> {
+        Box::pin(Transport::publish(self, channel, data))
+    }
+
+    fn subscribe<'a>(&'a self, channel: &'a str, on_msg: Dispatch) -> BoxedIo<'a> {
+        Box::pin(Transport::subscribe(self, channel, on_msg))
+    }
+}
+
+/// The transport the module runs on, handed out at build time and connected before `setup`; until then each call is a `NotConnected` error.
+#[derive(Clone, Default)]
+pub struct ModuleTransport {
+    running: Arc<std::sync::OnceLock<Arc<dyn ErasedTransport>>>,
+}
+
+impl ModuleTransport {
+    /// Connect every clone of this handle to `transport`; only the first call takes effect.
+    pub(crate) fn connect<T: Transport>(&self, transport: Arc<T>) {
+        if self.running.set(transport).is_err() {
+            tracing::warn!("the module's transport was already connected; keeping the first");
+        }
+    }
+
+    fn running(&self) -> io::Result<&Arc<dyn ErasedTransport>> {
+        self.running.get().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotConnected,
+                "the module's transport is connected only after build, before setup",
+            )
+        })
+    }
+}
+
+impl Transport for ModuleTransport {
+    async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
+        self.running()?.publish(channel, data).await
+    }
+
+    async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {
+        self.running()?.subscribe(channel, on_msg).await
+    }
+}
