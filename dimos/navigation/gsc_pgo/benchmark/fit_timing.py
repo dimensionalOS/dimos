@@ -18,7 +18,8 @@ Fit runs: deterministic, on the timing file being refit. A fast-mode run's job m
 a median 0.025 of their estimate, a deterministic run's at 0.37), and each estimate governs deterministic jobs.
 
 The solve's shape (its powers on keyframes, closures, rejected, GNC rounds) is a least-squares fit of every measured solve
-on the logs of the estimate's inputs, as the look-alike count's shape is; then the same rule as every LET.
+on the logs of the estimate's inputs, as the look-alike count's shape is, and the closure-free solve's (its power on
+keyframes) the same way on the solves without closures; then the same rule as every LET.
 Rule, per LET (fast_match, look_alike_count, verification, solve, merge, pressure, zip): the coefficients the runs used,
 times the smallest scale under which the fit runs' jobs together overshoot at most once per run. A job overshoots
 when its measured scans exceed scale x its estimate (stricter than the code's test, which allows up to the
@@ -85,6 +86,8 @@ GROUPS = {
 COUNT = "look_alike_count"
 # the solve shape's parameters: its scale and its powers on keyframes, closures, rejected, GNC rounds
 SOLVE_SHAPE_PARAMETERS = 5
+# the closure-free solve shape's parameters: its scale and its power on keyframes
+CLOSURE_FREE_SHAPE_PARAMETERS = 2
 
 
 def scale_for(ratios: list[float], allowed: int) -> float:
@@ -193,6 +196,13 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict[str, Any]]]:
     return {name: recs for name, recs in runs.items() if recs}
 
 
+def closure_free_estimate(c: dict[str, float], i: dict[str, float]) -> float:
+    return float(
+        c["solve_closure_free_scans_scale"]
+        * i["keyframes"] ** c["solve_closure_free_keyframe_power"]
+    )
+
+
 def solve_estimate(c: dict[str, float], i: dict[str, float]) -> float:
     return float(
         c["solve_scans_scale"]
@@ -260,6 +270,27 @@ def main() -> None:
             *_,
         ) = np.linalg.lstsq(X, np.log([r["measured_scans"] for r in solves]), rcond=None)
         old["solve_scans_scale"] = math.exp(ln_scale)
+    # the closure-free solve's shape the same way: log measured scans on log keyframes
+    closure_free = [
+        r
+        for r in every
+        if r["job"] == "solve"
+        and not r["inputs"].get("closures")
+        and "keyframes" in r["inputs"]
+        and r["measured_scans"] > 0
+    ]
+    X_free = np.array([[1.0, math.log(r["inputs"]["keyframes"])] for r in closure_free]).reshape(
+        -1, CLOSURE_FREE_SHAPE_PARAMETERS
+    )
+    free_shape_fit = (
+        len(closure_free) > CLOSURE_FREE_SHAPE_PARAMETERS
+        and np.linalg.matrix_rank(X_free) == CLOSURE_FREE_SHAPE_PARAMETERS
+    )
+    if free_shape_fit:
+        (ln_free_scale, old["solve_closure_free_keyframe_power"]), *_ = np.linalg.lstsq(
+            X_free, np.log([r["measured_scans"] for r in closure_free]), rcond=None
+        )
+        old["solve_closure_free_scans_scale"] = math.exp(ln_free_scale)
 
     def ratio(r: dict[str, Any]) -> float:
         i = r["inputs"]
@@ -267,6 +298,8 @@ def main() -> None:
             charge = per_candidate * i["scored"] + per_check * i["place_checks"]
         elif r["job"] == "solve" and i.get("closures") and "keyframes" in i:
             charge = solve_estimate(old, i)
+        elif r["job"] == "solve" and "keyframes" in i:
+            charge = closure_free_estimate(old, i)
         else:
             charge = r["estimate_scans"]
         return r["measured_scans"] / charge if charge > 0 else math.nan
@@ -300,6 +333,11 @@ def main() -> None:
             f"solve shape (scans): {old['solve_scans_scale']:.3e} x keyframes^{old['solve_keyframe_power']:.3f}"
             f" x (1+closures)^{old['solve_closure_power']:.3f} x (1+rejected)^{old['solve_rejected_power']:.3f}"
             f" x (1+rounds)^{old['solve_rounds_power']:.3f}, from {len(solves)} solves (before the scale below)"
+        )
+    if free_shape_fit:
+        print(
+            f"closure-free solve shape (scans): {old['solve_closure_free_scans_scale']:.3e} x keyframes^"
+            f"{old['solve_closure_free_keyframe_power']:.3f}, from {len(closure_free)} solves (before the scale below)"
         )
     if not shape_fit and solves:
         print(

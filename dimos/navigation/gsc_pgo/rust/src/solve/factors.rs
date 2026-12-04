@@ -142,12 +142,15 @@ impl GscPgo {
             })
             .collect()
     }
-    /// The keyframe nearest `time` (the newest for a time after it); None before the first keyframe.
+    /// The keyframe nearest `time`: the first for a time before it, the newest for a time after it; None without keyframes.
     pub(crate) fn nearest_keyframe(&self, time: f64) -> Option<usize> {
         let n = self.key_poses.len();
         let time_of = |k: usize| self.key_poses.fixed(k).time;
-        if n == 0 || time < time_of(0) {
+        if n == 0 {
             return None;
+        }
+        if time < time_of(0) {
+            return Some(0);
         }
         // the first keyframe at or after `time` (keyframe times rise), a binary search
         let (mut lo, mut hi) = (0, n);
@@ -200,19 +203,32 @@ impl GscPgo {
     }
     /// The raw odometry pose (rotation, translation) at `time`, interpolated between the scans around it; None outside them.
     pub(crate) fn odometry_at(&self, time: f64) -> Option<(Mat3, Vec3)> {
-        // the keyframe at or before `time`, its scans, and the next keyframe's scan
-        let segment = self
+        // the keyframe at or before `time`, its scans, and the next keyframe's scan; before the first, the scans before it
+        let scans: Vec<_> = match self
             .scan_odometry
             .partition_point(|scans| scans[0].0 <= time)
-            .checked_sub(1)?;
-        let next = self.scan_odometry.get(segment + 1).map(|scans| &scans[0]);
-        let scans: Vec<_> = self.scan_odometry[segment].iter().chain(next).collect();
+            .checked_sub(1)
+        {
+            Some(segment) => {
+                let next = self.scan_odometry.get(segment + 1).map(|scans| &scans[0]);
+                self.scan_odometry[segment].iter().chain(next).collect()
+            }
+            None => {
+                let first = self.scan_odometry.first().map(|scans| &scans[0]);
+                self.scan_odometry_before_first
+                    .iter()
+                    .chain(first)
+                    .collect()
+            }
+        };
         let after = scans.partition_point(|scan| scan.0 < time);
         let &&(after_time, after_rotation, after_translation) = scans.get(after)?;
-        if after == 0 || after_time == time {
+        if after_time == time {
             return Some((after_rotation, after_translation));
         }
-        let &(before_time, before_rotation, before_translation) = scans[after - 1];
+        // before every scan: no odometry to carry it
+        let before = after.checked_sub(1)?;
+        let &(before_time, before_rotation, before_translation) = scans[before];
         let share = (time - before_time) / (after_time - before_time);
         Some((
             mat3::slerp(&before_rotation, &after_rotation, share),
@@ -222,7 +238,7 @@ impl GscPgo {
             }),
         ))
     }
-    /// The raw odometry from `time`'s nearest keyframe to `time` (`KeyframeGap`); None before the first keyframe or after the newest scan.
+    /// The raw odometry from `time`'s nearest keyframe to `time` (`KeyframeGap`); None outside the scans seen.
     pub(crate) fn keyframe_gap(&self, time: f64) -> Option<KeyframeGap> {
         let keyframe = self.nearest_keyframe(time)?;
         // every scan from the first keyframe on is in `scan_odometry`: only a time newer than the newest scan finds none
@@ -321,7 +337,11 @@ impl GscPgo {
                         rotation,
                         position,
                         information,
-                        inlier_probability,
+                        // unset: the config's `landmark_inlier_probability`
+                        inlier_probability: crate::solve::landmarks::inlier_probability_or(
+                            inlier_probability,
+                            self.config.landmark_inlier_probability,
+                        ),
                     })
                 },
             )
@@ -362,7 +382,7 @@ impl GscPgo {
         &self,
         sightings: &[LandmarkSighting],
     ) -> std::collections::BTreeMap<usize, String> {
-        let default_probability = self.config.closure_gnc_inlier_probability;
+        let default_probability = self.config.landmark_inlier_probability;
         // each sighting where it puts its landmark on the current map, that position's covariance, its inlier probability
         let mut placed: Vec<PlacedLandmark> = sightings
             .iter()
@@ -1015,6 +1035,20 @@ mod tests {
             error < 0.5,
             "newest keyframe {error} m off, the odometry 80 m"
         );
+    }
+
+    /// Scans before the first keyframe carry odometry for a time before it; before every scan there is none.
+    #[test]
+    fn odometry_before_the_first_keyframe_comes_from_the_scans_before_it() {
+        let mut pgo = GscPgo::new(Config::default());
+        pgo.scan_odometry_before_first = vec![
+            (1.0, mat3::identity(), [0.0, 0.0, 0.0]),
+            (2.0, mat3::identity(), [1.0, 0.0, 0.0]),
+        ];
+        pgo.scan_odometry = vec![vec![(3.0, mat3::identity(), [3.0, 0.0, 0.0])]];
+        assert_eq!(pgo.odometry_at(1.5).map(|o| o.1), Some([0.5, 0.0, 0.0]));
+        assert_eq!(pgo.odometry_at(2.5).map(|o| o.1), Some([2.0, 0.0, 0.0]));
+        assert!(pgo.odometry_at(0.5).is_none());
     }
 
     /// Republishing sighting 3 replaces its factor: one sighting of the landmark in the solve, at the newer position.
