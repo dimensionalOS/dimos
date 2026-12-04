@@ -13,7 +13,10 @@ dimos-lcm = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "
 dimos-module-macros = { version = "=0.1.0", path = "../dimos-module-macros" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 nalgebra = "0.35.0"
+openusd = { version = "0.9", optional = true }
+openusd-schemas = { version = "0.9", default-features = false, features = ["geom", "physics", "skel"], optional = true }
 rayon = "1"
+sha2 = { version = "0.10", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-std", "io-util"] }
 serde = { version = "1", features = ["derive"] }
 # Without preserve_order a Value::Object is a BTreeMap, so parsing the stdin line
@@ -25,9 +28,33 @@ url = "2"
 validator = { version = "0.21", features = ["derive"] }
 zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tcp", "unstable", "shared-memory"] }
 
+[features]
+# USD support: compose HardwareModule USDs fetched over a transport, and mask a robot's body out of point clouds.
+usd = ["dep:openusd", "dep:openusd-schemas", "dep:sha2"]
+
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 tracing-test = "0.2"
 
 [[example]]
 name = "transport_bench"
+
+[[example]]
+name = "usd_mask_bench"
+required-features = ["usd"]
+
+[[test]]
+name = "usd_compose"
+required-features = ["usd"]
+
+[[test]]
+name = "usd_fetch"
+required-features = ["usd"]
+
+[[test]]
+name = "usd_mask"
+required-features = ["usd"]
+
+[[test]]
+name = "usd_mask_m20"
+required-features = ["usd"]

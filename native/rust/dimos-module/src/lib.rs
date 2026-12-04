@@ -24,6 +24,8 @@ pub mod pointcloud;
 pub mod tf;
 pub mod time;
 pub mod transport;
+#[cfg(feature = "usd")]
+pub mod usd;
 pub mod workers;
 pub mod zenoh;
 

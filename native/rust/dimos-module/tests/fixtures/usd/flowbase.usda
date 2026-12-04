@@ -1,0 +1,17 @@
+#usda 1.0
+(
+    defaultPrim = "Flowbase"
+)
+
+def Xform "Flowbase" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+)
+{
+    def Cylinder "collision" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double height = 0.2
+        double radius = 0.3
+    }
+}

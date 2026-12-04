@@ -1,0 +1,671 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The live fetcher: one request/response pair per namespace over any [`Transport`], recomposed whenever a part's USD changes.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use openusd::sdf::Data;
+use tokio::sync::{mpsc, watch, Notify};
+use tokio::task::JoinHandle;
+
+use crate::transport::Transport;
+use crate::usd::compose::{compose_parsed, is_strictly_under, Mounted};
+use crate::usd::wire::{self, HardwareFileChannels};
+use crate::usd::{layers, ComposeError};
+
+/// Why a namespace or the fetcher itself was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchError {
+    /// The namespace is not `/`-separated prim names (no leading or trailing `/`, no empty segment).
+    InvalidNamespace {
+        namespace: String,
+        reason: &'static str,
+    },
+    /// The namespace is not at or below the base namespace, so nothing was subscribed for it.
+    OutsideBase { namespace: String, base: String },
+    /// The fetcher spawns tasks, so it must be built inside a tokio runtime.
+    NoRuntime,
+    /// The transport refused a subscription.
+    Transport(String),
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FetchError::InvalidNamespace { namespace, reason } => {
+                write!(f, "namespace {namespace:?} is invalid: {reason}")
+            }
+            FetchError::OutsideBase { namespace, base } => {
+                write!(
+                    f,
+                    "namespace {namespace:?} is not at or below the base namespace {base:?}"
+                )
+            }
+            FetchError::NoRuntime => write!(f, "HardwareUsds must be built inside a tokio runtime"),
+            FetchError::Transport(message) => write!(f, "transport: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for FetchError {}
+
+/// Refuse a namespace that is not `/`-separated non-empty segments (the empty namespace is the top level).
+pub fn check_namespace(namespace: &str) -> Result<(), FetchError> {
+    let invalid = |reason| {
+        Err(FetchError::InvalidNamespace {
+            namespace: namespace.to_string(),
+            reason,
+        })
+    };
+    if namespace.is_empty() {
+        return Ok(());
+    }
+    if namespace.starts_with('/') || namespace.ends_with('/') {
+        return invalid("it starts or ends with '/'");
+    }
+    for segment in namespace.split('/') {
+        let mut chars = segment.chars();
+        let Some(first) = chars.next() else {
+            return invalid("it has an empty segment");
+        };
+        if !(first.is_ascii_alphabetic() || first == '_')
+            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return invalid("each segment must be a prim name ([A-Za-z_][A-Za-z0-9_]*)");
+        }
+    }
+    Ok(())
+}
+
+/// The namespaces a tf frame could be a module's frame in, innermost first: `a/b/link` is `a/b`, `a`, then "".
+pub fn frame_namespaces(frame: &str) -> Vec<String> {
+    let segments: Vec<&str> = frame
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    let mut namespaces: Vec<String> = (1..segments.len())
+        .rev()
+        .map(|count| segments[..count].join("/"))
+        .collect();
+    namespaces.push(String::new());
+    namespaces
+}
+
+/// How the fetcher asks.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Ask again for what a namespace still owes this often; None asks only when a namespace is added or its USD arrives.
+    pub reask_interval: Option<Duration>,
+    /// The uris a module's USD is asked under, all at once; the first non-empty answer is its USD.
+    pub usd_uris: Vec<String>,
+    /// Also fetch every file the USD references (meshes, nested layers); off, only the layer is fetched.
+    pub fetch_referenced_files: bool,
+    /// The unmounted part; None: the one answered namespace with no other answered namespace above it.
+    pub root_namespace: Option<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            reask_interval: None,
+            usd_uris: vec![wire::HARDWARE_USD.to_string()],
+            fetch_referenced_files: false,
+            root_namespace: None,
+        }
+    }
+}
+
+/// What `add_namespace` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Added {
+    /// The namespace is new: its response channel is subscribed and it is being asked.
+    New,
+    /// The namespace was added before; nothing was done.
+    Known,
+}
+
+/// A namespace that is not fully in the composition yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waiting {
+    /// Its module has not sent its USD.
+    Usd { namespace: String },
+    /// Its USD is here but no composed part offers its mount frame (its namespace) yet.
+    Mount { namespace: String },
+    /// Referenced files not received yet (only with `fetch_referenced_files`).
+    Files {
+        namespace: String,
+        uris: Vec<String>,
+    },
+}
+
+/// The current composed USD and the generation it is (bumped whenever the USDA changes).
+#[derive(Debug, Clone)]
+pub struct Composed {
+    pub generation: u64,
+    pub usda: Arc<str>,
+    pub root: String,
+    pub mounted: Vec<Mounted>,
+}
+
+#[derive(Debug, Clone)]
+enum FileState {
+    Asked,
+    Received(Arc<[u8]>),
+    /// The module answered with nothing: it does not provide this file.
+    Missing,
+}
+
+#[derive(Default)]
+struct Part {
+    /// The USD as served, and the uri it came under.
+    usd: Option<(String, Arc<[u8]>)>,
+    parsed: Option<Data>,
+    parse_error: Option<ComposeError>,
+    files: BTreeMap<String, FileState>,
+    /// Wakes this namespace's asker: its USD arrived (so its files are owed) or its module announced itself again.
+    ask_now: Arc<Notify>,
+}
+
+#[derive(Default)]
+struct State {
+    parts: BTreeMap<String, Part>,
+    composed: Option<Arc<Composed>>,
+    compose_error: Option<ComposeError>,
+    generation: u64,
+}
+
+struct Shared {
+    options: Options,
+    state: Mutex<State>,
+    changes: watch::Sender<u64>,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        // A panic holding the lock leaves plain data behind, still usable.
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The uris `namespace` still has to be asked for.
+    fn wanted(&self, namespace: &str) -> Vec<String> {
+        let state = self.state();
+        let Some(part) = state.parts.get(namespace) else {
+            return Vec::new();
+        };
+        if part.usd.is_none() {
+            return self.options.usd_uris.clone();
+        }
+        part.files
+            .iter()
+            .filter(|(_, file)| matches!(file, FileState::Asked))
+            .map(|(uri, _)| uri.clone())
+            .collect()
+    }
+}
+
+/// Every HardwareModule USD at or below a base namespace, fetched over a [`Transport`] and composed into one.
+pub struct HardwareUsds<T: Transport> {
+    transport: Arc<T>,
+    channels: HardwareFileChannels,
+    base_namespace: String,
+    shared: Arc<Shared>,
+    askers: tokio::sync::Mutex<BTreeMap<String, JoinHandle<()>>>,
+    replies: mpsc::UnboundedSender<(String, wire::File)>,
+    worker: JoinHandle<()>,
+}
+
+impl<T: Transport> HardwareUsds<T> {
+    /// A fetcher on `transport` (shared with the caller) over `channels`, limited to `base_namespace` and below ("" for the top level); call it inside a tokio runtime.
+    pub fn new(
+        transport: Arc<T>,
+        channels: HardwareFileChannels,
+        base_namespace: impl Into<String>,
+        options: Options,
+    ) -> Result<Self, FetchError> {
+        let base_namespace = base_namespace.into();
+        check_namespace(&base_namespace)?;
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| FetchError::NoRuntime)?;
+        let (changes, _) = watch::channel(0);
+        let shared = Arc::new(Shared {
+            options,
+            state: Mutex::new(State::default()),
+            changes,
+        });
+        let (replies, received) = mpsc::unbounded_channel();
+        let worker = runtime.spawn(take_replies(Arc::downgrade(&shared), received));
+        Ok(HardwareUsds {
+            transport,
+            channels,
+            base_namespace,
+            shared,
+            askers: tokio::sync::Mutex::new(BTreeMap::new()),
+            replies,
+            worker,
+        })
+    }
+
+    /// The namespace this fetcher is limited to.
+    pub fn base_namespace(&self) -> &str {
+        &self.base_namespace
+    }
+
+    /// Whether `namespace` is the base namespace or below it.
+    pub fn covers(&self, namespace: &str) -> bool {
+        namespace == self.base_namespace || is_strictly_under(namespace, &self.base_namespace)
+    }
+
+    /// Start asking the module in `namespace` for its USD; idempotent, and a namespace outside the base is refused before anything is subscribed.
+    pub async fn add_namespace(&self, namespace: &str) -> Result<Added, FetchError> {
+        check_namespace(namespace)?;
+        if !self.covers(namespace) {
+            return Err(FetchError::OutsideBase {
+                namespace: namespace.to_string(),
+                base: self.base_namespace.clone(),
+            });
+        }
+        let mut askers = self.askers.lock().await;
+        if askers.contains_key(namespace) {
+            return Ok(Added::Known);
+        }
+        let replies = self.replies.clone();
+        let owner = namespace.to_string();
+        let on_reply = move |bytes: &[u8]| {
+            if let Some(file) = wire::decode_file(bytes) {
+                // Only fails once the fetcher is gone, when nothing wants the reply.
+                let _ = replies.send((owner.clone(), file));
+            }
+        };
+        self.transport
+            .subscribe(
+                &self.channels.response_channel(namespace),
+                Arc::new(on_reply),
+            )
+            .await
+            .map_err(|error| FetchError::Transport(error.to_string()))?;
+        let ask_now = self
+            .shared
+            .state()
+            .parts
+            .entry(namespace.to_string())
+            .or_default()
+            .ask_now
+            .clone();
+        let asker = tokio::spawn(ask(
+            Arc::downgrade(&self.shared),
+            self.transport.clone(),
+            namespace.to_string(),
+            self.channels.request_channel(namespace),
+            ask_now,
+        ));
+        askers.insert(namespace.to_string(), asker);
+        Ok(Added::New)
+    }
+
+    /// Add every namespace a new tf frame `a/b/link` could belong to (`a/b`, `a`, ""), at or under the base; returns the ones that were new.
+    pub async fn add_frame(&self, frame: &str) -> Result<Vec<String>, FetchError> {
+        let mut added = Vec::new();
+        for namespace in frame_namespaces(frame) {
+            // A tf frame need not be a module's, so a namespace that cannot be one is skipped.
+            if check_namespace(&namespace).is_err() || !self.covers(&namespace) {
+                continue;
+            }
+            if self.add_namespace(&namespace).await? == Added::New {
+                added.push(namespace);
+            }
+        }
+        Ok(added)
+    }
+
+    /// [`HardwareUsds::add_frame`] for both ends of every transform in a tf message.
+    pub async fn add_transforms(
+        &self,
+        transforms: &[crate::tf::Transform],
+    ) -> Result<Vec<String>, FetchError> {
+        let mut added = Vec::new();
+        for transform in transforms {
+            added.extend(self.add_frame(&transform.parent).await?);
+            added.extend(self.add_frame(&transform.child).await?);
+        }
+        Ok(added)
+    }
+
+    /// Every namespace added, answered or not.
+    pub fn namespaces(&self) -> Vec<String> {
+        self.shared.state().parts.keys().cloned().collect()
+    }
+
+    /// The current composed USD, None until the root part has answered.
+    pub fn composed(&self) -> Option<Arc<Composed>> {
+        self.shared.state().composed.clone()
+    }
+
+    /// The generation of the composed USD: 0 before any, bumped whenever its USDA changes.
+    pub fn generation(&self) -> u64 {
+        self.shared.state().generation
+    }
+
+    /// A receiver of the generation, woken whenever the composed USD changes.
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.shared.changes.subscribe()
+    }
+
+    /// The namespaces not fully in the composition yet, and what each waits for.
+    pub fn waiting(&self) -> Vec<Waiting> {
+        let state = self.shared.state();
+        let placed: BTreeSet<&str> = state
+            .composed
+            .iter()
+            .flat_map(|composed| {
+                std::iter::once(composed.root.as_str()).chain(
+                    composed
+                        .mounted
+                        .iter()
+                        .map(|mounted| mounted.namespace.as_str()),
+                )
+            })
+            .collect();
+        let mut waiting = Vec::new();
+        for (namespace, part) in &state.parts {
+            if part.usd.is_none() {
+                waiting.push(Waiting::Usd {
+                    namespace: namespace.clone(),
+                });
+                continue;
+            }
+            if !placed.contains(namespace.as_str()) {
+                waiting.push(Waiting::Mount {
+                    namespace: namespace.clone(),
+                });
+            }
+            let uris: Vec<String> = part
+                .files
+                .iter()
+                .filter(|(_, file)| matches!(file, FileState::Asked))
+                .map(|(uri, _)| uri.clone())
+                .collect();
+            if !uris.is_empty() {
+                waiting.push(Waiting::Files {
+                    namespace: namespace.clone(),
+                    uris,
+                });
+            }
+        }
+        waiting
+    }
+
+    /// What keeps parts out of the composition: USDs that do not parse, and the last composition's failure.
+    pub fn problems(&self) -> Vec<ComposeError> {
+        let state = self.shared.state();
+        state
+            .parts
+            .values()
+            .filter_map(|part| part.parse_error.clone())
+            .chain(state.compose_error.clone())
+            .collect()
+    }
+
+    /// The USD `namespace`'s module served, as served (namespaced by it, not yet mounted).
+    pub fn part_usd(&self, namespace: &str) -> Option<Arc<[u8]>> {
+        self.shared
+            .state()
+            .parts
+            .get(namespace)?
+            .usd
+            .as_ref()
+            .map(|(_, usd)| usd.clone())
+    }
+
+    /// The referenced files received from `namespace`'s module (uri relative to its USD -> bytes).
+    pub fn files(&self, namespace: &str) -> BTreeMap<String, Arc<[u8]>> {
+        let state = self.shared.state();
+        let Some(part) = state.parts.get(namespace) else {
+            return BTreeMap::new();
+        };
+        part.files
+            .iter()
+            .filter_map(|(uri, file)| match file {
+                FileState::Received(data) => Some((uri.clone(), data.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl<T: Transport> Drop for HardwareUsds<T> {
+    fn drop(&mut self) {
+        // The transport has no unsubscribe, so the response subscriptions stay, their replies dropped.
+        self.worker.abort();
+        for asker in self.askers.get_mut().values() {
+            asker.abort();
+        }
+    }
+}
+
+/// Ask `namespace` for whatever it still owes each time `ask_now` wakes (and every `reask_interval`, if set), until the fetcher is gone.
+async fn ask<T: Transport>(
+    shared: Weak<Shared>,
+    transport: Arc<T>,
+    namespace: String,
+    request_channel: String,
+    ask_now: Arc<Notify>,
+) {
+    loop {
+        let Some(live) = shared.upgrade() else {
+            return;
+        };
+        let (wanted, reask_interval) = (live.wanted(&namespace), live.options.reask_interval);
+        drop(live);
+        for uri in wanted {
+            // Held until the module subscribes, as a put before zenoh routes it is lost; a module up but not ready announces later.
+            if let Err(error) = transport
+                .publish_once_heard(&request_channel, wire::encode_request(&uri))
+                .await
+            {
+                tracing::warn!(namespace, uri, %error, "Could not ask a HardwareModule for a file.");
+            }
+        }
+        match reask_interval {
+            Some(interval) => {
+                let _ = tokio::time::timeout(interval, ask_now.notified()).await;
+            }
+            None => ask_now.notified().await,
+        }
+    }
+}
+
+/// The uri `asset` names from the file at `from` (both relative to the module), or None for one outside it.
+fn resolve_uri(from: &str, asset: &str) -> Option<String> {
+    if asset.contains("://") || asset.starts_with('/') {
+        return None;
+    }
+    let mut segments: Vec<&str> = from
+        .rsplit_once('/')
+        .map_or(Vec::new(), |(directory, _)| directory.split('/').collect());
+    for segment in asset.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            name => segments.push(name),
+        }
+    }
+    (!segments.is_empty()).then(|| segments.join("/"))
+}
+
+fn is_layer(uri: &str) -> bool {
+    [".usd", ".usda", ".usdc"]
+        .iter()
+        .any(|extension| uri.ends_with(extension))
+}
+
+/// Mark every file `layer` (at `from`) references as asked, unless known already.
+fn want_files(part: &mut Part, from: &str, layer: &Data) {
+    for asset in layers::asset_paths(layer) {
+        if let Some(uri) = resolve_uri(from, &asset) {
+            part.files.entry(uri).or_insert(FileState::Asked);
+        }
+    }
+}
+
+/// Store each reply, recomposing whenever a part's USD changes.
+async fn take_replies(
+    shared: Weak<Shared>,
+    mut received: mpsc::UnboundedReceiver<(String, wire::File)>,
+) {
+    while let Some((namespace, file)) = received.recv().await {
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        if take_reply(&shared, &namespace, file) {
+            recompose(&shared);
+        }
+    }
+}
+
+/// Store one reply; true when the namespace's USD changed.
+fn take_reply(shared: &Shared, namespace: &str, file: wire::File) -> bool {
+    let fetch_files = shared.options.fetch_referenced_files;
+    if shared.options.usd_uris.contains(&file.uri) {
+        // Empty: the module does not provide its USD under this uri.
+        if file.data.is_empty() {
+            return false;
+        }
+        let parsed = layers::parse(&file.data, namespace);
+        let mut state = shared.state();
+        let Some(part) = state.parts.get_mut(namespace) else {
+            return false;
+        };
+        // The USD again (an announcement from a restarted module): ask again for the files still owed.
+        part.ask_now.notify_one();
+        if part
+            .usd
+            .as_ref()
+            .is_some_and(|(_, usd)| **usd == *file.data)
+        {
+            return false;
+        }
+        part.usd = Some((file.uri.clone(), Arc::from(file.data)));
+        part.files.clear();
+        match parsed {
+            Ok(layer) => {
+                if fetch_files {
+                    want_files(part, &file.uri, &layer);
+                }
+                part.parsed = Some(layer);
+                part.parse_error = None;
+            }
+            Err(error) => {
+                part.parsed = None;
+                part.parse_error = Some(error);
+            }
+        }
+        return true;
+    }
+    if !fetch_files {
+        return false;
+    }
+    let nested = (is_layer(&file.uri) && !file.data.is_empty())
+        .then(|| layers::parse(&file.data, namespace).ok())
+        .flatten();
+    let mut state = shared.state();
+    let Some(part) = state.parts.get_mut(namespace) else {
+        return false;
+    };
+    if !matches!(part.files.get(&file.uri), Some(FileState::Asked)) {
+        return false;
+    }
+    let taken = if file.data.is_empty() {
+        FileState::Missing
+    } else {
+        FileState::Received(Arc::from(file.data))
+    };
+    part.files.insert(file.uri.clone(), taken);
+    if let Some(layer) = nested {
+        let owed_before = part.files.len();
+        want_files(part, &file.uri, &layer);
+        if part.files.len() > owed_before {
+            part.ask_now.notify_one();
+        }
+    }
+    false
+}
+
+/// Compose every parsed part again, bumping the generation when the USDA changed.
+fn recompose(shared: &Shared) {
+    let parts: BTreeMap<String, Data> = shared
+        .state()
+        .parts
+        .iter()
+        .filter_map(|(namespace, part)| Some((namespace.clone(), part.parsed.clone()?)))
+        .collect();
+    let result = compose_parsed(&parts, shared.options.root_namespace.as_deref());
+    let mut state = shared.state();
+    match result {
+        Ok(None) => state.compose_error = None,
+        Err(error) => state.compose_error = Some(error),
+        Ok(Some(composition)) => {
+            state.compose_error = None;
+            let same = state
+                .composed
+                .as_ref()
+                .is_some_and(|composed| *composed.usda == *composition.usda);
+            if !same {
+                state.generation += 1;
+                state.composed = Some(Arc::new(Composed {
+                    generation: state.generation,
+                    usda: Arc::from(composition.usda),
+                    root: composition.root,
+                    mounted: composition.mounted,
+                }));
+                shared.changes.send_replace(state.generation);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uris_resolve_inside_the_module_only() {
+        assert_eq!(
+            resolve_uri("root.usda", "files/meshes/a.usdc").as_deref(),
+            Some("files/meshes/a.usdc")
+        );
+        assert_eq!(
+            resolve_uri("files/x/y.usda", "./../z.usdc").as_deref(),
+            Some("files/z.usdc")
+        );
+        assert_eq!(resolve_uri("root.usda", "../up.usdc"), None);
+        assert_eq!(resolve_uri("root.usda", "/abs.usdc"), None);
+        assert_eq!(resolve_uri("root.usda", "omniverse://host/a.usd"), None);
+    }
+
+    #[test]
+    fn a_frame_names_its_prefixes_innermost_first() {
+        assert_eq!(
+            frame_namespaces("go2/head/lidar/imu"),
+            ["go2/head/lidar", "go2/head", "go2", ""]
+        );
+        assert_eq!(frame_namespaces("/g1/head"), ["g1", ""]);
+        assert_eq!(frame_namespaces("odom"), [""]);
+    }
+}

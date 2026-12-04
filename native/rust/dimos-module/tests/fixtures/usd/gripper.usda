@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "Gripper"
+)
+
+def Xform "Gripper" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+)
+{
+    custom rel dimos:test:collider = </Gripper/collision>
+
+    def Cube "collision" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 0.05
+    }
+}
