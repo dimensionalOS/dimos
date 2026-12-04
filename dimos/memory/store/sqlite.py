@@ -35,6 +35,7 @@ from dimos.memory.utils.sqlite import (
 from dimos.memory.utils.validation import validate_identifier
 from dimos.memory.vectorstore.base import VectorStore
 from dimos.memory.vectorstore.sqlite import SqliteVectorStore
+from dimos.utils.data import is_packaged_data
 
 
 class SqliteStoreConfig(StoreConfig):
@@ -45,6 +46,7 @@ class SqliteStoreConfig(StoreConfig):
     ] = "memory.db"
     page_size: int = 256
     must_exist: bool = False
+    read_only: bool = False
 
 
 class SqliteStore(Store):
@@ -54,24 +56,53 @@ class SqliteStore(Store):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        if self.config.must_exist and not os.path.exists(self.config.path):
+        if self.config.path != ":memory:" and is_packaged_data(self.config.path):
+            self.config.read_only = True
+        if (self.config.must_exist or self.config.read_only) and not os.path.exists(
+            self.config.path
+        ):
             raise FileNotFoundError(
                 f"SQLite database not found: {os.path.abspath(self.config.path)}"
             )
-        if not self.config.must_exist:
+        if not self.config.must_exist and not self.config.read_only:
             parent = os.path.dirname(self.config.path)
             if parent:
                 os.makedirs(parent, exist_ok=True)
         self._registry_conn = self._open_connection()
         self._registry_lock = conn_lock(self._registry_conn)
-        self._registry = RegistryStore(conn=self._registry_conn)
         self._stopped = False
+        try:
+            self._registry = RegistryStore(
+                conn=self._registry_conn,
+                read_only_path=self.config.path if self.config.read_only else None,
+            )
+        except sqlite3.Error:
+            self.stop()
+            raise
 
-    def _open_connection(self) -> sqlite3.Connection:
-        """Open a new WAL-mode connection with sqlite-vec loaded."""
-        disposable, connection = open_disposable_sqlite_connection(self.config.path)
+    def _open_connection(self, path: str | None = None) -> sqlite3.Connection:
+        """Open a connection respecting the store's access mode."""
+        disposable, connection = open_disposable_sqlite_connection(
+            self.config.path if path is None else path, read_only=self.config.read_only
+        )
         self.register_disposable(disposable)
         return connection
+
+    def _restore_storage(
+        self,
+        stored: dict[str, Any] | None,
+        sqlite_type: type[SqliteBlobStore] | type[SqliteVectorStore],
+        conn: sqlite3.Connection,
+    ) -> Any:
+        if stored is None:
+            return sqlite_type(conn=conn)
+        if stored["class"] == qual(sqlite_type):
+            path = stored.get("config", {}).get("path")
+            if path is None:
+                return sqlite_type(conn=conn)
+            if self.config.read_only:
+                return sqlite_type(conn=self._open_connection(path))
+        return deserialize_component(stored)
 
     def _assemble_backend(self, name: str, stored: dict[str, Any]) -> Backend[Any]:
         """Reconstruct a Backend from a stored config dict."""
@@ -85,26 +116,8 @@ class SqliteStore(Store):
 
         backend_conn = self._open_connection()
 
-        # Reconstruct components from serialized config
-        bs_data = stored.get("blob_store")
-        if bs_data is not None:
-            bs_cfg = bs_data.get("config", {})
-            if bs_cfg.get("path") is None and bs_data["class"] == qual(SqliteBlobStore):
-                bs: Any = SqliteBlobStore(conn=backend_conn)
-            else:
-                bs = deserialize_component(bs_data)
-        else:
-            bs = SqliteBlobStore(conn=backend_conn)
-
-        vs_data = stored.get("vector_store")
-        if vs_data is not None:
-            vs_cfg = vs_data.get("config", {})
-            if vs_cfg.get("path") is None and vs_data["class"] == qual(SqliteVectorStore):
-                vs: Any = SqliteVectorStore(conn=backend_conn)
-            else:
-                vs = deserialize_component(vs_data)
-        else:
-            vs = SqliteVectorStore(conn=backend_conn)
+        bs = self._restore_storage(stored.get("blob_store"), SqliteBlobStore, backend_conn)
+        vs = self._restore_storage(stored.get("vector_store"), SqliteVectorStore, backend_conn)
 
         notifier_data = stored.get("notifier")
         if notifier_data is not None:
@@ -215,6 +228,16 @@ class SqliteStore(Store):
     def list_streams(self) -> list[str]:
         db_names = set(self._registry.list_streams())
         return sorted(db_names | set(self._streams.keys()))
+
+    def pose_counts(self) -> dict[str, int]:
+        """Observations with an attached pose, per stream."""
+        with self._registry_lock:
+            return {
+                name: self._registry_conn.execute(
+                    f'SELECT COUNT(*) FROM "{name}_rtree"'
+                ).fetchone()[0]
+                for name in self._registry.list_streams()
+            }
 
     def delete_stream(self, name: str) -> None:
         super().delete_stream(name)

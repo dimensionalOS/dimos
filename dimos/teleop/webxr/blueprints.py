@@ -20,6 +20,7 @@ hardware. The underlying coordinator blueprints branch on `global_config.simulat
 """
 
 from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.global_config import global_config
 from dimos.core.transport import LCMTransport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image
@@ -41,7 +42,7 @@ from dimos.visualization.vis_module import vis_module
 # Arm teleop with press-and-hold engage (has rerun viz)
 teleop_webxr_rerun = autoconnect(
     ArmTeleopModule.blueprint(),
-    vis_module("rerun"),
+    vis_module(global_config.viewer),
 ).transports(
     {
         ("left_controller_output", PoseStamped): LCMTransport("/teleop/left_delta", PoseStamped),
@@ -106,7 +107,7 @@ teleop_webxr_piper = autoconnect(
 )
 
 
-# A1Z mock teleop: left controller -> A1Z arm
+# A1Z teleop (real arm only, through A1ZConnection): left controller -> A1Z arm
 teleop_webxr_a1z = autoconnect(
     ArmTeleopModule.blueprint(),
     coordinator_teleop_a1z,

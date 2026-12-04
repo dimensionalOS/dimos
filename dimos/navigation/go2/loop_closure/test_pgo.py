@@ -19,11 +19,13 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.memory.store.memory import MemoryStore
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.navigation.go2.loop_closure.eval import _eval_recording
 from dimos.navigation.go2.loop_closure.pgo import (
     PGO,
     Keyframe,
@@ -151,6 +153,27 @@ def _make_lidar_stream(n_frames: int = 12, points_per_frame: int = 500) -> Strea
             pose=(float(i), 0.0, 0.0, qx, qy, qz, qw),
         )
     return lidar
+
+
+def test_eval_lidar_only_recording_has_zero_marker_spread(tmp_path) -> None:
+    recording = tmp_path / "lidar.db"
+    with SqliteStore(path=recording) as store:
+        obs = _make_lidar_stream(n_frames=1).first()
+        store.stream("lidar", PointCloud2).append(obs.data, ts=obs.ts, pose=obs.pose)
+    original = recording.read_bytes()
+
+    elapsed, spread = _eval_recording(
+        str(recording.with_suffix("")),
+        marker_size=0.1,
+        marker_max_speed=0.5,
+        marker_max_rot_rate=50.0,
+        marker_quality_window=0.1,
+        marker_smoothing=7.5,
+    )
+
+    assert elapsed >= 0.0
+    assert spread == 0.0
+    assert recording.read_bytes() == original
 
 
 def test_state_reports_keyframes_anchored_at_the_latest() -> None:

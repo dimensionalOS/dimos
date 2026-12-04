@@ -16,14 +16,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 import math
 import os
 from pathlib import Path
 import re
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, NamedTuple
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -37,6 +37,20 @@ from dimos.robot.assets.xacro import expand_xacro
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+Vector = tuple[float, float, float]
+
+if TYPE_CHECKING:
+    from dimos.robot.assets.joint_transforms import JointTransforms
+
+
+class TfEdge(NamedTuple):
+    """One parent -> child edge of a description's tf: frame paths, translation and x, y, z, w rotation."""
+
+    parent: str
+    child: str
+    translation: Vector
+    rotation: tuple[float, float, float, float]
 
 
 @dataclass(frozen=True)
@@ -109,6 +123,191 @@ class LoadedRobotModel:
 
 
 @dataclass(frozen=True)
+class UsdModel:
+    _source_path: Path | str | os.PathLike[str] | None = None
+    _text: str | None = None
+    _named_frames: tuple[str, ...] = ()
+    # Set by with_hashes: the given sha256 of files (absolute path -> sha256), applied when the layer is first read.
+    _hashes: tuple[tuple[str, str], ...] | None = None
+
+    @classmethod
+    def from_file(cls, source_path: Path | str | os.PathLike[str]) -> UsdModel:
+        if Path(source_path).suffix not in _USD_SUFFIXES:
+            raise ValueError(
+                f"UsdModel.from_file wants a USD file, got {str(source_path)!r}; "
+                f"a URDF or Xacro source is RobotModel.from_file"
+            )
+        return cls(source_path)
+
+    def with_named_frames(self, paths: Iterable[str]) -> UsdModel:
+        """This USD with each prim at ``paths`` a tf frame as well, on the nearest frame above it: a prim its hardware names, such as a mount."""
+        return replace(self, _named_frames=tuple(sorted({*self._named_frames, *paths})))
+
+    def with_hashes(self, hashes: Mapping[str, str] | None = None) -> UsdModel:
+        """This USD with each prim naming files declaring their sha256 (see files_version): ``hashes`` (file path, absolute or relative to the USD -> sha256) where given, else each file's own, hashed when the layer is first read."""
+        # Absolute, as the skeleton check resolves the files a layer names.
+        root = (self.asset_root or Path.cwd()).absolute()
+        given = {os.path.normpath(root / path): sha256 for path, sha256 in (hashes or {}).items()}
+        return replace(self, _hashes=tuple(sorted({**dict(self._hashes or ()), **given}.items())))
+
+    @classmethod
+    def from_layer(
+        cls, usd: str, source_path: Path | str | os.PathLike[str] | None = None
+    ) -> UsdModel:
+        # source_path is where the layer's relative asset paths resolve from, as for from_file.
+        return cls(source_path, _text=usd)
+
+    @property
+    def source_path(self) -> Path | None:
+        return None if self._source_path is None else Path(self._source_path).expanduser()
+
+    @cached_property
+    def usd(self) -> str:
+        return self._layer()
+
+    @property
+    def asset_root(self) -> Path | None:
+        """Where the layer's relative asset paths resolve from."""
+        source = self.source_path
+        return source.parent if source is not None else None
+
+    def _layer(self) -> str:
+        if self._hashes is not None:
+            from dimos.utils.usd_utils.skeleton import usd_with_hashes
+
+            return usd_with_hashes(replace(self, _hashes=None), dict(self._hashes))
+        if self._text is not None:
+            return self._text
+        path = self.source_path
+        if path is None:
+            raise ValueError("a UsdModel has neither a layer nor a file to read one from")
+        if not path.is_file():
+            raise FileNotFoundError(f"no USD file at {path}")
+        try:
+            return path.read_text()
+        except UnicodeDecodeError as error:
+            raise ValueError(
+                f"{path} is a binary (crate) USD layer; a scene travels as text, so export "
+                f"it as .usda"
+            ) from error
+
+    @cached_property
+    def joints(self) -> tuple[JointDescription, ...]:
+        from dimos.utils.usd_utils.joints import usd_joints
+
+        return usd_joints(self.usd, self.asset_root)
+
+    @property
+    def root_link(self) -> str:
+        """The root link's frame: its prim path without the leading "/", e.g. ``go2/base``."""
+        from dimos.utils.usd_utils.joints import rigid_body_root
+
+        return rigid_body_root(self.usd, self.asset_root)
+
+    @property
+    def top_frame(self) -> str:
+        """The frame of the USD's top (default) prim, which every other frame is under."""
+        from dimos.utils.usd_utils.frames import usd_top_frame
+
+        return usd_top_frame(self.usd, self.asset_root)
+
+    @property
+    def prim_edges(self) -> tuple[JointDescription, ...]:
+        """The frame edges no joint makes, as fixed joints: a frame on its path-parent where its own prim transform puts it."""
+        from dimos.utils.usd_utils.frames import usd_frame_edges
+
+        # A floating or planar joint's child keeps its rest pose here; what moves it (odometry) is another parent.
+        jointed = {joint.child_link for joint in self.joints if joint.type not in _UNPOSABLE}
+        return tuple(
+            _fixed_edge(parent, child, transform)
+            for parent, child, transform in usd_frame_edges(
+                self.usd, self.asset_root, self._named_frames
+            )
+            if child not in jointed
+        )
+
+    @cached_property
+    def tf_edges(self) -> tuple[tuple[str, str], ...]:
+        """Every (parent, child) edge of this description's tf, static and moving."""
+        return tuple(
+            (edge.parent_link, edge.child_link)
+            for edge in (*self._static_joints.joints, *self._moving_joints.joints)
+        )
+
+    @cached_property
+    def tf_frames(self) -> frozenset[str]:
+        """Every frame of this description's tf: its frame prims, and any frame an edge names."""
+        # A joint may name a frame no prim carries: the anchor usd_joints adds off a child's origin.
+        return frozenset(
+            {*self.frame_names(), *(frame for edge in self.tf_edges for frame in edge)}
+        )
+
+    def static_transforms(self) -> list[TfEdge]:
+        """The edges that never move: fixed joints, and each frame on its path-parent where no joint holds it."""
+        return self._edges_at(self._static_joints, {})
+
+    def moving_transforms(self, positions: Mapping[str, float] | None = None) -> list[TfEdge]:
+        """The edges of joints that move, at ``positions`` (by joint name; one not named sits at zero)."""
+        return self._edges_at(self._moving_joints, positions or {})
+
+    @cached_property
+    def _single_position_joints(self) -> tuple[JointDescription, ...]:
+        # A floating or planar joint has no single position: what moves its child (odometry) is another parent.
+        return tuple(joint for joint in self.joints if joint.type not in _UNPOSABLE)
+
+    @cached_property
+    def _static_joints(self) -> JointTransforms:
+        from dimos.robot.assets.joint_transforms import JointTransforms
+
+        fixed = tuple(joint for joint in self._single_position_joints if joint.type == "fixed")
+        return JointTransforms((*fixed, *self.prim_edges))
+
+    @cached_property
+    def _moving_joints(self) -> JointTransforms:
+        from dimos.robot.assets.joint_transforms import JointTransforms
+
+        # Worked out once: a robot asks for these at every tick, and only the positions change.
+        return JointTransforms(
+            tuple(joint for joint in self._single_position_joints if joint.type != "fixed")
+        )
+
+    @staticmethod
+    def _edges_at(joints: JointTransforms, positions: Mapping[str, float]) -> list[TfEdge]:
+        translations, rotations = joints.at(positions)
+        return [
+            TfEdge(parent, child, (x, y, z), (qx, qy, qz, qw))
+            for (parent, child), (x, y, z), (qx, qy, qz, qw) in zip(
+                joints.links, translations.tolist(), rotations.tolist(), strict=True
+            )
+        ]
+
+    def frame_names(self) -> set[str]:
+        from dimos.utils.usd_utils.frames import usd_frame_names
+
+        return usd_frame_names(self.usd, self.asset_root, self._named_frames)
+
+
+_USD_SUFFIXES = frozenset({".usd", ".usda"})
+_UNPOSABLE = frozenset({"floating", "planar"})
+
+
+def _fixed_edge(parent: str, child: str, transform: NDArray[np.float64]) -> JointDescription:
+    """A prim edge as the fixed joint it amounts to, named for the frame it holds."""
+    x, y, z = (float(value) for value in transform[:3, 3])
+    roll, pitch, yaw = (
+        float(value) for value in Rotation.from_matrix(transform[:3, :3]).as_euler("xyz")
+    )
+    return JointDescription(
+        name=child,
+        type="fixed",
+        parent_link=parent,
+        child_link=child,
+        origin_xyz=(x, y, z),
+        origin_rpy=(roll, pitch, yaw),
+    )
+
+
+@dataclass(frozen=True)
 class _FixedFrame:
     name: str
     parent: str
@@ -139,8 +338,7 @@ class PlanarBaseDefinition:
 
     The three coordinates are ordered ``x``, ``y``, then ``yaw``. Linear
     coordinates use meters and angular coordinates use radians. Translation is
-    unbounded and yaw is periodic. These are geometric position coordinates,
-    not velocity-only body action resources or derivatives of body-frame rates.
+    unbounded and yaw is periodic.
     """
 
     velocity_limits: _PositiveVector3
