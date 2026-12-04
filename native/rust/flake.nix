@@ -35,6 +35,8 @@
                     stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; };
                     # Its build.rs reads ../../../dimos/messages, so it builds from the whole tree rather than its own folder.
                     dimos-module-macros = _: { inherit src; workspace_member = "native/rust/dimos-module-macros"; };
+                    # Its tests' messages! read any dimos/messages file, found by walking up from the crate.
+                    dimos-module = _: { inherit src; workspace_member = "native/rust/dimos-module"; };
                   };
                 }) (crate // pkgs.lib.optionalAttrs
                   (mode != null && pkgs.lib.hasPrefix "dimos-module" crate.crateName)

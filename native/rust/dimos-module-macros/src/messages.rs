@@ -485,10 +485,6 @@ struct Registry {
 impl Registry {
     fn new() -> Self {
         let manifest_dir = std::env::var("CARGO_MANIFEST_DIR");
-        #[cfg(test)]
-        let manifest_dir = manifest_dir.or(Ok::<_, std::env::VarError>(
-            env!("CARGO_MANIFEST_DIR").into(),
-        ));
         let messages_dir = match manifest_dir {
             Ok(dir) => find_messages_dir(Path::new(&dir))
                 .ok_or_else(|| format!("there is no dimos/messages folder at or above {dir}")),
@@ -510,6 +506,10 @@ impl Registry {
         let file = format!("{package}/{name}.lcm");
         if let Some(source) = dimos_module_source(package, name) {
             return Ok((source.to_string(), format!("dimos-module's {file}")));
+        }
+        #[cfg(test)]
+        if let Some(source) = tests::all_source(package, name) {
+            return Ok((source.to_string(), file));
         }
         let dir = self.messages_dir.as_ref().map_err(|e| {
             format!("no message `{package}::{name}`: {e} (a Nix build has to add {file} there)")
@@ -1205,6 +1205,17 @@ mod tests {
     use super::*;
     use quote::quote;
 
+    // ALL_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
+    include!(concat!(env!("OUT_DIR"), "/all_lcm_files.rs"));
+
+    pub(super) fn all_source(package: &str, name: &str) -> Option<&'static str> {
+        let key = format!("{package}/{name}");
+        ALL_FILES
+            .binary_search_by(|(k, _)| k.cmp(&key.as_str()))
+            .ok()
+            .map(|i| ALL_FILES[i].1)
+    }
+
     fn load(name: &str) -> LcmStruct {
         let mut registry = Registry::new();
         registry.load(name).unwrap();
@@ -1269,17 +1280,8 @@ mod tests {
     #[test]
     fn every_message_generates_tokens() {
         let mut registry = Registry::new();
-        let dir = registry.messages_dir.clone().unwrap();
-        for package in std::fs::read_dir(&dir).unwrap() {
-            let package = package.unwrap().path();
-            for file in std::fs::read_dir(&package).into_iter().flatten() {
-                let file = file.unwrap().path();
-                if file.extension().is_some_and(|e| e == "lcm") {
-                    let pkg = package.file_name().unwrap().to_str().unwrap();
-                    let name = file.file_stem().unwrap().to_str().unwrap();
-                    registry.load(&format!("{pkg}.{name}")).unwrap();
-                }
-            }
+        for (key, _) in ALL_FILES {
+            registry.load(&key.replace('/', ".")).unwrap();
         }
         assert!(registry.structs.len() > 200);
         syn::parse2::<syn::File>(registry.generate(&BTreeSet::new())).unwrap();

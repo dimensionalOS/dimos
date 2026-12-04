@@ -51,6 +51,37 @@ fn main() {
         .unwrap();
     }
     out += "];\n";
-    let out_path = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("lcm_files.rs");
-    std::fs::write(out_path, out).unwrap();
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    std::fs::write(out_dir.join("lcm_files.rs"), out).unwrap();
+
+    // Every .lcm file, for the tests alone: Nix runs them where no checkout exists.
+    let messages_dir = messages_dir.canonicalize().unwrap();
+    println!("cargo:rerun-if-changed={}", messages_dir.display());
+    let mut files = Vec::new();
+    for package in std::fs::read_dir(&messages_dir).unwrap() {
+        let package = package.unwrap().path();
+        for file in std::fs::read_dir(&package).into_iter().flatten() {
+            let file = file.unwrap().path();
+            if file.extension().is_some_and(|e| e == "lcm") {
+                let key = format!(
+                    "{}/{}",
+                    package.file_name().unwrap().to_str().unwrap(),
+                    file.file_stem().unwrap().to_str().unwrap()
+                );
+                files.push((key, file));
+            }
+        }
+    }
+    files.sort();
+    let mut all = String::from("const ALL_FILES: &[(&str, &str)] = &[\n");
+    for (key, path) in &files {
+        writeln!(
+            all,
+            "    ({key:?}, include_str!({:?})),",
+            path.display().to_string()
+        )
+        .unwrap();
+    }
+    all += "];\n";
+    std::fs::write(out_dir.join("all_lcm_files.rs"), all).unwrap();
 }
