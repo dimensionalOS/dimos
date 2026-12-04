@@ -58,6 +58,13 @@ impl ServiceClient {
 
     /// Asks `api_id` (answered through `accept`), waiting for the service's reader if it is not matched yet.
     pub fn query(&mut self, api_id: i64, parameter: String) {
+        let waiting = self
+            .queued
+            .iter()
+            .any(|queued| queued.header.identity.api_id == api_id && queued.parameter == parameter);
+        if waiting {
+            return;
+        }
         let request = self.request(api_id, parameter, true);
         self.queued.push(request);
         self.flush();
@@ -185,6 +192,9 @@ mod tests {
         client.query(7001, "{}".into());
         let id = client.next_id - 1;
         // no service is up, so the query waits rather than being lost
+        assert_eq!(client.queued.len(), 1);
+        // asking again while it waits does not queue a second copy
+        client.query(7001, "{}".into());
         assert_eq!(client.queued.len(), 1);
         client.pending.insert(id, 7001);
         assert_eq!(client.accept(response(id + 100, 7001)), None);

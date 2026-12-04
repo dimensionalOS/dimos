@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The 29 joints on rt/lowcmd after releasing the vendor controller; damps whenever there is no fresh joint_command.
+//! The 29 joints on rt/lowcmd, one command per rt/lowstate once the vendor controller is released; damps without a fresh joint_command.
 
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use futures::StreamExt;
 use lcm_msgs::sensor_msgs::{Imu, JointState};
 use rustdds::dds::statusevents::StatusEvented;
 use tokio::sync::{mpsc, watch};
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::Instant;
 use tracing::{info, warn};
 use validator::ValidationError;
 
@@ -42,9 +42,6 @@ pub struct Config {
     /// DDS domain of rt/lowcmd and rt/lowstate.
     #[validate(range(max = 232))]
     domain_id: u16,
-    /// Seconds between rt/lowcmd writes (the firmware runs at 500 Hz).
-    #[validate(range(exclusive_min = 0.0))]
-    control_period_s: f64,
     /// Position and velocity gains per joint, in motor order.
     kp: Vec<f32>,
     kd: Vec<f32>,
@@ -118,8 +115,10 @@ impl G1Joints {
     }
 
     async fn on_joint_command(&mut self, msg: JointState) {
-        if let Some(Err(error)) = self.commands.as_ref().map(|commands| commands.send(msg)) {
-            warn!(%error, "the joint controller is not running; joint_command dropped");
+        if let Some(commands) = &self.commands {
+            if commands.send(msg).is_err() {
+                warn!("the joint controller is not running; joint_command dropped");
+            }
         }
     }
 }
@@ -198,8 +197,6 @@ async fn run(
     let mut low_state = dds.reader::<LowState>("rt/lowstate", LOW_STATE_TYPE)?;
     let mut switcher =
         MotionSwitcher::open(&dds, None, Duration::from_secs_f64(config.switch_recheck_s))?;
-    let mut ticks = tokio::time::interval(Duration::from_secs_f64(config.control_period_s));
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let command_timeout = Duration::from_secs_f64(config.command_timeout_s);
     let mut measured: Option<LowState> = None;
     let mut targets: Option<Targets> = None;
@@ -237,19 +234,16 @@ async fn run(
             }
             Some(Ok(sample)) = low_state.next() => {
                 let state = sample.into_value();
+                // the firmware's own state rate paces the commands
+                if switcher.ready() {
+                    let fresh = last_command.is_some_and(|sent| sent.elapsed() < command_timeout);
+                    write(low_cmd(&config, state.mode_machine, targets.as_ref().filter(|_| fresh)));
+                }
                 outputs.publish(&state).await;
                 measured = Some(state);
             }
             Some(Ok(sample)) = switcher.client.responses.next() => switcher.on_response(sample.into_value()),
             _ = motion_switcher::until(switcher.next_check) => switcher.check(),
-            _ = ticks.tick() => {
-                let Some(state) = &measured else { continue };
-                if !switcher.ready() {
-                    continue;
-                }
-                let fresh = last_command.is_some_and(|sent| sent.elapsed() < command_timeout);
-                write(low_cmd(&config, state.mode_machine, targets.as_ref().filter(|_| fresh)));
-            }
         }
     }
     if let (Some(state), true) = (&measured, switcher.ready()) {
@@ -265,7 +259,6 @@ mod tests {
     fn config() -> Config {
         Config {
             domain_id: 0,
-            control_period_s: 0.002,
             kp: (0..29).map(|i| 40.0 + i as f32).collect(),
             kd: vec![1.0; 29],
             damping_kd: 2.0,

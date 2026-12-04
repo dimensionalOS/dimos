@@ -16,8 +16,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from pydantic import Field
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
@@ -70,8 +68,6 @@ class G1HighLevel(NativeModule):
 
 class G1JointsConfig(G1DdsConfig):
     executable: str = "result/bin/g1_joints"
-    # Unitree's low-level control period (500 Hz).
-    control_period_s: float = Field(default=0.002, gt=0.0)
     kp: list[float] = Field(default_factory=lambda: list(UNITREE_KP))
     kd: list[float] = Field(default_factory=lambda: list(UNITREE_KD))
     damping_kd: float = Field(default=1.0, ge=0.0)
@@ -86,8 +82,3 @@ class G1Joints(NativeModule):
     joint_command: In[JointState]
     joint_state: Out[JointState]
     pelvis_imu: Out[Imu]
-
-
-if TYPE_CHECKING:
-    G1HighLevel()
-    G1Joints()

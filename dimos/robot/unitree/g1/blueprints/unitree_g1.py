@@ -31,7 +31,10 @@ unitree_g1 = autoconnect(
     ChoiceAtom(
         name="Controller",
         default="high_level",
-        choices={"high_level": G1HighLevel.blueprint(), "joints": G1Joints.blueprint()},
+        choices={
+            "high_level": G1HighLevel.blueprint(imu_frame_id=G1_USD.root_link),
+            "joints": G1Joints.blueprint(imu_frame_id=G1_USD.root_link),
+        },
     ),
     Mid360.blueprint(lidar_ip=G1_LIDAR_IP),
 )

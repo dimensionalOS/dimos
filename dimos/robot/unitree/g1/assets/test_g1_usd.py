@@ -22,6 +22,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
 pytest.importorskip("pxr")
+make_usd = pytest.importorskip("dimos.robot.unitree.g1.assets.make_usd")
 
 _USD = Path(__file__).parent / "g1.usda"
 
@@ -102,6 +103,10 @@ def test_the_g1_zero_pose_matches_mujoco(g1: UsdModel) -> None:
     frames = {frame.rsplit("/", 1)[-1]: frame for frame in g1.tf_frames}
     for body, (position, wxyz) in _MUJOCO_POSES.items():
         pose = world(frames[body])
-        np.testing.assert_allclose(pose[:3, 3], position, atol=1e-5, err_msg=body)
+        np.testing.assert_allclose(
+            pose[:3, 3], position, atol=make_usd.POSE_TOLERANCE, err_msg=body
+        )
         expected = Rotation.from_quat([*wxyz[1:], wxyz[0]]).as_matrix()
-        np.testing.assert_allclose(pose[:3, :3], expected, atol=1e-5, err_msg=body)
+        np.testing.assert_allclose(
+            pose[:3, :3], expected, atol=make_usd.POSE_TOLERANCE, err_msg=body
+        )

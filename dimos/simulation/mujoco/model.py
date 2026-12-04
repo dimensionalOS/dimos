@@ -78,7 +78,7 @@ def load_model(
 
     mujoco.mj_resetDataKeyframe(model, data, 0)
 
-    sim_dt = 0.005
+    sim_dt = Go1OnnxController.SIM_DT
 
     ctrl_dt = 0.02
     n_substeps = round(ctrl_dt / sim_dt)
