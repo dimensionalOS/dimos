@@ -244,6 +244,10 @@ class NativeModuleConfig(ModuleConfig):
     def _ignore_fields(self) -> set[str]:
         # A tf module's frames and edges go in the launch's tf section, not its config.
         tf_fields = set(TfModuleConfig.model_fields) if isinstance(self, TfModuleConfig) else set()
+        from dimos.hardware.hardware_module import HardwareModuleConfig
+
+        if isinstance(self, HardwareModuleConfig):
+            tf_fields |= set(HardwareModuleConfig.model_fields)
         return (set(NativeModuleConfig.model_fields) | tf_fields) - self.base_fields
 
     def to_config_dict(self) -> dict[str, Any]:
@@ -389,10 +393,28 @@ class NativeModule(Module):
                 "edges": sorted(self.tf_edge_ids),
                 "skip_tf_checks": self.config.skip_tf_checks,
             }
+        if self._kind == "hardware":
+            blob["hardware"] = self._hardware_section()
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
+
+    def _hardware_section(self) -> dict[str, Any]:
+        """What a Rust hardware module reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
+        from dimos.hardware.hardware_module import HardwareModule
+
+        hardware = cast("HardwareModule", self)
+        usd = hardware.config.usd
+        return {
+            "usd": usd.usd,
+            "asset_root": None if usd.asset_root is None else str(usd.asset_root.absolute()),
+            "usd_hashes": hardware.config.usd_hashes,
+            "check_usd_skeleton": hardware.config.check_usd_skeleton,
+            "static_tf_rate_hz": hardware.config.static_tf_rate_hz,
+            "namespace": hardware.namespace,
+            "attached_to": hardware.config.attached_to,
+        }
 
     @property
     def _kind(self) -> str:

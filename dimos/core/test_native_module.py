@@ -475,6 +475,48 @@ def test_a_tf_module_needs_the_stdin_line() -> None:
         StubTfModule(executable=_ECHO)
 
 
+_CAMERA_USD = """#usda 1.0
+(defaultPrim = "camera")
+def Xform "camera" {
+    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "optical" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+            double3 xformOp:translate = (0.02, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def PhysicsFixedJoint "optical_joint" {
+        rel physics:body0 = </camera/camera_link>
+        rel physics:body1 = </camera/camera_link/optical>
+        point3f physics:localPos0 = (0.02, 0, 0)
+    }
+}
+"""
+
+
+def test_a_hardware_launch_carries_its_usd(monkeypatch) -> None:
+    pytest.importorskip("pxr")
+    from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
+    from dimos.robot.assets.model import UsdModel
+
+    class CameraConfig(NativeModuleConfig, HardwareModuleConfig):
+        executable: str = _ECHO
+        usd: UsdModel = UsdModel.from_layer(_CAMERA_USD)
+        some_param: float = 1.5
+
+    class Camera(NativeModule, HardwareModule):
+        config: CameraConfig
+
+    launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera")
+    assert launch["kind"] == "hardware"
+    assert launch["config"] == {"some_param": 1.5}
+    hardware = launch["hardware"]
+    assert hardware["usd"] == _CAMERA_USD
+    assert hardware["namespace"] == "go2"
+    assert hardware["static_tf_rate_hz"] == 10.0
+    # Each USD frame path is a role, under the namespace on tf.
+    assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
+
+
 def test_lcm_sends_no_session_settings(monkeypatch) -> None:
     assert _launch(monkeypatch, "lcm")["session"] == {}
 
