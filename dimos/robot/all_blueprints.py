@@ -287,6 +287,7 @@ all_modules = {
     "g1-high-level-web-rtc": "dimos.robot.unitree.g1.effectors.high_level.webrtc.G1HighLevelWebRtc",
     "g1-manipulation-module": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1ManipulationModule",
     "g1-replay": "dimos.robot.unitree.g1.g1_replay.G1Replay",
+    "g1-walker": "dimos.robot.unitree.g1.walker.G1Walker",
     "g1-whole-body-connection": "dimos.robot.unitree.g1.effectors.low_level.groot_wholebody.G1WholeBodyConnection",
     "go2-audio-bridge-module": "dimos.teleop.hosted.go2_audio_bridge.Go2AudioBridgeModule",
     "go2-base": "dimos.robot.unitree.go2.base.Go2Base",
