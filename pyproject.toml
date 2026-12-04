@@ -629,6 +629,7 @@ DEP001 = [
     "rclpy",
     "sensor_msgs",
     "std_msgs",
+    "unitree_sdk2py",
     "usb",
 ]
 DEP003 = [
@@ -653,6 +654,7 @@ DEP003 = [
     "rclpy",
     "sensor_msgs",
     "std_msgs",
+    "unitree_sdk2py",
     "usb",
 ]
 
