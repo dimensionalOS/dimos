@@ -40,6 +40,7 @@ SONIC_ORT_DISTRIBUTION=""
 case "$SONIC_RELEASE" in
     "# R35 "*)
         SONIC_JETPACK=5
+        SONIC_PYTHON=3.11
         SONIC_CUDA=/usr/local/cuda-11.4
         SONIC_DRIVER=/usr/lib/aarch64-linux-gnu/tegra/libcuda.so.1
         # The pinned wheel supports native JetPack 5 CUDA 11.4. Preserve an
@@ -52,10 +53,11 @@ case "$SONIC_RELEASE" in
         SONIC_CUDNN=/usr/lib/aarch64-linux-gnu/libcudnn.so.8
         SONIC_ORT_AUTO=1.23.3
         SONIC_ORT_DISTRIBUTION=1.18.1.11.8
-        SONIC_SYNC_ARGS+=(--no-install-package gtsam-extended)
+        SONIC_SYNC_ARGS+=(--no-install-package gtsam-extended --extra scene)
         ;;
     "# R36 "*)
         SONIC_JETPACK=6
+        SONIC_PYTHON=3.10
         SONIC_CUDA=/usr/local/cuda-12.6
         SONIC_CUDART="$SONIC_CUDA/lib64/libcudart.so.12"
         SONIC_DRIVER=/usr/lib/aarch64-linux-gnu/nvidia/libcuda.so.1
@@ -72,7 +74,7 @@ command -v uv >/dev/null || fail "uv is required"
 echo "PASS  JetPack $SONIC_JETPACK SONIC prerequisites ($SONIC_CUDA)"
 [[ "$CHECK_ONLY" == false ]] || exit 0
 
-SONIC_VENV="$REPO_ROOT/.venv-sonic-jp$SONIC_JETPACK"
+SONIC_VENV="$REPO_ROOT/.venv-sonic-jp$SONIC_JETPACK-py${SONIC_PYTHON/./}"
 export PATH="$SONIC_CUDA/bin:$PATH"
 # Broad system paths override Nix's newer libc/libstdc++ in native modules.
 export LD_LIBRARY_PATH="${SONIC_DRIVER%/*}:$SONIC_CUDA/lib64"
@@ -81,10 +83,10 @@ if [[ "$VERIFY_ONLY" == true ]]; then
     exec "$SONIC_VENV/bin/python" -m dimos.control.sonic.preflight
 fi
 if [[ ! -x "$SONIC_VENV/bin/python" ]]; then
-    uv venv --python 3.10 "$SONIC_VENV"
+    uv venv --python "$SONIC_PYTHON" "$SONIC_VENV"
 fi
-[[ $("$SONIC_VENV/bin/python" -c 'import sys; print(sys.version_info[:2] == (3, 10))') == True ]] \
-    || fail "$SONIC_VENV must use Python 3.10; move it aside and retry"
+[[ $("$SONIC_VENV/bin/python" -c 'import sys; print(".".join(map(str, sys.version_info[:2])))') == "$SONIC_PYTHON" ]] \
+    || fail "$SONIC_VENV must use Python $SONIC_PYTHON; move it aside and retry"
 DIMOS_ALLOW_MISSING_COCKPIT=1 VIRTUAL_ENV="$SONIC_VENV" uv sync \
     --active --python "$SONIC_VENV/bin/python" --locked --no-default-groups \
     --extra unitree-dds --extra control --inexact \
