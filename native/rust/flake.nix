@@ -16,8 +16,8 @@
 
         src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
 
-        # The features each crate is linted and tested with, so its optional code (dimos-module's usd) is checked too.
-        crateOf = name: features:
+        # The features each crate is linted and tested with (so dimos-module's usd code is checked too), and the tests the build sandbox cannot run.
+        crateOf = name: { features ? [ ], sandboxSkips ? [ ] }:
           let
             generated = crate2nix.tools.${system}.generatedCargoNix {
               inherit name src;
@@ -54,11 +54,16 @@
             tests = (buildOf (callWith "test")).override {
               runTests = true;
               testPreRun = "export CARGO_MANIFEST_DIR=$PWD";
+              testCrateFlags = pkgs.lib.concatMap (test: [ "--skip" test ]) sandboxSkips;
             };
           };
 
-        module = crateOf "dimos-module" [ "usd" ];
-        macros = crateOf "dimos-module-macros" [ ];
+        module = crateOf "dimos-module" {
+          features = [ "usd" ];
+          # LCM needs multicast, which the build sandbox has no network for; cargo test still runs it.
+          sandboxSkips = [ "parts_and_the_m20_are_fetched_over_lcm" ];
+        };
+        macros = crateOf "dimos-module-macros" { };
       in {
         packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" [ module.lint macros.lint ];
         packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" [ module.tests macros.tests ];
