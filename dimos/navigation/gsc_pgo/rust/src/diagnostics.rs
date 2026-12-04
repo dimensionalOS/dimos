@@ -314,8 +314,7 @@ pub enum ClosureEdgeState {
     GateRejected = 1,
     /// Passed every gate; waits for GNC to vote it into the graph.
     Committed = 2,
-    // 3 was a single GNC solve's weight, no longer sent
-    /// GNC voted it into the graph.
+    /// GNC voted it into the graph (3, a single solve's weight, is retired).
     Accepted = 4,
     /// GNC voted it out of the graph (never in, or taken back out).
     Rejected = 5,

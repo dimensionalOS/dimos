@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Re-solves a pgo-eval run's logged solves seeded as the run seeded them; a JSON line each (verdicts, cost, bit-for-bit match).
-//! usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K] [--drop s:t,...] [--closure-scale F] [--odometry-variance-scale F] [--dump-final PATH]
+//! Re-solves a pgo-eval run's logged solves seeded as the run seeded them; a JSON line each (verdicts, cost, bit-for-bit match). Usage: final_cost_check <run dir> [--gnc-bent-state-handling rc4|gtsam] [--config JSON] [--no-pass-groups] [--pair-estimate] [--first K] [--last K] [--drop s:t,...] [--closure-scale F] [--odometry-variance-scale F] [--dump-final PATH]
 
 use dimos_gsc_pgo::gsc_pgo::Config;
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};

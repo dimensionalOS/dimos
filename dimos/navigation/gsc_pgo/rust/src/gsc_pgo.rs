@@ -27,9 +27,9 @@
 //! 6. `extension`: a match inside the band fits more source clouds round by round until it leaves it.
 //! 7. `closures` (commit), then `solve`: GNC + Huber over odometry and closures on a background thread, adopted as
 //!    the map.
-//! 9. `publish`: the messages and dump files the drivers send/write.
-//! 10. `loop_overlap` (pressure) and `odometry_error_estimate` (stated, from the lidar range, and learned).
-//! 11. `schedule`: every job holds for its estimated scans in deterministic mode.
+//! 8. `publish`: the messages and dump files the drivers send/write.
+//! 9. `loop_overlap` (pressure) and `odometry_error_estimate` (stated, from the lidar range, and learned).
+//! 10. `schedule`: every job holds for its estimated scans in deterministic mode.
 //!
 //! `state` holds `GscPgo`'s fields, `config` its tunables, `diagnostics` what it records.
 
