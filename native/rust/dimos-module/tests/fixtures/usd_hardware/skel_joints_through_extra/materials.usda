@@ -1,9 +1,0 @@
-#usda 1.0
-(
-    defaultPrim = "skin"
-)
-
-def Shader "skin"
-{
-    asset inputs:file = @skin.png@
-}

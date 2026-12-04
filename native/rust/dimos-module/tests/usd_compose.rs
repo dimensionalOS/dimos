@@ -16,15 +16,24 @@
 
 mod common;
 
+#[path = "common/fixtures.rs"]
+mod fixtures;
+
+use std::sync::LazyLock;
+
 use dimos_module::usd::{compose, layers, ComposeError};
 use openusd::sdf::{AbstractData, Data, Path, SpecType};
 use openusd::vt;
 
-const FRAME: &[u8] = include_bytes!("fixtures/usd/frame.usda");
-const ARM: &[u8] = include_bytes!("fixtures/usd/arm.usda");
-const GRIPPER: &[u8] = include_bytes!("fixtures/usd/gripper.usda");
-const FLOWBASE: &[u8] = include_bytes!("fixtures/usd/flowbase.usda");
-const M20: &[u8] = include_bytes!("fixtures/usd/m20.usda");
+static FRAME: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/frame.usda"));
+static ARM: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/arm.usda"));
+static GRIPPER: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/gripper.usda"));
+static FLOWBASE: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/flowbase.usda"));
+static M20: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/m20.usda"));
+
+fn fixture(path: &str) -> Vec<u8> {
+    std::fs::read(fixtures::fixtures().join(path)).expect("the fixture reads")
+}
 
 /// Each part as its HardwareModule would serve it, at its namespace.
 fn served() -> Vec<(&'static str, String)> {
@@ -41,16 +50,22 @@ fn served() -> Vec<(&'static str, String)> {
         Err(error) => panic!("serving {namespace}: {error}"),
     };
     vec![
-        ("robot", serve(FRAME, "robot", &frame_mounts)),
-        ("robot/flowbase", serve(FLOWBASE, "robot/flowbase", &[])),
-        ("robot/left_arm", serve(ARM, "robot/left_arm", &arm_mounts)),
+        ("robot", serve(FRAME.as_slice(), "robot", &frame_mounts)),
+        (
+            "robot/flowbase",
+            serve(FLOWBASE.as_slice(), "robot/flowbase", &[]),
+        ),
+        (
+            "robot/left_arm",
+            serve(ARM.as_slice(), "robot/left_arm", &arm_mounts),
+        ),
         (
             "robot/right_arm",
-            serve(ARM, "robot/right_arm", &arm_mounts),
+            serve(ARM.as_slice(), "robot/right_arm", &arm_mounts),
         ),
         (
             "robot/left_arm/gripper",
-            serve(GRIPPER, "robot/left_arm/gripper", &[]),
+            serve(GRIPPER.as_slice(), "robot/left_arm/gripper", &[]),
         ),
     ]
 }
@@ -213,13 +228,13 @@ fn two_unrelated_unmounted_parts_are_refused() {
 
 #[test]
 fn the_m20_composes_alone_unchanged() {
-    let composition = match compose(&[("", M20)], None) {
+    let composition = match compose(&[("", M20.as_slice())], None) {
         Ok(Some(composition)) => composition,
         other => panic!("{other:?}"),
     };
     assert_eq!(composition.root, "");
     let (before, after) = (
-        layers::parse(M20, ""),
+        layers::parse(M20.as_slice(), ""),
         layers::parse(composition.usda.as_bytes(), ""),
     );
     let (Ok(before), Ok(after)) = (before, after) else {
@@ -246,7 +261,7 @@ fn the_m20_composes_alone_unchanged() {
 
 #[test]
 fn parts_serving_the_same_relative_path_point_at_their_own_namespaces() {
-    let arm_with_mesh = String::from_utf8_lossy(ARM).replacen(
+    let arm_with_mesh = String::from_utf8_lossy(ARM.as_slice()).replacen(
         "def Xform \"link1\" (\n",
         "def Xform \"link1\" (\n        prepend references = @./files/mesh.usda@\n",
         1,
@@ -262,7 +277,7 @@ fn parts_serving_the_same_relative_path_point_at_their_own_namespaces() {
         Err(error) => panic!("serving {namespace}: {error}"),
     };
     let parts = [
-        ("robot", serve(FRAME, "robot", &frame_mounts)),
+        ("robot", serve(FRAME.as_slice(), "robot", &frame_mounts)),
         (
             "robot/left_arm",
             serve(arm_with_mesh.as_bytes(), "robot/left_arm", &[]),

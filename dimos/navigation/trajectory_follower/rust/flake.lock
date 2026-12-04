@@ -90,11 +90,11 @@
       },
       "locked": {
         "dir": "dimos/navigation/local_planner/rust",
-        "lastModified": 1796359830,
-        "narHash": "sha256-ZqqmxsO1UOifIO5r071r4o/lD4w0+sL7x9pJvJpNnN0=",
+        "lastModified": 1796408679,
+        "narHash": "sha256-/FIpUQijxjfU0EkdUIDGrejTbhVoeG6AYLIhyjr0dm4=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "94d179929fb8b18cb792b1a3914181fb963bfc32",
+        "rev": "a17f1927bc0b33ed50ea42e7ff7af9d39fd6966f",
         "type": "github"
       },
       "original": {

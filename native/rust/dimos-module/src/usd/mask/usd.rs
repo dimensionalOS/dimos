@@ -155,8 +155,10 @@ pub(crate) fn parse(usda: &str) -> Result<Model, Error> {
     };
     let parsed = physics::parse(&stage, &options).map_err(usd_error)?;
     let mut model = Model::default();
+    let mut world_from_body = Vec::with_capacity(parsed.rigid_bodies.len());
     for body in &parsed.rigid_bodies {
         model.links.push(body.path.to_string());
+        world_from_body.push(frame(body.position, body.rotation));
     }
     for collider in &parsed.shapes {
         // a static collider (no body) is not part of the robot
@@ -211,5 +213,43 @@ pub(crate) fn parse(usda: &str) -> Result<Model, Error> {
             name,
         });
     }
+    nested_fixed_joints(&mut model, &world_from_body, &parsed.joints);
     Ok(model)
+}
+
+/// A fixed joint for each body nested in another that no joint holds, where its prim puts it (as the hardware reader does).
+fn nested_fixed_joints(model: &mut Model, world_from_body: &[Transform], joints: &[desc::Joint]) {
+    let held: std::collections::HashSet<String> = joints
+        .iter()
+        .filter_map(|j| j.body1.as_ref().map(|b| b.to_string()))
+        .collect();
+    for (child, world_from_child) in model.links.iter().zip(world_from_body) {
+        if held.contains(child) {
+            continue;
+        }
+        // the nearest rigid body above it: the longest link path that is a prefix of this one
+        let Some((parent, world_from_parent)) = model
+            .links
+            .iter()
+            .zip(world_from_body)
+            .filter(|(p, _)| child.starts_with(&format!("{p}/")))
+            .max_by_key(|(p, _)| p.len())
+        else {
+            continue;
+        };
+        let mut name = format!("{}_fixed", short_name(child));
+        while model.joints.iter().any(|j| j.name == name) {
+            name.push('_');
+        }
+        model.joints.push(Joint {
+            name,
+            type_name: "Fixed".into(),
+            kind: JointKind::Fixed,
+            parent: parent.clone(),
+            child: child.clone(),
+            origin: world_from_parent.inverse().then(world_from_child),
+            child_offset: Transform::IDENTITY,
+            axis: [1.0, 0.0, 0.0],
+        });
+    }
 }

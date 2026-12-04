@@ -558,13 +558,15 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
         class _Backwards(HardwareModule, NativeModule):
             config: CameraConfig
 
-    launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=25.0)
+    # Any rate but the default proves the module's own rate reaches the launch line.
+    rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
+    launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=rate)
     assert launch["kind"] == "hardware"
     assert launch["config"] == {"some_param": 1.5}
     hardware = launch["hardware"]
     assert hardware["usd"] == _CAMERA_USD
     assert hardware["namespace"] == "go2"
-    assert hardware["static_tf_rate_hz"] == 25.0
+    assert hardware["static_tf_rate_hz"] == rate
     assert hardware["tf_frames_local"] == [] and hardware["mounts"] == []
     # Each USD frame path is a role, under the namespace on tf.
     assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"

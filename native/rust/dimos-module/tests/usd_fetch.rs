@@ -16,8 +16,12 @@
 
 mod common;
 
+#[path = "common/fixtures.rs"]
+mod fixtures;
+
 use std::collections::{BTreeMap, HashMap};
 use std::io;
+use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 
 use dimos_module::transport::Dispatch;
@@ -26,10 +30,14 @@ use dimos_module::usd::{layers, Added, FetchError, HardwareUsds, Options, Waitin
 use dimos_module::{LcmTransport, Transport, ZenohTransport};
 use tokio::sync::{mpsc, Notify};
 
-const FRAME: &[u8] = include_bytes!("fixtures/usd/frame.usda");
-const ARM: &[u8] = include_bytes!("fixtures/usd/arm.usda");
-const GRIPPER: &[u8] = include_bytes!("fixtures/usd/gripper.usda");
-const M20: &[u8] = include_bytes!("fixtures/usd/m20.usda");
+static FRAME: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/frame.usda"));
+static ARM: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/arm.usda"));
+static GRIPPER: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/gripper.usda"));
+static M20: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/m20.usda"));
+
+fn fixture(path: &str) -> Vec<u8> {
+    std::fs::read(fixtures::fixtures().join(path)).expect("the fixture reads")
+}
 
 /// `std_msgs.String("root.usda")` as dimos's Python encodes it (`String("root.usda").lcm_encode()`).
 const ROOT_USDA_REQUEST: &str = "21bf37099b9d5e150000000a726f6f742e7573646100";
@@ -143,7 +151,7 @@ async fn parts_are_fetched_and_composed<T: Transport>(
             .into_bytes()
     };
     let frame = served(
-        FRAME,
+        FRAME.as_slice(),
         "robot",
         &[("Frame/base_link/left_mount", "left_arm")],
     );
@@ -155,7 +163,7 @@ async fn parts_are_fetched_and_composed<T: Transport>(
     )
     .await;
     let arm = served(
-        ARM,
+        ARM.as_slice(),
         "robot/left_arm",
         &[("Arm/link1/link2/wrist", "gripper")],
     );
@@ -199,7 +207,7 @@ async fn parts_are_fetched_and_composed<T: Transport>(
     assert!(first >= 1);
 
     // An unsolicited announcement, as a HardwareModule publishes once it can answer.
-    let gripper = served(GRIPPER, "robot/left_arm/gripper", &[]);
+    let gripper = served(GRIPPER.as_slice(), "robot/left_arm/gripper", &[]);
     let announcement = wire::encode_file(&wire::File {
         ts: 2.0,
         uri: HARDWARE_USD.to_string(),
@@ -252,7 +260,7 @@ async fn the_m20_and_its_meshes_are_fetched_when_asked<T: Transport>(
     transport: Arc<T>,
     channels: HardwareFileChannels,
 ) {
-    let usd = layers::parse(M20, "").expect("the M20 parses");
+    let usd = layers::parse(M20.as_slice(), "").expect("the M20 parses");
     let mut files = BTreeMap::from([(HARDWARE_USD.to_string(), M20.to_vec())]);
     for mesh in layers::asset_paths(&usd).expect("the M20 lists its meshes") {
         files.insert(mesh.clone(), format!("mesh {mesh}").into_bytes());
