@@ -69,13 +69,15 @@ fn voxel_center(key: VoxelKey, voxel_size: f32) -> (f32, f32, f32) {
 /// face, so f32 rounding cannot put the point in the next voxel.
 const CENTROID_REACH: f32 = 0.49;
 
-/// The point a voxel is emitted at: the centroid of its returns, or its center before any.
+/// The point a voxel is emitted at: the centroid of its returns, or its `center` before any.
 #[inline]
-fn voxel_point(key: VoxelKey, voxel: &Voxel, voxel_size: f32) -> (f32, f32, f32) {
-    let (x, y, z) = voxel_center(key, voxel_size);
+fn voxel_point(center: (f32, f32, f32), voxel: Option<&Voxel>, voxel_size: f32) -> (f32, f32, f32) {
+    let Some(voxel) = voxel else {
+        return center;
+    };
     let reach = CENTROID_REACH * voxel_size;
     let off = voxel.mean_offset().map(|c| c.clamp(-reach, reach));
-    (x + off.x, y + off.y, z + off.z)
+    (center.0 + off.x, center.1 + off.y, center.2 + off.z)
 }
 
 #[native_config]
@@ -699,7 +701,8 @@ pub fn global_normals(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>) {
             NormalFit::Fitted(n) => n,
             NormalFit::Stale => pooled_normal(&map.voxels, key, voxel_size).map(|(n, _)| n),
         };
-        (voxel_point(key, v, voxel_size), flat3(normal))
+        let center = voxel_center(key, voxel_size);
+        (voxel_point(center, Some(v), voxel_size), flat3(normal))
     });
     let mut positions: Vec<f32> = Vec::with_capacity(fits.len() * 3);
     let mut normals: Vec<f32> = Vec::with_capacity(fits.len() * 3);
@@ -716,7 +719,12 @@ pub fn global_normal_fits(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32
     let fits = par_map_healthy(map, |key, v| {
         let (normal, min_eig) =
             pooled_normal(&map.voxels, key, voxel_size).map_or((None, 0.0), |(n, e)| (Some(n), e));
-        (voxel_point(key, v, voxel_size), flat3(normal), min_eig)
+        let center = voxel_center(key, voxel_size);
+        (
+            voxel_point(center, Some(v), voxel_size),
+            flat3(normal),
+            min_eig,
+        )
     });
     let mut positions: Vec<f32> = Vec::with_capacity(fits.len() * 3);
     let mut normals: Vec<f32> = Vec::with_capacity(fits.len() * 3);
@@ -881,7 +889,8 @@ where
 }
 
 /// Points of the given chunks, flat (x, y, z) triples: their healthy voxels
-/// that clear the map's support gate.
+/// that clear the map's support gate, each at its center. A chunk is sent again
+/// when its occupancy changes, not when a centroid moves, so it carries cells.
 pub fn chunk_points(map: &VoxelMap, voxel_size: f32, chunks: &[ChunkKey]) -> Vec<f32> {
     let chunks: Vec<ChunkRef> = chunks
         .iter()
@@ -954,9 +963,9 @@ fn emit_points_impl(
             if gated && !voxel_supported(hv.support, map.support_min) && !live.contains(&hv.key) {
                 return;
             }
-            let (cx, cy, cz) = voxel_center(hv.key, voxel_size);
-            if chunk_inside || bounds.is_none_or(|b| b.contains(cx, cy, cz)) {
-                let (x, y, z) = voxel_point(hv.key, hv.voxel, voxel_size);
+            let center = voxel_center(hv.key, voxel_size);
+            if chunk_inside || bounds.is_none_or(|b| b.contains(center.0, center.1, center.2)) {
+                let (x, y, z) = voxel_point(center, Some(hv.voxel), voxel_size);
                 part.extend_from_slice(&[x, y, z]);
                 if with_flags {
                     part.push(f32::from_bits(hv.voxel.flags().bits()));
@@ -970,14 +979,11 @@ fn emit_points_impl(
         if map.voxels.is_healthy(&key) {
             continue;
         }
-        let (cx, cy, cz) = voxel_center(key, voxel_size);
-        if !bounds.is_none_or(|b| b.contains(cx, cy, cz)) {
+        let center = voxel_center(key, voxel_size);
+        if !bounds.is_none_or(|b| b.contains(center.0, center.1, center.2)) {
             continue;
         }
-        let (x, y, z) = match map.voxels.get(&key) {
-            Some(voxel) => voxel_point(key, voxel, voxel_size),
-            None => (cx, cy, cz),
-        };
+        let (x, y, z) = voxel_point(center, map.voxels.get(&key), voxel_size);
         out.extend_from_slice(&[x, y, z]);
         if with_flags {
             out.push(f32::from_bits(0));

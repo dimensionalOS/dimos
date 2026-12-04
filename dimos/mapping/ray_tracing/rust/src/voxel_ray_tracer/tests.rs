@@ -242,6 +242,18 @@ fn a_voxel_is_emitted_at_the_centroid_of_its_returns() {
 }
 
 #[test]
+fn an_emitted_point_stays_inside_its_voxel() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    // a lone return just under the voxel's upper face
+    update_map(&mut map, (0.0, 0.0, 0.0), &[(5.99999, 0.5, 0.5)], &cfg);
+    let point = emit_points(&map, 1.0, None, &AHashSet::new());
+    assert_eq!(point.len(), 3);
+    assert!((point[0] - 5.5).abs() <= CENTROID_REACH + 1e-6, "{point:?}");
+    assert_eq!(world_to_voxel(point[0], point[1], point[2], 1.0), (5, 0, 0));
+}
+
+#[test]
 fn voxels_on_ray_are_removed() {
     let cfg = basic_config();
     let mut map = VoxelMap::default();
