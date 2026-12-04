@@ -77,7 +77,7 @@ modules need glibc 2.42.
 | `opt/models` | A Hugging Face cache with the models of [`models.tsv`](models.tsv). `HF_HOME` |
 | `opt/robot_assets` | The robot descriptions of [`robot_descriptions.tsv`](robot_descriptions.tsv). `DIMOS_ROBOT_ASSETS_DIR` |
 | `opt/deno-dir`, `usr/bin/deno` | Deno and its module cache, for the relay and the cockpit. |
-| `usr/lib` | PortAudio, TurboJPEG, quadmath and a link to Open3D's TBB for Numba. |
+| `usr/lib` | PortAudio, quadmath and a link to Open3D's TBB for Numba. |
 | `licences` | What the image redistributes, and under which terms. |
 
 `AppRun` sets the variables in the table, and `HF_HUB_OFFLINE=1`. A value that is
@@ -115,8 +115,8 @@ Check a copy with `sha256sum -c dimos-<version>-<arch>.AppImage.sha256`.
 - **Run it from a clean checkout.** The wheel is built from the files that are there.
 - **Use a neutral output folder.** The path ends up in package metadata.
 - The build machine needs `uv`, `git` with LFS, `nix`, `cargo`, a C++ compiler,
-  `mksquashfs`, `curl`, `unzip` and `docker`. It needs PortAudio, TurboJPEG and
-  quadmath installed (`portaudio19-dev libturbojpeg libquadmath0` on Ubuntu 24.04).
+  `mksquashfs`, `curl`, `unzip` and `docker`. It needs PortAudio and
+  quadmath installed (`portaudio19-dev libquadmath0` on Ubuntu 24.04).
   Its glibc must not be newer than the target's.
 - It needs network: Python packages, the Nix cache, LFS, Hugging Face, GitHub.
 - It needs about 50 GB of disk.
@@ -133,7 +133,7 @@ Check a copy with `sha256sum -c dimos-<version>-<arch>.AppImage.sha256`.
 | `deps` | Installs the locked packages, then the wheels. Of `onnxruntime` and `onnxruntime-gpu` only the GPU one. |
 | `relay` | Fills the Deno module cache of the relay. |
 | `native` | Builds the native modules with Nix and copies them out of the Nix store. |
-| `syslibs` | Copies PortAudio, TurboJPEG and quadmath from the build machine. Links Open3D's TBB, so Numba finds it. |
+| `syslibs` | Copies PortAudio and quadmath from the build machine. Links Open3D's TBB, so Numba finds it. |
 | `data` | Pulls the LFS archives of `data.tsv`, checks the list, unpacks them. Adds a licence file where an archive has none. |
 | `models` | Downloads the models of `models.tsv` at their pinned commits. |
 | `robots` | Clones the robot descriptions of `robot_descriptions.tsv`. |

@@ -344,14 +344,6 @@
               _find_library = lambda name: '${pkgs.portaudio}/lib/libportaudio${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}' if name == 'portaudio' else _ctypes_find_library(name)"
             '';
           }
-          {
-            vals.forPython=[ "pyturbojpeg" ];
-            vals.postInstall=''
-              substituteInPlace $out/${py.python.sitePackages}/turbojpeg.py --replace-fail \
-                "for lib_path in DEFAULT_LIB_PATHS[platform.system()]:" \
-                "for lib_path in ['${pkgs.libjpeg_turbo.out}/lib/libturbojpeg${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}'] + DEFAULT_LIB_PATHS[platform.system()]:"
-            '';
-          }
           # its include/ copy keeps the store's read-only modes, so a later rmtree fails
           {
             vals.forPython=[ "dimos-cdrgen" ];

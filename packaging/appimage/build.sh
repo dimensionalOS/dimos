@@ -41,7 +41,7 @@ case "$ARCH" in
     readonly RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     # Libraries the Python packages load that a stock Ubuntu desktop does not have.
     # libjack is only there because PortAudio links it.
-    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libturbojpeg.so.0 libquadmath.so.0"
+    readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libquadmath.so.0"
     # onnxruntime and onnxruntime-gpu are both locked and own the same folder.
     readonly SKIP_PACKAGES="onnxruntime"
     # The dim_slam build for the CUDA 12 of the NVIDIA wheels.
