@@ -162,9 +162,10 @@ The G1 teleop blueprint starts in the default scene, serves the WebXR teleop pag
    Wait up to 60 s. It took 10 s. The output of a good run, with the `joint_state` line cut short:
 
    ```text
-   page status=200 bytes=717
-   linked /static/teleop.css status=200 bytes=1561
-   linked /static/teleop.js status=200 bytes=26112
+   page status=200 bytes=740
+   linked /brand/tokens.css status=200 bytes=3803
+   linked /static/teleop.css status=200 bytes=1728
+   linked /static/teleop.js status=200 bytes=26027
    config status=200 session_modes=['immersive-ar', 'immersive-vr']
    RESULT ok
    viser url=http://0.0.0.0:8095 status=200

@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DimOS WebXR Teleop</title>
+    <link rel="stylesheet" href="/brand/tokens.css">
     <link rel="stylesheet" href="/static/teleop.css">
 </head>
 <body>
@@ -14,7 +15,7 @@
         <button id="disconnectBtn" class="disconnect hidden" onclick="disconnect()">Disconnect</button>
     </div>
     <canvas id="canvas"></canvas>
-    <img id="videoFeed" style="display:none" crossorigin="anonymous"/>
+    <img id="videoFeed" class="hidden"/>
 
     <script type="module" src="/static/teleop.js"></script>
 </body>
