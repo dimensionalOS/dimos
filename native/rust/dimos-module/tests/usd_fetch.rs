@@ -23,7 +23,7 @@ use dimos_module::transport::Dispatch;
 use dimos_module::usd::wire::{self, HardwareFileChannels, HARDWARE_USD};
 use dimos_module::usd::{layers, Added, FetchError, HardwareUsds, Options, Waiting};
 use dimos_module::{LcmTransport, Transport, ZenohTransport};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 
 const FRAME: &[u8] = include_bytes!("fixtures/usd/frame.usda");
 const ARM: &[u8] = include_bytes!("fixtures/usd/arm.usda");
@@ -42,6 +42,8 @@ fn hex(bytes: &[u8]) -> String {
 struct Loopback {
     subscribers: Mutex<HashMap<String, Vec<Dispatch>>>,
     published: Mutex<Vec<String>>,
+    /// Woken after each publish is recorded.
+    publish_happened: Notify,
 }
 
 impl Transport for Loopback {
@@ -50,6 +52,7 @@ impl Transport for Loopback {
             .lock()
             .expect("unpoisoned")
             .push(channel.to_string());
+        self.publish_happened.notify_one();
         let subscribers = self
             .subscribers
             .lock()
@@ -354,7 +357,21 @@ async fn a_namespace_outside_the_base_is_refused_without_subscribing_anything() 
         .cloned()
         .collect();
     assert_eq!(subscribed, [channels.response_channel("robot/arm")]);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let published = transport.published.lock().expect("unpoisoned").clone();
-    assert_eq!(published, [channels.request_channel("robot/arm")]);
+    // The asker re-asks every reask_interval, so it may have asked more than once by now.
+    let published_now =
+        |transport: &Loopback| transport.published.lock().expect("unpoisoned").clone();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while published_now(&transport).is_empty() {
+            transport.publish_happened.notified().await;
+        }
+    })
+    .await
+    .expect("the asker publishes a request");
+    let published = published_now(&transport);
+    assert!(
+        published
+            .iter()
+            .all(|channel| *channel == channels.request_channel("robot/arm")),
+        "{published:?}"
+    );
 }
