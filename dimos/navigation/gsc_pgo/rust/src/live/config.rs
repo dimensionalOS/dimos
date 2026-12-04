@@ -84,7 +84,7 @@ config! {
     closure_icp_dump_dir: String,
     closure_extended_icp_max_keyframes: usize,
     closure_extended_icp_min_keyframes: usize,
-    extension_round_landing_gap_cap_rulers: f64,
+    extension_round_landing_gap_cap: f64,
     extension_round_same_landing_score: f64,
     gnc_bent_state_handling: dimos_gsc_pgo::solve::GncBentState,
     closure_icp_max_iterations: u64,

@@ -723,11 +723,11 @@ impl ClosureSearch {
             let turn = mat3::angular_distance(&previous.rotation, &current.rotation);
             let apart = ((shift.powi(2) + (self.mean_reach * turn).powi(2)).sqrt()
                 / self.config.closure_agreement_ruler_m)
-                .min(self.config.extension_round_landing_gap_cap_rulers);
+                .min(self.config.extension_round_landing_gap_cap);
             let apart = if apart.is_finite() && icp.converged {
                 apart
             } else {
-                self.config.extension_round_landing_gap_cap_rulers
+                self.config.extension_round_landing_gap_cap
             };
             let (round_agreement, distance2) = (
                 self.config.extension_round_same_landing_score * (1.0 - apart * apart),

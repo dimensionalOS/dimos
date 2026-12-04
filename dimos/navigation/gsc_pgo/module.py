@@ -188,7 +188,7 @@ class PGOConfig(NativeModuleConfig):
     # least source clouds an extended candidate is budgeted (the single scan plus one); raise to always extend further
     closure_extended_icp_min_keyframes: int = 2
     # extension rounds: gap between consecutive rounds' placements, in same-place rulers (m), counted at most this; a failed fit counts as it
-    extension_round_landing_gap_cap_rulers: float = 5.0
+    extension_round_landing_gap_cap: float = 5.0
     # evidence (yank units) a round adds when it lands where the last did, times 1 - gap^2; higher trusts repeat landings more
     extension_round_same_landing_score: float = 1.5
     # closure likelihood ratio ignores source points no target scan saw

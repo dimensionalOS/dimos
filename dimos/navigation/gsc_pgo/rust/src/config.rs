@@ -253,7 +253,7 @@ pub struct Config {
     /// Least source clouds an extended candidate is budgeted (the single scan plus one); raise to always extend further.
     pub closure_extended_icp_min_keyframes: usize,
     /// Extension rounds: gap between consecutive rounds' placements, in same-place rulers (m), counted at most this; a fit that failed counts as it.
-    pub extension_round_landing_gap_cap_rulers: f64,
+    pub extension_round_landing_gap_cap: f64,
     /// Evidence (yank units) a round adds when it lands where the last did, times 1 - gap^2; higher trusts repeat landings more.
     pub extension_round_same_landing_score: f64,
     /// How the solve undoes GNC's looser-round bend: "rc4" warm-starts rounds and keeps the lower cost vs a from-start final solve; "gtsam" restarts every round.
@@ -534,7 +534,7 @@ impl Default for Config {
             closure_icp_dump_dir: String::new(),
             closure_extended_icp_max_keyframes: 16,
             closure_extended_icp_min_keyframes: 2,
-            extension_round_landing_gap_cap_rulers: 5.0,
+            extension_round_landing_gap_cap: 5.0,
             extension_round_same_landing_score: 1.5,
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
