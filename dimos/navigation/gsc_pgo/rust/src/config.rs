@@ -306,6 +306,8 @@ pub struct Config {
     pub closure_icp_max_iterations: u64,
     /// Chance GNC keeps a closure whose error is as its covariance states (also sets Huber, PCM and same-place cutoffs); 0.95 is 0.0.6's, GTSAM's is 0.99.
     pub closure_gnc_inlier_probability: f64,
+    /// Prior chance a landmark sighting is real, for one whose sender leaves `inlier_probability` unset (GNC cutoff, consistency check).
+    pub landmark_inlier_probability: f64,
     /// Graph change heat (`schedule::heat`): a solve moving the pose by jump m publishes only while jump x heat < this (m^2); hand-picked on huge_l1.
     pub graph_change_heat_limit_m2: f64,
     /// Heat's multiplier every scan (how fast it cools).
@@ -620,6 +622,7 @@ impl Default for Config {
             gnc_bent_state_handling: crate::solve::GncBentState::Rc4,
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
+            landmark_inlier_probability: 0.9999,
             graph_change_heat_limit_m2: 100.0,
             graph_change_heat_decay_per_scan: 0.99,
             closure_uninformative_gate: true,

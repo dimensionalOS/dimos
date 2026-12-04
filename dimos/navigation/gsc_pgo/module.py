@@ -240,6 +240,8 @@ class PGOConfig(NativeModuleConfig):
 
     # GNC: the chance a closure whose error matches its fit's covariance stays in (sets the chi-squared cutoff)
     closure_gnc_inlier_probability: float = 0.95
+    # the prior chance a landmark sighting is real, for one whose sender leaves inlier_probability unset
+    landmark_inlier_probability: float = 0.9999
     # graph change heat: a solve reaches the map only while (published-pose jump m) x heat < limit; heat decays per scan
     graph_change_heat_limit_m2: float = 100.0
     graph_change_heat_decay_per_scan: float = 0.99

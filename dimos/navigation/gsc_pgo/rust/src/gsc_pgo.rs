@@ -103,6 +103,8 @@ impl GscPgo {
             self.scan_odometry.push(vec![scan]);
         } else if let Some(segment) = self.scan_odometry.last_mut() {
             segment.push(scan);
+        } else {
+            self.scan_odometry_before_first.push(scan);
         }
         // 11. jobs hold for scans
         self.count_scan(pose);
