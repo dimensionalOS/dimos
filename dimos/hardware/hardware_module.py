@@ -30,7 +30,7 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
-from dimos.hardware.hardware_files import HardwareFiles
+from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -350,6 +350,7 @@ class HardwareModule(TfModule):
         """Answer hardware_file_request and announce root.usda once its USD passes the skeleton check, which runs in the background; start() does this once its streams are wired."""
         self._hardware_files_ready = threading.Event()
         self._hardware_files_stopped = threading.Event()
+        self._hardware_files_refused = False
         self.register_disposable(Disposable(self._hardware_files_stopped.set))
         self.register_disposable(
             Disposable(self.hardware_file_request.subscribe(self._on_hardware_file_request))
@@ -372,6 +373,7 @@ class HardwareModule(TfModule):
     def _on_usd_checked(self, checked: Future[list[str]]) -> None:
         # Without pxr nothing is checked or provided, which an empty reply for root.usda says.
         if not isinstance(checked.exception(), ImportError) and checked.result():
+            self._provide_nothing()
             return
         try:
             self._announce_hardware_files()
@@ -380,7 +382,15 @@ class HardwareModule(TfModule):
             logger.error(
                 f"{self.config.instance_name or self.name} cannot provide its files", exc_info=True
             )
+            self._provide_nothing()
             raise
+
+    def _provide_nothing(self) -> None:
+        """Answer every asker, waiting or to come, that nothing is provided (empty replies), so none waits forever."""
+        self._hardware_files_refused = True
+        if not self._hardware_files_stopped.is_set():
+            self._hardware_files_ready.set()
+            self.hardware_file_response.publish(File(HARDWARE_USD, b""))
 
     def _announce_hardware_files(self) -> None:
         """Build what this hardware provides, then answer requests and announce root.usda."""
@@ -394,6 +404,16 @@ class HardwareModule(TfModule):
         self._hardware_files_ready.set()
         if files is not None:
             self.hardware_file_response.publish(files.announcement())
+
+    @rpc
+    def get_usd(self) -> str:
+        """This hardware's USD as provided as root.usda: prims under the namespace, files relative to it."""
+        return self._hardware_files.usd
+
+    @rpc
+    def attached_to(self) -> str | None:
+        """The tf frame this hardware is mounted on, or None if nothing holds it."""
+        return self.namespace if self.config.attached_to is not None else None
 
     @cached_property
     def _base_usd(self) -> UsdModel:
@@ -425,6 +445,9 @@ class HardwareModule(TfModule):
         if not self._hardware_files_ready.is_set():
             return
         # Answered on the request stream's own thread, so a burst (one per mesh) is never coalesced.
+        if self._hardware_files_refused:
+            self.hardware_file_response.publish(File(request.data, b""))
+            return
         try:
             files = self._hardware_files
         except ImportError:
@@ -455,6 +478,14 @@ class HardwareModule(TfModule):
             )
             for edge in self._static_edges
         ]
+
+    def moving_transforms(
+        self, positions: Mapping[str, float] | None = None, ts: float | None = None
+    ) -> list[Transform]:
+        """The USD's edges that move, at ``positions`` (the USD's own names; one not named sits at zero)."""
+        return self._usd_edges_as_namespaced_transforms(
+            self.tf_usd.moving_transforms(positions), ts
+        )
 
     def _usd_edges_as_namespaced_transforms(
         self, edges: "list[TfEdge]", ts: float | None
