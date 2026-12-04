@@ -20,7 +20,6 @@ as test_relay_bridge_module.py (see module_test_support).
 from __future__ import annotations
 
 from pathlib import Path
-import time
 from typing import Any
 
 import numpy as np
@@ -158,6 +157,7 @@ def test_rtc_feed_gap_past_the_track_lifetime_is_reported_to_the_relay(monkeypat
         wait_for(lambda: publishers[0].accepted == "a")
         push(module, client, Subs(chs=["color_image"], n=1))
         wait_for(lambda: bool(image_transport(module).subscribers))
+        module._min_interval = {"color_image": 0.0}  # the gap is the fake's stall, not elapsed time
         image = Image(data=np.zeros((4, 4, 3), np.uint8), format=ImageFormat.RGB)
         image_transport(module).publish(image)
         wait_for(lambda: len(publishers[0].fed) == 1)
@@ -165,7 +165,6 @@ def test_rtc_feed_gap_past_the_track_lifetime_is_reported_to_the_relay(monkeypat
         assert not any(isinstance(m, RtcStalled) for m in client.control_frames)
         # The next frame ends a gap the SFU does not survive.
         publishers[0].stalled.add("color_image")
-        time.sleep(0.2)  # past the channel's rate gate
         image_transport(module).publish(image)
         wait_for(lambda: RtcStalled(ch="color_image") in client.control_frames)
         assert module.encoded["color_image"] == 2

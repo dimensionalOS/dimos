@@ -24,6 +24,8 @@ import base64
 from dataclasses import asdict, replace
 import json
 import struct
+import time
+from types import SimpleNamespace
 from typing import Any
 
 from langchain_core.messages import AIMessage
@@ -187,10 +189,9 @@ def test_config_accepts_runtime_specs_by_identity_and_crosses_the_pipe() -> None
 
 
 def test_authored_specs_drive_generated_port(monkeypatch) -> None:
-    blueprint = cockpit(
-        channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1", max_hz=1000.0)]
-    )
+    blueprint = cockpit(channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1")])
     module, clients = start_authored(monkeypatch, blueprint, wire=("nav_path",))
+    module._min_interval = {"nav_path": 0.0}  # frames never wait on the maxHz gate
     try:
         nav = transport_of(module, "nav_path")
         nav.publish(_NAV_PATH)
@@ -217,19 +218,20 @@ def test_authored_specs_drive_generated_port(monkeypatch) -> None:
 def test_two_jpeg_channels_use_independent_quality(monkeypatch) -> None:
     # The second camera the old single-int _jpeg_quality could not express.
     blueprint = cockpit(
-        layout=Video("color_image", quality=33, max_hz=1000.0),
+        layout=Video("color_image", quality=33),
         channels=[
             Channel(
                 "rear_cam",
                 Image,
                 encoding="jpeg.v1",
                 delivery="latest",
-                max_hz=1000.0,
                 params={"quality": 90},
             )
         ],
     )
     module, clients = start_authored(monkeypatch, blueprint, wire=("color_image", "rear_cam"))
+    # Frames never wait on the maxHz gate.
+    module._min_interval = {"color_image": 0.0, "rear_cam": 0.0}
     try:
         qualities: list[int] = NotifyingList()
         real = Image.to_jpeg_bytes
@@ -253,9 +255,7 @@ def test_two_jpeg_channels_use_independent_quality(monkeypatch) -> None:
 def test_resend_flag_replays_cache_on_generated_port(monkeypatch) -> None:
     # The replay mechanism is spec-driven now; prove it on a generated input
     # (the flag is internal - cockpit() sets it only for the built-in costmap).
-    blueprint = cockpit(
-        channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1", max_hz=1000.0)]
-    )
+    blueprint = cockpit(channels=[Channel("nav_path", NavPath, encoding="path.rbm.v1")])
     (atom,) = blueprint.blueprints
     atom.kwargs["channels"] = tuple(
         replace(spec, resend_on_subscribe=True) for spec in atom.kwargs["channels"]
@@ -278,8 +278,9 @@ def test_resend_flag_replays_cache_on_generated_port(monkeypatch) -> None:
 
 
 def test_lcm_channel_ships_lcm_encode_bytes(monkeypatch) -> None:
-    blueprint = cockpit(channels=[Channel("pose", PoseStamped, max_hz=1000.0)])
+    blueprint = cockpit(channels=[Channel("pose", PoseStamped)])
     module, clients = start_authored(monkeypatch, blueprint, wire=("pose",))
+    module._min_interval = {"pose": 0.0}  # frames never wait on the maxHz gate
     try:
         exceptions: list[str] = NotifyingList()
         monkeypatch.setattr(
@@ -290,7 +291,6 @@ def test_lcm_channel_ships_lcm_encode_bytes(monkeypatch) -> None:
         push(module, clients[0], Subs(chs=["pose"], n=1))
         pose = transport_of(module, "pose")
         wait_for(lambda: pose.subscribers)
-        module._min_interval = {"pose": 0.0}
         msg = PoseStamped(ts=2.0, position=[1.0, 2.0, 0.0], orientation=[0, 0, 0, 1])
         pose.publish(msg)
         wait_for(lambda: clients[0].frames)
@@ -309,13 +309,20 @@ def test_lcm_channel_ships_lcm_encode_bytes(monkeypatch) -> None:
 def test_encoder_failure_is_isolated_and_rate_limited(monkeypatch) -> None:
     blueprint = cockpit(
         channels=[
-            Channel("bad_path", NavPath, encoding="boom.rbm.v1", max_hz=1000.0),
-            Channel("target_pose", PoseStamped, encoding="pose.json.v1", max_hz=1000.0),
+            Channel("bad_path", NavPath, encoding="boom.rbm.v1"),
+            Channel("target_pose", PoseStamped, encoding="pose.json.v1"),
         ]
     )
     module, clients = start_authored(monkeypatch, blueprint, wire=("bad_path", "target_pose"))
     try:
-        exceptions: list[str] = []
+        # The log window reads this clock, so the test steps time instead of waiting it out.
+        clock = [relay_bridge_module._ENCODE_ERROR_LOG_S]
+        monkeypatch.setattr(
+            relay_bridge_module,
+            "time",
+            SimpleNamespace(monotonic=lambda: clock[0], time=time.time),
+        )
+        exceptions: list[str] = NotifyingList()
         monkeypatch.setattr(
             relay_bridge_module.logger,
             "exception",
@@ -336,6 +343,10 @@ def test_encoder_failure_is_isolated_and_rate_limited(monkeypatch) -> None:
         # Three failures inside the log window produce one exception log.
         assert len(exceptions) == 1
         assert "bad_path" in exceptions[0]
+        # A failure once the window has passed logs again.
+        clock[0] += relay_bridge_module._ENCODE_ERROR_LOG_S
+        bad.publish(_NAV_PATH)
+        wait_for(lambda: len(exceptions) == 2)
     finally:
         stop_module(module)
 

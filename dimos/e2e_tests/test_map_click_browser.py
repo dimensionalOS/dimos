@@ -97,7 +97,7 @@ def map_bridge() -> Iterator[MapBridge]:
         yield MapBridge(relay.info.open_url, module, publishers["path"])
     finally:
         stop.set()
-        thread.join(timeout=2)
+        thread.join()
         stop_module(module)
         for transport in transports:
             transport.stop()
@@ -108,7 +108,9 @@ def chromium_page() -> Iterator[Page]:
     with sync_playwright() as p:
         browser = p.chromium.launch()
         try:
-            yield browser.new_page()
+            page = browser.new_page()
+            page.set_default_timeout(0)  # no limit on any page action; pytest-timeout bounds a hang
+            yield page
         finally:
             browser.close()
 
@@ -131,7 +133,7 @@ def test_click_to_goal_and_cancel(map_bridge: MapBridge, chromium_page: Page) ->
           const canvas = document.querySelector('{CANVAS}');
           return canvas !== null && canvas.width !== 300;
         }}""",
-        timeout=120_000,
+        timeout=0,
     )
     chromium_page.click(CANVAS)
     wait_for(lambda: len(clicks) == 1)
@@ -140,14 +142,14 @@ def test_click_to_goal_and_cancel(map_bridge: MapBridge, chromium_page: Page) ->
     assert clicks[0].frame_id == "world"
 
     cancel = chromium_page.get_by_test_id("map2d-global_costmap-cancel")
-    expect(cancel).to_have_count(0)
+    expect(cancel).to_have_count(0, timeout=0)
     map_bridge.path.publish(_path((0.3, -0.4), (0.75, 0.0), (1.2, 0.4)))
-    expect(cancel).to_be_visible(timeout=30_000)
+    expect(cancel).to_be_visible(timeout=0)
     cancel.click()
     wait_for(lambda: stops == [True])
 
     map_bridge.path.publish(Path())
-    expect(cancel).to_have_count(0, timeout=30_000)
+    expect(cancel).to_have_count(0, timeout=0)
 
 
 def test_voxel_and_ground_clicks_to_goals(map_bridge: MapBridge, chromium_page: Page) -> None:
@@ -157,7 +159,7 @@ def test_voxel_and_ground_clicks_to_goals(map_bridge: MapBridge, chromium_page: 
     )
     chromium_page.goto(map_bridge.url)
     canvas = chromium_page.get_by_test_id("map3d-global_map-canvas")
-    expect(canvas).to_have_attribute("data-voxels", "1", timeout=120_000)
+    expect(canvas).to_have_attribute("data-voxels", "1", timeout=0)
     canvas.click()
     wait_for(lambda: len(clicks) == 1)
     assert (clicks[0].x, clicks[0].y, clicks[0].z) == pytest.approx((2.5, 3.5, 0.0))
@@ -172,7 +174,7 @@ def test_voxel_and_ground_clicks_to_goals(map_bridge: MapBridge, chromium_page: 
     assert np.isfinite([clicks[1].x, clicks[1].y]).all()
     assert clicks[1].z == 0.0
     assert clicks[1].frame_id == "world"
-    expect(chromium_page.locator('[role="alert"]')).to_have_count(0)
+    expect(chromium_page.locator('[role="alert"]')).to_have_count(0, timeout=0)
 
 
 def _path_pixels(canvas: Locator) -> int:
@@ -193,11 +195,11 @@ def _wait_path_pixels(canvas: Locator, cond: Callable[[int], bool]) -> None:
 def test_3d_path_draws_and_clears(map_bridge: MapBridge, chromium_page: Page) -> None:
     chromium_page.goto(map_bridge.url)
     canvas = chromium_page.get_by_test_id("map3d-global_map-canvas")
-    expect(canvas).to_have_attribute("data-voxels", "1", timeout=120_000)
+    expect(canvas).to_have_attribute("data-voxels", "1", timeout=0)
     assert _path_pixels(canvas) == 0
 
     map_bridge.path.publish(_path((1.5, 3.0), (2.5, 3.5), (3.5, 3.0)))
     _wait_path_pixels(canvas, lambda pixels: pixels > 20)
     map_bridge.path.publish(Path())
     _wait_path_pixels(canvas, lambda pixels: pixels == 0)
-    expect(chromium_page.locator('[role="alert"]')).to_have_count(0)
+    expect(chromium_page.locator('[role="alert"]')).to_have_count(0, timeout=0)
