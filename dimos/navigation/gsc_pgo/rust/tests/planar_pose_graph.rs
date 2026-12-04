@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `planar_pose_graph`: odometry that climbs and rocks still makes a level graph, every keyframe pose (raw and solved) at
-//! z = 0 with no roll or pitch, through an ICP closure, landmark sightings and world positions.
+//! `planar_pose_graph`: climbing, rocking odometry still makes a level graph (z = 0, no roll or pitch) through every factor.
 
 use std::sync::Arc;
 
@@ -93,9 +92,7 @@ fn tilt(roll: f64, pitch: f64) -> Mat3 {
     mat3::mat_mul(&ry, &rx)
 }
 
-/// Replays the square with the body rocking (up to 3 deg of roll and pitch, reported by the odometry), the odometry's z
-/// climbing 5 cm per metre and its heading drifting 0.3 deg per metre; the tag is seen within 2 m, and with `fixes` a world
-/// position 10 m up at every corner. Returns the pgo and odometry positions.
+/// Replays the square with rocking, climbing, drifting odometry, a tag seen within 2 m and optional corner world fixes.
 fn replay(config: Config, fixes: bool) -> (GscPgo, Vec<Vec3>) {
     let world = room();
     let mut pgo = GscPgo::new(config);

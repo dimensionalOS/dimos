@@ -113,8 +113,7 @@ impl GscPgo {
         };
         self.offer_heat(finished)
     }
-    /// Hand a solve the graph change heat let through to the merge (its own job, `schedule::adoption`) or, at the end of
-    /// the data, adopt it now. Returns whether keyframes moved.
+    /// Hand a finished solve to the merge job (`schedule::adoption`), or adopt it now at the end of data; true if keyframes moved.
     pub(crate) fn let_through(&mut self, finished: FinishedSolve) -> bool {
         if !self.adoption_inline {
             self.offer_merge(finished);

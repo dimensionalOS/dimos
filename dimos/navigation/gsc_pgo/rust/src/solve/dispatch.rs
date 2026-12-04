@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! When a solve starts (`update`), what it is handed (`dispatch_solve`), and the end-of-data settle (`finish`); each
-//! solve runs on its own thread.
+//! When a solve starts (`update`), what it is handed (`dispatch_solve`), and the end-of-data settle (`finish`).
 
 use crate::schedule::hold_scans;
 
@@ -49,8 +48,7 @@ pub(crate) struct SolveDispatch {
     /// Closures in this solve, and in the solve before it (the rest are new to this one).
     pub(crate) closures: usize,
     pub(crate) closures_before: usize,
-    /// The adopted solve (`adopted_solves`) whose map seeded this one, whether it measured the learned evidence, and
-    /// its position priors and landmark sightings: what an offline re-solve (`final_cost_check`) cannot rebuild itself.
+    /// The adopted solve that seeded this one; with the fields below, what an offline re-solve (`final_cost_check`) can't rebuild.
     pub(crate) seed_adopted: usize,
     pub(crate) learned_evidence: bool,
     pub(crate) priors: usize,
@@ -119,11 +117,7 @@ impl GscPgo {
             }
         }
     }
-    /// A solve's cost in scans (raw, held) from its node count, closures (committed indices), rejected count and GNC rounds.
-    /// Rounds: each GNC round is one more weighted Levenberg-Marquardt solve of the same graph, warm-started from the
-    /// last, so the cost grows as (1 + rounds)^rounds_power; the rounds it will take are not known at dispatch, so it takes the newest adopted solve's
-    /// (the same closures but the new ones, decided by the same rule). Before any adopted solve: 0, the solve without GNC
-    /// (a first solve's closures are rarely past the cutoff); an underestimate there is an overshoot the fit rule counts.
+    /// A solve's cost in scans (raw, held); GNC rounds unknown at dispatch are taken from the newest adopted solve (0 before one).
     fn solve_estimate_scans(&self, keyframes: usize, closure_index: &[usize]) -> (f64, usize) {
         let config = &self.config;
         let closures = closure_index.len() as f64;

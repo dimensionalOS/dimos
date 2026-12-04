@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The solve: GNC (truncated least squares) picking inlier closures by agreement with the odometry and each other, then
-//! a Huber pass on the kept ones; each pass is Levenberg-Marquardt (`levenberg_marquardt`).
+//! The solve: GNC (truncated least squares) picks inlier closures, then a Huber pass on the kept ones, each pass LM.
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::solve::covariance::relative_position_covariances;
@@ -24,8 +23,7 @@ use crate::solve::odometry_evidence::{consistent_closures, odometry_error_estima
 use crate::solve::residuals::{cost, cost_parts, whitened_squared, State};
 use crate::solve::solve_log::solve_log_path;
 
-/// `gnc_bent_state_handling`: LM from GNC's last state cannot undo a large bend its looser rounds put in (stiff edges on
-/// long levers leave its steps no descent), so a solve that rejects the closures that bent it would publish the bend.
+/// `gnc_bent_state_handling`: LM from GNC's last state can't undo a bend from its loose rounds, so it would publish it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     feature = "native",
@@ -33,22 +31,20 @@ use crate::solve::solve_log::solve_log_path;
     serde(rename_all = "lowercase")
 )]
 pub enum GncBentState {
-    /// Each GNC round warm-starts from the last; after GNC iterated, the final solve runs from both GNC's end state and
-    /// the solve's start, and the lower final cost wins.
+    /// GNC rounds warm-start from the last; the final solve runs from GNC's end and from the start, lower cost wins.
     Rc4,
-    /// Each GNC round starts from the solve's start (as GTSAM's GncOptimizer), so no bend is inherited; after GNC
-    /// iterated, the final solve runs once from the start.
+    /// GNC rounds start from the solve's start (as GTSAM's GncOptimizer), so no bend is inherited.
     Gtsam,
 }
 
-/// GNC's μ grows by this factor per round: Yang et al. 2020's and GTSAM's GncParams lambdaStep (1.4). 2 skipped past
-/// the cheaper verdict set on huge_l1 (kept a wrong closure over four right ones, TLS objective 453 vs 404).
+/// Published GNC parameter (Yang et al. 2020, GTSAM lambdaStep): μ growth per round; 2 kept a wrong closure on huge_l1.
 const MU_GROWTH: f64 = 1.4;
-/// GTSAM's GncParams defaults (TLS, linear schedule): the least starting μ (initializeLambda), the relative cost change
-/// that stops GNC, and its round cap.
+/// GTSAM GncParams defaults: least starting μ, relative cost change that stops GNC, and its round cap.
 const GTSAM_LEAST_START_MU: f64 = 1e-6;
 const GTSAM_RELATIVE_COST_TOL: f64 = 1e-5;
 const GTSAM_MAX_ITERATIONS: usize = 100;
+/// GTSAM GncOptimizer's floor on the previous cost in its relative-change stop.
+const GTSAM_LEAST_PREVIOUS_COST: f64 = 1e-7;
 
 #[derive(Clone)]
 pub struct SolveConfig {
@@ -64,18 +60,15 @@ pub struct SolveConfig {
     pub seed_closure_weights: Vec<f64>,
     /// Threads each sparse factorization and solve may use (`solve_factorization_threads`; 1 = sequential).
     pub factorization_threads: usize,
-    /// Levenberg-Marquardt's stop: a taken step (and a Huber reweighting round) lowering the cost by no more than this x
-    /// (cost + 1) ends it (`Config::solve_lm_relative_error_tolerance`).
+    /// LM stops when a step lowers the cost by no more than this x (cost + 1) (`Config::solve_lm_relative_error_tolerance`).
     pub lm_relative_error_tolerance: f64,
     /// Levenberg-Marquardt's iteration limit (`Config::solve_lm_max_iterations`); reaching it reports not converged.
     pub lm_max_iterations: usize,
     /// Per keyframe, the accepted graph as an alternate start used where it fits (`solve_seed_from_accepted`); empty = none.
     pub seed_start: Vec<(Mat3, Vec3)>,
-    /// `planar_pose_graph`: every keyframe's roll, pitch and z are held, and edges and priors weigh only x, y and yaw (so a
-    /// closure's GNC cutoff is on its 3 in-plane components).
+    /// `planar_pose_graph`: roll, pitch and z held; edges and priors weigh only x, y and yaw (GNC cutoff on 3 components).
     pub planar: bool,
-    /// With landmark sightings, the solve starts from solves with the odometry's xy variances times this, then divided by
-    /// `landmark_warm_start_xy_variance_ladder` stage by stage down to the stated ones; either <= 1 = off.
+    /// With landmark sightings, warm-start with xy variances times this, shrunk by the ladder to the stated ones; <= 1 = off.
     pub landmark_warm_start_xy_variance_scale: f64,
     pub landmark_warm_start_xy_variance_ladder: f64,
 }
@@ -114,8 +107,7 @@ pub struct SolveTrace {
     pub gnc_iterations: usize,
     /// The mu of GNC's last iteration (NaN when nothing exceeded its cutoff, so GNC never ran).
     pub gnc_mu: f64,
-    /// "under_cutoff" (GNC never ran), "converged" (weights settled at 0/1) or "at_resolution" (μ past 2/ε with a
-    /// residual exactly at its cutoff).
+    /// "under_cutoff" (GNC never ran), "converged" (weights 0/1) or "at_resolution" (μ past 2/ε, a residual at its cutoff).
     pub gnc_stop: &'static str,
     /// Per closure, GNC's final weight (the verdict is TLS's limit at the final state, `Solution::closure_weights`).
     pub gnc_weights: Vec<f64>,
@@ -182,10 +174,7 @@ pub(crate) fn solve_core(
     sightings: &[LandmarkSighting],
     config: &SolveConfig,
 ) -> Solution {
-    // a re-sighting across a drifted loop needs big heading changes, which a solve from the odometry cannot reach through
-    // its stiff xy edges (each turned segment would stretch them); with xy loosened and every sighting in (a tag's id makes
-    // a wrong match rare) they pull the loop shut almost linearly in position, then xy stiffens stage by stage (each from
-    // the last, so LM converges in each) and the real solve, GNC verdicts on the sightings included, starts from that shape
+    // a re-sighting across a drifted loop can't turn through stiff xy edges, so solve loose in xy first, then stiffen by stages
     let (mut scale, ladder) = (
         config.landmark_warm_start_xy_variance_scale,
         config.landmark_warm_start_xy_variance_ladder,
@@ -254,8 +243,7 @@ fn solve_from(
     let seeded_out: Vec<bool> = (0..closures.len())
         .map(|i| config.seed_closure_weights.get(i) == Some(&0.0))
         .collect();
-    // a closure residual's chi-square cutoff on the components the solve weighs: all 6 (the fit's covariance informs its
-    // rotation too), or the in-plane ones when planar
+    // closure chi-square cutoff on the weighed components: all 6, or the in-plane 3 when planar
     let closure_dof = if config.planar {
         6 - OUT_OF_PLANE.len()
     } else {
@@ -397,8 +385,7 @@ fn solve_from(
     let mut s2 = sighting_residuals(&state);
     let gnc_ran = worst > threshold || unary_worst > unary_threshold || sighting_worst > 1.0;
     if gnc_ran {
-        // the gentlest start any factor kind that exceeds its own cutoff needs (a kind under its cutoff sets none); the
-        // weights need μ > 0, and the least positive normal f64 is the least such μ
+        // the gentlest start any over-cutoff factor kind needs; μ must be > 0, so the least positive normal f64 at minimum
         let start = |worst: f64, threshold: f64| {
             (worst > threshold).then(|| threshold / (2.0 * worst - threshold))
         };
@@ -432,12 +419,7 @@ fn solve_from(
                 ((threshold * mu * (mu + 1.0) / r).sqrt() - mu).clamp(0.0, 1.0)
             }
         };
-        // until every weight settles, or μ passes 2/ε: the band (μ/(μ+1), (μ+1)/μ)·c̄² is then narrower than f64 resolves
-        // around c̄², so only a residual exactly at its cutoff can still be between (the verdict below decides it)
-        // GTSAM's GncOptimizer stops: every weight 0 or 1, the weighted cost changing by under GTSAM_RELATIVE_COST_TOL
-        // of the last round's, or GTSAM_MAX_ITERATIONS rounds. Not its weightsTol (1e-4): at the start μ a closure far past
-        // its cutoff weighs under 1e-4, so with large drift every round-one weight reads as settled and GNC stops having
-        // judged nothing (huge_l1: all closures out from the first round on)
+        // GTSAM's GncOptimizer stops (all weights 0/1, cost change under tol, round cap), not its weightsTol: huge_l1 stopped round one
         let weighted_cost = |state: &State,
                              weights: &[f64],
                              unary_weights: &[f64],
@@ -499,7 +481,7 @@ fn solve_from(
             let round_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
             // (GTSAM floors the previous cost at 1e-7)
             if settled
-                || (round_cost - previous_cost).abs() / previous_cost.max(1e-7)
+                || (round_cost - previous_cost).abs() / previous_cost.max(GTSAM_LEAST_PREVIOUS_COST)
                     < GTSAM_RELATIVE_COST_TOL
             {
                 gnc_stop = if settled {
@@ -537,8 +519,7 @@ fn solve_from(
             );
         }
     }
-    // after GNC, TLS's own verdict (its μ -> ∞ limit) at GNC's final state: in iff within the cutoff; without GNC, the
-    // weights (1, or 0 for a seeded-out closure not readmitted)
+    // after GNC, TLS's own verdict (μ -> ∞): in iff within the cutoff; without GNC, the seeded weights
     let verdict = |residuals: &[f64], threshold: f64| -> Vec<f64> {
         residuals
             .iter()
@@ -564,8 +545,7 @@ fn solve_from(
     };
     let gnc_weights = if tracing { weights } else { Vec::new() };
 
-    // the kept closures Huber-weighted past GNC's own cutoff on their whitened norm (the inlier probability's
-    // chi-square quantile on the closure's dof), so a closure within the cutoff keeps its full weight
+    // kept closures Huber-weighted past GNC's cutoff, so a closure within it keeps full weight
     let huber_k = threshold.sqrt();
     let polish = |mut state: State| {
         let mut huber = kept.clone();
@@ -609,8 +589,7 @@ fn solve_from(
                     sightings,
                     &sighting_kept,
                 );
-            // the weights are a fixed point, or a round lowers Σρ by no more than the LM stop's share (or what the cost
-            // resolves)
+            // stop at a fixed point, or when a round lowers Σρ by no more than the LM stop's share (or what the cost resolves)
             let drop = objective - total;
             if !moved
                 || drop <= config.lm_relative_error_tolerance * (total + 1.0)

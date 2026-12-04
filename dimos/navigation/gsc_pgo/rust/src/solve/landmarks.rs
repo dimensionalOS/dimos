@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Landmark factors: keyframe -> landmark between factors with a 6x6 information (any dimension may be unknown);
-//! a landmark never sighted with a rotation is a 3-entry point in the solve, else a 6-entry pose.
+//! Landmark factors: keyframe -> landmark with 6x6 information; a landmark never sighted with rotation is a 3-entry point.
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::solve::edges::Edge;
@@ -144,8 +143,7 @@ impl Sighting {
     }
 }
 
-/// `planar_pose_graph`: a body-frame sighting in the level frame `tilt` turns the body into; its translation (and the
-/// translation rows of its information) turn, its rotation turns on the body side (the rotation error is the landmark's).
+/// `planar_pose_graph`: a body-frame sighting turned into the level frame `tilt` gives (translation rows turn too).
 pub fn leveled(
     tilt: &Mat3,
     rotation: &Mat3,
@@ -240,8 +238,7 @@ pub(crate) fn chi2_inverse(p: f64, dof: usize) -> f64 {
     })
 }
 
-/// ln Γ(a) for a positive multiple of ½, from Γ(1) = 1 or Γ(½) = √π by Γ(g + 1) = g Γ(g) (exact steps: g and a are
-/// multiples of ½, which f64 holds exactly).
+/// ln Γ(a) for a positive multiple of ½, exactly by Γ(g + 1) = g Γ(g) from Γ(1) or Γ(½).
 fn ln_gamma_half_integer(a: f64) -> f64 {
     let (mut g, mut ln) = if a.fract() == 0.0 {
         (1.0, 0.0)
@@ -255,10 +252,7 @@ fn ln_gamma_half_integer(a: f64) -> f64 {
     ln
 }
 
-/// (ln P(a, x), ln Q(a, x)), the regularized lower and upper incomplete gamma functions as logs, for a a positive
-/// multiple of ½ (chi-square: a = dof / 2, x = chi² / 2). The smaller of the two is computed (the series for P when
-/// x < a + 1, else Lentz's continued fraction for Q, Numerical Recipes 6.2), each until one more term or factor no
-/// longer changes it in f64; the other is ln(1 - e^that). In logs, so a far tail stays finite where its value underflows.
+/// (ln P, ln Q) regularized incomplete gamma for half-integer a (Numerical Recipes 6.2), in logs so far tails stay finite.
 pub(crate) fn ln_regularized_gamma(a: f64, x: f64) -> (f64, f64) {
     if a.is_nan() {
         return (f64::NAN, f64::NAN);
@@ -293,8 +287,7 @@ fn ln_regularized_gamma_with(a: f64, x: f64, ln_gamma: f64) -> (f64, f64) {
         let ln_p = ln_p.min(0.0);
         return (ln_p, complement(ln_p));
     }
-    // Q = x^a e^-x / Γ(a) · 1 / (x + 1 - a - 1·(1 - a) / (x + 3 - a - 2·(2 - a) / (x + 5 - a - ...))), modified Lentz;
-    // a zero denominator is replaced by the least positive normal f64, Lentz's stand-in for "far below every term"
+    // Q by modified Lentz continued fraction; a zero denominator is replaced by the least positive normal f64 (Lentz's tiny)
     let tiny = f64::MIN_POSITIVE;
     let mut b = x + 1.0 - a;
     let mut c = 1.0 / tiny;

@@ -23,16 +23,14 @@ pub type Mat6 = [[f64; 6]; 6];
 #[derive(Clone, Copy, Debug)]
 pub struct Noise {
     pub covariance: Mat6,
-    /// Upper triangular U with UᵀU = the information: |U r|² is the whitened square, and U's translation rows read only
-    /// the translation, so its rotation rows whiten the rotation given the translation.
+    /// Upper triangular U with UᵀU = the information, so |U r|² is the whitened square.
     pub whitening: Mat6,
 }
 
 /// An edge's residual components a planar solve keeps (yaw, x, y; `OUT_OF_PLANE` are the rest).
 pub(crate) const IN_PLANE: [usize; 3] = [2, 3, 4];
 
-/// Symmetric `a`'s (eigenvalues, eigenvectors as columns), each eigenvalue raised to f64's resolution beside the largest,
-/// N·ε·largest (the floor `connection_fit::plane_fit` takes for an unconstrained direction); None without a positive one.
+/// Symmetric `a`'s eigen-decomposition with eigenvalues floored at N·ε·largest; None without a positive one.
 fn resolved_eigen<const N: usize>(a: &[[f64; N]; N]) -> Option<([f64; N], [[f64; N]; N])> {
     // Jacobi's stop is absolute, so it runs at unit scale
     let scale = a.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs()));
@@ -98,8 +96,7 @@ fn from_eigen<const N: usize>(
 }
 
 impl Noise {
-    /// From an information matrix, each direction's at least f64's resolution beside the best (`resolved_eigen`), so a
-    /// direction the fit does not constrain gets the largest variance the matrix can state, not an infinite one.
+    /// From an information matrix, eigenvalues floored (`resolved_eigen`) so unconstrained directions get a large, finite variance.
     pub fn from_information(information: &Mat6) -> Option<Noise> {
         let (values, vectors) = resolved_eigen(information)?;
         let (covariance, whitening) = from_eigen(values, &vectors);

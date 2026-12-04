@@ -55,9 +55,7 @@ pub(crate) fn relative_position_covariances(
         sightings,
         sighting_weights,
     );
-    // the gauge: relative factors leave the whole map free to move, so the first keyframe is held where it is (a known
-    // pose: its rows and columns cleared, unit pivot), unless a fixed keyframe or position priors place the map; held
-    // dofs get a unit pivot too
+    // gauge: with no fixed keyframe or position prior the map floats, so the first keyframe is held (unit pivot, like held dofs)
     let gauge = unary.is_empty() && pattern.slot.iter().all(Option::is_some);
     let fixed = |i: usize| pattern.held.get(i).copied().unwrap_or(false) || (gauge && i < 6);
     if gauge {

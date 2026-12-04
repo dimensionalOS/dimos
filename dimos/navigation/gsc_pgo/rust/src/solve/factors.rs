@@ -44,8 +44,7 @@ impl GscPgo {
         self.landmark_sightings
             .push((time, landmark, rotation, position, information));
     }
-    /// Sighting `sighting` (any caller id) of landmark `landmark`, as `add_landmark_factor`; a later call with the same
-    /// `sighting` replaces its factor in the pose graph rather than adding another.
+    /// As `add_landmark_factor`, but a later call with the same `sighting` replaces its factor instead of adding another.
     pub fn replace_landmark_factor(
         &mut self,
         sighting: u64,

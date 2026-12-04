@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Absolute position priors for the pose graph: positions of a sensor in one or more fixed world frames (GPS, motion
-//! capture, a total station), each its own map -> frame alignment, folded into the solve (`solve::gnc`).
+//! Absolute position priors (GPS, motion capture, ...): each world frame its own map -> frame alignment, in the solve.
 
 use crate::mat3::{self, Mat3, Vec3};
 use crate::solve::{solve_core, Edge, LandmarkSighting, Solution, SolveConfig, Unary};

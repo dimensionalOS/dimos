@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! GNC's bent state (huge_l1, 0.0.6): closures hundreds of metres off the odometry bend a long chain in GNC's loose
-//! rounds, then GNC rejects them all; the published map must be the all-rejected optimum (the odometry chain, cost 0),
-//! not a half-undone bend.
+//! huge_l1 0.0.6: far-off closures bend the chain in GNC's loose rounds, then are rejected; the map must be the odometry chain.
 
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 use dimos_gsc_pgo::solve::{solve, Edge, GncBentState, SolveConfig};

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The graph outputs: new_keyframe once per keyframe with the box around its scans, a versioned loop_closure_event
-//! naming the keyframes a closure paired, and pose_graph only on request.
+//! The graph outputs: new_keyframe per keyframe, versioned loop_closure_event, and pose_graph only on request.
 #![cfg(feature = "native")]
 
 use std::sync::Arc;

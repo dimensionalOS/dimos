@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `graph_simplify` on a small synthetic run: a drifting robot laps a square six times with closures from truth; the
-//! simplified graph (far fewer nodes) keeps every true closure and puts the keyframes close to where the full graph does.
+//! `graph_simplify` on a drifting robot lapping a square: keeps every true closure and stays close to the full graph.
 
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, PoseWithTime};
 use dimos_gsc_pgo::mat3;
@@ -28,8 +27,7 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
         graph_simplify_frontier_keyframes: 15,
         graph_simplify_pass_gap_keyframes: 15,
         graph_simplify_localized_keyframes: 40,
-        // the odometry below drifts 1e-4 rad of heading per 0.3 m step: stated as a random walk reaching one lap's
-        // (48 m) drift at 1 sd, 1.6e-2 / sqrt(48)
+        // odometry drifts 1e-4 rad per 0.3 m step: a random walk reaching one 48 m lap's drift at 1 sd
         robot_calibration: dimos_gsc_pgo::gsc_pgo::RobotCalibration {
             odometry_error_estimate: dimos_gsc_pgo::gsc_pgo::OdometryErrorEstimateTable {
                 yaw_per_sqrt_m: 2.3e-3,
@@ -78,8 +76,7 @@ fn run(simplify: bool) -> (Vec<[f64; 3]>, usize, usize, Vec<[f64; 3]>) {
             let t = truth[target];
             let (c, s) = (t[2].cos(), t[2].sin());
             let (dx, dy) = (here[0] - t[0], here[1] - t[1]);
-            // a fit that knows its heading to 1 mrad and its position to 3 cm (a scalar variance on every component
-            // would state the heading as loose as the position, and simplify carries that through each offset's lever)
+            // heading known to 1 mrad, position to 3 cm (a scalar variance would make the heading loose through each lever)
             let covariance = std::array::from_fn(|i| {
                 std::array::from_fn(|j| {
                     if i != j {

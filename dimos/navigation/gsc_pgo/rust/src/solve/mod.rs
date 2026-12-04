@@ -12,16 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 7, the solve: the pose graph over keyframe poses (odometry + committed closures + world positions + landmark
-//! sightings), solved on a background thread whenever something new arrives, then adopted as the map.
-//!
-//! - `dispatch`: when a solve starts and what it is handed; `factors`: world positions and landmark sightings.
-//! - `gnc`: GNC (truncated least squares) picks the inlier closures, then a Huber pass on the kept ones, each pass a
-//!   `levenberg_marquardt` run over `residuals`; `edges` builds the odometry and closure edges.
-//! - `covariance`: relative position covariances; `odometry_evidence`: what the residuals say about the odometry error
-//!   estimate.
-//! - `adoption` (its jobs in `schedule::adoption`): a finished solve becomes the map; `solve_log`: `GSC_SOLVE_LOG`.
-//! - `graph_simplify`: the reduced graph for very long runs.
+//! Stage 7, the solve: the pose graph over keyframe poses, solved on a background thread, then adopted as the map.
 
 pub mod adoption;
 pub mod covariance;

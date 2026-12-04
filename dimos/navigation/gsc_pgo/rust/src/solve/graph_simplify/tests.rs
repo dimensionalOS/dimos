@@ -38,8 +38,7 @@ fn close(a: &Pose, b: &Pose) -> bool {
     })
 }
 
-/// A closure folded onto a node through an offset carries its covariance through the offset's lever: a small error
-/// (φ, δt) on the closure moves the node edge's residual by J (φ, δt), and the node edge's covariance is J Σ Jᵀ.
+/// A closure folded through an offset carries its covariance through the offset's lever (J Σ Jᵀ).
 #[test]
 fn a_folded_closure_carries_its_covariance_through_the_offset() {
     let mut simplify = GraphSimplify::default();
@@ -246,8 +245,7 @@ fn a_closure_on_a_removed_keyframe_rides_its_node() {
     assert_eq!(simplify.closures(&closures, 2, &config).len(), 1);
 }
 
-/// Past the per-pair cap, closures folded onto the same nodes wait out of the solve and keep their verdicts; closures
-/// between kept keyframes always go in.
+/// Past the per-pair cap, folded closures wait and keep their verdicts; closures between kept keyframes always go in.
 #[test]
 fn closures_past_the_per_pair_cap_keep_their_verdict() {
     let mut simplify = GraphSimplify::default();

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What a solve's residuals say about the odometry error estimate (Förstner variance components), and the kept
-//! closures' pairwise-consistent core (PCM) that evidence is read from.
+//! What a solve's residuals say about the odometry error estimate (Förstner variance components), from the PCM core.
 
 use faer::sparse::SparseColMat;
 use faer::Mat;
@@ -29,6 +28,10 @@ use crate::solve::residuals::{linearize, ClosureLinearized, Linearized, State};
 
 /// The noise source (xy, z, yaw, roll/pitch) of each odometry residual component [rotation x, y, z, translation x, y, z].
 const RESIDUAL_SOURCE: [usize; 6] = [3, 3, 2, 0, 0, 1];
+/// How many odometry sources `RESIDUAL_SOURCE` maps onto (the closure groups follow them).
+const ODOMETRY_SOURCES: usize = 4;
+/// Seeds of the deterministic ±1 hash (primes, and the classic sin-fract hash's scale and multiplier).
+const SIGN_HASH: (usize, usize, f64, f64) = (7919, 104729, 12.9898, 43758.5453);
 
 /// Förstner variance components per source: (whitened residual sum of squares, Hutchinson-estimated redundancy).
 #[allow(clippy::too_many_arguments)]
@@ -70,7 +73,7 @@ pub(crate) fn odometry_error_estimate_evidence(
     }
     // a deterministic +-1 sequence (the trace is an expectation over any such sequence)
     let sign = |probe: usize, i: usize| {
-        let x = ((probe * 7919 + i * 104729) as f64 * 12.9898).sin() * 43758.5453;
+        let x = ((probe * SIGN_HASH.0 + i * SIGN_HASH.1) as f64 * SIGN_HASH.2).sin() * SIGN_HASH.3;
         if x.rem_euclid(1.0) < 0.5 {
             -1.0
         } else {
@@ -79,7 +82,7 @@ pub(crate) fn odometry_error_estimate_evidence(
     };
     // r_c = tr(K_c D K_c^T), D = N_odo^-1 - N^-1 (eigenvalues in [0, 1]): ±1 probes estimate it to ~sqrt(2 r_c / probes)
     const PROBES: usize = 32;
-    for (source, source_evidence) in evidence.iter_mut().enumerate().take(4) {
+    for (source, source_evidence) in evidence.iter_mut().enumerate().take(ODOMETRY_SOURCES) {
         let rows: Vec<(usize, usize)> = (0..odometry.len())
             .flat_map(|e| (0..6).map(move |k| (e, k)))
             .filter(|&(_, k)| RESIDUAL_SOURCE[k] == source)
@@ -89,7 +92,8 @@ pub(crate) fn odometry_error_estimate_evidence(
             let mut u = Mat::<f64>::zeros(size, 1);
             for (index, &(e, k)) in rows.iter().enumerate() {
                 let edge = &odometry[e];
-                let weight = sign(probe * 4 + source, index) / edge.variances[k].sqrt();
+                let weight =
+                    sign(probe * ODOMETRY_SOURCES + source, index) / edge.variances[k].sqrt();
                 let (_, jf, jt) = &linear[e];
                 for (slot, j) in [(pattern.slot[edge.from], jf), (pattern.slot[edge.to], jt)] {
                     if let Some(slot) = slot {
@@ -107,7 +111,8 @@ pub(crate) fn odometry_error_estimate_evidence(
             let mut estimate = 0.0;
             for (index, &(e, k)) in rows.iter().enumerate() {
                 let edge = &odometry[e];
-                let weight = sign(probe * 4 + source, index) / edge.variances[k].sqrt();
+                let weight =
+                    sign(probe * ODOMETRY_SOURCES + source, index) / edge.variances[k].sqrt();
                 let (_, jf, jt) = &linear[e];
                 let mut jy = 0.0;
                 for (slot, j) in [(pattern.slot[edge.from], jf), (pattern.slot[edge.to], jt)] {
@@ -153,7 +158,7 @@ pub(crate) fn odometry_error_estimate_evidence(
             for (index, &(c, k)) in rows.iter().enumerate() {
                 let (i, _, jf, jt, _) = &closure_linear[c];
                 let edge = &closures[*i];
-                let s = sign(probe * 4 + 4 + group, index);
+                let s = sign(probe * ODOMETRY_SOURCES + ODOMETRY_SOURCES + group, index);
                 norm += s * s;
                 let weight = s * row_weight(c, k);
                 for (slot, j) in [(pattern.slot[edge.from], jf), (pattern.slot[edge.to], jt)] {
@@ -170,7 +175,8 @@ pub(crate) fn odometry_error_estimate_evidence(
             for (index, &(c, k)) in rows.iter().enumerate() {
                 let (i, _, jf, jt, _) = &closure_linear[c];
                 let edge = &closures[*i];
-                let weight = sign(probe * 4 + 4 + group, index) * row_weight(c, k);
+                let weight = sign(probe * ODOMETRY_SOURCES + ODOMETRY_SOURCES + group, index)
+                    * row_weight(c, k);
                 let mut jy = 0.0;
                 for (slot, j) in [(pattern.slot[edge.from], jf), (pattern.slot[edge.to], jt)] {
                     if let Some(slot) = slot {
@@ -181,7 +187,7 @@ pub(crate) fn odometry_error_estimate_evidence(
                 }
                 projected += weight * jy;
             }
-            evidence[4 + group].1 += (norm - projected) / PROBES as f64;
+            evidence[ODOMETRY_SOURCES + group].1 += (norm - projected) / PROBES as f64;
         }
     }
     Some(evidence)

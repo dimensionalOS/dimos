@@ -65,8 +65,7 @@ impl Edge {
         let covariance = self.covariance();
         std::array::from_fn(|i| std::array::from_fn(|j| covariance[row + i][col + j]))
     }
-    /// The residual and Jacobians whitened when correlated, with each component's divisor (its variances when
-    /// uncorrelated, 1 once whitened): the whitened square is Σ r_k² / divisor_k.
+    /// The residual and Jacobians, whitened when correlated, with each component's divisor (variance, or 1 once whitened).
     pub(crate) fn whitened(&self, (r, jf, jt): Linearized) -> (Linearized, [f64; 6]) {
         match &self.noise {
             Some(noise) => (
@@ -90,8 +89,7 @@ impl Edge {
         });
         e
     }
-    /// The same edge with its rotation block's covariance times `rotation` and its translation block's times
-    /// `translation` (both > 0; the cross block times their geometric mean: S C S with S = diag(sqrt of each)).
+    /// This edge with its rotation covariance times `rotation` and translation times `translation` (S C S, S = diag of sqrts).
     pub fn with_covariance_blocks_scaled(&self, rotation: f64, translation: f64) -> Edge {
         let s: [f64; 6] = std::array::from_fn(|k| {
             if k < 3 {
@@ -243,17 +241,14 @@ pub(crate) fn closure_edges(closures: impl Iterator<Item = CommittedClosure>) ->
         .collect()
 }
 
-/// Whether a closure with `ends` (target, source) falls in the pass group of any of `others`: both ends within `span`
-/// of one's, so it shares most of its scans with that one (`shared_scans`).
+/// Whether a closure's `ends` are both within `span` of some other closure's, so it shares most of its scans with it.
 pub fn in_pass_group_of(ends: (usize, usize), others: &[(usize, usize)], span: usize) -> bool {
     others
         .iter()
         .any(|other| ends.0.abs_diff(other.0) <= span && ends.1.abs_diff(other.1) <= span)
 }
 
-/// Correlation of two closures' errors from the scans they use (`ends`: target, source; the target's submap is the
-/// keyframes within `half` of it): |A ∩ B| / sqrt(|A| |B|), exact when each error is the mean of independent per-scan
-/// contributions over its scans.
+/// Correlation of two closures' errors from their shared scans, |A ∩ B| / sqrt(|A| |B|), for per-scan-mean errors.
 pub fn shared_scans(a: (usize, usize), b: (usize, usize), half: usize) -> f64 {
     let window = |t: usize| (t.saturating_sub(half), t + half);
     let inside = |k: usize, (lo, hi): (usize, usize)| lo <= k && k <= hi;
@@ -268,8 +263,7 @@ pub fn shared_scans(a: (usize, usize), b: (usize, usize), half: usize) -> f64 {
     both as f64 / (size(wa, a_alone) * size(wb, b_alone)).sqrt()
 }
 
-/// Each closure at its measured covariance (`ClosureSearch::measured_noise`) times its effective count 1 + Σ_j rho_ij
-/// (`shared_scans` over the other committed closures): n measurements at correlation rho carry the information of n independent ones at variance x (1 + (n - 1) rho), so closures that share scans count once together.
+/// Each closure's covariance times 1 + Σ correlations with the others, so closures sharing scans count about once together.
 pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config) -> Vec<Edge> {
     let half = config.target_half_range(1);
     closures
@@ -289,8 +283,7 @@ pub fn pass_grouped(closures: &[Edge], ends: &[(usize, usize)], config: &Config)
 mod tests {
     use super::*;
 
-    /// Shared scans: identical closures correlate fully, disjoint ones not at all, and a closure's covariance grows by
-    /// 1 + the correlations with the others (a far closure keeps its own).
+    /// Identical closures correlate fully, disjoint ones not at all, and a far closure keeps its own covariance.
     #[test]
     fn closures_count_their_shared_scans_once() {
         let config = Config::default();

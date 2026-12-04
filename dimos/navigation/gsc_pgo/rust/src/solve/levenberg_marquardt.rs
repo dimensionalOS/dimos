@@ -192,26 +192,22 @@ fn block_entries(a: usize, b: usize) -> impl Iterator<Item = (usize, usize, usiz
 
 /// The least Levenberg-Marquardt damping with any effect: λ·D under ε·D vanishes beside H's diagonal in f64.
 pub(crate) const LEAST_DAMPING: f64 = f64::EPSILON;
+/// Nielsen's published damping update (MNT 2004 eq. 3.16): the most a step cuts the damping, and its regrowth factor.
+const NIELSEN_LEAST_CUT: f64 = 1.0 / 3.0;
+const NIELSEN_GROWTH: f64 = 2.0;
 
-/// A cost change no larger than this is not resolved: the round-off bound of summing `terms` non-negative terms
-/// (n·ε·cost), or n·ε of one whitened unit (one residual at 1 sd) for a cost under it (Gill, Murray & Wright's
-/// (1 + |F|) form of the cost test, at the accuracy the cost is computed to).
+/// The smallest resolvable cost change: round-off of summing `terms` terms, n·ε·(cost or 1) (Gill, Murray & Wright).
 pub(crate) fn cost_resolution(cost: f64, terms: usize) -> f64 {
     terms as f64 * f64::EPSILON * (1.0 + cost)
 }
 
-/// The damping diagonal of `diagonal` (JᵀWJ's): itself, a direction with no curvature at f64's resolution beside the
-/// stiffest (ε·max), so H + λD stays positive definite.
+/// The damping diagonal: JᵀWJ's diagonal floored at ε·max so H + λD stays positive definite.
 pub(crate) fn damping_diagonal(diagonal: &[f64]) -> impl Iterator<Item = f64> + '_ {
     let floor = f64::EPSILON * diagonal.iter().copied().fold(0.0, f64::max);
     diagonal.iter().map(move |d| d.max(floor))
 }
 
-/// Levenberg-Marquardt (Madsen, Nielsen & Tingleff 2004, Alg. 3.16, damping D = diag(JᵀWJ)) from `state`, until a taken
-/// step lowers the cost by no more than `tolerance` x (cost + 1) (`Config::solve_lm_relative_error_tolerance`), or the
-/// undamped model sees no decrease the cost resolves (`cost_resolution`): true. False if it stalled (no damping found a
-/// step that lowers the cost while the undamped model still predicts one) or ran `max_iterations` iterations
-/// (`Config::solve_lm_max_iterations`).
+/// Levenberg-Marquardt (Madsen, Nielsen & Tingleff 2004, Alg. 3.16); true on convergence, false if stalled or out of iterations.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn levenberg_marquardt(
     state: &mut State,
@@ -229,7 +225,7 @@ pub(crate) fn levenberg_marquardt(
     let size = pattern.size;
     let terms = 6 * (odometry.len() + closures.len() + sightings.len()) + 3 * unary.len();
     // start undamped (Gauss-Newton); Nielsen's growth on a refused step
-    let (mut damping, mut growth) = (LEAST_DAMPING, 2.0);
+    let (mut damping, mut growth) = (LEAST_DAMPING, NIELSEN_GROWTH);
     let mut current = cost(
         state,
         odometry,
@@ -278,7 +274,7 @@ pub(crate) fn levenberg_marquardt(
             let resolution = cost_resolution(current, terms);
             let Some((step, predicted)) = step_at(damping) else {
                 damping *= growth;
-                growth *= 2.0;
+                growth *= NIELSEN_GROWTH;
                 continue;
             };
             if predicted <= resolution {
@@ -319,12 +315,11 @@ pub(crate) fn levenberg_marquardt(
             let decrease = current - trial_cost;
             // a step is taken only if it lowers the cost (gain ratio ρ > 0)
             if trial_cost.is_finite() && decrease > 0.0 {
-                // Nielsen's update (MNT 2004 eq. 3.16): the damping follows the gain ratio ρ = actual / predicted
-                // decrease smoothly, held at ρ = ½, cut at most to a third as the model gets exact
+                // Nielsen's damping update (MNT 2004 eq. 3.16) from the gain ratio ρ
                 let rho = decrease / predicted;
-                damping = (damping * (1.0f64 / 3.0).max(1.0 - (2.0 * rho - 1.0).powi(3)))
+                damping = (damping * NIELSEN_LEAST_CUT.max(1.0 - (2.0 * rho - 1.0).powi(3)))
                     .max(LEAST_DAMPING);
-                growth = 2.0;
+                growth = NIELSEN_GROWTH;
                 *state = trial;
                 // the stop: this step's drop is under `tolerance` x (cost + 1) of the cost it started from
                 let small = decrease <= tolerance * (current + 1.0);
@@ -335,7 +330,7 @@ pub(crate) fn levenberg_marquardt(
                 break;
             }
             damping *= growth;
-            growth *= 2.0;
+            growth *= NIELSEN_GROWTH;
         }
     }
     // the iteration limit: not converged

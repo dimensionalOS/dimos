@@ -25,9 +25,13 @@ pub(crate) fn wall_time() -> f64 {
         .map_or(f64::NAN, |d| d.as_secs_f64())
 }
 
+/// The 64-bit FNV-1a hash's published parameters.
+const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+const FNV_PRIME: u64 = 0x100000001b3;
+
 /// FNV-1a over the first `count` closures' indices and ends, to diff a live solve's input against an offline one.
 fn closures_hash(count: usize, closures: &crate::store::Closures) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64;
+    let mut hash = FNV_OFFSET_BASIS;
     for (index, closure) in closures.iter().enumerate().take(count) {
         for value in [
             index as u64,
@@ -35,7 +39,7 @@ fn closures_hash(count: usize, closures: &crate::store::Closures) -> u64 {
             closure.target_id as u64,
         ] {
             for byte in value.to_le_bytes() {
-                hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+                hash = (hash ^ byte as u64).wrapping_mul(FNV_PRIME);
             }
         }
     }
@@ -66,7 +70,6 @@ impl GscPgo {
         seconds: f64,
         arrived_keyframes: usize,
     ) {
-        use std::fmt::Write as _;
         let Some(trace) = &solution.trace else {
             return;
         };
@@ -91,8 +94,7 @@ impl GscPgo {
             let new = index >= dispatched.closures_before;
             if new || was != Some(kept) {
                 let closure = self.committed_closures.get(index);
-                let _ = write!(
-                    changed,
+                let entry = format!(
                     "{}{{\"index\":{index},\"source\":{},\"target\":{},\"weight\":{},\"kept\":{kept},\"was\":\"{}\"}}",
                     if changed.is_empty() { "" } else { "," },
                     closure.source_id,
@@ -100,6 +102,7 @@ impl GscPgo {
                     json_number(weight),
                     if new { "new" } else if was == Some(true) { "kept" } else { "rejected" },
                 );
+                changed.push_str(&entry);
             }
         }
         let line = format!(
@@ -205,13 +208,17 @@ fn append_solve_log(line: &str) {
     let Some(path) = solve_log_path() else {
         return;
     };
-    if let Ok(mut file) = std::fs::OpenOptions::new()
+    use std::io::Write;
+    let written = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-    {
-        use std::io::Write;
-        let _ = file.write_all(line.as_bytes());
+        .and_then(|mut file| file.write_all(line.as_bytes()));
+    if let Err(error) = written {
+        eprintln!(
+            "gsc_pgo: could not append to GSC_SOLVE_LOG {}: {error}",
+            path.display()
+        );
     }
 }
 
