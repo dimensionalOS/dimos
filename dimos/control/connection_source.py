@@ -363,6 +363,12 @@ class ConnectionSource:
                 now - self._port_receipts[port] <= self._timeout for port in self._needed
             )
 
+    def reading_ages(self) -> dict[str, float]:
+        """Seconds since each port's latest accepted reading, on the receiver clock."""
+        now = time.monotonic()
+        with self._lock:
+            return {port: now - received for port, received in self._port_receipts.items()}
+
     def unreported(self) -> list[str]:
         """The reading ports nothing has ever arrived on, e.g. ["joint_state"]. A
         joint port counts until every joint has reported."""

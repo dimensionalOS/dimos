@@ -173,6 +173,7 @@ class G1WholeBodyConnection(ConnectionModule):
         self._command_thread: Thread | None = None
         self._last_feedback_tick: int | None = None
         self._targets: tuple[float, ...] | None = None
+        self._command_frames_sent = 0
         self._command_received_at = float("-inf")
         self._fault_reason: str | None = None
         # Soft-start clock, armed by the first motor command after start().
@@ -481,6 +482,7 @@ class G1WholeBodyConnection(ConnectionModule):
             motor.kp, motor.kd, motor.tau = self.config.kp[i] * scale, self.config.kd[i], 0.0
         self._low_cmd.crc = self._crc.Crc(self._low_cmd)
         self._publisher.Write(self._low_cmd)
+        self._command_frames_sent += 1
 
     def _publish_latest_command(self, now: float) -> None:
         """Refresh DDS independently of inference; stale targets latch damping."""
@@ -539,6 +541,23 @@ class G1WholeBodyConnection(ConnectionModule):
         with self._dds_lock:
             self._latch_fault_locked("connection halted")
             self._send_damping_locked()
+
+    @rpc
+    def command_stream_status(self) -> dict[str, Any]:
+        """DDS target-delivery diagnostics; times are local receipt ages."""
+        with self._dds_lock:
+            now = time.monotonic()
+            return {
+                "configured_rate_hz": self.config.publish_rate_hz,
+                "frames_sent": self._command_frames_sent,
+                "latest_command_age_ms": (now - self._command_received_at) * 1000
+                if math.isfinite(self._command_received_at)
+                else None,
+                "feedback_age_ms": (now - self._state_received_at) * 1000
+                if math.isfinite(self._state_received_at)
+                else None,
+                "fault_reason": self._fault_reason,
+            }
 
     def _release_sport_mode(self) -> None:
         """Loop ReleaseMode until MotionSwitcher reports no active controller.
