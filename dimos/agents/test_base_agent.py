@@ -25,6 +25,7 @@ from typing_extensions import TypedDict  # pydantic refuses typing.TypedDict bef
 from dimos.agents.agent import Agent
 from dimos.agents.base_agent import BaseAgent
 from dimos.agents.typesafe.types import SystemOneRequest
+from dimos.core.coordination.blueprints import BlueprintAtom
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
@@ -200,6 +201,11 @@ def test_infer_runs_over_rpc_with_each_kind_of_input(coordinator: ModuleCoordina
         "words": 4.0,
     }
     assert coordinator.get_instance(DictAgent).infer({"b": 2.0, "a": 1.0}) == ["a", "b"]
+
+
+def test_base_agent_gives_an_agent_no_input_or_output_stream() -> None:
+    streams = {s.name for s in BlueprintAtom.create(RobotAgent, {}).streams}
+    assert streams == {"agent", "agent_idle"}
 
 
 def test_the_messages_an_agent_takes_and_returns_survive_the_wire() -> None:

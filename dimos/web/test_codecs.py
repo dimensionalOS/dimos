@@ -281,6 +281,22 @@ def test_duplicate_decoder_registration_raises() -> None:
         web_decoder("t.dec.dup.v1")(_dec_with_context)
 
 
+def _dec_text(value: dict[str, Any]) -> str:
+    return str(value)
+
+
+def _dec_other_text(value: dict[str, Any]) -> str:
+    return repr(value)
+
+
+def test_duplicate_decoder_for_a_second_message_type_raises() -> None:
+    web_decoder("t.dec.typed.v1")(_dec_ok)
+    web_decoder("t.dec.typed.v1")(_dec_text)
+    web_decoder("t.dec.typed.v1")(_dec_text)  # a reload of the same function
+    with pytest.raises(ValueError, match="already registered.*_dec_text"):
+        web_decoder("t.dec.typed.v1")(_dec_other_text)
+
+
 def test_encode_json_v1_values() -> None:
     assert encode_json_v1(_Point(1.5, -2.5)) == b'{"x":1.5,"y":-2.5}'
     assert encode_json_v1({"a": [1, "x"], "b": None}) == b'{"a":[1,"x"],"b":null}'
