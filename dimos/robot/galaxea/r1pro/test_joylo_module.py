@@ -138,7 +138,7 @@ async def test_the_operators_head_is_taken_in_the_frame_of_the_hands(module):
     assert module._controller.head_receipt == 0
 
 
-def test_hand_targets_go_out_in_the_robot_base_frame(module):
+def test_hand_targets_go_out_in_the_robot_base_frame_and_an_arm_without_one_stays(module):
     sent = []
     module.hand_left_pose.publish = sent.append
     module.hand_right_pose.publish = sent.append
@@ -147,6 +147,13 @@ def test_hand_targets_go_out_in_the_robot_base_frame(module):
     module._publish_hands(HandsOutput(True, (pose, pose)))
     assert [message.frame_id for message in sent] == [BASE_FRAME, BASE_FRAME]
     assert sent[0].position.z == pytest.approx(1.1)
+    # The arm task moves an arm by how much a pose outside the base frame changes:
+    # one that never changes keeps the right arm where it is.
+    sent.clear()
+    module._publish_hands(HandsOutput(True, (pose, None)))
+    module._publish_hands(HandsOutput(True, (pose, None)))
+    assert [message.frame_id for message in sent] == [BASE_FRAME, "", BASE_FRAME, ""]
+    assert (sent[1].position, sent[1].orientation) == (sent[3].position, sent[3].orientation)
 
 
 def _host(module, left, right, stamp):
@@ -221,7 +228,7 @@ def test_separate_hardware_feedback_packets_form_complete_measured_hold(module):
     assert output.positions == dict.fromkeys(UPPER, 0.2)
     assert output.openings == pytest.approx((0.3, 0.7))
     assert output.velocity == (0, 0, 0)
-    assert not module.status()["active"]
+    assert module.status()["arm_following"] == [False, False]
     assert module.status()["input_age_s"]["robot"] == pytest.approx(0.1)
 
 
@@ -253,7 +260,7 @@ async def test_desktop_speed_input_changes_controller_without_enabling_it(module
     await module.handle_drive_speed(Float32(data=0.3))
     assert module._motion_limits.get_motion_limits()["arm_rate"]["rate"] == 0.75
     assert module._controller.config.base_speed == 0.3
-    assert not module.status()["active"]
+    assert module.status()["arm_following"] == [False, False]
 
 
 @pytest.mark.parametrize("bad", [-1, math.nan, math.inf, 4])
@@ -276,7 +283,7 @@ def test_speed_readback_describes_live_values_and_deployment_bounds(module):
     assert settings["settings"][settings["drive"]["linear"]]["value"] == 0.4
     assert settings["settings"][settings["drive"]["angular"]]["value"] == 0.8
     assert settings["settings"]["arm_rate"]["max"] == 1.0
-    assert not module.status()["active"]
+    assert module.status()["arm_following"] == [False, False]
 
 
 def test_feedback_burst_keeps_arm_and_jaw_updates_while_async_loop_is_busy(module, mocker):
@@ -285,6 +292,7 @@ def test_feedback_burst_keeps_arm_and_jaw_updates_while_async_loop_is_busy(modul
     )
     mocker.patch.object(type(module.config.model), "load", return_value=model)
     mocker.patch.object(module, "_run")  # Only exercise feedback; no periodic command production.
+    module.config.arm_only = True  # No fine EE solver to build: it needs the real model.
     ports = {name: LocalTransport() for name in {**module.inputs, **module.outputs}}
     for name, transport in ports.items():
         module.set_transport(name, transport)

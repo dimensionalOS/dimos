@@ -55,15 +55,23 @@ def feed(
     return controller.step(now, 0.02)
 
 
+# Presses that start both arms, the chassis and the torso; and one that stops everything.
+START = {
+    "left": JoyConReading(frozenset({"minus", "capture"})),
+    "right": JoyConReading(frozenset({"plus"})),
+}
+STOP = JoyConReading(frozenset({"stick"}))
+
+
 def engage(controller):
     feed(controller)
-    return feed(controller, 0.02, right=JoyConReading(frozenset({"X"})))
+    return feed(controller, 0.02, **START)
 
 
 def test_engagement_follows_calibrated_pose_without_rezeroing_and_keeps_jaws(controller):
     leader = dict.fromkeys(ARMS, 0.2)
     feed(controller, leader=leader)
-    output = feed(controller, 0.02, leader=leader, right=JoyConReading(frozenset({"X"})))
+    output = feed(controller, 0.02, leader=leader, **START)
     assert controller.active
     assert output.openings == (0.5, 0.5)
     assert [output.positions[n] for n in ARMS] == pytest.approx([0.2] * 14)
@@ -73,7 +81,7 @@ def test_engagement_follows_calibrated_pose_without_rezeroing_and_keeps_jaws(con
     assert [output.positions[n] for n in TORSO] == [0] * 4
 
 
-def test_both_sticks_match_r1pro_layout_and_right_click_suppresses_yaw(controller):
+def test_sticks_drive_the_base_and_a_stick_press_stops_everything(controller):
     engage(controller)
     output = feed(
         controller, 0.04, left=JoyConReading(stick=(1, -1)), right=JoyConReading(stick=(-1, 0))
@@ -82,24 +90,50 @@ def test_both_sticks_match_r1pro_layout_and_right_click_suppresses_yaw(controlle
     output = feed(
         controller,
         0.06,
-        left=JoyConReading(frozenset({"stick"}), (0, -1)),
+        leader=dict.fromkeys(ARMS, 0.3),
+        left=JoyConReading(stick=(1, -1)),
         right=JoyConReading(frozenset({"stick"}), (-1, -1)),
     )
-    assert output.velocity == (0.1, 0.0, 0.0)
-    assert [output.positions[n] for n in TORSO] == [0, 0, 0, 0]
+    assert controller.following == [False, False] and not controller.chassis_torso_on
+    assert output.velocity == (0, 0, 0)
+    assert output.positions == dict.fromkeys(UPPER, 0)
 
 
-def test_disconnect_pauses_all_channels_and_held_x_cannot_rearm(controller):
+def test_chassis_and_torso_move_only_while_switched_on(controller):
+    feed(controller)
+    drive = {
+        "left": JoyConReading(frozenset({"up"}), (0, -1)),
+        "right": JoyConReading(stick=(-1, 1)),
+    }
+    feed(controller, 0.02, left=JoyConReading(frozenset({"minus"})))
+    output = feed(controller, 0.04, **drive)
+    assert output.velocity == (0, 0, 0)
+    assert [output.positions[n] for n in TORSO] == [0] * 4
+    feed(controller, 0.06, left=JoyConReading(frozenset({"capture"})))
+    output = feed(controller, 0.08, **drive)
+    assert output.velocity == (0.1, 0.0, 0.25)
+    assert output.positions[TORSO[2]] > 0
+    off = feed(controller, 0.10, left=JoyConReading(frozenset({"capture"})))
+    output = feed(controller, 0.12, **drive)
+    assert controller.following == [True, False] and not controller.chassis_torso_on
+    assert output.velocity == (0, 0, 0)
+    assert [output.positions[n] for n in TORSO] == [off.positions[n] for n in TORSO]
+
+
+def test_disconnect_stops_everything_and_a_held_button_cannot_restart(controller):
     engage(controller)
-    output = feed(controller, 0.04, left=None, right=JoyConReading(frozenset({"X", "ZR"}), (1, 1)))
-    assert not controller.active
+    output = feed(
+        controller, 0.04, left=None, right=JoyConReading(frozenset({"plus", "ZR"}), (1, 1))
+    )
+    assert not controller.engaged
     assert output.velocity == (0, 0, 0)
     assert output.openings == (0.5, 0.5)
-    feed(controller, 0.06, right=JoyConReading(frozenset({"X"})))
-    assert not controller.active
+    feed(controller, 0.06, right=JoyConReading(frozenset({"plus"})))
+    assert not controller.engaged
     feed(controller, 0.08)
-    output = feed(controller, 0.10, right=JoyConReading(frozenset({"X"})))
-    assert controller.active and output.positions == dict.fromkeys(UPPER, 0)
+    output = feed(controller, 0.10, right=JoyConReading(frozenset({"plus"})))
+    assert controller.following == [False, True] and not controller.chassis_torso_on
+    assert output.positions == dict.fromkeys(UPPER, 0)
 
 
 def test_stale_source_latches_pause_even_when_other_inputs_continue(controller):
@@ -152,11 +186,11 @@ def test_long_gap_requires_reenable_even_if_next_tick_has_fresh_inputs(controlle
     feed(controller, 1.1)
     assert not controller.active
     assert controller.recovery_deadline is None
-    feed(controller, 1.12, right=JoyConReading(frozenset({"X"})))
+    feed(controller, 1.12, right=JoyConReading(frozenset({"plus"})))
     assert controller.active
 
 
-@pytest.mark.parametrize("reason", ["operator", "disconnect", "home"])
+@pytest.mark.parametrize("reason", ["operator", "disconnect", "stick"])
 def test_explicit_pause_or_controller_loss_cancels_pending_recovery(controller, reason):
     engage(controller)
     controller.step(0.35, 0.01)
@@ -165,22 +199,27 @@ def test_explicit_pause_or_controller_loss_cancels_pending_recovery(controller, 
     elif reason == "disconnect":
         feed(controller, 0.36, left=None)
     else:
-        # Home must work even while the leader and robot streams are stale.
-        controller.set_joycon(JoyConReading(), JoyConReading(frozenset({"home"})), 0.36)
+        # A stick press must work even while the leader and robot streams are stale.
+        controller.set_joycon(JoyConReading(), STOP, 0.36)
         controller.step(0.36, 0.01)
     feed(controller, 0.38)
-    assert not controller.active
+    assert not controller.engaged
     assert controller.recovery_deadline is None
 
 
-def test_recovery_does_not_replay_gripper_or_arm_lock_button_edges(controller):
-    engage(controller)
+def test_recovery_does_not_replay_gripper_or_start_presses(controller):
+    feed(controller)
+    feed(controller, 0.02, left=JoyConReading(frozenset({"minus"})))
     controller.step(0.35, 0.01)
-    held_buttons = JoyConReading(frozenset({"ZL", "minus"}))
-    resumed = feed(controller, 0.36, left=held_buttons)
+    resumed = feed(
+        controller,
+        0.36,
+        left=JoyConReading(frozenset({"ZL", "minus"})),
+        right=JoyConReading(frozenset({"plus"})),
+    )
     assert controller.active
+    assert controller.following == [True, False]
     assert resumed.openings == (0.5, 0.5)
-    assert controller.arm_locked == [False, False]
 
 
 def test_wrist_lock_release_returns_to_absolute_leader_target(controller):
@@ -208,29 +247,31 @@ def test_trigger_toggles_once_and_release_keeps_closed_target(controller):
     assert c.openings[1] == 0.5
 
 
-def test_home_pauses_without_creeping_toward_changing_feedback(controller):
+def test_stick_stop_holds_without_creeping_toward_changing_feedback(controller):
     engage(controller)
-    feed(controller, 0.04, right=JoyConReading(frozenset({"home"})))
+    feed(controller, 0.04, right=STOP)
     feedback = {**dict.fromkeys(UPPER, 0.001), **dict.fromkeys(JAWS, 0.06)}
-    output = feed(controller, 0.06, feedback=feedback, right=JoyConReading(frozenset({"home"})))
-    assert not controller.active
+    output = feed(controller, 0.06, feedback=feedback, right=STOP)
+    assert not controller.engaged
     assert output.positions == dict.fromkeys(UPPER, 0)
     assert output.openings == (0.5, 0.5)
 
 
-def test_arm_lock_release_returns_to_absolute_leader_targets(controller):
+def test_a_stopped_arm_holds_while_the_other_follows_and_restarts_at_its_leader(controller):
     engage(controller)
-    feed(controller, 0.04, left=JoyConReading(frozenset({"minus"})))
+    feed(controller, 0.04)
+    feed(controller, 0.06, left=JoyConReading(frozenset({"minus"})))
     leader = dict.fromkeys(ARMS, 0.3)
-    locked = feed(controller, 0.06, leader=leader)
-    assert [locked.positions[n] for n in ARMS[:7]] == [0] * 7
-    assert locked.positions[ARMS[7]] > 0
-    unlocked = feed(controller, 0.08, leader=leader, left=JoyConReading(frozenset({"minus"})))
-    assert [unlocked.positions[n] for n in ARMS[:7]] == pytest.approx([0.3] * 7)
+    stopped = feed(controller, 0.08, leader=leader)
+    assert controller.following == [False, True]
+    assert [stopped.positions[n] for n in ARMS[:7]] == [0] * 7
+    assert [stopped.positions[n] for n in ARMS[7:]] == pytest.approx([0.3] * 7)
+    restarted = feed(controller, 0.10, leader=leader, left=JoyConReading(frozenset({"minus"})))
+    assert [restarted.positions[n] for n in ARMS[:7]] == pytest.approx([0.3] * 7)
     leader[ARMS[0]] += 0.1
-    moved = feed(controller, 0.10, leader=leader)
+    moved = feed(controller, 0.12, leader=leader)
     assert moved.positions[ARMS[0]] == pytest.approx(0.4)
-    for i in range(6, 100):
+    for i in range(7, 100):
         moved = feed(controller, i * 0.02, leader=leader)
     assert {n: moved.positions[n] for n in ARMS} == pytest.approx(leader)
 
@@ -294,12 +335,12 @@ def test_left_only_disconnect_or_incomplete_leader_requires_released_minus(contr
     assert not solo.active
 
 
-def test_left_only_capture_pauses_even_with_minus_held(controller):
+def test_left_only_stick_stops_even_with_minus_held(controller):
     solo = JoyloController(controller.limits, JoyloConfig(enabled_sides=("left",), arm_only=True))
     leader = dict.fromkeys(ARMS[:7], 0.0)
     feed(solo, leader=leader, right=None)
     feed(solo, 0.02, leader=leader, left=JoyConReading(frozenset({"minus"})), right=None)
-    feed(solo, 0.04, leader=leader, left=JoyConReading(frozenset({"capture", "minus"})), right=None)
+    feed(solo, 0.04, leader=leader, left=JoyConReading(frozenset({"stick", "minus"})), right=None)
     assert not solo.active
 
 
@@ -320,14 +361,10 @@ def test_reenable_converges_to_same_leader_pose_regardless_of_paused_robot_pose(
     leader = dict.fromkeys(ARMS, 0.24)
     feedback = {**dict.fromkeys(UPPER, 0.0), **dict.fromkeys(JAWS, 0.05), ARMS[10]: paused_feedback}
     feed(controller, leader=leader, feedback=feedback)
-    feed(controller, 0.02, leader=leader, feedback=feedback, right=JoyConReading(frozenset({"X"})))
-    feed(
-        controller, 0.04, leader=leader, feedback=feedback, right=JoyConReading(frozenset({"home"}))
-    )
+    feed(controller, 0.02, leader=leader, feedback=feedback, **START)
+    feed(controller, 0.04, leader=leader, feedback=feedback, right=STOP)
     feed(controller, 0.06, leader=leader, feedback=feedback)
-    output = feed(
-        controller, 0.08, leader=leader, feedback=feedback, right=JoyConReading(frozenset({"X"}))
-    )
+    output = feed(controller, 0.08, leader=leader, feedback=feedback, **START)
     first = output.positions[ARMS[10]]
     assert first == leader[ARMS[10]]  # The coordinator owns physical slew.
     for i in range(5, 500):
@@ -341,12 +378,12 @@ def test_repeated_pause_enable_cycles_never_accumulate_an_offset(controller):
     for cycle in range(4):
         t = cycle * 2
         feed(controller, t, leader=leader)
-        feed(controller, t + 0.02, leader=leader, right=JoyConReading(frozenset({"X"})))
+        feed(controller, t + 0.02, leader=leader, **START)
         for i in range(2, 80):
             output = feed(controller, t + i * 0.02, leader=leader)
         assert {n: output.positions[n] for n in ARMS} == pytest.approx(leader)
-        feed(controller, t + 1.6, leader=leader, right=JoyConReading(frozenset({"home"})))
-        assert not controller.active
+        feed(controller, t + 1.6, leader=leader, right=STOP)
+        assert not controller.engaged
 
 
 @pytest.mark.parametrize("paused", [False, True])
@@ -361,10 +398,10 @@ def test_returning_leader_to_neutral_after_a_turn_does_not_pin_robot_at_limit(
     leader = dict.fromkeys(ARMS, 0.0)
     for i in range(1, 41):
         leader[joint] = math.remainder((direction * math.tau + neutral) * i / 40, math.tau)
-        buttons = frozenset({"home"}) if paused and i == 10 else frozenset()
+        buttons = frozenset({"stick"}) if paused and i == 10 else frozenset()
         output = feed(controller, 0.02 + i * 0.02, leader=leader, right=JoyConReading(buttons))
     if paused:
-        output = feed(controller, 0.84, leader=leader, right=JoyConReading(frozenset({"X"})))
+        output = feed(controller, 0.84, leader=leader, **START)
 
     assert controller.active
     assert controller.leader[joint] == pytest.approx(neutral)
@@ -378,6 +415,102 @@ def test_periodic_leader_still_rejects_a_real_discontinuity(controller):
 
     assert not controller.active
     assert "Leader discontinuity" in controller.reason
+
+
+# Fine EE mode: the Home button hands the arms to FineEE.
+HOME_PRESS = JoyConReading(frozenset({"home"}))
+
+
+class FakeFine:
+    """Stands in for FineEE: step gives back the arm targets begin got, or raises ``error``."""
+
+    def __init__(self):
+        self.begins = []
+        self.frozen = []
+        self.targets = {}
+        self.error = None
+
+    def begin(self, entry_joints):
+        self.begins.append(dict(entry_joints))
+        self.targets = {name: entry_joints[name] for name in ARMS}
+
+    def step(self, readings, presses, dt, frozen=(False, False)):
+        self.frozen.append(frozen)
+        if self.error is not None:
+            raise self.error
+        return dict(self.targets)
+
+
+@pytest.fixture
+def joylo(controller):
+    return JoyloController(controller.limits, controller.config, FakeFine())
+
+
+def enter_fine_ee(controller):
+    """Start both arms, the chassis and the torso, then press Home."""
+    feed(controller)
+    feed(controller, 0.02, **START)
+    feed(controller, 0.04)
+    feed(controller, 0.06, right=HOME_PRESS)
+
+
+def test_home_enters_fine_ee_mode_without_a_jump_and_the_leader_arms_then_do_nothing(joylo):
+    leader = dict.fromkeys(ARMS, 0.2)
+    feed(joylo, leader=leader)
+    feed(joylo, 0.02, leader=leader, **START)
+    before = feed(joylo, 0.04, leader=leader)
+    entered = feed(joylo, 0.06, leader=leader, right=HOME_PRESS)
+    assert joylo.mode == "fine_ee" and joylo.following == [True, True]
+    assert not joylo.chassis_torso_on
+    assert joylo.fine.begins == [before.positions]
+    assert entered.positions == before.positions
+    # Leader arms, capture, lift and sticks move nothing; the arms take FineEE's targets.
+    joylo.fine.targets[ARMS[0]] = 0.25
+    output = feed(
+        joylo,
+        0.08,
+        leader=dict.fromkeys(ARMS, 0.5),
+        left=JoyConReading(frozenset({"capture", "up"}), (1, -1)),
+        right=JoyConReading(stick=(-1, 1)),
+    )
+    assert not joylo.chassis_torso_on and output.velocity == (0, 0, 0)
+    assert output.positions == {**before.positions, ARMS[0]: 0.25}
+
+
+def test_in_fine_ee_mode_a_stick_press_stops_everything_and_an_arm_restarts_where_it_stands(joylo):
+    enter_fine_ee(joylo)
+    feed(joylo, 0.08, right=STOP)
+    assert not joylo.engaged and joylo.mode == "fine_ee"
+    # The robot was moved while stopped: the next start begins from where it stands.
+    stands = {**dict.fromkeys(UPPER, 0), **dict.fromkeys(ARMS, 0.1)}
+    feedback = {**stands, **dict.fromkeys(JAWS, 0.05)}
+    feed(joylo, 0.10, feedback=feedback)
+    output = feed(joylo, 0.12, feedback=feedback, left=JoyConReading(frozenset({"minus"})))
+    assert joylo.following == [True, False] and joylo.mode == "fine_ee"
+    assert joylo.fine.begins[-1] == stands
+    assert joylo.fine.frozen[-1] == (False, True)  # The stopped right arm stays put.
+    assert output.positions == stands
+
+
+@pytest.mark.parametrize("leave", ["home", "failure"])
+def test_leaving_fine_ee_mode_stops_everything_and_the_leader_arms_work_again(joylo, leave):
+    enter_fine_ee(joylo)
+    feed(joylo, 0.08)
+    if leave == "home":
+        feed(joylo, 0.10, right=HOME_PRESS)
+    else:
+        joylo.fine.error = RuntimeError("no solution")
+        assert feed(joylo, 0.10) is not None  # The raise does not escape the tick.
+        assert "Fine EE solver failed" in joylo.reason
+    assert joylo.mode == "leader" and not joylo.engaged
+    steps = len(joylo.fine.frozen)
+    feed(joylo, 0.12)
+    output = feed(
+        joylo, 0.14, leader=dict.fromkeys(ARMS, 0.3), right=JoyConReading(frozenset({"plus"}))
+    )
+    assert joylo.following == [False, True]
+    assert [output.positions[n] for n in ARMS[7:]] == pytest.approx([0.3] * 7)
+    assert len(joylo.fine.frozen) == steps
 
 
 # The hands of a headset as the arm source: the Joy-Cons keep their functions.
@@ -413,18 +546,23 @@ def feed_hands(
 def hands(controller):
     controller.set_arm_source("hands")
     feed_hands(controller)
-    output = feed_hands(controller, 0.02, right=JoyConReading(frozenset({"X"})))
+    output = feed_hands(controller, 0.02, **START)
     assert controller.active and output.hands.engaged
     return controller
 
 
-def test_hands_need_no_leader_and_start_only_on_the_enable_press(controller):
+def test_hands_need_no_leader_and_an_arm_not_started_gets_no_pose(controller):
     controller.set_arm_source("hands")
     output = feed_hands(controller)
-    assert not controller.active and output.hands == HandsOutput(False, None)
-    output = feed_hands(controller, 0.02, right=JoyConReading(frozenset({"X"})))
-    assert controller.active and controller.reason == "Following the headset's hands"
-    assert output.hands.engaged and output.hands.poses is not None
+    assert not controller.engaged and output.hands == HandsOutput(False, None)
+    output = feed_hands(controller, 0.02, left=JoyConReading(frozenset({"minus"})))
+    assert controller.reason == "Left arm following the headset's hands"
+    # The right arm has not started: it gets no pose, so it stays where it is.
+    assert output.hands.engaged and output.hands.poses[1] is None
+    assert output.hands.poses[0] == controller.gripper_target(LEFT_HAND)
+    output = feed_hands(controller, 0.04, right=JoyConReading(frozenset({"plus"})))
+    assert controller.reason == "Left and right arms following the headset's hands"
+    assert output.hands.poses[1] == controller.gripper_target(RIGHT_HAND)
     # The leader arms' joint targets stay where the robot stood.
     assert [output.positions[n] for n in ARMS] == [0] * 14
 
@@ -450,12 +588,7 @@ def test_hands_are_measured_in_the_directions_the_operator_faced_at_the_enable_p
     left_hand, right_hand = ((-0.2, 0.3, 1.0), quarter), ((0.2, 0.3, 1.0), quarter)
     feed_hands(controller, left_hand=left_hand, right_hand=right_hand, head=head)
     output = feed_hands(
-        controller,
-        0.02,
-        left_hand=left_hand,
-        right_hand=right_hand,
-        head=head,
-        right=JoyConReading(frozenset({"X"})),
+        controller, 0.02, left_hand=left_hand, right_hand=right_hand, head=head, **START
     )
     left, right = output.hands.poses
     assert left[0] == pytest.approx((EYES[0] + 0.4, 0.2, EYES[2] - 0.4))
@@ -508,7 +641,7 @@ def test_a_gripper_points_where_the_fingers_point_and_closes_across_the_palm(han
     assert abs(link[2, 1]) == pytest.approx(1)
 
 
-def test_joycons_drive_lift_grip_and_pause_as_with_the_leader_arms(hands):
+def test_joycons_drive_lift_grip_and_stop_as_with_the_leader_arms(hands):
     output = feed_hands(
         hands,
         0.04,
@@ -517,49 +650,49 @@ def test_joycons_drive_lift_grip_and_pause_as_with_the_leader_arms(hands):
     )
     assert output.velocity == (0.1, 0.0, 0.25)
     assert output.openings == (0.0, 0.5)
-    output = feed_hands(hands, 0.06, right=JoyConReading(frozenset({"home"})))
-    assert not hands.active and output.hands == HandsOutput(False, None)
+    output = feed_hands(hands, 0.06, right=STOP)
+    assert not hands.engaged and output.hands == HandsOutput(False, None)
     assert output.velocity == (0.0, 0.0, 0.0)
 
 
 @pytest.mark.parametrize("source", ["leader", "hands"])
-def test_x_toggles_tracking_off_and_requires_a_new_press_to_reenable(controller, source):
+def test_an_arm_button_toggles_its_arm_and_needs_a_new_press_to_restart(controller, source):
     controller.set_arm_source(source)
     send = feed_hands if source == "hands" else feed
-    x = JoyConReading(frozenset({"X"}))
+    plus = JoyConReading(frozenset({"plus"}))
     send(controller, 0.0)
-    send(controller, 0.02, right=x)
-    assert controller.active
-    send(controller, 0.04, right=x)
-    assert controller.active  # A held button is one press.
+    send(controller, 0.02, right=plus)
+    assert controller.following == [False, True]
+    send(controller, 0.04, right=plus)
+    assert controller.following == [False, True]  # A held button is one press.
     send(controller, 0.06)
 
-    output = send(controller, 0.08, right=x)
+    output = send(controller, 0.08, right=plus)
 
-    assert not controller.active
+    assert not controller.engaged
     assert controller.recovery_deadline is None
     assert output.velocity == (0.0, 0.0, 0.0)
     assert output.hands == (HandsOutput(False, None) if source == "hands" else None)
-    send(controller, 0.10, right=x)
-    assert not controller.active
+    send(controller, 0.10, right=plus)
+    assert not controller.engaged
     send(controller, 0.12)
-    assert not controller.active
-    send(controller, 0.14, right=x)
-    assert controller.active
+    assert not controller.engaged
+    send(controller, 0.14, right=plus)
+    assert controller.following == [False, True]
 
 
-def test_x_cancels_hand_tracking_recovery_without_waiting_for_poses(hands):
-    feed_hands(hands, 0.04)  # Release the initial enable press.
+def test_switching_everything_off_cancels_hand_tracking_recovery_without_waiting_for_poses(hands):
+    feed_hands(hands, 0.04)  # Release the start presses.
     feed_hands(hands, 0.40, left_hand=None)
     assert hands.recovery_deadline is not None
 
-    output = feed_hands(hands, 0.42, left_hand=None, right=JoyConReading(frozenset({"X"})))
+    output = feed_hands(hands, 0.42, left_hand=None, **START)
 
-    assert not hands.active
+    assert not hands.engaged
     assert hands.recovery_deadline is None
     assert output.hands == HandsOutput(False, None)
     feed_hands(hands, 0.44)
-    assert not hands.active  # Fresh poses cannot undo the operator's stop.
+    assert not hands.engaged  # Fresh poses cannot undo the operator's stop.
 
 
 def test_a_lost_hand_or_head_stops_following_and_a_brief_loss_recovers_in_place(hands):
@@ -567,10 +700,10 @@ def test_a_lost_hand_or_head_stops_following_and_a_brief_loss_recovers_in_place(
     output = feed_hands(hands, 0.4, left_hand=None)
     assert not hands.active and not output.hands.engaged
     assert hands.reason == "Holding for fresh hands"
-    # The operator moved in the gap: the hands are still measured from the enable press.
+    # The operator moved in the gap: the hands are still measured from the start press.
     output = feed_hands(hands, 0.5, head=((0.3, 0.0, 1.4), 0.2))
     assert hands.active and output.hands.poses == before
-    # A long loss needs the enable button again.
+    # A long loss needs new presses.
     feed_hands(hands, 2.0, left_hand=None, right_hand=None, head=None)
     output = feed_hands(hands, 2.02)
     assert not hands.active and not output.hands.engaged
@@ -580,17 +713,18 @@ def test_a_lost_hand_or_head_stops_following_and_a_brief_loss_recovers_in_place(
 def test_without_the_operators_head_the_hands_cannot_be_enabled(controller):
     controller.set_arm_source("hands")
     feed_hands(controller, head=None)
-    output = feed_hands(controller, 0.02, head=None, right=JoyConReading(frozenset({"X"})))
-    assert not controller.active and not output.hands.engaged
+    output = feed_hands(controller, 0.02, head=None, **START)
+    assert not controller.engaged and not output.hands.engaged
     assert controller.reason == "Waiting for fresh head"
     controller.set_head((0.0, 0.0, math.inf), 0.0, 0.04)
     assert controller.reason == "Malformed head pose"
 
 
-def test_a_locked_arm_keeps_its_pose_and_a_held_wrist_its_orientation(hands):
+def test_a_stopped_arm_keeps_its_pose_and_a_held_wrist_its_orientation(hands):
     target = hands.gripper_target
     moved = ((0.4, 0.2, 1.1), TURNED)
-    # Minus locks the left arm at the pose its hand has then.
+    feed_hands(hands, 0.03)  # Release the start presses.
+    # Minus stops the left arm at the pose its hand has then.
     output = feed_hands(hands, 0.04, left=JoyConReading(frozenset({"minus"})))
     assert output.hands.poses == (target(LEFT_HAND), target(RIGHT_HAND))
     output = feed_hands(hands, 0.06, left_hand=moved, right_hand=((0.3, -0.2, 1.2), TURNED))
@@ -638,7 +772,6 @@ def test_changing_the_arm_source_stops_following_and_small_profiles_refuse_hands
         (JoyConReading(), JoyConReading()),
         (JoyConReading(frozenset({"down"})), JoyConReading()),
         (JoyConReading(), JoyConReading(stick=(0, 1))),
-        (JoyConReading(), JoyConReading(frozenset({"stick"}), (0, 1))),
     ],
 )
 def test_hands_use_exactly_the_leader_torso_controls(controller, hands, left, right):
