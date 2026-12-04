@@ -566,7 +566,7 @@ class Image(Timestamped):
         else:
             array = np.ascontiguousarray(self.data)
         # 4:2:2 matches the old PyTurboJPEG output; simplejpeg defaults to the slower, larger 4:4:4
-        return simplejpeg.encode_jpeg(
+        return simplejpeg.encode_jpeg(  # type: ignore[no-any-return]
             array, quality=quality, colorspace=colorspace, colorsubsampling="422"
         )
 
