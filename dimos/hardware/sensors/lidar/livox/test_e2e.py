@@ -197,7 +197,13 @@ class Spawner:
                     lc.handle()
                 for index, pipe in enumerate(self._exit_pipes):
                     if pipe >= 0 and pipe in readable:
-                        self._fail_on_exit(index)
+                        # Messages it sent before exiting may still be waiting; count them before judging.
+                        while lc.handle_timeout(0) > 0:
+                            pass
+                        if not all(len(raw[topic]) >= count for topic, count in enough.items()):
+                            self._fail_on_exit(index)
+                        os.close(pipe)
+                        self._exit_pipes[index] = -1
         finally:
             for subscription in subscriptions:
                 lc.unsubscribe(subscription)
@@ -350,6 +356,8 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
 
     virtual_config = VirtualMid360Config(
         pcap=str(synth_pcap),
+        # Real time: the driver's stamps are host receive times, so a faster replay would not change what is checked.
+        rate=1.0,
         # A positive delay also enables streaming without a handshake. Wait for
         # the driver's request instead, which comes after its receive sockets bind.
         delay=0.0,
