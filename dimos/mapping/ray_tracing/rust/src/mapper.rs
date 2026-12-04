@@ -197,7 +197,7 @@ impl Mapper {
         bounds
     }
 
-    /// All healthy voxel centers plus this frame's live voxels, flat triples.
+    /// Every healthy voxel plus this frame's live voxels, one point each, flat triples.
     pub fn global_points(&self) -> Vec<f32> {
         self.pool
             .install(|| emit_points_ungated(&self.map, self.config.voxel_size, &self.live.coarse))
@@ -210,7 +210,7 @@ impl Mapper {
         })
     }
 
-    /// Support-gated healthy voxel centers within `bounds`, plus live voxels,
+    /// Support-gated healthy voxels within `bounds`, plus live voxels, one point each,
     /// flat triples.
     pub fn local_points(&self, bounds: &LocalBounds) -> Vec<f32> {
         self.pool.install(|| {

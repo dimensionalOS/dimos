@@ -180,7 +180,7 @@ mod tests {
             .collect()
     }
 
-    /// The voxel center the ray tracer emits for layer `k`, in its own f32 arithmetic.
+    /// The center of voxel layer `k`, in the ray tracer's f32 arithmetic.
     fn center(k: i64) -> f32 {
         let v = VOXEL as f32;
         k as f32 * v + v * 0.5

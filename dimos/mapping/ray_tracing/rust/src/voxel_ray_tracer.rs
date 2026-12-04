@@ -690,7 +690,7 @@ fn flat3(v: Option<Vector3<f32>>) -> [f32; 3] {
     v.map_or([0.0; 3], |n| [n[0], n[1], n[2]])
 }
 
-/// Healthy voxel centers and their surface normals, flat, the zero vector
+/// Each healthy voxel's point and surface normal, flat, the zero vector
 /// where there is no plane. Stale normals are fit for the output only.
 /// Whole-map cost. A visualization helper, not for control paths.
 pub fn global_normals(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>) {
@@ -699,7 +699,7 @@ pub fn global_normals(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>) {
             NormalFit::Fitted(n) => n,
             NormalFit::Stale => pooled_normal(&map.voxels, key, voxel_size).map(|(n, _)| n),
         };
-        (voxel_center(key, voxel_size), flat3(normal))
+        (voxel_point(key, v, voxel_size), flat3(normal))
     });
     let mut positions: Vec<f32> = Vec::with_capacity(fits.len() * 3);
     let mut normals: Vec<f32> = Vec::with_capacity(fits.len() * 3);
@@ -713,10 +713,10 @@ pub fn global_normals(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>) {
 /// `global_normals` with every fit recomputed, plus each fit's smallest
 /// eigenvalue, zero where there is no plane.
 pub fn global_normal_fits(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
-    let fits = par_map_healthy(map, |key, _| {
+    let fits = par_map_healthy(map, |key, v| {
         let (normal, min_eig) =
             pooled_normal(&map.voxels, key, voxel_size).map_or((None, 0.0), |(n, e)| (Some(n), e));
-        (voxel_center(key, voxel_size), flat3(normal), min_eig)
+        (voxel_point(key, v, voxel_size), flat3(normal), min_eig)
     });
     let mut positions: Vec<f32> = Vec::with_capacity(fits.len() * 3);
     let mut normals: Vec<f32> = Vec::with_capacity(fits.len() * 3);

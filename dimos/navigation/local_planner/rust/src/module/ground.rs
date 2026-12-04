@@ -206,7 +206,7 @@ mod tests {
         Emb::fixture()
     }
 
-    /// The voxel center the ray tracer emits for layer `k`, in its own f32 arithmetic.
+    /// The center of voxel layer `k`, in the ray tracer's f32 arithmetic.
     fn center(k: i64) -> f32 {
         let v = VOXEL as f32;
         k as f32 * v + v * 0.5
@@ -279,6 +279,33 @@ mod tests {
             assert!(hard.is_empty(), "{} hard", hard.len());
             assert!(soft.is_empty(), "{} soft", soft.len());
         }
+    }
+
+    #[test]
+    fn a_floor_split_across_two_layers_reads_as_one_floor() {
+        let model = load("body_band", &fixture(), 5.0).expect("known model");
+        // the floor is the face layers 0 and 1 share, and each layer's returns average 1.5 cm off it
+        let face = VOXEL as f32;
+        let cloud: Vec<[f32; 3]> = patch(2.0, |_, _| vec![0, 1])
+            .into_iter()
+            .map(|p| {
+                [
+                    p[0],
+                    p[1],
+                    if p[2] < face {
+                        face - 0.015
+                    } else {
+                        face + 0.015
+                    },
+                ]
+            })
+            .collect();
+        let g = fit_at_origin(&cloud, 0.0);
+        assert!((g.plane.z - VOXEL).abs() < 1e-4, "{:?}", g.plane);
+        assert!(grade(&g.plane) < 1e-6, "{:?}", g.plane);
+        let FieldPoints { hard, soft } = field_points(model.as_ref(), &cloud, &g.plane);
+        assert!(hard.is_empty(), "{} hard", hard.len());
+        assert!(soft.is_empty(), "{} soft", soft.len());
     }
 
     #[test]
