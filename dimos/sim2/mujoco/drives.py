@@ -17,9 +17,18 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
-from dimos.utils.usd_utils.pxr import Prim, Pxr, Stage, frame_name, layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import (
+    Prim,
+    Pxr,
+    Stage,
+    frame_name,
+    layer_from,
+    load_pxr,
+    unused_name,
+)
 
 
 def usd_drives(usd: str, root: Path | str | None = None) -> dict[str, tuple[float, float, float]]:
@@ -62,14 +71,31 @@ def usd_with_mjc_servos(usd: str, root: Path | str | None = None) -> str:
         and (targets := prim.GetRelationship("mjc:target").GetTargets())
     }
     changed = False
-    for prim in stage.Traverse():
+    for prim in list(stage.Traverse()):
         if not prim.IsA(pxr.UsdPhysics.Joint) or frame_name(prim) not in drives:
             continue
         actuator = actuators.get(str(prim.GetPath()))
         if actuator is None:
-            continue
+            folder = stage.GetDefaultPrim().GetPath().AppendChild("dimos_drives")
+            stage.DefinePrim(folder, "Scope")
+            name = unused_name(
+                frame_name(prim),
+                partial(_child_exists, stage, str(folder)),
+            )
+            actuator = stage.DefinePrim(folder.AppendChild(name), "MjcActuator")
+            actuator.CreateRelationship("mjc:target").SetTargets([prim.GetPath()])
         kp, kd, _target = drives[frame_name(prim)]
         _write_mjc_servo(pxr, actuator, kp, kd)
+        drive = pxr.UsdPhysics.DriveAPI(
+            prim, "linear" if prim.IsA(pxr.UsdPhysics.PrismaticJoint) else "angular"
+        )
+        maximum = drive.GetMaxForceAttr()
+        if maximum and maximum.HasAuthoredValue() and 0 < maximum.Get() < float("inf"):
+            actuator.CreateAttribute("mjc:forceLimited", pxr.Sdf.ValueTypeNames.Token).Set("true")
+            for suffix, sign in (("min", -1), ("max", 1)):
+                actuator.CreateAttribute(
+                    f"mjc:forceRange:{suffix}", pxr.Sdf.ValueTypeNames.Double
+                ).Set(sign * float(maximum.Get()))
         changed = True
     return str(layer.ExportToString()) if changed else usd
 
@@ -91,3 +117,7 @@ def _write_mjc_servo(pxr: Pxr, actuator: Prim, kp: float, kd: float) -> None:
             actuator.CreateAttribute("mjc:forceRange:min", double).Set(low)
             actuator.CreateAttribute("mjc:forceRange:max", double).Set(high)
     actuator.CreateAttribute("mjc:ctrlLimited", pxr.Sdf.ValueTypeNames.Token).Set("false")
+
+
+def _child_exists(stage: Stage, folder: str, name: str) -> bool:
+    return bool(stage.GetPrimAtPath(f"{folder}/{name}"))

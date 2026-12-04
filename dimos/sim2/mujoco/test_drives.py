@@ -72,7 +72,7 @@ def test_a_usd_drive_becomes_a_mujoco_servo_and_an_undriven_joint_stays_a_motor(
     layer = Sdf.Layer.CreateAnonymous(".usda")
     assert layer.ImportFromString(usd_with_mjc_servos(actuated))
     stage = Usd.Stage.Open(layer)
-    actuator = next(prim for prim in stage.Traverse() if prim.GetTypeName() == "MjcActuator")
+    actuator = stage.GetPrimAtPath("/arm/Physics/elbow")
     assert str(actuator.GetAttribute("mjc:biasType").Get()) == "affine"
     assert list(actuator.GetAttribute("mjc:gainPrm").Get())[:1] == pytest.approx([40.0])
     assert list(actuator.GetAttribute("mjc:biasPrm").Get())[1:3] == pytest.approx([-40.0, -2.0])
@@ -80,3 +80,24 @@ def test_a_usd_drive_becomes_a_mujoco_servo_and_an_undriven_joint_stays_a_motor(
     plain = "\n".join(line for line in actuated.splitlines() if "drive:" not in line)
     plain = plain.replace(' (prepend apiSchemas = ["PhysicsDriveAPI:angular"])', "")
     assert usd_with_mjc_servos(plain) is plain
+
+
+def test_standard_usd_drives_create_force_limited_actuators_once() -> None:
+    description = _DRIVEN_USDA.replace(
+        "float drive:linear:physics:damping = 0.5",
+        "float drive:linear:physics:damping = 0.5\n                float drive:linear:physics:maxForce = 20",
+    )
+    converted = usd_with_mjc_servos(usd_with_mjc_servos(description))
+    layer = Sdf.Layer.CreateAnonymous(".usda")
+    assert layer.ImportFromString(converted)
+    stage = Usd.Stage.Open(layer)
+    actuators = {
+        str(prim.GetRelationship("mjc:target").GetTargets()[0]): prim
+        for prim in stage.Traverse()
+        if prim.GetTypeName() == "MjcActuator"
+    }
+    assert set(actuators) == {"/arm/base/hand/elbow", "/arm/base/hand/rail"}
+    rail = actuators["/arm/base/hand/rail"]
+    assert rail.GetAttribute("mjc:forceLimited").Get() == "true"
+    assert rail.GetAttribute("mjc:forceRange:min").Get() == -20
+    assert rail.GetAttribute("mjc:forceRange:max").Get() == 20

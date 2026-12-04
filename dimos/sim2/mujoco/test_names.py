@@ -75,6 +75,30 @@ def _named(*names: str) -> list[SimpleNamespace]:
     return [SimpleNamespace(name=name) for name in names]
 
 
+def test_nested_devices_use_their_named_mounts_instead_of_the_parent_robot_owner() -> None:
+    spec = _spec(
+        bodies=_named(
+            "/scene/robot/pelvis",
+            "/scene/robot/left_wrist/tool/base",
+            "/scene/robot/right_wrist/tool/base",
+        )
+    )
+    shorten(
+        spec,
+        ids=["g1", "g1/left_hand", "g1/right_hand"],
+        placements={
+            "g1": "scene/robot",
+            "g1/left_hand": "scene/robot/left_wrist",
+            "g1/right_hand": "scene/robot/right_wrist",
+        },
+    )
+    assert [body.name for body in spec.bodies] == [
+        "g1/pelvis",
+        "g1/left_hand/base",
+        "g1/right_hand/base",
+    ]
+
+
 @pytest.mark.parametrize(
     "bodies, ids, shortened",
     [

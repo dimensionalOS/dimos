@@ -21,6 +21,8 @@ import mujoco
 
 from dimos.sim2.mujoco.names import resolved, shorten
 from dimos.sim2.sim import SimulatedRobot, validate
+from dimos.utils.usd_utils.frames import world_frame_prims
+from dimos.utils.usd_utils.pxr import load_pxr
 
 USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
 # A named frame's site: a point, never drawn.
@@ -143,7 +145,11 @@ def compile_world(
     _apply_sliding_friction(world, Path(scene))
     _drop_spawn_volumes(world, Path(scene))
     _add_named_sites(world, Path(scene))
-    shorten(world, ids=owners)
+    placements: dict[str, str] = {}
+    if scene.suffix.lower() in USD_SUFFIXES:
+        frames = world_frame_prims(load_pxr().Usd.Stage.Open(str(scene)))
+        placements = {owner: frames[owner] for owner in owners if owner in frames}
+    shorten(world, ids=owners, placements=placements)
     for robot in robots:
         standing = resolved(
             [body.name for body in world.bodies], f"{robot.robot_id}/{robot.model.root_link}"

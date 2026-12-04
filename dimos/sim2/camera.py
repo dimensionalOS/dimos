@@ -38,7 +38,11 @@ def _camera_usd(mass_kg: float, size_m: tuple[float, float, float]) -> UsdModel:
     """Its body (x forward) with its mass and a box its size, the optical frame on it (z forward, x right, y down) as a plain prim, and a USD camera looking down its +x."""
     depth, width, height = size_m
     return UsdModel.from_layer(f"""#usda 1.0
-(defaultPrim = "sim_camera")
+(
+    defaultPrim = "sim_camera"
+    upAxis = "Z"
+    metersPerUnit = 1
+)
 def Xform "sim_camera" {{
     def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {{
         float physics:mass = {mass_kg}

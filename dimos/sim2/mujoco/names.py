@@ -58,11 +58,13 @@ def short_names(names: Iterable[str]) -> dict[str, str]:
     return {name: tail if tails[tail := name.rsplit("/", 1)[-1]] == 1 else name for name in full}
 
 
-def shorten(spec: Any, ids: Iterable[str] = ()) -> dict[str, str]:
+def shorten(
+    spec: Any, ids: Iterable[str] = (), placements: Mapping[str, str] | None = None
+) -> dict[str, str]:
     owners = list(ids)
     renames: dict[str, str] = {}
     for kind in ("bodies", "joints", "sites", "cameras", "actuators"):
-        renames.update(_shortened(getattr(spec, kind, ()), owners))
+        renames.update(_shortened(getattr(spec, kind, ()), owners, placements or {}))
     if renames:
         _follow(spec, renames)
     return renames
@@ -77,14 +79,16 @@ _REFERENCES = {
 }
 
 
-def _shortened(elements: Iterable[Any], owners: Sequence[str] = ()) -> dict[str, str]:
+def _shortened(
+    elements: Iterable[Any], owners: Sequence[str] = (), placements: Mapping[str, str] | None = None
+) -> dict[str, str]:
     named = [element for element in elements if element.name]
-    tails = Counter(_wanted(element.name, owners) for element in named)
+    tails = Counter(_wanted(element.name, owners, placements) for element in named)
     taken = {element.name for element in named}
     renames: dict[str, str] = {}
     for element in named:
         old = element.name
-        tail = _wanted(old, owners)
+        tail = _wanted(old, owners, placements)
         if tail == old or tails[tail] > 1 or tail in taken:
             continue
         taken.discard(old)
@@ -94,9 +98,16 @@ def _shortened(elements: Iterable[Any], owners: Sequence[str] = ()) -> dict[str,
     return renames
 
 
-def _wanted(name: str, owners: Sequence[str]) -> str:
+def _wanted(name: str, owners: Sequence[str], placements: Mapping[str, str] | None = None) -> str:
     tail = name.rsplit("/", 1)[-1]
-    for owner in owners:
+    # A mounted device's namespace is a named frame, not necessarily a substring
+    # of its composed USD prim path. The deepest mount owns a nested device.
+    for owner, path in sorted(
+        (placements or {}).items(), key=lambda item: len(item[1]), reverse=True
+    ):
+        if name.lstrip("/").startswith(path.strip("/") + "/"):
+            return f"{owner}/{tail}"
+    for owner in sorted(owners, key=len, reverse=True):
         if f"/{owner}/" in name or name.startswith(f"{owner}/"):
             return f"{owner}/{tail}"
     return name if owners else tail
