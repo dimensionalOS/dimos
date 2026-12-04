@@ -1890,7 +1890,6 @@ all = [
     { name = "pygame" },
     { name = "pymavlink" },
     { name = "python-can" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "pyyaml" },
     { name = "reportlab" },
@@ -1900,7 +1899,6 @@ all = [
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -1947,14 +1945,12 @@ base = [
     { name = "openai" },
     { name = "openevals" },
     { name = "pillow" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "rerun-sdk" },
     { name = "safetensors" },
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -2033,7 +2029,6 @@ manipulation = [
     { name = "pycollada" },
     { name = "pygame" },
     { name = "python-can" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "pyyaml" },
     { name = "rerun-sdk" },
@@ -2042,7 +2037,6 @@ manipulation = [
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -2136,14 +2130,12 @@ unitree = [
     { name = "openai" },
     { name = "openevals" },
     { name = "pillow" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "rerun-sdk" },
     { name = "safetensors" },
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -2164,10 +2156,8 @@ web = [
     { name = "av" },
     { name = "fastapi" },
     { name = "jinja2" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "uvicorn" },
     { name = "uvloop" },
@@ -2482,7 +2472,6 @@ requires-dist = [
     { name = "pymavlink", marker = "extra == 'drone'" },
     { name = "python-can", marker = "extra == 'control'", specifier = ">=4" },
     { name = "python-dotenv" },
-    { name = "python-multipart", marker = "extra == 'web'", specifier = ">=0.0.27" },
     { name = "python-socketio", marker = "extra == 'web'", specifier = ">=5.16.1" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "pyyaml", marker = "extra == 'planning'", specifier = ">=6.0" },
@@ -2502,7 +2491,6 @@ requires-dist = [
     { name = "sounddevice", marker = "extra == 'agents'" },
     { name = "soundfile", marker = "extra == 'web'" },
     { name = "sqlite-vec", specifier = ">=0.1.7" },
-    { name = "sse-starlette", marker = "extra == 'web'", specifier = ">=2.2.1" },
     { name = "starlette", marker = "extra == 'web'", specifier = ">=0.52" },
     { name = "structlog", specifier = ">=25.5.0,<26" },
     { name = "terminaltexteffects", specifier = "==0.12.2" },
@@ -8123,15 +8111,6 @@ all = [
 ]
 
 [[package]]
-name = "python-multipart"
-version = "0.0.27"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/69/9b/f23807317a113dc36e74e75eb265a02dd1a4d9082abc3c1064acd22997c4/python_multipart-0.0.27.tar.gz", hash = "sha256:9870a6a8c5a20a5bf4f07c017bd1489006ff8836cff097b6933355ee2b49b602", size = 44043, upload-time = "2026-04-27T10:51:26.649Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/78/4126abcbdbd3c559d43e0db7f7b9173fc6befe45d39a2856cc0b8ec2a5a6/python_multipart-0.0.27-py3-none-any.whl", hash = "sha256:6fccfad17a27334bd0193681b369f476eda3409f17381a2d65aa7df3f7275645", size = 29254, upload-time = "2026-04-27T10:51:24.997Z" },
-]
-
-[[package]]
 name = "python-socketio"
 version = "5.16.1"
 source = { registry = "https://pypi.org/simple" }
@@ -9415,19 +9394,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/00/d4/f2b936d3bdc38eadcbd2a87875815db36430fab0363182ba5d12cd8e0b51/sqlite_vec-0.1.9-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:4e921e592f24a5f9a18f590b6ddd530eb637e2d474e3b1972f9bbeb773aa3cb9", size = 160076, upload-time = "2026-03-31T08:02:33.796Z" },
     { url = "https://files.pythonhosted.org/packages/6f/ad/6afd073b0f817b3e03f9e37ad626ae341805891f23c74b5292818f49ac63/sqlite_vec-0.1.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.manylinux1_x86_64.whl", hash = "sha256:1515727990b49e79bcaf75fdee2ffc7d461f8b66905013231251f1c8938e7786", size = 163388, upload-time = "2026-03-31T08:02:34.888Z" },
     { url = "https://files.pythonhosted.org/packages/42/89/81b2907cda14e566b9bf215e2ad82fc9b349edf07d2010756ffdb902f328/sqlite_vec-0.1.9-py3-none-win_amd64.whl", hash = "sha256:4a28dc12fa4b53d7b1dced22da2488fade444e96b5d16fd2d698cd670675cf32", size = 292804, upload-time = "2026-03-31T08:02:36.035Z" },
-]
-
-[[package]]
-name = "sse-starlette"
-version = "3.2.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "anyio" },
-    { name = "starlette" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/8b/8d/00d280c03ffd39aaee0e86ec81e2d3b9253036a0f93f51d10503adef0e65/sse_starlette-3.2.0.tar.gz", hash = "sha256:8127594edfb51abe44eac9c49e59b0b01f1039d0c7461c6fd91d4e03b70da422", size = 27253, upload-time = "2026-01-17T13:11:05.62Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/96/7f/832f015020844a8b8f7a9cbc103dd76ba8e3875004c41e08440ea3a2b41a/sse_starlette-3.2.0-py3-none-any.whl", hash = "sha256:5876954bd51920fc2cd51baee47a080eb88a37b5b784e615abb0b283f801cdbf", size = 12763, upload-time = "2026-01-17T13:11:03.775Z" },
 ]
 
 [[package]]
