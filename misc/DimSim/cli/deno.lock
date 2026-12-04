@@ -3,6 +3,7 @@
   "specifiers": {
     "jsr:@antim/dimsim@*": "0.1.27",
     "jsr:@dimos/msgs@~0.1.4": "0.1.4",
+    "jsr:@robotics/zenoh-deno@~0.1.3": "0.1.3",
     "jsr:@std/cli@^1.0.27": "1.0.27",
     "jsr:@std/encoding@^1.0.10": "1.0.10",
     "jsr:@std/fmt@^1.0.9": "1.0.9",
@@ -16,8 +17,8 @@
     "jsr:@std/path@^1.1.4": "1.1.4",
     "jsr:@std/streams@^1.0.17": "1.0.17",
     "npm:@dimforge/rapier3d-compat@0.14": "0.14.0",
-    "npm:playwright@*": "1.58.2",
-    "npm:playwright@^1.58.0": "1.58.2"
+    "npm:@types/node@*": "24.2.0",
+    "npm:playwright@1.61.0": "1.61.0"
   },
   "jsr": {
     "@antim/dimsim@0.1.27": {
@@ -26,12 +27,14 @@
         "jsr:@dimos/msgs",
         "jsr:@std/http",
         "jsr:@std/path@1",
-        "npm:@dimforge/rapier3d-compat",
-        "npm:playwright@^1.58.0"
+        "npm:@dimforge/rapier3d-compat"
       ]
     },
     "@dimos/msgs@0.1.4": {
       "integrity": "564bc30b4bc41a562c296c257a15055283ca0cbd66d0627991ede5295832d0c4"
+    },
+    "@robotics/zenoh-deno@0.1.3": {
+      "integrity": "2a5c43f59bd591c8df60b9f95591366e82c6b5e7845f1d5b9686655d362c9c8f"
     },
     "@std/cli@1.0.27": {
       "integrity": "eba97edd0891871a7410e835dd94b3c260c709cca5983df2689c25a71fbe04de"
@@ -85,17 +88,22 @@
     "@dimforge/rapier3d-compat@0.14.0": {
       "integrity": "sha512-/uHrUzS+CRQ+NQrrJCEDUkhwHlNsAAexbNXgbN9sHY+GwR+SFFAFrxRr8Llf5/AJZzqiLANdQIfJ63Cw4gJVqw=="
     },
+    "@types/node@24.2.0": {
+      "integrity": "sha512-3xyG3pMCq3oYCNg7/ZP+E1ooTaGB4cG8JWRsqqOYQdbWNY4zbaV0Ennrd7stjiJEFZCaybcIgpTjJWHRfBSIDw==",
+      "dependencies": [
+        "undici-types"
+      ]
+    },
     "fsevents@2.3.2": {
       "integrity": "sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==",
-      "os": ["darwin"],
-      "scripts": true
+      "os": ["darwin"]
     },
-    "playwright-core@1.58.2": {
-      "integrity": "sha512-yZkEtftgwS8CsfYo7nm0KE8jsvm6i/PTgVtB8DL726wNf6H2IMsDuxCpJj59KDaxCtSnrWan2AeDqM7JBaultg==",
+    "playwright-core@1.61.0": {
+      "integrity": "sha512-caX7TrY3Ml6egyDX0WUcTHDxodl/b51y5wJOdCEA36QviK/s2g081hvmGs8eaE3DWb6NYZQ6BjO/QkNRPenoPA==",
       "bin": true
     },
-    "playwright@1.58.2": {
-      "integrity": "sha512-vA30H8Nvkq/cPBnNw4Q8TWz1EJyqgpuinBcHET0YVJVFldr8JDNiU9LaWAE1KqSkRYazuaBhTpB5ZzShOezQ6A==",
+    "playwright@1.61.0": {
+      "integrity": "sha512-Z+7BeeqQPRRzklHsVFP4KTGIyMxKUmfeRA4WisM6G3/XW6nwGeX6fX9qYaDa+CiUqpOkb2f6X3nar05R3kSuJQ==",
       "dependencies": [
         "playwright-core"
       ],
@@ -103,15 +111,19 @@
         "fsevents"
       ],
       "bin": true
+    },
+    "undici-types@7.10.0": {
+      "integrity": "sha512-t5Fy/nfn+14LuOc2KNYg75vZqClpAiqscVvMygNnlsHBFpSXdJaYtXMcdNLpl/Qvc3P2cB3s6lOV51nqsFq4ag=="
     }
   },
   "workspace": {
     "dependencies": [
       "jsr:@dimos/msgs@~0.1.4",
+      "jsr:@robotics/zenoh-deno@~0.1.3",
       "jsr:@std/http@1",
       "jsr:@std/path@1",
       "npm:@dimforge/rapier3d-compat@0.14",
-      "npm:playwright@^1.58.0"
+      "npm:playwright@1.61.0"
     ]
   }
 }
