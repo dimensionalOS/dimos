@@ -27,6 +27,7 @@ from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.gsc_msgs.ClosureCandidate import ClosureCandidate
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Float32 import Float32
 
 
 class ScanContextConfig(NativeModuleConfig):
@@ -50,9 +51,6 @@ class ScanContextConfig(NativeModuleConfig):
     # the newest keyframes before a query never match it: GscPGO's target_half_range(1) + 1 at its defaults
     # (a target's submap must leave out the query's own scan)
     recent_keyframes_skipped: int = 6
-    # how deep each query's look-alike walk goes, in ring-key order (0 = every older keyframe); GscPGO counts look-alike
-    # places down to top_k / (1 - pressure) ranks, so a shallower walk only matters when its pressure asks for more
-    look_alike_ranks: int = 0
 
 
 class ScanContext(NativeModule):
@@ -62,5 +60,8 @@ class ScanContext(NativeModule):
 
     # one per keyframe, in order: its body-frame cloud stamped with the keyframe's time (GscPGO.keyframe_cloud)
     keyframe_cloud: In[PointCloud2]
+    # GscPGO's loop-overlap pressure: each query's look-alike walk goes top_k / (1 - pressure) ranks deep, as deep as
+    # GscPGO's look-alike count reads at that pressure (it flags a search whose later pressure asked for more)
+    pressure: In[Float32]
     # per keyframe: every match (the proposal flagged), or one record with no match
     closure_candidate: Out[ClosureCandidate]

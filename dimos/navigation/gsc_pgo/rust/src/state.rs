@@ -224,6 +224,11 @@ impl GscPgo {
     pub fn translation_offset(&self) -> Vec3 {
         self.translation_offset
     }
+    /// The pressure a look-alike count reads now: the newest unresolved-loop probability (0 before any).
+    pub fn look_alike_pressure(&self) -> f64 {
+        self.pressure
+            .map_or(0.0, |(_, overlap)| overlap.unresolved_loop_probability)
+    }
     /// The newest keyframe's cloud as it arrived (body frame), for `keyframe_cloud` and offline candidate runs.
     pub fn newest_keyframe_cloud(&self) -> Option<&Arc<PointCloud>> {
         self.newest_keyframe_cloud.as_ref()

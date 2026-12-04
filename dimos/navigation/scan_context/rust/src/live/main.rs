@@ -17,8 +17,9 @@
 use dimos_module::pointcloud::extract_xyz;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use dimos_scan_context::closure_candidate::{candidates_of, ClosureCandidate};
-use dimos_scan_context::index::{self, ScanContextIndex};
+use dimos_scan_context::index::{self, look_alike_cap, ScanContextIndex};
 use lcm_msgs::sensor_msgs::PointCloud2;
+use lcm_msgs::std_msgs::Float32;
 use tracing::{error, info};
 
 /// `index::Config`'s fields (see `module.py` for their meaning).
@@ -33,7 +34,6 @@ pub struct Config {
     lidar_height_m: f64,
     scan_reach_share: f64,
     recent_keyframes_skipped: usize,
-    look_alike_ranks: usize,
 }
 
 impl Config {
@@ -58,6 +58,10 @@ struct ScanContextModule {
     #[input(decode = PointCloud2::decode, handler = on_keyframe_cloud)]
     keyframe_cloud: Input<PointCloud2>,
 
+    // GSC's loop-overlap pressure; each query's look-alike walk goes as deep as the latest one asks
+    #[input(decode = Float32::decode, handler = on_pressure)]
+    pressure: Input<Float32>,
+
     // per keyframe: every match (the proposal flagged), or one record with no match; look_alikes says how many more follow
     #[output(encode = ClosureCandidate::encode)]
     closure_candidate: Output<ClosureCandidate>,
@@ -68,12 +72,18 @@ struct ScanContextModule {
     index: Option<ScanContextIndex>,
     /// Every keyframe's time so far, index = keyframe.
     keyframe_times: Vec<f64>,
+    /// The latest pressure GSC sent (0 before any, as GSC counts it).
+    latest_pressure: f32,
 }
 
 impl ScanContextModule {
     async fn start(&mut self) {
         self.index = Some(ScanContextIndex::new(self.config.index()));
         info!("scan context module started");
+    }
+
+    async fn on_pressure(&mut self, msg: Float32) {
+        self.latest_pressure = msg.data;
     }
 
     async fn on_keyframe_cloud(&mut self, msg: PointCloud2) {
@@ -99,11 +109,8 @@ impl ScanContextModule {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64());
-        // walk as deep as configured (0 = every ranked keyframe); GSC reads no deeper than `walked` says
-        let depth = match self.config.look_alike_ranks {
-            0 => usize::MAX,
-            ranks => ranks,
-        };
+        // as deep as GSC's look-alike count asks at the latest pressure; GSC flags a search whose cap went deeper
+        let depth = look_alike_cap(self.config.top_k, self.latest_pressure as f64);
         let matches = answer.walk.matches(depth);
         for candidate in candidates_of(
             &answer,

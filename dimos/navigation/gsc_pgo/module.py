@@ -32,6 +32,7 @@ from dimos.msgs.gsc_msgs.LocationConstraint import LocationConstraint
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Bool import Bool
+from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
@@ -292,6 +293,8 @@ class GscPGO(NativeModule):
     new_keyframe: Out[PointCloud2]
     # per new keyframe: its cloud in body_frame as it arrived, stamped with its time (what place recognition indexes)
     keyframe_cloud: Out[PointCloud2]
+    # the loop-overlap pressure (unresolved-loop probability) each time it changes; scan_context sizes its look-alike walks by it
+    pressure: Out[Float32]
     # per solve that moved keyframes: each pre pose, delta (post = delta * pre), version, closed_with (u32::MAX = none)
     loop_closure_event: Out[PointCloud2]
     # closure candidate lifecycle events as packed records, for drawing closure edges

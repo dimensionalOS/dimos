@@ -12,14 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The keyframe-cloud file `pgo-eval --keyframe-clouds` writes: per keyframe, its time (f64), point count (u32, u32::MAX = no cloud), xyz f32s; little-endian.
+//! The keyframe-cloud file `pgo-eval --keyframe-clouds` writes: per keyframe, its time (f64), GSC's pressure then (f32, as
+//! its `pressure` output sends it), point count (u32, u32::MAX = no cloud), xyz f32s; little-endian.
 
 use std::io::{self, Read, Write};
 
-/// A keyframe's data time and its body-frame cloud (the one GSC publishes on `keyframe_cloud`).
+/// A keyframe's data time, GSC's pressure when it was made, and its body-frame cloud (the one GSC publishes on `keyframe_cloud`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeyframeCloud {
     pub time: f64,
+    pub pressure: f32,
     pub cloud: Option<Vec<[f32; 3]>>,
 }
 
@@ -27,9 +29,11 @@ pub struct KeyframeCloud {
 pub fn write_keyframe(
     out: &mut impl Write,
     time: f64,
+    pressure: f32,
     cloud: Option<&[[f32; 3]]>,
 ) -> io::Result<()> {
     out.write_all(&time.to_le_bytes())?;
+    out.write_all(&pressure.to_le_bytes())?;
     let Some(cloud) = cloud else {
         return out.write_all(&u32::MAX.to_le_bytes());
     };
@@ -56,12 +60,13 @@ pub fn read_keyframes(input: &mut impl Read) -> io::Result<Vec<KeyframeCloud>> {
     let mut keyframes = Vec::new();
     let mut rest = &bytes[..];
     while !rest.is_empty() {
-        if rest.len() < 12 {
+        if rest.len() < 16 {
             return Err(short());
         }
         let time = f64::from_le_bytes(rest[..8].try_into().expect("8 bytes"));
-        let count = u32::from_le_bytes(rest[8..12].try_into().expect("4 bytes"));
-        rest = &rest[12..];
+        let pressure = f32::from_le_bytes(rest[8..12].try_into().expect("4 bytes"));
+        let count = u32::from_le_bytes(rest[12..16].try_into().expect("4 bytes"));
+        rest = &rest[16..];
         let cloud = if count == u32::MAX {
             None
         } else {
@@ -77,7 +82,11 @@ pub fn read_keyframes(input: &mut impl Read) -> io::Result<Vec<KeyframeCloud>> {
             rest = &rest[length..];
             Some(cloud)
         };
-        keyframes.push(KeyframeCloud { time, cloud });
+        keyframes.push(KeyframeCloud {
+            time,
+            pressure,
+            cloud,
+        });
     }
     Ok(keyframes)
 }
@@ -91,13 +100,15 @@ mod tests {
         super::write_keyframe(
             &mut bytes,
             1.5,
+            0.25,
             Some(&[[1.0, -2.0, 3.5], [0.0, 0.25, -0.0]]),
         )
         .unwrap();
-        super::write_keyframe(&mut bytes, 2.5, None).unwrap();
+        super::write_keyframe(&mut bytes, 2.5, 0.0, None).unwrap();
         let read = super::read_keyframes(&mut &bytes[..]).unwrap();
         assert_eq!(read.len(), 2);
         assert_eq!(read[0].cloud.as_ref().unwrap()[1], [0.0, 0.25, -0.0]);
+        assert_eq!(read[0].pressure, 0.25);
         assert_eq!((read[1].time, read[1].cloud.is_none()), (2.5, true));
         assert!(super::read_keyframes(&mut &bytes[..20]).is_err());
     }

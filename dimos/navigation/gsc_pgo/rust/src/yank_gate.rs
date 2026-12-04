@@ -87,9 +87,10 @@ impl ClosureSearch {
         }
         let started = std::time::Instant::now();
         // stage 4b, look-alike places: top_k / (1 - pressure) candidates are needed to meet top_k that are not this place
-        let cap = (self.config.scan_context_top_k.max(0) as f64 / (1.0 - diag.pressure))
-            .ceil()
-            .min(usize::MAX as f64) as usize;
+        let cap = dimos_scan_context::index::look_alike_cap(
+            self.config.scan_context_top_k.max(0) as usize,
+            diag.pressure,
+        );
         let sums = error_estimate_sums.get_or_insert_with(|| {
             crate::loop_overlap::odometry_error_estimate_sums(
                 &self.key_poses,

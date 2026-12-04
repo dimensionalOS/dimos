@@ -34,8 +34,8 @@ closures committed / kept, per-job overshoots, speed (x real time).
 
 Scan context is its own module (`dimos/navigation/scan_context`); GSC takes its closure candidates. `run
 --closure-candidates DIR` makes each map's candidates once (a pgo-eval run with `--keyframe-clouds`, then
-`scan-context-offline`) into `DIR/<map>_<key>.candidates.bin`, keyed by the config fields that decide keyframes and the
-scan context answers, and every run takes that file (`pgo-eval --closure-candidates`). The deterministic estimates then
+`scan-context-offline`) into `DIR/<map>_<key>.candidates.bin`, keyed by the whole config (each query's look-alike walk
+is as deep as the pressure GSC had at that keyframe asks, as the live module's is), and every run takes that file (`pgo-eval --closure-candidates`). The deterministic estimates then
 charge no scan context work (no lookup, no look-alike candidate scoring), only GSC's own. A base rev older than the flag
 can't take it.
 

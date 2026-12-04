@@ -39,6 +39,7 @@ pub(crate) struct Worker {
     pub(crate) pose_graph: Output<PointCloud2>,
     pub(crate) new_keyframe: Output<PointCloud2>,
     pub(crate) keyframe_cloud: Output<PointCloud2>,
+    pub(crate) pressure: Output<std_msgs::Float32>,
     pub(crate) loop_closure_event: Output<PointCloud2>,
     pub(crate) closure_edges: Output<PointCloud2>,
     pub(crate) debug_log: Output<std_msgs::String>,
@@ -172,6 +173,11 @@ impl Worker {
             if let Some((scan, overlap)) = pgo.pressure() {
                 if scan != pressure_sent {
                     pressure_sent = scan;
+                    // what a place-recognition module sizes its look-alike walks by
+                    let pressure = std_msgs::Float32 {
+                        data: overlap.unresolved_loop_probability as f32,
+                    };
+                    self.publish(&self.pressure, &pressure, "pressure");
                     self.log(
                         "pressure",
                         cur_time,

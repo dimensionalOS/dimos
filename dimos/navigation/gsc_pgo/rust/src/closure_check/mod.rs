@@ -557,9 +557,7 @@ impl GscPgo {
             ..
         } = self.waiting_proposal.take()?;
         let mut diag = diag;
-        diag.pressure = self
-            .pressure
-            .map_or(0.0, |(_, overlap)| overlap.unresolved_loop_probability);
+        diag.pressure = self.look_alike_pressure();
         diag.learned_odometry_error_estimate = self.learned_odometry_error_estimate();
         diag.odometry_error_estimate_gate = self.odometry_error_estimate();
         let source_position = self.key_poses.position(diag.source_id);

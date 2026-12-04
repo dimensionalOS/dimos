@@ -53,6 +53,13 @@ impl Config {
     }
 }
 
+/// How deep a look-alike count walks at `pressure`: top_k / (1 - pressure) ranks are needed to meet top_k that are not the query's place.
+pub fn look_alike_cap(top_k: usize, pressure: f64) -> usize {
+    (top_k as f64 / (1.0 - pressure))
+        .ceil()
+        .min(usize::MAX as f64) as usize
+}
+
 /// An older keyframe the query matched: its walk rank (None: proposed but outside the look-alike threshold), distance and yaw.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Match {

@@ -173,18 +173,6 @@ def run_one(
     log(f"{out}: exit {result.returncode}")
 
 
-# the config fields that decide the keyframes or the scan context answers, and so key a precomputed candidate file
-KEYFRAME_AND_SCAN_CONTEXT_FIELDS = (
-    "keyframe_",
-    "auto_aggregate_cloud_size",
-    "submap_resolution",
-    "scan_context_",
-    "scan_reach_share",
-    "closure_target_extra_",
-    "planar_pose_graph",
-)
-
-
 def closure_candidates(
     cache: Path,
     pgo_eval: Path,
@@ -193,10 +181,10 @@ def closure_candidates(
     config: dict[str, Any],
     stationary_tail_s: float,
 ) -> Path:
-    """The map's precomputed scan context candidates, made once per keyframe/scan-context config: a pgo-eval run dumps
-    its keyframe clouds, then scan-context-offline answers them."""
-    keyed = {k: v for k, v in config.items() if k.startswith(KEYFRAME_AND_SCAN_CONTEXT_FIELDS)}
-    key = hashlib.sha256(json.dumps(keyed, sort_keys=True).encode()).hexdigest()[:12]
+    """The map's precomputed scan context candidates, made once per config: a pgo-eval run dumps its keyframe clouds
+    and the pressure at each (which sizes each query's look-alike walk, so the whole config keys the file), then
+    scan-context-offline answers them."""
+    key = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:12]
     out = cache / f"{recording['name']}_{key}.candidates.bin"
     if out.is_file():
         return out

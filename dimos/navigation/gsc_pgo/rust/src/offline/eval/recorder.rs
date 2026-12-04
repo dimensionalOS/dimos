@@ -129,7 +129,11 @@ impl Recorder {
         let time = pgo.key_poses().last().map_or(f64::NAN, |kp| kp.time);
         if let Some(out) = &mut self.keyframe_clouds {
             let cloud = pgo.newest_keyframe_cloud().map(|cloud| &cloud[..]);
-            if let Err(e) = dimos_scan_context::keyframe_clouds::write_keyframe(out, time, cloud) {
+            // the pressure GSC had when it made the keyframe, as its `pressure` output last sent it
+            let pressure = pgo.look_alike_pressure() as f32;
+            let written =
+                dimos_scan_context::keyframe_clouds::write_keyframe(out, time, pressure, cloud);
+            if let Err(e) = written {
                 eprintln!("pgo-eval: writing the keyframe clouds failed: {e}");
                 self.keyframe_clouds = None;
             }

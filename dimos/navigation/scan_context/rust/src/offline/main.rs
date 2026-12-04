@@ -15,13 +15,14 @@
 //! `scan-context-offline --keyframes <kf> [--config <json>] --output <candidates>`: the module's answers over a pgo-eval keyframe dump.
 //!
 //! `<kf>` is `pgo-eval --keyframe-clouds`'s file and `--config` defaults to the `<kf>.json` it writes beside it (`index::Config`
-//! derived from that run's GSC config). Every keyframe is added in order and queried as it arrives, as the module does; the
+//! derived from that run's GSC config). Every keyframe is added in order and queried as it arrives, as the module does,
+//! its look-alike walk as deep as the pressure GSC had then asks (`index::look_alike_cap`); the
 //! output is a candidate file (`closure_candidate::write_candidates`) whose `ts` is each query's keyframe time.
 
 use std::path::PathBuf;
 
 use dimos_scan_context::closure_candidate::{candidates_of, write_candidates};
-use dimos_scan_context::index::{Config, ScanContextIndex};
+use dimos_scan_context::index::{look_alike_cap, Config, ScanContextIndex};
 use dimos_scan_context::keyframe_clouds::read_keyframes;
 use rayon::prelude::*;
 
@@ -66,12 +67,13 @@ fn run() -> Result<(), String> {
             let Some(answer) = index.query_at(k) else {
                 return Vec::new();
             };
-            // the whole walk: any look-alike cap GSC's pressure may ask for is covered
-            let matches = answer.walk.matches(usize::MAX);
+            // as deep as GSC's pressure when it made this keyframe asks (what the module heard on `pressure` then)
+            let depth = look_alike_cap(config.candidate_top_k, records[k].pressure as f64);
+            let matches = answer.walk.matches(depth);
             candidates_of(
                 &answer,
                 &matches,
-                usize::MAX,
+                depth,
                 times,
                 config.n_sectors,
                 "scan_context",
