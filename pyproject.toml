@@ -815,6 +815,7 @@ module = [
     "scservo_sdk",
     "scservo_sdk.*",
     "sensor_msgs.*",
+    "simplejpeg",
     "sqlite_vec",
     "std_msgs.*",
     "tf2_msgs.*",
