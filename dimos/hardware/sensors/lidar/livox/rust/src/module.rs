@@ -144,19 +144,17 @@ impl Mid360 {
     async fn start(&mut self) {
         let source = self.build_source();
         let handle = Handle::current();
-        let lidar = self.lidar.clone();
-        let imu = self.imu.clone();
         let config = self.config.clone();
-        let frame_ids = FrameIds {
-            lidar: self.frames["lidar_link"].to_string(),
-            imu: self.frames["imu_link"].to_string(),
+        let outputs = Outputs {
+            lidar: self.lidar.clone(),
+            lidar_frame: self.frames["lidar_link"].to_string(),
+            imu: self.imu.clone(),
+            imu_frame: self.frames["imu_link"].to_string(),
         };
         let stop = self.stop.clone();
         let failed = self.failed.clone();
         self.threads.push(std::thread::spawn(move || {
-            run_pipeline(
-                source, &config, &frame_ids, &handle, &lidar, &imu, &stop, &failed,
-            );
+            run_pipeline(source, &config, &outputs, &handle, &stop, &failed);
         }));
     }
 
@@ -233,20 +231,19 @@ impl Mid360 {
     }
 }
 
-/// The tf frame ids the lidar's clouds and its imu's samples are stamped with.
-struct FrameIds {
-    lidar: String,
-    imu: String,
+/// Where clouds and imu samples go, and the tf frame each is stamped with.
+struct Outputs {
+    lidar: Output<PointCloud2>,
+    lidar_frame: String,
+    imu: Output<Imu>,
+    imu_frame: String,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_pipeline(
     mut source: Box<dyn PacketSource + Send>,
     config: &Config,
-    frame_ids: &FrameIds,
+    outputs: &Outputs,
     handle: &Handle,
-    lidar: &Output<PointCloud2>,
-    imu: &Output<Imu>,
     stop: &AtomicBool,
     failed: &tokio::sync::Notify,
 ) {
@@ -269,13 +266,13 @@ fn run_pipeline(
             }
         };
         if let Some(frame) = pipeline.push(&packet, received.arrival_secs) {
-            let msg = cloud_message(format, &frame_ids.lidar, &frame);
-            let _ = handle.block_on(lidar.publish(&msg));
+            let msg = cloud_message(format, &outputs.lidar_frame, &frame);
+            let _ = handle.block_on(outputs.lidar.publish(&msg));
         }
         if packet.data_type == DataType::Imu && config.enable_imu {
             for record in pipeline.imu_records(&packet) {
-                let msg = imu_message(&frame_ids.imu, &record);
-                let _ = handle.block_on(imu.publish(&msg));
+                let msg = imu_message(&outputs.imu_frame, &record);
+                let _ = handle.block_on(outputs.imu.publish(&msg));
             }
         }
     }
@@ -285,8 +282,8 @@ fn run_pipeline(
         return;
     }
     if let Some(frame) = pipeline.flush() {
-        let msg = cloud_message(format, &frame_ids.lidar, &frame);
-        let _ = handle.block_on(lidar.publish(&msg));
+        let msg = cloud_message(format, &outputs.lidar_frame, &frame);
+        let _ = handle.block_on(outputs.lidar.publish(&msg));
     }
     tracing::info!("packet source ended");
 }

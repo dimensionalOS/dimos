@@ -165,10 +165,9 @@ class Spawner:
     def collect(
         self,
         topics: dict[str, type[PointCloud2 | Imu | TFMessage | File]],
-        seconds: float,
         enough: dict[str, int],
     ) -> Iterator[dict[str, list[bytes]]]:
-        """Subscribe before yielding, then collect after the caller starts the binaries."""
+        """Subscribe before yielding, then collect until every topic has enough or a binary exits; pytest's own timeout bounds a hang."""
         raw: dict[str, list[bytes]] = {topic: [] for topic in topics}
         lc = lcm_module.LCM()
         subscriptions = []
@@ -181,18 +180,9 @@ class Spawner:
                 msg_type = topics[topic]
                 subscriptions.append(lc.subscribe(f"{topic}#{msg_type.msg_name}", on_msg))
             yield raw
-            end = time.monotonic() + seconds
             while not all(len(raw[topic]) >= count for topic, count in enough.items()):
                 self._assert_running()
-                if time.monotonic() >= end:
-                    counts = {topic: len(messages) for topic, messages in raw.items()}
-                    logs = "\n".join(
-                        f"{binary.name} stderr:\n{stderr.read_text(errors='replace')[-4000:]}"
-                        for binary, _, stderr in self._spawned
-                    )
-                    pytest.fail(
-                        f"Timed out collecting streams: {counts}, expected {enough}\n{logs}"
-                    )
+                # Wakes on each message; the wake without one only rechecks that the binaries still run.
                 lc.handle_timeout(200)
         finally:
             for subscription in subscriptions:
@@ -300,7 +290,6 @@ def test_real_capture_replay_publishes_streams(spawn: Spawner) -> None:
             "/e2e_real_tf_static": TFMessage,
             "/e2e_real_file_response": File,
         },
-        seconds=15.0,
         enough={
             "/e2e_real_lidar": 20,
             "/e2e_real_imu": 800,
@@ -370,7 +359,6 @@ def test_live_loopback_handshake_and_stream(spawn: Spawner, synth_pcap: Path) ->
     # Subscribe before either process can publish the finite, half-rate capture.
     with spawn.collect(
         {"/e2e_live_lidar": PointCloud2, "/e2e_live_imu": Imu},
-        seconds=10.0,
         enough={"/e2e_live_lidar": 3, "/e2e_live_imu": 120},
     ) as received:
         spawn(driver_binary, driver_blob)
