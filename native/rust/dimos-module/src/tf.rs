@@ -1017,7 +1017,8 @@ mod tests {
 
     // A waiting handler is woken by the transport's dispatch task, which its own
     // stall cannot block. Guards against the wait deadlocking against tf intake.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    // Paused clock: the 30 s limit only passes when nothing else can run, so a slow machine can't expire it.
+    #[tokio::test(start_paused = true)]
     async fn within_is_woken_by_a_transform_dispatched_through_the_route() {
         let (tx, _rx) = mpsc::channel(8);
         let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
