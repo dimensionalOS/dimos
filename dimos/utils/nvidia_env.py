@@ -20,6 +20,7 @@ import ctypes
 import os
 from pathlib import Path
 import platform
+import re
 import sys
 from typing import Literal
 from uuid import uuid4
@@ -113,6 +114,22 @@ def detect_hardware() -> Hardware:
     if detect_cuda_major() > 0:
         return "linux-x86-nvidia"
     return "linux-x86-no-nvidia"
+
+
+_L4T_RELEASE_FILE = Path("/etc/nv_tegra_release")
+
+
+def l4t_release() -> int | None:
+    """The L4T release of a Jetson: 36 is JetPack 6, 38 is JetPack 7.0 and 7.1, 39 is JetPack 7.2.
+
+    None off a Jetson. NVIDIA's multimedia and TensorRT ABIs follow this release, not the
+    chip: r38 and r39 run on Orin and Thor alike.
+    """
+    if not _L4T_RELEASE_FILE.exists():
+        return None
+    # The file starts with "# R39 (release), REVISION: 2.1, ...".
+    match = re.match(r"# R(\d+) ", _L4T_RELEASE_FILE.read_text())
+    return int(match.group(1)) if match else None
 
 
 def detect_cuda_major() -> int:
