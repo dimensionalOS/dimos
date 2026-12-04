@@ -78,6 +78,9 @@ _SILENCE_WARN_S = 1.0
 _DEVICE_ID_MISSES = 3
 # Closing the device takes a few seconds; a stop waits this long for it.
 _CLOSE_WAIT_S = 8.0
+# A pipeline that has not stopped within this is left stopping on its own thread and the
+# device is closed anyway; with the device's few seconds that still fits in `_CLOSE_WAIT_S`.
+_PIPELINE_STOP_WAIT_S = 3.0
 _POINTCLOUD_VOXEL_M = 0.005
 _UDEV_HINT = "Linux needs the Luxonis udev rule (dimos/hardware/sensors/camera/oak/README.md)"
 # What DepthAI says when this user may not open the OAK it was asked for.
@@ -287,12 +290,28 @@ class _Session:
             raise AbandonedBringUpError(stage)
 
     def close(self) -> None:
-        """Close what is open now; a bring-up still running closes what it opens later."""
+        """Close what is open now; a bring-up still running closes what it opens later.
+
+        The device is closed even when its pipeline does not stop: one left open would keep
+        every later bring-up from opening the OAK.
+        """
         with self.lock:
             pipeline, device = self.pipeline, self.device
             self.pipeline = self.device = None
         if pipeline is not None:
-            _close_part("pipeline", pipeline.stop)
+            stopping = threading.Thread(
+                target=_close_part,
+                args=("pipeline", pipeline.stop),
+                name="oak-pipeline-stop",
+                daemon=True,
+            )
+            stopping.start()
+            stopping.join(timeout=_PIPELINE_STOP_WAIT_S)
+            if stopping.is_alive():
+                logger.warning(
+                    "OAK pipeline did not stop; closing the device anyway",
+                    waited_s=_PIPELINE_STOP_WAIT_S,
+                )
         if device is not None:
             _close_part("device", device.close)
 

@@ -577,6 +577,43 @@ def test_a_bring_up_that_hangs_after_opening_releases_the_device(
     streaming(fake_oak)[0].close.assert_not_called()
 
 
+def test_a_pipeline_that_does_not_stop_still_releases_the_device(
+    fake_oak: FakeOak,
+    start_camera: Callable[..., tuple[OakCamera, Received]],
+    wait_until: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(oak, "_PIPELINE_STOP_WAIT_S", 0.05)
+    feed(fake_oak)
+    _, received = start_camera(retry_interval=0.05)
+    received.wait("color_image")
+    received.events["color_image"].clear()
+    device, pipeline = streaming(fake_oak)
+    # Its pipeline's stop() never returns, and the OAK cannot be opened while a device is
+    # still open: DepthAI does not list an OAK that is held.
+    hung = threading.Event()
+    pipeline.stop.side_effect = hung.wait
+    open_device = fake_oak.dai.Device.side_effect
+
+    def open_unless_held(*device_info: Any) -> MagicMock:
+        if not all(opened.close.called for opened in fake_oak.devices):
+            raise RuntimeError("X_LINK_DEVICE_NOT_FOUND")
+        return open_device(*device_info)
+
+    fake_oak.dai.Device.side_effect = open_unless_held
+    try:
+        pipeline.unplug()
+
+        # The device is closed while its pipeline is still stopping, so the camera comes up.
+        wait_until(lambda: device.close.called, timeout=10.0)
+        assert pipeline.stop.called and not hung.is_set()
+        feed(fake_oak)
+        received.wait("color_image")
+        assert streaming(fake_oak)[0] is not device
+    finally:
+        hung.set()
+
+
 def test_a_camera_that_stops_streaming_is_brought_up_again(
     fake_oak: FakeOak,
     start_camera: Callable[..., tuple[OakCamera, Received]],
