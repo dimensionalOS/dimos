@@ -148,17 +148,11 @@ pub(crate) fn spec_asset_paths(data: &dyn AbstractData, prim: &sdf::Path) -> Vec
             .flatten()
             .map(|value| value.into_owned())
     };
-    match field(prim, "references") {
-        Some(vt::Value::ReferenceListOp(op)) => {
-            named.extend(listed(&op).map(|reference| reference.asset_path.clone()))
-        }
-        _ => {}
+    if let Some(vt::Value::ReferenceListOp(op)) = field(prim, "references") {
+        named.extend(listed(&op).map(|reference| reference.asset_path.clone()));
     }
-    match field(prim, "payload") {
-        Some(vt::Value::PayloadListOp(op)) => {
-            named.extend(listed(&op).map(|payload| payload.asset_path.clone()))
-        }
-        _ => {}
+    if let Some(vt::Value::PayloadListOp(op)) = field(prim, "payload") {
+        named.extend(listed(&op).map(|payload| payload.asset_path.clone()));
     }
     if let Some(vt::Value::Dictionary(info)) = field(prim, "assetInfo") {
         if let Some(identifier) = info.get_at("identifier") {

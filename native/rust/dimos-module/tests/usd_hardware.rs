@@ -151,7 +151,7 @@ fn compare(case: &Value) -> Vec<String> {
     };
 
     let top = hardware.usd.top_frame().unwrap();
-    check("top_frame", top == expect["top_frame"], format!("{top}"));
+    check("top_frame", top == expect["top_frame"], top.to_string());
     let tf_usd = hardware.tf_usd();
     let frames: Vec<String> = tf_usd.tf_frames().unwrap().into_iter().collect();
     check(

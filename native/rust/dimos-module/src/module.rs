@@ -238,35 +238,37 @@ type HardwareLaunch = crate::hardware::HardwareLaunch;
 type HardwareLaunch = std::convert::Infallible;
 
 /// A hardware module's `hardware` section; only the `usd` feature can read its USD.
+#[cfg(feature = "usd")]
 fn parse_hardware<M: Module>(json: &serde_json::Value) -> io::Result<Option<HardwareLaunch>> {
     if M::KIND != ModuleKind::Hardware {
         return Ok(None);
     }
-    #[cfg(feature = "usd")]
-    {
-        let section = json.get("hardware").ok_or_else(|| {
+    let section = json.get("hardware").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a hardware module's launch has no 'hardware' section",
+        )
+    })?;
+    serde_json::from_value(section.clone())
+        .map(Some)
+        .map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                "a hardware module's launch has no 'hardware' section",
+                format!("bad 'hardware' section: {e}"),
             )
-        })?;
-        serde_json::from_value(section.clone())
-            .map(Some)
-            .map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("bad 'hardware' section: {e}"),
-                )
-            })
+        })
+}
+
+/// Without the `usd` feature a hardware module cannot start, so its section is never read.
+#[cfg(not(feature = "usd"))]
+fn parse_hardware<M: Module>(_json: &serde_json::Value) -> io::Result<Option<HardwareLaunch>> {
+    if M::KIND != ModuleKind::Hardware {
+        return Ok(None);
     }
-    #[cfg(not(feature = "usd"))]
-    {
-        let _ = json;
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a kind = hardware module needs dimos-module's `usd` feature",
-        ))
-    }
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "a kind = hardware module needs dimos-module's `usd` feature",
+    ))
 }
 
 fn object_keys(value: &serde_json::Value) -> BTreeSet<String> {
@@ -702,8 +704,11 @@ where
         (Some(launch), Some(ports)) => Some(crate::hardware::start(launch, ports).await?),
         _ => None,
     };
+    // Without the usd feature the launch is never Some: parse_hardware refuses it.
     #[cfg(not(feature = "usd"))]
-    let _ = hardware;
+    if let Some(never) = hardware {
+        match never {}
+    }
 
     module.setup().await;
 
@@ -1771,10 +1776,12 @@ def Xform "camera" {
             );
         }
 
+        type Publishes = mpsc::UnboundedSender<(String, Vec<u8>)>;
+
         /// Records each publish's channel and hands each subscription back to the test.
         #[derive(Default)]
         struct Recording {
-            published: std::sync::Mutex<Option<mpsc::UnboundedSender<(String, Vec<u8>)>>>,
+            published: std::sync::Mutex<Option<Publishes>>,
             subscribed: std::sync::Mutex<HashMap<String, Dispatch>>,
         }
 
