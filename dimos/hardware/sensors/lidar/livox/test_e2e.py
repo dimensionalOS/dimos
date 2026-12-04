@@ -26,6 +26,7 @@ import json
 import math
 import os
 from pathlib import Path
+import select
 import signal
 import struct
 import subprocess
@@ -144,9 +145,12 @@ class Spawner:
     def __init__(self, stderr_dir: Path) -> None:
         self._stderr_dir = stderr_dir
         self._spawned: list[tuple[Path, subprocess.Popen[bytes], Path]] = []
+        # One read end per binary; it reads EOF once that binary exits, which wakes collect.
+        self._exit_pipes: list[int] = []
 
     def __call__(self, binary: Path, blob: Mapping[str, object]) -> subprocess.Popen[bytes]:
         stderr = self._stderr_dir / f"{len(self._spawned)}-{binary.name}.stderr"
+        exit_read, exit_write = os.pipe()
         with stderr.open("wb") as handle:
             process = subprocess.Popen(
                 [str(binary)],
@@ -154,7 +158,10 @@ class Spawner:
                 stdout=subprocess.DEVNULL,
                 stderr=handle,
                 env={**os.environ, "DIMOS_TRANSPORT": "lcm"},
+                pass_fds=(exit_write,),
             )
+        os.close(exit_write)
+        self._exit_pipes.append(exit_read)
         self._spawned.append((binary, process, stderr))
         assert process.stdin is not None
         process.stdin.write(json.dumps(blob).encode() + b"\n")
@@ -181,21 +188,26 @@ class Spawner:
                 subscriptions.append(lc.subscribe(f"{topic}#{msg_type.msg_name}", on_msg))
             yield raw
             while not all(len(raw[topic]) >= count for topic, count in enough.items()):
-                self._assert_running()
-                # Wakes on each message; the wake without one only rechecks that the binaries still run.
-                lc.handle_timeout(200)
+                readable, _, _ = select.select([lc.fileno(), *self._exit_pipes], [], [])
+                if lc.fileno() in readable:
+                    lc.handle()
+                for index, pipe in enumerate(self._exit_pipes):
+                    if pipe in readable:
+                        self._fail_on_exit(index)
         finally:
             for subscription in subscriptions:
                 lc.unsubscribe(subscription)
 
-    def _assert_running(self) -> None:
+    def _fail_on_exit(self, index: int) -> None:
         """A binary that exited says why on stderr, e.g. a port a stray process still holds."""
-        for binary, process, stderr in self._spawned:
-            if process.poll() is not None:
-                tail = stderr.read_text(errors="replace")[-2000:]
-                pytest.fail(f"{binary.name} exited with code {process.returncode}:\n{tail}")
+        binary, process, stderr = self._spawned[index]
+        code = process.wait()
+        tail = stderr.read_text(errors="replace")[-2000:]
+        pytest.fail(f"{binary.name} exited with code {code}:\n{tail}")
 
     def terminate(self) -> None:
+        for pipe in self._exit_pipes:
+            os.close(pipe)
         for _, process, _ in self._spawned:
             if process.poll() is None:
                 process.send_signal(signal.SIGTERM)
