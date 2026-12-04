@@ -267,12 +267,18 @@ fn run_pipeline(
         };
         if let Some(frame) = pipeline.push(&packet, received.arrival_secs) {
             let msg = cloud_message(format, &outputs.lidar_frame, &frame);
-            let _ = handle.block_on(outputs.lidar.publish(&msg));
+            if let Err(err) = handle.block_on(outputs.lidar.publish(&msg)) {
+                tracing::info!(%err, "lidar output closed; the module is stopping");
+                return;
+            }
         }
         if packet.data_type == DataType::Imu && config.enable_imu {
             for record in pipeline.imu_records(&packet) {
                 let msg = imu_message(&outputs.imu_frame, &record);
-                let _ = handle.block_on(outputs.imu.publish(&msg));
+                if let Err(err) = handle.block_on(outputs.imu.publish(&msg)) {
+                    tracing::info!(%err, "imu output closed; the module is stopping");
+                    return;
+                }
             }
         }
     }
@@ -283,7 +289,9 @@ fn run_pipeline(
     }
     if let Some(frame) = pipeline.flush() {
         let msg = cloud_message(format, &outputs.lidar_frame, &frame);
-        let _ = handle.block_on(outputs.lidar.publish(&msg));
+        if let Err(err) = handle.block_on(outputs.lidar.publish(&msg)) {
+            tracing::info!(%err, "lidar output closed before the last cloud");
+        }
     }
     tracing::info!("packet source ended");
 }
