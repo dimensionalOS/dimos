@@ -19,7 +19,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.assets.usd_utils import lfs
+from dimos.utils.usd_utils import lfs
 
 _POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:0\n"
 
@@ -33,7 +33,7 @@ def test_only_pointers_are_pulled_once_and_one_it_cannot_pull_is_named(
     mocker.patch.object(lfs, "get_project_root", return_value=tmp_path)
     mocker.patch.object(lfs, "_initialize_git_lfs")
     run = mocker.patch(
-        "dimos.robot.assets.usd_utils.lfs.subprocess.run",
+        "dimos.utils.usd_utils.lfs.subprocess.run",
         side_effect=lambda *_a, **_k: pointer.write_bytes(b"mesh"),
     )
 

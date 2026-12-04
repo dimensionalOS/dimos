@@ -15,14 +15,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 import hashlib
 from pathlib import Path
 import posixpath
 import re
 from typing import Any
 
-from dimos.robot.assets.usd_utils.pxr import (
+from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.pxr import (
     Layer,
     Prim,
     Pxr,
@@ -31,7 +32,6 @@ from dimos.robot.assets.usd_utils.pxr import (
     load_pxr,
     unused_name,
 )
-from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
@@ -92,6 +92,18 @@ def _required_assets(pxr: Pxr, layer: Layer) -> list[tuple[str, str]]:
 
     rename_assets(pxr, layer, record)
     return found
+
+
+def spec_asset_paths(pxr: Pxr, spec: Spec) -> list[str]:
+    """The files one prim spec needs, as it names them."""
+    named: list[str] = []
+
+    def record(asset: str, _where: str, required: bool) -> None:
+        if required:
+            named.append(asset)
+
+    _rename_spec_assets(pxr, spec, record)
+    return named
 
 
 def rename_assets(pxr: Pxr, layer: Layer, rename: AssetRename) -> bool:
@@ -197,6 +209,19 @@ _HASH_PATTERN = re.compile(rf"^{_HASH_ALGORITHM}:[0-9a-f]{{64}}$")
 def is_asset_hash(version: object) -> bool:
     """Whether an assetInfo version is a digest (USD's ``version`` is free-form, so "1.0" is refused)."""
     return bool(version) and _HASH_PATTERN.match(str(version)) is not None
+
+
+# A URL (omniverse://...) rather than a file path.
+URL_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:/")
+
+
+def files_version(file_hashes: Mapping[str, str]) -> str:
+    """The assetInfo version of a prim naming these files (path -> "sha256:<hex>"): "sha256:" then each file's hex digest, ordered by resolved path, joined by ":"."""
+    if not file_hashes:
+        raise ValueError("a prim naming no files has no version to declare")
+    return f"{_HASH_ALGORITHM}:" + ":".join(
+        file_hashes[path].partition(":")[2] for path in sorted(file_hashes)
+    )
 
 
 def hash_of_file(path: str, base_dir: Path | None = None) -> str | None:

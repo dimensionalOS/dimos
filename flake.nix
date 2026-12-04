@@ -201,9 +201,9 @@
           # pydantic's plugin lookup reads every package's entry points, downloading all of them on trynix
           export PYDANTIC_DISABLE_PLUGINS="''${PYDANTIC_DISABLE_PLUGINS:-__all__}"
         '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
-          # mujoco viewer: nixpkgs' glfw, and libglvnd to load the GPU driver from /run/opengl-driver
+          # mujoco viewer: nixpkgs' glfw, and libglvnd to load the GPU driver from /run/opengl-driver; nix's mesa last, for hosts without one (non-NixOS)
           export PYGLFW_LIBRARY="''${PYGLFW_LIBRARY:-${pkgs.glfw}/lib/libglfw.so}"
-          export LD_LIBRARY_PATH="${pkgs.libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export LD_LIBRARY_PATH="${pkgs.libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}:${pkgs.mesa}/lib"
         '' + ''
           if [ $# -eq 0 ] || [ "''${1#-}" != "$1" ]; then
             echo "usage: dimos-sim <blueprint> [dimos run flags]" >&2
