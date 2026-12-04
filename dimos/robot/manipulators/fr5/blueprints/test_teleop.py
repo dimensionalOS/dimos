@@ -126,6 +126,7 @@ def test_hardware_teleop_is_ready_with_just_the_six_arm_readings() -> None:
     assert "gripper_tasks" not in modules[FR5ManipulationModule]
 
 
+@pytest.mark.self_hosted
 def test_jogs_sliders_and_plans_all_keep_to_one_speed_below_what_the_connection_refuses() -> None:
     model = fr5_coordinator_connection().model
     assert model is not None
@@ -163,6 +164,7 @@ def _state(positions: list[float], t_now: float) -> CoordinatorState:
     return CoordinatorState(joints=joints, t_now=t_now, dt=0.008)
 
 
+@pytest.mark.self_hosted
 @pytest.mark.parametrize("task_type", ["trajectory", "eef_twist"])
 def test_a_target_from_before_clear_errors_is_not_followed_after_it(task_type: str) -> None:
     _, modules = _modules(keyboard_teleop_fr5)
@@ -190,6 +192,7 @@ def test_a_target_from_before_clear_errors_is_not_followed_after_it(task_type: s
     assert after is None or after.positions == pytest.approx(dragged)
 
 
+@pytest.mark.self_hosted
 def test_no_command_reaches_a_soft_limit_where_the_controller_faults() -> None:
     model = fr5_coordinator_connection().model
     assert model is not None
@@ -204,9 +207,9 @@ class _LocalRPC(Mock, RPCSpec):
     """Keep module lifecycle calls in process."""
 
 
+@pytest.mark.self_hosted
 @pytest.mark.parametrize("gripper_urdf", [None, PGI_140_80_URDF])
 def test_home_is_the_folded_pose_and_the_planner_accepts_it(gripper_urdf: Path | None) -> None:
-    pytest.importorskip("roboplan.core")
     config = make_fr5_model_config(gripper_urdf)
     assert config.home_joints is not None
     assert config.home_joints == pytest.approx([math.radians(angle) for angle in FR5_HOME_DEG])
@@ -259,6 +262,7 @@ def test_the_coordinator_asks_the_planner_for_the_gripper() -> None:
     assert resolve_module_refs(blueprint)[coordinator.name, "_planner"] == "fr5manipulationmodule"
 
 
+@pytest.mark.self_hosted
 def test_a_jog_turns_about_the_gripper_tip() -> None:
     _, modules = _modules(keyboard_teleop_fr5)
     coordinator = FR5TwistCoordinator(**modules[FR5TwistCoordinator], rpc_transport=_LocalRPC)
@@ -297,8 +301,8 @@ def test_a_jog_turns_about_the_gripper_tip() -> None:
     assert moved("wrist3_link") == pytest.approx(0.048, abs=0.002)
 
 
+@pytest.mark.self_hosted
 def test_the_planner_holds_the_fingers_where_the_controller_measures_them() -> None:
-    pytest.importorskip("roboplan.core")
     planner = FR5ManipulationModule(model=make_fr5_model_config(), rpc_transport=_LocalRPC)
     home = [math.radians(angle) for angle in FR5_HOME_DEG]
     arm = JointState(ts=1.0, name=list(FR5_JOINT_NAMES), position=home)
