@@ -19,6 +19,16 @@ use crate::mat3::{self, Mat3, Vec3};
 use crate::solve::landmarks::LandmarkSighting;
 use crate::solve::world_positions::PositionPrior;
 
+/// The odometry from a keyframe to a later or earlier time: raw rotation, translation (level frame), tilt, error estimate variances.
+pub(crate) struct KeyframeGap {
+    pub(crate) keyframe: usize,
+    pub(crate) rotation: Mat3,
+    pub(crate) translation: Vec3,
+    pub(crate) tilt: Mat3,
+    pub(crate) turn_variances: [f64; 3],
+    pub(crate) shift_variances: [f64; 3],
+}
+
 impl GscPgo {
     /// A sensor's position in world frame `frame` at `time` (mount `lever`, covariance m²): a prior on the nearest keyframe.
     pub fn add_coordinate_factor(
@@ -76,33 +86,42 @@ impl GscPgo {
     pub fn world_alignment(&self) -> &[(u32, f64, Vec3)] {
         &self.world_alignment
     }
-    /// World positions as priors on their nearest keyframes, covariance grown by the gap's motion; out-of-range ones wait.
+    /// World positions as priors on their nearest keyframes, the mount carried through the odometry between them; out-of-range ones wait.
     pub(crate) fn position_priors(&self) -> Vec<PositionPrior> {
         self.world_positions
             .iter()
             .filter_map(|&(time, frame, lever, world, covariance)| {
-                let (keyframe, moved) = self.nearest_keyframe(time)?;
-                let mut grown = covariance;
-                for (axis, row) in grown.iter_mut().enumerate() {
-                    row[axis] += moved;
-                }
-                // planar_pose_graph: the mount in the keyframe's level frame
-                let lever = match self.keyframe_tilts.get(keyframe) {
-                    Some(tilt) => mat3::mat_vec(tilt, &lever),
-                    None => lever,
-                };
+                let gap = self.keyframe_gap(time)?;
+                // keyframe -> pose at the fix -> sensor, in the keyframe's (level, planar_pose_graph) frame
+                let mount = mat3::mat_vec(&gap.tilt, &mat3::mat_vec(&gap.rotation, &lever));
+                let lever = mat3::add(&mount, &gap.translation);
+                // the gap's odometry error estimate in the map frame: its shift moves the sensor, its turn swings the mount
+                let swing = mat3::skew(&mount);
+                let gap_covariance: Mat3 = std::array::from_fn(|i| {
+                    std::array::from_fn(|j| {
+                        (0..3)
+                            .map(|c| swing[i][c] * gap.turn_variances[c] * swing[j][c])
+                            .sum::<f64>()
+                            + if i == j { gap.shift_variances[i] } else { 0.0 }
+                    })
+                });
+                let to_map = self.key_poses.get(gap.keyframe).rotation_global;
+                let gap_covariance = mat3::mat_mul(
+                    &mat3::mat_mul(&to_map, &gap_covariance),
+                    &mat3::transpose(&to_map),
+                );
                 Some(PositionPrior {
-                    keyframe,
+                    keyframe: gap.keyframe,
                     frame,
                     lever,
                     world,
-                    covariance: grown,
+                    covariance: mat3::add_mat(&covariance, &gap_covariance),
                 })
             })
             .collect()
     }
-    /// The keyframe nearest `time` and the body's squared motion (m²) over that gap; None outside the keyframes' time span.
-    pub(crate) fn nearest_keyframe(&self, time: f64) -> Option<(usize, f64)> {
+    /// The keyframe nearest `time`; None outside the keyframes' time span.
+    pub(crate) fn nearest_keyframe(&self, time: f64) -> Option<usize> {
         let n = self.key_poses.len();
         let time_of = |k: usize| self.key_poses.fixed(k).time;
         if n < 2 || time < time_of(0) || time > time_of(n - 1) {
@@ -119,17 +138,11 @@ impl GscPgo {
             }
         }
         let after = lo.clamp(1, n - 1);
-        let keyframe = if time - time_of(after - 1) <= time_of(after) - time {
+        Some(if time - time_of(after - 1) <= time_of(after) - time {
             after - 1
         } else {
             after
-        };
-        let gap = (time_of(after) - time_of(after - 1)).max(f64::EPSILON);
-        let speed = mat3::norm(&mat3::sub(
-            &self.key_poses.fixed(after).translation_local,
-            &self.key_poses.fixed(after - 1).translation_local,
-        )) / gap;
-        Some((keyframe, (speed * (time - time_of(keyframe)).abs()).powi(2)))
+        })
     }
     /// The raw odometry pose (rotation, translation) at `time`, interpolated between the scans around it; None outside them.
     pub(crate) fn odometry_at(&self, time: f64) -> Option<(Mat3, Vec3)> {
@@ -155,6 +168,38 @@ impl GscPgo {
             }),
         ))
     }
+    /// The raw odometry from `time`'s nearest keyframe to `time` (`KeyframeGap`); None outside the keyframes.
+    pub(crate) fn keyframe_gap(&self, time: f64) -> Option<KeyframeGap> {
+        let keyframe = self.nearest_keyframe(time)?;
+        // every scan from the first keyframe on is in `scan_odometry`, so inside the keyframes this always finds both
+        let &(_, keyframe_rotation, keyframe_translation) =
+            self.scan_odometry.get(keyframe)?.first()?;
+        let (rotation_at, translation_at) = self.odometry_at(time)?;
+        let back = mat3::transpose(&keyframe_rotation);
+        let translation = mat3::mat_vec(&back, &mat3::sub(&translation_at, &keyframe_translation));
+        // planar_pose_graph: the keyframe's level frame, as its pose is
+        let tilt = self
+            .keyframe_tilts
+            .get(keyframe)
+            .copied()
+            .unwrap_or(mat3::identity());
+        // its error estimate as an odometry edge's
+        let stated = crate::solve::edges::motion_variances(
+            &self.config,
+            mat3::norm(&translation),
+            mat3::angular_distance(&keyframe_rotation, &rotation_at),
+        );
+        let factor = self.odometry_error_estimate();
+        let [xy, z, yaw, tilt_variance]: [f64; 4] = std::array::from_fn(|c| stated[c] * factor[c]);
+        Some(KeyframeGap {
+            keyframe,
+            rotation: mat3::mat_mul(&back, &rotation_at),
+            translation: mat3::mat_vec(&tilt, &translation),
+            tilt,
+            turn_variances: [tilt_variance, tilt_variance, yaw],
+            shift_variances: [xy, xy, z],
+        })
+    }
     /// A body-frame sighting at `time` carried to its nearest keyframe through the odometry between them, plus that odometry's error estimate.
     pub(crate) fn sighting_from_keyframe(
         &self,
@@ -163,37 +208,15 @@ impl GscPgo {
         position: &Vec3,
         information: &[[f64; 6]; 6],
     ) -> Option<(usize, Mat3, Vec3, [[f64; 6]; 6])> {
-        let (keyframe, _) = self.nearest_keyframe(time)?;
-        // every scan from the first keyframe on is in `scan_odometry`, so inside the keyframes this always finds both
-        let &(_, keyframe_rotation, keyframe_translation) =
-            self.scan_odometry.get(keyframe)?.first()?;
-        let (seen_rotation, seen_translation) = self.odometry_at(time)?;
-        let back = mat3::transpose(&keyframe_rotation);
-        let gap_rotation = mat3::mat_mul(&back, &seen_rotation);
-        let gap_translation =
-            mat3::mat_vec(&back, &mat3::sub(&seen_translation, &keyframe_translation));
-        // keyframe -> sighting pose -> landmark, in the keyframe's raw body frame
+        let gap = self.keyframe_gap(time)?;
+        // keyframe -> sighting pose -> landmark, in the keyframe's raw body frame, then its level frame
         let (rotation, offset, information) =
-            crate::solve::landmarks::leveled(&gap_rotation, rotation, position, information);
-        // planar_pose_graph: then in the keyframe's level frame, as its pose is
-        let tilt = self
-            .keyframe_tilts
-            .get(keyframe)
-            .copied()
-            .unwrap_or(mat3::identity());
+            crate::solve::landmarks::leveled(&gap.rotation, rotation, position, information);
         let (rotation, offset, information) =
-            crate::solve::landmarks::leveled(&tilt, &rotation, &offset, &information);
-        let gap_translation = mat3::mat_vec(&tilt, &gap_translation);
-        // the gap's odometry error estimate (as an edge's): its turn rotates the landmark and swings its offset, its shift moves it
-        let stated = crate::solve::edges::motion_variances(
-            &self.config,
-            mat3::norm(&gap_translation),
-            mat3::angular_distance(&keyframe_rotation, &seen_rotation),
-        );
-        let factor = self.odometry_error_estimate();
-        let [xy, z, yaw, tilt_variance]: [f64; 4] = std::array::from_fn(|c| stated[c] * factor[c]);
-        let turn_variances = [tilt_variance, tilt_variance, yaw];
-        let shift_variances = [xy, xy, z];
+            crate::solve::landmarks::leveled(&gap.tilt, &rotation, &offset, &information);
+        // the gap's odometry error estimate: its turn rotates the landmark and swings its offset, its shift moves it
+        let (keyframe, gap_translation) = (gap.keyframe, gap.translation);
+        let (turn_variances, shift_variances) = (gap.turn_variances, gap.shift_variances);
         let measured_back = mat3::transpose(&rotation);
         let swing = mat3::skew(&offset);
         let turn_jacobian: [[f64; 3]; 6] = std::array::from_fn(|row| {
@@ -323,6 +346,58 @@ mod tests {
             old_error > 4.0 * error && old_error > tag_variance.sqrt(),
             "old {old_error}, new {error}"
         );
+    }
+
+    /// A world fix between two keyframes, its antenna off the body: the prior puts the keyframe where the fix says, the old lever would not.
+    #[test]
+    fn a_world_fix_between_keyframes_moves_through_the_odometry() {
+        let mut pgo = GscPgo::new(Config {
+            mode: Mode::Deterministic,
+            odometry_error_estimate_from_lidar_range: false,
+            auto_aggregate_cloud_size: 0,
+            drop_reseen_points: false,
+            ..Config::default()
+        });
+        pgo.set_wait_for_due_jobs(true);
+        let (speed, turn_rate) = (1.0, 0.1);
+        let pose_at = |time: f64| (mat3::rot_z(turn_rate * time), [speed * time, 0.0, 0.0]);
+        for scan in 0..100 {
+            let (rotation, translation) = pose_at(scan as f64 / 10.0);
+            let mut pose = PoseWithTime::new(rotation, translation);
+            pose.set_time(scan / 10, (scan % 10) as u32 * 100_000_000);
+            pgo.add_key_pose(&CloudWithPose {
+                cloud: None::<Arc<Vec<[f32; 3]>>>,
+                pose,
+            });
+        }
+        let keyframe_times: Vec<f64> = pgo.key_poses().iter().map(|k| k.time).collect();
+        let fixed_at = (keyframe_times[2] + keyframe_times[3]) / 2.0 + 0.03;
+        let antenna = [-0.3, 0.2, 0.4];
+        let (rotation, translation) = pose_at(fixed_at);
+        let world = mat3::add(&translation, &mat3::mat_vec(&rotation, &antenna));
+        let fix_variance = 0.0025;
+        let covariance = [
+            [fix_variance, 0.0, 0.0],
+            [0.0, fix_variance, 0.0],
+            [0.0, 0.0, fix_variance],
+        ];
+        pgo.add_coordinate_factor(fixed_at, 0, antenna, world, covariance);
+        let priors = pgo.position_priors();
+        let prior = &priors[0];
+        let keyframe = pgo.key_poses().get(prior.keyframe);
+        let placed = |lever: &mat3::Vec3| {
+            mat3::add(
+                &keyframe.translation_global,
+                &mat3::mat_vec(&keyframe.rotation_global, lever),
+            )
+        };
+        let error = mat3::norm(&mat3::sub(&placed(&prior.lever), &world));
+        let old_error = mat3::norm(&mat3::sub(&placed(&antenna), &world));
+        assert!(error < 1e-9, "prior places the antenna {error} m off");
+        assert!(old_error > fix_variance.sqrt(), "old {old_error}");
+        // only the gap's odometry error estimate on top of the fix's own
+        assert!((0..3).all(|i| prior.covariance[i][i] >= fix_variance));
+        assert!((0..3).all(|i| prior.covariance[i][i] < fix_variance * 1.5));
     }
 
     /// Republishing sighting 3 replaces its factor: one sighting of the landmark in the solve, at the newer position.
