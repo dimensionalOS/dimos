@@ -55,6 +55,7 @@ struct LandmarkFix {
     rotation: Mat3,
     position: Vec3,
     information: [[f64; 6]; 6],
+    inlier_probability: f64,
 }
 
 /// A sensor's measured position in a fixed world frame, waiting for the worker (`GscPgo::add_coordinate_factor`).
@@ -340,6 +341,7 @@ impl GscPgoModule {
             rotation,
             position,
             information,
+            inlier_probability: msg.inlier_probability,
         });
         drop(state);
         self.wake.notify_one();

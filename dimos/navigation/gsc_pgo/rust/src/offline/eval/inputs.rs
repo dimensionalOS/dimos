@@ -31,7 +31,7 @@ pub(crate) fn csv_rows(path: &PathBuf) -> Result<Vec<(String, Vec<f64>)>, String
         .collect()
 }
 
-/// A `--landmark-sightings` row: arrival time, sighting id, time, landmark, body-frame rotation, position, information.
+/// A `--landmark-sightings` row: arrival time, sighting id, time, landmark, body-frame rotation, position, information, inlier probability.
 pub(crate) type LandmarkSightingRow = (
     f64,
     Option<u64>,
@@ -40,16 +40,22 @@ pub(crate) type LandmarkSightingRow = (
     [[f64; 3]; 3],
     [f64; 3],
     [[f64; 6]; 6],
+    f64,
 );
 
 /// The sightings of a `--landmark-sightings` file, in the order the module would get them.
 pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSightingRow>, String> {
     let mut sightings = Vec::new();
     for (line, row) in csv_rows(path)? {
+        // an odd count ends in the inlier probability (else unset)
+        let (row, inlier_probability) = match row.len() % 2 {
+            1 => (&row[..row.len() - 1], row[row.len() - 1]),
+            _ => (&row[..], f64::NAN),
+        };
         // 16 / 46 values lead with the publish time and sighting id; 14 / 44 are sighted and published at once
         let (published, sighting, v) = match row.len() {
             16 | 46 => (row[0], Some(row[1] as u64), &row[2..]),
-            _ => (row[0], None, &row[..]),
+            _ => (row[0], None, row),
         };
         let position = [v[2], v[3], v[4]];
         let (rotation, information) = match v.len() {
@@ -71,7 +77,8 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
             _ => {
                 return Err(format!(
                     "{line}: needs 14 values (time, landmark id, xyz, 3x3 covariance) or 44 (time, landmark id, xyz, \
-                     rotation vector, 6x6 covariance), either led by publish time and sighting id"
+                     rotation vector, 6x6 covariance), either led by publish time and sighting id, optionally \
+                     followed by the inlier probability"
                 ))
             }
         };
@@ -83,6 +90,7 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
             rotation,
             position,
             information,
+            inlier_probability,
         ));
     }
     // stable: a sighting's republishes keep their file order

@@ -43,8 +43,8 @@ pub(crate) struct LandmarkPair {
     pub(crate) target: PlacedSighting,
 }
 
-/// A landmark sighting (`add_landmark_factor`): time, landmark id, rotation, position and 6x6 information in the body frame.
-pub(crate) type LandmarkSightingRecord = (f64, u64, Mat3, Vec3, [[f64; 6]; 6]);
+/// A landmark sighting (`add_landmark_factor`): time, landmark id, body-frame rotation, position, 6x6 information, inlier probability.
+pub(crate) type LandmarkSightingRecord = (f64, u64, Mat3, Vec3, [[f64; 6]; 6], f64);
 
 impl GscPgo {
     /// `inputs_only`: a landmark re-seen on a later visit proposes a closure onto its first visit (one per submap span).
@@ -55,7 +55,7 @@ impl GscPgo {
         let half_range = self.config.target_half_range(1);
         let mut candidate: Option<LandmarkPair> = None;
         // a sighting after the newest keyframe waits: a later keyframe may be nearer
-        while let Some(&(time, landmark, rotation, position, information)) =
+        while let Some(&(time, landmark, rotation, position, information, _)) =
             self.landmark_sightings.get(self.sightings_placed)
         {
             if time > newest_time {

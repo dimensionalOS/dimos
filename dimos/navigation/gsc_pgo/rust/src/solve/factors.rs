@@ -42,7 +42,7 @@ impl GscPgo {
         self.world_positions
             .push((time, frame, lever, position, covariance));
     }
-    /// Landmark `landmark` (any caller id) seen at `time`: body-frame pose and 6x6 `information` (0 = unknown dimension).
+    /// Landmark `landmark` (any caller id) seen at `time`: body-frame pose, 6x6 `information` (0 = unknown), `inlier_probability` (`LandmarkSighting`).
     pub fn add_landmark_factor(
         &mut self,
         time: f64,
@@ -50,9 +50,16 @@ impl GscPgo {
         rotation: Mat3,
         position: Vec3,
         information: [[f64; 6]; 6],
+        inlier_probability: f64,
     ) {
-        self.landmark_sightings
-            .push((time, landmark, rotation, position, information));
+        self.landmark_sightings.push((
+            time,
+            landmark,
+            rotation,
+            position,
+            information,
+            inlier_probability,
+        ));
     }
     /// As `add_landmark_factor`, but a later call with the same `sighting` replaces its factor instead of adding another.
     pub fn replace_landmark_factor(
@@ -63,8 +70,16 @@ impl GscPgo {
         rotation: Mat3,
         position: Vec3,
         information: [[f64; 6]; 6],
+        inlier_probability: f64,
     ) {
-        let record = (time, landmark, rotation, position, information);
+        let record = (
+            time,
+            landmark,
+            rotation,
+            position,
+            information,
+            inlier_probability,
+        );
         match self.landmark_sighting_index.get(&sighting) {
             // in place, so the sightings already placed (`sightings_placed`) keep their indices
             Some(&index) => {
@@ -285,23 +300,126 @@ impl GscPgo {
         let sightings = self
             .landmark_sightings
             .iter()
-            .filter_map(|&(time, id, rotation, position, information)| {
-                let (keyframe, rotation, position, information) =
-                    self.sighting_from_keyframe(time, &rotation, &position, &information)?;
-                let landmark = ids.iter().position(|&i| i == id).unwrap_or_else(|| {
-                    ids.push(id);
-                    ids.len() - 1
-                });
-                Some(LandmarkSighting {
-                    keyframe,
-                    landmark,
-                    rotation,
-                    position,
-                    information,
-                })
-            })
+            .filter_map(
+                |&(time, id, rotation, position, information, inlier_probability)| {
+                    let (keyframe, rotation, position, information) =
+                        self.sighting_from_keyframe(time, &rotation, &position, &information)?;
+                    let landmark = ids.iter().position(|&i| i == id).unwrap_or_else(|| {
+                        ids.push(id);
+                        ids.len() - 1
+                    });
+                    Some(LandmarkSighting {
+                        keyframe,
+                        landmark,
+                        rotation,
+                        position,
+                        information,
+                        inlier_probability,
+                    })
+                },
+            )
             .collect();
         (sightings, ids)
+    }
+    /// `sightings` without the landmarks whose own sightings disagree (`inconsistent_landmarks`), renumbered; a newly dropped one is logged.
+    pub(crate) fn consistent_sightings(&mut self) -> (Vec<LandmarkSighting>, Vec<u64>) {
+        let (sightings, ids) = self.sightings();
+        let inconsistent = self.inconsistent_landmarks(&sightings);
+        for &(landmark, first, second, squared, cutoff) in &inconsistent {
+            let id = ids[landmark];
+            if self.inconsistent_landmark_ids.insert(id) {
+                eprintln!(
+                    "gsc_pgo: landmark {id} left out: its sightings from keyframes {first} and {second} disagree \
+                     (squared Mahalanobis {squared:.1} > {cutoff:.1})"
+                );
+            }
+        }
+        if inconsistent.is_empty() {
+            return (sightings, ids);
+        }
+        let dropped: Vec<usize> = inconsistent.iter().map(|d| d.0).collect();
+        let mut kept_ids: Vec<u64> = Vec::new();
+        let sightings = sightings
+            .into_iter()
+            .filter(|s| !dropped.contains(&s.landmark))
+            .map(|s| {
+                let id = ids[s.landmark];
+                let landmark = kept_ids.iter().position(|&i| i == id).unwrap_or_else(|| {
+                    kept_ids.push(id);
+                    kept_ids.len() - 1
+                });
+                LandmarkSighting { landmark, ..s }
+            })
+            .collect();
+        (sightings, kept_ids)
+    }
+    /// PCM-style per landmark: its worst pair of sightings placing it apart beyond their covariances plus the odometry between (landmark, keyframes, distance², cutoff).
+    // the cutoff is chi-square at the pair's inlier probability, Bonferroni over the landmark's pairs: a real one is dropped with chance <= 1 - p
+    pub(crate) fn inconsistent_landmarks(
+        &self,
+        sightings: &[LandmarkSighting],
+    ) -> Vec<(usize, usize, usize, f64, f64)> {
+        let landmark_count = sightings.iter().map(|s| s.landmark + 1).max().unwrap_or(0);
+        let mut by_landmark: Vec<Vec<(usize, Vec3, Mat3, f64)>> = vec![Vec::new(); landmark_count];
+        let default_probability = self.config.closure_gnc_inlier_probability;
+        for s in sightings {
+            let full = crate::solve::landmarks::known_inverse(&s.information);
+            let covariance: Mat3 =
+                std::array::from_fn(|i| std::array::from_fn(|j| full[3 + i][3 + j]));
+            if (0..3).any(|i| covariance[i][i] <= 0.0) {
+                continue;
+            }
+            // the landmark where this sighting puts it on the current map, and that position's covariance
+            let rotation = self.key_poses.get(s.keyframe).rotation_global;
+            let world = mat3::add(
+                &self.key_poses.position(s.keyframe),
+                &mat3::mat_vec(&rotation, &s.position),
+            );
+            let covariance = mat3::mat_mul(
+                &mat3::mat_mul(&rotation, &covariance),
+                &mat3::transpose(&rotation),
+            );
+            let p = crate::solve::landmarks::inlier_probability_or(
+                s.inlier_probability,
+                default_probability,
+            );
+            by_landmark[s.landmark].push((s.keyframe, world, covariance, p));
+        }
+        if by_landmark.iter().all(|seen| seen.len() < 2) {
+            return Vec::new();
+        }
+        let sums = crate::loop_overlap::odometry_error_estimate_sums(
+            &self.key_poses,
+            &self.config,
+            self.odometry_error_estimate(),
+        );
+        let mut inconsistent = Vec::new();
+        for (landmark, seen) in by_landmark.iter().enumerate() {
+            let pairs = (seen.len() * seen.len().saturating_sub(1) / 2) as f64;
+            let worst = (0..seen.len())
+                .flat_map(|a| (a + 1..seen.len()).map(move |b| (a, b)))
+                .filter_map(|(a, b)| {
+                    let (first, second) = if seen[a].0 <= seen[b].0 {
+                        (&seen[a], &seen[b])
+                    } else {
+                        (&seen[b], &seen[a])
+                    };
+                    let p = first.3.min(second.3);
+                    let cutoff = crate::solve::landmarks::inlier_cutoff(1.0 - (1.0 - p) / pairs, 3);
+                    let drift = crate::loop_overlap::odometry_covariance(
+                        &sums, first.0, second.0, &second.1,
+                    );
+                    let covariance = mat3::add_mat(&mat3::add_mat(&first.2, &second.2), &drift);
+                    let apart = mat3::sub(&second.1, &first.1);
+                    let back = mat3::inverse(&covariance)?;
+                    let scaled = mat3::mat_vec(&back, &apart);
+                    let squared: f64 = (0..3).map(|i| apart[i] * scaled[i]).sum();
+                    (squared > cutoff).then_some((landmark, first.0, second.0, squared, cutoff))
+                })
+                .max_by(|x, y| (x.3 / x.4).total_cmp(&(y.3 / y.4)));
+            inconsistent.extend(worst);
+        }
+        inconsistent
     }
 }
 
@@ -358,6 +476,7 @@ mod tests {
             sighting.rotation,
             sighting.position,
             sighting.information,
+            f64::NAN,
         );
         pgo.finish();
         let (sightings, _) = pgo.sightings();
@@ -445,7 +564,7 @@ mod tests {
         pgo.set_wait_for_due_jobs(true);
         // 1 m/s for 5 s, then standing still at x = 5.0 (between keyframe distances)
         let position_at = |time: f64| [time.min(5.0), 0.0, 0.0];
-        let mut add_scan = |pgo: &mut GscPgo, scan: i32| {
+        let add_scan = |pgo: &mut GscPgo, scan: i32| {
             let mut pose = PoseWithTime::new(mat3::identity(), position_at(scan as f64 / 10.0));
             pose.set_time(scan / 10, (scan % 10) as u32 * 100_000_000);
             pgo.add_key_pose(&CloudWithPose {
@@ -477,6 +596,7 @@ mod tests {
             sighting.rotation,
             sighting.position,
             sighting.information,
+            f64::NAN,
         );
         // standing still: the scan at its time places it on the newest keyframe, no new keyframe needed
         for scan in 60..90 {
@@ -522,6 +642,163 @@ mod tests {
         );
     }
 
+    /// A tag at `tag` (world) seen at `time` with position sd `sd` (m) and inlier probability `p` (NaN = unset).
+    struct TagSeen {
+        time: f64,
+        id: u64,
+        tag: mat3::Vec3,
+        sd: f64,
+        p: f64,
+    }
+
+    /// Drive `truth` (time -> pose) for `duration` s at 10 Hz, the odometry off by `drift` and stated at `xy_per_sqrt_m`, seeing `tags`; then finish.
+    fn drive(
+        truth: impl Fn(f64) -> (mat3::Mat3, mat3::Vec3),
+        drift: impl Fn(f64) -> mat3::Vec3,
+        xy_per_sqrt_m: f64,
+        duration: f64,
+        tags: &[TagSeen],
+    ) -> GscPgo {
+        let mut config = Config {
+            mode: Mode::Deterministic,
+            odometry_error_estimate_from_lidar_range: false,
+            auto_aggregate_cloud_size: 0,
+            drop_reseen_points: false,
+            graph_simplify: false,
+            ..Config::default()
+        };
+        config
+            .robot_calibration
+            .odometry_error_estimate
+            .xy_per_sqrt_m = xy_per_sqrt_m;
+        let mut pgo = GscPgo::new(config);
+        pgo.set_wait_for_due_jobs(true);
+        let mut next_tag = 0;
+        for scan in 0..=(duration * 10.0).round() as i32 {
+            let time = scan as f64 / 10.0;
+            while next_tag < tags.len() && tags[next_tag].time <= time {
+                let seen = &tags[next_tag];
+                let (rotation, position) = truth(seen.time);
+                let body = mat3::mat_vec(
+                    &mat3::transpose(&rotation),
+                    &mat3::sub(&seen.tag, &position),
+                );
+                let variance = seen.sd * seen.sd;
+                let covariance = [
+                    [variance, 0.0, 0.0],
+                    [0.0, variance, 0.0],
+                    [0.0, 0.0, variance],
+                ];
+                let point = LandmarkSighting::point(0, 0, body, covariance);
+                pgo.add_landmark_factor(
+                    seen.time,
+                    seen.id,
+                    point.rotation,
+                    point.position,
+                    point.information,
+                    seen.p,
+                );
+                next_tag += 1;
+            }
+            let (rotation, position) = truth(time);
+            let mut pose = PoseWithTime::new(rotation, mat3::add(&position, &drift(time)));
+            pose.set_time(scan / 10, (scan % 10) as u32 * 100_000_000);
+            if pgo.add_key_pose(&CloudWithPose {
+                cloud: None::<Arc<Vec<[f32; 3]>>>,
+                pose,
+            }) {
+                pgo.update();
+            }
+        }
+        pgo.finish();
+        pgo
+    }
+
+    /// Seven tags on a board, seen leaving and coming back; one was moved 3 m in between: it alone is left out and the six pull the drift back.
+    #[test]
+    fn a_moved_tag_is_left_out_and_the_rest_close_the_loop() {
+        // 10 m out along x, turn, 10 m back; the odometry drifts 0.3 m sideways by the end
+        let truth = |time: f64| {
+            if time < 10.0 {
+                (mat3::identity(), [time, 0.0, 0.0])
+            } else {
+                (mat3::rot_z(std::f64::consts::PI), [20.0 - time, 0.0, 0.0])
+            }
+        };
+        let drift = |time: f64| [0.0, 0.3 * time / 20.0, 0.0];
+        let (moved, shift) = (4, [0.0, 3.0, 0.0]);
+        let board = |id: u64| [-2.0, id as f64 * 0.5 - 1.5, 0.5];
+        let mut tags = Vec::new();
+        for (visit, time) in [0.2, 19.9].into_iter().enumerate() {
+            for id in 0..7 {
+                let mut tag = board(id);
+                if id == moved && visit == 1 {
+                    tag = mat3::add(&tag, &shift);
+                }
+                tags.push(TagSeen {
+                    time: time + id as f64 * 0.01,
+                    id,
+                    tag,
+                    sd: 0.05,
+                    p: f64::NAN,
+                });
+            }
+        }
+        // an odometry error estimate that admits that drift (sd 0.22 m over the 20 m)
+        let pgo = drive(truth, drift, 0.05, 20.0, &tags);
+        assert_eq!(
+            pgo.inconsistent_landmark_ids
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![moved]
+        );
+        let solved: Vec<u64> = pgo.landmarks().iter().map(|l| l.0).collect();
+        assert_eq!(solved, vec![0, 1, 2, 3, 5, 6]);
+        let last = pgo.key_poses().last().unwrap();
+        let error = mat3::norm(&mat3::sub(&last.translation_global, &truth(last.time).1));
+        assert!(
+            error < 0.1,
+            "newest keyframe {error} m off, the odometry 0.3 m"
+        );
+    }
+
+    /// An 80 m loop whose odometry drifts 80 m: a 2 m-sd tag marked a known inlier (p = 1) is kept and closes it to its sd; unmarked, it is rejected.
+    #[test]
+    fn a_known_inlier_tag_closes_a_badly_drifted_loop() {
+        // a 20 m square at 1 m/s
+        let truth = |time: f64| {
+            let side = ((time / 20.0).floor() as usize).min(3);
+            let along = time - 20.0 * side as f64;
+            let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
+            let heading = side as f64 * std::f64::consts::FRAC_PI_2;
+            let (c, s) = (heading.cos(), heading.sin());
+            let [x, y] = corners[side];
+            (mat3::rot_z(heading), [x + c * along, y + s * along, 0.0])
+        };
+        let drift = |time: f64| [time, 0.0, 0.0];
+        // stated odometry sd 22 m over the loop: loose enough for a 2 m tag to pull the end back, yet 80 m is a
+        // chi-square 12.6 surprise for the two sightings, over the default's 7.8 cutoff
+        let end_error = |p: f64| {
+            let tags = [0.3, 79.9].map(|time| TagSeen {
+                time,
+                id: 9,
+                tag: [-3.0, 1.0, 0.5],
+                sd: 2.0,
+                p,
+            });
+            let pgo = drive(truth, drift, 2.5, 80.0, &tags);
+            let last = pgo.key_poses().last().unwrap();
+            mat3::norm(&mat3::sub(&last.translation_global, &truth(last.time).1))
+        };
+        let (known, unmarked) = (end_error(1.0), end_error(f64::NAN));
+        assert!(known < 2.0, "known inlier: newest keyframe {known} m off");
+        assert!(
+            unmarked > 70.0,
+            "unmarked: newest keyframe {unmarked} m off"
+        );
+    }
+
     /// Republishing sighting 3 replaces its factor: one sighting of the landmark in the solve, at the newer position.
     #[test]
     fn a_republished_sighting_replaces_its_factor() {
@@ -555,6 +832,7 @@ mod tests {
             older.rotation,
             older.position,
             older.information,
+            f64::NAN,
         );
         pgo.finish();
         assert!(!pgo.unsolved());
@@ -565,6 +843,7 @@ mod tests {
             newer.rotation,
             newer.position,
             newer.information,
+            f64::NAN,
         );
         assert!(pgo.unsolved(), "a replacement needs a solve");
         pgo.finish();

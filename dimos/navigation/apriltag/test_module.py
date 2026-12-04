@@ -86,6 +86,8 @@ def test_raw_detections_and_a_republished_sighting_keeps_its_instance_id():
         assert newest.covariance[21] == pytest.approx(0.0025)
         decoded = LocationConstraint.lcm_decode(newest.lcm_encode())
         assert decoded.constraint_instance_id == "apriltag/13#0"
+        # no inlier probability configured: unset, so GSC uses its own default
+        assert decoded.inlier_probability == 0.0
     finally:
         tfbuffer.stop()
         for stop in (unsubscribe, unsubscribe_raw):

@@ -420,8 +420,16 @@ fn run() -> Result<(), String> {
                 next_fix += 1;
             }
             while next_sighting < sightings.len() && sightings[next_sighting].0 <= ts {
-                let (_, sighting, time, landmark, rotation, position, information) =
-                    sightings[next_sighting];
+                let (
+                    _,
+                    sighting,
+                    time,
+                    landmark,
+                    rotation,
+                    position,
+                    information,
+                    inlier_probability,
+                ) = sightings[next_sighting];
                 match sighting {
                     Some(sighting) => pgo.replace_landmark_factor(
                         sighting,
@@ -430,10 +438,16 @@ fn run() -> Result<(), String> {
                         rotation,
                         position,
                         information,
+                        inlier_probability,
                     ),
-                    None => {
-                        pgo.add_landmark_factor(time, landmark, rotation, position, information)
-                    }
+                    None => pgo.add_landmark_factor(
+                        time,
+                        landmark,
+                        rotation,
+                        position,
+                        information,
+                        inlier_probability,
+                    ),
                 }
                 next_sighting += 1;
             }

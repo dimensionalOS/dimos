@@ -202,6 +202,8 @@ impl GscPgo {
     /// Start one solve of every committed closure from the odometry, so GNC judges each afresh from the dead-reckoned chain.
     fn dispatch_solve(&mut self) {
         let n = self.key_poses.len();
+        // the sightings, without any landmark whose own sightings disagree (logged once)
+        let (consistent_sightings, consistent_landmark_ids) = self.consistent_sightings();
         let config = &self.config;
         let closure_count = self.committed_closures.len();
         // simplified (`graph_simplify`): the solve's nodes are the kept keyframes then the frontier; else every keyframe
@@ -283,7 +285,7 @@ impl GscPgo {
                 })
                 .collect();
             // a sighting moves to its keyframe's node only when that keyframe is the node (its information is body-frame)
-            let (sightings, landmark_ids) = self.sightings();
+            let (sightings, landmark_ids) = (consistent_sightings, consistent_landmark_ids);
             let sightings = sightings
                 .into_iter()
                 .filter_map(|sighting| {
@@ -298,7 +300,7 @@ impl GscPgo {
                 .collect();
             (odometry, priors, sightings, landmark_ids)
         } else {
-            let (sightings, landmark_ids) = self.sightings();
+            let (sightings, landmark_ids) = (consistent_sightings, consistent_landmark_ids);
             (
                 odometry_edges(&self.key_poses, config, solve_error_estimate),
                 self.position_priors(),

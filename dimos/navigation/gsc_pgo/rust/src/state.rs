@@ -64,6 +64,8 @@ pub struct GscPgo {
     pub(crate) landmark_sighting_index: std::collections::HashMap<u64, usize>,
     pub(crate) landmark_sighting_replaced: bool,
     pub(crate) landmarks: Vec<(u64, Mat3, Vec3)>,
+    /// Landmark ids left out of solves as their own sightings disagree (`consistent_sightings`), each logged once.
+    pub(crate) inconsistent_landmark_ids: std::collections::BTreeSet<u64>,
     /// `inputs_only`: how many sightings were placed on their nearest keyframes, and each landmark's visits (`LandmarkVisits`).
     pub(crate) sightings_placed: usize,
     pub(crate) landmark_visits: std::collections::BTreeMap<u64, LandmarkVisits>,

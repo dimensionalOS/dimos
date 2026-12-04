@@ -26,6 +26,8 @@ pub struct LandmarkSighting {
     pub rotation: Mat3,
     pub position: Vec3,
     pub information: [[f64; 6]; 6],
+    /// Prior chance it is real, not an outlier (NaN or <= 0 = the solve's `gnc_inlier_probability`; 1 = known inlier).
+    pub inlier_probability: f64,
 }
 
 impl LandmarkSighting {
@@ -43,6 +45,7 @@ impl LandmarkSighting {
             rotation: mat3::identity(),
             position,
             information: known_inverse(&full),
+            inlier_probability: f64::NAN,
         }
     }
 }
@@ -55,6 +58,7 @@ pub(crate) struct Sighting {
     pub(crate) measured: Edge,
     pub(crate) information: [[f64; 6]; 6],
     pub(crate) known: usize,
+    pub(crate) inlier_probability: f64,
 }
 
 impl Sighting {
@@ -72,6 +76,7 @@ impl Sighting {
             },
             information: s.information,
             known: (0..6).filter(|&i| s.information[i][i] > 0.0).count(),
+            inlier_probability: s.inlier_probability,
         }
     }
 
@@ -169,6 +174,24 @@ pub fn leveled(
         mat3::mat_vec(tilt, position),
         turned,
     )
+}
+
+/// A measurement's inlier probability: its own when set (in (0, 1]), else `default`.
+pub fn inlier_probability_or(probability: f64, default: f64) -> f64 {
+    if probability.is_finite() && probability > 0.0 {
+        probability.min(1.0)
+    } else {
+        default
+    }
+}
+
+/// The TLS cutoff for a `dof`-DoF residual of a measurement real with probability `p`: infinite (a known inlier) at 1.
+pub(crate) fn inlier_cutoff(p: f64, dof: usize) -> f64 {
+    if p >= 1.0 {
+        f64::INFINITY
+    } else {
+        chi2_inverse(p, dof)
+    }
 }
 
 /// Inverse of `m` over its positive finite diagonal dims, zero elsewhere (ROS -1, inf, 0 = unknown); all zero if singular.

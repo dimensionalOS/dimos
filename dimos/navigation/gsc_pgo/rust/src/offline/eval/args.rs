@@ -61,7 +61,7 @@ pub(crate) struct Args {
     pub(crate) live: bool,
     /// `--world-positions` CSV per line: time, frame id, xyz, row-major 3x3 covariance (m²), body-frame lever xyz. Lockstep only.
     pub(crate) world_positions: Option<PathBuf>,
-    /// `--landmark-sightings` CSV: [publish time, sighting id,] time, id, xyz, 3x3 cov or rotvec + 6x6 cov; lockstep only.
+    /// `--landmark-sightings` CSV: [publish time, sighting id,] time, id, xyz, 3x3 cov or rotvec + 6x6 cov[, inlier probability]; lockstep only.
     pub(crate) landmark_sightings: Option<PathBuf>,
     /// `--until-s <seconds>`: replay only the lidar stream's first this many seconds (a quick speed check on a crop).
     pub(crate) until_s: f64,

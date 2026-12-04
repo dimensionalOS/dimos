@@ -27,6 +27,8 @@ pub struct LocationConstraint {
     pub position: [f64; 3],
     pub orientation_xyzw: [f64; 4],
     pub covariance: [f64; 36],
+    /// Prior chance the constraint is real, not an outlier; NaN when the message has none (0 or NaN on the wire = unset).
+    pub inlier_probability: f64,
 }
 
 /// Reads big-endian fields off the front of a buffer.
@@ -63,7 +65,7 @@ impl Reader<'_> {
 }
 
 impl LocationConstraint {
-    /// ts, to_id, frame_id, constraint_instance_id, pose (xyz, xyzw), covariance; trailing fields (map_id, kind) ignored.
+    /// ts, to_id, frame_id, constraint_instance_id, pose (xyz, xyzw), covariance; then map_id, kind (skipped) and inlier_probability if present.
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let mut reader = Reader(bytes);
         let ts = reader.f64()?;
@@ -77,6 +79,16 @@ impl LocationConstraint {
         for value in covariance.iter_mut() {
             *value = reader.f64()?;
         }
+        // the optional tail: older messages stop after the covariance or after map_id and kind
+        let inlier_probability = match (reader.text(), reader.text()) {
+            (Ok(_map_id), Ok(_kind)) => reader.f64().unwrap_or(f64::NAN),
+            _ => f64::NAN,
+        };
+        let inlier_probability = if inlier_probability > 0.0 {
+            inlier_probability
+        } else {
+            f64::NAN
+        };
         Ok(Self {
             ts,
             to_id,
@@ -85,6 +97,7 @@ impl LocationConstraint {
             position: [pose[0], pose[1], pose[2]],
             orientation_xyzw: [pose[3], pose[4], pose[5], pose[6]],
             covariance,
+            inlier_probability,
         })
     }
 }
@@ -115,5 +128,27 @@ mod tests {
         assert_eq!(decoded.orientation_xyzw, [3.0, 4.0, 5.0, 6.0]);
         assert_eq!(decoded.covariance[35], 42.0);
         assert!(LocationConstraint::decode(&bytes[..40]).is_err());
+        // no inlier probability (older Python), then one, then the pre-tail form: unset, set, unset
+        assert!(decoded.inlier_probability.is_nan());
+        let mut with_probability = bytes.clone();
+        with_probability.extend(0u32.to_be_bytes());
+        with_probability.extend(0.999f64.to_be_bytes());
+        assert_eq!(
+            LocationConstraint::decode(&with_probability)
+                .expect("decodes")
+                .inlier_probability,
+            0.999
+        );
+        let mut unset = bytes.clone();
+        unset.extend(0u32.to_be_bytes());
+        unset.extend(0.0f64.to_be_bytes());
+        assert!(LocationConstraint::decode(&unset)
+            .expect("decodes")
+            .inlier_probability
+            .is_nan());
+        let before_tail = &bytes[..bytes.len() - 7];
+        let old = LocationConstraint::decode(before_tail).expect("decodes");
+        assert_eq!(old.covariance[35], 42.0);
+        assert!(old.inlier_probability.is_nan());
     }
 }

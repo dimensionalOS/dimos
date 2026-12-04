@@ -84,6 +84,8 @@ class AprilTagsConfig(MarkerDetectionStreamModuleConfig):
     # per-axis sd of a published sighting; a non-positive rotation sd leaves the rotation unknown (a point sighting)
     position_sd_m: float = 0.05
     rotation_sd_rad: float = -1.0
+    # prior chance a published sighting is real (not a false or moved tag); 0 = unset, GSC uses its own default
+    inlier_probability: float = 0.0
     clustering: SightingClustering = Field(default_factory=SightingClustering)
 
 
@@ -143,6 +145,7 @@ class AprilTags(MarkerDetectionStreamModule):
             constraint_instance_id=f"{to_id}#{update.sighting_id}",
             kind="apriltag",
             ts=float(medoid["ts"]),
+            inlier_probability=config.inlier_probability,
         )
 
     def _on_detections(self, detections: Detection3DArray) -> None:

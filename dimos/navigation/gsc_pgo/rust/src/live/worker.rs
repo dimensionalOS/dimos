@@ -113,6 +113,7 @@ impl Worker {
                             s.rotation,
                             s.position,
                             s.information,
+                            s.inlier_probability,
                         ),
                         None => pgo.add_landmark_factor(
                             s.ts,
@@ -120,6 +121,7 @@ impl Worker {
                             s.rotation,
                             s.position,
                             s.information,
+                            s.inlier_probability,
                         ),
                     }
                 }

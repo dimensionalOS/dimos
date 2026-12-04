@@ -182,6 +182,7 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
                     ],
                 ),
                 information: known_inverse(&covariance),
+                inlier_probability: f64::NAN,
             }
         })
         .collect();
@@ -276,7 +277,14 @@ fn factors_before_the_first_keyframe_wait_for_it() {
         [1.0, 0.0, 0.0],
         [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, 0.01]],
     );
-    pgo.add_landmark_factor(0.0, 7, point.rotation, point.position, point.information);
+    pgo.add_landmark_factor(
+        0.0,
+        7,
+        point.rotation,
+        point.position,
+        point.information,
+        f64::NAN,
+    );
     pgo.add_coordinate_factor(
         0.0,
         0,

@@ -115,7 +115,14 @@ fn replay(config: Config) -> (GscPgo, Vec<Vec3>) {
         if mat3::norm(&mat3::sub(&TAG, &at)) < 2.0 {
             let covariance = [[0.0025, 0.0, 0.0], [0.0, 0.0025, 0.0], [0.0, 0.0, 0.0025]];
             let tag = LandmarkSighting::point(0, 0, body(&TAG), covariance);
-            pgo.add_landmark_factor(time, 7, tag.rotation, tag.position, tag.information);
+            pgo.add_landmark_factor(
+                time,
+                7,
+                tag.rotation,
+                tag.position,
+                tag.information,
+                f64::NAN,
+            );
         }
         let mut pose = PoseWithTime::new(mat3::rot_z(odometry_yaw), odometry_at);
         pose.set_time((time.floor()) as i32, ((time.fract()) * 1e9).round() as u32);

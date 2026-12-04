@@ -50,6 +50,7 @@ def test_roundtrip_preserves_all_fields() -> None:
         map_id="hk_village",
         kind="apriltag",
         ts=1781565207.5,
+        inlier_probability=0.999,
     )
     decoded = LocationConstraint.lcm_decode(constraint.lcm_encode())
 
@@ -63,6 +64,7 @@ def test_roundtrip_preserves_all_fields() -> None:
     assert decoded.pose.position.y == -2.0
     assert decoded.pose.position.z == 0.3
     assert decoded.covariance == cov
+    assert decoded.inlier_probability == 0.999
 
 
 def test_defaults() -> None:
@@ -72,6 +74,7 @@ def test_defaults() -> None:
     assert constraint.constraint_instance_id == ""
     assert constraint.map_id == ""
     assert constraint.kind == ""
+    assert constraint.inlier_probability == 0.0  # unset
     assert constraint.ts > 0  # auto-stamped
     # Default covariance is a non-degenerate identity (unit variance per DOF).
     assert constraint.covariance[0] == 1.0 and constraint.covariance[35] == 1.0
@@ -99,6 +102,17 @@ def test_pre_merge_payload_decodes_tail_as_empty() -> None:
     assert decoded.to_id == "to"
     assert decoded.map_id == ""
     assert decoded.kind == ""
+    assert decoded.inlier_probability == 0.0
+
+
+def test_payload_without_inlier_probability_decodes_it_as_unset() -> None:
+    """A payload from before inlier_probability existed (stops after map_id and kind)."""
+    constraint = LocationConstraint(to_id="to", map_id="m", kind="k", inlier_probability=0.5)
+    old = constraint.lcm_encode()[:-8]
+    decoded = LocationConstraint.lcm_decode(old)
+    assert decoded.map_id == "m"
+    assert decoded.kind == "k"
+    assert decoded.inlier_probability == 0.0
 
 
 def test_full_6x6_covariance_roundtrips_offdiagonals() -> None:

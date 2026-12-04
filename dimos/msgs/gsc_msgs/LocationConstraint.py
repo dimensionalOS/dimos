@@ -49,6 +49,11 @@ Field meanings:
 - ``kind``: optional coarse category ("apriltag"/"reloc"/"ui_click"/...). When
   left empty it defaults to the ``to_id`` URL scheme (``reloc://...`` ->
   ``"reloc"``), so URL-style producers get it for free.
+- ``inlier_probability``: optional prior probability that the constraint is
+  real rather than an outlier (a false detection, a moved marker), NOT its
+  noise (that is ``covariance``). ``0`` (or NaN, or absent on older payloads)
+  means unset: the consumer uses its own default. ``1`` means a known inlier
+  that robust estimation must never reject.
 """
 
 from __future__ import annotations
@@ -89,6 +94,7 @@ class LocationConstraint(Timestamped):
     constraint_instance_id: str  # same id -> replaces the earlier instance
     pose: Pose  # relative transform frame_id -> location
     covariance: list[float]  # 6x6 row-major, tangent order [rot(3), trans(3)]
+    inlier_probability: float  # prior chance it is real, not an outlier; 0 = unset
 
     def __init__(
         self,
@@ -100,6 +106,7 @@ class LocationConstraint(Timestamped):
         map_id: str = "",
         kind: str = "",
         ts: float = 0.0,
+        inlier_probability: float = 0.0,
     ) -> None:
         self.ts = ts if ts != 0 else time.time()
         self.to_id = to_id
@@ -108,6 +115,7 @@ class LocationConstraint(Timestamped):
         self.kind = kind or (scheme if separator else "")
         self.frame_id = frame_id
         self.constraint_instance_id = constraint_instance_id
+        self.inlier_probability = inlier_probability
         self.pose = pose if pose is not None else Pose()
         if covariance is None:
             self.covariance = _identity_covariance()
@@ -139,11 +147,12 @@ class LocationConstraint(Timestamped):
             )
         )
         parts.append(struct.pack(">36d", *self.covariance))
-        # map_id + kind ride at the tail so older payloads and gsc_pgo's fixed-sequence decoder still read the message
+        # map_id, kind, then inlier_probability ride at the tail so older payloads and decoders still read the message
         for text in (self.map_id, self.kind):
             encoded = text.encode("utf-8")
             parts.append(struct.pack(">I", len(encoded)))
             parts.append(encoded)
+        parts.append(struct.pack(">d", self.inlier_probability))
         return b"".join(parts)
 
     @classmethod
@@ -176,6 +185,10 @@ class LocationConstraint(Timestamped):
             tail.append(buf[offset : offset + length].decode("utf-8"))
             offset += length
         map_id, kind = tail
+        # absent on payloads from before it existed: unset
+        inlier_probability = 0.0
+        if offset + 8 <= len(buf):
+            (inlier_probability,) = struct.unpack_from(">d", buf, offset)
         return cls(
             to_id=to_id,
             frame_id=frame_id,
@@ -185,4 +198,5 @@ class LocationConstraint(Timestamped):
             map_id=map_id,
             kind=kind,
             ts=ts,
+            inlier_probability=inlier_probability,
         )
