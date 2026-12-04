@@ -12,16 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 2, similarity discovery: earlier keyframes this one might be, by position or by Scan Context (Kim & Kim 2018).
+//! The Scan Context descriptor (Kim & Kim 2018): polar max-z grid, ring key, column-shift cosine distance.
 
 use std::f64::consts::PI;
 
 /// The largest cosine distance (opposite descriptors): the "nothing matched yet" start of a minimum.
-const MAX_COSINE_DISTANCE: f32 = 2.0;
-
-use std::sync::Arc;
-
-use crate::mat3;
+pub const MAX_COSINE_DISTANCE: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Config {
@@ -37,7 +33,7 @@ pub struct Config {
     pub lidar_height_m: f64,
 }
 
-/// Standalone defaults (tests): Kim & Kim 2018's published parameters; the pipeline builds its own from `gsc_pgo::Config`.
+/// Standalone defaults (tests): Kim & Kim 2018's published parameters; the index builds its own from `index::Config`.
 impl Default for Config {
     fn default() -> Config {
         Config {
@@ -277,128 +273,12 @@ pub fn order_closest(ranking: &mut [(f32, usize)], from: usize, count: usize) {
     rest[..count].sort_unstable_by(by_distance);
 }
 
-/// Lazily counts the separate places a scan matches, scoring candidates in ring-key order, at most `cap` of them.
-pub struct LookAlikes {
-    ranking: Vec<(f32, usize)>,
-    ordered: usize,
-    scored: usize,
-    places: Vec<usize>,
-    cap: usize,
-    /// Same-place checks run so far (each scored match against each place already counted).
-    place_checks: usize,
-}
-
-impl LookAlikes {
-    pub fn new(ranking: Vec<(f32, usize)>, cap: usize) -> LookAlikes {
-        LookAlikes {
-            ranking,
-            ordered: 0,
-            scored: 0,
-            places: Vec::new(),
-            cap,
-            place_checks: 0,
-        }
-    }
-    /// The counting's work so far: candidates scored and same-place checks.
-    pub fn work(&self) -> (usize, usize) {
-        (self.scored, self.place_checks)
-    }
-    /// Places counted so far (at least one: the scan's own match).
-    pub fn places(&self) -> usize {
-        self.places.len().max(1)
-    }
-    /// Each place counted so far: the first keyframe found there.
-    pub fn found(&self) -> &[usize] {
-        &self.places
-    }
-    /// Count until more than `limit` places are known or the candidates or `cap` run out; returns the places counted.
-    pub fn count_past(
-        &mut self,
-        limit: f64,
-        query: &Descriptor,
-        descriptor: impl Fn(usize) -> Arc<Descriptor>,
-        match_threshold: f64,
-        same_place: impl Fn(usize, usize) -> bool,
-    ) -> usize {
-        let end = self.cap.min(self.ranking.len());
-        while self.places.len() as f64 <= limit && self.scored < end {
-            if self.scored == self.ordered {
-                // order the next batch, as large as everything scored so far
-                let batch = self.ordered.max(1);
-                order_closest(&mut self.ranking, self.ordered, batch);
-                self.ordered += batch;
-            }
-            let idx = self.ranking[self.scored].1;
-            self.scored += 1;
-            if (best_distance(query, &descriptor(idx)).0 as f64) < match_threshold {
-                let checks = &mut self.place_checks;
-                if self.places.iter().all(|&place| {
-                    *checks += 1;
-                    !same_place(place, idx)
-                }) {
-                    self.places.push(idx);
-                }
-            }
-        }
-        self.places()
+/// Order all of `ranking` as the look-alike walk does: batches as large as everything ordered so far (1, 1, 2, 4, ...), each the closest of the rest.
+pub fn order_as_walked(ranking: &mut [(f32, usize)]) {
+    let mut ordered = 0;
+    while ordered < ranking.len() {
+        let batch = ordered.max(1);
+        order_closest(ranking, ordered, batch);
+        ordered += batch;
     }
 }
-
-impl crate::gsc_pgo::GscPgo {
-    /// The newest keyframe a closure may close onto: its submap must leave out the source's own scan.
-    pub(crate) fn newest_closure_target(&self) -> usize {
-        (self.key_poses.len() - 1).saturating_sub(self.config.target_half_range(1) + 1)
-    }
-    /// The nearest earlier closure target within `closure_search_radius`.
-    pub(crate) fn search_by_position(&self) -> Option<usize> {
-        let here = self.key_poses.last().unwrap().translation_global;
-        (0..self.newest_closure_target())
-            .map(|k| mat3::norm(&mat3::sub(&self.key_poses.position(k), &here)))
-            .enumerate()
-            .filter(|&(k, d)| {
-                d <= self.config.closure_search_radius && !self.key_poses.is_removed(k)
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-    }
-    /// Ring-key rank earlier keyframes, score the closest `candidate_top_k` on the full descriptor.
-    pub(crate) fn search_by_scan_context(&self) -> ScanContextMatch {
-        let (mut best_dist, mut second_dist) = (MAX_COSINE_DISTANCE, MAX_COSINE_DISTANCE);
-        let Some(query) = self
-            .key_poses
-            .len()
-            .checked_sub(1)
-            .map(|k| self.key_poses.descriptor(k))
-            .filter(|d| !d.is_empty())
-        else {
-            return (None, 0, best_dist, second_dist, Vec::new());
-        };
-        let mut ranked = ring_key_distances(
-            self.scan_context_ring_keys.last().unwrap(),
-            &self.scan_context_ring_keys[..self.newest_closure_target()],
-        );
-        let top_k = self.scan_context_config.candidate_top_k;
-        order_closest(&mut ranked, 0, top_k);
-        let mut best_dist_filtered = self.scan_context_config.match_threshold as f32;
-        let mut best: Option<usize> = None;
-        let mut best_shift = 0i32;
-        for &(_, idx) in ranked.iter().take(top_k) {
-            let (distance, shift) = best_distance(&query, &self.key_poses.descriptor(idx));
-            if distance < best_dist {
-                second_dist = best_dist; // demote previous best
-                best_dist = distance;
-            } else if distance < second_dist {
-                second_dist = distance;
-            }
-            if distance < best_dist_filtered {
-                best_dist_filtered = distance;
-                best = Some(idx);
-                best_shift = shift;
-            }
-        }
-        (best, best_shift, best_dist, second_dist, ranked)
-    }
-}
-
-/// (accepted target, shift, best/2nd cosine distance (2 = none), ring-key ranking).
-pub(crate) type ScanContextMatch = (Option<usize>, i32, f32, f32, Vec<(f32, usize)>);

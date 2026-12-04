@@ -1,0 +1,104 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The keyframe-cloud file `pgo-eval --keyframe-clouds` writes: per keyframe, its time (f64), point count (u32, u32::MAX = no cloud), xyz f32s; little-endian.
+
+use std::io::{self, Read, Write};
+
+/// A keyframe's data time and its body-frame cloud (the one GSC publishes on `keyframe_cloud`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyframeCloud {
+    pub time: f64,
+    pub cloud: Option<Vec<[f32; 3]>>,
+}
+
+/// Append one keyframe's record.
+pub fn write_keyframe(
+    out: &mut impl Write,
+    time: f64,
+    cloud: Option<&[[f32; 3]]>,
+) -> io::Result<()> {
+    out.write_all(&time.to_le_bytes())?;
+    let Some(cloud) = cloud else {
+        return out.write_all(&u32::MAX.to_le_bytes());
+    };
+    out.write_all(&(cloud.len() as u32).to_le_bytes())?;
+    let mut bytes = Vec::with_capacity(cloud.len() * 12);
+    for point in cloud {
+        for value in point {
+            bytes.extend(value.to_le_bytes());
+        }
+    }
+    out.write_all(&bytes)
+}
+
+/// Every record of a keyframe-cloud file, in order.
+pub fn read_keyframes(input: &mut impl Read) -> io::Result<Vec<KeyframeCloud>> {
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes)?;
+    let short = || {
+        io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "keyframe-cloud file cut short",
+        )
+    };
+    let mut keyframes = Vec::new();
+    let mut rest = &bytes[..];
+    while !rest.is_empty() {
+        if rest.len() < 12 {
+            return Err(short());
+        }
+        let time = f64::from_le_bytes(rest[..8].try_into().expect("8 bytes"));
+        let count = u32::from_le_bytes(rest[8..12].try_into().expect("4 bytes"));
+        rest = &rest[12..];
+        let cloud = if count == u32::MAX {
+            None
+        } else {
+            let length = count as usize * 12;
+            if rest.len() < length {
+                return Err(short());
+            }
+            let value =
+                |i: usize| f32::from_le_bytes(rest[4 * i..4 * i + 4].try_into().expect("4 bytes"));
+            let cloud = (0..count as usize)
+                .map(|p| [value(3 * p), value(3 * p + 1), value(3 * p + 2)])
+                .collect();
+            rest = &rest[length..];
+            Some(cloud)
+        };
+        keyframes.push(KeyframeCloud { time, cloud });
+    }
+    Ok(keyframes)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Records with and without a cloud read back as written.
+    #[test]
+    fn round_trips() {
+        let mut bytes = Vec::new();
+        super::write_keyframe(
+            &mut bytes,
+            1.5,
+            Some(&[[1.0, -2.0, 3.5], [0.0, 0.25, -0.0]]),
+        )
+        .unwrap();
+        super::write_keyframe(&mut bytes, 2.5, None).unwrap();
+        let read = super::read_keyframes(&mut &bytes[..]).unwrap();
+        assert_eq!(read.len(), 2);
+        assert_eq!(read[0].cloud.as_ref().unwrap()[1], [0.0, 0.25, -0.0]);
+        assert_eq!((read[1].time, read[1].cloud.is_none()), (2.5, true));
+        assert!(super::read_keyframes(&mut &bytes[..20]).is_err());
+    }
+}

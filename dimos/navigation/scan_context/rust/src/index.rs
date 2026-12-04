@@ -1,0 +1,263 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The keyframe index: every keyframe's descriptor and ring key, and the newest keyframe's query against the older ones.
+
+use rayon::prelude::*;
+
+use crate::descriptor::{self, Descriptor, RingKey, MAX_COSINE_DISTANCE};
+
+/// What the index needs besides the descriptor grid; `gsc_pgo` builds the same from its own config for its in-process path.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
+pub struct Config {
+    pub n_rings: usize,
+    pub n_sectors: usize,
+    /// Ignore points beyond this planar range; <= 0 = set once from the first cloud (`scan_reach_share`).
+    pub max_range_m: f64,
+    /// Ring-key neighbours a proposal is scored from.
+    pub candidate_top_k: usize,
+    /// Accepted cosine distance (0..2).
+    pub match_threshold: f64,
+    /// Added to body-frame z so ground cells are positive.
+    pub lidar_height_m: f64,
+    /// The share of a cloud's points an automatic max range keeps.
+    pub scan_reach_share: f64,
+    /// The newest this many keyframes before a query are never its matches (GSC: a target's submap must leave out the query's scan).
+    pub recent_keyframes_skipped: usize,
+}
+
+impl Config {
+    fn descriptor(&self) -> descriptor::Config {
+        descriptor::Config {
+            n_rings: self.n_rings,
+            n_sectors: self.n_sectors,
+            max_range_m: self.max_range_m,
+            candidate_top_k: self.candidate_top_k,
+            match_threshold: self.match_threshold,
+            lidar_height_m: self.lidar_height_m,
+        }
+    }
+}
+
+/// An older keyframe the query matched: its walk rank (None: proposed but outside the look-alike threshold), distance and yaw.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Match {
+    pub keyframe: usize,
+    pub rank: Option<usize>,
+    pub distance: f32,
+    /// `yaw_from_shift` of its best column shift (-0.0 at shift 0).
+    pub yaw: f64,
+}
+
+/// The newest keyframe's answer: its distinctiveness, the proposal and every match in look-alike walk order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueryAnswer {
+    pub query: usize,
+    /// Occupied cells over all cells; None without a descriptor (no cloud).
+    pub distinctiveness: Option<f64>,
+    /// The closest of the ring key's top k under the threshold (as f32).
+    pub proposal: Option<Match>,
+    /// Every ranked keyframe under the threshold (as f64), in the walk order the look-alike count takes.
+    pub matches: Vec<Match>,
+    /// Best and second cosine distance over the top k (2 = none).
+    pub best_distance: f32,
+    pub second_distance: f32,
+    /// Keyframes the ring key ranked.
+    pub ranked: usize,
+}
+
+/// Every keyframe's descriptor and ring key, in arrival order.
+pub struct ScanContextIndex {
+    config: Config,
+    descriptors: Vec<Descriptor>,
+    ring_keys: Vec<RingKey>,
+}
+
+impl ScanContextIndex {
+    pub fn new(config: Config) -> ScanContextIndex {
+        ScanContextIndex {
+            config,
+            descriptors: Vec::new(),
+            ring_keys: Vec::new(),
+        }
+    }
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+    pub fn len(&self) -> usize {
+        self.descriptors.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.descriptors.is_empty()
+    }
+    /// Add the next keyframe's body-frame cloud (None: no cloud); a non-positive max range is set once from the first cloud.
+    pub fn add_keyframe(&mut self, cloud: Option<&[[f32; 3]]>) {
+        if let Some(cloud) = cloud {
+            if self.config.max_range_m <= 0.0 {
+                let auto_range = descriptor::auto_max_range(cloud, self.config.scan_reach_share);
+                if auto_range > 0.0 {
+                    self.config.max_range_m = auto_range;
+                    eprintln!(
+                        "scan-context: auto ring range = {auto_range:.2} m (from cloud extent)"
+                    );
+                }
+            }
+        }
+        let descriptor = match cloud {
+            Some(cloud) if self.config.max_range_m > 0.0 => {
+                descriptor::make_descriptor(cloud, &self.config.descriptor())
+            }
+            _ => Descriptor::empty(),
+        };
+        // an empty descriptor's ring key is empty too
+        self.ring_keys.push(descriptor::make_ring_key(&descriptor));
+        self.descriptors.push(descriptor);
+    }
+    /// Drop keyframe `k` from every later query (GSC simplified it away).
+    pub fn forget(&mut self, k: usize) {
+        self.ring_keys[k] = Vec::new();
+        self.descriptors[k] = Descriptor::empty();
+    }
+    /// The newest keyframe against every older one but the `recent_keyframes_skipped`; None while none is old enough.
+    pub fn query_newest(&self) -> Option<QueryAnswer> {
+        let query = self.descriptors.len().checked_sub(1)?;
+        let older = query.saturating_sub(self.config.recent_keyframes_skipped);
+        if older == 0 {
+            return None;
+        }
+        let descriptor = &self.descriptors[query];
+        let mut answer = QueryAnswer {
+            query,
+            distinctiveness: None,
+            proposal: None,
+            matches: Vec::new(),
+            best_distance: MAX_COSINE_DISTANCE,
+            second_distance: MAX_COSINE_DISTANCE,
+            ranked: 0,
+        };
+        if descriptor.is_empty() {
+            return Some(answer);
+        }
+        answer.distinctiveness = Some(
+            descriptor::descriptor_occupancy(descriptor) as f64 / descriptor.data.len() as f64,
+        );
+        let mut ranked =
+            descriptor::ring_key_distances(&self.ring_keys[query], &self.ring_keys[..older]);
+        answer.ranked = ranked.len();
+        let top_k = self.config.candidate_top_k;
+        descriptor::order_closest(&mut ranked, 0, top_k);
+        // the proposal: ring-key rank, then the full descriptor of the closest k
+        let mut best_dist_filtered = self.config.match_threshold as f32;
+        for &(_, idx) in ranked.iter().take(top_k) {
+            let (distance, shift) = descriptor::best_distance(descriptor, &self.descriptors[idx]);
+            if distance < answer.best_distance {
+                answer.second_distance = answer.best_distance; // demote previous best
+                answer.best_distance = distance;
+            } else if distance < answer.second_distance {
+                answer.second_distance = distance;
+            }
+            if distance < best_dist_filtered {
+                best_dist_filtered = distance;
+                answer.proposal = Some(Match {
+                    keyframe: idx,
+                    rank: None,
+                    distance,
+                    yaw: descriptor::yaw_from_shift(shift, self.config.n_sectors),
+                });
+            }
+        }
+        // the look-alikes: every ranked keyframe in walk order, scored on the full descriptor
+        descriptor::order_as_walked(&mut ranked);
+        let threshold = self.config.match_threshold;
+        answer.matches = ranked
+            .par_iter()
+            .enumerate()
+            .filter_map(|(rank, &(_, idx))| {
+                let (distance, shift) =
+                    descriptor::best_distance(descriptor, &self.descriptors[idx]);
+                ((distance as f64) < threshold).then(|| Match {
+                    keyframe: idx,
+                    rank: Some(rank),
+                    distance,
+                    yaw: descriptor::yaw_from_shift(shift, self.config.n_sectors),
+                })
+            })
+            .collect();
+        if let Some(proposal) = &mut answer.proposal {
+            proposal.rank = answer
+                .matches
+                .iter()
+                .find(|m| m.keyframe == proposal.keyframe)
+                .and_then(|m| m.rank);
+        }
+        Some(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, ScanContextIndex};
+
+    fn config() -> Config {
+        Config {
+            n_rings: 20,
+            n_sectors: 60,
+            max_range_m: 0.0,
+            candidate_top_k: 10,
+            match_threshold: 0.4,
+            lidar_height_m: 2.0,
+            scan_reach_share: 0.95,
+            recent_keyframes_skipped: 2,
+        }
+    }
+
+    /// A box room scan seen from `offset` metres along x.
+    fn room(offset: f32) -> Vec<[f32; 3]> {
+        (0..400)
+            .map(|i| {
+                let t = i as f32 / 400.0 * std::f32::consts::TAU;
+                let (x, y) = (6.0 * t.cos() - offset, 4.0 * t.sin());
+                [x, y, 0.3 + (i % 7) as f32 * 0.2]
+            })
+            .collect()
+    }
+
+    /// No query until a keyframe is older than the skipped window; a revisit is proposed and is also its own first match.
+    #[test]
+    fn a_revisit_is_proposed_once_old_enough() {
+        let mut index = ScanContextIndex::new(config());
+        index.add_keyframe(Some(&room(0.0)));
+        assert!(index.query_newest().is_none());
+        for offset in [3.0, 6.0] {
+            index.add_keyframe(Some(&room(offset)));
+        }
+        index.add_keyframe(Some(&room(0.0)));
+        let answer = index.query_newest().expect("keyframe 0 is old enough");
+        let proposal = answer.proposal.expect("the revisit matches");
+        assert_eq!(proposal.keyframe, 0);
+        assert_eq!(proposal.rank, Some(0));
+        assert_eq!(answer.matches[0].keyframe, 0);
+        assert!(answer.distinctiveness.is_some_and(|d| d > 0.0 && d <= 1.0));
+        // a keyframe without a cloud is answered with nothing to match
+        index.add_keyframe(None);
+        let empty = index.query_newest().expect("old enough");
+        assert!(empty.distinctiveness.is_none() && empty.matches.is_empty());
+        // a forgotten keyframe is never ranked
+        index.forget(0);
+        index.add_keyframe(Some(&room(0.0)));
+        let answer = index.query_newest().expect("old enough");
+        assert!(answer.matches.iter().all(|m| m.keyframe != 0));
+    }
+}

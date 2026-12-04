@@ -201,6 +201,16 @@ pub fn build_new_keyframe_records(
     record_cloud(&fields, data, frame_id, ts)
 }
 
+/// A cloud's points as an x, y, z float32 PointCloud2 (`keyframe_cloud`).
+pub fn build_xyz_cloud(cloud: &[[f32; 3]], ts: f64, frame_id: &str) -> PointCloud2 {
+    let data = cloud
+        .iter()
+        .flatten()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    record_cloud(&[("x", F32), ("y", F32), ("z", F32)], data, frame_id, ts)
+}
+
 /// pose_graph as packed records, one per keyframe at its current pose.
 pub fn build_pose_graph_records(key_poses: &KeyFrames, ts: f64, frame_id: &str) -> PointCloud2 {
     let mut data = Vec::with_capacity(key_poses.len() * record_bytes(&KEYFRAME_FIELDS));
@@ -502,20 +512,13 @@ pub fn extract_xyz(msg: &PointCloud2) -> Result<PointCloud, ExtractError> {
 mod tests {
     use super::*;
     use crate::store::KeyFixed;
-    use std::sync::Arc;
 
     #[test]
     fn take_changes_sends_nothing_for_an_unmoved_non_orthonormal_keyframe() {
         // what an unnormalized odometry quaternion used to make: its trace alone reads a phantom ~1.75 mrad turn
         let rotation = mat3::mat_from_quat(&mat3::tests::short_quat());
         let mut key_poses = KeyFrames::default();
-        key_poses.push(KeyFixed::new(
-            rotation,
-            [1.0, 2.0, 0.0],
-            0.0,
-            None,
-            Arc::new(crate::candidates::similarity_discovery::Descriptor::empty()),
-        ));
+        key_poses.push(KeyFixed::new(rotation, [1.0, 2.0, 0.0], 0.0, None));
         let mut heard = HeardPoses::new(0.04, 1e-3);
         heard.add_new(&key_poses);
         assert!(heard.take_changes(&key_poses).is_none());

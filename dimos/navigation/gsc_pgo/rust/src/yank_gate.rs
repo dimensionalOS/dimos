@@ -14,7 +14,7 @@
 
 //! Stage 4, the yank gate: a match's evidence bar grows with its yank and its look-alike places; evidence / bar is its ratio.
 
-use crate::candidates::similarity_discovery;
+use crate::candidates::place_matches::PlaceMatch;
 use crate::closure_check::ClosureSearch;
 use crate::diagnostics::ClosureCandidateDiag;
 use crate::mat3;
@@ -76,22 +76,32 @@ impl ClosureSearch {
         Some(yank_stdevs(&v, &mat3::add_mat(graph_covariance, &closure)))
     }
 
-    /// The look-alike places besides the target's, up to the cap, each seeded as the candidate was; None off scan context.
+    /// The look-alike places besides the target's, up to the cap, each seeded as the candidate was; None off a source's proposal.
     pub(crate) fn look_alike_seeds(
         &self,
         diag: &mut ClosureCandidateDiag,
-        look_alikes: &mut similarity_discovery::LookAlikes,
         error_estimate_sums: &mut Option<Vec<crate::loop_overlap::Sums>>,
     ) -> Vec<crate::extension::LookAlikeSeed> {
         if !diag.from_scan_context {
             return Vec::new();
         }
         let started = std::time::Instant::now();
-        diag.look_alike_places =
-            self.count_places(f64::INFINITY, diag, look_alikes, error_estimate_sums);
-        let seeds = self.seeds_of(diag, look_alikes, error_estimate_sums);
+        // stage 4b, look-alike places: top_k / (1 - pressure) candidates are needed to meet top_k that are not this place
+        let cap = (self.config.scan_context_top_k.max(0) as f64 / (1.0 - diag.pressure))
+            .ceil()
+            .min(usize::MAX as f64) as usize;
+        let sums = error_estimate_sums.get_or_insert_with(|| {
+            crate::loop_overlap::odometry_error_estimate_sums(
+                &self.key_poses,
+                &self.config,
+                diag.learned_odometry_error_estimate,
+            )
+        });
+        let (places, checks) = self.count_places(cap, diag.source_id, sums);
+        diag.look_alike_places = places.len().max(1);
+        let seeds = self.seeds_of(diag.source_id, &places, sums);
         // the count's own LET charge, once its work is known (the fast match's hold grows by it before the job lands)
-        let (scored, checks) = look_alikes.work();
+        let scored = cap.min(self.look_alikes.ranked);
         (diag.look_alike_scored, diag.look_alike_place_checks) = (scored, checks);
         let config = &self.config.deterministic_config;
         diag.look_alike_count_estimate_scans = config.look_alike_count_scans_per_candidate
@@ -104,39 +114,26 @@ impl ClosureSearch {
         seeds
     }
 
-    /// The counted places other than the target's, each seeded as the candidate was.
+    /// The counted places other than the target's, each seeded at its match's yaw.
     fn seeds_of(
         &self,
-        diag: &ClosureCandidateDiag,
-        look_alikes: &similarity_discovery::LookAlikes,
-        error_estimate_sums: &Option<Vec<crate::loop_overlap::Sums>>,
+        source: usize,
+        places: &[PlaceMatch],
+        sums: &[crate::loop_overlap::Sums],
     ) -> Vec<crate::extension::LookAlikeSeed> {
-        let cur_idx = diag.source_id;
-        let query = self.key_poses.descriptor(cur_idx);
-        let source_position = self.key_poses.position(cur_idx);
-        let sums = error_estimate_sums.as_ref().expect("counted");
-        look_alikes
-            .found()
+        let source_position = self.key_poses.position(source);
+        places
             .iter()
-            .copied()
             // the place the target is at is the hypothesis under test, not a look-alike of it
-            .filter(|&place| !self.same_place(sums, place, self.target_idx))
-            .map(|keyframe| {
-                let shift = similarity_discovery::best_distance(
-                    &query,
-                    &self.key_poses.descriptor(keyframe),
-                )
-                .1;
-                let rotation = mat3::rot_z(similarity_discovery::yaw_from_shift(
-                    shift,
-                    self.scan_context_config.n_sectors,
-                ));
+            .filter(|place| !self.same_place(sums, place.keyframe, self.target_idx))
+            .map(|place| {
+                let rotation = mat3::rot_z(place.yaw);
                 let translation = mat3::sub(
-                    &self.key_poses.position(keyframe),
+                    &self.key_poses.position(place.keyframe),
                     &mat3::mat_vec(&rotation, &source_position),
                 );
                 crate::extension::LookAlikeSeed {
-                    keyframe,
+                    keyframe: place.keyframe,
                     rotation,
                     translation,
                 }
@@ -144,28 +141,33 @@ impl ClosureSearch {
             .collect()
     }
 
-    /// Count the separate places the source's descriptor matches until more than `limit` are known (`LookAlikes::count_past`).
+    /// The separate places among the matches ranked under `cap` (the first match found at each), and the same-place checks run.
     fn count_places(
         &self,
-        limit: f64,
-        diag: &ClosureCandidateDiag,
-        look_alikes: &mut similarity_discovery::LookAlikes,
-        error_estimate_sums: &mut Option<Vec<crate::loop_overlap::Sums>>,
-    ) -> usize {
-        let sums = error_estimate_sums.get_or_insert_with(|| {
-            crate::loop_overlap::odometry_error_estimate_sums(
-                &self.key_poses,
-                &self.config,
-                diag.learned_odometry_error_estimate,
-            )
-        });
-        look_alikes.count_past(
-            limit,
-            &self.key_poses.descriptor(diag.source_id),
-            |k| self.key_poses.descriptor(k),
-            self.scan_context_config.match_threshold,
-            |a, b| self.same_place(sums, a, b),
-        )
+        cap: usize,
+        source: usize,
+        sums: &[crate::loop_overlap::Sums],
+    ) -> (Vec<PlaceMatch>, usize) {
+        let mut places: Vec<PlaceMatch> = Vec::new();
+        let mut checks = 0;
+        // a keyframe simplified away (as this search sees it) matches nothing, and nothing matches it
+        if self.key_poses.is_removed(source) {
+            return (places, checks);
+        }
+        let walked = self
+            .look_alikes
+            .matches
+            .iter()
+            .filter(|found| found.rank.is_some_and(|rank| rank < cap));
+        for found in walked.filter(|found| !self.key_poses.is_removed(found.keyframe)) {
+            if places.iter().all(|place| {
+                checks += 1;
+                !self.same_place(sums, place.keyframe, found.keyframe)
+            }) {
+                places.push(*found);
+            }
+        }
+        (places, checks)
     }
 
     /// Two matching keyframes are one place if the odometry between them could have drifted that far apart.

@@ -17,7 +17,7 @@
 use std::f32::consts::PI as PI32;
 use std::f64::consts::PI;
 
-use dimos_gsc_pgo::candidates::similarity_discovery::{
+use dimos_scan_context::descriptor::{
     self, auto_max_range, best_distance, column_cosine_distance, descriptor_occupancy,
     make_descriptor, make_ring_key, yaw_from_shift, Config,
 };
@@ -154,7 +154,7 @@ fn structure_occupancy_and_edge_cases() {
     assert_eq!(descriptor_occupancy(&below), 0);
 
     // a 0x0 descriptor (cloud-less node) never matches anything
-    let none = similarity_discovery::Descriptor::empty();
+    let none = descriptor::Descriptor::empty();
     assert!(none.is_empty());
     assert_eq!(column_cosine_distance(&descriptor, &none, 0), 2.0);
 }
@@ -181,34 +181,15 @@ fn auto_max_range_tracks_the_cloud_extent_and_ignores_outliers() {
     assert_eq!(auto_max_range(&[[0.0, 0.0, 1.0]], 0.95), 0.0);
 }
 
-/// The look-alike count reports every candidate scored and one check per counted place (three places: 0 + 1 + 2).
+/// The walk orders every candidate closest first, whatever order the ranking arrived in.
 #[test]
-fn look_alike_count_reports_candidates_scored_and_place_checks() {
-    let config = Config::default();
-    let query = make_descriptor(&synthetic_cloud(&config), &config);
-    let ranking: Vec<(f32, usize)> = (0..3).map(|k| (0.0, k)).collect();
-    let mut look_alikes = similarity_discovery::LookAlikes::new(ranking, 3);
-    let places = look_alikes.count_past(
-        f64::INFINITY,
-        &query,
-        |_| std::sync::Arc::new(query.clone()),
-        0.5,
-        |_, _| false,
-    );
-    assert_eq!(places, 3);
-    assert_eq!(look_alikes.work(), (3, 3));
-    // one place: each later match is checked against it once and joins it
-    let ranking: Vec<(f32, usize)> = (0..3).map(|k| (0.0, k)).collect();
-    let mut one_place = similarity_discovery::LookAlikes::new(ranking, 3);
-    assert_eq!(
-        one_place.count_past(
-            f64::INFINITY,
-            &query,
-            |_| std::sync::Arc::new(query.clone()),
-            0.5,
-            |_, _| true
-        ),
-        1
-    );
-    assert_eq!(one_place.work(), (3, 2));
+fn the_look_alike_walk_orders_every_candidate() {
+    let mut ranking: Vec<(f32, usize)> = [0.7, 0.1, 0.5, 0.3, 0.9, 0.2]
+        .iter()
+        .enumerate()
+        .map(|(k, &d)| (d, k))
+        .collect();
+    descriptor::order_as_walked(&mut ranking);
+    let order: Vec<usize> = ranking.iter().map(|&(_, k)| k).collect();
+    assert_eq!(order, vec![1, 5, 3, 2, 0, 4]);
 }

@@ -1,0 +1,88 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `scan-context-offline --keyframes <kf> [--config <json>] --output <candidates>`: the module's answers over a pgo-eval keyframe dump.
+//!
+//! `<kf>` is `pgo-eval --keyframe-clouds`'s file and `--config` defaults to the `<kf>.json` it writes beside it (`index::Config`
+//! derived from that run's GSC config). Every keyframe is added in order and queried as it arrives, as the module does; the
+//! output is a candidate file (`closure_candidate::write_candidates`) whose `ts` is each query's keyframe time.
+
+use std::path::PathBuf;
+
+use dimos_scan_context::closure_candidate::{candidates_of, write_candidates};
+use dimos_scan_context::index::{Config, ScanContextIndex};
+use dimos_scan_context::keyframe_clouds::read_keyframes;
+
+fn run() -> Result<(), String> {
+    let (mut keyframes, mut config, mut output) = (None, None, None);
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--keyframes" => keyframes = Some(PathBuf::from(value()?)),
+            "--config" => config = Some(PathBuf::from(value()?)),
+            "--output" => output = Some(PathBuf::from(value()?)),
+            other => return Err(format!("unknown flag {other}")),
+        }
+    }
+    let keyframes: PathBuf = keyframes.ok_or("--keyframes is required")?;
+    let output: PathBuf = output.ok_or("--output is required")?;
+    let config_path = config.unwrap_or_else(|| {
+        let mut path = keyframes.clone().into_os_string();
+        path.push(".json");
+        path.into()
+    });
+    let config: Config = serde_json::from_str(
+        &std::fs::read_to_string(&config_path).map_err(|e| format!("read {config_path:?}: {e}"))?,
+    )
+    .map_err(|e| format!("parse {config_path:?}: {e}"))?;
+    let records = read_keyframes(
+        &mut std::fs::File::open(&keyframes).map_err(|e| format!("open {keyframes:?}: {e}"))?,
+    )
+    .map_err(|e| format!("read {keyframes:?}: {e}"))?;
+    let started = std::time::Instant::now();
+    let mut index = ScanContextIndex::new(config);
+    let mut candidates = Vec::new();
+    for record in &records {
+        index.add_keyframe(record.cloud.as_deref());
+        if let Some(answer) = index.query_newest() {
+            let times = |k: usize| records[k].time;
+            candidates.extend(candidates_of(
+                &answer,
+                times,
+                config.n_sectors,
+                "scan_context",
+                record.time,
+            ));
+        }
+    }
+    let mut file = std::io::BufWriter::new(
+        std::fs::File::create(&output).map_err(|e| format!("create {output:?}: {e}"))?,
+    );
+    write_candidates(&mut file, &candidates).map_err(|e| format!("write {output:?}: {e}"))?;
+    eprintln!(
+        "scan-context-offline: {} keyframes -> {} candidates in {:.1}s -> {output:?}",
+        records.len(),
+        candidates.len(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("scan-context-offline: {e}");
+        std::process::exit(1);
+    }
+}

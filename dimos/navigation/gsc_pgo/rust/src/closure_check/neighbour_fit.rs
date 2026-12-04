@@ -45,9 +45,9 @@ impl GscPgo {
         self.waiting_proposal = Some(ClosureProposal {
             diag: ClosureCandidateDiag::new(source, pose.time, pose.translation_global),
             target_idx: source - 1,
-            sector_shift: 0,
+            seed_yaw: 0.0,
             similarity: 0.0,
-            ranked: Vec::new(),
+            look_alikes: Default::default(),
             landmark_pair: None,
         });
         let mut search = self.begin_closure_search()?;

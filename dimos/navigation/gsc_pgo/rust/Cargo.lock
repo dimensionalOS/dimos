@@ -497,6 +497,7 @@ name = "dimos-gsc-pgo"
 version = "0.1.0"
 dependencies = [
  "dimos-module",
+ "dimos-scan-context",
  "faer",
  "lcm-msgs",
  "rayon",
@@ -547,6 +548,20 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.4",
+]
+
+[[package]]
+name = "dimos-scan-context"
+version = "0.1.0"
+dependencies = [
+ "dimos-module",
+ "lcm-msgs",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "validator",
 ]
 
 [[package]]
