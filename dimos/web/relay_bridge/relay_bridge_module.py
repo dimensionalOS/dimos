@@ -316,11 +316,10 @@ class RelayBridgeModule(Module):
             else:
                 self._channel_specs = self._resolve_builtin_specs(rx_wire)
             self._publish = PublishHandler(self._robot_info.id, pub_specs, self.outputs)
-            own_name = self.config.instance_name or type(self).__name__
             self._rpc_handler = RpcHandler(
                 self.rpc,
                 asyncio.get_running_loop(),
-                namespace=(self.config.rpc_name or "").removesuffix(own_name),
+                namespace=self._module_rpc_namespace,
                 methods=frozenset(self.config.rpcs),
                 allow_all=self.config.g.rpc_local,
             )

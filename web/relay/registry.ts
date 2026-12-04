@@ -720,6 +720,7 @@ export class Registry {
    * a call: the id it forwards names the viewer, and the robot's result
    * comes back with it. A call the relay refuses gets its result here. */
   onViewerRpc(viewer: ViewerPeer, header: FrameHeader, payload: Uint8Array): void {
+    if (!this.#viewers.has(viewer)) return;
     const meta = rpcCallMeta(header.meta);
     if (meta === null) {
       viewer.sink.kick("invalid rpc frame");

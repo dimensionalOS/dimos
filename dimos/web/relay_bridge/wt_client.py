@@ -76,6 +76,7 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # Refuse to queue one; 1100 keeps margin under the real cliff. Robot hellos
 # left datagrams in v5; this guards the viewer hello and send_control.
 _DATAGRAM_MAX_BYTES = 1100
+_RPC_RESULT_BUFFER_BYTES = 64 * 1024 * 1024
 
 # Application keepalive (start_keepalive): a datagram ping every interval,
 # and the session fails after this many unanswered in a row. Detects a dead
@@ -473,7 +474,15 @@ class RelayClient:
         header = FrameHeader(
             ch=RPC_CHANNEL, seq=seq, ts=time.time(), delivery="reliable", meta=meta
         )
-        self._session.write_ordered_stream(self._rpc_stream, encode_data_frame(header, payload))
+        frame = encode_data_frame(header, payload)
+        if self.role == "robot":
+            acked, written = self._session.ordered_stream_offsets(self._rpc_stream)
+            if written - acked + len(frame) > _RPC_RESULT_BUFFER_BYTES:
+                # The method already ran. Ending the session reports the lost outcome.
+                self._session.fail_session("unacknowledged RPC results exceed the buffer limit")
+                self._session.transmit()
+                raise ConnectionError("RPC result stream full")
+        self._session.write_ordered_stream(self._rpc_stream, frame)
         self._session.transmit()
 
     async def ping(self, timeout: float = 5.0) -> float:

@@ -16,13 +16,15 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
+import threading
 from typing import Any
 
 import pytest
 
 from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.protocol.rpc.rpc_utils import RemoteError
-from dimos.protocol.rpc.spec import Args, RPCClient
+from dimos.protocol.rpc.spec import Args, RPCClient, WebRpcCall
 from dimos.web.relay_bridge import rpc, rpc_codec
 from dimos.web.relay_bridge.protocol import MAX_RPC_BODY_BYTES, DataFrame, FrameHeader
 from dimos.web.relay_bridge.rpc import RpcHandler
@@ -32,8 +34,6 @@ Answer = tuple[dict[str, Any], bytes]
 
 
 class Arm:
-    """The class of the fake module. The handler imports it for its signatures."""
-
     def move(self, x: float, speed: float = 1.0) -> float:
         return x * speed
 
@@ -65,20 +65,27 @@ class FakeRpc(RPCClient):
         self.modules: list[ModuleDescriptor] | None = [descriptor("Arm")]
         self.results: dict[str, Any] = {"move": 6.0, "stop": None}
         self.listings = 0
-        self.calls: list[tuple[str, Args]] = []
+        self.module = Arm()
+        self.calls: list[str] = []
         self.cancelled = 0
         # Callbacks of the calls no result is configured for: the test answers them.
         self.held: list[Callable[[Any], None]] = []
 
     def call(self, name: str, arguments: Args, cb: Callable[[Any], None] | None) -> Any:
         assert cb is not None
-        if name == f"{rpc.COORDINATOR}/list_modules":
+        if name == f"{NAMESPACE}list_modules":
             self.listings += 1
             if self.modules is not None:
                 cb(self.modules)
             return lambda: None
-        self.calls.append((name, arguments))
         method = name.rsplit("/", 1)[1]
+        (request,) = arguments[0]
+        assert isinstance(request, WebRpcCall)
+        result = rpc_codec.invoke_web_rpc(getattr(self.module, method), request)
+        if isinstance(result, rpc_codec.RefusedCall):
+            cb(result)
+            return self._cancel
+        self.calls.append(name)
         if method in self.results:
             cb(self.results[method])
         else:
@@ -104,7 +111,7 @@ def handler(bus: FakeRpc, *, methods: tuple[str, ...] = (), allow_all: bool = Fa
     return RpcHandler(
         bus,
         asyncio.get_running_loop(),
-        namespace=NAMESPACE,
+        namespace=NAMESPACE.rstrip("/"),
         methods=frozenset(methods),
         allow_all=allow_all,
     )
@@ -143,7 +150,7 @@ async def test_a_declared_method_is_called_and_answered_once(bus: FakeRpc) -> No
     meta, payload = await answer(answers)
     assert meta == {"id": "7/c-1"}
     assert rpc_codec.loads(payload) == 6.0
-    assert bus.calls == [("runs/1/modules/Arm/move", ([], {"x": 2.0, "speed": 3.0}))]
+    assert bus.calls == ["runs/1/modules/Arm/move"]
     # The answer came before the call returned its cancel function: it is dropped.
     await asyncio.sleep(0.05)
     assert (bus.cancelled, answers.qsize()) == (1, 0)
@@ -161,7 +168,7 @@ async def test_local_access_calls_any_rpc_of_any_module(bus: FakeRpc) -> None:
     calls = handler(bus, allow_all=True)
     meta, payload = await answer(ask(calls, "Arm.stop"))
     assert (meta, rpc_codec.loads(payload)) == ({"id": "7/c-1"}, None)
-    assert bus.calls == [("runs/1/modules/Arm/stop", ([], {}))]
+    assert bus.calls == ["runs/1/modules/Arm/stop"]
 
 
 async def test_unknown_names_and_other_runs_are_refused(bus: FakeRpc) -> None:
@@ -183,7 +190,7 @@ async def test_a_module_started_later_is_found(bus: FakeRpc) -> None:
     bus.modules.append(descriptor("Late"))
     meta, _ = await answer(ask(calls, "Late.move", {"x": 1}))
     assert meta == {"id": "7/c-1"}
-    assert bus.calls == [("runs/1/modules/Late/move", ([], {"x": 1.0}))]
+    assert bus.calls == ["runs/1/modules/Late/move"]
     # A known name is answered from the listing: no third request.
     await answer(ask(calls, "Late.move", {"x": 1}))
     assert bus.listings == 2
@@ -240,6 +247,27 @@ async def test_no_answer_in_time_is_unknown_and_final(
     bus.held[0](b"late")
     await asyncio.sleep(0.05)
     assert answers.qsize() == 0
+
+
+async def test_an_expired_call_never_leaves_the_executor_queue(
+    bus: FakeRpc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rpc, "RPC_TIMEOUT_S", 0.05)
+    loop = asyncio.get_running_loop()
+    gate = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        loop.set_default_executor(executor)
+        blocker = loop.run_in_executor(None, gate.wait)
+        try:
+            assert await refusal(ask(handler(bus, allow_all=True), "Arm.move", [2])) == (
+                "unknown",
+                "timeout",
+            )
+        finally:
+            gate.set()
+        await blocker
+        await loop.run_in_executor(None, lambda: None)  # drain the original call
+    assert bus.calls == []
 
 
 async def test_a_busy_bridge_and_a_repeated_id_are_refused(
