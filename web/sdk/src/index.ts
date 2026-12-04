@@ -9,6 +9,8 @@ export {
   type PublishReceipt,
   type Session,
 } from "./session.ts";
+export { RpcError, type RpcTypedArray, type RpcValue } from "./rpc.ts";
+export type { RpcOutcome } from "@dimos/shared";
 export { ChannelStore, StatusStore } from "./store.ts";
 export type { ChannelSnapshot, ChannelStats, SessionStatus, Slot } from "./store.ts";
 export { createDecoderRegistry, DecoderRegistry } from "./decoders/index.ts";

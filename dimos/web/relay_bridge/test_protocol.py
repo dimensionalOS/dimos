@@ -104,7 +104,7 @@ def _header(d):
 
 def test_protocol_version():
     # Topic sources and persistent upstream routes require matching peers.
-    assert PROTOCOL_VERSION == 8
+    assert PROTOCOL_VERSION == 9
 
 
 def test_control_hello_payload_is_the_datagram_encoding():

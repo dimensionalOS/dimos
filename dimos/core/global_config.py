@@ -107,6 +107,10 @@ class GlobalConfig(BaseSettings):
     relay_url: str | None = None
     """HTTP URL of a relay started elsewhere (e.g. http://localhost:7780); the
     bridge discovers its WebTransport endpoint through /api/info."""
+    rpc_local: bool = False
+    """Let web pages call every RPC of every module, lifecycle methods included,
+    with no declarations. Only for a relay on this machine: a start against any
+    other relay fails."""
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,

@@ -10,6 +10,7 @@ import {
   DataFrameStreamError,
   DataFrameStreamReader,
   encodeControlFrame,
+  encodeDataFrame,
   encodeDatagram,
   type IceServer,
   type JsonValue,
@@ -19,6 +20,9 @@ import {
   type Msg,
   PROTOCOL_VERSION,
   type RobotInfo,
+  RPC_CHANNEL,
+  RPC_STREAM_MAGIC,
+  rpcResultMeta,
   type RtcOfferMsg,
   TOPIC_GUARD_STREAM_MAGIC,
   TOPIC_PUBLISH_STREAM_MAGIC,
@@ -34,6 +38,7 @@ import {
 import { createDecoderRegistry, type DecoderRegistry } from "./decoders/index.ts";
 import { PublishError, WatchRejectedError } from "./errors.ts";
 import { registerTeleopHooks, type TeleopHooks } from "./internal/teleopMachine.ts";
+import { decodeRpc, encodeRpc, RpcError, type RpcValue } from "./rpc.ts";
 import { createPeerConnection, type PeerConnectionFactory, ViewerRtc } from "./rtc.ts";
 import { type ChannelSnapshot, ChannelStore, StatusStore } from "./store.ts";
 import { TopicClient, type Topics } from "./topics.ts";
@@ -63,6 +68,10 @@ const MAX_PENDING_PUBLISHES = 64;
 // Publish values nesting deeper than this are rejected locally; the bridge
 // enforces the same cap, so both ends agree on what "too deep" means.
 const MAX_PUBLISH_DEPTH = 100;
+
+// A module RPC call with no result by then ends as "unknown". The bridge uses
+// the same value for the method itself.
+export const RPC_TIMEOUT_MS = 120_000;
 
 // Correlated relay codes whose outcome is genuinely unknown: the bridge may
 // have published even though no ack made it back.
@@ -130,6 +139,19 @@ export interface Session {
    * well have been published.
    */
   publish(ch: string, value: JsonValue, options?: PublishOptions): Promise<PublishReceipt>;
+  /**
+   * Call an @rpc or @skill method of a running module of the watched robot
+   * and resolve with its result: `call("Navigator.plan_to", { x: 1.5 })`.
+   * `args` names the parameters, or lists them in order. Rejects with
+   * RpcError, whose outcome says whether the method ran: "rejected" it did
+   * not, "failed" it ran and raised, "unknown" it may have (no result within
+   * 120 s, or the connection or the robot went away). A call is sent once
+   * and never resent.
+   */
+  call<T = RpcValue>(
+    method: string,
+    args?: RpcValue[] | { [name: string]: RpcValue },
+  ): Promise<T>;
   close(): void;
 }
 
@@ -301,6 +323,18 @@ class SessionImpl implements Session {
   #pubPrefix = randomIdPrefix();
   #pubN = 0;
 
+  // Module RPC calls in flight by request id. Each settles exactly once: by
+  // its result frame, the timeout, the loss of its robot or connection, or
+  // close(). #rpcSend writes one frame on the connection's RPC stream.
+  #calls = new Map<string, {
+    runId: number;
+    robot: string;
+    resolve: (value: RpcValue) => void;
+    reject: (error: RpcError) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
+  #rpcSend: ((frame: Uint8Array) => Promise<void>) | null = null;
+
   // Subscription refcounts. #desired counts live subscribe() consumers per
   // channel and survives reconnects and manifest changes. #wire mirrors the
   // relay-side viewer subscription set: cleared on a new connection and on a
@@ -389,6 +423,7 @@ class SessionImpl implements Session {
     this.#rejectWaiter(new WatchRejectedError("closed"));
     // A publish already sent may have been delivered; close cannot know.
     this.#sweepPendingPublishes(null, "closed", "the session was closed");
+    this.#sweepCalls(() => true, "closed", "the session was closed");
     clearInterval(this.#ticker);
     this.#clearRtcRetry();
     // Closing WebTransport immediately can discard the queued unsubscriptions
@@ -508,6 +543,89 @@ class SessionImpl implements Session {
         ...(clientTs !== undefined ? { clientTs } : {}),
       });
     });
+  }
+
+  call<T = RpcValue>(
+    method: string,
+    args: RpcValue[] | { [name: string]: RpcValue } = {},
+  ): Promise<T> {
+    const refuse = (code: string, message: string) =>
+      Promise.reject(new RpcError("rejected", code, message));
+    if (this.#closed) return refuse("closed", "the session is closed");
+    // An adopted manifest on the live connection: the relay then watches the
+    // same robot for this page, and that robot is the only one it may reach.
+    const robot = this.status.get().watchedRobot?.id;
+    const send = this.#rpcSend;
+    if (
+      this.#wireRunId !== this.#runId || this.#manifest === null || send === null ||
+      robot === undefined
+    ) {
+      return refuse("not_connected", "no watched robot on a live connection");
+    }
+    let payload: Uint8Array;
+    try {
+      payload = encodeRpc(args);
+    } catch (e) {
+      return refuse(e instanceof RangeError ? "too_large" : "not_serializable", String(e));
+    }
+    const id = `${this.#pubPrefix}-${++this.#pubN}`;
+    const header = {
+      ch: RPC_CHANNEL,
+      seq: this.#pubN,
+      ts: Date.now() / 1000,
+      delivery: "reliable" as const,
+      meta: { id, method, robot },
+    };
+    return new Promise<RpcValue>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#settleCall(id)?.reject(
+          new RpcError("unknown", "timeout", `no result within ${RPC_TIMEOUT_MS / 1000} s`),
+        );
+      }, RPC_TIMEOUT_MS);
+      this.#calls.set(id, { runId: this.#runId, robot, resolve, reject, timer });
+      send(encodeDataFrame(header, payload)).catch(() => {
+        // Part of the frame may have left, so the outcome is not provable.
+        this.#settleCall(id)?.reject(
+          new RpcError("unknown", "connection_lost", "the relay connection died"),
+        );
+      });
+    }) as Promise<T>;
+  }
+
+  #settleCall(id: string) {
+    const call = this.#calls.get(id);
+    if (call === undefined) return null;
+    this.#calls.delete(id);
+    clearTimeout(call.timer);
+    return call;
+  }
+
+  /** End the calls in flight that `lost` picks as "unknown": they were sent,
+   * and whatever would have answered them is gone. */
+  #sweepCalls(
+    lost: (call: { runId: number; robot: string }) => boolean,
+    code: string,
+    message: string,
+  ): void {
+    for (const [id, call] of [...this.#calls]) {
+      if (lost(call)) this.#settleCall(id)?.reject(new RpcError("unknown", code, message));
+    }
+  }
+
+  #onRpcResult(frame: DataFrame): void {
+    const meta = rpcResultMeta(frame.header.meta);
+    // The relay stamps the robot that answered: only the one the call went to counts.
+    if (meta === null || this.#calls.get(meta.id)?.robot !== meta.robot) return;
+    const call = this.#settleCall(meta.id)!;
+    if (meta.outcome !== undefined) {
+      call.reject(new RpcError(meta.outcome, meta.code!, meta.message!));
+      return;
+    }
+    try {
+      call.resolve(decodeRpc(frame.payload));
+    } catch (e) {
+      call.reject(new RpcError("failed", "bad_result", `the result cannot be decoded: ${e}`));
+    }
   }
 
   /** Remove one pending publish, its timer cleared; null if already settled. */
@@ -787,6 +905,8 @@ class SessionImpl implements Session {
       binarySender(TOPIC_PUBLISH_STREAM_MAGIC, 0),
       binarySender(TOPIC_GUARD_STREAM_MAGIC, 1),
     );
+    const rpcSend = binarySender(RPC_STREAM_MAGIC, 0);
+    this.#rpcSend = rpcSend;
     const datagrams = wt.datagrams.writable.getWriter();
     this.#teleopControl = (msg) => {
       if (!this.#closed && runId === this.#runId) void send(msg).catch(() => {});
@@ -856,6 +976,11 @@ class SessionImpl implements Session {
             }
             case "robots":
               this.#applyWatchTarget(msg.robots);
+              this.#sweepCalls(
+                (call) => !msg.robots.some((r) => r.id === call.robot),
+                "robot_disconnected",
+                "the robot left the relay before answering",
+              );
               break;
             case "manifest": {
               // A reply to a watch that raced a robot change must not be
@@ -981,6 +1106,12 @@ class SessionImpl implements Session {
       // have been delivered before it died, so the outcome is unknown and
       // nothing is ever resent.
       this.#sweepPendingPublishes(runId, "connection_lost", "the relay connection died");
+      if (this.#rpcSend === rpcSend) this.#rpcSend = null;
+      this.#sweepCalls(
+        (call) => call.runId === runId,
+        "connection_lost",
+        "the relay connection died",
+      );
       // The SFU session dies with the relay session; the next run offers again.
       this.#clearRtcRetry();
       this.#dropRtc();
@@ -1097,6 +1228,10 @@ class SessionImpl implements Session {
   #ingest(frame: DataFrame): void {
     if (frame.header.ch.startsWith(TOPIC_ROUTE_PREFIX)) {
       this.topics.ingest(frame);
+      return;
+    }
+    if (frame.header.ch === RPC_CHANNEL) {
+      this.#onRpcResult(frame);
       return;
     }
     // No adopted manifest means no confirmed producer: anything arriving is

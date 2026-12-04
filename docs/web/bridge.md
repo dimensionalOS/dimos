@@ -27,6 +27,7 @@ The relay flags are `dimos run` options. Most of the rest are fields of the brid
 | `--relay-url URL` | none | Connect to a relay started elsewhere, given its HTTP address (`http://localhost:7780`, `https://relay.example.com`). The bridge fetches `/api/info` there on every connect, so a relay restart (new port, new certificate) is transparent. |
 | `--relay-ca PEM` | none | CA bundle that signed the relay's certificate (mkcert, a private CA). Replaces the default trust store for that relay. |
 | `--relay-key KEY` | none | The robot's key for a relay with an auth file, bound to the robot id there. It shows in the process list. The default bridge can also take it from `RELAYBRIDGEMODULE__RELAY_KEY` in the environment or `.env`. |
+| `--rpc-local` | off | Let pages call every RPC of every module with no declarations. Only with a relay on this machine. See [Module RPC](/docs/web/rpc.md#which-methods-a-page-may-call). |
 | `--rtc <bool>` | true | Deliver `jpeg.v1` channels as WebRTC tracks when the relay offers it and aiortc is installed. `--rtc false` keeps JPEG frames through the relay. |
 | `--rtc-file PATH` | none | Cloudflare configuration for the local relay (its `--rtc-file`). A relay started elsewhere carries its own. |
 | `--robot-id ID` | the hostname | How the relay and the cockpit name this robot. Two robots on one relay need different ids: `dimos run unitree-go2 --local-relay --robot-id go2-lab`. |
@@ -191,6 +192,10 @@ A `Channel(..., dir="tx", publish="shared")` is a browser input. It must be `rel
 `@web_decoder("id")` registers the decoder. Its return annotation is the message type it produces (the channel's `message_type`), its first parameter is the JSON value, and an optional second parameter annotated `PublishContext` receives provenance: the robot id, the channel, the relay's receive time and forwarding id, the viewer's name when the relay has an auth file, and the browser's send time when the page passed one. The same module-level rule as for encoders applies. [`builtin_codecs.py`](/dimos/web/relay_bridge/builtin_codecs.py#L15) has the `text.json.v1`, `point.json.v1` and `bool.json.v1` decoders the Chat and Map2D panels use.
 
 Teleop's `tele_cmd_vel` is the one tx channel that is not a publish channel. It uses its own datagram path with the lease and the watchdog below, and `publish()` rejects it.
+
+## Calling module methods
+
+`cockpit(rpcs=[Rpc("Navigator.plan_to")])` lets pages call that method with `session.call()`. The bridge checks each call against its declarations, finds the module through the Coordinator, builds the arguments from the method's signature and makes an ordinary module RPC call. `--rpc-local` opens every method instead, for a relay on the robot's machine. The [Module RPC](/docs/web/rpc.md) page has the rules, the value types and the errors.
 
 ## Teleop watchdog
 

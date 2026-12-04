@@ -22,6 +22,7 @@ import {
   type FrameHeader,
   type Msg,
   PROTOCOL_VERSION,
+  RPC_CHANNEL,
 } from "../protocol.ts";
 import { ManifestError, parseManifest, TRACK_ENCODING } from "../manifest.ts";
 
@@ -103,6 +104,14 @@ const controlMsgs: Record<string, Msg> = {
       layout: { row: ["p0"] },
       pages: [],
     },
+  },
+  // v9: the module RPCs a robot lets pages call ride hello.
+  hello_robot_rpc: {
+    t: "hello",
+    v: PROTOCOL_VERSION,
+    role: "robot",
+    robot: { id: "go2-lab", name: "Go2", model: "unitree-go2" },
+    rpc: { methods: ["Navigator.plan_to", "fleet/robot0/arm.stop"], local: false },
   },
   hello_viewer: { t: "hello", v: PROTOCOL_VERSION, role: "viewer" },
   // The auth token (T12d) rides hello as one optional field; absent when off.
@@ -582,6 +591,44 @@ const dataFrames: Record<string, { header: FrameHeader; payload: Uint8Array }> =
       meta: { id: "p1", principal: "local", relayTs: 1752576000.5, clientTs: 1752576000.25 },
     },
     payload: new TextEncoder().encode(JSON.stringify(pubData)),
+  },
+  // v9 module RPC: a viewer's call names the robot it was watching, and the
+  // payload is the CBOR of its arguments ({x: 1.5} here).
+  rpc_call: {
+    header: {
+      ch: RPC_CHANNEL,
+      seq: 1,
+      ts: 1752576003.5,
+      delivery: "reliable",
+      meta: { id: "a1b2c3d4e5f6-1", method: "Navigator.plan_to", robot: "go2-lab" },
+    },
+    payload: new Uint8Array([0xa1, 0x61, 0x78, 0xfb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0]),
+  },
+  // The robot's result under the relay's id for the call (viewer 7), CBOR true.
+  rpc_result: {
+    header: {
+      ch: RPC_CHANNEL,
+      seq: 2,
+      ts: 1752576003.75,
+      delivery: "reliable",
+      meta: { id: "7/a1b2c3d4e5f6-1" },
+    },
+    payload: new Uint8Array([0xf5]),
+  },
+  rpc_error: {
+    header: {
+      ch: RPC_CHANNEL,
+      seq: 3,
+      ts: 1752576004,
+      delivery: "reliable",
+      meta: {
+        id: "7/a1b2c3d4e5f6-2",
+        outcome: "rejected",
+        code: "bad_argument",
+        message: "x: expected a number, got a string",
+      },
+    },
+    payload: new Uint8Array(0),
   },
   // The robot's rtc_offer and rtc_stalled and the relay's rtc_answer reuse
   // the datagram encoding like control_hello.

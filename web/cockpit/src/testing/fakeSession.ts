@@ -16,5 +16,7 @@ export class FakeSession implements Session {
       ? Promise.resolve({ ch, relayTs: 1, bridgeTs: 2 })
       : Promise.reject(this.reject);
   };
+  // No panel calls module methods.
+  call = () => new Promise<never>(() => {});
   close = () => this.topics.close();
 }

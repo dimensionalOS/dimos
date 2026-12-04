@@ -95,6 +95,10 @@ class RelayBridgeConfig(ModuleConfig):
     quality (params) overriding the flat rate/quality fields above. None:
     default_manifest() builds one at start from the available inputs and
     those fields."""
+    rpcs: tuple[str, ...] = ()
+    """Module RPCs a page may call, each as "Instance.method". Set by
+    cockpit(rpcs=[...]). The instance may start after the blueprint. The
+    global rpc_local option (--rpc-local) opens every RPC on a local relay."""
     channels: tuple[RuntimeChannelSpec, ...] | None = None
     """Compiled rx runtime specs, set by cockpit() alongside `manifest` (they
     are authored together and cross-checked at start). None: encoders resolve
