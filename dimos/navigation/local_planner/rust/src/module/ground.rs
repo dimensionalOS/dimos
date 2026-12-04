@@ -35,8 +35,7 @@ const FLOOR_COLUMN: usize = 2;
 /// and this bounds how far that tilt carries across the map.
 const MAX_GRADE: f64 = 0.05;
 
-/// Columns further than this off the plane are not floor. One layer off is a tilted floor,
-/// a stack of two is an object.
+/// Columns further than this off the plane are not floor.
 const TRIM: f64 = 1.25 * VOXEL;
 
 /// Fit and trim rounds.
@@ -100,7 +99,7 @@ fn fit(points: &[[f32; 3]], x: f64, y: f64, body_z: f64, emb: &Emb) -> Option<Gr
             columns.entry((k[0], k[1])).or_default().push(*p);
         }
     }
-    // One height per floor column: its voxel's center, or the face two stacked voxels share.
+    // One height per floor column: its voxel's, or the mean of two stacked voxels'.
     let mut samples: Vec<[f64; 3]> = Vec::new();
     let mut voxels: Vec<Vec<[f32; 3]>> = Vec::new();
     for mut column in columns.into_values() {
@@ -114,9 +113,7 @@ fn fit(points: &[[f32; 3]], x: f64, y: f64, body_z: f64, emb: &Emb) -> Option<Gr
         }
         let h = match column.as_slice() {
             [p] => p[2] as f64,
-            [a, b] if ((b[2] - a[2]) as f64 - VOXEL).abs() < VOXEL / 4.0 => {
-                0.5 * (a[2] as f64 + b[2] as f64)
-            }
+            [a, b] if voxel_key(b)[2] - voxel_key(a)[2] == 1 => 0.5 * (a[2] as f64 + b[2] as f64),
             _ => continue,
         };
         samples.push([dx, dy, h]);

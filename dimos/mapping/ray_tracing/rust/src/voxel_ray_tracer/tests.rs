@@ -225,6 +225,23 @@ fn hits_insert_voxels() {
 }
 
 #[test]
+fn a_voxel_is_emitted_at_the_centroid_of_its_returns() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    update_map(
+        &mut map,
+        (0.0, 0.0, 0.0),
+        &[(5.2, 0.5, 0.25), (5.4, 0.5, 0.75)],
+        &cfg,
+    );
+    let point = emit_points(&map, 1.0, None, &AHashSet::new());
+    assert_eq!(point.len(), 3);
+    for (got, want) in point.iter().zip([5.3, 0.5, 0.5]) {
+        assert!((got - want).abs() < 1e-5, "{point:?}");
+    }
+}
+
+#[test]
 fn voxels_on_ray_are_removed() {
     let cfg = basic_config();
     let mut map = VoxelMap::default();

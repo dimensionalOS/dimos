@@ -21,13 +21,14 @@ use std::collections::HashSet;
 use crate::module::ground::Plane;
 use crate::planner::{Emb, Soft};
 
-/// Edge of the local map's voxels (m). Its points are voxel centers.
+/// Edge of the local map's voxels (m). Each point is the centroid of one voxel's returns.
 pub const VOXEL: f64 = 0.08;
 
-/// Height the gait clears without contact (m). With 8 cm voxels this is the floor layer.
-pub const FREE: f64 = 0.03;
+/// Height under which a return is floor (m): what the gait clears, plus the scatter of
+/// floor returns about the floor.
+pub const FREE: f64 = 0.07;
 
-/// Voxel centers carry f32 rounding, so a height within this of a threshold is on it (m).
+/// Heights carry f32 rounding, so one within this of a threshold is on it (m).
 const ON: f32 = 1e-3;
 
 /// The model names a config may carry, for the validation error message.
@@ -47,9 +48,9 @@ pub trait ObstacleModel: Send + Sync {
     fn field(&self, cloud: &[[f32; 3]]) -> Field;
 }
 
-/// Obstacles by the body's own geometry, read on each voxel off the ground. A voxel reaching
-/// down to the floor is free, one centered at or under `steppable` is soft, and one starting
-/// under the top of the robot is hard.
+/// Obstacles by the body's own geometry, read on each voxel's height off the ground. Under
+/// `FREE` it is floor, at or under `steppable` it is soft, and one starting under the top of
+/// the robot is hard.
 pub struct BodyBand {
     steppable: f32,
     height: f32,
@@ -61,8 +62,7 @@ impl ObstacleModel for BodyBand {
         let half = (VOXEL / 2.0) as f32;
         let mut field = Field::default();
         for (i, p) in cloud.iter().enumerate() {
-            let bottom = p[2] - half;
-            if bottom < FREE as f32 || bottom >= self.height - ON {
+            if p[2] < FREE as f32 || p[2] - half >= self.height - ON {
                 continue;
             }
             if p[2] <= self.steppable + ON {
@@ -109,7 +109,7 @@ pub fn referenced(points: &[[f32; 3]], ground: &Plane) -> Vec<[f32; 3]> {
         .collect()
 }
 
-/// The surface the cloud saw, as xy: voxels centered at or under `steppable`.
+/// The surface the cloud saw, as xy: voxels at or under `steppable`.
 /// Lattice cells with none are priced as unseen (`Config::unseen_cost`).
 pub fn ground_points(points: &[[f32; 3]], ground: &Plane, steppable: f64) -> Vec<[f64; 2]> {
     let ceiling = steppable as f32 + ON;
