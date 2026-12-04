@@ -543,7 +543,7 @@ impl GscPgo {
             let diag = &mut search.diag;
             diag.cost_begin_s = seconds;
             diag.map_keyframes = search.key_poses.len();
-            diag.scan_context_candidates = search.look_alikes.ranked;
+            diag.scan_context_candidates = search.look_alikes.ranked();
         }
         search
     }

@@ -193,3 +193,52 @@ fn the_look_alike_walk_orders_every_candidate() {
     let order: Vec<usize> = ranking.iter().map(|&(_, k)| k).collect();
     assert_eq!(order, vec![1, 5, 3, 2, 0, 4]);
 }
+
+/// The prepared matcher gives `best_distance`'s distance and shift bit for bit, empty columns and cells included.
+#[test]
+fn the_prepared_matcher_is_best_distance_bit_for_bit() {
+    let config = Config::default();
+    // a small deterministic generator: sparse random heights, so some columns are empty
+    let mut state = 0x9e3779b97f4a7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let mut random_descriptor = |fill: f32| {
+        let mut descriptor = descriptor::Descriptor::zeros(config.n_rings, config.n_sectors);
+        for value in descriptor.data.iter_mut() {
+            if next() < fill {
+                *value = 4.0 * next();
+            }
+        }
+        descriptor
+    };
+    let descriptors: Vec<descriptor::Descriptor> = (0..12)
+        .map(|k| random_descriptor(0.05 + 0.08 * k as f32))
+        .chain([descriptor::Descriptor::zeros(
+            config.n_rings,
+            config.n_sectors,
+        )])
+        .collect();
+    let prepared: Vec<descriptor::PreparedDescriptor> = descriptors
+        .iter()
+        .map(|d| descriptor::PreparedDescriptor::new(d.clone()))
+        .collect();
+    for (a, prepared_a) in descriptors.iter().zip(&prepared) {
+        for (b, prepared_b) in descriptors.iter().zip(&prepared) {
+            let (expected, shift) = best_distance(a, b);
+            let (fast, fast_shift) = prepared_a.best_distance(prepared_b);
+            assert_eq!((fast.to_bits(), fast_shift), (expected.to_bits(), shift));
+        }
+    }
+    // a cloud's own descriptor, rotated
+    let cloud = synthetic_cloud(&config);
+    let here = make_descriptor(&cloud, &config);
+    let turned = make_descriptor(&rotate_cloud(&cloud, 0.7), &config);
+    let (expected, shift) = best_distance(&here, &turned);
+    let fast = descriptor::PreparedDescriptor::new(here)
+        .best_distance(&descriptor::PreparedDescriptor::new(turned));
+    assert_eq!((fast.0.to_bits(), fast.1), (expected.to_bits(), shift));
+}

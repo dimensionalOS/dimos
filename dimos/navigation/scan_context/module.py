@@ -50,6 +50,9 @@ class ScanContextConfig(NativeModuleConfig):
     # the newest keyframes before a query never match it: GscPGO's target_half_range(1) + 1 at its defaults
     # (a target's submap must leave out the query's own scan)
     recent_keyframes_skipped: int = 6
+    # how deep each query's look-alike walk goes, in ring-key order (0 = every older keyframe); GscPGO counts look-alike
+    # places down to top_k / (1 - pressure) ranks, so a shallower walk only matters when its pressure asks for more
+    look_alike_ranks: int = 0
 
 
 class ScanContext(NativeModule):

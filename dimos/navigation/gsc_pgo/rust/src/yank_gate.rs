@@ -101,7 +101,8 @@ impl ClosureSearch {
         diag.look_alike_places = places.len().max(1);
         let seeds = self.seeds_of(diag.source_id, &places, sums);
         // the count's own LET charge, once its work is known (the fast match's hold grows by it before the job lands)
-        let scored = cap.min(self.look_alikes.ranked);
+        let scored = self.look_alikes.scored(cap);
+        diag.look_alike_walk_short = self.look_alikes.short_of(cap);
         (diag.look_alike_scored, diag.look_alike_place_checks) = (scored, checks);
         let config = &self.config.deterministic_config;
         diag.look_alike_count_estimate_scans = config.look_alike_count_scans_per_candidate
@@ -154,12 +155,11 @@ impl ClosureSearch {
         if self.key_poses.is_removed(source) {
             return (places, checks);
         }
-        let walked = self
-            .look_alikes
-            .matches
+        let walked = self.look_alikes.under(cap);
+        for found in walked
             .iter()
-            .filter(|found| found.rank.is_some_and(|rank| rank < cap));
-        for found in walked.filter(|found| !self.key_poses.is_removed(found.keyframe)) {
+            .filter(|found| !self.key_poses.is_removed(found.keyframe))
+        {
             if places.iter().all(|place| {
                 checks += 1;
                 !self.same_place(sums, place.keyframe, found.keyframe)

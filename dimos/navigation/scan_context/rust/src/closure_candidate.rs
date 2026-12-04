@@ -16,7 +16,7 @@
 
 use std::io;
 
-use crate::index::QueryAnswer;
+use crate::index::{Match, QueryAnswer};
 
 /// One place a place-recognition source matched to a query keyframe; keyframes are named by their data time.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +43,8 @@ pub struct ClosureCandidate {
     pub proposed: bool,
     /// The guess's yaw (rad) exactly, as a quaternion cannot carry it bit for bit; NaN = none.
     pub guess_yaw: f64,
+    /// How deep the source's look-alike walk went for this query: matches ranked past it were not looked for (-1 = all).
+    pub walked: i32,
     /// Optional trailing field; NaN = unset.
     pub inlier_probability: f64,
 }
@@ -80,7 +82,7 @@ impl Reader<'_> {
 }
 
 impl ClosureCandidate {
-    /// ts, source, query_time, match_time, guess (xyz, xyzw), covariance, score, look_alikes, distinctiveness, rank, proposed, guess_yaw[, inlier_probability].
+    /// ts, source, query_time, match_time, guess (xyz, xyzw), covariance, score, look_alikes, distinctiveness, rank, proposed, guess_yaw, walked[, inlier_probability].
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let mut reader = Reader(bytes);
         let ts = reader.f64()?;
@@ -100,6 +102,7 @@ impl ClosureCandidate {
         let rank = reader.i32()?;
         let proposed = reader.take(1)?[0] != 0;
         let guess_yaw = reader.f64()?;
+        let walked = reader.i32()?;
         let inlier_probability = if reader.0.is_empty() {
             f64::NAN
         } else {
@@ -119,6 +122,7 @@ impl ClosureCandidate {
             rank,
             proposed,
             guess_yaw,
+            walked,
             inlier_probability,
         })
     }
@@ -141,6 +145,7 @@ impl ClosureCandidate {
         bytes.extend(self.rank.to_be_bytes());
         bytes.push(self.proposed as u8);
         bytes.extend(self.guess_yaw.to_be_bytes());
+        bytes.extend(self.walked.to_be_bytes());
         if !self.inlier_probability.is_nan() {
             bytes.extend(self.inlier_probability.to_be_bytes());
         }
@@ -158,24 +163,27 @@ pub fn distance_of_score(score: f64) -> f32 {
     ((1.0 - score) * 2.0) as f32
 }
 
-/// `answer` as the candidates a source sends: each match in walk order (the proposal flagged), or one "no match" record.
+/// `answer` as the candidates a source sends: each of `matches` (its walk `walked` deep) by rank, the proposal flagged, or one "no match" record.
 pub fn candidates_of(
     answer: &QueryAnswer,
+    matches: &[Match],
+    walked: usize,
     keyframe_times: impl Fn(usize) -> f64,
     n_sectors: usize,
     source: &str,
     ts: f64,
 ) -> Vec<ClosureCandidate> {
     let proposal = answer.proposal;
-    // a proposal outside the look-alike threshold is sent unwalked, ahead of the matches
-    let unwalked = proposal.filter(|p| p.rank.is_none());
-    let matches: Vec<(crate::index::Match, bool)> = unwalked
+    let walked_proposal = proposal.and_then(|p| matches.iter().find(|m| m.keyframe == p.keyframe));
+    // a proposal the walk didn't reach as a match is sent unwalked, ahead of the matches
+    let unwalked = proposal.filter(|_| walked_proposal.is_none());
+    let sent: Vec<(Match, bool)> = unwalked
         .iter()
         .map(|p| (*p, true))
-        .chain(answer.matches.iter().map(|m| {
+        .chain(matches.iter().map(|m| {
             (
                 *m,
-                proposal.is_some_and(|p| p.rank.is_some() && p.keyframe == m.keyframe),
+                walked_proposal.is_some_and(|p| p.keyframe == m.keyframe),
             )
         }))
         .collect();
@@ -192,18 +200,22 @@ pub fn candidates_of(
         guess_orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
         guess_covariance: [0.0; 36],
         score: 0.0,
-        look_alikes: matches.len().saturating_sub(1) as i32,
+        look_alikes: sent.len().saturating_sub(1) as i32,
         distinctiveness: answer.distinctiveness.unwrap_or(f64::NAN),
         rank: -1,
         proposed: false,
         guess_yaw: f64::NAN,
+        walked: if walked >= answer.ranked {
+            -1
+        } else {
+            walked as i32
+        },
         inlier_probability: f64::NAN,
     };
-    if matches.is_empty() {
+    if sent.is_empty() {
         return vec![base];
     }
-    matches
-        .into_iter()
+    sent.into_iter()
         .map(|(found, proposed)| {
             let half_yaw = found.yaw / 2.0;
             ClosureCandidate {
@@ -263,6 +275,7 @@ mod tests {
             rank: 2,
             proposed: true,
             guess_yaw: -0.0,
+            walked: 40,
             inlier_probability: f64::NAN,
         }
     }
@@ -308,6 +321,7 @@ mod tests {
         bytes.extend((-1i32).to_be_bytes());
         bytes.push(1);
         bytes.extend(0.25f64.to_be_bytes());
+        bytes.extend((-1i32).to_be_bytes());
         let decoded = ClosureCandidate::decode(&bytes).expect("decodes");
         assert_eq!((decoded.query_time, decoded.match_time), (0.0, 1.0));
         assert_eq!(decoded.guess_position, [2.0, 3.0, 4.0]);
@@ -317,7 +331,7 @@ mod tests {
             (decoded.score, decoded.look_alikes, decoded.rank),
             (0.5, 4, -1)
         );
-        assert!(decoded.proposed && decoded.guess_yaw == 0.25);
+        assert!(decoded.proposed && decoded.guess_yaw == 0.25 && decoded.walked == -1);
     }
 
     /// Every cosine distance a descriptor gives (multiples of 2^-24 over a column count) comes back from its score.

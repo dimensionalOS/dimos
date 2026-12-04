@@ -167,6 +167,8 @@ pub struct GscPgo {
     pub(crate) scan_context_index: Option<dimos_scan_context::index::ScanContextIndex>,
     /// `closure_candidates = external`: candidates received whose query is not yet complete or not yet proposed from.
     pub(crate) closure_candidate_inbox: Vec<crate::closure_candidate::ClosureCandidate>,
+    /// Incomplete queries a newer one superseded (their missing candidates were lost).
+    pub(crate) closure_candidates_superseded: usize,
     /// The newest keyframe's cloud as it arrived (body frame, before the store's voxelizing): what a place-recognition source indexes.
     pub(crate) newest_keyframe_cloud: Option<Arc<PointCloud>>,
     pub(crate) rotation_offset: Mat3,
@@ -225,6 +227,10 @@ impl GscPgo {
     /// The newest keyframe's cloud as it arrived (body frame), for `keyframe_cloud` and offline candidate runs.
     pub fn newest_keyframe_cloud(&self) -> Option<&Arc<PointCloud>> {
         self.newest_keyframe_cloud.as_ref()
+    }
+    /// Incomplete closure-candidate queries dropped once a newer query came in.
+    pub fn closure_candidates_superseded(&self) -> usize {
+        self.closure_candidates_superseded
     }
     /// Whether a closure was committed since the last `update`.
     pub fn has_closure(&self) -> bool {

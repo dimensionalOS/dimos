@@ -43,6 +43,7 @@ def _candidate(**overrides: object) -> ClosureCandidate:
         "rank": 2,
         "proposed": True,
         "guess_yaw": 0.5,
+        "walked": 40,
         "ts": 1781565208.0,
     }
     fields.update(overrides)
@@ -62,7 +63,7 @@ def test_roundtrip_preserves_all_fields() -> None:
     assert decoded.guess.orientation.z == math.sin(0.25)
     assert decoded.guess_covariance == candidate.guess_covariance
     assert (decoded.score, decoded.look_alikes, decoded.distinctiveness) == (0.875, 3, 0.4)
-    assert (decoded.rank, decoded.proposed, decoded.guess_yaw) == (2, True, 0.5)
+    assert (decoded.rank, decoded.proposed, decoded.guess_yaw, decoded.walked) == (2, True, 0.5, 40)
     assert math.isnan(decoded.inlier_probability)
 
 
@@ -86,15 +87,20 @@ def test_layout_matches_the_rust_decoder() -> None:
     encoded = _candidate(source="sc").lcm_encode()
     head = struct.pack(">dI", 1781565208.0, 2) + b"sc"
     assert encoded.startswith(head)
-    # ts, source, 9 doubles (times + guess), 36 covariance, then score/look_alikes/distinctiveness/rank/proposed/yaw
-    assert len(encoded) == len(head) + 9 * 8 + 36 * 8 + struct.calcsize(">didiBd")
+    # ts, source, 9 doubles (times + guess), 36 covariance, then score/look_alikes/distinctiveness/rank/proposed/yaw/walked
+    assert len(encoded) == len(head) + 9 * 8 + 36 * 8 + struct.calcsize(">didiBdi")
 
 
 def test_defaults() -> None:
     candidate = ClosureCandidate()
     assert candidate.ts > 0  # auto-stamped
     assert math.isnan(candidate.match_time) and math.isnan(candidate.guess_yaw)
-    assert (candidate.rank, candidate.proposed, candidate.look_alikes) == (-1, False, 0)
+    assert (candidate.rank, candidate.proposed, candidate.look_alikes, candidate.walked) == (
+        -1,
+        False,
+        0,
+        -1,
+    )
     assert candidate.guess_covariance == [0.0] * 36
 
 

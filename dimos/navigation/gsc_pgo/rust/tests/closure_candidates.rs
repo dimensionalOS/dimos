@@ -102,7 +102,18 @@ fn laps(candidates: ClosureCandidates) -> GscPgo {
                     outside.add_keyframe(cloud.as_deref().map(|cloud| &cloud[..]));
                     let times: Vec<f64> = pgo.key_poses().iter().map(|kp| kp.time).collect();
                     if let Some(answer) = outside.query_newest() {
-                        for sent in candidates_of(&answer, |k| times[k], n_sectors, "test", time) {
+                        // the whole walk, as scan-context-offline sends it
+                        let matches = answer.walk.matches(usize::MAX);
+                        let sent = candidates_of(
+                            &answer,
+                            &matches,
+                            usize::MAX,
+                            |k| times[k],
+                            n_sectors,
+                            "test",
+                            time,
+                        );
+                        for sent in sent {
                             pgo.add_closure_candidate(
                                 ClosureCandidate::decode(&sent.encode()).unwrap(),
                             );

@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use dimos_scan_context::closure_candidate::{candidates_of, write_candidates};
 use dimos_scan_context::index::{Config, ScanContextIndex};
 use dimos_scan_context::keyframe_clouds::read_keyframes;
+use rayon::prelude::*;
 
 fn run() -> Result<(), String> {
     let (mut keyframes, mut config, mut output) = (None, None, None);
@@ -53,26 +54,39 @@ fn run() -> Result<(), String> {
     .map_err(|e| format!("read {keyframes:?}: {e}"))?;
     let started = std::time::Instant::now();
     let mut index = ScanContextIndex::new(config);
-    let mut candidates = Vec::new();
     for record in &records {
         index.add_keyframe(record.cloud.as_deref());
-        if let Some(answer) = index.query_newest() {
-            let times = |k: usize| records[k].time;
-            candidates.extend(candidates_of(
+    }
+    let indexed_s = started.elapsed().as_secs_f64();
+    // each keyframe answered as the module answers it on arrival (a query reads only older keyframes), all at once
+    let times = |k: usize| records[k].time;
+    let answers: Vec<Vec<_>> = (0..records.len())
+        .into_par_iter()
+        .map(|k| {
+            let Some(answer) = index.query_at(k) else {
+                return Vec::new();
+            };
+            // the whole walk: any look-alike cap GSC's pressure may ask for is covered
+            let matches = answer.walk.matches(usize::MAX);
+            candidates_of(
                 &answer,
+                &matches,
+                usize::MAX,
                 times,
                 config.n_sectors,
                 "scan_context",
-                record.time,
-            ));
-        }
-    }
+                records[k].time,
+            )
+        })
+        .collect();
+    let candidates: Vec<_> = answers.into_iter().flatten().collect();
+    let answered_s = started.elapsed().as_secs_f64() - indexed_s;
     let mut file = std::io::BufWriter::new(
         std::fs::File::create(&output).map_err(|e| format!("create {output:?}: {e}"))?,
     );
     write_candidates(&mut file, &candidates).map_err(|e| format!("write {output:?}: {e}"))?;
     eprintln!(
-        "scan-context-offline: {} keyframes -> {} candidates in {:.1}s -> {output:?}",
+        "scan-context-offline: {} keyframes -> {} candidates in {:.2}s (index {indexed_s:.2}s, queries {answered_s:.2}s) -> {output:?}",
         records.len(),
         candidates.len(),
         started.elapsed().as_secs_f64()

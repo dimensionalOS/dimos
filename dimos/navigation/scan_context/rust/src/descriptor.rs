@@ -227,6 +227,124 @@ pub fn best_distance(query: &Descriptor, candidate: &Descriptor) -> (f32, i32) {
     (min_distance, best_shift)
 }
 
+/// Columns a matching step works on at once (one register-width chunk of per-column dot products).
+const LANES: usize = 32;
+
+/// A descriptor ready for fast matching: its column norms, its rows padded to whole chunks, and its rows twice over so every column shift is a plain slice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedDescriptor {
+    pub descriptor: Descriptor,
+    column_norms: Vec<f32>,
+    /// The column norms twice over (column (j + shift) at `shift + j`).
+    doubled_norms: Vec<f32>,
+    /// Rows padded with zeros to `stride` columns.
+    padded_rows: Vec<f32>,
+    /// Each row twice, then zeros to `doubled_stride`: column (j + shift) of row i at `i * doubled_stride + shift + j`.
+    doubled_rows: Vec<f32>,
+    stride: usize,
+    doubled_stride: usize,
+}
+
+impl PreparedDescriptor {
+    pub fn new(descriptor: Descriptor) -> PreparedDescriptor {
+        let (rings, sectors) = (descriptor.n_rings, descriptor.n_sectors);
+        // each column's norm, summed over rings in order (as `column_cosine_distance` sums it)
+        let column_norms: Vec<f32> = (0..sectors)
+            .map(|j| {
+                let mut sq = 0.0f32;
+                for i in 0..rings {
+                    let value = descriptor.at(i, j);
+                    sq += value * value;
+                }
+                sq.sqrt()
+            })
+            .collect();
+        let stride = sectors.div_ceil(LANES) * LANES;
+        let doubled_stride = sectors + stride;
+        let mut padded_rows = vec![0.0f32; rings * stride];
+        let mut doubled_rows = vec![0.0f32; rings * doubled_stride];
+        for i in 0..rings {
+            let row = &descriptor.data[i * sectors..(i + 1) * sectors];
+            padded_rows[i * stride..i * stride + sectors].copy_from_slice(row);
+            let doubled = &mut doubled_rows[i * doubled_stride..];
+            doubled[..sectors].copy_from_slice(row);
+            doubled[sectors..2 * sectors].copy_from_slice(row);
+        }
+        let doubled_norms = column_norms.iter().chain(&column_norms).copied().collect();
+        PreparedDescriptor {
+            descriptor,
+            column_norms,
+            doubled_norms,
+            padded_rows,
+            doubled_rows,
+            stride,
+            doubled_stride,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.descriptor.is_empty()
+    }
+
+    /// `best_distance` bit for bit: every float operation in the same order, the per-column dots computed a chunk of columns at a time.
+    pub fn best_distance(&self, candidate: &PreparedDescriptor) -> (f32, i32) {
+        let (query, other) = (&self.descriptor, &candidate.descriptor);
+        let (rings, cols) = (query.n_rings, query.n_sectors);
+        let mut min_distance = MAX_COSINE_DISTANCE;
+        let mut best_shift = 0i32;
+        if rings != other.n_rings || cols != other.n_sectors || cols == 0 {
+            return (min_distance, best_shift);
+        }
+        let mut dots = vec![0.0f32; self.stride];
+        for shift in 0..cols {
+            // each column's dot over the rings in order, `LANES` columns at once (padding lanes are never read)
+            for (chunk, chunk_dots) in dots.chunks_exact_mut(LANES).enumerate() {
+                let mut sums = [0.0f32; LANES];
+                let j0 = chunk * LANES;
+                for i in 0..rings {
+                    let row: &[f32; LANES] = self.padded_rows[i * self.stride + j0..][..LANES]
+                        .try_into()
+                        .expect("a chunk");
+                    let shifted: &[f32; LANES] = candidate.doubled_rows
+                        [i * candidate.doubled_stride + shift + j0..][..LANES]
+                        .try_into()
+                        .expect("a chunk");
+                    for lane in 0..LANES {
+                        sums[lane] += row[lane] * shifted[lane];
+                    }
+                }
+                chunk_dots.copy_from_slice(&sums);
+            }
+            let mut total = 0.0f32;
+            let mut valid_cols = 0usize;
+            let shifted_norms = &candidate.doubled_norms[shift..shift + cols];
+            for ((dot, norm), shifted_norm) in dots[..cols]
+                .iter()
+                .zip(&self.column_norms)
+                .zip(shifted_norms)
+            {
+                let norms = norm * shifted_norm;
+                // an empty column (on either side) has no direction
+                if !(norms > 0.0) {
+                    continue;
+                }
+                total += 1.0 - dot / norms;
+                valid_cols += 1;
+            }
+            let distance = if valid_cols == 0 {
+                2.0
+            } else {
+                total / valid_cols as f32
+            };
+            if distance < min_distance {
+                min_distance = distance;
+                best_shift = shift as i32;
+            }
+        }
+        (min_distance, best_shift)
+    }
+}
+
 /// Count of occupied (non-zero) cells: how much of the polar FOV returned structure out to range.
 pub fn descriptor_occupancy(descriptor: &Descriptor) -> usize {
     descriptor.data.iter().filter(|&&value| value > 0.0).count()

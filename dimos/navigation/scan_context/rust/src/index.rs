@@ -16,7 +16,9 @@
 
 use rayon::prelude::*;
 
-use crate::descriptor::{self, Descriptor, RingKey, MAX_COSINE_DISTANCE};
+use std::sync::Arc;
+
+use crate::descriptor::{self, Descriptor, PreparedDescriptor, RingKey, MAX_COSINE_DISTANCE};
 
 /// What the index needs besides the descriptor grid; `gsc_pgo` builds the same from its own config for its in-process path.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,27 +63,74 @@ pub struct Match {
     pub yaw: f64,
 }
 
-/// The newest keyframe's answer: its distinctiveness, the proposal and every match in look-alike walk order.
-#[derive(Debug, Clone, PartialEq)]
+/// The newest keyframe's answer: its distinctiveness, the proposal, and the look-alike walk to score as deep as asked.
+#[derive(Debug, Clone)]
 pub struct QueryAnswer {
     pub query: usize,
     /// Occupied cells over all cells; None without a descriptor (no cloud).
     pub distinctiveness: Option<f64>,
     /// The closest of the ring key's top k under the threshold (as f32).
     pub proposal: Option<Match>,
-    /// Every ranked keyframe under the threshold (as f64), in the walk order the look-alike count takes.
-    pub matches: Vec<Match>,
     /// Best and second cosine distance over the top k (2 = none).
     pub best_distance: f32,
     pub second_distance: f32,
     /// Keyframes the ring key ranked.
     pub ranked: usize,
+    /// The older keyframes in walk order, scored only as deep as a look-alike count asks (`LookAlikeWalk::matches`).
+    pub walk: Arc<LookAlikeWalk>,
+}
+
+/// One query's look-alike walk: the ring-key ranking, ordered and scored on the full descriptor only as deep as asked.
+#[derive(Debug)]
+pub struct LookAlikeWalk {
+    query: Arc<PreparedDescriptor>,
+    /// The ranking after the proposal's top-k ordering, and the descriptors it indexes (as the query saw them).
+    ranking: Vec<(f32, usize)>,
+    descriptors: Vec<Arc<PreparedDescriptor>>,
+    match_threshold: f64,
+    n_sectors: usize,
+}
+
+impl LookAlikeWalk {
+    /// Keyframes the walk can reach.
+    pub fn len(&self) -> usize {
+        self.ranking.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.ranking.is_empty()
+    }
+    /// The matches among the first `depth` walked (each the first places a look-alike count reaches), by rank.
+    pub fn matches(&self, depth: usize) -> Vec<Match> {
+        let depth = depth.min(self.ranking.len());
+        let mut ranking = self.ranking.clone();
+        // the walk's batches (1, 1, 2, 4, ...) until the first `depth` are in order; the rest is never read
+        let mut ordered = 0;
+        while ordered < depth {
+            let batch = ordered.max(1);
+            descriptor::order_closest(&mut ranking, ordered, batch);
+            ordered += batch;
+        }
+        let threshold = self.match_threshold;
+        ranking[..depth]
+            .par_iter()
+            .enumerate()
+            .filter_map(|(rank, &(_, idx))| {
+                let (distance, shift) = self.query.best_distance(&self.descriptors[idx]);
+                ((distance as f64) < threshold).then(|| Match {
+                    keyframe: idx,
+                    rank: Some(rank),
+                    distance,
+                    yaw: descriptor::yaw_from_shift(shift, self.n_sectors),
+                })
+            })
+            .collect()
+    }
 }
 
 /// Every keyframe's descriptor and ring key, in arrival order.
 pub struct ScanContextIndex {
     config: Config,
-    descriptors: Vec<Descriptor>,
+    descriptors: Vec<Arc<PreparedDescriptor>>,
     ring_keys: Vec<RingKey>,
 }
 
@@ -123,16 +172,20 @@ impl ScanContextIndex {
         };
         // an empty descriptor's ring key is empty too
         self.ring_keys.push(descriptor::make_ring_key(&descriptor));
-        self.descriptors.push(descriptor);
+        self.descriptors
+            .push(Arc::new(PreparedDescriptor::new(descriptor)));
     }
     /// Drop keyframe `k` from every later query (GSC simplified it away).
     pub fn forget(&mut self, k: usize) {
         self.ring_keys[k] = Vec::new();
-        self.descriptors[k] = Descriptor::empty();
+        self.descriptors[k] = Arc::new(PreparedDescriptor::new(Descriptor::empty()));
     }
     /// The newest keyframe against every older one but the `recent_keyframes_skipped`; None while none is old enough.
     pub fn query_newest(&self) -> Option<QueryAnswer> {
-        let query = self.descriptors.len().checked_sub(1)?;
+        self.query_at(self.descriptors.len().checked_sub(1)?)
+    }
+    /// Keyframe `query` as `query_newest` answered it when it was the newest (queries are independent of later keyframes).
+    pub fn query_at(&self, query: usize) -> Option<QueryAnswer> {
         let older = query.saturating_sub(self.config.recent_keyframes_skipped);
         if older == 0 {
             return None;
@@ -142,16 +195,23 @@ impl ScanContextIndex {
             query,
             distinctiveness: None,
             proposal: None,
-            matches: Vec::new(),
             best_distance: MAX_COSINE_DISTANCE,
             second_distance: MAX_COSINE_DISTANCE,
             ranked: 0,
+            walk: Arc::new(LookAlikeWalk {
+                query: descriptor.clone(),
+                ranking: Vec::new(),
+                descriptors: Vec::new(),
+                match_threshold: self.config.match_threshold,
+                n_sectors: self.config.n_sectors,
+            }),
         };
         if descriptor.is_empty() {
             return Some(answer);
         }
         answer.distinctiveness = Some(
-            descriptor::descriptor_occupancy(descriptor) as f64 / descriptor.data.len() as f64,
+            descriptor::descriptor_occupancy(&descriptor.descriptor) as f64
+                / descriptor.descriptor.data.len() as f64,
         );
         let mut ranked =
             descriptor::ring_key_distances(&self.ring_keys[query], &self.ring_keys[..older]);
@@ -161,7 +221,7 @@ impl ScanContextIndex {
         // the proposal: ring-key rank, then the full descriptor of the closest k
         let mut best_dist_filtered = self.config.match_threshold as f32;
         for &(_, idx) in ranked.iter().take(top_k) {
-            let (distance, shift) = descriptor::best_distance(descriptor, &self.descriptors[idx]);
+            let (distance, shift) = descriptor.best_distance(&self.descriptors[idx]);
             if distance < answer.best_distance {
                 answer.second_distance = answer.best_distance; // demote previous best
                 answer.best_distance = distance;
@@ -178,30 +238,13 @@ impl ScanContextIndex {
                 });
             }
         }
-        // the look-alikes: every ranked keyframe in walk order, scored on the full descriptor
-        descriptor::order_as_walked(&mut ranked);
-        let threshold = self.config.match_threshold;
-        answer.matches = ranked
-            .par_iter()
-            .enumerate()
-            .filter_map(|(rank, &(_, idx))| {
-                let (distance, shift) =
-                    descriptor::best_distance(descriptor, &self.descriptors[idx]);
-                ((distance as f64) < threshold).then(|| Match {
-                    keyframe: idx,
-                    rank: Some(rank),
-                    distance,
-                    yaw: descriptor::yaw_from_shift(shift, self.config.n_sectors),
-                })
-            })
-            .collect();
-        if let Some(proposal) = &mut answer.proposal {
-            proposal.rank = answer
-                .matches
-                .iter()
-                .find(|m| m.keyframe == proposal.keyframe)
-                .and_then(|m| m.rank);
-        }
+        answer.walk = Arc::new(LookAlikeWalk {
+            query: descriptor.clone(),
+            ranking: ranked,
+            descriptors: self.descriptors[..older].to_vec(),
+            match_threshold: self.config.match_threshold,
+            n_sectors: self.config.n_sectors,
+        });
         Some(answer)
     }
 }
@@ -247,17 +290,23 @@ mod tests {
         let answer = index.query_newest().expect("keyframe 0 is old enough");
         let proposal = answer.proposal.expect("the revisit matches");
         assert_eq!(proposal.keyframe, 0);
-        assert_eq!(proposal.rank, Some(0));
-        assert_eq!(answer.matches[0].keyframe, 0);
+        let matches = answer.walk.matches(usize::MAX);
+        assert_eq!((matches[0].keyframe, matches[0].rank), (0, Some(0)));
+        // a shallower walk reads the same first ranks
+        assert_eq!(answer.walk.matches(1), matches[..1].to_vec());
         assert!(answer.distinctiveness.is_some_and(|d| d > 0.0 && d <= 1.0));
         // a keyframe without a cloud is answered with nothing to match
         index.add_keyframe(None);
         let empty = index.query_newest().expect("old enough");
-        assert!(empty.distinctiveness.is_none() && empty.matches.is_empty());
+        assert!(empty.distinctiveness.is_none() && empty.walk.is_empty());
         // a forgotten keyframe is never ranked
         index.forget(0);
         index.add_keyframe(Some(&room(0.0)));
         let answer = index.query_newest().expect("old enough");
-        assert!(answer.matches.iter().all(|m| m.keyframe != 0));
+        assert!(answer
+            .walk
+            .matches(usize::MAX)
+            .iter()
+            .all(|m| m.keyframe != 0));
     }
 }

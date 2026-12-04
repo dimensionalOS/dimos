@@ -33,6 +33,7 @@ pub struct Config {
     lidar_height_m: f64,
     scan_reach_share: f64,
     recent_keyframes_skipped: usize,
+    look_alike_ranks: usize,
 }
 
 impl Config {
@@ -76,6 +77,7 @@ impl ScanContextModule {
     }
 
     async fn on_keyframe_cloud(&mut self, msg: PointCloud2) {
+        // as GSC derives a keyframe's time from its stamp (`PoseWithTime::set_time`), so the times match bit for bit
         let time = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 / 1e9;
         let cloud = match extract_xyz(&msg) {
             Ok(cloud) => cloud,
@@ -97,8 +99,16 @@ impl ScanContextModule {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64());
+        // walk as deep as configured (0 = every ranked keyframe); GSC reads no deeper than `walked` says
+        let depth = match self.config.look_alike_ranks {
+            0 => usize::MAX,
+            ranks => ranks,
+        };
+        let matches = answer.walk.matches(depth);
         for candidate in candidates_of(
             &answer,
+            &matches,
+            depth,
             |k| times[k],
             self.config.num_sectors,
             "scan_context",

@@ -18,7 +18,7 @@
 
 use std::sync::Arc;
 
-use crate::closure_candidate::{candidates_of, distance_of_score, ClosureCandidate};
+use crate::closure_candidate::{distance_of_score, score_of_distance, ClosureCandidate};
 use crate::config::ClosureCandidates;
 use crate::mat3;
 use crate::state::GscPgo;
@@ -33,12 +33,61 @@ pub(crate) struct PlaceMatch {
     pub(crate) yaw: f64,
 }
 
-/// The matches a look-alike count walks, and how many keyframes the source ranked in process (0 from the input: none charged).
+/// The matches a look-alike count walks: scored in process as deep as it asks, or as a source sent them.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct LookAlikeMatches {
-    /// Walked matches, by rank.
-    pub(crate) matches: Arc<Vec<PlaceMatch>>,
-    pub(crate) ranked: usize,
+pub(crate) enum LookAlikeMatches {
+    /// No look-alikes (a position-only, landmark or neighbour proposal).
+    #[default]
+    None,
+    /// In process: the index's walk, scored on demand (its scoring is charged as the look-alike count's work).
+    Walk(Arc<dimos_scan_context::index::LookAlikeWalk>),
+    /// From a source: its walked matches by rank, and how deep it walked (None = every ranked keyframe).
+    Sent {
+        matches: Arc<Vec<PlaceMatch>>,
+        walked: Option<usize>,
+    },
+}
+
+impl LookAlikeMatches {
+    /// The matches ranked under `cap`, by rank (a source's only as deep as it walked).
+    pub(crate) fn under(&self, cap: usize) -> Vec<PlaceMatch> {
+        match self {
+            LookAlikeMatches::None => Vec::new(),
+            LookAlikeMatches::Walk(walk) => walk
+                .matches(cap)
+                .into_iter()
+                .map(|found| PlaceMatch {
+                    keyframe: found.keyframe,
+                    rank: found.rank,
+                    score: score_of_distance(found.distance),
+                    yaw: found.yaw,
+                })
+                .collect(),
+            LookAlikeMatches::Sent { matches, .. } => matches
+                .iter()
+                .filter(|found| found.rank.is_some_and(|rank| rank < cap))
+                .copied()
+                .collect(),
+        }
+    }
+    /// Keyframes scored in process down to `cap` (the count's per-candidate charge); none for a source's (not GSC's work).
+    pub(crate) fn scored(&self, cap: usize) -> usize {
+        match self {
+            LookAlikeMatches::Walk(walk) => cap.min(walk.len()),
+            _ => 0,
+        }
+    }
+    /// Whether a source's walk stopped short of `cap` (the count saw fewer ranks than it asked for).
+    pub(crate) fn short_of(&self, cap: usize) -> bool {
+        matches!(self, LookAlikeMatches::Sent { walked: Some(walked), .. } if *walked < cap)
+    }
+    /// Keyframes the in-process walk can reach (diagnostics); 0 for a source's.
+    pub(crate) fn ranked(&self) -> usize {
+        match self {
+            LookAlikeMatches::Walk(walk) => walk.len(),
+            _ => 0,
+        }
+    }
 }
 
 /// A source's answer for one query keyframe.
@@ -122,32 +171,36 @@ impl GscPgo {
             query,
             distinctiveness: first.distinctiveness,
             proposal,
-            look_alikes: LookAlikeMatches {
+            look_alikes: LookAlikeMatches::Sent {
                 matches: Arc::new(walked),
-                ranked: 0,
+                walked: usize::try_from(first.walked).ok(),
             },
             second_distance: f32::NAN,
             lookup_s: 0.0,
         })
     }
-    /// The newest keyframe's answer from the in-process index (`closure_candidates = internal`), through the same candidates the module sends.
+    /// The newest keyframe's answer from the in-process index (`closure_candidates = internal`); its look-alikes are scored on demand.
     fn query_in_process(&mut self) -> Option<PlaceQuery> {
         let started = std::time::Instant::now();
         let answer = self.scan_context_index.as_ref()?.query_newest()?;
-        let n_sectors = self.config.scan_context_num_sectors.max(0) as usize;
-        let times = |k: usize| self.key_poses.fixed(k).time;
-        let candidates = candidates_of(
-            &answer,
-            times,
-            n_sectors,
-            "scan_context",
-            times(answer.query),
-        );
-        let mut query = self.resolve(&candidates)?;
-        query.look_alikes.ranked = answer.ranked;
-        query.second_distance = answer.second_distance;
-        query.lookup_s = started.elapsed().as_secs_f64();
-        Some(query)
+        Some(PlaceQuery {
+            query: answer.query,
+            distinctiveness: answer.distinctiveness.unwrap_or(f64::NAN),
+            proposal: answer.proposal.map(|found| PlaceMatch {
+                keyframe: found.keyframe,
+                rank: None,
+                score: score_of_distance(found.distance),
+                yaw: found.yaw,
+            }),
+            look_alikes: LookAlikeMatches::Walk(answer.walk),
+            second_distance: answer.second_distance,
+            lookup_s: started.elapsed().as_secs_f64(),
+        })
+    }
+    /// Candidates came in between keyframes: propose from every query they completed and start free workers on it now.
+    pub fn step_closure_candidates(&mut self) {
+        self.propose_closure();
+        self.fill_workers();
     }
     /// Take a candidate from the `closure_candidate` input; it is proposed from once its query has all its candidates.
     pub fn add_closure_candidate(&mut self, candidate: ClosureCandidate) {
@@ -170,13 +223,27 @@ impl GscPgo {
                 None => groups.push(vec![candidate]),
             }
         }
+        // a newer query from the same source supersedes an older one still missing candidates (they were lost)
+        let newest_query = |source: &str| {
+            groups
+                .iter()
+                .filter(|group| group[0].source == source)
+                .map(|group| group[0].query_time)
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        let newest_queries: Vec<f64> = groups
+            .iter()
+            .map(|group| newest_query(&group[0].source))
+            .collect();
         let mut complete = Vec::new();
-        for group in groups {
+        for (group, newest_query) in groups.into_iter().zip(newest_queries) {
             let expected = group[0].look_alikes.max(0) as usize + 1;
             // a query ahead of the newest keyframe waits for it
             let arrived = newest.is_some_and(|newest| group[0].query_time <= newest);
             if group.len() >= expected && arrived {
                 complete.push(group);
+            } else if group[0].query_time < newest_query {
+                self.closure_candidates_superseded += 1;
             } else {
                 self.closure_candidate_inbox.extend(group);
             }
@@ -197,5 +264,59 @@ impl GscPgo {
     /// The cosine distance a proposal's score stands for (2 = none: a position-only candidate ranks below every match).
     pub(crate) fn similarity_of(proposal: Option<&PlaceMatch>) -> f32 {
         proposal.map_or(2.0, |found| distance_of_score(found.score))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::closure_candidate::ClosureCandidate;
+    use crate::config::{ClosureCandidates, Config};
+    use crate::mat3;
+    use crate::state::GscPgo;
+    use crate::store::KeyFixed;
+
+    /// A "no match" record for the keyframe at `query_time`, announcing `look_alikes` more for it.
+    fn candidate(query_time: f64, look_alikes: i32) -> ClosureCandidate {
+        ClosureCandidate {
+            ts: query_time,
+            source: "test".into(),
+            query_time,
+            match_time: f64::NAN,
+            guess_position: [0.0; 3],
+            guess_orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            guess_covariance: [0.0; 36],
+            score: 0.0,
+            look_alikes,
+            distinctiveness: f64::NAN,
+            rank: -1,
+            proposed: false,
+            guess_yaw: f64::NAN,
+            walked: -1,
+            inlier_probability: f64::NAN,
+        }
+    }
+
+    /// A query missing candidates waits, until a newer query from its source supersedes it (no timer).
+    #[test]
+    fn a_newer_query_supersedes_an_incomplete_older_one() {
+        let mut pgo = GscPgo::new(Config {
+            closure_candidates: ClosureCandidates::External,
+            ..Config::default()
+        });
+        for k in 0..20 {
+            let position = [k as f64, 0.0, 0.0];
+            pgo.key_poses
+                .push(KeyFixed::new(mat3::identity(), position, k as f64, None));
+        }
+        // one of its three candidates arrived: it waits
+        pgo.add_closure_candidate(candidate(15.0, 2));
+        assert!(pgo.complete_queries().is_empty());
+        assert_eq!(pgo.closure_candidate_inbox.len(), 1);
+        // the next query's lone record completes it, and the older one is given up
+        pgo.add_closure_candidate(candidate(16.0, 0));
+        let answered: Vec<usize> = pgo.complete_queries().iter().map(|q| q.query).collect();
+        assert_eq!(answered, vec![16]);
+        assert_eq!(pgo.closure_candidates_superseded(), 1);
+        assert!(pgo.closure_candidate_inbox.is_empty());
     }
 }

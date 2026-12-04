@@ -38,6 +38,8 @@ Field meanings:
   it, as far as its pressure asks); -1 = not walked.
 - ``proposed``: the source proposes this match as a loop closure; otherwise it only counts as a look-alike place.
 - ``guess_yaw``: the guess's yaw (rad) exactly, since a quaternion can't carry a yaw bit for bit; NaN = none.
+- ``walked``: how deep the source's look-alike walk went for this query (matches ranked past it were not looked
+  for, so GSC reads no deeper); -1 = every ranked keyframe.
 - ``inlier_probability``: optional trailing field, as planned on LocationConstraint; missing or NaN = unset.
 """
 
@@ -74,6 +76,7 @@ class ClosureCandidate(Timestamped):
     rank: int
     proposed: bool
     guess_yaw: float
+    walked: int
     inlier_probability: float
 
     def __init__(
@@ -89,6 +92,7 @@ class ClosureCandidate(Timestamped):
         rank: int = -1,
         proposed: bool = False,
         guess_yaw: float = math.nan,
+        walked: int = -1,
         inlier_probability: float = math.nan,
         ts: float = 0.0,
     ) -> None:
@@ -112,6 +116,7 @@ class ClosureCandidate(Timestamped):
         self.rank = rank
         self.proposed = proposed
         self.guess_yaw = guess_yaw
+        self.walked = walked
         self.inlier_probability = inlier_probability
 
     def lcm_encode(self) -> bytes:
@@ -135,13 +140,14 @@ class ClosureCandidate(Timestamped):
             ),
             struct.pack(f">{_COVARIANCE_LENGTH}d", *self.guess_covariance),
             struct.pack(
-                ">didiBd",
+                ">didiBdi",
                 self.score,
                 self.look_alikes,
                 self.distinctiveness,
                 self.rank,
                 int(self.proposed),
                 self.guess_yaw,
+                self.walked,
             ),
         ]
         # the optional tail rides only when set, so a decoder that stops before it still reads the message
@@ -163,8 +169,8 @@ class ClosureCandidate(Timestamped):
         offset += 9 * 8
         guess_covariance = list(struct.unpack_from(f">{_COVARIANCE_LENGTH}d", buf, offset))
         offset += _COVARIANCE_LENGTH * 8
-        layout = ">didiBd"
-        score, look_alikes, distinctiveness, rank, proposed, guess_yaw = struct.unpack_from(
+        layout = ">didiBdi"
+        score, look_alikes, distinctiveness, rank, proposed, guess_yaw, walked = struct.unpack_from(
             layout, buf, offset
         )
         offset += struct.calcsize(layout)
@@ -186,6 +192,7 @@ class ClosureCandidate(Timestamped):
             rank=rank,
             proposed=bool(proposed),
             guess_yaw=guess_yaw,
+            walked=walked,
             inlier_probability=inlier_probability,
             ts=ts,
         )
