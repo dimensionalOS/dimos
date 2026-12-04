@@ -400,6 +400,22 @@ class NativeModule(Module):
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
 
+    def provide_hardware_files(self) -> None:
+        """A hardware module's process serves its files itself, so its wrapper does not."""
+
+    def publish_static_tf(self) -> None:
+        """A hardware module's process publishes its static tf itself, so its wrapper does not."""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        from dimos.hardware.hardware_module import HardwareModule
+
+        # The two no-ops above only win over HardwareModule's when NativeModule comes first.
+        if issubclass(cls, HardwareModule) and cls.__mro__.index(NativeModule) > cls.__mro__.index(
+            HardwareModule
+        ):
+            raise TypeError(f"{cls.__name__} must list NativeModule before HardwareModule")
+
     def _hardware_section(self) -> dict[str, Any]:
         """What a Rust hardware module reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
         from dimos.hardware.hardware_module import HardwareModule

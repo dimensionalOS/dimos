@@ -506,6 +506,13 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch) -> None:
     class Camera(NativeModule, HardwareModule):
         config: CameraConfig
 
+    # Python's HardwareModule.start would serve and publish what the process already does.
+    assert Camera.provide_hardware_files is NativeModule.provide_hardware_files
+    with pytest.raises(TypeError, match="before HardwareModule"):
+
+        class _Backwards(HardwareModule, NativeModule):
+            config: CameraConfig
+
     launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera")
     assert launch["kind"] == "hardware"
     assert launch["config"] == {"some_param": 1.5}
