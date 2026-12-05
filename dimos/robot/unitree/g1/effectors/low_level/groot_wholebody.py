@@ -26,7 +26,7 @@ import math
 import threading
 from threading import Thread
 import time
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -144,6 +144,7 @@ class G1LowStateSnapshot:
 class G1WholeBodyConnection(ConnectionModule):
     """G1 humanoid Module - owns the DDS connection in its own worker."""
 
+    dedicated_worker: ClassVar[bool] = True
     config: G1WholeBodyConnectionConfig
 
     position_command: In[JointState]
