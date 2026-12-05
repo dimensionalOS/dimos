@@ -31,17 +31,22 @@ import math
 from pathlib import Path
 import sys
 import time
-import types
 from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
 import zenoh
 
-# Loaded under their own name, since importing dimos needs python 3.10+ and this server runs 3.9.
-_messages = types.ModuleType("lcm_msgs")
-_messages.__path__ = [str(Path(__file__).resolve().parents[2] / "msgs" / "raw")]
+# dimos/msgs/raw's generator under its own name, since importing dimos needs python 3.10+.
+_messages_spec = importlib.util.spec_from_file_location(
+    "lcm_msgs",
+    Path(__file__).resolve().parents[2] / "msgs" / "raw" / "__init__.py",
+    submodule_search_locations=[],
+)
+assert _messages_spec is not None and _messages_spec.loader is not None
+_messages = importlib.util.module_from_spec(_messages_spec)
 sys.modules["lcm_msgs"] = _messages
+_messages_spec.loader.exec_module(_messages)
 
 from lcm_msgs.geometry_msgs.Pose import Pose as LCMPose
 from lcm_msgs.geometry_msgs.Quaternion import Quaternion

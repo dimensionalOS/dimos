@@ -5,7 +5,7 @@ dimOS uses [LCM (Lightweight Communications and Marshalling)](https://github.com
 The LCM project provides pubsub clients and code generators for many languages. For us the power of LCM is its message definition format, multi-language classes that encode themselves to a compact binary format. This means LCM messages can be sent over any transport (WebSocket, SSH, shared memory, etc.) between differnt programming languages.
 
 Our messages are ported from ROS (they are structurally compatible in order to facilitate easy communication to ROS if needed)
-The message definitions live in `dimos/messages/`, and [`dimos/msgs/codegen/generate.py`](/dimos/msgs/codegen/generate.py#L91) generates the [Python](/dimos/msgs/raw/) and [C++](/native/cpp/msgs/) code from them. Rust modules generate only the types they use, at compile time: `dimos_module::messages!(dir = "../../../messages", geometry_msgs::PoseStamped, nav_msgs::Odometry);` at the crate root (`dir` is dimos/messages relative to the crate's `Cargo.toml`) gives `crate::lcm_msgs::geometry_msgs::PoseStamped` and so on (see [native/rust](/native/rust/README.md)).
+The message definitions live in `dimos/messages/`. Python generates each class when it is first imported: `from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped` reads `dimos/messages/geometry_msgs/PoseStamped.lcm` (see [`dimos/msgs/raw/__init__.py`](/dimos/msgs/raw/__init__.py#L449)) and caches the result in `~/.cache/dimos/lcm_msgs`. Rust modules generate only the types they use, at compile time: `dimos_module::messages!(dir = "../../../messages", geometry_msgs::PoseStamped, nav_msgs::Odometry);` at the crate root (`dir` is dimos/messages relative to the crate's `Cargo.toml`) gives `crate::lcm_msgs::geometry_msgs::PoseStamped` and so on (see [native/rust](/native/rust/README.md)).
 
 A Rust module outside this repo can define its own messages too: put e.g. `package my_robot_msgs; struct Waypoint { std_msgs.Header header; double tolerance; }` in `msgs/Waypoint.lcm` next to its crate, and list the file in the same call, `dimos_module::messages!(dir = "../dimos/dimos/messages", geometry_msgs::Twist, "msgs/Waypoint.lcm");`, which gives `crate::lcm_msgs::my_robot_msgs::Waypoint`. Paths are relative to the crate's `Cargo.toml`, and its fields can use any dimos message (see [native/rust](/native/rust/README.md#your-own-messages)).
 
@@ -171,7 +171,7 @@ Base LCM types (without Dimos extensions) are available in `dimos.msgs.raw.*`.
 
 To create a new message type:
 
-1. Define the LCM message in `.lcm` format in `dimos/messages/` and run `python -m dimos.msgs.codegen.generate` (or use an existing base type)
+1. Define the LCM message in `.lcm` format in `dimos/messages/<package>/<Type>.lcm` (or use an existing base type); `dimos.msgs.raw.<package>.<Type>` picks it up
 2. Create a Python overlay that subclasses the LCM type
 3. Add `lcm_encode()` and `lcm_decode()` methods if custom serialization is needed
 

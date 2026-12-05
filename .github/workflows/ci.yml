@@ -480,7 +480,7 @@ jobs:
           done
 
   messages:
-    # The generated message code must be what dimos/messages generates.
+    # Every dimos/messages file must turn into valid Rust.
     timeout-minutes: 20
     runs-on: ubuntu-latest
     permissions:
@@ -489,30 +489,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
-      - name: Install Nix
-        run: bash docker/ros/install-nix.sh
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
           components: rustfmt
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
-        with:
-          enable-cache: true
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install ruff
-        run: uv sync --only-group autofix --frozen
       - name: Every message makes valid Rust
         # Here, not in the shared crates' Nix checks: those see only the .lcm files the crates use.
         run: python3 bin/rust-messages-check
-      - name: Regenerate the message code
-        run: uv run --no-sync python -m dimos.msgs.codegen.generate
-      - name: Committed code matches the generator
-        run: |
-          git status --short
-          git diff --exit-code
-          test -z "$(git status --porcelain)"
 
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.

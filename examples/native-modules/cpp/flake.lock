@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "dimos-lcm": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1782118008,
+        "narHash": "sha256-z88X38ZM3vr1eneG1CkJ4GAGWBW3JYWPEX/2x7aRVJI=",
+        "owner": "dimensionalOS",
+        "repo": "dimos-lcm",
+        "rev": "0a1c24710ce2f7a569e1673617102cc5254a75e2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "dimensionalOS",
+        "ref": "main",
+        "repo": "dimos-lcm",
+        "type": "github"
+      }
+    },
     "dimos-native-cpp": {
       "inputs": {
         "flake-utils": "flake-utils",
@@ -11,11 +28,11 @@
       },
       "locked": {
         "dir": "native/cpp",
-        "lastModified": 1796340398,
-        "narHash": "sha256-CJPF/BeFzCo8ZRDcJjTuGDZExghZE13wVD7IoNj3+jg=",
+        "lastModified": 1796251286,
+        "narHash": "sha256-ge9nmnJca2lm40MkO9M89BiSvpMI1jzCMl2FCasdF48=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "3ee707c2bea6e3dd0906e14176c173afaf9ebbf8",
+        "rev": "294473c5908e78de0402e62b5f3c8e6882d7a470",
         "type": "github"
       },
       "original": {
@@ -173,6 +190,7 @@
     },
     "root": {
       "inputs": {
+        "dimos-lcm": "dimos-lcm",
         "dimos-native-cpp": "dimos-native-cpp",
         "flake-utils": [
           "dimos-native-cpp",
