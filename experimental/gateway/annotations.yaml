@@ -447,6 +447,9 @@ robots:
           required: true
           docs: https://docs.dimensional.org/platforms/humanoid/g1/#1-get-ssh-access
       blueprints:
+        g1:
+          title: 'G1: navigation'
+          description: 'Runs on the G1: Point-LIO off the Mid-360, ray-traced voxel map, MLS planning, local planner and trajectory follower, walked by the stock controller (needs the Unitree SDK).'
         unitree-g1:
           title: G1
           description: 'The default G1 stack: onboard sensors, the locomotion SDK and navigation, or GR00T whole-body control under --simulation mujoco.'
