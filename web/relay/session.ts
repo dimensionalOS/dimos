@@ -24,6 +24,7 @@ import {
   encodeDatagram,
   type FrameHeader,
   type HelloMsg,
+  MAX_RPC_BODY_BYTES,
   MAX_TOPIC_GUARD_BYTES,
   MAX_TOPIC_PAYLOAD_BYTES,
   type Msg,
@@ -31,6 +32,9 @@ import {
   PROTOCOL_VERSION,
   type RobotInfo,
   type RobotManifest,
+  RPC_CHANNEL,
+  RPC_STREAM_MAGIC,
+  type RpcAccess,
   TOPIC_GUARD_CHANNEL,
   TOPIC_GUARD_STREAM_MAGIC,
   TOPIC_PUBLISH_CHANNEL,
@@ -69,6 +73,9 @@ export const STALE_STREAM_ERROR_CODE = 0x01;
 const MAX_PROVIDER_INGRESS_BYTES = 64 * 1024 * 1024;
 class IngressOverflow extends Error {}
 
+// Call frames waiting for a robot's RPC stream. Past it a call is refused.
+const RPC_QUEUE_MAX_BYTES = 64 * 1024 * 1024;
+
 let resetStreamsPendingCollection = false;
 /** Deno still needs wrapper collection to return aborted stream credit.
  * 2.9.8 removes the per-stream connection-close callbacks retained by 2.6. */
@@ -101,6 +108,8 @@ export class RobotSession implements RobotPeer {
   /** The manifest exactly as the robot sent it: forwarded verbatim to
    * viewers, never normalized (the relay stays layout-blind). */
   manifest: RobotManifest | null = null;
+  /** hello.rpc: the module RPCs the robot lets pages call. */
+  rpc: RpcAccess | null = null;
   /** Close reason; set before transport close so rejected hello resends
    * cannot register this session. */
   closed: string | null = null;
@@ -114,6 +123,9 @@ export class RobotSession implements RobotPeer {
   #topicWrites: Promise<void> = Promise.resolve();
   #guardWriter: Promise<FrameWriter> | null = null;
   #guardWrites: Promise<void> = Promise.resolve();
+  #rpcWriter: Promise<FrameWriter> | null = null;
+  #rpcWrites: Promise<void> = Promise.resolve();
+  #rpcQueued = 0;
 
   constructor(
     wt: WebTransport,
@@ -150,6 +162,27 @@ export class RobotSession implements RobotPeer {
 
   sendPub(ch: string, payload: Uint8Array, meta: Record<string, unknown>): void {
     this.#carrier.sendFrame(ch, payload, meta);
+  }
+
+  /** One call frame on the robot's RPC stream: a persistent stream of its
+   * own, below control in priority, so a 16 MiB body never holds up a subs
+   * snapshot. False when the queue is full. */
+  sendRpc(frame: Uint8Array): boolean {
+    if (this.closed !== null || this.#rpcQueued + frame.byteLength > RPC_QUEUE_MAX_BYTES) {
+      return false;
+    }
+    this.#rpcQueued += frame.byteLength;
+    this.#rpcWrites = this.#rpcWrites.then(async () => {
+      this.#rpcWriter ??= this.#wt.createUnidirectionalStream({
+        waitUntilAvailable: true,
+        sendOrder: 0,
+      }).then((stream) => stream.getWriter());
+      await (await this.#rpcWriter).write(frame);
+      this.#rpcQueued -= frame.byteLength;
+    }).catch(() => {
+      this.#reject("rpc_write_failed", "robot RPC stream failed", "rpc write failure");
+    });
+    return true;
   }
 
   sendTopicPublication(bytes: Uint8Array): void {
@@ -225,6 +258,7 @@ export class RobotSession implements RobotPeer {
         this.closed ??= "connection closed";
         this.#topicWriter?.then((writer) => writer.abort()).catch(() => {});
         this.#guardWriter?.then((writer) => writer.abort()).catch(() => {});
+        this.#rpcWriter?.then((writer) => writer.abort()).catch(() => {});
         this.#carrier.dispose();
         this.#registry.topics.sourceClosed(this);
         this.#registry.robotClosed(this);
@@ -410,15 +444,17 @@ export class RobotSession implements RobotPeer {
       this.info = msg.robot;
       this.channels = channels;
       this.manifest = msg.manifest ?? null;
+      this.rpc = msg.rpc ?? null;
     } else if (
       this.info.id !== msg.robot.id ||
       this.info.name !== msg.robot.name ||
       this.info.model !== msg.robot.model ||
-      JSON.stringify(this.manifest) !== JSON.stringify(msg.manifest ?? null)
+      JSON.stringify(this.manifest) !== JSON.stringify(msg.manifest ?? null) ||
+      JSON.stringify(this.rpc) !== JSON.stringify(msg.rpc ?? null)
     ) {
       this.#reject(
         "hello_mismatch",
-        "hello may not change robot identity or manifest on a live session",
+        "hello may not change robot identity, manifest or RPC access on a live session",
         "hello mismatch",
       );
       return;
@@ -462,19 +498,29 @@ export class RobotSession implements RobotPeer {
             bidi.readable,
             this.topicSource !== null,
             retain,
+            this.info !== null,
           );
-          if (this.topicSource !== null && header !== null && topicRouteOk(header.ch)) {
-            const route = header.ch;
-            const reliable = header.delivery === "reliable";
+          // A robot's RPC results, like a provider's reliable topic route, keep
+          // one persistent stream that carries frame after frame.
+          const rpc = this.info !== null && header?.ch === RPC_CHANNEL;
+          if (rpc || (this.topicSource !== null && header !== null && topicRouteOk(header.ch))) {
+            const route = header!.ch;
+            const deliver = (frame: FrameHeader, payload: Uint8Array) => {
+              if (rpc) this.#registry.onRobotRpc(this, frame, payload);
+              else this.#registry.topics.onFrame(this, frame, payload, stream);
+            };
+            const reliable = rpc || header!.delivery === "reliable";
             const lens = peekDataFrameLengths(bytes)!;
-            this.#registry.topics.onFrame(this, header, bytes.subarray(8 + lens.headerLen), stream);
+            deliver(header!, bytes.subarray(8 + lens.headerLen));
             release();
             if (!reliable) return;
             // Persistent routes amortize QUIC reads over a chunk. Reading
             // prefix/header/payload separately for every tiny event caused
             // thousands of async native calls in the event baseline.
             const reader = bidi.readable.getReader({ mode: "byob" });
-            const frames = new DataFrameStreamReader(MAX_TOPIC_PAYLOAD_BYTES);
+            const frames = new DataFrameStreamReader(
+              rpc ? MAX_RPC_BODY_BYTES : MAX_TOPIC_PAYLOAD_BYTES,
+            );
             try {
               while (true) {
                 const { value, done } = await reader.read(new Uint8Array(64 * 1024));
@@ -484,8 +530,10 @@ export class RobotSession implements RobotPeer {
                 release();
                 retain(frames.bufferedBytes);
                 for (const frame of decoded) {
-                  if (frame.header.ch !== route || frame.header.delivery !== "reliable") return;
-                  this.#registry.topics.onFrame(this, frame.header, frame.payload, stream);
+                  if (frame.header.ch !== route || (!rpc && frame.header.delivery !== "reliable")) {
+                    return;
+                  }
+                  deliver(frame.header, frame.payload);
                 }
               }
             } finally {
@@ -537,6 +585,7 @@ export class ViewerSession implements ViewerPeer {
   #push: ((msg: Msg) => void) | null = null;
   #bulkStarted = false;
   #guardStarted = false;
+  #rpcStarted = false;
   #streams = 0;
   #ended = false;
 
@@ -708,6 +757,7 @@ export class ViewerSession implements ViewerPeer {
           let prefixBytes = 0;
           let bulk: DataFrameStreamReader | null = null;
           let guarded = false;
+          let rpc = false;
           try {
             for await (let chunk of bidi.readable) {
               if (prefixBytes < 4) {
@@ -717,7 +767,17 @@ export class ViewerSession implements ViewerPeer {
                 chunk = chunk.subarray(n);
                 if (prefixBytes < 4) continue;
                 const magic = new DataView(prefix.buffer).getUint32(0, true);
-                if (magic === TOPIC_PUBLISH_STREAM_MAGIC || magic === TOPIC_GUARD_STREAM_MAGIC) {
+                if (magic === RPC_STREAM_MAGIC) {
+                  if (!this.greeted || this.#rpcStarted) {
+                    this.sink.kick("rpc_stream_denied");
+                    return;
+                  }
+                  rpc = this.#rpcStarted = true;
+                  bulk = new DataFrameStreamReader(MAX_RPC_BODY_BYTES);
+                  writer.abort().catch(() => {});
+                } else if (
+                  magic === TOPIC_PUBLISH_STREAM_MAGIC || magic === TOPIC_GUARD_STREAM_MAGIC
+                ) {
                   guarded = magic === TOPIC_GUARD_STREAM_MAGIC;
                   if (
                     !this.greeted || !this.#registry.topics.open ||
@@ -735,12 +795,18 @@ export class ViewerSession implements ViewerPeer {
                 } else frames.push(prefix);
               }
               if (bulk !== null) {
+                const lane = rpc
+                  ? RPC_CHANNEL
+                  : guarded
+                  ? TOPIC_GUARD_CHANNEL
+                  : TOPIC_PUBLISH_CHANNEL;
                 for (const frame of bulk.push(chunk)) {
-                  if (frame.header.ch !== (guarded ? TOPIC_GUARD_CHANNEL : TOPIC_PUBLISH_CHANNEL)) {
+                  if (frame.header.ch !== lane) {
                     this.sink.kick("invalid_publication_lane");
                     return;
                   }
-                  this.#registry.topics.publish(this, frame.header, frame.payload);
+                  if (rpc) this.#registry.onViewerRpc(this, frame.header, frame.payload);
+                  else this.#registry.topics.publish(this, frame.header, frame.payload);
                 }
               } else {
                 for (const msg of frames.push(chunk)) {
@@ -750,8 +816,9 @@ export class ViewerSession implements ViewerPeer {
             }
           } finally {
             writer.releaseLock();
-            if (bulk !== null) this.sink.kick("topic_publish_stream_closed");
-            else if (this.#push === reply) this.sink.kick("viewer_control_stream_closed");
+            if (bulk !== null) {
+              this.sink.kick(rpc ? "rpc_stream_closed" : "topic_publish_stream_closed");
+            } else if (this.#push === reply) this.sink.kick("viewer_control_stream_closed");
           }
         })().catch((e) =>
           console.log("[relay] viewer control stream ended:", (e as Error)?.message ?? e)

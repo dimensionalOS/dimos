@@ -253,7 +253,12 @@ export async function startRelay(options: RelayOptions = {}): Promise<RelayHandl
   const hub = options.rtc === undefined
     ? null
     : new RtcHub(new CloudflareClient(options.rtc, options.rtcFetch));
-  const registry = new Registry(Date.now, hub, options.openTopics ?? options.auth === undefined);
+  const registry = new Registry(
+    Date.now,
+    hub,
+    options.openTopics ?? options.auth === undefined,
+    loopback,
+  );
   // Awaited, and before either listener binds: a peer gets its ICE servers
   // right after welcome (and again at every refresh, through the registry),
   // and nothing answers while the relay is half started (handleHttp closes

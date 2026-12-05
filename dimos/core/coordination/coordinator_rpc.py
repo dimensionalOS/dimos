@@ -65,10 +65,17 @@ class CoordinatorRPC:
             raise
         return cls(rpc, name)
 
-    def publish(self, coordinator: RPCInspectable) -> None:
+    def publish(
+        self, coordinator: RPCInspectable, *, module_rpc_namespace: str | None = None
+    ) -> None:
         """Make the ready Coordinator available at the reserved address."""
         if not self._published:
             self._rpc.serve_module_rpc(coordinator, name=self._name)
+            if module_rpc_namespace and module_rpc_namespace != self._name:
+                # Workers know their run namespace even if the public name is chosen after deployment.
+                self._rpc.serve_rpc(
+                    coordinator.rpcs["list_modules"], f"{module_rpc_namespace}/list_modules"
+                )
             self._published = True
 
     @classmethod
@@ -77,11 +84,12 @@ class CoordinatorRPC:
         coordinator: RPCInspectable,
         *,
         name: str | None = None,
+        module_rpc_namespace: str | None = None,
     ) -> CoordinatorRPC:
         """Publish ``coordinator`` under the selected RPC prefix."""
         service = cls.reserve(name or cls.NAME)
         try:
-            service.publish(coordinator)
+            service.publish(coordinator, module_rpc_namespace=module_rpc_namespace)
         except BaseException:
             service.stop()
             raise

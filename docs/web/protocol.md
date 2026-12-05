@@ -1,6 +1,6 @@
 # Wire protocol
 
-One protocol connects the bridge, the relay and the browser. It is defined once in [`web/shared/protocol.ts`](/web/shared/protocol.ts), mirrored in [`dimos/web/relay_bridge/protocol.py`](/dimos/web/relay_bridge/protocol.py), and pinned by golden fixtures in `web/shared/fixtures/` that both test suites check. The version is 8, and there is no compatibility mode: a client with another version gets `version_mismatch` and is closed. Nothing on this page is needed to use the cockpit or the SDK. It is for people changing the relay, the bridge or the SDK, and it records why the transport looks the way it does.
+One protocol connects the bridge, the relay and the browser. It is defined once in [`web/shared/protocol.ts`](/web/shared/protocol.ts), mirrored in [`dimos/web/relay_bridge/protocol.py`](/dimos/web/relay_bridge/protocol.py), and pinned by golden fixtures in `web/shared/fixtures/` that both test suites check. The version is 9, and there is no compatibility mode: a client with another version gets `version_mismatch` and is closed. Nothing on this page is needed to use the cockpit or the SDK. It is for people changing the relay, the bridge or the SDK, and it records why the transport looks the way it does.
 
 ## Framing
 
@@ -49,7 +49,7 @@ odom 7 b'payload'
 
 A robot connects to `/robot`, a viewer to `/viewer`. Both start with `hello`, which carries the protocol version and the role (and a token when the relay has an auth file). The relay answers `welcome` or an `error` and closes.
 
-The robot's `hello` also carries its `{id, name, model}` and its manifest. It is sent as an `@control` data frame on a one-shot bidirectional stream, and the bridge resends it until the relay's `welcome` datagram arrives. The relay then opens the carrier: one persistent reliable unidirectional stream to each registered robot. Everything else the relay says to the robot is a datagram (`welcome`, `error`, `pong`, `teleop_start {gen}`, `teleop_stop {gen}`, `twist`, `stop`). The carrier carries `subs {chs, n}` snapshots (the set of channels some viewer wants, numbered so a stale one is ignored) and the viewers' published values as tx data frames. Channel data from the robot is sent on one-shot bidirectional streams, one per frame, and the bridge's `pub_ack` and `pub_nack` are `@control` frames sent the same way, as are its `rtc_offer` and `rtc_stalled` (v7). The relay's `rtc_ice` and `rtc_answer` ride the carrier. The robot pings with datagrams.
+The robot's `hello` also carries its `{id, name, model}`, its manifest and `rpc {methods, local}`, the module RPCs it lets pages call. It is sent as an `@control` data frame on a one-shot bidirectional stream, and the bridge resends it until the relay's `welcome` datagram arrives. The relay then opens the carrier: one persistent reliable unidirectional stream to each registered robot. Everything else the relay says to the robot is a datagram (`welcome`, `error`, `pong`, `teleop_start {gen}`, `teleop_stop {gen}`, `twist`, `stop`). The carrier carries `subs {chs, n}` snapshots (the set of channels some viewer wants, numbered so a stale one is ignored) and the viewers' published values as tx data frames. Channel data from the robot is sent on one-shot bidirectional streams, one per frame, and the bridge's `pub_ack` and `pub_nack` are `@control` frames sent the same way, as are its `rtc_offer` and `rtc_stalled` (v7). The relay's `rtc_ice` and `rtc_answer` ride the carrier. The robot pings with datagrams.
 
 A viewer opens one bidirectional control stream and sends length-prefixed JSON on it:
 
@@ -65,13 +65,34 @@ A viewer opens one bidirectional control stream and sends length-prefixed JSON o
 | `pub {id, ch, data, clientTs?}` | `pub_ack {id, ch, relayTs, bridgeTs}`, or `error {code, message, requestId}` |
 | `rtc_offer {sdp}` (v7, after the relay's `rtc_ice {iceServers}`) | `rtc_answer {sdp}`. Every later pull arrives as a relay `rtc_offer {sdp, tracks, robotId}` that the viewer answers with `rtc_answer {sdp}`. See [WebRTC video](#webrtc-video) |
 
-Error codes: `hello_required`, `version_mismatch`, `role_mismatch`, `missing_robot_id`, `auth_failed`, `invalid_manifest`, `rtc_unavailable` (a track channel on a relay without `--rtc-file`), `hello_mismatch` (a repeated hello changed identity or manifest), `robot_id_conflict`, `invalid_control`, `control_too_large`, `carrier_failed`, `unknown_robot`, `unknown_channel`, `no_watch`, `teleop_held`, `duplicate_request`, `publish_too_large`, `not_publishable`, `pending_limit`, `rate_limited`, `publish_timeout`, `robot_disconnected`, `rtc_failed`, `rtc_session_gone`. `auth_failed` is terminal on both sides. An invalid message is dropped, and corrupt framing kills only its stream.
+Error codes: `hello_required`, `version_mismatch`, `role_mismatch`, `missing_robot_id`, `auth_failed`, `invalid_manifest`, `rtc_unavailable` (a track channel on a relay without `--rtc-file`), `hello_mismatch` (a repeated hello changed identity, manifest or RPC access), `robot_id_conflict`, `invalid_control`, `control_too_large`, `carrier_failed`, `rpc_write_failed`, `unknown_robot`, `unknown_channel`, `no_watch`, `teleop_held`, `duplicate_request`, `publish_too_large`, `not_publishable`, `pending_limit`, `rate_limited`, `publish_timeout`, `robot_disconnected`, `rtc_failed`, `rtc_session_gone`. `auth_failed` is terminal on both sides. An invalid message is dropped, and corrupt framing kills only its stream.
 
 ## Delivery modes
 
 A `latest` channel sends each frame on its own stream, so frames can arrive out of order and a slow viewer sees only the newest. Consumers keep the newest frame by `seq`. The relay resets streams older than 500 ms, and a reset in the middle of a frame drops a stale partial by design (workaround 12).
 
 A `reliable` channel uses one persistent, ordered stream per viewer and channel with frames packed back to back. The relay queues up to 64 frames or 16 MiB per viewer and channel (a lone frame over the byte cap still queues) and disconnects a viewer that overflows it.
+
+## Module RPC
+
+A page calls a module method with `session.call()` (the [Module RPC](/docs/web/rpc.md) page). A call and its result are data frames on the channel `@rpc`, on persistent streams that carry nothing else:
+
+| Leg | Stream | Frame meta |
+|---|---|---|
+| viewer to relay | one viewer-opened bidirectional stream that starts with the magic `DIMR`. The relay never writes on it | `{id, method, robot}` |
+| relay to robot | one relay-opened unidirectional stream per robot, below the carrier in send order | `{id: "<viewer>/<id>", method}` |
+| robot to relay | one robot-opened bidirectional stream, frame after frame | `{id: "<viewer>/<id>"}`, or `{id, outcome, code, message}` |
+| relay to viewer | one relay-opened unidirectional stream per viewer | the same with the viewer's own `id`, plus `robot` |
+
+No call opens a stream, so stream credit never limits the number of calls (workaround 11). The payload of a call is the CBOR of its arguments (a map of parameter names or a list), and the payload of a result is the CBOR of the return value. An error has an empty payload and an `outcome` of `rejected`, `failed` or `unknown`. A payload is at most `MAX_RPC_BODY_BYTES` (16 MiB).
+
+The relay keeps no state for a call. It checks that `robot` is the robot the viewer watches and that the method is in the robot's `hello.rpc.methods` (or, on a relay bound to loopback, that `hello.rpc.local` is set), then forwards the frame with the viewer's number put before the id. The robot's result returns under that id, and the relay routes it to that viewer and stamps the robot's id on it. The SDK takes a result only from the robot the call went to. A call the relay refuses gets its `rejected` result from the relay. When a robot leaves, the `robots` push tells each viewer, and the SDK ends that robot's calls as `unknown`.
+
+The bridge checks the method against its own declarations. Its coordinator serves `<module namespace>/list_modules` so the bridge can find instances in its run. The bridge sends one native request to the method, and the worker binds the arguments to the deployed method's annotations. The bridge returns the result, an error, or `unknown` after 120 s or when the module goes away. On Zenoh the bridge issues the query directly to prevent retries. The SDK runs the same 120 s timer for the page.
+
+The values are plain CBOR: null, booleans, integers, floats, text, byte strings, arrays and maps with text keys. A numeric array is a byte string under an RFC 8746 tag, little endian (69 to 71 for `uint16` to `uint64`, 72 and 77 to 79 for `int8` to `int64`, 85 and 86 for `float32` and `float64`), and `uint8` data is a plain byte string. Every other tag is refused on both sides, as are indefinite lengths. Neither side ever reads a type name from a payload. [`rpc_codec.py`](/dimos/web/relay_bridge/rpc_codec.py#L85) and [`rpc.ts`](/web/sdk/src/rpc.ts#L10) are the two codecs.
+
+The relay queues up to 64 MiB of calls per robot and rejects further calls as `busy`. It disconnects a viewer whose result queue exceeds 1024 frames or 64 MiB. The bridge serves 256 calls at once. It closes the relay connection if a result would put its unacknowledged result bytes over 64 MiB.
 
 ## Topic sources (v8)
 
@@ -81,7 +102,7 @@ relay rejects provider hellos with `topics_disabled` and answers every viewer
 topic operation with `topic_read_denied` or `topic_write_denied`.
 
 A standalone provider connects to `/robot` with
-`hello {v:8, role:"robot", token?, topicSource, topicsVersion:1, topicCapabilities}`.
+`hello {v:9, role:"robot", token?, topicSource, topicsVersion:1, topicCapabilities}`.
 The optional capabilities contain `read`, `write`, up to 16 fixed `profiles`
 and `profileOptions`, the settings each profile takes as
 `{kind, min?, max?, values?, default?}` with the profile value as the default
@@ -278,6 +299,8 @@ The transport is deliberately asymmetric. The numbered workarounds below explain
 | robot to relay | rtc_offer, rtc_stalled (v7) | `@control` data frame on a one-shot bidirectional stream, like hello |
 | relay to robot | rtc_ice, rtc_answer (v7) | `@control` frames on the carrier |
 | viewer and relay | rtc_ice, rtc_offer, rtc_answer (v7) | the viewer's control stream (the SFU carries the media itself) |
+| viewer to relay to robot | module RPC calls | a persistent `DIMR` bidirectional stream, then a persistent relay-opened unidirectional stream |
+| robot to relay to viewer | module RPC results | a persistent robot-opened bidirectional stream, then a persistent relay-opened unidirectional stream |
 
 Relay-opened unidirectional streams are the proven direction on both legs. Deno's server-to-client unidirectional delivery works to browsers, to Deno's own client and to aioquic alike. Only client-to-Deno-server unidirectional receive is broken (workaround 1).
 
@@ -389,12 +412,13 @@ cd web
 deno run --allow-write=shared/fixtures shared/fixtures/gen.ts
 ```
 
-Three files pin Python encoder output and are generated from Python. `costmap_frames.json` and `voxel_frames.json` hold the zlib bytes of the costmap and voxel encoders, and `lcm_frames.json` holds `lcm_encode()` bytes plus the exported schemas:
+Four files pin Python encoder output and are generated from Python. `costmap_frames.json` and `voxel_frames.json` hold the zlib bytes of the costmap and voxel encoders, `lcm_frames.json` holds `lcm_encode()` bytes plus the exported schemas, and `rpc_values.json` holds module RPC values with their CBOR bytes:
 
 ```bash
 uv run python -m dimos.web.relay_bridge.gen_costmap_fixtures
 uv run python -m dimos.web.relay_bridge.gen_voxel_fixtures
 uv run python -m dimos.web.relay_bridge.gen_lcm_fixtures
+uv run python -m dimos.web.relay_bridge.gen_rpc_fixtures
 ```
 
 `deno test`, vitest and pytest all read them. A wire change regenerates them on both sides in the same commit.
