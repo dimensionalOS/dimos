@@ -564,6 +564,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-hardware-loader"
+version = "0.1.0"
+source = "git+https://github.com/dimensionalOS/dimos?rev=c0f8fd68813f84af0480d663e3e0606e4b4ff7cc#c0f8fd68813f84af0480d663e3e0606e4b4ff7cc"
+dependencies = [
+ "dimos-module",
+ "dimos-usd",
+ "lcm-msgs",
+ "nalgebra",
+ "openusd",
+ "openusd-schemas",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "dimos-lcm"
 version = "0.1.0"
 source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
@@ -577,6 +595,7 @@ dependencies = [
 name = "dimos-livox"
 version = "0.1.0"
 dependencies = [
+ "dimos-hardware-loader",
  "dimos-module",
  "lcm-msgs",
  "livox-wire",
@@ -593,19 +612,16 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=d039730fabc3fcbaa46d53730b6a720f0b25e97c#d039730fabc3fcbaa46d53730b6a720f0b25e97c"
+source = "git+https://github.com/dimensionalOS/dimos?rev=c0f8fd68813f84af0480d663e3e0606e4b4ff7cc#c0f8fd68813f84af0480d663e3e0606e4b4ff7cc"
 dependencies = [
  "async-channel",
  "dimos-lcm",
  "dimos-module-macros",
  "lcm-msgs",
  "nalgebra",
- "openusd",
- "openusd-schemas",
  "rayon",
  "serde",
  "serde_json",
- "sha2",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -617,11 +633,19 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=d039730fabc3fcbaa46d53730b6a720f0b25e97c#d039730fabc3fcbaa46d53730b6a720f0b25e97c"
+source = "git+https://github.com/dimensionalOS/dimos?rev=c0f8fd68813f84af0480d663e3e0606e4b4ff7cc#c0f8fd68813f84af0480d663e3e0606e4b4ff7cc"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.5",
+]
+
+[[package]]
+name = "dimos-usd"
+version = "0.1.0"
+source = "git+https://github.com/dimensionalOS/dimos?rev=c0f8fd68813f84af0480d663e3e0606e4b4ff7cc#c0f8fd68813f84af0480d663e3e0606e4b4ff7cc"
+dependencies = [
+ "openusd",
 ]
 
 [[package]]
