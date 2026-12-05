@@ -15,6 +15,7 @@
 import ast
 from collections.abc import Iterable, Iterator
 
+from dimos.codebase_checks.import_paths import is_type_checking
 from dimos.constants import DIMOS_PROJECT_ROOT
 
 DIMOS_DIR = DIMOS_PROJECT_ROOT / "dimos"
@@ -24,15 +25,6 @@ DIMOS_DIR = DIMOS_PROJECT_ROOT / "dimos"
 # processes that never touch it. Import them inside the function/method that
 # uses them (or under `if TYPE_CHECKING:` for annotations only).
 HEAVY_MODULES = ("cv2", "open3d", "rerun")
-
-
-def _is_type_checking(test: ast.expr) -> bool:
-    """True for the guard of `if TYPE_CHECKING:` / `if typing.TYPE_CHECKING:`."""
-    if isinstance(test, ast.Name):
-        return test.id == "TYPE_CHECKING"
-    if isinstance(test, ast.Attribute):
-        return test.attr == "TYPE_CHECKING"
-    return False
 
 
 def _iter_eager_nodes(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
@@ -45,7 +37,7 @@ def _iter_eager_nodes(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
     for node in nodes:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             continue
-        if isinstance(node, ast.If) and _is_type_checking(node.test):
+        if isinstance(node, ast.If) and is_type_checking(node.test):
             yield from _iter_eager_nodes(node.orelse)
             continue
         yield node
