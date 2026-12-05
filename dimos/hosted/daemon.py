@@ -122,8 +122,11 @@ class HostDaemon:
         from dimos.protocol.rpc.zenohrpc import ZenohRPC
 
         # connect_timeout 0: zenoh dials the connect routers itself, before and after any loss.
+        # domain "": the Host control plane is shared across all runs (matching dimos/hosts/*/live),
+        # unaffected by any ZENOH_DOMAIN in the Host's environment.
         rpc = ZenohRPC(
             session_pool=self._pool,
+            domain="",
             mode="router",
             listen=self.listen,
             connect=self.connect,
