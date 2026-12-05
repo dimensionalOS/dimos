@@ -239,7 +239,7 @@ def _mid360_launch(config: Mid360Config, prefix: str) -> dict[str, object]:
     """The launch line Mid360's wrapper sends at the top level, every port on a topic under ``prefix``."""
     frames = hardware_frame_ids(config.usd, config.tf_frames_local, "", Mid360.mounts)
     return {
-        "kind": "hardware",
+        "traits": ["tf", "hardware"],
         "topics": {
             "lidar": f"{prefix}_lidar#sensor_msgs.PointCloud2",
             "imu": f"{prefix}_imu#sensor_msgs.Imu",
