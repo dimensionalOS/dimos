@@ -137,7 +137,7 @@ reaches every fragment.
 
 ## Isolation and lifetime
 
-Every stream of a run lives under `dimos-domains/<run id>/`, so runs sharing a network never
+Every stream and RPC of a run lives under `dimos-domains/<run id>/`, so runs sharing a network never
 cross. The same isolation is available to any run with `--zenoh-domain <name>`.
 
 Fragments stop when the blueprint root exits. If the blueprint root dies or drops off the network,

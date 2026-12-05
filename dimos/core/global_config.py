@@ -34,6 +34,9 @@ ZenohMode: TypeAlias = Literal["peer", "client", "router"]
 # process can hold, so it is pinned on the one session that owns that port.
 ZenohProcessMode: TypeAlias = Literal["peer", "client"]
 
+# Every zenoh domain is a single key expression segment (no slashes or wildcards).
+ZENOH_DOMAIN_PATTERN = r"^[A-Za-z0-9_.-]*$"
+
 # pytest exports PYTEST_VERSION to the whole process tree. Tests must not pick up
 # a developer's .env (ROBOT_IP, SIMULATION, ...); dimos/conftest.py exports the
 # LLM API keys itself.
@@ -80,8 +83,8 @@ class GlobalConfig(BaseSettings):
     zenoh_shm: bool = True
     # Off: share a zenoh bus with a stack that already owns the Coordinator name.
     serve_coordinator_rpc: bool = True
-    # Isolates this run's zenoh streams under dimos-domains/<name>/; a hosted run pins its run id.
-    zenoh_domain: str = Field(default="", pattern=r"^[A-Za-z0-9_.-]*$")
+    # Isolates this run's zenoh streams and RPCs under dimos-domains/<name>/; a hosted run pins its run id.
+    zenoh_domain: str = Field(default="", pattern=ZENOH_DOMAIN_PATTERN)
     # rerun is the `visualization` extra; without it there is no viewer
     viewer: ViewerBackend = "rerun" if importlib.util.find_spec("rerun") else "none"
     n_workers: int = 2
