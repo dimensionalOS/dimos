@@ -12,18 +12,27 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What a `hardware` kind module does with its USD, as Python's HardwareModule does: its tf frames and edges, the skeleton check, and the files it provides.
+//! A `kind = hardware` module's work besides its own, as Python's HardwareModule does: its USD's tf frames and edges, the skeleton check and the files it provides ([`kind_runtime`]), and fetching other hardware's USDs over a transport ([`HardwareUsds`]).
+
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 mod assets;
+pub mod fetch;
 mod files;
 mod joints;
 mod model;
+mod runtime;
 mod skeleton;
+pub mod wire;
 
-pub use assets::{asset_hash, files_version, is_url};
-pub(crate) use assets::{named_assets, normpath, rename_assets};
+pub use assets::{asset_hash, files_version};
+pub use fetch::{
+    check_namespace, frame_namespaces, Added, Composed, FetchError, HardwareUsds, Options, Waiting,
+};
 pub use files::{HardwareFiles, FILES};
 pub use model::{Hardware, HardwareUsd, TfEdge};
+pub use runtime::kind_runtime;
+pub use wire::HardwareFileChannels;
 
 use std::fmt;
 

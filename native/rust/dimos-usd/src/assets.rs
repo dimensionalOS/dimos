@@ -12,19 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The files a layer names, renaming them, and the sha256 a prim declares for them (usd_utils/assets.py).
+//! The asset paths a layer states: finding, renaming and resolving them, as dimos's usd_utils does.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use openusd::sdf::{self, AbstractData, Data};
 use openusd::vt;
-use sha2::{Digest, Sha256};
 
-use super::{error, failed, Result};
-use crate::usd::layers;
-
-const HASH_ALGORITHM: &str = "sha256";
+use crate::layers;
 
 /// Whether `asset` is a URL (`omniverse://...`), which is not a file here: `^[A-Za-z][A-Za-z0-9+.-]+:/`.
 pub fn is_url(asset: &str) -> bool {
@@ -41,27 +36,8 @@ pub fn is_url(asset: &str) -> bool {
         && rest.starts_with('/')
 }
 
-/// `sha256:<hex>` of `data`, as a prim's assetInfo version names a file.
-pub fn asset_hash(data: &[u8]) -> String {
-    let digest = Sha256::digest(data);
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{HASH_ALGORITHM}:{hex}")
-}
-
-/// The assetInfo version of a prim naming these files (path -> `sha256:<hex>`): `sha256:` then each hex digest, ordered by path, joined by ':'.
-pub fn files_version(file_hashes: &BTreeMap<String, String>) -> Result<String> {
-    if file_hashes.is_empty() {
-        return Err(error("a prim naming no files has no version to declare"));
-    }
-    let digests: Vec<&str> = file_hashes
-        .values()
-        .map(|hash| hash.split_once(':').map_or("", |(_, hex)| hex))
-        .collect();
-    Ok(format!("{HASH_ALGORITHM}:{}", digests.join(":")))
-}
-
 /// `path` with `.`, `..` and repeated separators folded away, as Python's `os.path.normpath` does.
-pub(crate) fn normpath(path: &str) -> String {
+pub fn normpath(path: &str) -> String {
     let absolute = path.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
@@ -83,7 +59,7 @@ pub(crate) fn normpath(path: &str) -> String {
 }
 
 /// Where a layer in `anchor` finds `asset`, as USD's default resolver says: a search path (no `./` or `../`) only when the file is there, else as written.
-pub(crate) fn resolve_asset(anchor: Option<&Path>, asset: &str) -> String {
+pub fn resolve_asset(anchor: Option<&Path>, asset: &str) -> String {
     if asset.is_empty() || is_url(asset) || Path::new(asset).is_absolute() {
         return asset.to_string();
     }
@@ -99,10 +75,10 @@ pub(crate) fn resolve_asset(anchor: Option<&Path>, asset: &str) -> String {
 }
 
 /// Offer every asset path `data` states (sublayers, references, payloads, asset values, dictionaries) to `rename`, writing back what it returns; true when any changed.
-pub(crate) fn rename_assets(
+pub fn rename_assets(
     data: &mut Data,
     rename: &mut dyn FnMut(&str) -> Option<String>,
-) -> std::result::Result<bool, String> {
+) -> Result<bool, String> {
     let mut changed = false;
     for path in data.spec_paths() {
         let fields = data
@@ -133,7 +109,7 @@ pub(crate) fn rename_assets(
 }
 
 /// Every asset path `data` states, as written, URLs and empty ones left out.
-pub(crate) fn named_assets(data: &dyn AbstractData) -> std::result::Result<Vec<String>, String> {
+pub fn named_assets(data: &dyn AbstractData) -> Result<Vec<String>, String> {
     let mut named = Vec::new();
     let mut copy =
         Data::from_abstract(data).map_err(|cause| format!("copying the layer: {cause}"))?;
@@ -146,7 +122,7 @@ pub(crate) fn named_assets(data: &dyn AbstractData) -> std::result::Result<Vec<S
 }
 
 /// The files one prim spec needs, as it names them: its listed references and payloads, its assetInfo identifier and its asset-valued attributes.
-pub(crate) fn spec_asset_paths(data: &dyn AbstractData, prim: &sdf::Path) -> Result<Vec<String>> {
+pub fn spec_asset_paths(data: &dyn AbstractData, prim: &sdf::Path) -> Result<Vec<String>, String> {
     let mut named = Vec::new();
     if let Some(vt::Value::ReferenceListOp(op)) = layers::field(data, prim, "references")? {
         named.extend(listed(&op).map(|reference| reference.asset_path.clone()));
@@ -166,7 +142,7 @@ pub(crate) fn spec_asset_paths(data: &dyn AbstractData, prim: &sdf::Path) -> Res
     for name in properties {
         let attribute = prim
             .append_property(name.as_str())
-            .map_err(failed("naming a prim's attribute"))?;
+            .map_err(|cause| format!("naming a prim's attribute: {cause}"))?;
         let asset_typed = matches!(
             layers::field(data, &attribute, "typeName")?,
             Some(vt::Value::Token(type_name)) if matches!(type_name.as_str(), "asset" | "asset[]")

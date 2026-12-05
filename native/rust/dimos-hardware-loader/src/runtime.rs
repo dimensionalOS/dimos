@@ -14,6 +14,7 @@
 
 //! What every `kind = hardware` module does besides its own work, as Python's HardwareModule does on start.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
@@ -25,16 +26,17 @@ use serde::Deserialize;
 use tokio::task::JoinHandle;
 use tracing::{error, warn};
 
-use crate::module::{Builder, Input, Output};
-use crate::tf::{Tf, Transform};
-use crate::time::now_secs;
-use crate::usd::hardware::{Hardware, HardwareFiles, HardwareUsd, TfEdge};
-use crate::usd::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
+use dimos_module::tf::{Tf, Transform};
+use dimos_module::time::now_secs;
+use dimos_module::{Builder, Input, KindRuntime, KindStart, Output};
+
+use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
+use crate::{Hardware, HardwareFiles, HardwareUsd, TfEdge};
 
 /// The launch's `hardware` section: the USD and how it is published and checked.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct HardwareLaunch {
+struct HardwareLaunch {
     usd: String,
     asset_root: Option<PathBuf>,
     usd_hashes: BTreeMap<String, String>,
@@ -46,8 +48,29 @@ pub(crate) struct HardwareLaunch {
     mounts: Vec<(String, String)>,
 }
 
+/// The `kind_runtime` `#[module(kind = hardware)]` gives a module: its launch's `hardware` section, read before anything starts.
+pub fn kind_runtime(launch: &serde_json::Value) -> io::Result<Option<Box<dyn KindRuntime>>> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let section = launch.get("hardware").ok_or_else(|| {
+        invalid("a hardware module's launch has no 'hardware' section".to_string())
+    })?;
+    let launch: HardwareLaunch = serde_json::from_value(section.clone())
+        .map_err(|e| invalid(format!("bad 'hardware' section: {e}")))?;
+    Ok(Some(Box::new(launch)))
+}
+
+impl KindRuntime for HardwareLaunch {
+    fn claim(self: Box<Self>, builder: &mut Builder) -> KindStart {
+        let ports = HardwarePorts::claim(builder);
+        Box::pin(async move {
+            let running = start(*self, ports).await?;
+            Ok(Box::new(running) as Box<dyn Any + Send>)
+        })
+    }
+}
+
 /// The ports Python's HardwareModule declares, claimed for the library so the module's own struct does not name them.
-pub(crate) struct HardwarePorts {
+struct HardwarePorts {
     tf: Tf,
     tf_static: Output<lcm_msgs::tf2_msgs::TFMessage>,
     request: Input<String>,
@@ -55,7 +78,7 @@ pub(crate) struct HardwarePorts {
 }
 
 impl HardwarePorts {
-    pub(crate) fn claim(builder: &mut Builder) -> Self {
+    fn claim(builder: &mut Builder) -> Self {
         Self {
             tf: builder.tf(),
             tf_static: builder.output("tf_static", encode_tf),
@@ -66,7 +89,7 @@ impl HardwarePorts {
 }
 
 /// The running hardware work; dropping it stops all of it, as Python's stop does.
-pub(crate) struct HardwareRunning {
+struct HardwareRunning {
     tasks: Vec<JoinHandle<()>>,
     // Held until teardown: dropping an output ends its publish worker, which stops the whole module.
     _tf: Tf,
@@ -82,10 +105,7 @@ impl Drop for HardwareRunning {
 }
 
 /// Publish the static edges (once on tf_static, then on tf at static_tf_rate_hz), and serve the files once the skeleton check passes.
-pub(crate) async fn start(
-    launch: HardwareLaunch,
-    ports: HardwarePorts,
-) -> io::Result<HardwareRunning> {
+async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<HardwareRunning> {
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
     let hardware = {
         let launch = launch.clone();
@@ -120,7 +140,7 @@ pub(crate) async fn start(
         let stamped = stamp(&static_edges, now_secs());
         tf_static
             .publish(&lcm_msgs::tf2_msgs::TFMessage {
-                transforms: stamped.iter().map(crate::tf::to_stamped).collect(),
+                transforms: stamped.iter().map(dimos_module::tf::to_stamped).collect(),
             })
             .await?;
         if launch.static_tf_rate_hz > 0.0 {
@@ -162,7 +182,7 @@ async fn provide_files(
     let files: Arc<std::sync::OnceLock<HardwareFiles>> = Arc::default();
     let build = {
         let files = Arc::clone(&files);
-        tokio::task::spawn_blocking(move || -> Result<(), String> {
+        tokio::task::spawn_blocking(move || -> Result<(String, Vec<u8>), String> {
             if check_usd_skeleton {
                 let problems = hardware.skeleton_problems().map_err(|e| e.to_string())?;
                 if !problems.is_empty() {
@@ -173,22 +193,23 @@ async fn provide_files(
                 }
             }
             let built = hardware.files().map_err(|e| e.to_string())?;
+            let (uri, data) = built.announcement();
+            let announcement = (uri.to_string(), data.to_vec());
             files
                 .set(built)
-                .map_err(|_| "the hardware files were built twice".to_string())
+                .map_err(|_| "the hardware files were built twice".to_string())?;
+            Ok(announcement)
         })
     };
     let announce = {
         let response = response.clone();
-        let files = Arc::clone(&files);
         async move {
             match build.await {
-                Ok(Ok(())) => {
-                    let (uri, data) = files.get().expect("set by the build").announcement();
+                Ok(Ok((uri, data))) => {
                     let file = File {
                         ts: now_secs(),
-                        uri: uri.to_string(),
-                        data: data.to_vec(),
+                        uri,
+                        data,
                     };
                     if let Err(e) = response.publish(&file).await {
                         warn!(error = %e, "could not announce root.usda");

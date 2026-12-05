@@ -16,8 +16,6 @@
 
 use std::mem::size_of;
 
-use lcm_msgs::sensor_msgs::PointField as LcmPointField;
-
 use super::{Error, PosedBody};
 
 /// One field of a point (sensor_msgs/PointField).
@@ -31,16 +29,16 @@ pub struct PointField {
     pub count: u32,
 }
 
-// The datatype codes are sensor_msgs/PointField's, as the lcm message defines them.
+// The datatype codes are sensor_msgs/PointField's.
 impl PointField {
-    pub const INT8: u8 = LcmPointField::INT8 as u8;
-    pub const UINT8: u8 = LcmPointField::UINT8 as u8;
-    pub const INT16: u8 = LcmPointField::INT16 as u8;
-    pub const UINT16: u8 = LcmPointField::UINT16 as u8;
-    pub const INT32: u8 = LcmPointField::INT32 as u8;
-    pub const UINT32: u8 = LcmPointField::UINT32 as u8;
-    pub const FLOAT32: u8 = LcmPointField::FLOAT32 as u8;
-    pub const FLOAT64: u8 = LcmPointField::FLOAT64 as u8;
+    pub const INT8: u8 = 1;
+    pub const UINT8: u8 = 2;
+    pub const INT16: u8 = 3;
+    pub const UINT16: u8 = 4;
+    pub const INT32: u8 = 5;
+    pub const UINT32: u8 = 6;
+    pub const FLOAT32: u8 = 7;
+    pub const FLOAT64: u8 = 8;
 }
 
 // An xyz point is three float32s, packed.

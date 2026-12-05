@@ -23,8 +23,8 @@ use openusd::sdf::{
 };
 use openusd::{tf, vt};
 
-use crate::usd::hardware::{is_url, named_assets, normpath, rename_assets};
-use crate::usd::ComposeError;
+use crate::assets::{is_url, named_assets, normpath, rename_assets};
+use crate::ComposeError;
 
 /// The applied schema a HardwareModule's top prim carries, naming its tf frames.
 pub const FRAMES_API: &str = "DimosFramesAPI";
@@ -85,11 +85,7 @@ pub fn namespace_path(namespace: &str) -> Result<Path, ComposeError> {
 }
 
 /// The value of `name` authored on the spec at `at`, None where nothing is authored; a failed read is an error.
-pub(crate) fn field(
-    data: &dyn AbstractData,
-    at: &Path,
-    name: &str,
-) -> Result<Option<vt::Value>, String> {
+pub fn field(data: &dyn AbstractData, at: &Path, name: &str) -> Result<Option<vt::Value>, String> {
     data.try_field(at, name)
         .map(|value| value.map(|value| value.into_owned()))
         .map_err(|error| format!("reading {name} of {at}: {error}"))

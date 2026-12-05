@@ -20,11 +20,12 @@ use std::path::{Path, PathBuf};
 use openusd::sdf::{self, AbstractData, Data};
 use openusd::{tf, vt};
 
-use super::assets::{is_url, named_assets, normpath, rename_assets, resolve_asset};
+use dimos_usd::assets::{is_url, named_assets, normpath, rename_assets, resolve_asset};
+use dimos_usd::layers::{self, FRAMES_API};
+
 use super::model::HardwareUsd;
 use super::{error, failed, Result, LFS_POINTER};
-use crate::usd::layers::{self, FRAMES_API};
-use crate::usd::wire::HARDWARE_USD;
+use crate::wire::HARDWARE_USD;
 
 /// The folder every other provided file is named under, so none can be named root.usda.
 pub const FILES: &str = "files";

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Microseconds per cloud around the M20 at its default joint pose, in both modes. Run: `cargo run --release --features usd --example usd_mask_bench -- <points> <rounds> <warmup_rounds> <padding_m> <near_m> <far_m>` (e.g. `20000 500 50 0.02 1 10`)
+//! Microseconds per cloud around the M20 at its default joint pose, in both modes. Run: `cargo run --release --example usd_mask_bench -- <points> <rounds> <warmup_rounds> <padding_m> <near_m> <far_m>` (e.g. `20000 500 50 0.02 1 10`)
 
 #[path = "../tests/common/fixtures.rs"]
 mod fixtures;
@@ -21,9 +21,7 @@ use std::hint::black_box;
 use std::sync::LazyLock;
 use std::time::Instant;
 
-use dimos_module::usd::mask::{
-    cloud_labels, mask_cloud, Body, Mode, Options, PointCloud, Transform,
-};
+use usd_body_mask::{cloud_labels, mask_cloud, Body, Mode, Options, PointCloud, Transform};
 
 static M20: LazyLock<String> = LazyLock::new(|| fixture("usd/m20.usda"));
 

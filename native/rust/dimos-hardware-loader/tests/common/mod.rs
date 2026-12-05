@@ -14,7 +14,7 @@
 
 //! What the tests share: a hardware USD served as a HardwareModule would, standing in for one.
 
-use dimos_module::usd::{layers, ComposeError};
+use dimos_usd::{layers, ComposeError};
 
 /// A raw hardware USD as a HardwareModule serves it (hardware_module.py `_hardware_files`): frame names for its `mounts` (`(prim path without '/', mount name)`, the mount's tf frame being `<namespace>/<mount name>`) on its default prim, then every root prim under `/<namespace>`.
 pub fn served_usd(

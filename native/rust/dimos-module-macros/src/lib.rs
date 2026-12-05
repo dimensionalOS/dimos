@@ -309,6 +309,18 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             ));
         }
     }
+    // A hardware module's runtime (static tf, files) lives in dimos-hardware-loader, which the module's crate depends on.
+    let kind_runtime_impl = (kind_name == "hardware").then(|| {
+        quote! {
+            fn kind_runtime(
+                launch: &::dimos_module::serde_json::Value,
+            ) -> ::std::io::Result<
+                ::core::option::Option<::std::boxed::Box<dyn ::dimos_module::KindRuntime>>,
+            > {
+                ::dimos_hardware_loader::kind_runtime(launch)
+            }
+        }
+    });
     let kind_variant = match kind_name.as_str() {
         "tf" => quote!(Tf),
         "hardware" => quote!(Hardware),
@@ -410,6 +422,8 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             type Config = #config_type;
 
             const KIND: ::dimos_module::ModuleKind = ::dimos_module::ModuleKind::#kind_variant;
+
+            #kind_runtime_impl
 
             fn build(
                 builder: &mut ::dimos_module::Builder,

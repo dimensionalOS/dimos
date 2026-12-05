@@ -107,10 +107,12 @@ fn frame_name(prim: &usd::Prim) -> Result<String> {
 
 /// `name`, else the first of `name_2`, `name_3`... not taken, which it then takes.
 fn unused_name(name: &str, taken: &mut BTreeSet<String>) -> String {
-    let chosen = std::iter::once(name.to_string())
-        .chain((2..).map(|n| format!("{name}_{n}")))
-        .find(|candidate| !taken.contains(candidate))
-        .expect("an unbounded sequence of names has one not taken");
+    let mut chosen = name.to_string();
+    let mut n = 2;
+    while taken.contains(&chosen) {
+        chosen = format!("{name}_{n}");
+        n += 1;
+    }
     taken.insert(chosen.clone());
     chosen
 }

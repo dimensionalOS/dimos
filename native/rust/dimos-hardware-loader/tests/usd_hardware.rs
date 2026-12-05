@@ -20,7 +20,7 @@ mod fixtures;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use dimos_module::usd::hardware::{Hardware, HardwareUsd, TfEdge};
+use dimos_hardware_loader::{Hardware, HardwareUsd, TfEdge};
 use openusd::sdf;
 use serde_json::Value;
 

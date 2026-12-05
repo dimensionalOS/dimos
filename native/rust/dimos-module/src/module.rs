@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Debug;
+use std::future::Future;
 use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, watch};
@@ -232,45 +235,6 @@ fn parse_kind<M: Module>(json: &serde_json::Value) -> io::Result<Option<crate::t
         .map_err(|e| invalid(format!("bad 'tf' section: {e}")))
 }
 
-#[cfg(feature = "usd")]
-type HardwareLaunch = crate::hardware::HardwareLaunch;
-#[cfg(not(feature = "usd"))]
-type HardwareLaunch = std::convert::Infallible;
-
-/// A hardware module's `hardware` section; only the `usd` feature can read its USD.
-#[cfg(feature = "usd")]
-fn parse_hardware<M: Module>(json: &serde_json::Value) -> io::Result<Option<HardwareLaunch>> {
-    if M::KIND != ModuleKind::Hardware {
-        return Ok(None);
-    }
-    let section = json.get("hardware").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a hardware module's launch has no 'hardware' section",
-        )
-    })?;
-    serde_json::from_value(section.clone())
-        .map(Some)
-        .map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("bad 'hardware' section: {e}"),
-            )
-        })
-}
-
-/// Without the `usd` feature a hardware module cannot start, so its section is never read.
-#[cfg(not(feature = "usd"))]
-fn parse_hardware<M: Module>(_json: &serde_json::Value) -> io::Result<Option<HardwareLaunch>> {
-    if M::KIND != ModuleKind::Hardware {
-        return Ok(None);
-    }
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "a kind = hardware module needs dimos-module's `usd` feature",
-    ))
-}
-
 fn object_keys(value: &serde_json::Value) -> BTreeSet<String> {
     value
         .as_object()
@@ -370,6 +334,17 @@ pub trait Module: Sized + Send + 'static {
 
     fn build(builder: &mut Builder, config: Self::Config) -> Self;
 
+    /// The work its kind runs besides the module, read from the launch line; `#[module(kind = hardware)]` takes it from dimos-hardware-loader.
+    fn kind_runtime(_launch: &serde_json::Value) -> io::Result<Option<Box<dyn KindRuntime>>> {
+        if Self::KIND == ModuleKind::Hardware {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a kind = hardware module runs dimos-hardware-loader's runtime, which #[derive(Module)] supplies",
+            ));
+        }
+        Ok(None)
+    }
+
     fn setup(&mut self) -> impl std::future::Future<Output = ()> + Send {
         async {}
     }
@@ -392,6 +367,15 @@ pub enum ModuleKind {
     /// Also a `HardwareModule`: a tf module that publishes its own hardware description.
     Hardware,
 }
+
+/// What a module kind runs besides the module itself (a hardware module's static tf and files), implemented by the crate that provides the kind.
+pub trait KindRuntime: Send {
+    /// Claim the kind's own ports after the module's; the returned future starts its work once the transport is wired.
+    fn claim(self: Box<Self>, builder: &mut Builder) -> KindStart;
+}
+
+/// Starts a kind's work; dropping what it yields stops that work.
+pub type KindStart = Pin<Box<dyn Future<Output = io::Result<Box<dyn Any + Send>>> + Send>>;
 
 pub struct Builder {
     topics: HashMap<String, String>,
@@ -423,22 +407,6 @@ impl Builder {
     /// A handle to the transport this module runs on, usable from `setup` on.
     pub fn transport(&self) -> ModuleTransport {
         self.transport.clone()
-    }
-
-    /// A USD fetcher for `base_namespace` and below on the module's own transport (no second session); add namespaces from `setup` on.
-    #[cfg(feature = "usd")]
-    pub fn hardware_usds(
-        &self,
-        channels: crate::usd::HardwareFileChannels,
-        base_namespace: &str,
-        options: crate::usd::Options,
-    ) -> Result<crate::usd::HardwareUsds<ModuleTransport>, crate::usd::FetchError> {
-        crate::usd::HardwareUsds::new(
-            Arc::new(self.transport()),
-            channels,
-            base_namespace,
-            options,
-        )
     }
 
     /// The module's frame ids by role. `#[frames]` calls this.
@@ -677,7 +645,7 @@ async fn run_module_core<M, T>(
     topics: HashMap<String, String>,
     config: M::Config,
     tf_decl: Option<crate::tf::TfDecl>,
-    hardware: Option<HardwareLaunch>,
+    kind: Option<Box<dyn KindRuntime>>,
     mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()>
 where
@@ -688,27 +656,18 @@ where
     builder.tf_decl = tf_decl;
     let mut module = M::build(&mut builder, config);
     builder.transport.connect(Arc::clone(&transport));
-    #[cfg(feature = "usd")]
-    let hardware_ports = hardware
-        .as_ref()
-        .map(|_| crate::hardware::HardwarePorts::claim(&mut builder));
+    let kind_start = kind.map(|kind| kind.claim(&mut builder));
     builder.enforce_topics_match_ports()?;
 
     subscribe_routes(transport.as_ref(), builder.routes).await?;
     // Kept alive until teardown so the subscriptions stay live.
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
 
-    // A hardware module publishes its static tf and serves its files from here until teardown.
-    #[cfg(feature = "usd")]
-    let hardware_running = match (hardware, hardware_ports) {
-        (Some(launch), Some(ports)) => Some(crate::hardware::start(launch, ports).await?),
-        _ => None,
+    // The kind's work (a hardware module's static tf and files) runs from here until teardown.
+    let kind_running = match kind_start {
+        Some(start) => Some(start.await?),
+        None => None,
     };
-    // Without the usd feature the launch is never Some: parse_hardware refuses it.
-    #[cfg(not(feature = "usd"))]
-    if let Some(never) = hardware {
-        match never {}
-    }
 
     module.setup().await;
 
@@ -720,8 +679,7 @@ where
     };
 
     module.teardown().await;
-    #[cfg(feature = "usd")]
-    drop(hardware_running);
+    drop(kind_running);
 
     // if the result was an error, handle it here
     if let Some((name, res)) = failure {
@@ -751,22 +709,34 @@ where
     M: Module,
     T: Transport,
 {
-    let (topics, config) = parse_config_value::<M::Config>(&json)?;
-    validate_config(&config)?;
-    let tf_decl = parse_kind::<M>(&json)?;
-    let hardware = parse_hardware::<M>(&json)?;
-    transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
-
-    log_wiring(&exe_name(), &topics, &config);
-
     let (tx, rx) = watch::channel(false);
     tokio::spawn(async move {
         if shutdown_signal().await.is_ok() {
             let _ = tx.send(true);
         }
     });
+    run_until::<M, T>(Arc::new(transport), json, rx).await
+}
 
-    run_module_core::<M, T>(Arc::new(transport), topics, config, tf_decl, hardware, rx).await
+/// Run module `M` from its launch line on an open transport until it finishes or `shutdown` flips (`run` flips it on a signal).
+pub async fn run_until<M, T>(
+    transport: Arc<T>,
+    json: serde_json::Value,
+    shutdown: watch::Receiver<bool>,
+) -> io::Result<()>
+where
+    M: Module,
+    T: Transport,
+{
+    let (topics, config) = parse_config_value::<M::Config>(&json)?;
+    validate_config(&config)?;
+    let tf_decl = parse_kind::<M>(&json)?;
+    let kind = M::kind_runtime(&json)?;
+    transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
+
+    log_wiring(&exe_name(), &topics, &config);
+
+    run_module_core::<M, T>(transport, topics, config, tf_decl, kind, shutdown).await
 }
 
 #[cfg(unix)]
@@ -1638,312 +1608,6 @@ mod tests {
             odom.tf.publish(&[body]).await.expect("declared");
             let stray = Transform::new("world", "go2/lidar", 1.0, nalgebra::Isometry3::identity());
             assert!(odom.tf.publish(&[stray]).await.is_err());
-        }
-    }
-
-    // Drives a kind = hardware module's library work end to end: tf_static, the republisher, and the files.
-    #[cfg(feature = "usd")]
-    mod hardware_kind {
-        use super::*;
-
-        const CAMERA_USD: &str = r#"#usda 1.0
-(defaultPrim = "camera")
-def Xform "camera" {
-    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
-        def Xform "optical" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
-            double3 xformOp:translate = (0.02, 0, 0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-        }
-    }
-    def PhysicsFixedJoint "optical_joint" {
-        rel physics:body0 = </camera/camera_link>
-        rel physics:body1 = </camera/camera_link/optical>
-        point3f physics:localPos0 = (0.02, 0, 0)
-    }
-}
-"#;
-
-        #[derive(crate::Module)]
-        #[module(kind = hardware)]
-        struct Camera {}
-
-        fn launch() -> serde_json::Value {
-            serde_json::json!({
-                "kind": "hardware",
-                "config": null,
-                "tf": {
-                    "frames": {
-                        "camera": "wrist/camera",
-                        "camera/camera_link": "wrist/camera/camera_link",
-                        "camera/camera_link/optical": "wrist/optical_frame",
-                        "optical_frame": "wrist/optical_frame",
-                    },
-                    "edges": [
-                        ["wrist", "wrist/camera"],
-                        ["wrist/camera", "wrist/camera/camera_link"],
-                        ["wrist/camera/camera_link", "wrist/optical_frame"],
-                    ],
-                    "skip_tf_checks": false,
-                },
-                "hardware": {
-                    "usd": CAMERA_USD,
-                    "asset_root": null,
-                    "usd_hashes": {},
-                    "check_usd_skeleton": true,
-                    "static_tf_rate_hz": 100.0,
-                    "namespace": "wrist",
-                    "attached_to": "wrist",
-                    "tf_frames_local": [["optical_frame", "camera/camera_link/optical"]],
-                    "mounts": [],
-                },
-            })
-        }
-
-        type Publishes = mpsc::UnboundedSender<(String, Vec<u8>)>;
-
-        /// Records each publish's channel and hands each subscription back to the test.
-        #[derive(Default)]
-        struct Recording {
-            published: std::sync::Mutex<Option<Publishes>>,
-            subscribed: std::sync::Mutex<HashMap<String, Dispatch>>,
-        }
-
-        impl Transport for Recording {
-            async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
-                if let Some(published) = self.published.lock().unwrap().as_ref() {
-                    published
-                        .send((channel.to_string(), data))
-                        .map_err(|_| io::Error::other("the test stopped listening"))?;
-                }
-                Ok(())
-            }
-
-            async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {
-                self.subscribed
-                    .lock()
-                    .unwrap()
-                    .insert(channel.to_string(), on_msg);
-                Ok(())
-            }
-        }
-
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn a_hardware_module_keeps_running_after_publishing_its_static_tf() {
-            let json = launch();
-            let transport = Arc::new(Recording::default());
-            let (published, mut publishes) = mpsc::unbounded_channel();
-            *transport.published.lock().unwrap() = Some(published);
-            let (stop, shutdown) = watch::channel(false);
-            let mut running = tokio::spawn(run_module_core::<Camera, Recording>(
-                Arc::clone(&transport),
-                topics(&[
-                    ("tf", "/tf"),
-                    ("tf_static", "/tf_static"),
-                    ("hardware_file_request", "/req"),
-                    ("hardware_file_response", "/res"),
-                ]),
-                NoConfig,
-                parse_kind::<Camera>(&json).unwrap(),
-                parse_hardware::<Camera>(&json).unwrap(),
-                shutdown,
-            ));
-            let edges = |bytes: Vec<u8>| -> Vec<(String, String)> {
-                let msg = lcm_msgs::tf2_msgs::TFMessage::decode(&bytes).unwrap();
-                msg.transforms
-                    .into_iter()
-                    .map(|t| (t.header.frame_id, t.child_frame_id))
-                    .collect()
-            };
-            let expected = vec![
-                (
-                    "wrist/camera/camera_link".to_string(),
-                    "wrist/optical_frame".to_string(),
-                ),
-                (
-                    "wrist/camera".to_string(),
-                    "wrist/camera/camera_link".to_string(),
-                ),
-                ("wrist".to_string(), "wrist/camera".to_string()),
-            ];
-            let mut first =
-                first_on_each(&mut publishes, &mut running, &["/tf_static", "/tf", "/res"]).await;
-            assert_eq!(edges(first.remove("/tf_static").unwrap()), expected);
-            assert_eq!(edges(first.remove("/tf").unwrap()), expected);
-            let announced = crate::usd::wire::decode_file(&first.remove("/res").unwrap()).unwrap();
-            assert_eq!(announced.uri, "root.usda");
-            assert!(String::from_utf8(announced.data)
-                .unwrap()
-                .contains("dimos:namespace = \"wrist\""));
-            // A request answered after tf_static went out shows the module is still serving.
-            let request = transport.subscribed.lock().unwrap()["/req"].clone();
-            request.deliver(&crate::usd::wire::encode_request("files/nothing.usda"));
-            let reply = crate::usd::wire::decode_file(
-                &first_on_each(&mut publishes, &mut running, &["/res"]).await["/res"],
-            )
-            .unwrap();
-            assert_eq!(
-                (reply.uri.as_str(), reply.data.len()),
-                ("files/nothing.usda", 0)
-            );
-            stop.send(true).unwrap();
-            running.await.unwrap().expect("a clean stop");
-        }
-
-        /// The first message published on each of `channels`, failing as soon as the module stops instead.
-        async fn first_on_each(
-            publishes: &mut mpsc::UnboundedReceiver<(String, Vec<u8>)>,
-            running: &mut tokio::task::JoinHandle<io::Result<()>>,
-            channels: &[&str],
-        ) -> HashMap<String, Vec<u8>> {
-            let mut first = HashMap::new();
-            while first.len() < channels.len() {
-                tokio::select! {
-                    published = publishes.recv() => {
-                        let (on, data) = published.expect("the transport outlives the test");
-                        if channels.contains(&on.as_str()) {
-                            first.entry(on).or_insert(data);
-                        }
-                    }
-                    stopped = &mut *running => panic!("the module stopped before publishing on {channels:?}: {stopped:?}"),
-                }
-            }
-            first
-        }
-
-        /// Delivers each publish to every subscriber of its channel in this process.
-        #[derive(Default)]
-        struct Loopback {
-            subscribers: std::sync::Mutex<HashMap<String, Vec<Dispatch>>>,
-        }
-
-        impl Transport for Loopback {
-            async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
-                let subscribers = self.subscribers.lock().unwrap().get(channel).cloned();
-                for subscriber in subscribers.unwrap_or_default() {
-                    subscriber.deliver(&data);
-                }
-                Ok(())
-            }
-
-            async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {
-                self.subscribers
-                    .lock()
-                    .unwrap()
-                    .entry(channel.to_string())
-                    .or_default()
-                    .push(on_msg);
-                Ok(())
-            }
-        }
-
-        /// Fetches the wrist camera's USD on its own transport and publishes the composition once.
-        struct Watcher {
-            usds: crate::usd::HardwareUsds<ModuleTransport>,
-            composed: Output<String>,
-        }
-
-        impl Module for Watcher {
-            type Config = NoConfig;
-
-            fn build(builder: &mut Builder, _: NoConfig) -> Self {
-                Watcher {
-                    usds: builder
-                        .hardware_usds(
-                            crate::usd::HardwareFileChannels::lcm(),
-                            "wrist",
-                            crate::usd::Options::default(),
-                        )
-                        .expect("a fetcher"),
-                    composed: builder.output("composed", |usda: &String| usda.as_bytes().to_vec()),
-                }
-            }
-
-            async fn setup(&mut self) {
-                self.usds
-                    .add_namespace("wrist")
-                    .await
-                    .expect("subscribes on the module's transport");
-            }
-
-            async fn handle(&mut self) {
-                let mut changes = self.usds.changes();
-                let composed = loop {
-                    if let Some(composed) = self.usds.composed() {
-                        break composed;
-                    }
-                    changes
-                        .changed()
-                        .await
-                        .expect("the fetcher lives as long as the module");
-                };
-                self.composed
-                    .publish(&composed.usda.to_string())
-                    .await
-                    .expect("published");
-                std::future::pending::<()>().await;
-            }
-        }
-
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn a_modules_usd_fetcher_runs_on_the_modules_own_transport() {
-            let json = launch();
-            let transport = Arc::new(Loopback::default());
-            let (composed_tx, mut composed_rx) = mpsc::unbounded_channel();
-            transport
-                .subscribe(
-                    "/composed",
-                    Arc::new(move |bytes: &[u8]| {
-                        composed_tx
-                            .send(String::from_utf8_lossy(bytes).into_owned())
-                            .expect("the test listens until the watcher publishes");
-                    }),
-                )
-                .await
-                .unwrap();
-            let channels = crate::usd::HardwareFileChannels::lcm();
-            let (stop, shutdown) = watch::channel(false);
-            let camera = tokio::spawn(run_module_core::<Camera, Loopback>(
-                Arc::clone(&transport),
-                topics(&[
-                    ("tf", "/tf"),
-                    ("tf_static", "/tf_static"),
-                    ("hardware_file_request", &channels.request_channel("wrist")),
-                    (
-                        "hardware_file_response",
-                        &channels.response_channel("wrist"),
-                    ),
-                ]),
-                NoConfig,
-                parse_kind::<Camera>(&json).unwrap(),
-                parse_hardware::<Camera>(&json).unwrap(),
-                shutdown.clone(),
-            ));
-            let watcher = tokio::spawn(run_module_core::<Watcher, Loopback>(
-                Arc::clone(&transport),
-                topics(&[("composed", "/composed")]),
-                NoConfig,
-                None,
-                None,
-                shutdown,
-            ));
-            let (mut camera, mut watcher) = (camera, watcher);
-            let usda = tokio::select! {
-                usda = composed_rx.recv() => usda.expect("a composition"),
-                stopped = &mut camera => panic!("the camera stopped: {stopped:?}"),
-                stopped = &mut watcher => panic!("the watcher stopped: {stopped:?}"),
-            };
-            assert!(usda.contains("dimos:namespace = \"wrist\""), "{usda}");
-            stop.send(true).unwrap();
-            for module in [camera, watcher] {
-                module.await.unwrap().expect("a clean stop");
-            }
-        }
-
-        #[test]
-        fn a_hardware_launch_without_its_section_is_refused() {
-            let mut json = launch();
-            json.as_object_mut().unwrap().remove("hardware");
-            assert!(parse_hardware::<Camera>(&json).is_err());
         }
     }
 }
