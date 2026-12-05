@@ -39,7 +39,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import io
 import re
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
 from dimos.memory.backend import Backend
@@ -57,6 +57,9 @@ from dimos.msgs.helpers import lcm_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.rospubsub_conversion import get_dimos_type
+
+if TYPE_CHECKING:
+    from mcap.records import ChunkIndex
 
 
 @runtime_checkable
@@ -224,46 +227,99 @@ def _slug(topic: str) -> str:
     return topic.removeprefix("rt/").strip("/").replace("/", "_")
 
 
-# opcode, record length, channel id, sequence, log time, publish time
-_MESSAGE_HEADER_BYTES = 1 + 8 + 2 + 4 + 8 + 8
+# channel id, sequence, log time, publish time
+_MESSAGE_FIELDS_BYTES = 2 + 4 + 8 + 8
+# opcode, record length
+_RECORD_PREFIX_BYTES = 1 + 8
 
 
-def _payload_bytes(path: str) -> dict[str, int] | None:
-    """Payload bytes per topic, read from the message indexes without opening a chunk.
+def _payload_bytes(path: str) -> dict[str, int]:
+    """Payload bytes per topic, opening chunks only to look for schema or channel records.
 
-    An index entry is a message's offset in its uncompressed chunk, so a message runs
-    to the next entry's offset. None when the indexes do not cover every message.
+    The index sizes a message as the gap to the next one, which such a record would inflate.
     """
-    from mcap.data_stream import ReadDataStream  # optional mcap dependency
+    from mcap.data_stream import ReadDataStream, RecordBuilder  # optional mcap dependency
     from mcap.opcode import Opcode
     from mcap.reader import make_reader
-    from mcap.records import MessageIndex
+    from mcap.records import Chunk, Message, MessageIndex
+    from mcap.stream_reader import StreamReader, get_chunk_data_stream
+
+    def indexed(chunk: ChunkIndex) -> tuple[Counter[int], int]:
+        """Sizes per channel and the bytes before the first message, from the index."""
+        f.seek(min(chunk.message_index_offsets.values()))
+        records = ReadDataStream(io.BytesIO(f.read(chunk.message_index_length)))
+        starts: list[tuple[int, int]] = []
+        while records.count < chunk.message_index_length:
+            opcode, length = records.read1(), records.read8()
+            if opcode == Opcode.MESSAGE_INDEX:
+                index = MessageIndex.read(records)
+                starts += [(offset, index.channel_id) for _, offset in index.records]
+            else:
+                records.read(length)
+        starts.sort()
+        ends = [offset for offset, _ in starts[1:]] + [chunk.uncompressed_size]
+        sizes: Counter[int] = Counter()
+        for (start, channel_id), end in zip(starts, ends, strict=True):
+            sizes[channel_id] += end - start - _RECORD_PREFIX_BYTES - _MESSAGE_FIELDS_BYTES
+        return sizes, starts[0][0] if starts else chunk.uncompressed_size
+
+    def walked(chunk: ChunkIndex) -> tuple[Counter[int], int]:
+        """Sizes per channel and the non-message bytes, from the chunk itself."""
+        f.seek(chunk.chunk_start_offset)
+        header = ReadDataStream(f)
+        header.read(_RECORD_PREFIX_BYTES)
+        records, other = get_chunk_data_stream(Chunk.read(header))
+        sizes: Counter[int] = Counter()
+        while records.count < chunk.uncompressed_size:
+            opcode, length = records.read1(), records.read8()
+            if opcode == Opcode.MESSAGE:
+                sizes[records.read2()] += length - _MESSAGE_FIELDS_BYTES
+                records.read(length - 2)
+                other -= _RECORD_PREFIX_BYTES + length
+            else:
+                records.read(length)
+        return sizes, other
 
     with open(path, "rb") as f:
         summary = make_reader(f).get_summary()
-        if summary is None or summary.statistics is None:
-            return None
-        sizes: Counter[str] = Counter()
-        indexed = 0
+        if summary is None:
+            return {}
+        sizes: Counter[int] = Counter()
+        if not summary.chunk_indexes:
+            f.seek(0)
+            for record in StreamReader(f).records:
+                if isinstance(record, Message):
+                    sizes[record.channel_id] += len(record.data)
+        described = RecordBuilder()
+        for declaration in (*summary.schemas.values(), *summary.channels.values()):
+            declaration.write(described)
+        unplaced = described.count
+        seen: set[int] = set()
+        first_uses: list[ChunkIndex] = []
+        others: list[ChunkIndex] = []
         for chunk in summary.chunk_indexes:
             if not chunk.message_index_offsets:
+                exact, other = walked(chunk)
+                sizes.update(exact)
+                unplaced -= other
                 continue
-            f.seek(min(chunk.message_index_offsets.values()))
-            records = ReadDataStream(io.BytesIO(f.read(chunk.message_index_length)))
-            starts: list[tuple[int, int]] = []
-            while records.count < chunk.message_index_length:
-                opcode, length = records.read1(), records.read8()
-                if opcode == Opcode.MESSAGE_INDEX:
-                    index = MessageIndex.read(records)
-                    starts += [(offset, index.channel_id) for _, offset in index.records]
-                else:
-                    records.read(length)
-            starts.sort()
-            ends = [offset for offset, _ in starts[1:]] + [chunk.uncompressed_size]
-            for (start, channel_id), end in zip(starts, ends, strict=True):
-                sizes[summary.channels[channel_id].topic] += end - start - _MESSAGE_HEADER_BYTES
-            indexed += len(starts)
-    return dict(sizes) if indexed == summary.statistics.message_count else None
+            estimate, leading = indexed(chunk)
+            sizes.update(estimate)
+            unplaced -= leading
+            (others if seen.issuperset(chunk.message_index_offsets) else first_uses).append(chunk)
+            seen.update(chunk.message_index_offsets)
+        for chunk in first_uses + others:
+            if unplaced == 0:
+                break
+            estimate, leading = indexed(chunk)
+            exact, other = walked(chunk)
+            sizes.subtract(estimate)
+            sizes.update(exact)
+            unplaced -= other - leading
+    by_topic: Counter[str] = Counter()
+    for channel_id, size in sizes.items():
+        by_topic[summary.channels[channel_id].topic] += size
+    return dict(by_topic)
 
 
 class McapObservationStoreConfig(ObservationStoreConfig):
@@ -283,7 +339,7 @@ class McapObservationStore(ObservationStore[Any]):
         topic: str,
         codec: StreamCodec,
         count: int,
-        size_bytes: Callable[[], int | None],
+        size_bytes: Callable[[], int],
         observation_uses_publish_time: bool,
     ) -> None:
         super().__init__(name=name)
@@ -527,11 +583,8 @@ class McapStore(Store):
         return dict(self._raw)
 
     @cached_property
-    def _topic_bytes(self) -> dict[str, int] | None:
+    def _topic_bytes(self) -> dict[str, int]:
         return _payload_bytes(self.config.path)
-
-    def _size_bytes(self, topic: str) -> int | None:
-        return None if self._topic_bytes is None else self._topic_bytes.get(topic, 0)
 
     def summary(self) -> str:
         """Base summary, tagging codecless streams with ``[raw bytes: <schema>]``."""
@@ -563,7 +616,7 @@ class McapStore(Store):
             topic=topic,
             codec=codec,
             count=self._available[name],
-            size_bytes=partial(self._size_bytes, topic),
+            size_bytes=lambda: self._topic_bytes.get(topic, 0),
             observation_uses_publish_time=self._observation_uses_publish_time[name],
         )
         return Backend(
