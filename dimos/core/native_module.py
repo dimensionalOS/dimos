@@ -436,7 +436,7 @@ class NativeModule(Module):
         """Which bases wrap the process beyond NativeModule (tf, hardware); its Rust `#[module(traits(...))]` must match."""
         from dimos.hardware.hardware_module import HardwareModule
 
-        traits = ["tf"] if isinstance(self, TfModule) else []
+        traits: list[str] = ["tf"] if isinstance(self, TfModule) else []
         if isinstance(self, HardwareModule):
             traits.append("hardware")
         return traits
