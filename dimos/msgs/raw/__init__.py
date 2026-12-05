@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import importlib.abc
 import importlib.machinery
@@ -120,6 +121,8 @@ def parse(text: str) -> Struct:
                 else:
                     dimensions.append(Dimension(VAR, size))
                 take("]")
+            if len(dimensions) > 1:
+                raise SyntaxError(f"{name}.{member_name}: arrays of arrays aren't supported")
             members.append(Member(member_name, member_type, dimensions))
             if take() == ";":
                 break
@@ -130,12 +133,11 @@ def struct_hash(struct: Struct) -> int:
     """lcm-gen's base hash: member names, primitive types and dimensions, not the struct's name."""
 
     def update(value: int, char: int) -> int:
-        signed_char = char - 256 if char > 127 else char
-        value = ((value << 8) ^ (value >> 55)) + signed_char
-        return (value + 2**63) % 2**64 - 2**63  # wrap like C's int64_t
+        # lcm-gen adds a C char and keeps an int64_t, so both wrap the way C's do.
+        return ctypes.c_int64(((value << 8) ^ (value >> 55)) + ctypes.c_int8(char).value).value
 
     def update_string(value: int, string: str) -> int:
-        value = update(value, len(string) % 256)
+        value = update(value, len(string))
         for char in string.encode():
             value = update(value, char)
         return value
@@ -150,6 +152,47 @@ def struct_hash(struct: Struct) -> int:
             value = update(value, dimension.mode)
             value = update_string(value, dimension.size)
     return value & 0xFFFFFFFFFFFFFFFF
+
+
+# The methods lcm-gen writes the same way into every class.
+LCM_DECODE = """\
+    @classmethod
+    def lcm_decode(cls, data: bytes):
+        if hasattr(data, 'read'):
+            buf = data
+        else:
+            buf = BytesIO(data)
+        if buf.read(8) != cls._get_packed_fingerprint():
+            raise ValueError("Decode error")
+        return cls._decode_one(buf)
+"""
+GET_FIELD_TYPE = """\
+    @classmethod
+    def _get_field_type(cls, field_name):
+        \"\"\"Get the type for a field from annotations.\"\"\"
+        annotation = cls.__annotations__.get(field_name)
+        if annotation is None:
+            return None
+        if isinstance(annotation, str):
+            module = sys.modules[cls.__module__]
+            if hasattr(module, annotation):
+                return getattr(module, annotation)
+            return None
+        return annotation
+"""
+PACKED_FINGERPRINT = """\
+    _packed_fingerprint = None
+
+    @classmethod
+    def _get_packed_fingerprint(cls):
+        if cls._packed_fingerprint is None:
+            cls._packed_fingerprint = struct.pack(">Q", cls._get_hash_recursive([]))
+        return cls._packed_fingerprint
+
+    def get_hash(self):
+        \"\"\"Get the LCM hash of the struct\"\"\"
+        return struct.unpack(">Q", cls._get_packed_fingerprint())[0]
+"""
 
 
 def emit(struct: Struct) -> str:
@@ -287,39 +330,22 @@ def emit(struct: Struct) -> str:
             continue
         flush_write()
         accessor = f"self.{member.name}"
-        n = 0
-        for n, dimension in enumerate(member.dimensions[:-1]):
-            accessor += f"[i{n}]"
-            out(2 + n, f"for i{n} in range({size_of(dimension)}):")
-        n = len(member.dimensions) - 1
-        last = member.dimensions[-1]
-        if member.type in STRUCT_FORMAT:
-            if member.type == "byte":
-                out(2 + n, f"buf.write(bytearray({accessor}[:{size_of(last)}]))")
-            elif last.mode == CONST:
-                fmt = STRUCT_FORMAT[member.type]
-                out(
-                    2 + n, f"buf.write(struct.pack('>{last.size}{fmt}', *{accessor}[:{last.size}]))"
-                )
+        (dimension,) = member.dimensions
+        if member.type == "byte":
+            out(2, f"buf.write(bytearray({accessor}[:{size_of(dimension)}]))")
+        elif member.type in STRUCT_FORMAT:
+            fmt = STRUCT_FORMAT[member.type]
+            if dimension.mode == CONST:
+                out(2, f"buf.write(struct.pack('>{dimension.size}{fmt}', *{accessor}[:{dimension.size}]))")  # fmt: skip
             else:
-                fmt = STRUCT_FORMAT[member.type]
-                out(2 + n, f"buf.write(struct.pack('>%d{fmt}' % self.{last.size}, *{accessor}[:self.{last.size}]))")  # fmt: skip
+                out(2, f"buf.write(struct.pack('>%d{fmt}' % self.{dimension.size}, *{accessor}[:self.{dimension.size}]))")  # fmt: skip
         else:
-            out(2 + n, f"for i{n} in range({size_of(last)}):")
-            encode_one(member, f"{accessor}[i{n}]", n + 3)
+            out(2, f"for i0 in range({size_of(dimension)}):")
+            encode_one(member, f"{accessor}[i0]", 3)
     flush_write()
     out(0)
 
-    out(1, "@classmethod")
-    out(1, "def lcm_decode(cls, data: bytes):")
-    out(2, "if hasattr(data, 'read'):")
-    out(3, "buf = data")
-    out(2, "else:")
-    out(3, "buf = BytesIO(data)")
-    out(2, "if buf.read(8) != cls._get_packed_fingerprint():")
-    out(3, 'raise ValueError("Decode error")')
-    out(2, "return cls._decode_one(buf)")
-    out(0)
+    lines.extend(LCM_DECODE.splitlines())
 
     def flush_read() -> None:
         if pending:
@@ -347,10 +373,8 @@ def emit(struct: Struct) -> str:
         else:
             out(indent, f"{accessor}cls._get_field_type('{member.name}')._decode_one(buf){suffix}")
 
-    def decode_list(
-        member: Member, accessor: str, indent: int, first: bool, last: Dimension
-    ) -> None:
-        kind, suffix = member.type, ("" if first else ")")
+    def decode_list(member: Member, accessor: str, indent: int, last: Dimension) -> None:
+        kind, suffix = member.type, ""
         fmt, size = STRUCT_FORMAT[kind], PRIMITIVE_SIZE[kind]
         if kind == "byte":
             out(indent, f"{accessor}buf.read({size_of(last)}){suffix}")
@@ -384,42 +408,18 @@ def emit(struct: Struct) -> str:
             continue
         flush_read()
         accessor = f"self.{member.name}"
-        n = 0
-        for n, dimension in enumerate(member.dimensions[:-1]):
-            out(2 + n, f"{accessor} = []" if n == 0 else f"{accessor}.append([])")
-            out(2 + n, f"for i{n} in range({size_of(dimension)}):")
-            if n > 0:
-                accessor += f"[i{n - 1}]"
-        n = len(member.dimensions) - 1
-        last = member.dimensions[-1]
+        (dimension,) = member.dimensions
         if member.type in STRUCT_FORMAT:
-            accessor += " = " if n == 0 else ".append("
-            decode_list(member, accessor, 2 + n, n == 0, last)
+            decode_list(member, f"{accessor} = ", 2, dimension)
         else:
-            if n == 0:
-                out(2, f"{accessor} = []")
-            else:
-                out(2 + n, f"{accessor}.append ([])")
-                accessor += f"[i{n - 1}]"
-            out(2 + n, f"for i{n} in range({size_of(last)}):")
-            decode_one(member, f"{accessor}.append(", n + 3, ")")
+            out(2, f"{accessor} = []")
+            out(2, f"for i0 in range({size_of(dimension)}):")
+            decode_one(member, f"{accessor}.append(", 3, ")")
     flush_read()
     out(2, "return self")
     out(0)
 
-    out(1, "@classmethod")
-    out(1, "def _get_field_type(cls, field_name):")
-    out(2, '"""Get the type for a field from annotations."""')
-    out(2, "annotation = cls.__annotations__.get(field_name)")
-    out(2, "if annotation is None:")
-    out(3, "return None")
-    out(2, "if isinstance(annotation, str):")
-    out(3, "module = sys.modules[cls.__module__]")
-    out(3, "if hasattr(module, annotation):")
-    out(4, "return getattr(module, annotation)")
-    out(3, "return None")
-    out(2, "return annotation")
-    out(0)
+    lines.extend(GET_FIELD_TYPE.splitlines())
 
     out(1, "@classmethod")
     out(1, "def _get_hash_recursive(cls, parents):")
@@ -431,22 +431,12 @@ def emit(struct: Struct) -> str:
     out(2, f"tmphash = (0x{struct_hash(struct):x}{children}) & 0xffffffffffffffff")
     out(2, "tmphash  = (((tmphash<<1)&0xffffffffffffffff) + (tmphash>>63)) & 0xffffffffffffffff")
     out(2, "return tmphash")
-    out(1, "_packed_fingerprint = None")
-    out(0)
-    out(1, "@classmethod")
-    out(1, "def _get_packed_fingerprint(cls):")
-    out(2, "if cls._packed_fingerprint is None:")
-    out(3, 'cls._packed_fingerprint = struct.pack(">Q", cls._get_hash_recursive([]))')
-    out(2, "return cls._packed_fingerprint")
-    out(0)
-    out(1, "def get_hash(self):")
-    out(2, '"""Get the LCM hash of the struct"""')
-    out(2, 'return struct.unpack(">Q", cls._get_packed_fingerprint())[0]')
-    out(0)
+    lines.extend(PACKED_FINGERPRINT.splitlines())
     return "\n".join(lines)
 
 
 def _cache_dir() -> Path:
+    # dimos.constants.CACHE_DIR, which the habitat server (python 3.9, no dimos) can't import.
     base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
     return Path(base) / "dimos" / "lcm_msgs"
 
