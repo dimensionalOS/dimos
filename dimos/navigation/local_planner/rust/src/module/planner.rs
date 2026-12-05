@@ -292,7 +292,8 @@ impl StaleGate {
     }
 }
 
-/// One search plus the precision annotation. Free so it runs with no transport.
+/// One search plus the precision annotation, and how many leading poses the next replan holds.
+/// Free so it runs with no transport.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_once(
     config: &Config,
@@ -304,7 +305,7 @@ pub fn plan_once(
     heading: Option<f64>,
     ground: &Plane,
     incumbent: Option<&[[f64; 3]]>,
-) -> Path {
+) -> (Path, usize) {
     let started = Instant::now();
     let t0 = msg::now_secs();
     // The model decides which returns are obstacles; the search only sees xy.
@@ -317,7 +318,7 @@ pub fn plan_once(
         unseen_cost: config.unseen_cost,
         soft: &soft,
     };
-    let states = match plan_explored(
+    let (states, held) = match plan_explored(
         &cloud,
         &terrain,
         pose,
@@ -328,13 +329,13 @@ pub fn plan_once(
         incumbent,
         COMMIT_MARGIN,
     ) {
-        Some((s, _)) if !s.is_empty() => s,
+        Some((s, _, held)) if !s.is_empty() => (s, held),
         _ => {
             debug!(
                 plan_ms = ms_since(started),
                 "planner refused; publishing a hold stub"
             );
-            return hold_stub(pose, &config.world_frame, t0, ground.z);
+            return (hold_stub(pose, &config.world_frame, t0, ground.z), 1);
         }
     };
     // Room is measured off the same points the search saw, or the stamps price a different world.
@@ -361,7 +362,8 @@ pub fn plan_once(
         plan_ms = ms_since(started),
         "path planned"
     );
-    msg::build_path(&states, &ts, t0, &config.world_frame, ground.z)
+    let path = msg::build_path(&states, &ts, t0, &config.world_frame, ground.z);
+    (path, held)
 }
 
 /// Owns the replan cadence and the publishing, off the dispatch loop.
@@ -490,7 +492,7 @@ impl Worker {
                         let pts = self.points(&cloud, snap.cloud_seq, &mut points)?;
                         let body = body_z.unwrap_or(0.0);
                         let ground = ground::read(&pts, pose.0, pose.1, body, &self.emb);
-                        let path = plan_once(
+                        let (path, held) = plan_once(
                             &self.config,
                             &self.emb,
                             self.model.as_ref(),
@@ -501,14 +503,14 @@ impl Worker {
                             &ground.plane,
                             incumbent.as_deref(),
                         );
-                        Some((path, ground.support))
+                        Some((path, held, ground.support))
                     });
-                    if let Some((produced, support)) = produced {
+                    if let Some((produced, held, support)) = produced {
                         let floor =
                             msg::build_cloud(&support, &self.config.world_frame, msg::now_secs());
                         msg::publish(&self.ground_support, &floor).await;
                         planned = Some((snap.cloud_seq, goal, heading));
-                        incumbent = Some(msg::path_states(&produced));
+                        incumbent = Some(msg::path_states(&produced)[..held].to_vec());
                         published = true;
                         msg::publish(&self.path, &produced).await;
                     }
@@ -743,7 +745,7 @@ mod tests {
     #[test]
     fn a_planned_path_carries_monotone_stamps() {
         let cfg = config();
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -774,7 +776,7 @@ mod tests {
     #[test]
     fn a_honored_heading_ends_the_published_path() {
         let cfg = config();
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -800,7 +802,7 @@ mod tests {
             t += 0.02;
         }
         let cfg = config();
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -835,7 +837,7 @@ mod tests {
             ts[ts.len() - 1] - ts[0]
         };
         let m = model(&cfg);
-        let roomy = plan_once(
+        let (roomy, _) = plan_once(
             &cfg,
             &fixture(),
             m.as_ref(),
@@ -846,7 +848,7 @@ mod tests {
             &Plane::flat(0.0),
             None,
         );
-        let tight = plan_once(
+        let (tight, _) = plan_once(
             &cfg,
             &fixture(),
             m.as_ref(),
@@ -880,7 +882,7 @@ mod tests {
             t += 0.02;
         }
         let cfg = config();
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -909,7 +911,7 @@ mod tests {
         }
         let lifted: Vec<[f32; 3]> = walls.iter().map(|p| [p[0], p[1], p[2] + 2.0]).collect();
         let cfg = config();
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -954,7 +956,7 @@ mod tests {
             obstacle_model: "body_band".into(),
             ..config()
         };
-        let seen = plan_once(
+        let (seen, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -978,7 +980,7 @@ mod tests {
             y += 0.05;
         }
         let detour = |m: &dyn ObstacleModel| -> f64 {
-            let out = plan_once(
+            let (out, _) = plan_once(
                 &config(),
                 &fixture(),
                 m,
@@ -1035,7 +1037,7 @@ mod tests {
             }
             t += 0.02;
         }
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -1067,7 +1069,7 @@ mod tests {
     #[test]
     fn a_low_object_is_walked_around_when_there_is_room() {
         let cfg = config();
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -1101,7 +1103,7 @@ mod tests {
             }
             x += 0.04;
         }
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),
@@ -1153,7 +1155,7 @@ mod tests {
         }
         let ground = ground::read(&cloud, 0.0, 0.0, -0.25, &fixture());
         assert!(!ground.support.is_empty(), "the floor was not read");
-        let produced = plan_once(
+        let (produced, _) = plan_once(
             &cfg,
             &fixture(),
             model(&cfg).as_ref(),

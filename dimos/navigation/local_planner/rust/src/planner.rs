@@ -1830,8 +1830,9 @@ fn trim_to_pose(states: &[[f64; 3]], pose: (f64, f64, f64)) -> Vec<[f64; 3]> {
     states[progress_index(states, pose.0, pose.1, pose.2)..].to_vec()
 }
 
-/// The published route, trimmed to here and carried to the goal, or None when
-/// this map no longer allows it.
+/// The held route, trimmed to here, cut where it stops nearing the goal and carried there by a
+/// search from its end, with how many of its states are the held route, or None when this map
+/// no longer allows it.
 #[allow(clippy::too_many_arguments)]
 fn committed(
     cl: &mut Clear,
@@ -1842,8 +1843,20 @@ fn committed(
     goal: (f64, f64),
     goal_yaw: Option<f64>,
     margin: f64,
-) -> Option<(Vec<[f64; 3]>, bool)> {
+) -> Option<(Vec<[f64; 3]>, usize)> {
     let mut route = trim_to_pose(incumbent, pose);
+    // The goal can fall back along the route as well as run on ahead of it: the stretch
+    // of the end that walks away from the goal is dropped.
+    let off = |s: &[f64; 3]| (s[0] - goal.0).hypot(s[1] - goal.1);
+    let mut keep = route.len() - 1;
+    let mut k = keep;
+    while k > 0 && off(&route[k - 1]) <= off(&route[k]) {
+        k -= 1;
+        if off(&route[k]) < off(&route[keep]) {
+            keep = k;
+        }
+    }
+    route.truncate(keep + 1);
     if route.len() < 2 {
         return None;
     }
@@ -1856,8 +1869,7 @@ fn committed(
     }
     let end = *route.last().expect("len >= 2");
     let cell = |v: f64| (v / CELL).round_even_i64();
-    // The goal moves between replans: carry the route on by chord, else by
-    // search from the far end. A heading goal is reached only on the exact pose.
+    // The goal moves between replans. A heading goal is reached only on the exact pose.
     let at_goal = match goal_yaw {
         Some(yaw) => {
             (end[0] - goal.0).abs() < EXACT_EPS
@@ -1866,32 +1878,30 @@ fn committed(
         }
         None => (cell(end[0]), cell(end[1])) == (cell(goal.0), cell(goal.1)),
     };
-    let mut carried = false;
+    let held = route.len();
     if !at_goal {
-        carried = true;
-        let tgt = [goal.0, goal.1, goal_yaw.unwrap_or(end[2])];
-        if seg_free(cl.w, fps, emb, &end, &tgt, margin) {
-            route.push(tgt);
-        } else {
-            let join = route.len() - 1;
-            // On the clearance table the fresh search just filled.
-            route.extend_from_slice(&se2_search_in(
-                cl,
-                fps,
-                (end[0], end[1], end[2]),
-                goal,
-                goal_yaw,
-                emb,
-                margin,
-            )?);
-            for pair in route[join..].windows(2) {
-                if !seg_free(cl.w, fps, emb, &pair[0], &pair[1], 0.0) {
-                    return None;
-                }
+        // On the clearance table the fresh search just filled.
+        let carry = se2_search_in(
+            cl,
+            fps,
+            (end[0], end[1], end[2]),
+            goal,
+            goal_yaw,
+            emb,
+            margin,
+        )?;
+        // The search starts on the lattice state at the held end, left out where the
+        // route clears without it.
+        let skip =
+            usize::from(carry.len() > 1 && seg_free(cl.w, fps, emb, &end, &carry[1], margin));
+        route.extend_from_slice(&carry[skip..]);
+        for pair in route[held - 1..].windows(2) {
+            if !seg_free(cl.w, fps, emb, &pair[0], &pair[1], 0.0) {
+                return None;
             }
         }
     }
-    Some((route, carried))
+    Some((route, held))
 }
 
 /// Both routes priced from where the robot actually is.
@@ -1932,7 +1942,7 @@ pub fn plan(
         incumbent,
         commit_margin,
     )
-    .map(|(states, _)| states)
+    .map(|(states, _, _)| states)
 }
 
 /// A soft point as the search takes it.
@@ -1964,7 +1974,9 @@ pub fn step_reach(emb: &Emb) -> f64 {
 /// The goal is pulled back along `approach`, the route from the robot to the carrot, to where
 /// the body fits. With `goal_yaw` the route ends facing it at the last point of `approach`
 /// the standing body clears in that heading, when a route reaches it, else the goal is
-/// planned position-only. The flag says whether the route ends facing the heading.
+/// planned position-only. The flag says whether the route ends facing the heading, and the
+/// count how many leading states to hold for the next replan: a fresh route whole, a kept one
+/// without the stretch that carries it to the goal, which the next replan lays again.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_explored(
     points: &[[f64; 2]],
@@ -1976,7 +1988,7 @@ pub fn plan_explored(
     resolution: f64,
     incumbent: Option<&[[f64; 3]]>,
     commit_margin: f64,
-) -> Option<(Vec<[f64; 3]>, bool)> {
+) -> Option<(Vec<[f64; 3]>, bool, usize)> {
     let fps = Fps::new(emb);
     let offs = fps.union().to_vec();
     let reach = reach_of(&offs);
@@ -2007,18 +2019,17 @@ pub fn plan_explored(
             }
         }
     };
-    // A kept, uncarried route is already at resolution.
-    let (states, dense) = match (fresh, held) {
-        (fresh, None) => (fresh?, false),
+    let (states, held) = match (fresh, held) {
+        (fresh, None) => (fresh?, None),
         // A still-walkable route beats a stub.
-        (None, Some((route, carried))) => (route, !carried),
-        (Some(f), Some((route, carried))) => {
+        (None, Some((route, held))) => (route, Some(held)),
+        (Some(f), Some((route, held))) => {
             let cf = path_cost(&mut w, &offs, emb, &priced(pose, &f));
             let cr = path_cost(&mut w, &offs, emb, &priced(pose, &route));
             if cf < cr - commit_margin {
-                (f, false)
+                (f, None)
             } else {
-                (route, !carried)
+                (route, Some(held))
             }
         }
     };
@@ -2027,11 +2038,20 @@ pub fn plan_explored(
             .last()
             .is_some_and(|end| rem_2pi(end[2] - yaw).abs() < EXACT_EPS)
     });
-    if dense {
-        return Some((states, honored));
+    // A kept, uncarried route is already at resolution.
+    if held == Some(states.len()) {
+        return Some((states, honored, held?));
     }
     let dense = densify(&mut w, &offs, &states, resolution, sweep_slack(reach));
-    Some((dense, honored))
+    let held = match held {
+        Some(n) => {
+            let end = states[n - 1];
+            let at = |s: &[f64; 3]| (0..3).all(|k| (s[k] - end[k]).abs() < EXACT_EPS);
+            dense.iter().position(at).map_or(dense.len(), |i| i + 1)
+        }
+        None => dense.len(),
+    };
+    Some((dense, honored, held))
 }
 
 #[cfg(test)]
@@ -2064,7 +2084,7 @@ mod tests {
                 unseen_cost: cost,
                 soft: &[],
             };
-            let (p, _) = plan_explored(
+            let (p, _, _) = plan_explored(
                 &[],
                 &terrain,
                 (0.0, 0.0, 0.0),
@@ -2426,7 +2446,7 @@ mod tests {
             None,
             COMMIT_MARGIN,
         )
-        .map(|(states, _)| states)
+        .map(|(states, _, _)| states)
     }
 
     fn plan_heading(
@@ -2446,6 +2466,7 @@ mod tests {
             None,
             COMMIT_MARGIN,
         )
+        .map(|(states, honored, _)| (states, honored))
     }
 
     fn assert_ends_at(states: &[[f64; 3]], want: [f64; 3]) {
@@ -2503,6 +2524,7 @@ mod tests {
                 Some(held),
                 COMMIT_MARGIN,
             )
+            .map(|(states, honored, _)| (states, honored))
             .expect("a route")
         };
         let (first, _) =
@@ -2514,6 +2536,96 @@ mod tests {
         let (turned, honored) = replan(moved, PI, &again);
         assert!(honored);
         assert_ends_at(&turned, [4.0, 0.0, PI]);
+    }
+
+    #[test]
+    fn a_held_route_is_carried_to_a_wandering_carrot_without_doubling_back() {
+        let emb = Emb::fixture();
+        let plan_to = |carrot: f64, held: Option<&[[f64; 3]]>| {
+            plan_explored(
+                &[],
+                &Terrain::default(),
+                (0.0, 0.0, 0.0),
+                &[[0.0, 0.0], [carrot, 0.0]],
+                None,
+                &emb,
+                0.1,
+                held,
+                COMMIT_MARGIN,
+            )
+            .expect("a route")
+        };
+        let (first, _, n) = plan_to(3.0, None);
+        assert_eq!(n, first.len());
+        let mut held = first.clone();
+        for carrot in [3.2, 3.0, 3.3, 3.1, 4.5] {
+            let (states, _, n) = plan_to(carrot, Some(&held));
+            assert_eq!(n, first.len(), "the carry to {carrot} is held");
+            assert!(
+                states.windows(2).all(|s| s[1][0] > s[0][0] - 1e-9),
+                "doubles back on the way to {carrot}"
+            );
+            let end = end_xy(&states);
+            assert!(
+                (end[0] - carrot).abs() <= CELL / 2.0 + 1e-9 && end[1].abs() < 1e-9,
+                "ends at {end:?}, off the carrot's cell at {carrot}"
+            );
+            held = states[..n].to_vec();
+        }
+        // A carrot that falls back along the route cuts it there.
+        let (states, _, n) = plan_to(2.0, Some(&held));
+        assert!(n < first.len(), "the route past the carrot is still held");
+        assert!(
+            states.windows(2).all(|s| s[1][0] > s[0][0] - 1e-9),
+            "doubles back to a carrot behind its end"
+        );
+        assert!((end_xy(&states)[0] - 2.0).abs() <= CELL / 2.0 + 1e-9);
+    }
+
+    #[test]
+    fn the_carry_to_the_carrot_gives_a_post_the_room_a_fresh_route_does() {
+        let emb = Emb::fixture();
+        // Beside the straight line to the carrot: clear of the precision floor, inside comfort.
+        let post = [2.0, -0.32];
+        let plan_from = |pose: [f64; 3], held: Option<&[[f64; 3]]>| {
+            plan_explored(
+                &[post],
+                &Terrain::default(),
+                (pose[0], pose[1], pose[2]),
+                &[[pose[0], pose[1]], [3.6, 0.0]],
+                None,
+                &emb,
+                0.1,
+                held,
+                COMMIT_MARGIN,
+            )
+            .expect("a route")
+        };
+        let room = |states: &[[f64; 3]]| {
+            states
+                .iter()
+                .map(|s| (s[0] - post[0]).hypot(s[1] - post[1]))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let short = plan(
+            &[post],
+            (0.0, 0.0, 0.0),
+            (1.2, 0.0),
+            &emb,
+            0.1,
+            None,
+            COMMIT_MARGIN,
+        )
+        .expect("a route short of the post");
+        let (carried, _, held) = plan_from([0.0, 0.0, 0.0], Some(&short));
+        assert_eq!(held, short.len(), "the route short of the post is held");
+        let (fresh, _, _) = plan_from(short[held - 1], None);
+        let (carry, want) = (room(&carried[held..]), room(&fresh));
+        assert!(want > 0.5, "the post is not given room: {want}");
+        assert!(
+            (carry - want).abs() < 1e-9,
+            "the carry passes the post at {carry}, a fresh route at {want}"
+        );
     }
 
     #[test]
@@ -2595,7 +2707,7 @@ mod tests {
     #[test]
     fn a_heading_against_a_wall_is_kept_where_the_goal_is_pulled_back() {
         let pts = wall_x(2.0, None);
-        let (states, honored) = plan_explored(
+        let (states, honored, _) = plan_explored(
             &pts,
             &Terrain::default(),
             (0.0, 0.0, 0.0),
@@ -2621,7 +2733,7 @@ mod tests {
         let pts = wall_x(2.0, None);
         let plan_from =
             |pose: (f64, f64, f64), approach: &[[f64; 2]], held: Option<&[[f64; 3]]>| {
-                let (states, honored) = plan_explored(
+                let (states, honored, _) = plan_explored(
                     &pts,
                     &Terrain::default(),
                     pose,
