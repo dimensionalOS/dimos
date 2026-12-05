@@ -70,7 +70,7 @@ impl TraitRuntime for HardwareLaunch {
     fn claim(self: Box<Self>, builder: &mut Builder) -> TraitStart {
         let ports = HardwarePorts::claim(builder);
         Box::pin(async move {
-            let running = start(*self, ports).await?;
+            let running = start(*self, ports?).await?;
             Ok(Box::new(running) as Box<dyn Any + Send>)
         })
     }
@@ -85,13 +85,16 @@ struct HardwarePorts {
 }
 
 impl HardwarePorts {
-    fn claim(builder: &mut Builder) -> Self {
-        Self {
-            tf: Tf::port(builder),
+    fn claim(builder: &mut Builder) -> io::Result<Self> {
+        let tf = Tf::port(builder).ok_or_else(|| {
+            io::Error::other("a hardware module's launch has no tf declaration to publish under")
+        })?;
+        Ok(Self {
+            tf,
             tf_static: builder.output("tf_static", encode_tf),
             request: builder.input(REQUEST_STREAM, decode_uri),
             response: builder.output(RESPONSE_STREAM, encode_file),
-        }
+        })
     }
 }
 

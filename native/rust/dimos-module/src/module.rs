@@ -1550,7 +1550,7 @@ mod tests {
             assert_eq!(trait_runtimes::<Tagged>(&launch(labeled)).unwrap().len(), 1);
             for wrong in [
                 Some(serde_json::json!([])),
-                Some(serde_json::json!(["labeled", "hardware"])),
+                Some(serde_json::json!(["labeled", "other"])),
                 None,
             ] {
                 let err = trait_runtimes::<Tagged>(&launch(wrong)).err().unwrap();

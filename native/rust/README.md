@@ -120,10 +120,11 @@ Field name = port name. Ports map to topics via the stdin JSON; unmapped ports f
 
 ## Transforms
 
-A `#[from_builder]` field of type `dimos_tf::Tf` gives a module a view of the transform graph, the Rust counterpart to Python's `tf.get()` and `tf.publish()`. It subscribes to the `tf` topic (mapped like any other port, default `/tf`), buffers each `parent -> child` edge it sees, and answers queries by composing transforms along the shortest path through the graph.
+In a module that lists `TfModule`, a `#[from_builder]` field of type `dimos_tf::Tf` gives it a view of the transform graph, the Rust counterpart to Python's `tf.get()` and `tf.publish()`. It subscribes to the `tf` topic (mapped like any other port, default `/tf`), buffers each `parent -> child` edge it sees, and answers queries by composing transforms along the shortest path through the graph.
 
 ```rust
 #[derive(Module)]
+#[module(traits(TfModule))]
 struct VoxelMap {
     #[input(decode = PointCloud2::decode)]
     lidar: Input<PointCloud2>,

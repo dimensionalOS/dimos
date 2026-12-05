@@ -421,8 +421,8 @@ impl Graph {
 
 /// A cheap-to-clone handle for querying and publishing transforms.
 ///
-/// Obtain one from [`Tf::port`] (or a `#[from_builder]` field on a `#[derive(Module)]`
-/// struct). The graph is filled in the background as `/tf` messages arrive.
+/// Obtain one from a `#[from_builder]` field on a `#[derive(Module)]` struct that
+/// lists `TfModule`. The graph is filled in the background as `/tf` messages arrive.
 #[derive(Clone)]
 pub struct Tf {
     graph: Arc<Graph>,
@@ -436,9 +436,10 @@ pub struct Tf {
 }
 
 impl Tf {
-    /// The module's tf handle on the `tf` port. Every call on one builder shares one graph.
-    pub fn port(builder: &mut Builder) -> Tf {
-        Self::shared(builder).clone()
+    /// A tf module's handle on its `tf` port, for a launch trait built on `TfModule`. None when the module is not one.
+    pub fn port(builder: &mut Builder) -> Option<Tf> {
+        builder.get_shared::<TfDecl>()?;
+        Some(Self::shared(builder).clone())
     }
 
     /// The same handle, whose [`Tf::recv`] yields each incoming message.
@@ -453,7 +454,8 @@ impl Tf {
         tf.clone()
     }
 
-    fn shared(builder: &mut Builder) -> &mut Tf {
+    /// The one handle of a builder, which every tf field and trait shares.
+    pub(crate) fn shared(builder: &mut Builder) -> &mut Tf {
         builder.shared(|builder| {
             let topic = builder.topic_for("tf");
             let sender = builder.add_publisher(&topic);

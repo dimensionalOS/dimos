@@ -25,6 +25,33 @@ use dimos_module::{
 use crate::tf::{Frames, Tf, TfDecl};
 
 /// A module whose Python wrapper is a `TfModule`: its `Frames` field and its tf checks come from the launch's `tf` section.
+///
+/// ```
+/// use dimos_module::Module;
+/// use dimos_tf::{Frames, Tf, TfModule};
+///
+/// #[derive(Module)]
+/// #[module(traits(TfModule))]
+/// struct Odom {
+///     #[from_builder]
+///     tf: Tf,
+///     #[from_builder]
+///     frames: Frames,
+/// }
+/// ```
+///
+/// A `Tf` or `Frames` field does not compile in a module without the trait:
+///
+/// ```compile_fail,E0277
+/// use dimos_module::Module;
+/// use dimos_tf::Tf;
+///
+/// #[derive(Module)]
+/// struct Odom {
+///     #[from_builder]
+///     tf: Tf,
+/// }
+/// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a tf module",
     note = "add `TfModule` to its `#[module(traits(...))]`"
@@ -50,18 +77,18 @@ impl TraitRuntime for TfDecl {
 
     fn claim(self: Box<Self>, builder: &mut Builder) -> TraitStart {
         // Held until teardown, so a module with no Tf field still takes the tf port and fills its graph.
-        let tf = Tf::port(builder);
+        let tf = Tf::shared(builder).clone();
         Box::pin(async move { Ok(Box::new(tf) as Box<dyn Any + Send>) })
     }
 }
 
-impl<M: Module> FromBuilder<M> for Tf {
+impl<M: TfModule> FromBuilder<M> for Tf {
     fn from_builder(builder: &mut Builder) -> Self {
-        Tf::port(builder)
+        Tf::shared(builder).clone()
     }
 }
 
-impl<M: Module> FromBuilderWithHandler<M> for Tf {
+impl<M: TfModule> FromBuilderWithHandler<M> for Tf {
     fn from_builder_with_handler(builder: &mut Builder) -> Self {
         Tf::port_with_handler(builder)
     }
