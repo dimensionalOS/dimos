@@ -69,9 +69,23 @@ pub fn load_premap(
                 rotation: pose.rotation,
                 position: pose.translation,
                 cloud: None,
+                odometry: None,
             }
         })
         .collect();
+    // each keyframe's odometry pose (older premaps have none), moved to the body frame as the solved ones
+    if let Ok(odometry) = read_odometry(&connection, &stream("keyframe_odometry")) {
+        if odometry.len() == keyframes.len() {
+            for (keyframe, row) in keyframes.iter_mut().zip(&odometry) {
+                let pose = Rigid {
+                    rotation: row.rotation,
+                    translation: row.translation,
+                }
+                .compose(&body_in_frame);
+                keyframe.odometry = Some((pose.rotation, pose.translation));
+            }
+        }
+    }
     for (index, _, points) in clouds {
         if let Some(keyframe) = keyframes.get_mut(index) {
             keyframe.cloud = Some(Arc::new(transform_cloud(

@@ -96,6 +96,7 @@ fn premap(world: &[Vec3]) -> Premap {
                 rotation: back,
                 position: mat3::mat_vec(&back, &mat3::sub(&at, &placement_translation)),
                 cloud: Some(Arc::new(cloud(world, 0.0, at))),
+                odometry: None,
             }
         })
         .collect();

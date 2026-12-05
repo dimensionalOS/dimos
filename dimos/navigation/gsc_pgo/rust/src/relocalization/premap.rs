@@ -27,6 +27,8 @@ pub struct PremapKeyframe {
     pub rotation: Mat3,
     pub position: Vec3,
     pub cloud: Option<Arc<PointCloud>>,
+    /// Its odometry pose (rotation, position) when the premap stores one: what place recognition aggregates with.
+    pub odometry: Option<(Mat3, Vec3)>,
 }
 
 /// A landmark the premap placed: its id (as live sightings name it), position in the premap frame, covariance (m²).
@@ -89,21 +91,27 @@ impl Premap {
             ),
         ))
     }
-    /// Each keyframe's place-recognition cloud: its own and the `half_range` before it, in its body frame, on a `resolution` grid.
+    /// Each keyframe's place-recognition cloud: its own and the `half_range` before it, in its body frame, on a `resolution`
+    /// grid; placed by their odometry poses when every keyframe has one (as the live side aggregates), else by the solved ones.
     pub fn place_recognition_clouds(
         &self,
         half_range: usize,
         resolution: f64,
     ) -> Vec<Option<Arc<PointCloud>>> {
+        let by_odometry = self.keyframes.iter().all(|k| k.odometry.is_some());
+        let pose = |keyframe: &PremapKeyframe| match keyframe.odometry {
+            Some(odometry) if by_odometry => odometry,
+            _ => (keyframe.rotation, keyframe.position),
+        };
         (0..self.keyframes.len())
             .map(|k| {
                 let window = k.saturating_sub(half_range)..=k;
                 let poses = window.clone().map(|j| {
-                    let keyframe = &self.keyframes[j];
-                    (keyframe.rotation, keyframe.position, keyframe.cloud.clone())
+                    let (rotation, position) = pose(&self.keyframes[j]);
+                    (rotation, position, self.keyframes[j].cloud.clone())
                 });
-                let here = &self.keyframes[k];
-                aggregate_cloud((&here.rotation, &here.position), poses, resolution)
+                let (rotation, position) = pose(&self.keyframes[k]);
+                aggregate_cloud((&rotation, &position), poses, resolution)
             })
             .collect()
     }
