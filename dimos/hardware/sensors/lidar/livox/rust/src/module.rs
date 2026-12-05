@@ -120,7 +120,7 @@ impl Config {
 }
 
 #[derive(Module)]
-#[module(kind = hardware, setup = start, handle = wait, teardown = stop)]
+#[module(traits(tf, hardware), setup = start, handle = wait, teardown = stop)]
 pub struct Mid360 {
     #[output(encode = PointCloud2::encode)]
     lidar: Output<PointCloud2>,
