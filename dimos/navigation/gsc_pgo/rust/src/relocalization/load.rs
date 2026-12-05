@@ -104,7 +104,12 @@ pub fn load_premap(
         })
     };
     let odometry_edges = edges("odometry_edges")?;
-    let loop_edges = edges("loop_edges")?;
+    // the Map Editor leaves an empty stream out of a .db: a premap whose single pass closed no loop has no loop_edges table
+    let loop_edges = if stream_exists(&connection, &stream("loop_edges"))? {
+        edges("loop_edges")?
+    } else {
+        Vec::new()
+    };
     let landmarks = read_stream(&connection, &stream("landmarks"), |_, data| {
         let constraint = LocationConstraint::decode(data).ok()?;
         let covariance: Mat3 = std::array::from_fn(|i| {
@@ -146,6 +151,18 @@ pub fn load_premap(
 }
 
 /// `keyframe/<i>` -> i.
+/// Whether the .db has a table named `stream`.
+fn stream_exists(connection: &Connection, stream: &str) -> Result<bool, String> {
+    connection
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [stream],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|n| n > 0)
+        .map_err(|e| format!("{stream}: {e}"))
+}
+
 fn keyframe_index(frame_id: &str) -> Option<usize> {
     frame_id.strip_prefix("keyframe/")?.parse().ok()
 }
