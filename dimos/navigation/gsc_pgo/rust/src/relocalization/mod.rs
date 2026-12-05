@@ -83,6 +83,9 @@ pub struct RelocalizationEvent {
     pub yank_stdevs: f64,
     /// The placement this fit implies (map <- premap: x, y, z, yaw), NaN when it was not fitted.
     pub placement: [f64; 4],
+    /// A fitted candidate's planar fit as the placement test reads it, and its height offset (live minus premap z) with
+    /// that offset's variance: what an offline replay of the placement decision needs.
+    pub fit: Option<(PlanarFit, f64, f64)>,
 }
 
 /// The premap's placement: map <- premap (rotation about z, translation), and when it was first accepted.
@@ -373,6 +376,7 @@ impl GscPgo {
                         confidence: f64::NAN,
                         yank_stdevs: f64::NAN,
                         placement: [f64::NAN; 4],
+                        fit: None,
                     });
                     continue;
                 }
@@ -458,6 +462,31 @@ impl GscPgo {
             .collect()
     }
 
+    /// A fit as the placement test reads it (`PlanarFit` at the live source's current pose), with its height offset
+    /// (live source z minus where the fit puts it in the premap) and that offset's variance.
+    fn fit_record(&self, fit: &CrossMapFit) -> (PlanarFit, f64, f64) {
+        let premap = &self.relocalization.as_ref().expect("premap").premap;
+        let target = &premap.keyframes[fit.target];
+        let source = (
+            self.key_poses.rotation(fit.source),
+            self.key_poses.position(fit.source),
+        );
+        let planar = PlanarFit::new(
+            fit,
+            (&source.0, &source.1),
+            (&target.rotation, &target.position),
+        );
+        let in_premap = compose(
+            (&target.rotation, &target.position),
+            (&fit.rotation, &fit.translation),
+        );
+        (
+            planar,
+            source.1[2] - in_premap.1[2],
+            fit.fit_noise.covariance[5][5],
+        )
+    }
+
     /// The placement a fit implies from the live source's current map pose.
     fn implied(&self, fit: &CrossMapFit) -> (Mat3, Vec3) {
         let premap = &self.relocalization.as_ref().expect("premap").premap;
@@ -475,6 +504,7 @@ impl GscPgo {
     /// Unplaced: keep the fit as a hypothesis, then place the premap if enough separated fits agree.
     fn hypothesize(&mut self, fit: CrossMapFit, time: f64) {
         let implied = self.implied(&fit);
+        let record = self.fit_record(&fit);
         let relocalization = self.relocalization.as_mut().expect("premap");
         relocalization.fits.push(fit);
         let index = relocalization.fits.len() - 1;
@@ -486,6 +516,7 @@ impl GscPgo {
             confidence: relocalization.fits[index].confidence,
             yank_stdevs: f64::NAN,
             placement: placement_row(&implied),
+            fit: Some(record),
         });
         self.try_place(time);
     }
@@ -517,6 +548,7 @@ impl GscPgo {
                 confidence: fit.confidence,
                 yank_stdevs: f64::NAN,
                 placement: [f64::NAN; 4],
+                fit: None,
             });
         }
         eprintln!(
@@ -670,7 +702,7 @@ impl GscPgo {
             }
             product * tag_wrong.values().product::<f64>()
         };
-        let mut best: Option<(f64, Vec<usize>, Vec<usize>, (Mat3, Vec3))> = None;
+        let mut best: Option<(f64, Vec<usize>, Vec<usize>, Hypothesis)> = None;
         for (seed, hypothesis) in &seeds {
             let from_fit = seed.len() == 1;
             let mut chosen = seed.clone();
@@ -734,17 +766,42 @@ impl GscPgo {
                 && sure()
                 && best.as_ref().is_none_or(|(w, ..)| wrong < *w)
             {
-                let placement = if from_fit {
-                    self.implied(&relocalization.fits[seed[0]])
-                } else {
-                    let pair = [&tags[seed[0] - count_fits], &tags[seed[1] - count_fits]];
-                    let height = pair.iter().map(|t| t.live[2] - t.premap[2]).sum::<f64>() / 2.0;
-                    hypothesis.placement(height)
-                };
-                best = Some((wrong, chosen, agreeing, placement));
+                best = Some((wrong, chosen, agreeing, *hypothesis));
             }
         }
-        let (_, _, agreeing, placement) = best?;
+        let (_, _, agreeing, seed) = best?;
+        // the placement: the least-squares yaw + xy of every agreeing fit and tag sighting at once (each by its own
+        // covariance), not the seed's alone; the height is the fits' z offsets weighed by their z variance (the tags'
+        // mean when no fit agrees), as the map is gravity-aligned
+        let agreeing_fits: Vec<PlanarFit> = agreeing
+            .iter()
+            .filter(|&&i| i < count_fits)
+            .map(|&i| fits[i])
+            .collect();
+        let agreeing_tags: Vec<TagMatch> = agreeing
+            .iter()
+            .filter(|&&i| i >= count_fits)
+            .map(|&i| tags[i - count_fits])
+            .collect();
+        let (yaw, xy) = placement::joint_placement(&seed, &agreeing_fits, &agreeing_tags);
+        let (mut weighted, mut total) = (0.0, 0.0);
+        for &i in agreeing.iter().filter(|&&i| i < count_fits) {
+            let (_, offset, variance) = self.fit_record(&relocalization.fits[i]);
+            if variance > 0.0 {
+                weighted += offset / variance;
+                total += 1.0 / variance;
+            }
+        }
+        let height = if total > 0.0 {
+            weighted / total
+        } else {
+            agreeing_tags
+                .iter()
+                .map(|t| t.live[2] - t.premap[2])
+                .sum::<f64>()
+                / agreeing_tags.len().max(1) as f64
+        };
+        let placement = (mat3::rot_z(yaw), [xy[0], xy[1], height]);
         Some(Agreement {
             anchors: agreeing
                 .iter()
@@ -834,6 +891,7 @@ impl GscPgo {
             confidence: 1.0 - (-odds.max(0.0)).exp(),
             ..fit
         };
+        let record = self.fit_record(&fit);
         let relocalization = self.relocalization.as_mut().expect("premap");
         relocalization.events.push(RelocalizationEvent {
             time,
@@ -843,6 +901,7 @@ impl GscPgo {
             confidence: fit.confidence,
             yank_stdevs,
             placement: placement_row(&implied),
+            fit: Some(record),
         });
         if passed {
             relocalization.fits.push(fit);

@@ -250,6 +250,10 @@ impl Recorder {
                     "outcome": event.outcome, "confidence": finite(event.confidence),
                     "yank_stdevs": finite(event.yank_stdevs),
                     "placement": event.placement.iter().map(|&v| finite(v)).collect::<Vec<_>>(),
+                    "fit": event.fit.map(|(f, z_offset, z_variance)| serde_json::json!({
+                        "source_xy": f.source_xy, "premap_xy": f.premap_xy, "placement_yaw": f.placement_yaw,
+                        "target_yaw": f.target_yaw, "covariance": f.covariance, "z_offset": z_offset, "z_variance": z_variance,
+                    })),
                 })
             )?;
         }

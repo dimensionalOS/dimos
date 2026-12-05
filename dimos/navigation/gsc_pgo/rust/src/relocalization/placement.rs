@@ -407,6 +407,98 @@ pub fn weakest_sd(covariance: &Mat2) -> f64 {
     (half_trace + gap).max(0.0).sqrt()
 }
 
+/// The placement (yaw, xy translation: live = R(yaw) premap + t) that best fits every agreeing fit and tag sighting at once:
+/// weighted least squares, each fit's (yaw, point) residual by its own covariance (`Hypothesis::of_fit`) and each tag's
+/// point residual by its live + turned premap covariance, Gauss-Newton from `seed` until a step no longer changes it.
+pub fn joint_placement(
+    seed: &Hypothesis,
+    fits: &[PlanarFit],
+    tags: &[TagMatch],
+) -> (f64, [f64; 2]) {
+    let moved = turn(seed.yaw, seed.anchor);
+    let (mut yaw, mut t) = (seed.yaw, [seed.at[0] - moved[0], seed.at[1] - moved[1]]);
+    let weights: Vec<Option<Mat3>> = fits
+        .iter()
+        .map(|f| mat3::inverse(&Hypothesis::of_fit(f).covariance))
+        .collect();
+    let mut last_step = f64::INFINITY;
+    loop {
+        // normal equations over (yaw, tx, ty)
+        let mut normal = [[0.0; 3]; 3];
+        let mut gradient = [0.0; 3];
+        let mut add = |jacobian: &[[f64; 3]], residual: &[f64], weight: &[Vec<f64>]| {
+            let n = residual.len();
+            for a in 0..3 {
+                for i in 0..n {
+                    for k in 0..n {
+                        let w = jacobian[i][a] * weight[i][k];
+                        gradient[a] += w * residual[k];
+                        for b in 0..3 {
+                            normal[a][b] += w * jacobian[k][b];
+                        }
+                    }
+                }
+            }
+        };
+        for (fit, weight) in fits.iter().zip(&weights) {
+            let Some(weight) = weight else { continue };
+            let placed = turn(yaw, fit.premap_xy);
+            let residual = [
+                (yaw - fit.placement_yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                    - std::f64::consts::PI,
+                placed[0] + t[0] - fit.source_xy[0],
+                placed[1] + t[1] - fit.source_xy[1],
+            ];
+            let jacobian = [
+                [1.0, 0.0, 0.0],
+                [-placed[1], 1.0, 0.0],
+                [placed[0], 0.0, 1.0],
+            ];
+            add(
+                &jacobian,
+                &residual,
+                &weight.iter().map(|row| row.to_vec()).collect::<Vec<_>>(),
+            );
+        }
+        for tag in tags {
+            let placed = turn(yaw, [tag.premap[0], tag.premap[1]]);
+            let covariance = add2(&tag.live_covariance, &turned(yaw, &tag.premap_covariance));
+            let determinant =
+                covariance[0][0] * covariance[1][1] - covariance[0][1] * covariance[1][0];
+            if !(determinant > 0.0) {
+                continue;
+            }
+            let weight = vec![
+                vec![
+                    covariance[1][1] / determinant,
+                    -covariance[0][1] / determinant,
+                ],
+                vec![
+                    -covariance[1][0] / determinant,
+                    covariance[0][0] / determinant,
+                ],
+            ];
+            let residual = [
+                placed[0] + t[0] - tag.live[0],
+                placed[1] + t[1] - tag.live[1],
+            ];
+            let jacobian = [[-placed[1], 1.0, 0.0], [placed[0], 0.0, 1.0]];
+            add(&jacobian, &residual, &weight);
+        }
+        let Some(inverse) = mat3::inverse(&normal) else {
+            return (yaw, t);
+        };
+        let step = mat3::mat_vec(&inverse, &gradient);
+        // converged once a step no longer shrinks (Gauss-Newton on this nearly linear problem shrinks it to rounding)
+        let size = step.iter().map(|s| s * s).sum::<f64>();
+        if !(size < last_step) {
+            return (yaw, t);
+        }
+        last_step = size;
+        (yaw, t) = (yaw - step[0], [t[0] - step[1], t[1] - step[2]]);
+    }
+}
+
 /// J Σ Jᵀ for 3x3 matrices.
 fn sandwich(jacobian: &[[f64; 3]; 3], covariance: &Mat3) -> Mat3 {
     std::array::from_fn(|a| {
