@@ -185,6 +185,31 @@ pub fn candidates_of(
     source: &str,
     ts: f64,
 ) -> Vec<ClosureCandidate> {
+    let query_time = keyframe_times(answer.query);
+    candidates_at(
+        answer,
+        matches,
+        walked,
+        query_time,
+        keyframe_times,
+        n_sectors,
+        source,
+        ts,
+    )
+}
+
+/// `candidates_of` with the query's time given and the matches' times from `match_times` (another map's numbering).
+#[allow(clippy::too_many_arguments)]
+fn candidates_at(
+    answer: &QueryAnswer,
+    matches: &[Match],
+    walked: usize,
+    query_time: f64,
+    match_times: impl Fn(usize) -> f64,
+    n_sectors: usize,
+    source: &str,
+    ts: f64,
+) -> Vec<ClosureCandidate> {
     let proposal = answer.proposal;
     let walked_proposal = proposal.and_then(|p| matches.iter().find(|m| m.keyframe == p.keyframe));
     // a proposal the walk didn't reach as a match is sent unwalked, ahead of the matches
@@ -206,7 +231,7 @@ pub fn candidates_of(
     let base = ClosureCandidate {
         ts,
         source: source.to_string(),
-        query_time: keyframe_times(answer.query),
+        query_time,
         match_time: f64::NAN,
         guess_position: [0.0; 3],
         guess_orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
@@ -232,7 +257,7 @@ pub fn candidates_of(
         .map(|(found, proposed)| {
             let half_yaw = found.yaw / 2.0;
             ClosureCandidate {
-                match_time: keyframe_times(found.keyframe),
+                match_time: match_times(found.keyframe),
                 guess_orientation_xyzw: [0.0, 0.0, half_yaw.sin(), half_yaw.cos()],
                 guess_covariance: yaw_covariance,
                 score: score_of_distance(found.distance),
@@ -263,14 +288,23 @@ pub fn premap_candidates(
     if answer.proposal.is_none() {
         return Vec::new();
     }
-    candidates_of(answer, matches, walked, premap_times, n_sectors, source, ts)
-        .into_iter()
-        .map(|candidate| ClosureCandidate {
-            query_time,
-            match_map: premap.to_string(),
-            ..candidate
-        })
-        .collect()
+    // the query is a live keyframe: its time is given, never looked up in the premap's numbering
+    candidates_at(
+        answer,
+        matches,
+        walked,
+        query_time,
+        premap_times,
+        n_sectors,
+        source,
+        ts,
+    )
+    .into_iter()
+    .map(|candidate| ClosureCandidate {
+        match_map: premap.to_string(),
+        ..candidate
+    })
+    .collect()
 }
 
 /// A candidate file (`scan-context-offline --output`): each candidate's wire bytes after their length (u32, little-endian).
@@ -392,6 +426,56 @@ mod tests {
             (0.5, 4, -1)
         );
         assert!(decoded.proposed && decoded.guess_yaw == 0.25 && decoded.walked == -1);
+    }
+
+    /// A live query numbered past the premap's last keyframe gets cross-map candidates (its time is never a premap lookup).
+    #[test]
+    fn a_live_query_past_the_premap_length_gets_its_candidates() {
+        use crate::index::{Config, PremapIndex, ScanContextIndex};
+        let config = Config {
+            n_rings: 20,
+            n_sectors: 60,
+            max_range_m: 10.0,
+            candidate_top_k: 10,
+            match_threshold: 0.4,
+            lidar_height_m: 2.0,
+            scan_reach_share: 0.95,
+            recent_keyframes_skipped: 0,
+        };
+        let room: Vec<[f32; 3]> = (0..400)
+            .map(|i| {
+                let angle = i as f32 * 0.05;
+                let range = 3.0 + (i % 7) as f32;
+                [
+                    range * angle.cos(),
+                    range * angle.sin(),
+                    (i % 5) as f32 * 0.3,
+                ]
+            })
+            .collect();
+        let mut premap = PremapIndex::new("v1", config);
+        premap.add_keyframe(7.0, Some(&room));
+        let mut live = ScanContextIndex::new(config);
+        for _ in 0..3 {
+            live.add_keyframe(Some(&room));
+        }
+        let answer = live.query_premap_walk(2, &premap).expect("an answer");
+        let matches = answer.walk.matches(1);
+        let sent = super::premap_candidates(
+            &answer,
+            &matches,
+            1,
+            42.0,
+            |k| premap.time(k),
+            premap.name(),
+            config.n_sectors,
+            "scan_context",
+            0.0,
+        );
+        assert!(!sent.is_empty());
+        assert!(sent
+            .iter()
+            .all(|c| c.query_time == 42.0 && c.match_time == 7.0 && c.match_map == "v1"));
     }
 
     /// Every cosine distance a descriptor gives (multiples of 2^-24 over a column count) comes back from its score.
