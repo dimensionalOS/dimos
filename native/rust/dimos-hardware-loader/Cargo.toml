@@ -2,7 +2,7 @@
 name = "dimos-hardware-loader"
 version = "0.1.0"
 edition = "2021"
-description = "The `kind = hardware` module runtime (static tf and files from its USD) and fetching other hardware's USDs over a transport"
+description = "The `HardwareModule` trait's runtime (static tf and files from its USD) and fetching other hardware's USDs over a transport"
 license = "Apache-2.0"
 
 [workspace]

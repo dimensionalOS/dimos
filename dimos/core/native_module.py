@@ -373,7 +373,7 @@ class NativeModule(Module):
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
         blob: dict[str, Any] = {
-            "kind": self._kind,
+            "traits": self._traits,
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
@@ -384,7 +384,7 @@ class NativeModule(Module):
                 "edges": sorted(self.tf_edge_ids),
                 "skip_tf_checks": self.config.skip_tf_checks,
             }
-        if self._kind == "hardware":
+        if "hardware" in self._traits:
             blob["hardware"] = self._hardware_section()
         qos = self._collect_output_qos()
         if qos:
@@ -429,16 +429,17 @@ class NativeModule(Module):
     @property
     def _sends_the_launch_line(self) -> bool:
         """Whether the process gets the stdin launch line: when asked, and always for a tf or hardware module, whose frames reach it no other way."""
-        return self.config.stdin_config or self._kind != "basic"
+        return self.config.stdin_config or bool(self._traits)
 
     @property
-    def _kind(self) -> str:
-        """Which base wraps the process (basic, tf or hardware); its Rust `#[module(kind = ...)]` must match."""
+    def _traits(self) -> list[str]:
+        """Which bases wrap the process beyond NativeModule (tf, hardware); its Rust `#[module(traits(...))]` must match."""
         from dimos.hardware.hardware_module import HardwareModule
 
+        traits = ["tf"] if isinstance(self, TfModule) else []
         if isinstance(self, HardwareModule):
-            return "hardware"
-        return "tf" if isinstance(self, TfModule) else "basic"
+            traits.append("hardware")
+        return traits
 
     @rpc
     def start(self) -> None:

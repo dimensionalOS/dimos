@@ -30,8 +30,8 @@ pub mod zenoh;
 pub use dimos_module_macros::{native_config, Module};
 pub use lcm::LcmTransport;
 pub use module::{
-    run, run_until, Builder, Input, Io, KindRuntime, KindStart, Module, ModuleConfig, ModuleKind,
-    NativeConfig, NoConfig, Output,
+    run, run_until, Builder, Input, Io, Module, ModuleConfig, ModuleTrait, NativeConfig, NoConfig,
+    Output, TfModule, TraitRuntime, TraitStart,
 };
 pub use tf::{Frames, Lookup, Tf, Transform};
 pub use transport::{ModuleTransport, Transport};
@@ -39,7 +39,7 @@ pub use workers::worker_pool;
 pub use zenoh::ZenohTransport;
 
 pub use nalgebra;
-// The launch line a module kind reads, as `Module::kind_runtime` takes it.
+// The launch line a module trait reads, as `Module::trait_runtimes` takes it.
 pub use serde_json;
 
 // Re-export LcmOptions so callers don't need to depend on dimos-lcm directly.

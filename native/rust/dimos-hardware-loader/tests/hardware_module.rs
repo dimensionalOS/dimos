@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A `kind = hardware` module run end to end on an in-memory transport: tf_static, the republisher, the files, and a fetcher on a module's own transport.
+//! A hardware module run end to end on an in-memory transport: tf_static, the republisher, the files, and a fetcher on a module's own transport.
 
 use std::collections::HashMap;
 use std::io;
@@ -41,7 +41,7 @@ point3f physics:localPos0 = (0.02, 0, 0)
 "#;
 
 #[derive(dimos_module::Module)]
-#[module(kind = hardware)]
+#[module(traits(tf, hardware))]
 struct Camera {}
 
 /// The camera's launch line, its ports on `topics`.
@@ -49,7 +49,7 @@ fn launch(topics: &[(&str, &str)]) -> serde_json::Value {
     let topics: HashMap<&str, &str> = topics.iter().copied().collect();
     serde_json::json!({
         "topics": topics,
-        "kind": "hardware",
+        "traits": ["tf", "hardware"],
         "config": null,
         "tf": {
             "frames": {
@@ -312,5 +312,5 @@ async fn a_modules_usd_fetcher_runs_on_the_modules_own_transport() {
 fn a_hardware_launch_without_its_section_is_refused() {
     let mut json = launch(&[]);
     json.as_object_mut().unwrap().remove("hardware");
-    assert!(Camera::kind_runtime(&json).is_err());
+    assert!(Camera::trait_runtimes(&json).is_err());
 }

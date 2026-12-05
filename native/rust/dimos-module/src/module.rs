@@ -206,30 +206,27 @@ fn parse_config_value<C: DeserializeOwned + Serialize>(
     Ok((topics, config))
 }
 
-/// Check the launch's `kind` (none, without a Python wrapper, is basic) against the module's own, and take its `tf` section.
-fn parse_kind<M: Module>(json: &serde_json::Value) -> io::Result<Option<crate::tf::TfDecl>> {
+/// Check the launch's `traits` (none, without a Python wrapper, is no traits) against the module's own, and take its `tf` section.
+fn parse_traits<M: Module>(json: &serde_json::Value) -> io::Result<Option<crate::tf::TfDecl>> {
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
-    let launched = match json.get("kind") {
-        None | Some(serde_json::Value::Null) => ModuleKind::Basic,
-        Some(kind) => serde_json::from_value(kind.clone())
-            .map_err(|e| invalid(format!("bad module kind {kind}: {e}")))?,
+    let launched: BTreeSet<ModuleTrait> = match json.get("traits") {
+        None | Some(serde_json::Value::Null) => BTreeSet::new(),
+        Some(traits) => serde_json::from_value(traits.clone())
+            .map_err(|e| invalid(format!("bad module traits {traits}: {e}")))?,
     };
-    if launched != M::KIND {
+    let own: BTreeSet<ModuleTrait> = M::TRAITS.iter().copied().collect();
+    if launched != own {
         return Err(invalid(format!(
-            "the Python wrapper launched a {launched:?} module, but the Rust module is {:?}; \
-             match #[module(kind = ...)] to the wrapper's base class",
-            M::KIND
+            "the Python wrapper launched a module with traits {launched:?}, but the Rust module has {own:?}; \
+             match #[module(traits(...))] to the wrapper's base classes"
         )));
     }
-    if M::KIND == ModuleKind::Basic {
+    if !own.contains(&ModuleTrait::Tf) {
         return Ok(None);
     }
-    let tf = json.get("tf").ok_or_else(|| {
-        invalid(format!(
-            "a {:?} module's launch has no 'tf' section",
-            M::KIND
-        ))
-    })?;
+    let tf = json
+        .get("tf")
+        .ok_or_else(|| invalid("a tf module's launch has no 'tf' section".to_string()))?;
     serde_json::from_value(tf.clone())
         .map(Some)
         .map_err(|e| invalid(format!("bad 'tf' section: {e}")))
@@ -329,20 +326,20 @@ fn validate_config<C: Validate>(config: &C) -> io::Result<()> {
 pub trait Module: Sized + Send + 'static {
     type Config: ModuleConfig;
 
-    /// The Python base that wraps it; `#[module(kind = ...)]` sets it, and launch refuses a mismatch.
-    const KIND: ModuleKind = ModuleKind::Basic;
+    /// The Python bases that wrap it beyond NativeModule; `#[module(traits(...))]` sets them, and launch refuses a mismatch.
+    const TRAITS: &'static [ModuleTrait] = &[];
 
     fn build(builder: &mut Builder, config: Self::Config) -> Self;
 
-    /// The work its kind runs besides the module, read from the launch line; `#[module(kind = hardware)]` takes it from dimos-hardware-loader.
-    fn kind_runtime(_launch: &serde_json::Value) -> io::Result<Option<Box<dyn KindRuntime>>> {
-        if Self::KIND == ModuleKind::Hardware {
+    /// The work its traits run besides the module, read from the launch line; `#[module(traits(hardware))]` takes it from dimos-hardware-loader's `HardwareModule`.
+    fn trait_runtimes(_launch: &serde_json::Value) -> io::Result<Vec<Box<dyn TraitRuntime>>> {
+        if Self::TRAITS.contains(&ModuleTrait::Hardware) {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "a kind = hardware module runs dimos-hardware-loader's runtime, which #[derive(Module)] supplies",
+                "a hardware module runs dimos-hardware-loader's runtime, which #[derive(Module)] supplies",
             ));
         }
-        Ok(None)
+        Ok(Vec::new())
     }
 
     fn setup(&mut self) -> impl std::future::Future<Output = ()> + Send {
@@ -356,26 +353,27 @@ pub trait Module: Sized + Send + 'static {
     }
 }
 
-/// Which Python base wraps the module; each kind gets more launch data than the one before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+/// A Python base that wraps the module beyond NativeModule; each brings its own launch section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ModuleKind {
-    /// A plain `NativeModule`: topics and config.
-    Basic,
-    /// Also a `TfModule`: declared frames and edges, which its tf checks.
+pub enum ModuleTrait {
+    /// `TfModule`: declared frames and edges, which its tf checks.
     Tf,
-    /// Also a `HardwareModule`: a tf module that publishes its own hardware description.
+    /// `HardwareModule`: a tf module that publishes its own hardware description.
     Hardware,
 }
 
-/// What a module kind runs besides the module itself (a hardware module's static tf and files), implemented by the crate that provides the kind.
-pub trait KindRuntime: Send {
-    /// Claim the kind's own ports after the module's; the returned future starts its work once the transport is wired.
-    fn claim(self: Box<Self>, builder: &mut Builder) -> KindStart;
+/// A module whose Python wrapper is a `TfModule`: it gets the launch's `tf` section, and its `#[frames]` and tf check against it.
+pub trait TfModule: Module {}
+
+/// What a module trait runs besides the module itself (a hardware module's static tf and files), implemented by the crate that provides the trait.
+pub trait TraitRuntime: Send {
+    /// Claim the trait's own ports after the module's; the returned future starts its work once the transport is wired.
+    fn claim(self: Box<Self>, builder: &mut Builder) -> TraitStart;
 }
 
-/// Starts a kind's work; dropping what it yields stops that work.
-pub type KindStart = Pin<Box<dyn Future<Output = io::Result<Box<dyn Any + Send>>> + Send>>;
+/// Starts a trait's work; dropping what it yields stops that work.
+pub type TraitStart = Pin<Box<dyn Future<Output = io::Result<Box<dyn Any + Send>>> + Send>>;
 
 pub struct Builder {
     topics: HashMap<String, String>,
@@ -645,7 +643,7 @@ async fn run_module_core<M, T>(
     topics: HashMap<String, String>,
     config: M::Config,
     tf_decl: Option<crate::tf::TfDecl>,
-    kind: Option<Box<dyn KindRuntime>>,
+    runtimes: Vec<Box<dyn TraitRuntime>>,
     mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()>
 where
@@ -656,18 +654,21 @@ where
     builder.tf_decl = tf_decl;
     let mut module = M::build(&mut builder, config);
     builder.transport.connect(Arc::clone(&transport));
-    let kind_start = kind.map(|kind| kind.claim(&mut builder));
+    let trait_starts: Vec<TraitStart> = runtimes
+        .into_iter()
+        .map(|runtime| runtime.claim(&mut builder))
+        .collect();
     builder.enforce_topics_match_ports()?;
 
     subscribe_routes(transport.as_ref(), builder.routes).await?;
     // Kept alive until teardown so the subscriptions stay live.
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
 
-    // The kind's work (a hardware module's static tf and files) runs from here until teardown.
-    let kind_running = match kind_start {
-        Some(start) => Some(start.await?),
-        None => None,
-    };
+    // The traits' work (a hardware module's static tf and files) runs from here until teardown.
+    let mut traits_running = Vec::new();
+    for start in trait_starts {
+        traits_running.push(start.await?);
+    }
 
     module.setup().await;
 
@@ -679,7 +680,7 @@ where
     };
 
     module.teardown().await;
-    drop(kind_running);
+    drop(traits_running);
 
     // if the result was an error, handle it here
     if let Some((name, res)) = failure {
@@ -730,13 +731,13 @@ where
 {
     let (topics, config) = parse_config_value::<M::Config>(&json)?;
     validate_config(&config)?;
-    let tf_decl = parse_kind::<M>(&json)?;
-    let kind = M::kind_runtime(&json)?;
+    let tf_decl = parse_traits::<M>(&json)?;
+    let runtimes = M::trait_runtimes(&json)?;
     transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
 
     log_wiring(&exe_name(), &topics, &config);
 
-    run_module_core::<M, T>(transport, topics, config, tf_decl, kind, shutdown).await
+    run_module_core::<M, T>(transport, topics, config, tf_decl, runtimes, shutdown).await
 }
 
 #[cfg(unix)]
@@ -1533,13 +1534,13 @@ mod tests {
         }
     }
 
-    // Exercises a tf module: its kind, its frames field and its tf handler.
-    mod derive_tf_kind {
+    // Exercises a tf module: its traits, its frames field and its tf handler.
+    mod derive_tf_trait {
         use super::*;
         use crate::tf::{Frames, Tf, Transform};
 
         #[derive(crate::Module)]
-        #[module(kind = tf)]
+        #[module(traits(tf))]
         struct Odom {
             #[tf(handler = handle_tf)]
             tf: Tf,
@@ -1554,7 +1555,7 @@ mod tests {
             }
         }
 
-        fn launch(kind: Option<&str>) -> serde_json::Value {
+        fn launch(traits: Option<serde_json::Value>) -> serde_json::Value {
             let mut json = serde_json::json!({
                 "topics": {"tf": "/tf"},
                 "config": null,
@@ -1564,19 +1565,24 @@ mod tests {
                     "skip_tf_checks": false,
                 },
             });
-            if let Some(kind) = kind {
-                json["kind"] = kind.into();
+            if let Some(traits) = traits {
+                json["traits"] = traits;
             }
             json
         }
 
         #[test]
-        fn launch_refuses_a_kind_the_module_is_not() {
-            assert!(parse_kind::<Odom>(&launch(Some("tf"))).unwrap().is_some());
-            for wrong in [Some("basic"), Some("hardware"), None] {
-                let err = parse_kind::<Odom>(&launch(wrong)).unwrap_err();
+        fn launch_refuses_traits_the_module_does_not_have() {
+            let tf = || Some(serde_json::json!(["tf"]));
+            assert!(parse_traits::<Odom>(&launch(tf())).unwrap().is_some());
+            for wrong in [
+                Some(serde_json::json!([])),
+                Some(serde_json::json!(["tf", "hardware"])),
+                None,
+            ] {
+                let err = parse_traits::<Odom>(&launch(wrong)).unwrap_err();
                 assert!(
-                    err.to_string().contains("match #[module(kind = ...)]"),
+                    err.to_string().contains("match #[module(traits(...))]"),
                     "{err}"
                 );
             }
@@ -1585,7 +1591,8 @@ mod tests {
         #[tokio::test]
         async fn frames_come_from_the_launch_and_the_handler_gets_each_message() {
             let mut builder = Builder::new(topics(&[("tf", "/tf")]));
-            builder.tf_decl = parse_kind::<Odom>(&launch(Some("tf"))).unwrap();
+            builder.tf_decl =
+                parse_traits::<Odom>(&launch(Some(serde_json::json!(["tf"])))).unwrap();
             let mut odom = Odom::build(&mut builder, NoConfig);
             assert_eq!(&odom.frames["body"], "go2/base_link");
 
