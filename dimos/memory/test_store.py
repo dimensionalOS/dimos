@@ -70,6 +70,14 @@ class TestStoreBasic:
         s.append("y")
         assert s.count() == 2
 
+    def test_pose_counts(self, session: Store) -> None:
+        lidar = session.stream("lidar", float)
+        lidar.append(1.0, ts=1.0, pose=(1, 2, 3))
+        lidar.append(2.0, ts=2.0)
+        session.stream("cmd_vel", float).append(0.5, ts=1.0)
+
+        assert session.pose_counts() == {"lidar": 1, "cmd_vel": 0}
+
     def test_first_and_last(self, session: Store) -> None:
         s = session.stream("data", int)
         s.append(10, ts=1.0)

@@ -124,7 +124,7 @@ dimos run my-robot-stack.go2
 dimos --replay run unitree-go2 my-robot-stack.keyboard-teleop
 
 # Disable specific modules
-dimos --replay run unitree-go2-agentic --disable speak-skill --disable web-input
+dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill
 ```
 
 External blueprint names are always fully qualified as
