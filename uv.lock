@@ -32,7 +32,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer = "2026-11-27T19:16:41.140564Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -1807,7 +1807,6 @@ dependencies = [
     { name = "pydantic-core" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
-    { name = "pyturbojpeg" },
     { name = "pyyaml" },
     { name = "qpsolvers", extra = ["proxqp"] },
     { name = "reactivex" },
@@ -1815,6 +1814,7 @@ dependencies = [
     { name = "rich" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "simplejpeg" },
     { name = "sortedcontainers" },
     { name = "sqlite-vec" },
     { name = "structlog" },
@@ -1891,7 +1891,6 @@ all = [
     { name = "pygame" },
     { name = "pymavlink" },
     { name = "python-can" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "pyyaml" },
     { name = "reportlab" },
@@ -1901,7 +1900,6 @@ all = [
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -1948,14 +1946,12 @@ base = [
     { name = "openai" },
     { name = "openevals" },
     { name = "pillow" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "rerun-sdk" },
     { name = "safetensors" },
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -2034,7 +2030,6 @@ manipulation = [
     { name = "pycollada" },
     { name = "pygame" },
     { name = "python-can" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "pyyaml" },
     { name = "rerun-sdk" },
@@ -2043,7 +2038,6 @@ manipulation = [
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -2137,14 +2131,12 @@ unitree = [
     { name = "openai" },
     { name = "openevals" },
     { name = "pillow" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "rerun-sdk" },
     { name = "safetensors" },
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -2183,14 +2175,12 @@ unitree-dds = [
     { name = "openai" },
     { name = "openevals" },
     { name = "pillow" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "rerun-sdk" },
     { name = "safetensors" },
     { name = "sentencepiece" },
     { name = "sounddevice" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "timm" },
     { name = "tokenizers" },
@@ -2212,10 +2202,8 @@ web = [
     { name = "av" },
     { name = "fastapi" },
     { name = "jinja2" },
-    { name = "python-multipart" },
     { name = "python-socketio" },
     { name = "soundfile" },
-    { name = "sse-starlette" },
     { name = "starlette" },
     { name = "uvicorn" },
     { name = "uvloop" },
@@ -2533,9 +2521,7 @@ requires-dist = [
     { name = "pymavlink", marker = "extra == 'drone'" },
     { name = "python-can", marker = "extra == 'control'", specifier = ">=4" },
     { name = "python-dotenv" },
-    { name = "python-multipart", marker = "extra == 'web'", specifier = ">=0.0.27" },
     { name = "python-socketio", marker = "extra == 'web'", specifier = ">=5.16.1" },
-    { name = "pyturbojpeg", specifier = "==1.8.2" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "pyyaml", marker = "extra == 'planning'", specifier = ">=6.0" },
     { name = "qpsolvers", extras = ["proxqp"], specifier = ">=4.12.0" },
@@ -2549,11 +2535,11 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.15.1" },
     { name = "sentencepiece", marker = "extra == 'perception'", specifier = ">=0.2.0" },
     { name = "setuptools", marker = "extra == 'yolo'", specifier = "<82" },
+    { name = "simplejpeg", specifier = "==1.10.1" },
     { name = "sortedcontainers", specifier = "==2.4.0" },
     { name = "sounddevice", marker = "extra == 'agents'" },
     { name = "soundfile", marker = "extra == 'web'" },
     { name = "sqlite-vec", specifier = ">=0.1.7" },
-    { name = "sse-starlette", marker = "extra == 'web'", specifier = ">=2.2.1" },
     { name = "starlette", marker = "extra == 'web'", specifier = ">=0.52" },
     { name = "structlog", specifier = ">=25.5.0,<26" },
     { name = "terminaltexteffects", specifier = "==0.12.2" },
@@ -8175,15 +8161,6 @@ all = [
 ]
 
 [[package]]
-name = "python-multipart"
-version = "0.0.27"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/69/9b/f23807317a113dc36e74e75eb265a02dd1a4d9082abc3c1064acd22997c4/python_multipart-0.0.27.tar.gz", hash = "sha256:9870a6a8c5a20a5bf4f07c017bd1489006ff8836cff097b6933355ee2b49b602", size = 44043, upload-time = "2026-04-27T10:51:26.649Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/78/4126abcbdbd3c559d43e0db7f7b9173fc6befe45d39a2856cc0b8ec2a5a6/python_multipart-0.0.27-py3-none-any.whl", hash = "sha256:6fccfad17a27334bd0193681b369f476eda3409f17381a2d65aa7df3f7275645", size = 29254, upload-time = "2026-04-27T10:51:24.997Z" },
-]
-
-[[package]]
 name = "python-socketio"
 version = "5.16.1"
 source = { registry = "https://pypi.org/simple" }
@@ -8237,16 +8214,6 @@ wheels = [
 global = [
     { name = "platformdirs" },
 ]
-
-[[package]]
-name = "pyturbojpeg"
-version = "1.8.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d2/e8/0cbd6e4f086a3b9261b2539ab5ddb1e3ba0c94d45b47832594d4b4607586/PyTurboJPEG-1.8.2.tar.gz", hash = "sha256:b7d9625bbb2121b923228fc70d0c2b010b386687501f5b50acec4501222e152b", size = 12694, upload-time = "2025-06-22T07:26:45.861Z" }
 
 [[package]]
 name = "pytz"
@@ -9323,6 +9290,35 @@ wheels = [
 ]
 
 [[package]]
+name = "simplejpeg"
+version = "1.10.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e2/a8/0eb3b52f208f3ba8274d53bf90c655125d0c863551834144c95ecc8f6a32/simplejpeg-1.10.1.tar.gz", hash = "sha256:c8086ea3350263dff48d0494e6cb007ea2aedfb9249494d25d100c210c447ade", size = 7640100, upload-time = "2026-11-20T23:14:40.234Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0d/31/2022acfd9d703283a2c2d52f06b1ccc649c8693e4e27f5aaa136b54f0d11/simplejpeg-1.10.1-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:2ab0419fd88c47510e9af6b2cd1406387b685d29aeebfccb5316aef16b760cdc", size = 367860, upload-time = "2026-11-20T23:13:41.632Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/59/4db1e96bfd75fff12778967d71a360bf0b89f6dccff9a8195ddf490b0313/simplejpeg-1.10.1-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:d5ecce95b94d5a054037e5fdad6d92a78717c68f26205b4d25fefe4177c6d709", size = 339838, upload-time = "2026-11-20T23:13:43.366Z" },
+    { url = "https://files.pythonhosted.org/packages/45/13/f9b5d6a016b4fef8aadfad9fa0112bfcc0af19f4c3e91f2aa72b1143b38b/simplejpeg-1.10.1-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8f6323faa1b760bd0916c86402719182608f7df45598f66c1197294eddf9780d", size = 420605, upload-time = "2026-11-20T23:13:44.962Z" },
+    { url = "https://files.pythonhosted.org/packages/54/d3/440345ef9f388380fcd77fbe83a4ea643643001365ea9a9f8121d712ba7a/simplejpeg-1.10.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8c65ca309b4bc80a18d1aee574c6b6f82789f41e2d2d50b10e92e18c2a5ecbf8", size = 404336, upload-time = "2026-11-20T23:13:46.21Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/da/8863b47d9fe3bb3f5a62cf3917278c7bce64aa837eb19afa886880e8771a/simplejpeg-1.10.1-cp310-cp310-win_amd64.whl", hash = "sha256:22a491d98f374d272477d2fc707d9ec741335bca6fde70844d48683ba4bd7649", size = 339917, upload-time = "2026-11-20T23:13:47.404Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/21/3ca003adc63dfee386098a1d0c06dd0d25c52712ca32379b9de401e0efbc/simplejpeg-1.10.1-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:0a2ad00e17e0161a9c03ec0fe79ee5f843dd4a5bf4f22d12f563beab7b794b0d", size = 367844, upload-time = "2026-11-20T23:13:48.859Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/95/741aaf43f8620cbb60d5bae2d7f2eb1c316fe754671b98dc97e6cb3f62a4/simplejpeg-1.10.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:7232429f132d8653a21d2049e6ae871fe2d39c4e60e7898b4da82492e556878e", size = 339209, upload-time = "2026-11-20T23:13:50.033Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/67/cb4535fc6c031ee0892c9e2f725e87c575fb6b399521d92a844241313171/simplejpeg-1.10.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:31c50b6169f46bf2f2edea6284dba319743740e9209761889d45139c61f32cf1", size = 420329, upload-time = "2026-11-20T23:13:51.401Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/d6/bc10887f197cf063493cf66e7cf071d63ad8ce6750ee63156878c828e98b/simplejpeg-1.10.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a3de9a176b0d59c9b7b03653a528cbe79f165eae5e5b8319b6c41a2c058c5528", size = 404351, upload-time = "2026-11-20T23:13:52.819Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/67/4d56ec3c4ec0effdb4d30545ececd7069adb8cde35c2e544ab6542411579/simplejpeg-1.10.1-cp311-cp311-win_amd64.whl", hash = "sha256:e555b00010e0576f0a335801e7a8ca1cb2fb144682c9f0c118977a65b9464257", size = 339716, upload-time = "2026-11-20T23:13:54.019Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/08/e9aae74590b72f26cc4a7943f900225353da748cc66966dc89eb021d7022/simplejpeg-1.10.1-cp311-cp311-win_arm64.whl", hash = "sha256:c0914e643c562e865f00875fa196ab9ce69f9dc0d88b1a518518136fd6fb3905", size = 299138, upload-time = "2026-11-20T23:13:55.096Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/9e/f211e3cd17712e4c9083f6ac2686250655ca53ad2140698d9d58b2c74af0/simplejpeg-1.10.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:e4a6feddce6253da724803eb0275f55bcf51337e59706cf1012eb7bea379769d", size = 366636, upload-time = "2026-11-20T23:13:56.152Z" },
+    { url = "https://files.pythonhosted.org/packages/59/e3/daa47cfed7f111638cb37ebc977ac5795701c862dc78d0ee4fd22bd35655/simplejpeg-1.10.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:a6268e6113091cdae60534e0eff5c1840db3635f15279278eecffbeaf8c47476", size = 338148, upload-time = "2026-11-20T23:13:57.532Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/9f/5b2105da4e32f5ab6d2e13950b12ea29758746896fc63535457fddb1998c/simplejpeg-1.10.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:720b84e102d7112f5dfe284a07f8801e1825784098f597db75f481fd34c099e7", size = 422026, upload-time = "2026-11-20T23:13:58.76Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/e7/f76639fc50bab9b7d7b2c1c3fa804b6d349fa85ca3f56731405282a920a0/simplejpeg-1.10.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:dd331dbccdff7da695eae8485c3dc370555250bfac3c801c9b68a404689924fc", size = 407076, upload-time = "2026-11-20T23:13:59.92Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/5f/f18d2826e284ea83ac5233c0082dd5044dd0db0d51ed59702771aefa83ac/simplejpeg-1.10.1-cp312-cp312-win_amd64.whl", hash = "sha256:e49ac348fe8191a372eda1095f9a14d031b4b171027b8b9a259d6a78a8842052", size = 339872, upload-time = "2026-11-20T23:14:01.114Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/3b/4db55f3cba4a9b272347ed6958ab81fe3ab83c97bab3bbe3301ada178b7f/simplejpeg-1.10.1-cp312-cp312-win_arm64.whl", hash = "sha256:766b4a9ba4d2dece1614ec5feb4130c0542ee722473492422c59996ff2dacbf3", size = 298892, upload-time = "2026-11-20T23:14:02.382Z" },
+]
+
+[[package]]
 name = "six"
 version = "1.17.0"
 source = { registry = "https://pypi.org/simple" }
@@ -9448,19 +9444,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/00/d4/f2b936d3bdc38eadcbd2a87875815db36430fab0363182ba5d12cd8e0b51/sqlite_vec-0.1.9-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:4e921e592f24a5f9a18f590b6ddd530eb637e2d474e3b1972f9bbeb773aa3cb9", size = 160076, upload-time = "2026-03-31T08:02:33.796Z" },
     { url = "https://files.pythonhosted.org/packages/6f/ad/6afd073b0f817b3e03f9e37ad626ae341805891f23c74b5292818f49ac63/sqlite_vec-0.1.9-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.manylinux1_x86_64.whl", hash = "sha256:1515727990b49e79bcaf75fdee2ffc7d461f8b66905013231251f1c8938e7786", size = 163388, upload-time = "2026-03-31T08:02:34.888Z" },
     { url = "https://files.pythonhosted.org/packages/42/89/81b2907cda14e566b9bf215e2ad82fc9b349edf07d2010756ffdb902f328/sqlite_vec-0.1.9-py3-none-win_amd64.whl", hash = "sha256:4a28dc12fa4b53d7b1dced22da2488fade444e96b5d16fd2d698cd670675cf32", size = 292804, upload-time = "2026-03-31T08:02:36.035Z" },
-]
-
-[[package]]
-name = "sse-starlette"
-version = "3.2.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "anyio" },
-    { name = "starlette" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/8b/8d/00d280c03ffd39aaee0e86ec81e2d3b9253036a0f93f51d10503adef0e65/sse_starlette-3.2.0.tar.gz", hash = "sha256:8127594edfb51abe44eac9c49e59b0b01f1039d0c7461c6fd91d4e03b70da422", size = 27253, upload-time = "2026-01-17T13:11:05.62Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/96/7f/832f015020844a8b8f7a9cbc103dd76ba8e3875004c41e08440ea3a2b41a/sse_starlette-3.2.0-py3-none-any.whl", hash = "sha256:5876954bd51920fc2cd51baee47a080eb88a37b5b784e615abb0b283f801cdbf", size = 12763, upload-time = "2026-01-17T13:11:03.775Z" },
 ]
 
 [[package]]
