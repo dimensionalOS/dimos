@@ -35,6 +35,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.unitree.g1.config import G1_JOINT_MODEL, G1_JOINT_NAMES
+from dimos.robot.unitree.g1.control_safety import DAMPING_KD, G1ControlError
 from dimos.simulation.engines.mujoco_shm import ManipShmReader, shm_key_from_path
 from dimos.simulation.engines.spec import MujocoSimSpec
 
@@ -89,6 +90,7 @@ class MujocoG1Connection(ConnectionModule):
         self._shm: ManipShmReader | None = None
         self._stop_reading = threading.Event()
         self._reader: threading.Thread | None = None
+        self._halted = False
 
     @rpc
     def start(self) -> None:
@@ -131,6 +133,8 @@ class MujocoG1Connection(ConnectionModule):
         self._shm = shm
 
     def write(self, values: Values) -> None:
+        if self._halted:
+            raise G1ControlError("G1 damping stop is latched; restart the stack")
         keys = [f"{name}/{Interface.POSITION}" for name in G1_JOINT_NAMES]
         if not all(key in values for key in keys):
             raise ValueError("G1 requires a complete 29-joint position command")
@@ -142,12 +146,13 @@ class MujocoG1Connection(ConnectionModule):
         )
 
     def halt(self) -> None:
+        self._halted = True
         shm = self._shm
         if shm is not None and shm.is_live():
             shm.write_pd_tau_command(
                 shm.read_positions(_NUM_MOTORS),
                 [0.0] * _NUM_MOTORS,
-                list(self.config.kd),
+                [DAMPING_KD] * _NUM_MOTORS,
                 [0.0] * _NUM_MOTORS,
             )
 
