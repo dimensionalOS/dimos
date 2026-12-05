@@ -28,7 +28,7 @@ has a dimos twin: the mcap embeds their schema (``_Ros2Codec``). An injected
 codec still wins where these apply.
 
 Read-only: no append, blobs, vectors, or embeddings. Payloads decode lazily on
-``obs.data``; ts and counts are cheap (counts come from the mcap index).
+``obs.data``; ts, counts and sizes are cheap (counts and sizes come from the mcap index).
 """
 
 from __future__ import annotations
@@ -36,7 +36,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from functools import partial
+from functools import cached_property, partial
+import io
 import re
 from typing import Any, Protocol, cast, runtime_checkable
 import warnings
@@ -223,6 +224,48 @@ def _slug(topic: str) -> str:
     return topic.removeprefix("rt/").strip("/").replace("/", "_")
 
 
+# opcode, record length, channel id, sequence, log time, publish time
+_MESSAGE_HEADER_BYTES = 1 + 8 + 2 + 4 + 8 + 8
+
+
+def _payload_bytes(path: str) -> dict[str, int] | None:
+    """Payload bytes per topic, read from the message indexes without opening a chunk.
+
+    An index entry is a message's offset in its uncompressed chunk, so a message runs
+    to the next entry's offset. None when the indexes do not cover every message.
+    """
+    from mcap.data_stream import ReadDataStream  # optional mcap dependency
+    from mcap.opcode import Opcode
+    from mcap.reader import make_reader
+    from mcap.records import MessageIndex
+
+    with open(path, "rb") as f:
+        summary = make_reader(f).get_summary()
+        if summary is None or summary.statistics is None:
+            return None
+        sizes: Counter[str] = Counter()
+        indexed = 0
+        for chunk in summary.chunk_indexes:
+            if not chunk.message_index_offsets:
+                continue
+            f.seek(min(chunk.message_index_offsets.values()))
+            records = ReadDataStream(io.BytesIO(f.read(chunk.message_index_length)))
+            starts: list[tuple[int, int]] = []
+            while records.count < chunk.message_index_length:
+                opcode, length = records.read1(), records.read8()
+                if opcode == Opcode.MESSAGE_INDEX:
+                    index = MessageIndex.read(records)
+                    starts += [(offset, index.channel_id) for _, offset in index.records]
+                else:
+                    records.read(length)
+            starts.sort()
+            ends = [offset for offset, _ in starts[1:]] + [chunk.uncompressed_size]
+            for (start, channel_id), end in zip(starts, ends, strict=True):
+                sizes[summary.channels[channel_id].topic] += end - start - _MESSAGE_HEADER_BYTES
+            indexed += len(starts)
+    return dict(sizes) if indexed == summary.statistics.message_count else None
+
+
 class McapObservationStoreConfig(ObservationStoreConfig):
     name: str = "<mcap>"
 
@@ -240,6 +283,7 @@ class McapObservationStore(ObservationStore[Any]):
         topic: str,
         codec: StreamCodec,
         count: int,
+        size_bytes: Callable[[], int | None],
         observation_uses_publish_time: bool,
     ) -> None:
         super().__init__(name=name)
@@ -247,6 +291,7 @@ class McapObservationStore(ObservationStore[Any]):
         self._topic = topic
         self._codec = codec
         self._count = count
+        self._size_bytes = size_bytes
         # Immutable channel metadata: this store never writes and each iterator
         # owns its own file reader, so timestamp selection has no async state.
         self._observation_uses_publish_time = observation_uses_publish_time
@@ -304,6 +349,9 @@ class McapObservationStore(ObservationStore[Any]):
                 n = min(n, q.limit_val)
             return n
         return sum(1 for _ in self.query(q))
+
+    def size_bytes(self) -> int | None:
+        return self._size_bytes()
 
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[Any]]:
         want = set(ids)
@@ -478,6 +526,13 @@ class McapStore(Store):
     def raw_schemas(self) -> dict[str, str | None]:
         return dict(self._raw)
 
+    @cached_property
+    def _topic_bytes(self) -> dict[str, int] | None:
+        return _payload_bytes(self.config.path)
+
+    def _size_bytes(self, topic: str) -> int | None:
+        return None if self._topic_bytes is None else self._topic_bytes.get(topic, 0)
+
     def summary(self) -> str:
         """Base summary, tagging codecless streams with ``[raw bytes: <schema>]``."""
         lines = []
@@ -508,6 +563,7 @@ class McapStore(Store):
             topic=topic,
             codec=codec,
             count=self._available[name],
+            size_bytes=partial(self._size_bytes, topic),
             observation_uses_publish_time=self._observation_uses_publish_time[name],
         )
         return Backend(

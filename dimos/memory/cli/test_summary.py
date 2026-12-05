@@ -22,6 +22,7 @@ from typer.testing import CliRunner
 from dimos.memory.cli.app import mem_app
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.utils.human import human_bytes
 
 
 def _summary_rows(path: str) -> dict[str, dict[str, str]]:
@@ -80,3 +81,4 @@ def test_summary_table(tmp_path, name, write, poses):
     assert row["Items"] == "2"
     assert row["Hz"] == "1.0"
     assert row["Poses"] == poses
+    assert row["Size"] == human_bytes(2 * len(Imu(ts=1.0).lcm_encode()))
