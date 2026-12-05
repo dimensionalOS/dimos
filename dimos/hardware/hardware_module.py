@@ -28,6 +28,8 @@ from pydantic import model_validator
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
+from dimos.core.launch_traits import LaunchTrait, register_launch_trait
+from dimos.core.native_module import NativeModule
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.hardware.hardware_files import HardwareFiles
@@ -329,6 +331,9 @@ class HardwareModule(TfModule):
     @rpc
     def start(self) -> None:
         super().start()
+        # A native module's process provides its files and publishes its static tf itself.
+        if isinstance(self, NativeModule):
+            return
         self.provide_hardware_files()
         self.publish_static_tf()
 
@@ -488,6 +493,33 @@ class HardwareModule(TfModule):
                 )
             )
         return transforms
+
+
+def _launch_section(hardware: HardwareModule) -> dict[str, Any]:
+    """What a native hardware module's process reads its USD from, and how it publishes and checks it."""
+    usd = hardware.config.usd
+    return {
+        "usd": usd.usd,
+        "asset_root": None if usd.asset_root is None else str(usd.asset_root.absolute()),
+        "usd_hashes": hardware.config.usd_hashes,
+        "check_usd_skeleton": hardware.config.check_usd_skeleton,
+        "static_tf_rate_hz": hardware.config.static_tf_rate_hz,
+        "namespace": hardware.namespace,
+        "attached_to": hardware.config.attached_to,
+        # In declaration order: the first role or mount naming a frame is its name on tf.
+        "tf_frames_local": list(hardware.config.tf_frames_local.items()),
+        "mounts": list(hardware.mounts.roles().items()),
+    }
+
+
+register_launch_trait(
+    LaunchTrait(
+        name="hardware",
+        module=HardwareModule,
+        config=HardwareModuleConfig,
+        section=_launch_section,
+    )
+)
 
 
 def _check_mount_tree(hardware: "list[BlueprintAtom]") -> None:

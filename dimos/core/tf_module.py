@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from pydantic import Field, model_validator
 
+from dimos.core.launch_traits import LaunchTrait, register_launch_trait
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import IO
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -206,3 +207,17 @@ def _frame_ids(local: dict[str, str], shared: dict[str, str], prefix: str) -> di
 
 def _is_checked(atom: "BlueprintAtom") -> bool:
     return issubclass(atom.module, TfModule) and not atom.kwargs["skip_tf_checks"]
+
+
+def _launch_section(module: TfModule) -> dict[str, Any]:
+    """The frame ids and edges a native tf module's process checks its tf against."""
+    return {
+        "frames": module.tf_frames,
+        "edges": sorted(module.tf_edge_ids),
+        "skip_tf_checks": module.config.skip_tf_checks,
+    }
+
+
+register_launch_trait(
+    LaunchTrait(name="tf", module=TfModule, config=TfModuleConfig, section=_launch_section)
+)

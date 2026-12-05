@@ -553,10 +553,8 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
     class Camera(NativeModule, HardwareModule):
         config: CameraConfig
 
-    with pytest.raises(TypeError, match="before HardwareModule"):
-
-        class _Backwards(HardwareModule, NativeModule):
-            config: CameraConfig
+    class HardwareFirstCamera(HardwareModule, NativeModule):
+        config: CameraConfig
 
     # Any rate but the default proves the module's own rate reaches the launch line.
     rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
@@ -571,17 +569,21 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
     # Each USD frame path is a role, under the namespace on tf.
     assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
 
-    # The process publishes tf_static and answers file requests, so the Python wrapper does neither.
-    camera = Camera(executable=_ECHO, instance_name="go2/camera")
-    try:
+    # The process publishes tf_static and answers file requests, so the wrapper's start does neither, in either base order.
+    mocker.patch.object(Module, "start")
+    mocker.patch("dimos.core.native_module.subprocess.Popen", return_value=_ExitedProcess())
+    for wrapper in (Camera, HardwareFirstCamera):
+        camera = wrapper(executable=_ECHO, instance_name="go2/camera")
+        mocker.patch.object(camera, "_prepare_native")
+        camera._executable = _ECHO
         tf_static = mocker.patch.object(camera.tf_static, "publish")
         requests = mocker.patch.object(camera.hardware_file_request, "subscribe")
-        camera.publish_static_tf()
-        camera.provide_hardware_files()
-        tf_static.assert_not_called()
-        requests.assert_not_called()
-    finally:
-        camera.stop()
+        try:
+            camera.start()
+            tf_static.assert_not_called()
+            requests.assert_not_called()
+        finally:
+            camera.stop()
 
 
 def test_lcm_sends_no_session_settings(monkeypatch) -> None:
