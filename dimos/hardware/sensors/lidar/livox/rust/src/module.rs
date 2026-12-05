@@ -18,7 +18,7 @@ use crate::live::{LiveConfig, LiveSource, Ports};
 use crate::pcap::PcapSource;
 use crate::pipeline::{Frame, ImuRecord, PacketSource, Pipeline};
 use crate::wire::{DataPacket, DataType};
-use dimos_module::{native_config, Module, Output};
+use dimos_module::{native_config, Frames, Module, Output};
 use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
 use lcm_msgs::sensor_msgs::{Imu, PointCloud2, PointField};
 use lcm_msgs::std_msgs::{Header, Time};
@@ -56,8 +56,6 @@ pub struct Config {
     frequency: f64,
     enable_imu: bool,
     point_format: PointFormat,
-    frame_id: String,
-    imu_frame_id: String,
     /// Replay this capture instead of a live sensor.
     pcap: Nullable<String>,
     /// Replay speed relative to capture time. Null runs flat-out.
@@ -122,7 +120,7 @@ impl Config {
 }
 
 #[derive(Module)]
-#[module(setup = start, handle = wait, teardown = stop)]
+#[module(traits(tf, hardware), setup = start, handle = wait, teardown = stop)]
 pub struct Mid360 {
     #[output(encode = PointCloud2::encode)]
     lidar: Output<PointCloud2>,
@@ -133,6 +131,10 @@ pub struct Mid360 {
     #[config]
     config: Config,
 
+    // Its USD's frame ids by role: lidar_link and imu_link.
+    #[frames]
+    frames: Frames,
+
     stop: Arc<AtomicBool>,
     failed: Arc<tokio::sync::Notify>,
     threads: Vec<std::thread::JoinHandle<()>>,
@@ -142,13 +144,17 @@ impl Mid360 {
     async fn start(&mut self) {
         let source = self.build_source();
         let handle = Handle::current();
-        let lidar = self.lidar.clone();
-        let imu = self.imu.clone();
         let config = self.config.clone();
+        let outputs = Outputs {
+            lidar: self.lidar.clone(),
+            lidar_frame: self.frames["lidar_link"].to_string(),
+            imu: self.imu.clone(),
+            imu_frame: self.frames["imu_link"].to_string(),
+        };
         let stop = self.stop.clone();
         let failed = self.failed.clone();
         self.threads.push(std::thread::spawn(move || {
-            run_pipeline(source, &config, &handle, &lidar, &imu, &stop, &failed);
+            run_pipeline(source, &config, &outputs, &handle, &stop, &failed);
         }));
     }
 
@@ -225,12 +231,19 @@ impl Mid360 {
     }
 }
 
+/// Where clouds and imu samples go, and the tf frame each is stamped with.
+struct Outputs {
+    lidar: Output<PointCloud2>,
+    lidar_frame: String,
+    imu: Output<Imu>,
+    imu_frame: String,
+}
+
 fn run_pipeline(
     mut source: Box<dyn PacketSource + Send>,
     config: &Config,
+    outputs: &Outputs,
     handle: &Handle,
-    lidar: &Output<PointCloud2>,
-    imu: &Output<Imu>,
     stop: &AtomicBool,
     failed: &tokio::sync::Notify,
 ) {
@@ -253,13 +266,19 @@ fn run_pipeline(
             }
         };
         if let Some(frame) = pipeline.push(&packet, received.arrival_secs) {
-            let msg = cloud_message(format, &config.frame_id, &frame);
-            let _ = handle.block_on(lidar.publish(&msg));
+            let msg = cloud_message(format, &outputs.lidar_frame, &frame);
+            if let Err(err) = handle.block_on(outputs.lidar.publish(&msg)) {
+                tracing::info!(%err, "lidar output closed; the module is stopping");
+                return;
+            }
         }
         if packet.data_type == DataType::Imu && config.enable_imu {
             for record in pipeline.imu_records(&packet) {
-                let msg = imu_message(&config.imu_frame_id, &record);
-                let _ = handle.block_on(imu.publish(&msg));
+                let msg = imu_message(&outputs.imu_frame, &record);
+                if let Err(err) = handle.block_on(outputs.imu.publish(&msg)) {
+                    tracing::info!(%err, "imu output closed; the module is stopping");
+                    return;
+                }
             }
         }
     }
@@ -269,8 +288,10 @@ fn run_pipeline(
         return;
     }
     if let Some(frame) = pipeline.flush() {
-        let msg = cloud_message(format, &config.frame_id, &frame);
-        let _ = handle.block_on(lidar.publish(&msg));
+        let msg = cloud_message(format, &outputs.lidar_frame, &frame);
+        if let Err(err) = handle.block_on(outputs.lidar.publish(&msg)) {
+            tracing::info!(%err, "lidar output closed before the last cloud");
+        }
     }
     tracing::info!("packet source ended");
 }
@@ -485,8 +506,6 @@ mod tests {
             "frequency": 10.0,
             "enable_imu": true,
             "point_format": "minimal",
-            "frame_id": "lidar_link",
-            "imu_frame_id": "imu_link",
             "pcap": "x.pcap",
             "replay_rate": null,
             "replay_delay": 0.0,
