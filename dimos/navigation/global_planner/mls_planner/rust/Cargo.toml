@@ -14,7 +14,7 @@ name = "mls_planner"
 path = "src/main.rs"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "d039730fabc3fcbaa46d53730b6a720f0b25e97c" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "c0f8fd68813f84af0480d663e3e0606e4b4ff7cc" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
 serde = { version = "1", features = ["derive"] }
