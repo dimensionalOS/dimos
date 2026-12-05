@@ -21,15 +21,17 @@ pub mod lcm;
 pub mod log;
 pub mod module;
 pub mod pointcloud;
+pub mod rpc;
 pub mod tf;
 pub mod time;
 pub mod transport;
 pub mod workers;
 pub mod zenoh;
 
-pub use dimos_module_macros::{native_config, Module};
+pub use dimos_module_macros::{native_config, rpc_methods, Module};
 pub use lcm::LcmTransport;
 pub use module::{run, Builder, Input, Io, Module, ModuleConfig, NativeConfig, NoConfig, Output};
+pub use rpc::{RpcAddress, RpcError, RpcInbox, RpcWire};
 pub use tf::{Lookup, Tf, Transform};
 pub use transport::Transport;
 pub use workers::worker_pool;

@@ -186,6 +186,7 @@ class ModuleBase(Configurable, CompositeResource):
             self.rpc.serve_module_rpc(
                 self,
                 name=self.config.rpc_name or self.config.instance_name,
+                skip=self.rpcs_served_by_process,
             )
         except ValueError:
             ...
@@ -335,6 +336,11 @@ class ModuleBase(Configurable, CompositeResource):
 
     def _create_tfbuffer(self, port: Any) -> TF:
         return TF(port)
+
+    @property
+    def rpcs_served_by_process(self) -> frozenset[str]:
+        """Rpcs this module's own process serves at its address, so Python must not."""
+        return frozenset()
 
     @classproperty
     def rpcs(self) -> dict[str, Callable[..., Any]]:

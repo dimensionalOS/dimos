@@ -17,13 +17,19 @@ use std::io;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use ::zenoh::bytes::Encoding;
 use ::zenoh::pubsub::Publisher;
 use ::zenoh::qos::{CongestionControl, Reliability};
+use ::zenoh::query::Query;
 use ::zenoh::Session;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
+use crate::rpc::RpcCall;
 use crate::transport::{Dispatch, Transport};
+
+/// `EXCEPTION_ENCODING` in `dimos/protocol/rpc/zenohrpc.py`.
+const RPC_EXCEPTION_ENCODING: &str = "dimos/rpc-exception";
 
 const SESSION_KEY: &str = "session";
 
@@ -295,22 +301,36 @@ impl ZenohTransport {
         }
         builder.await.map_err(to_io)
     }
+
+    /// The cached publisher for `channel`, declared on first use.
+    async fn publisher(&self, channel: &str) -> io::Result<Arc<Publisher<'static>>> {
+        // Released before the caller's `put` so a stalled channel can't block others.
+        let mut publishers = self.publishers.lock().await;
+        if let Some(publisher) = publishers.get(channel) {
+            return Ok(Arc::clone(publisher));
+        }
+        let publisher = Arc::new(self.declare_publisher(channel).await?);
+        publishers.insert(channel.to_string(), Arc::clone(&publisher));
+        Ok(publisher)
+    }
 }
 
 impl Transport for ZenohTransport {
     async fn publish(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
-        // Release the lock before `put` so a stalled channel can't block others.
-        let publisher = {
-            let mut publishers = self.publishers.lock().await;
-            match publishers.get(channel) {
-                Some(publisher) => Arc::clone(publisher),
-                None => {
-                    let publisher = Arc::new(self.declare_publisher(channel).await?);
-                    publishers.insert(channel.to_string(), Arc::clone(&publisher));
-                    publisher
-                }
-            }
-        };
+        self.publisher(channel)
+            .await?
+            .put(data)
+            .await
+            .map_err(to_io)
+    }
+
+    async fn publish_once_heard(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
+        // A put made before zenoh routes it to the subscriber is dropped, so wait for the route.
+        let publisher = self.publisher(channel).await?;
+        let listener = publisher.matching_listener().await.map_err(to_io)?;
+        if !publisher.matching_status().await.map_err(to_io)?.matching() {
+            while !listener.recv_async().await.map_err(to_io)?.matching() {}
+        }
         publisher.put(data).await.map_err(to_io)
     }
 
@@ -325,6 +345,77 @@ impl Transport for ZenohTransport {
 
     fn set_publisher_qos(&self, qos: &serde_json::Value) {
         let _ = self.qos.set(parse_channel_qos(qos));
+    }
+
+    /// `ZenohRPC.serve_rpc`: a queryable on the address's key.
+    async fn serve_rpc(
+        self: Arc<Self>,
+        address: crate::rpc::RpcAddress,
+        method: String,
+        inbox: tokio::sync::mpsc::UnboundedSender<RpcCall>,
+    ) -> io::Result<()> {
+        let crate::rpc::RpcWire::Query { key } = address.wire else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("rpc {} has no zenoh key to serve on", address.name),
+            ));
+        };
+        let runtime = tokio::runtime::Handle::current();
+        self.session
+            .declare_queryable(key)
+            .complete(true)
+            .callback(move |query| {
+                // python's call_nowait marks its query with an attachment.
+                let nowait = query.attachment().is_some();
+                let body = query
+                    .payload()
+                    .map(|p| p.to_bytes().into_owned())
+                    .unwrap_or_default();
+                let admitted = crate::rpc::admit(&inbox, method.clone(), body, !nowait);
+                if nowait {
+                    if let Err(e) = admitted {
+                        tracing::error!(error = %e, "dropped a call_nowait");
+                    }
+                    return;
+                }
+                let pending = crate::rpc::PendingReply::new();
+                runtime.spawn(async move {
+                    answer_query(query, admitted).await;
+                    drop(pending);
+                });
+            })
+            .background()
+            .await
+            .map_err(to_io)
+    }
+}
+
+async fn answer_query(
+    query: Query,
+    admitted: Result<
+        Option<tokio::sync::oneshot::Receiver<crate::rpc::RpcReply>>,
+        crate::rpc::RpcError,
+    >,
+) {
+    let reply = match admitted {
+        Ok(answer) => match answer.expect("a waiting query has an answer").await {
+            Ok(reply) => reply,
+            // The module stopped before answering.
+            Err(_) => return,
+        },
+        Err(refused) => Err(refused),
+    };
+    let sent = match reply {
+        Ok(result) => query.reply(query.key_expr().clone(), result).await,
+        Err(e) => {
+            query
+                .reply_err(e.encode())
+                .encoding(Encoding::from(RPC_EXCEPTION_ENCODING))
+                .await
+        }
+    };
+    if let Err(e) = sent {
+        tracing::error!(key = %query.key_expr(), error = %e, "failed to send an rpc reply");
     }
 }
 

@@ -85,7 +85,9 @@ class ZenohRPC(RPCSpec, ZenohService):
         payload = encode(arguments)
         call_id = next(self._call_counter)
         self._pending[call_id] = cb
-        self._issue_query(call_id, f"dimos/rpc/{name}", payload, time.monotonic() + timeout)
+        self._issue_query(
+            call_id, self.call_address(name)["key"], payload, time.monotonic() + timeout
+        )
 
         def unsubscribe_callback() -> None:
             self._pending.pop(call_id, None)
@@ -134,7 +136,7 @@ class ZenohRPC(RPCSpec, ZenohService):
             method, self.default_rpc_timeout
         )
         self.session.get(
-            f"dimos/rpc/{name}",
+            self.call_address(name)["key"],
             lambda _: None,
             target=zenoh.QueryTarget.ALL,
             consolidation=zenoh.ConsolidationMode.NONE,
@@ -144,13 +146,18 @@ class ZenohRPC(RPCSpec, ZenohService):
             attachment=b"nowait",
         )
 
+    def call_address(self, name: str) -> dict[str, str]:
+        return {"key": f"dimos/rpc/{name}"}
+
     def serve_rpc(self, f: Callable[..., Any], name: str | None = None):  # type: ignore[no-untyped-def, override]
         rpc_name = name or f.__name__
 
         def on_query(query: zenoh.Query) -> None:
             self._get_call_thread_pool().submit(self._execute_rpc, f, rpc_name, query)
 
-        queryable = self.session.declare_queryable(f"dimos/rpc/{rpc_name}", on_query, complete=True)
+        queryable = self.session.declare_queryable(
+            self.call_address(rpc_name)["key"], on_query, complete=True
+        )
         self._queryables.append(queryable)
 
         def unsubscribe() -> None:
