@@ -18,9 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use dimos_module::nalgebra::{Matrix3, Matrix4, Point3, Rotation3, UnitQuaternion, Vector3};
 use dimos_usd::assets::{normpath, rename_assets, resolve_asset};
 use dimos_usd::layers::{self, FRAMES_API, FRAME_REL};
-use nalgebra::{Matrix3, Matrix4, Rotation3, UnitQuaternion, Vector3};
 use openusd::sdf::{self, Data};
 use openusd::{gf, usd};
 use openusd_schemas::geom::{XformCache, Xformable, XformableExt};
@@ -469,10 +469,9 @@ pub(crate) fn matrix_of(matrix: &gf::Mat4d) -> Matrix4<f64> {
 pub(crate) fn placement(transform: &Matrix4<f64>) -> (Vector3<f64>, UnitQuaternion<f64>) {
     let linear: Matrix3<f64> = transform.fixed_view::<3, 3>(0, 0).into_owned();
     let rotation = Rotation3::from_matrix(&linear);
-    (
-        transform.column(3).xyz(),
-        UnitQuaternion::from_rotation_matrix(&rotation),
-    )
+    // Where the origin lands is the translation.
+    let translation = transform.transform_point(&Point3::origin()).coords;
+    (translation, UnitQuaternion::from_rotation_matrix(&rotation))
 }
 
 /// An edge with its rotation as x, y, z, w, w >= 0 (else the first nonzero of x, y, z positive), as scipy's canonical quaternion.

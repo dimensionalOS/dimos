@@ -16,6 +16,8 @@
 
 use std::mem::size_of;
 
+use lcm_msgs::sensor_msgs as msg;
+
 use super::{Error, PosedBody};
 
 /// One field of a point (sensor_msgs/PointField).
@@ -29,21 +31,21 @@ pub struct PointField {
     pub count: u32,
 }
 
-// The datatype codes are sensor_msgs/PointField's.
+// The datatype codes are sensor_msgs/PointField's, which lcm-msgs carries as i8.
 impl PointField {
-    pub const INT8: u8 = 1;
-    pub const UINT8: u8 = 2;
-    pub const INT16: u8 = 3;
-    pub const UINT16: u8 = 4;
-    pub const INT32: u8 = 5;
-    pub const UINT32: u8 = 6;
-    pub const FLOAT32: u8 = 7;
-    pub const FLOAT64: u8 = 8;
+    pub const INT8: u8 = msg::PointField::INT8 as u8;
+    pub const UINT8: u8 = msg::PointField::UINT8 as u8;
+    pub const INT16: u8 = msg::PointField::INT16 as u8;
+    pub const UINT16: u8 = msg::PointField::UINT16 as u8;
+    pub const INT32: u8 = msg::PointField::INT32 as u8;
+    pub const UINT32: u8 = msg::PointField::UINT32 as u8;
+    pub const FLOAT32: u8 = msg::PointField::FLOAT32 as u8;
+    pub const FLOAT64: u8 = msg::PointField::FLOAT64 as u8;
 }
 
 // An xyz point is three float32s, packed.
 const FLOAT32_BYTES: u32 = size_of::<f32>() as u32;
-const XYZ_POINT_BYTES: u32 = 3 * FLOAT32_BYTES;
+const XYZ_POINT_BYTES: u32 = size_of::<[f32; 3]>() as u32;
 
 /// A point cloud laid out as sensor_msgs/PointCloud2, without the header.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

@@ -109,7 +109,7 @@ pub fn frame_namespaces(frame: &str) -> Vec<String> {
 /// How the fetcher asks.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Ask again for what a namespace still owes this often; None asks only when a namespace is added or its USD arrives.
+    /// Ask again for what a namespace still owes this often (a namespace owing nothing is not woken by it); None asks only when a namespace is added or its USD arrives.
     pub reask_interval: Option<Duration>,
     /// The uris a module's USD is asked under, all at once; the first non-empty answer is its USD.
     pub usd_uris: Vec<String>,
@@ -457,7 +457,7 @@ impl<T: Transport> Drop for HardwareUsds<T> {
     }
 }
 
-/// Ask `namespace` for whatever it still owes each time `ask_now` wakes (and every `reask_interval`, if set), until the fetcher is gone.
+/// Ask `namespace` for whatever it still owes each time `ask_now` wakes (and, while it owes something, every `reask_interval` if set), until the fetcher is gone.
 async fn ask<T: Transport>(
     shared: Weak<Shared>,
     transport: Arc<T>,
@@ -471,8 +471,8 @@ async fn ask<T: Transport>(
         };
         let (wanted, reask_interval) = (live.wanted(&namespace), live.options.reask_interval);
         drop(live);
+        let owes = !wanted.is_empty();
         for uri in wanted {
-            // A request sent before the module subscribes is lost, so it is asked again every reask_interval until answered.
             if let Err(error) = transport
                 .publish(&request_channel, wire::encode_request(&uri))
                 .await
@@ -480,8 +480,8 @@ async fn ask<T: Transport>(
                 tracing::warn!(namespace, uri, %error, "Could not ask a HardwareModule for a file.");
             }
         }
-        match reask_interval {
-            // Either a wake or the interval passing means: ask again.
+        // A request sent before the module subscribes is lost, so only what is still owed is asked again after reask_interval; nothing owed sleeps until a USD arrives or is announced.
+        match reask_interval.filter(|_| owes) {
             Some(interval) => {
                 if tokio::time::timeout(interval, ask_now.notified())
                     .await

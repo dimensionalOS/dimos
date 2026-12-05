@@ -16,7 +16,7 @@
 
 use std::collections::BTreeSet;
 
-use nalgebra::{Matrix4, UnitQuaternion, Vector3};
+use dimos_module::nalgebra::{Matrix4, Quaternion, UnitQuaternion, Vector3};
 use openusd::{gf, usd, vt};
 use openusd_schemas::geom::{XformOpKind, Xformable, XformableExt};
 
@@ -312,9 +312,7 @@ fn rotation_of(value: Option<vt::Value>, name: &str) -> Result<UnitQuaternion<f6
         Some(vt::Value::Quath(q)) => (q.w.to_f64(), q.x.to_f64(), q.y.to_f64(), q.z.to_f64()),
         Some(other) => return Err(error(format!("{name} is {other:?}, not a quaternion"))),
     };
-    Ok(UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
-        w, x, y, z,
-    )))
+    Ok(UnitQuaternion::from_quaternion(Quaternion::new(w, x, y, z)))
 }
 
 // Unauthored is the origin, as in USD; any other type is an error, not a silent default.
