@@ -49,9 +49,15 @@ def rerun(
     from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
     from dimos.memory.cli.render import render_store
     from dimos.memory.registry import InvalidRecordingError
+    from dimos.memory.store.mcap import InvalidMcapError
 
     try:
         store = open_store(resolve_dataset(path), read_only=True)
-    except (FileNotFoundError, AmbiguousDatasetError, InvalidRecordingError) as exc:
+    except (
+        FileNotFoundError,
+        AmbiguousDatasetError,
+        InvalidRecordingError,
+        InvalidMcapError,
+    ) as exc:
         raise typer.BadParameter(str(exc), param_hint="PATH") from exc
     render_store(store, out=out, seconds=seconds, no_gui=no_gui, root=root)

@@ -37,8 +37,9 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
+import os
 import re
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
 from dimos.memory.backend import Backend
@@ -56,6 +57,10 @@ from dimos.msgs.helpers import lcm_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.rospubsub_conversion import get_dimos_type
+
+if TYPE_CHECKING:
+    from mcap.records import Statistics
+    from mcap.summary import Summary
 
 
 @runtime_checkable
@@ -223,6 +228,43 @@ def _slug(topic: str) -> str:
     return topic.removeprefix("rt/").strip("/").replace("/", "_")
 
 
+class InvalidMcapError(Exception):
+    """The file exists and cannot be opened as an mcap store."""
+
+
+def read_summary(path: str) -> tuple[Summary, Statistics]:
+    """Read the index of the mcap at *path*, or raise :class:`InvalidMcapError`."""
+    from mcap.reader import FOOTER_SIZE, make_reader  # optional mcap dependency
+    from mcap.writer import MCAP0_MAGIC
+
+    magic_size = len(MCAP0_MAGIC)
+    with open(path, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        if size == 0:
+            raise InvalidMcapError(f"{path} is empty")
+        f.seek(0)
+        if f.read(magic_size) != MCAP0_MAGIC:
+            raise InvalidMcapError(f"{path} is not an mcap file")
+        # A file holding only the leading magic also ends with the magic
+        closed = size >= 2 * magic_size + FOOTER_SIZE
+        if closed:
+            f.seek(-magic_size, os.SEEK_END)
+            closed = f.read(magic_size) == MCAP0_MAGIC
+        if not closed:
+            raise InvalidMcapError(
+                f"{path} has no index: it is still being recorded, or its recorder was killed "
+                "before closing it. If the recorder is gone, rebuild the index with:\n"
+                f"mcap recover {path} -o recovered.mcap"
+            )
+        f.seek(0)
+        summary = make_reader(f).get_summary()
+    if summary is None or summary.statistics is None:
+        raise InvalidMcapError(
+            f"{path} was written without an index (no summary section or no statistics)"
+        )
+    return summary, summary.statistics
+
+
 class McapObservationStoreConfig(ObservationStoreConfig):
     name: str = "<mcap>"
 
@@ -335,13 +377,10 @@ class McapStore(Store):
         streams: dict[str, str] | None = None,
         **kwargs: Any,
     ) -> None:
-        from mcap.reader import make_reader  # optional mcap dependency
-
         super().__init__(**kwargs)
         self._codecs = dict(codecs or {})
         name_of = {topic: name for name, topic in (streams or {}).items()}  # topic -> override
-        with open(self.config.path, "rb") as f:
-            summary = make_reader(f).get_summary()
+        summary, statistics = read_summary(self.config.path)
         self._stream_topic: dict[str, str] = {}  # stream name -> topic
         self._available: dict[str, int] = {}  # stream name -> message count
         self._observation_uses_publish_time: dict[str, bool] = {}
@@ -351,118 +390,117 @@ class McapStore(Store):
         self._raw: dict[str, str | None] = {}  # raw stream name -> source schema
         self._ambiguous: dict[str, str] = {}  # stream name two topics fold to -> error
         signatures: dict[str, tuple[Any, ...]] = {}
-        if summary is not None and summary.statistics is not None:
-            # ROS topics folding to one slug (`a/b_c`, `a_b/c`) keep their `/` as `__` instead
-            folded = Counter(
-                _slug(t)
-                for t in {ch.topic for ch in summary.channels.values()}
-                if _dimos_wire(t) is None
+        # ROS topics folding to one slug (`a/b_c`, `a_b/c`) keep their `/` as `__` instead
+        folded = Counter(
+            _slug(t)
+            for t in {ch.topic for ch in summary.channels.values()}
+            if _dimos_wire(t) is None
+        )
+        for cid, ch in summary.channels.items():
+            schema = summary.schemas.get(ch.schema_id)
+            schema_signature = (schema.name, schema.encoding, schema.data) if schema else None
+            signature = (
+                ch.message_encoding,
+                schema_signature,
+                tuple(sorted(ch.metadata.items())),
             )
-            for cid, ch in summary.channels.items():
-                schema = summary.schemas.get(ch.schema_id)
-                schema_signature = (schema.name, schema.encoding, schema.data) if schema else None
-                signature = (
-                    ch.message_encoding,
-                    schema_signature,
-                    tuple(sorted(ch.metadata.items())),
-                )
-                if ch.topic in signatures and signatures[ch.topic] != signature:
-                    raise ValueError(f"MCAP topic {ch.topic!r} has conflicting channel definitions")
-                signatures[ch.topic] = signature
-                count = summary.statistics.channel_message_counts.get(cid, 0)
-                name = name_of.get(ch.topic) or _slug(ch.topic)
-                if ch.topic not in name_of and folded[name] > 1 and _dimos_wire(ch.topic) is None:
-                    name = ch.topic.removeprefix("rt/").strip("/").replace("/", "__")
-                taken = self._stream_topic.get(name)
-                if taken is not None and taken != ch.topic:
-                    # Two topics, one name. One port carrying two types is
-                    # the type's to tell apart (`shared` -> `shared_Imu`); two
-                    # ports folding to one slug is a naming decision for
-                    # `streams=`, not something to guess at.
-                    wire, had = _dimos_wire(ch.topic), _dimos_wire(taken)
-                    if wire is not None and had is not None and wire[0] == had[0]:
-                        name = f"{name}_{wire[1].__name__}"
-                    if self._stream_topic.get(name, ch.topic) != ch.topic:
-                        # Only an error for whoever reads that stream; the rest still opens
-                        self._ambiguous[name] = (
-                            f"stream {name!r} would name both {taken!r} and {ch.topic!r};"
-                            " pass streams= to name them apart"
-                        )
-                        continue
-                payload_type = ch.metadata.get("dimos.payload_type")
-                if (
-                    decode_metadata
-                    and ch.topic not in self._codecs
-                    and payload_type
-                    and ch.message_encoding
-                    in {
-                        "jpeg",
-                        "lcm",
-                        "lz4+lcm",
-                    }
-                ):
-                    try:
-                        self._codecs[ch.topic] = cast(
-                            "StreamCodec", codec_from_id(ch.message_encoding, payload_type)
-                        )
-                    except (ImportError, AttributeError) as exc:
-                        raise ImportError(
-                            f"Cannot decode MCAP stream {ch.topic!r}: install the package "
-                            f"providing {payload_type!r} in the dataset reader environment"
-                        ) from exc
-                if ch.topic not in self._codecs and ch.message_encoding == "lcm":
-                    named = _lcm_type(ch, summary.schemas.get(ch.schema_id))
-                    if named is CompressedImage:
-                        self._codecs[ch.topic] = _CompressedImageCodec()
-                    elif named is not None:
-                        self._codecs[ch.topic] = _DimosCodec(named)
-                if ch.topic not in self._codecs and ch.message_encoding == "jpeg":
-                    self._codecs[ch.topic] = JpegCodec()
-                if ch.topic not in self._codecs and ch.message_encoding in {"lcm", "lz4+lcm"}:
-                    # Artifact metadata may select only a built-in message class,
-                    # never an arbitrary Python module or pickle decoder.
-                    match = re.fullmatch(
-                        r"(dimos\.msgs|dimos_lcm)\.([a-z][a-z0-9_]*_msgs)\.([A-Z][A-Za-z0-9]*)\.\3",
-                        ch.metadata.get("dimos.payload_type", ""),
+            if ch.topic in signatures and signatures[ch.topic] != signature:
+                raise ValueError(f"MCAP topic {ch.topic!r} has conflicting channel definitions")
+            signatures[ch.topic] = signature
+            count = statistics.channel_message_counts.get(cid, 0)
+            name = name_of.get(ch.topic) or _slug(ch.topic)
+            if ch.topic not in name_of and folded[name] > 1 and _dimos_wire(ch.topic) is None:
+                name = ch.topic.removeprefix("rt/").strip("/").replace("/", "__")
+            taken = self._stream_topic.get(name)
+            if taken is not None and taken != ch.topic:
+                # Two topics, one name. One port carrying two types is
+                # the type's to tell apart (`shared` -> `shared_Imu`); two
+                # ports folding to one slug is a naming decision for
+                # `streams=`, not something to guess at.
+                wire, had = _dimos_wire(ch.topic), _dimos_wire(taken)
+                if wire is not None and had is not None and wire[0] == had[0]:
+                    name = f"{name}_{wire[1].__name__}"
+                if self._stream_topic.get(name, ch.topic) != ch.topic:
+                    # Only an error for whoever reads that stream; the rest still opens
+                    self._ambiguous[name] = (
+                        f"stream {name!r} would name both {taken!r} and {ch.topic!r};"
+                        " pass streams= to name them apart"
                     )
-                    kind = None
-                    if match:
-                        msg_name = f"{match[2]}.{match[3]}"
-                        if match[1] == "dimos.msgs":
-                            kind = get_dimos_type(msg_name)
-                        else:
-                            try:
-                                kind = lcm_msg_type(msg_name)
-                            except (ImportError, AttributeError):
-                                pass
-                    if kind is not None and hasattr(kind, "lcm_decode"):
-                        codec = LcmCodec(kind)
-                        self._codecs[ch.topic] = (
-                            Lz4Codec(codec) if ch.message_encoding == "lz4+lcm" else codec
-                        )
-                if ch.topic not in self._codecs and ch.message_encoding == "json":
-                    kind = JsonCodec.payload_type
-                    if (
-                        ch.metadata.get("dimos.payload_type")
-                        == f"{kind.__module__}.{kind.__qualname__}"
-                    ):
-                        self._codecs[ch.topic] = JsonCodec()
-                sch = summary.schemas.get(ch.schema_id)
-                if (
-                    ch.topic not in self._codecs
-                    and ch.message_encoding == "cdr"
-                    and sch is not None
-                    and sch.encoding == "ros2msg"
-                    and (ros2 := _ros2_codec(sch)) is not None
-                ):
-                    self._codecs[ch.topic] = ros2
-                self._stream_topic[name] = ch.topic
-                self._available[name] = self._available.get(name, 0) + count
-                self._observation_uses_publish_time[name] = (
-                    ch.metadata.get("dimos.observation_time") == "publish_time"
+                    continue
+            payload_type = ch.metadata.get("dimos.payload_type")
+            if (
+                decode_metadata
+                and ch.topic not in self._codecs
+                and payload_type
+                and ch.message_encoding
+                in {
+                    "jpeg",
+                    "lcm",
+                    "lz4+lcm",
+                }
+            ):
+                try:
+                    self._codecs[ch.topic] = cast(
+                        "StreamCodec", codec_from_id(ch.message_encoding, payload_type)
+                    )
+                except (ImportError, AttributeError) as exc:
+                    raise ImportError(
+                        f"Cannot decode MCAP stream {ch.topic!r}: install the package "
+                        f"providing {payload_type!r} in the dataset reader environment"
+                    ) from exc
+            if ch.topic not in self._codecs and ch.message_encoding == "lcm":
+                named = _lcm_type(ch, summary.schemas.get(ch.schema_id))
+                if named is CompressedImage:
+                    self._codecs[ch.topic] = _CompressedImageCodec()
+                elif named is not None:
+                    self._codecs[ch.topic] = _DimosCodec(named)
+            if ch.topic not in self._codecs and ch.message_encoding == "jpeg":
+                self._codecs[ch.topic] = JpegCodec()
+            if ch.topic not in self._codecs and ch.message_encoding in {"lcm", "lz4+lcm"}:
+                # Artifact metadata may select only a built-in message class,
+                # never an arbitrary Python module or pickle decoder.
+                match = re.fullmatch(
+                    r"(dimos\.msgs|dimos_lcm)\.([a-z][a-z0-9_]*_msgs)\.([A-Z][A-Za-z0-9]*)\.\3",
+                    ch.metadata.get("dimos.payload_type", ""),
                 )
-                if ch.topic not in self._codecs and _dimos_wire(ch.topic) is None:
-                    self._raw[name] = sch.name if sch else None
+                kind = None
+                if match:
+                    msg_name = f"{match[2]}.{match[3]}"
+                    if match[1] == "dimos.msgs":
+                        kind = get_dimos_type(msg_name)
+                    else:
+                        try:
+                            kind = lcm_msg_type(msg_name)
+                        except (ImportError, AttributeError):
+                            pass
+                if kind is not None and hasattr(kind, "lcm_decode"):
+                    codec = LcmCodec(kind)
+                    self._codecs[ch.topic] = (
+                        Lz4Codec(codec) if ch.message_encoding == "lz4+lcm" else codec
+                    )
+            if ch.topic not in self._codecs and ch.message_encoding == "json":
+                kind = JsonCodec.payload_type
+                if (
+                    ch.metadata.get("dimos.payload_type")
+                    == f"{kind.__module__}.{kind.__qualname__}"
+                ):
+                    self._codecs[ch.topic] = JsonCodec()
+            sch = summary.schemas.get(ch.schema_id)
+            if (
+                ch.topic not in self._codecs
+                and ch.message_encoding == "cdr"
+                and sch is not None
+                and sch.encoding == "ros2msg"
+                and (ros2 := _ros2_codec(sch)) is not None
+            ):
+                self._codecs[ch.topic] = ros2
+            self._stream_topic[name] = ch.topic
+            self._available[name] = self._available.get(name, 0) + count
+            self._observation_uses_publish_time[name] = (
+                ch.metadata.get("dimos.observation_time") == "publish_time"
+            )
+            if ch.topic not in self._codecs and _dimos_wire(ch.topic) is None:
+                self._raw[name] = sch.name if sch else None
 
     def list_streams(self) -> list[str]:
         return sorted((set(self._available) | set(self._streams)) - set(self._ambiguous))
