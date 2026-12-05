@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What every `kind = hardware` module does besides its own work, as Python's HardwareModule does on start.
+//! What every hardware module does besides its own work, as Python's HardwareModule does on start.
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -28,7 +28,7 @@ use tracing::{error, warn};
 
 use dimos_module::tf::{Tf, Transform};
 use dimos_module::time;
-use dimos_module::{Builder, Input, KindRuntime, KindStart, Output};
+use dimos_module::{Builder, Input, Output, TfModule, TraitRuntime, TraitStart};
 
 use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
 use crate::{Hardware, HardwareFiles, HardwareUsd, TfEdge};
@@ -48,19 +48,26 @@ struct HardwareLaunch {
     mounts: Vec<(String, String)>,
 }
 
-/// The `kind_runtime` `#[module(kind = hardware)]` gives a module: its launch's `hardware` section, read before anything starts.
-pub fn kind_runtime(launch: &serde_json::Value) -> io::Result<Option<Box<dyn KindRuntime>>> {
+/// A module whose Python wrapper is a `HardwareModule`: besides its own work it publishes its USD's static tf and serves its files, from the launch's `hardware` section.
+pub trait HardwareModule: TfModule {
+    /// The hardware work, read from the launch before anything starts.
+    fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
+        hardware_runtime(launch)
+    }
+}
+
+fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
     let section = launch.get("hardware").ok_or_else(|| {
         invalid("a hardware module's launch has no 'hardware' section".to_string())
     })?;
     let launch: HardwareLaunch = serde_json::from_value(section.clone())
         .map_err(|e| invalid(format!("bad 'hardware' section: {e}")))?;
-    Ok(Some(Box::new(launch)))
+    Ok(Box::new(launch))
 }
 
-impl KindRuntime for HardwareLaunch {
-    fn claim(self: Box<Self>, builder: &mut Builder) -> KindStart {
+impl TraitRuntime for HardwareLaunch {
+    fn claim(self: Box<Self>, builder: &mut Builder) -> TraitStart {
         let ports = HardwarePorts::claim(builder);
         Box::pin(async move {
             let running = start(*self, ports).await?;

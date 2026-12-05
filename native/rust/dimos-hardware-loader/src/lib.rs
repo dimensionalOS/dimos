@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A `kind = hardware` module's work besides its own, as Python's HardwareModule does: its USD's tf frames and edges, the skeleton check and the files it provides ([`kind_runtime`]), and fetching other hardware's USDs over a transport ([`HardwareUsds`]).
+//! A hardware module's work besides its own, as Python's HardwareModule does: its USD's tf frames and edges, the skeleton check and the files it provides ([`HardwareModule`]), and fetching other hardware's USDs over a transport ([`HardwareUsds`]).
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
@@ -31,7 +31,7 @@ pub use fetch::{
 };
 pub use files::{HardwareFiles, FILES};
 pub use model::{Hardware, HardwareUsd, TfEdge};
-pub use runtime::kind_runtime;
+pub use runtime::HardwareModule;
 pub use wire::HardwareFileChannels;
 
 use std::fmt;

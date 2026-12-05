@@ -449,9 +449,9 @@ class StubTfModule(NativeModule, TfModule):
     config: StubTfConfig
 
 
-def test_a_basic_launch_says_so_and_has_no_tf_section(monkeypatch) -> None:
+def test_a_plain_launch_has_no_traits_and_no_tf_section(monkeypatch) -> None:
     launch = _launch(monkeypatch, "lcm")
-    assert launch["kind"] == "basic"
+    assert launch["traits"] == []
     assert "tf" not in launch
 
 
@@ -465,7 +465,7 @@ def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> 
         tf_frames_global={"world": "world"},
         tf_edges=[("world", "body")],
     )
-    assert launch["kind"] == "tf"
+    assert launch["traits"] == ["tf"]
     assert launch["tf"] == {
         "frames": {"world": "world", "body": "go2/base_link"},
         "edges": [["world", "go2/base_link"]],
@@ -516,7 +516,7 @@ def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mock
     try:
         module.start()
         launch = json.loads(spawned.written)
-        assert launch["kind"] == "tf"
+        assert launch["traits"] == ["tf"]
         assert launch["tf"]["edges"] == [["world", "base_link"]]
     finally:
         module.stop()
@@ -561,7 +561,7 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
     # Any rate but the default proves the module's own rate reaches the launch line.
     rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
     launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=rate)
-    assert launch["kind"] == "hardware"
+    assert launch["traits"] == ["tf", "hardware"]
     assert launch["config"] == {"some_param": 1.5}
     hardware = launch["hardware"]
     assert hardware["usd"] == _CAMERA_USD

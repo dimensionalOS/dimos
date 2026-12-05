@@ -229,7 +229,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
     let mut setup_method: Option<Ident> = None;
     let mut handle_method: Option<Ident> = None;
     let mut teardown_method: Option<Ident> = None;
-    let mut kind: Option<Ident> = None;
+    let mut traits: Vec<Ident> = Vec::new();
     for attr in &input.attrs {
         if attr.path().is_ident("module") {
             attr.parse_nested_meta(|meta| {
@@ -239,19 +239,24 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                     handle_method = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("teardown") {
                     teardown_method = Some(meta.value()?.parse()?);
-                } else if meta.path.is_ident("kind") {
-                    let value: Ident = meta.value()?.parse()?;
-                    if !["basic", "tf", "hardware"].contains(&value.to_string().as_str()) {
-                        return Err(syn::Error::new_spanned(
-                            &value,
-                            "`kind` is one of `basic`, `tf` or `hardware`",
-                        ));
-                    }
-                    kind = Some(value);
+                } else if meta.path.is_ident("traits") {
+                    meta.parse_nested_meta(|inner| {
+                        let Some(name) = inner.path.get_ident() else {
+                            return Err(inner.error("a module trait is `tf` or `hardware`"));
+                        };
+                        if !["tf", "hardware"].contains(&name.to_string().as_str()) {
+                            return Err(inner.error("a module trait is `tf` or `hardware`"));
+                        }
+                        if traits.contains(name) {
+                            return Err(inner.error(format!("trait `{name}` is listed twice")));
+                        }
+                        traits.push(name.clone());
+                        Ok(())
+                    })?;
                 } else {
                     return Err(meta.error(
                         "unrecognized #[module] argument; expected `setup = ...`, \
-                         `handle = ...`, `teardown = ...` or `kind = ...`",
+                         `handle = ...`, `teardown = ...` or `traits(...)`",
                     ));
                 }
                 Ok(())
@@ -296,36 +301,48 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         });
     }
 
-    let kind_name = kind.as_ref().map_or("basic".to_string(), Ident::to_string);
-    // A basic module has no declared frames to hand out.
+    let has_trait = |name: &str| traits.iter().any(|t| t == name);
+    // HardwareModule: TfModule, as Python's HardwareModule is a TfModule.
+    if has_trait("hardware") && !has_trait("tf") {
+        return Err(syn::Error::new_spanned(
+            &input,
+            "a hardware module is also a tf module: use `#[module(traits(tf, hardware))]`",
+        ));
+    }
+    // A module without the tf trait has no declared frames to hand out.
     if let Some(f) = classified
         .iter()
         .find(|f| matches!(f.kind, FieldKind::Frames))
     {
-        if kind_name == "basic" {
+        if !has_trait("tf") {
             return Err(syn::Error::new_spanned(
                 f.name,
-                "a #[frames] field needs `#[module(kind = tf)]` or `#[module(kind = hardware)]`",
+                "a #[frames] field needs `#[module(traits(tf))]`",
             ));
         }
     }
+    let trait_variants = traits.iter().map(|t| match t.to_string().as_str() {
+        "tf" => quote!(::dimos_module::ModuleTrait::Tf),
+        _ => quote!(::dimos_module::ModuleTrait::Hardware),
+    });
+    let tf_impl =
+        has_trait("tf").then(|| quote!(impl ::dimos_module::TfModule for #struct_name {}));
     // A hardware module's runtime (static tf, files) lives in dimos-hardware-loader, which the module's crate depends on.
-    let kind_runtime_impl = (kind_name == "hardware").then(|| {
+    let hardware_impl = has_trait("hardware")
+        .then(|| quote!(impl ::dimos_hardware_loader::HardwareModule for #struct_name {}));
+    let trait_runtimes_impl = has_trait("hardware").then(|| {
         quote! {
-            fn kind_runtime(
+            fn trait_runtimes(
                 launch: &::dimos_module::serde_json::Value,
             ) -> ::std::io::Result<
-                ::core::option::Option<::std::boxed::Box<dyn ::dimos_module::KindRuntime>>,
+                ::std::vec::Vec<::std::boxed::Box<dyn ::dimos_module::TraitRuntime>>,
             > {
-                ::dimos_hardware_loader::kind_runtime(launch)
+                ::std::result::Result::Ok(::std::vec![
+                    <Self as ::dimos_hardware_loader::HardwareModule>::hardware_runtime(launch)?,
+                ])
             }
         }
     });
-    let kind_variant = match kind_name.as_str() {
-        "tf" => quote!(Tf),
-        "hardware" => quote!(Hardware),
-        _ => quote!(Basic),
-    };
 
     let config_type: Type = classified
         .iter()
@@ -421,9 +438,9 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl ::dimos_module::Module for #struct_name {
             type Config = #config_type;
 
-            const KIND: ::dimos_module::ModuleKind = ::dimos_module::ModuleKind::#kind_variant;
+            const TRAITS: &'static [::dimos_module::ModuleTrait] = &[#(#trait_variants),*];
 
-            #kind_runtime_impl
+            #trait_runtimes_impl
 
             fn build(
                 builder: &mut ::dimos_module::Builder,
@@ -442,6 +459,8 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
 
             #teardown_impl
         }
+
+        #tf_impl #hardware_impl
     })
 }
 
