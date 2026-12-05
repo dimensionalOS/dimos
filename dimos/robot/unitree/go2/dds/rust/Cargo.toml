@@ -16,7 +16,7 @@ path = "src/bin/go2_dds.rs"
 [dependencies]
 # Our forks, vendored: the robot has no GitHub access. See vendor/*/Cargo.toml.
 cyclonedds-rs = { path = "vendor/cyclonedds-rs", default-features = false }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "c0f8fd68813f84af0480d663e3e0606e4b4ff7cc" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "eaccd5a555c2c08c9812b0dbf531340ccf00eccc" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", tag = "v0.1.6" }
 serde = { version = "1", features = ["derive"] }
 serde-big-array = "0.5"
