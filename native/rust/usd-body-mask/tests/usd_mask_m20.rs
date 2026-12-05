@@ -17,7 +17,7 @@ mod fixtures;
 
 use std::sync::LazyLock;
 
-use dimos_module::usd::mask::{mask_cloud, Body, Mode, Options, PointCloud, Transform};
+use usd_body_mask::{mask_cloud, Body, Mode, Options, PointCloud, Transform};
 
 static M20: LazyLock<String> = LazyLock::new(|| fixture("usd/m20.usda"));
 

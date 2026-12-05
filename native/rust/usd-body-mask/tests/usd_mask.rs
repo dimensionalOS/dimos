@@ -18,7 +18,7 @@ mod fixtures;
 use std::f64::consts::FRAC_PI_2;
 use std::sync::LazyLock;
 
-use dimos_module::usd::mask::{
+use usd_body_mask::{
     cloud_labels, mask_cloud, mask_cloud_with_labels, Body, BodyMask, Error, Mode, Options,
     PointCloud, PointField, Transform,
 };

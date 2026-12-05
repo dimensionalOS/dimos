@@ -603,7 +603,8 @@ impl Lookup<'_> {
     }
 }
 
-pub(crate) fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
+/// The lcm message for one transform.
+pub fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
     let mut sec = t.ts.floor();
     let mut nsec = ((t.ts - sec) * 1e9).round();
     if nsec >= 1e9 {

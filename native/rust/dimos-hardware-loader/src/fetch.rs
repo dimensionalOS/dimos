@@ -18,14 +18,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use dimos_module::transport::{ModuleTransport, Transport};
+use dimos_module::Builder;
+use dimos_usd::compose::{compose_parsed, is_strictly_under, Mounted};
+use dimos_usd::{layers, ComposeError};
 use openusd::sdf::Data;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::JoinHandle;
 
-use crate::transport::Transport;
-use crate::usd::compose::{compose_parsed, is_strictly_under, Mounted};
-use crate::usd::wire::{self, HardwareFileChannels};
-use crate::usd::{layers, ComposeError};
+use crate::wire::{self, HardwareFileChannels};
 
 /// Why a namespace or the fetcher itself was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -426,6 +427,23 @@ impl<T: Transport> HardwareUsds<T> {
                 _ => None,
             })
             .collect()
+    }
+}
+
+impl HardwareUsds<ModuleTransport> {
+    /// A fetcher on the module's own transport (no second session), from `build`; add namespaces from `setup` on.
+    pub fn for_module(
+        builder: &Builder,
+        channels: HardwareFileChannels,
+        base_namespace: impl Into<String>,
+        options: Options,
+    ) -> Result<Self, FetchError> {
+        Self::new(
+            Arc::new(builder.transport()),
+            channels,
+            base_namespace,
+            options,
+        )
     }
 }
 

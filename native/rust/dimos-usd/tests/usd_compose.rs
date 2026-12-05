@@ -21,7 +21,7 @@ mod fixtures;
 
 use std::sync::LazyLock;
 
-use dimos_module::usd::{compose, layers, ComposeError};
+use dimos_usd::{compose, layers, ComposeError};
 use openusd::sdf::{AbstractData, Data, Path, SpecType};
 use openusd::vt;
 

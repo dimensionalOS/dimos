@@ -20,10 +20,12 @@ use std::path::Path;
 use openusd::sdf::{self, AbstractData, ChildrenKey, Data, SpecType};
 use openusd::{tf, usd, vt};
 
-use super::assets::{asset_hash, files_version, is_url, normpath, resolve_asset, spec_asset_paths};
+use dimos_usd::assets::{is_url, normpath, resolve_asset, spec_asset_paths};
+use dimos_usd::layers;
+
+use super::assets::{asset_hash, files_version};
 use super::model::{HardwareUsd, RIGID_BODY_API};
 use super::{failed, Result, LFS_POINTER};
-use crate::usd::layers;
 
 const ARTICULATION_ROOT_API: &str = "PhysicsArticulationRootAPI";
 // Prim types besides the point-based ones whose array data a skeleton layer may not hold itself.

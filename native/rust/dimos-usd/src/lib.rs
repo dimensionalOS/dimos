@@ -12,17 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! USD support: compose hardware USDs fetched over a transport, and mask a robot's body out of point clouds.
+//! dimos's USD layer work, file only: Sdf layer surgery, tf frame names, namespacing and composing hardware USDs.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+pub mod assets;
 pub mod compose;
-pub mod fetch;
-pub mod hardware;
 pub mod layers;
-pub mod mask;
-pub mod wire;
 
-pub use compose::{compose, ComposeError, Composition, Mounted};
-pub use fetch::{
-    check_namespace, frame_namespaces, Added, Composed, FetchError, HardwareUsds, Options, Waiting,
-};
-pub use wire::HardwareFileChannels;
+pub use compose::{compose, compose_parsed, is_strictly_under, ComposeError, Composition, Mounted};

@@ -24,10 +24,11 @@ use std::io;
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 
+use dimos_hardware_loader::wire::{self, HardwareFileChannels, HARDWARE_USD};
+use dimos_hardware_loader::{Added, FetchError, HardwareUsds, Options, Waiting};
 use dimos_module::transport::Dispatch;
-use dimos_module::usd::wire::{self, HardwareFileChannels, HARDWARE_USD};
-use dimos_module::usd::{layers, Added, FetchError, HardwareUsds, Options, Waiting};
 use dimos_module::{LcmTransport, Transport, ZenohTransport};
+use dimos_usd::layers;
 use tokio::sync::{mpsc, Notify};
 
 static FRAME: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/frame.usda"));

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use openusd::sdf::{Data, Path};
 
-use crate::usd::layers;
+use crate::layers;
 
 /// A part mounted into the composition: its namespace (its mount's tf frame) and the prim it went under.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,7 +113,7 @@ impl std::fmt::Display for ComposeError {
 impl std::error::Error for ComposeError {}
 
 /// Whether `ancestor` is a namespace strictly above `namespace`.
-pub(crate) fn is_strictly_under(namespace: &str, ancestor: &str) -> bool {
+pub fn is_strictly_under(namespace: &str, ancestor: &str) -> bool {
     if ancestor.is_empty() {
         return !namespace.is_empty();
     }
@@ -150,7 +150,7 @@ fn pick_root<'a>(
 }
 
 /// Every part (namespace -> its parsed layer) composed over the one unmounted part; None until that part is here.
-pub(crate) fn compose_parsed(
+pub fn compose_parsed(
     parts: &BTreeMap<String, Data>,
     root: Option<&str>,
 ) -> Result<Option<Composition>, ComposeError> {

@@ -18,16 +18,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use dimos_usd::assets::{normpath, rename_assets, resolve_asset};
+use dimos_usd::layers::{self, FRAMES_API, FRAME_REL};
 use nalgebra::{Matrix3, Matrix4, Rotation3, UnitQuaternion, Vector3};
 use openusd::sdf::{self, Data};
 use openusd::{gf, usd};
 use openusd_schemas::geom::{XformCache, Xformable, XformableExt};
 
-use super::assets::{normpath, rename_assets, resolve_asset};
 use super::files::HardwareFiles;
 use super::joints::{default_prim, usd_joints, Motion};
 use super::{error, failed, skeleton, Result};
-use crate::usd::layers::{self, FRAMES_API, FRAME_REL};
 
 pub(crate) const RIGID_BODY_API: &str = "PhysicsRigidBodyAPI";
 const SPAWN_API: &str = "DimosSpawnAPI";
