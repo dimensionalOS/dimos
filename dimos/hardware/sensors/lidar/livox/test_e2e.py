@@ -36,7 +36,6 @@ import lcm as lcm_module
 import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.hardware.hardware_module import hardware_frame_ids
 from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_HOST_POINT_DATA_PORT,
@@ -236,37 +235,21 @@ def spawn(tmp_path: Path) -> Iterator[Spawner]:
 
 
 def _mid360_launch(config: Mid360Config, prefix: str) -> dict[str, object]:
-    """The launch line Mid360's wrapper sends at the top level, every port on a topic under ``prefix``."""
-    frames = hardware_frame_ids(config.usd, config.tf_frames_local, "", Mid360.mounts)
-    return {
-        "traits": ["tf", "hardware"],
-        "topics": {
-            "lidar": f"{prefix}_lidar#sensor_msgs.PointCloud2",
-            "imu": f"{prefix}_imu#sensor_msgs.Imu",
-            "tf": f"{prefix}_tf#tf2_msgs.TFMessage",
-            "tf_static": f"{prefix}_tf_static#tf2_msgs.TFMessage",
-            "hardware_file_request": f"{prefix}_file_request#std_msgs.String",
-            "hardware_file_response": f"{prefix}_file_response#files.File",
-        },
-        "config": config.to_config_dict(),
-        "session": {"id": "pointlio-e2e", "links": []},
-        "tf": {
-            "frames": frames,
-            "edges": sorted(Mid360.hardware_edge_ids(config, frames, "")),
-            "skip_tf_checks": False,
-        },
-        "hardware": {
-            "usd": config.usd.usd,
-            "asset_root": str(config.usd.asset_root.absolute()) if config.usd.asset_root else None,
-            "usd_hashes": config.usd_hashes,
-            "check_usd_skeleton": config.check_usd_skeleton,
-            "static_tf_rate_hz": config.static_tf_rate_hz,
-            "namespace": "",
-            "attached_to": None,
-            "tf_frames_local": list(config.tf_frames_local.items()),
-            "mounts": list(Mid360.mounts.roles().items()),
-        },
+    """The launch line Mid360's wrapper sends its binary, every port on a topic under ``prefix``."""
+    topics = {
+        "lidar": f"{prefix}_lidar#sensor_msgs.PointCloud2",
+        "imu": f"{prefix}_imu#sensor_msgs.Imu",
+        "tf": f"{prefix}_tf#tf2_msgs.TFMessage",
+        "tf_static": f"{prefix}_tf_static#tf2_msgs.TFMessage",
+        "hardware_file_request": f"{prefix}_file_request#std_msgs.String",
+        "hardware_file_response": f"{prefix}_file_response#files.File",
     }
+    module = Mid360(**{name: getattr(config, name) for name in config.model_fields_set})
+    try:
+        launch: dict[str, object] = json.loads(module._stdin_blob(topics))
+        return launch
+    finally:
+        module.stop()
 
 
 def _magnitude(sample: Imu) -> float:
