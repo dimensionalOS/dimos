@@ -35,9 +35,24 @@ pub fn load_premap(
     body_frame: &str,
     landmark_id: &mut dyn FnMut(&str) -> u64,
 ) -> Result<Premap, String> {
-    let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("open {path:?}: {e}"))?;
+    let connection = open_premap_db(path)?;
     let stream = |leaf: &str| format!("map_{}_{leaf}", name.replace('/', "_"));
+    let missing: Vec<String> = REQUIRED_STREAMS
+        .iter()
+        .map(|leaf| stream(leaf))
+        .filter(|table| !stream_exists(&connection, table).unwrap_or(false))
+        .collect();
+    if !missing.is_empty() {
+        let maps = premap_names(&connection);
+        let found = if maps.is_empty() {
+            "it has no GSC premap".to_string()
+        } else {
+            format!("its GSC premaps are named {maps:?} (set premap_name)")
+        };
+        return Err(format!(
+            "{path:?} has no GSC premap {name:?} (missing {missing:?}); {found}. {HOW_TO_BUILD}"
+        ));
+    }
     let poses = read_odometry(&connection, &stream("keyframe_poses"))?;
     // each keyframe's cloud, in the frame its tags name (`frame`), keyed by the keyframe index in its frame_id
     let clouds = read_stream(&connection, &stream("keyframes"), |ts, data| {
@@ -150,7 +165,57 @@ pub fn load_premap(
     })
 }
 
-/// `keyframe/<i>` -> i.
+/// The streams (after `map_<name>_`) a premap can't load without.
+const REQUIRED_STREAMS: [&str; 3] = ["keyframe_poses", "keyframes", "odometry_edges"];
+
+const HOW_TO_BUILD: &str = "Build a premap with the Map Editor (dimOS Desktop, v0.3.12 or newer): open the run's \
+.db recording, click Generate, open Details, tick \"GSC premap (to relocalize on)\" (it needs the corrected tf step \
+too) and run it; the map's name there is premap_name, and that .db is the premap file";
+
+/// The premap .db at `path` opened read-only, or why it is not one.
+fn open_premap_db(path: &std::path::Path) -> Result<Connection, String> {
+    let mut header = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            std::io::Read::read_to_end(&mut std::io::Read::take(file, 16), &mut header)
+        })
+        .map_err(|e| format!("premap {path:?}: {e}. {HOW_TO_BUILD}"))?;
+    if header != b"SQLite format 3\0" {
+        let mcap = header.starts_with(b"\x89MCAP");
+        let what = if mcap {
+            "an .mcap; GSC reads a premap only from a memory2 .db (the Map Editor writes it into either)"
+        } else {
+            "not a memory2 .db"
+        };
+        return Err(format!("premap {path:?} is {what}. {HOW_TO_BUILD}"));
+    }
+    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("open {path:?}: {e}"))
+}
+
+/// The names of the premaps a .db holds (each `map_<name>_keyframe_poses` table).
+fn premap_names(connection: &Connection) -> Vec<String> {
+    let names = || -> rusqlite::Result<Vec<String>> {
+        let mut statement = connection.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'map\\_%\\_keyframe\\_poses' ESCAPE '\\'",
+        )?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect()
+    };
+    names()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|table| {
+            Some(
+                table
+                    .strip_prefix("map_")?
+                    .strip_suffix("_keyframe_poses")?
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
 /// Whether the .db has a table named `stream`.
 fn stream_exists(connection: &Connection, stream: &str) -> Result<bool, String> {
     connection
@@ -163,6 +228,7 @@ fn stream_exists(connection: &Connection, stream: &str) -> Result<bool, String> 
         .map_err(|e| format!("{stream}: {e}"))
 }
 
+/// `keyframe/<i>` -> i.
 fn keyframe_index(frame_id: &str) -> Option<usize> {
     frame_id.strip_prefix("keyframe/")?.parse().ok()
 }
@@ -211,4 +277,50 @@ fn edge_in_body(from: usize, to: usize, message: &Odometry, body_in_frame: &Rigi
         in_body.translation,
         noise,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error_for(file_name: &str, write: impl FnOnce(&std::path::Path)) -> String {
+        let path =
+            std::env::temp_dir().join(format!("gsc_premap_{}_{file_name}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        write(&path);
+        let error = load_premap(&path, "v1", "base_link", &mut |_| 0)
+            .err()
+            .expect("an error");
+        let _ = std::fs::remove_file(&path);
+        error
+    }
+
+    #[test]
+    fn an_mcap_premap_says_to_use_a_db_built_by_the_map_editor() {
+        let error = error_for("a.mcap", |path| {
+            std::fs::write(path, b"\x89MCAP0\r\n").unwrap()
+        });
+        assert!(
+            error.contains("is an .mcap") && error.contains("Map Editor"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_db_without_the_premap_names_the_missing_streams_and_the_premaps_it_has() {
+        let error = error_for("b.db", |path| {
+            let connection = Connection::open(path).unwrap();
+            connection
+                .execute_batch("CREATE TABLE map_office_keyframe_poses (id INTEGER); CREATE TABLE map_v1_keyframes (id INTEGER);")
+                .unwrap();
+        });
+        assert!(
+            error.contains("map_v1_keyframe_poses") && !error.contains("\"map_v1_keyframes\""),
+            "{error}"
+        );
+        assert!(
+            error.contains("[\"office\"]") && error.contains("GSC premap (to relocalize on)"),
+            "{error}"
+        );
+    }
 }
