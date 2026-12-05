@@ -378,3 +378,23 @@ def test_stop_during_route_search_discards_its_result(
     assert start.call_count == len(paths) == int(resubmit)
     assert planner.get_goal_cancel_reason() == (None if resubmit else "Operator stop")
     assert outcomes == [False]
+
+
+def test_stuck_time_window_defaults_to_eight_seconds() -> None:
+    planner = GlobalPlanner(robot_width=0.3, robot_rotation_diameter=0.6)
+    assert planner._stuck_time_window == 8.0
+    assert planner._position_tracker._time_window == 8.0
+
+
+def test_stuck_time_window_can_be_raised_for_slow_simulations() -> None:
+    planner = GlobalPlanner(
+        robot_width=0.3, robot_rotation_diameter=0.6, simulation=True, stuck_time_window=30.0
+    )
+    assert planner._stuck_time_window == 30.0
+    assert planner._position_tracker._time_window == 30.0
+
+
+@pytest.mark.parametrize("window", [0.0, -1.0])
+def test_stuck_time_window_rejects_non_positive_values(window: float) -> None:
+    with pytest.raises(ValueError):
+        GlobalPlanner(robot_width=0.3, robot_rotation_diameter=0.6, stuck_time_window=window)
