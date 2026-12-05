@@ -364,7 +364,7 @@ canonical `{robot}/{joint}` names sampled once per tick, so it lines up with the
 commands sent on that tick (`publish_joint_state`, on by default). That is the
 *control* view. `coordinator_joint_command` carries the positions tasks
 commanded on each tick, for recording.
-Connection modules (`GO2Connection`, `G1WholeBodyConnection`) publish canonical
+Connection modules (`GO2Connection`) publish canonical
 named `joint_state` readings at the device's own rate. Vendor names, ordering,
 and body/world conversions belong inside those concrete connections. The
 coordinator does not republish their per-robot view.
@@ -374,24 +374,14 @@ Choose by what the consumer is, not by how many robots the deployment has.
 Consumers that capture or model whatever is present read the aggregate:
 `CollectionModule`, `WorldBeliefRecorder`, `ManipulationModule`.
 
-Consumers about one named robot read that robot's stream: `scripts/g1_replay.py`
-reads `/g1/joints`, and the Go2 controller blueprints pin the connection's
-`joint_state` to `/coordinator/joint_state` for existing observers.
+Consumers about one named robot read that robot's stream: the Go2 controller
+blueprints pin the connection's `joint_state` to `/coordinator/joint_state` for
+existing observers.
 
 ### Unitree connection boundary
 
-The G1 and Go2 coordinator blueprints declare connection models and per-joint
-command interfaces, not shared transport adapters. G1 accepts named
-`position_command` messages and reports all 29 model joints plus `imu`. The
-concrete DDS connection owns motor order, configured PD gains, CRC,
-firmware-reported mode, and damping-first stiffness soft-start. GR00T supplies
-its trained gains to that connection; the task reads its explicitly selected
-`g1/imu` sensor from `CoordinatorState`. No task selects another robot's IMU.
-
-G1 command silence requests damping, not torque disable. Module teardown also
-retains the firmware safe-stop packet before closing DDS. SDK stop sentinels
-are internal firmware values, never ordinary joint position targets. Feedback
-silence is not hidden by republishing cached DDS samples with fresh timestamps.
+The Go2 coordinator blueprints declare connection models and per-joint command
+interfaces, not shared transport adapters.
 
 Go2's velocity-only control resources are `go2/base_forward`,
 `go2/base_lateral`, and `go2/base_turn`. Commands map directly to the vendor's

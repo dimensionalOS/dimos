@@ -281,7 +281,7 @@ class MujocoSimModuleConfig(ModuleConfig, DepthCameraConfig):
     mujoco_lidar_robot_exclusion_radius: float = 0.0
     # Inject menagerie/dimos-bundled mesh bytes (via
     # dimos.simulation.mujoco.model.get_assets) into MjModel.from_xml_string.
-    # MJCFs that reference meshes by bare filename (G1 GR00T, Go2) need this;
+    # MJCFs that reference meshes by bare filename (Go2) need this;
     # self-contained MJCFs with on-disk meshes (xarm scene.xml) don't.
     inject_legacy_assets: bool = False
     robot_sim_spec: RobotSimSpec | None = None

@@ -121,8 +121,6 @@ modules:
   episode-monitor-module: {abilities: [data-collection]}
   fast-lio2: {abilities: [lidar-odometry]}
   fast-lio2-recorder: {abilities: [recording]}
-  g1-collection-recorder: {abilities: [data-collection]}
-  g1-manipulation-module: {abilities: [motion-planning]}
   go2-audio-bridge-module: {abilities: [remote-teleop]}
   go2-command-module: {abilities: [remote-teleop]}
   go2-l1-lidar: {abilities: [lidar-odometry]}
@@ -439,50 +437,11 @@ robots:
       type: humanoid
       manufacturer: Unitree
       dirs: [dimos/robot/unitree/g1]
-      defaults:
-        recommended_config:
-        - global: robot_ip
-          label: Robot IP
-          placeholder: 192.168.123.164
-          required: true
-          docs: https://docs.dimensional.org/platforms/humanoid/g1/#1-get-ssh-access
       blueprints:
         unitree-g1:
           title: G1
-          description: 'The default G1 stack: onboard sensors, the locomotion SDK and navigation, or GR00T whole-body control under --simulation mujoco.'
+          description: 'Unitree''s walking controller (or direct joint control with --choice Controller=joints) and the Mid-360. Runs on the robot''s network.'
           starter: 7
-          recommended_config:
-          - &robot_or_simulator
-            label: Run it on
-            choices:
-            - {label: Robot, set: {simulation: ''}}
-            - {label: Simulator, set: {simulation: mujoco}}
-          - global: robot_ip
-            when: {simulation: ''}
-        unitree-g1-groot:
-          title: G1 GR00T + navigation
-          description: GR00T whole-body control plus Mid-360 Point-LIO and ray-traced A* navigation; on the robot or in MuJoCo.
-          starter: 8
-          recommended_config:
-          - *robot_or_simulator
-          - global: robot_ip
-            when: {simulation: ''}
-        unitree-g1-groot-wbc:
-          title: G1 GR00T whole-body control
-          description: GR00T whole-body control with a Mid-360, costmap and A* navigation; on the robot or in MuJoCo.
-          recommended_config:
-          - *robot_or_simulator
-          - global: robot_ip
-            when: {simulation: ''}
-        unitree-g1-replay-mesh:
-          title: G1 RGB-D mesh replay
-          description: 'Replays a G1 recording and reconstructs a colored 3D triangle mesh from its RealSense RGB-D stream: no robot needed.'
-          recommended_config:
-          - <<: *recording
-            streams: [[color_image], [realsense_depth_image], [realsense_camera_info], [tf]]
-        unitree-g1-teleop:
-          title: G1 VR teleop + recording
-          description: GR00T whole-body control, WebXR arm teleop, manipulation and episode recording.
     r1pro:
       name: Galaxea R1 Pro
       description: Galaxea's wheeled two-arm robot, over ROS.
@@ -617,7 +576,11 @@ robots:
       dirs: [dimos/robot/manipulators/xarm]
       defaults:
         recommended_config: &xarm7_connection_config
-        - *robot_or_simulator
+        - &robot_or_simulator
+          label: Run it on
+          choices:
+          - {label: Robot, set: {simulation: ''}}
+          - {label: Simulator, set: {simulation: mujoco}}
         - <<: &xarm7_connection_ip {module: xarmconnection, field: ip, label: xArm7 IP, placeholder: 192.168.1.185, required: true}
           when: {simulation: ''}
       blueprints:

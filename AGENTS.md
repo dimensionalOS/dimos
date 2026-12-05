@@ -21,9 +21,9 @@ dimos --replay run unitree-go2 --daemon         # same, backgrounded
 dimos --replay run unitree-go2-agentic          # + LLM agent (gpt-5.6-luna) + skills + MCP server
 dimos run unitree-go2-agentic --robot-ip 192.168.123.161  # real Go2 hardware
 
-# --- G1 humanoid ---
-dimos --simulation run unitree-g1-agentic-sim   # G1 in MuJoCo sim + agent + skills
-dimos run unitree-g1-agentic --robot-ip 192.168.123.161   # real G1 hardware
+# --- G1 humanoid (on the robot's network) ---
+dimos run unitree-g1                            # Unitree's walking controller + Mid-360 lidar
+dimos run unitree-g1 --choice Controller=joints # direct joint position control
 
 # --- Inspect & control ---
 dimos status
@@ -40,7 +40,6 @@ dimos restart          # stop + re-run with same original args
 | Blueprint | Robot | Hardware | Agent | MCP server | Notes |
 |-----------|-------|----------|-------|------------|-------|
 | `unitree-go2-agentic` | Go2 | real | via Agent | ✓ | McpServer live |
-| `unitree-g1-agentic-sim` | G1 | sim | gpt-5.6-luna (G1 prompt) | ✓ | Full agentic sim, no real robot needed |
 | `xarm-grasp-agent` | xArm | real | gpt-5.6-luna | ✓ | Manipulation + perception + agent |
 | `xarm-perception-sim-agent` | xArm | sim | gpt-5.6-luna | ✓ | Manipulation + perception + agent, sim |
 | `xarm7-planner-coordinator` | xArm7 | real | — | — | Trajectory planner coordinator |
@@ -114,7 +113,7 @@ dimos/
 │   ├── unitree/             # Unitree robot implementations (Go2, G1)
 │   │   ├── unitree_skill_container.py  # Go2 @skill methods
 │   │   ├── go2/             # Go2 blueprints and connection
-│   │   └── g1/              # G1 blueprints, connection, sim, skills
+│   │   └── g1/              # G1 blueprint and Rust native modules
 │   └── drone/               # Drone implementations (MAVLink + DJI)
 │       ├── connection_module.py        # MAVLink connection
 │       ├── camera_module.py            # DJI video stream

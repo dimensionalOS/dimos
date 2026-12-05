@@ -2,53 +2,22 @@
 
 Go2 hardware checks are in [hardware](09_hardware.md). This checklist covers the G1, several Go2s at once, the Go2 over DDS and the FlowBase. Simulation and replay checks need no robot. Hardware checks name what they need.
 
-## 10.1 G1 agent in simulation
+## 10.3 G1 on hardware
+
+Needs a G1 and a computer on its network (`192.168.123.x`), see the [G1 guide](../../docs/platforms/humanoid/g1/index.md). Support the robot while it starts, with a gantry or a spotter.
 
 ```bash
-uv run dimos --simulation run unitree-g1-agentic-sim
-# In another terminal, once the MuJoCo and DimOS Viewer windows are up:
-uv run dimos mcp list-tools
-uv run dimos mcp call move --arg x=0.3 --arg duration=3.0
-uv run dimos agent-send "walk forward one meter"
+uv run dimos run unitree-g1
+# In another terminal:
+uv run dimos topic echo /fsm_id
+uv run dimos topic send /fsm_command 'String("damp")'
+uv run dimos topic send /fsm_command 'String("start")'
+uv run dimos topic send /cmd_vel 'Twist(Vector3(0.2, 0, 0), Vector3(0, 0, 0))'
 ```
 
-Expected result: MuJoCo shows the G1 standing in the office scene. The tool list includes `move`, `execute_arm_command` and `execute_mode_command`. The `move` call walks the robot forward, and the agent walks it forward again and confirms through the speakers.
+Then stop it and run `uv run dimos run unitree-g1 --choice Controller=joints`.
 
-## 10.2 G1 whole-body control in MuJoCo
-
-The first run pulls the GR00T model and the office scene. The arm teleop needs a Quest headset on the same network. MuJoCo runs headless in both blueprints, so no MuJoCo window opens. The GR00T blueprint opens the DimOS Viewer and the teleop blueprint opens no window.
-
-```bash
-uv run dimos --simulation mujoco --scene-package office run unitree-g1-groot-wbc
-uv run dimos --simulation mujoco --scene-package office run unitree-g1-teleop
-```
-
-* GR00T: once the costmap appears in the DimOS Viewer, click a point on the floor a few meters away. The G1 walks there. The viewer opens on the office roof. Hide `world/scene` and double-click `world/global_costmap` in the Blueprint panel to see the floor.
-* Teleop: open https://<host-ip>:8443/teleop in the Quest browser, accept the certificate and press Connect. Hold both grips and move the controllers.
-
-Expected result: the G1 walks to the clicked point, and its arms follow the controllers in Viser at http://<host-ip>:8095.
-
-## 10.3 G1 navigation and arm teleop on hardware
-
-Needs a G1 in sport mode with dimos installed on it, its Mid-360 and RealSense, and a Quest headset, set up per the [G1 guide](../../docs/platforms/humanoid/g1/index.md).
-
-```bash
-# On the G1:
-uv run dimos run unitree-g1-nav-simple --rerunbridgemodule.host 0.0.0.0 --rerunwebsocketserver.host 0.0.0.0
-# On the laptop:
-uv run dimos-viewer --connect rerun+http://<g1-ip>:9877/proxy --ws-url ws://<g1-ip>:3030/ws
-# Stop the nav blueprint, then on the G1:
-uv run dimos run unitree-g1-teleop --network-interface eth0
-# In a second SSH session on the G1:
-uv run dimos hardware g1 activate   # answer y
-uv run dimos hardware g1 ready
-uv run dimos hardware g1 disable    # after the headset check
-```
-
-* Nav: click a point on the floor in the viewer. The robot walks there.
-* Teleop: open https://<g1-ip>:8443/teleop in the Quest browser, accept the certificate, hold both grips and move your hands. Both arms follow until you release.
-
-Expected result: the G1 reaches the clicked point, `ready` moves both arms to the ready pose, the arms follow the headset, and `disable` disarms the robot.
+Expected result: `fsm_id` changes after each `fsm_command`, the G1 steps forward on `cmd_vel` and stops about a second later. With `Controller=joints` the robot damps and `joint_state` reports 29 joints.
 
 ## 10.4 Multiple Go2s
 

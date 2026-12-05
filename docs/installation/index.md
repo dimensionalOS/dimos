@@ -21,7 +21,7 @@ Linux ARM64 excludes `scene` because `usd-core` has no wheel. CUDA extras requir
 - **Library (recommended)** installs the published package in a project virtual environment.
 - **Developer** clones `main` and installs the checkout with test and lint dependencies. An existing checkout is reused without pulling or switching branches.
 
-For a headless Unitree Go2 or G1 on Ubuntu 26.04, use **developer** mode until a fixed wheel ships. With dimOS 0.0.15 and `unitree-webrtc-connect` 2.2.0, importing the Unitree connection raises `PortAudioError` if no audio server is running. Follow the [headless Unitree installation instructions](/docs/installation/ubuntu.md#headless-unitree-on-ubuntu-2604).
+For a headless Unitree Go2 on Ubuntu 26.04, use **developer** mode until a fixed wheel ships. With dimOS 0.0.15 and `unitree-webrtc-connect` 2.2.0, importing the Unitree connection raises `PortAudioError` if no audio server is running. Follow the [headless Unitree installation instructions](/docs/installation/ubuntu.md#headless-unitree-on-ubuntu-2604).
 
 Install a CPU library environment without prompts or replay:
 

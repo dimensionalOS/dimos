@@ -36,6 +36,7 @@ from dimos.control.task import (
     JointStateSnapshot,
     ResourceClaim,
 )
+from dimos.control.tasks.registry import control_task_registry
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     JOINT_TRAJECTORY_TASK_NAME,
     JointTrajectoryTask,
@@ -247,11 +248,6 @@ class TestControlCoordinatorLifecycle:
             def on_preempted(self, by_task: str, joints: frozenset[str]) -> None:
                 pass
 
-            def on_twist_command(self, msg: Any, t_now: float) -> None:
-                # The g1_groot_wbc card binds twist_command; add_task now
-                # resolves handlers at registration, so the stub needs it.
-                pass
-
             def reset_runtime_state(self, reactivate: bool | None = None) -> bool:
                 self.reset_reactivate_args.append(reactivate)
                 return True
@@ -259,11 +255,16 @@ class TestControlCoordinatorLifecycle:
         coordinator = make_coordinator()
         task = ResettableTask()
 
-        # reset_runtime_state is card-gated; g1_groot_wbc declares it.
-        assert coordinator.add_task(task, task_type="g1_groot_wbc")
+        # reset_runtime_state is card-gated, so register a card that declares it.
+        control_task_registry.register_bindings("resettable", exposes=["reset_runtime_state"])
+        try:
+            assert coordinator.add_task(task, task_type="resettable")
 
-        assert coordinator.reset_runtime_state(reactivate=True) == {"resettable": True}
-        assert task.reset_reactivate_args == [True]
+            assert coordinator.reset_runtime_state(reactivate=True) == {"resettable": True}
+            assert task.reset_reactivate_args == [True]
+        finally:
+            control_task_registry._bindings.pop("resettable", None)
+            control_task_registry._binding_sources.pop("resettable", None)
 
 
 class TestControlCoordinatorTrajectoryExecution:

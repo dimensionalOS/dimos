@@ -43,7 +43,7 @@ from dimos.utils.shm import attach_shm
 logger = setup_logger()
 
 # Upper bound on joint count per sim.  Manipulators use <=10; humanoids
-# (Unitree G1: 29) push higher.  32 leaves headroom while keeping all
+# (29 joints) push higher.  32 leaves headroom while keeping all
 # per-joint buffers tiny (32 floats = 256 B).
 MAX_JOINTS = 32
 _FLOAT_BYTES = 8  # float64

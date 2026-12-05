@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 # Heavy optional dependencies; a task factory failing on one of these still
 # passes IF the dependency is not installed. Anything else (path typo,
 # internal breakage) fails CI.
-OPTIONAL_TASK_MODULES = {"onnxruntime", "pinocchio"}
+OPTIONAL_TASK_MODULES = {"pinocchio"}
 
 # Task dirs that intentionally register nothing.
 UNREGISTERED_TASK_DIRS: set[str] = set()
@@ -170,11 +170,6 @@ def test_seeded_cards_load_into_registry() -> None:
         StreamBinding("joint_command", "on_joint_command", Routing.CLAIM_OVERLAP),
     )
     assert trajectory.exposes == frozenset({"execute", "cancel", "get_state", "get_status"})
-    g1 = control_task_registry.bindings_for("g1_groot_wbc")
-    assert g1.consumes == (StreamBinding("twist_command", "on_twist_command", Routing.BROADCAST),)
-    assert g1.exposes == frozenset(
-        {"arm", "disarm", "set_dry_run", "reset_runtime_state", "start", "state_snapshot"}
-    )
 
 
 def _scannable_task_classes(task_type: str) -> list[type] | None:
