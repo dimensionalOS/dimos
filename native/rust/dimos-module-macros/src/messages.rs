@@ -22,12 +22,7 @@ use proc_macro2::{Span, TokenStream as TokenStream2};
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 
-/// dimos-module generates these (and what they include); everyone else re-exports them so they fit its APIs.
-const DIMOS_MODULE_MESSAGES: &[&str] = &[
-    "sensor_msgs.PointCloud2",
-    "std_msgs.Time",
-    "tf2_msgs.TFMessage",
-];
+include!("dimos_module_messages.rs");
 
 // DIMOS_MODULE_FILES: the <pkg>/<Type>.lcm files of DIMOS_MODULE_MESSAGES and what they include, embedded by build.rs.
 include!(concat!(env!("OUT_DIR"), "/lcm_files.rs"));
@@ -736,20 +731,9 @@ fn find_length_fields(s: &LcmStruct) -> BTreeSet<String> {
         .collect()
 }
 
-/// `[T; N]` only derives Default up to N = 32.
-fn needs_manual_default(s: &LcmStruct, length_fields: &BTreeSet<String>) -> bool {
-    s.members.iter().any(|m| {
-        !length_fields.contains(&m.name)
-            && m.dimensions
-                .iter()
-                .any(|d| d.is_constant && d.size.parse::<usize>().unwrap_or(0) > 32)
-    })
-}
-
 fn gen_struct(s: &LcmStruct) -> String {
     let mut l: Vec<String> = Vec::new();
     let length_fields = find_length_fields(s);
-    let manual_default = needs_manual_default(s, &length_fields);
 
     l.push(
         "use ::dimos_module::__private::byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};"
@@ -757,11 +741,8 @@ fn gen_struct(s: &LcmStruct) -> String {
     );
     l.push("use ::std::io::{self, Read, Write, Cursor};".into());
     l.push("use ::std::sync::OnceLock;".into());
-    l.push(if manual_default {
-        "#[derive(Debug, Clone, PartialEq)]".into()
-    } else {
-        "#[derive(Debug, Clone, Default, PartialEq)]".into()
-    });
+    // Default is written out: `[T; N]` only derives it up to N = 32.
+    l.push("#[derive(Debug, Clone, PartialEq)]".into());
     l.push(format!("pub struct {} {{", s.name));
     for m in &s.members {
         if length_fields.contains(&m.name) {
@@ -775,24 +756,22 @@ fn gen_struct(s: &LcmStruct) -> String {
     }
     l.push("}".into());
 
-    if manual_default {
-        l.push(format!("impl Default for {} {{", s.name));
-        l.push("    fn default() -> Self {".into());
-        l.push("        Self {".into());
-        for m in &s.members {
-            if length_fields.contains(&m.name) {
-                continue;
-            }
-            l.push(format!(
-                "            {}: {},",
-                rust_field_name(&m.name),
-                gen_default_value(m, &s.package)
-            ));
+    l.push(format!("impl Default for {} {{", s.name));
+    l.push("    fn default() -> Self {".into());
+    l.push("        Self {".into());
+    for m in &s.members {
+        if length_fields.contains(&m.name) {
+            continue;
         }
-        l.push("        }".into());
-        l.push("    }".into());
-        l.push("}".into());
+        l.push(format!(
+            "            {}: {},",
+            rust_field_name(&m.name),
+            gen_default_value(m, &s.package)
+        ));
     }
+    l.push("        }".into());
+    l.push("    }".into());
+    l.push("}".into());
 
     l.push(format!("impl {} {{", s.name));
     l.push(format!(
@@ -848,8 +827,8 @@ fn gen_default_value(m: &LcmMember, pkg: &str) -> String {
     } else {
         format!("<{}>::default()", struct_ref_type(&m.ty, pkg))
     };
-    for dim in m.dimensions.iter().rev() {
-        result = format!("[{result}; {}]", dim.size);
+    for _ in &m.dimensions {
+        result = format!("::std::array::from_fn(|_| {result})");
     }
     result
 }
