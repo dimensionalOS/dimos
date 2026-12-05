@@ -1,0 +1,44 @@
+[package]
+name = "dimos-r1pro-h264-camera"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust module: an R1 Pro V4L2 camera encoded to H.264 on the Orin's NVENC (jetson-h264), published as foxglove CompressedVideo"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_r1pro_h264_camera"
+path = "src/lib.rs"
+
+[[bin]]
+name = "r1pro_h264_camera"
+path = "src/bin/r1pro_h264_camera.rs"
+
+[package.metadata.dimos.module.r1pro_h264_camera]
+path = "dimos_r1pro_h264_camera::module::R1ProH264Camera"
+python = "dimos.robot.galaxea.r1pro.rust_stack.h264_camera.module:R1ProH264Camera"
+
+[package.metadata.dimos.module.r1pro_h264_camera.outputs]
+video = "foxglove_msgs.CompressedVideo"
+
+[dependencies]
+# Not published yet: build against a local checkout with the git url rewrite in module.py's docstring.
+jetson-h264 = { git = "https://github.com/jeff-hykin/jetson-h264", rev = "24b98396ecc53bba6aa79d374c4d5eac073d77fe" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "1212a9bf8c2c16454e54f8be27d6e0b212361e5a" }
+lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tracing = "0.1"
+validator = { version = "0.21", features = ["derive"] }
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
