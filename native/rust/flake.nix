@@ -37,7 +37,7 @@
         '';
 
         # The crates here, which are linted and tested; their dependencies are only built.
-        firstParty = [ "dimos-module" "dimos-module-macros" "dimos-usd" "dimos-hardware-loader" "usd-body-mask" ];
+        firstParty = [ "dimos-module" "dimos-module-macros" "dimos-tf" "dimos-usd" "dimos-hardware-loader" "usd-body-mask" ];
 
         # The tests the build sandbox cannot run.
         crateOf = name: { sandboxSkips ? [ ] }:
@@ -83,6 +83,7 @@
         crates = [
           (crateOf "dimos-module" { })
           (crateOf "dimos-module-macros" { })
+          (crateOf "dimos-tf" { })
           (crateOf "dimos-usd" { })
           (crateOf "dimos-hardware-loader" {
             # LCM needs multicast, which the build sandbox has no network for; cargo test still runs it.

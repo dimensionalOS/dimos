@@ -21,14 +21,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dimos_module::nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
+use dimos_tf::nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use serde::Deserialize;
 use tokio::task::JoinHandle;
 use tracing::{error, warn};
 
-use dimos_module::tf::{Tf, Transform};
 use dimos_module::time;
-use dimos_module::{Builder, Input, Output, TfModule, TraitRuntime, TraitStart};
+use dimos_module::{Builder, Input, LaunchTrait, Output, TraitRuntime, TraitStart};
+use dimos_tf::{Tf, TfModule, Transform};
 
 use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
 use crate::{Hardware, HardwareFiles, HardwareUsd, TfEdge};
@@ -50,19 +50,19 @@ struct HardwareLaunch {
 
 /// A module whose Python wrapper is a `HardwareModule`: besides its own work it publishes its USD's static tf and serves its files, from the launch's `hardware` section.
 pub trait HardwareModule: TfModule {
-    /// The hardware work, read from the launch before anything starts.
-    fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
-        hardware_runtime(launch)
-    }
+    const LAUNCH_TRAIT: LaunchTrait = LaunchTrait {
+        name: "hardware",
+        runtime: hardware_runtime,
+    };
 }
 
-fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
-    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
-    let section = launch.get("hardware").ok_or_else(|| {
-        invalid("a hardware module's launch has no 'hardware' section".to_string())
+fn hardware_runtime(section: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
+    let launch: HardwareLaunch = serde_json::from_value(section.clone()).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("bad 'hardware' section: {e}"),
+        )
     })?;
-    let launch: HardwareLaunch = serde_json::from_value(section.clone())
-        .map_err(|e| invalid(format!("bad 'hardware' section: {e}")))?;
     Ok(Box::new(launch))
 }
 
@@ -87,7 +87,7 @@ struct HardwarePorts {
 impl HardwarePorts {
     fn claim(builder: &mut Builder) -> Self {
         Self {
-            tf: builder.tf(),
+            tf: Tf::port(builder),
             tf_static: builder.output("tf_static", encode_tf),
             request: builder.input(REQUEST_STREAM, decode_uri),
             response: builder.output(RESPONSE_STREAM, encode_file),
@@ -147,7 +147,7 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
         let stamped = stamp(&static_edges, now_secs());
         tf_static
             .publish(&lcm_msgs::tf2_msgs::TFMessage {
-                transforms: stamped.iter().map(dimos_module::tf::to_stamped).collect(),
+                transforms: stamped.iter().map(dimos_tf::to_stamped).collect(),
             })
             .await?;
         if launch.static_tf_rate_hz > 0.0 {

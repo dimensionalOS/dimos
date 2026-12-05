@@ -31,8 +31,9 @@ use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 use tracing::{debug, warn};
 
-use crate::module::Route;
-use crate::time::now_secs;
+use dimos_module::module::{publish_encoded, Route, INPUT_BUFFER_LEN};
+use dimos_module::time::now_secs;
+use dimos_module::Builder;
 
 /// How many seconds of history each edge keeps.
 pub(crate) const DEFAULT_TF_WINDOW_SECS: f64 = 10.0;
@@ -61,6 +62,16 @@ pub struct Frames(Arc<BTreeMap<String, String>>);
 impl Frames {
     pub(crate) fn new(frames: BTreeMap<String, String>) -> Self {
         Self(Arc::new(frames))
+    }
+
+    /// The frame ids the module's launch declared.
+    pub(crate) fn declared(builder: &Builder) -> Self {
+        Self::new(
+            builder
+                .get_shared::<TfDecl>()
+                .map(|decl| decl.frames.clone())
+                .unwrap_or_default(),
+        )
     }
 
     /// The frame id of `role`, or `None` when the module declared no such role.
@@ -386,7 +397,7 @@ impl Graph {
         let last = warned
             .entry((parent.to_string(), child.to_string()))
             .or_default();
-        crate::log::check_and_record(last, WARN_INTERVAL.as_nanos() as u64)
+        dimos_module::log::check_and_record(last, WARN_INTERVAL.as_nanos() as u64)
     }
 
     fn update(&self, edits: impl FnOnce(&mut MultiTBuffer)) {
@@ -410,7 +421,7 @@ impl Graph {
 
 /// A cheap-to-clone handle for querying and publishing transforms.
 ///
-/// Obtain one from `Builder::tf` (or a `#[tf]` field on a `#[derive(Module)]`
+/// Obtain one from [`Tf::port`] (or a `#[from_builder]` field on a `#[derive(Module)]`
 /// struct). The graph is filled in the background as `/tf` messages arrive.
 #[derive(Clone)]
 pub struct Tf {
@@ -425,6 +436,35 @@ pub struct Tf {
 }
 
 impl Tf {
+    /// The module's tf handle on the `tf` port. Every call on one builder shares one graph.
+    pub fn port(builder: &mut Builder) -> Tf {
+        Self::shared(builder).clone()
+    }
+
+    /// The same handle, whose [`Tf::recv`] yields each incoming message.
+    pub(crate) fn port_with_handler(builder: &mut Builder) -> Tf {
+        let tf = Self::shared(builder);
+        // Tf fields share one receiver, so two handlers would split the messages.
+        assert!(
+            tf.updates.is_none(),
+            "a module has two tf handler fields, and at most one may take `handler`"
+        );
+        tf.enable_handler();
+        tf.clone()
+    }
+
+    fn shared(builder: &mut Builder) -> &mut Tf {
+        builder.shared(|builder| {
+            let topic = builder.topic_for("tf");
+            let sender = builder.add_publisher(&topic);
+            let decl = builder.get_shared::<TfDecl>().cloned();
+            let (tf, route) =
+                tf_subscription(topic.clone(), DEFAULT_TF_WINDOW_SECS, sender, decl.as_ref());
+            builder.add_route(&topic, route);
+            tf
+        })
+    }
+
     /// Start feeding [`Tf::recv`]. Idempotent, and independent of port order.
     pub(crate) fn enable_handler(&mut self) {
         if self.updates.is_some() {
@@ -434,7 +474,7 @@ impl Tf {
         let Some(handler) = self.handler.upgrade() else {
             return;
         };
-        let (tx, rx) = async_channel::bounded(crate::module::INPUT_BUFFER_LEN);
+        let (tx, rx) = async_channel::bounded(INPUT_BUFFER_LEN);
         if handler.set(tx).is_ok() {
             self.updates = Some(rx);
         }
@@ -508,7 +548,7 @@ impl Tf {
         let msg = lcm_msgs::tf2_msgs::TFMessage {
             transforms: transforms.iter().map(to_stamped).collect(),
         };
-        crate::module::publish_encoded(&self.sender, msg.encode()).await
+        publish_encoded(&self.sender, msg.encode()).await
     }
 }
 
@@ -653,7 +693,7 @@ impl TfRoute {
         let msg = match lcm_msgs::tf2_msgs::TFMessage::decode(data) {
             Ok(msg) => msg,
             Err(e) => {
-                crate::error_throttled!(
+                dimos_module::error_throttled!(
                     Duration::from_secs(1),
                     topic = %self.topic,
                     error = %e,
@@ -674,7 +714,7 @@ impl TfRoute {
                 let Some(rotation) =
                     UnitQuaternion::try_new(Quaternion::new(q.w, q.x, q.y, q.z), 1e-9)
                 else {
-                    crate::error_throttled!(
+                    dimos_module::error_throttled!(
                         Duration::from_secs(1),
                         topic = %self.topic,
                         parent = %st.header.frame_id,
@@ -1427,7 +1467,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(8);
         let (mut tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
         tf.enable_handler();
-        for i in 0..crate::module::INPUT_BUFFER_LEN {
+        for i in 0..INPUT_BUFFER_LEN {
             assert!(route.try_dispatch(&stamped_message("a", "b", i as f64, 1.0)));
         }
         assert!(!route.try_dispatch(&stamped_message("a", "b", 99.0, 1.0)));

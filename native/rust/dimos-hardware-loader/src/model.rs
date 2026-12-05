@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dimos_module::nalgebra::{Matrix3, Matrix4, Point3, Rotation3, UnitQuaternion, Vector3};
+use dimos_tf::nalgebra::{Matrix3, Matrix4, Point3, Rotation3, UnitQuaternion, Vector3};
 use dimos_usd::assets::{normpath, rename_assets, resolve_asset};
 use dimos_usd::layers::{self, FRAMES_API, FRAME_REL};
 use openusd::sdf::{self, Data};

@@ -541,6 +541,7 @@ name = "dimos-hardware-loader"
 version = "0.1.0"
 dependencies = [
  "dimos-module",
+ "dimos-tf",
  "dimos-usd",
  "lcm-msgs",
  "openusd",
@@ -570,7 +571,6 @@ dependencies = [
  "dimos-lcm",
  "dimos-module-macros",
  "lcm-msgs",
- "nalgebra",
  "rayon",
  "serde",
  "serde_json",
@@ -589,6 +589,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.5",
+]
+
+[[package]]
+name = "dimos-tf"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "dimos-module",
+ "lcm-msgs",
+ "nalgebra",
+ "serde",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

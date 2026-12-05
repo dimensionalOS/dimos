@@ -16,7 +16,7 @@
 
 use std::collections::BTreeSet;
 
-use dimos_module::nalgebra::{Matrix4, Quaternion, UnitQuaternion, Vector3};
+use dimos_tf::nalgebra::{Matrix4, Quaternion, UnitQuaternion, Vector3};
 use openusd::{gf, usd, vt};
 use openusd_schemas::geom::{XformOpKind, Xformable, XformableExt};
 

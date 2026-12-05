@@ -18,9 +18,10 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 
-use dimos_hardware_loader::{wire, HardwareFileChannels, HardwareUsds, Options};
+use dimos_hardware_loader::{wire, HardwareFileChannels, HardwareModule, HardwareUsds, Options};
 use dimos_module::transport::Dispatch;
 use dimos_module::{run_until, Builder, Module, ModuleTransport, NoConfig, Output, Transport};
+use dimos_tf::TfModule;
 use tokio::sync::{mpsc, watch};
 
 const CAMERA_USD: &str = r#"#usda 1.0
@@ -41,7 +42,7 @@ point3f physics:localPos0 = (0.02, 0, 0)
 "#;
 
 #[derive(dimos_module::Module)]
-#[module(traits(tf, hardware))]
+#[module(traits(TfModule, HardwareModule))]
 struct Camera {}
 
 /// The camera's launch line, its ports on `topics`.
@@ -308,9 +309,13 @@ async fn a_modules_usd_fetcher_runs_on_the_modules_own_transport() {
     }
 }
 
-#[test]
-fn a_hardware_launch_without_its_section_is_refused() {
+#[tokio::test]
+async fn a_hardware_launch_without_its_section_is_refused() {
     let mut json = launch(&[]);
     json.as_object_mut().unwrap().remove("hardware");
-    assert!(Camera::trait_runtimes(&json).is_err());
+    let (_stop, shutdown) = watch::channel(false);
+    let err = run_until::<Camera, Recording>(Arc::new(Recording::default()), json, shutdown)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no 'hardware' section"), "{err}");
 }

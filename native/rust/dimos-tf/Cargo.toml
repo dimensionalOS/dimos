@@ -1,0 +1,21 @@
+[package]
+name = "dimos-tf"
+version = "0.1.0"
+edition = "2021"
+description = "Transform lookups and publishing for dimos native modules, and the `TfModule` trait"
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+async-channel = "2"
+dimos-module = { version = "=0.1.0", path = "../dimos-module" }
+lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+nalgebra = "0.35.0"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+tracing-test = "0.2"

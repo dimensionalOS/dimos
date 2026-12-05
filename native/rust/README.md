@@ -2,7 +2,8 @@
 
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
-- **`dimos-hardware-loader`**: the `HardwareModule` trait (`#[module(traits(tf, hardware))]`): its runtime (static tf and files from the module's USD), and fetching other hardware's USDs over a transport. A hardware module's crate depends on it.
+- **`dimos-tf`**: transforms. The `Tf` handle a module looks up and publishes with, and the `TfModule` trait (`#[module(traits(TfModule))]`) that holds it to the frames and edges its Python wrapper declares. A `TfModule` takes the `tf` port itself, so a `Tf` field is only needed where the code uses it. A module that uses tf depends on it.
+- **`dimos-hardware-loader`**: the `HardwareModule` trait (`#[module(traits(TfModule, HardwareModule))]`): its runtime (static tf and files from the module's USD), and fetching other hardware's USDs over a transport. A hardware module's crate depends on it.
 - **`dimos-usd`**: USD layer work on files only: namespacing, tf frame names, composing hardware USDs.
 - **`usd-body-mask`**: cut or label a robot's body (from its UsdPhysics USD) out of point clouds; depends on no dimos crate (only the lcm-msgs message crate).
 
@@ -69,12 +70,12 @@ Every transport is compiled into the binary. `run_with_transport` opens the one 
 ## Attributes
 
 - `#[derive(Module)]`: on the struct. Required.
-- `#[module(setup = fn, teardown = fn)]`: on the struct. Both optional. Names methods on `Self`. `setup` runs once before the input dispatch loop starts (use it to spawn background tasks or initialize resources); `teardown` runs once after the loop exits (use it for cleanup).
+- `#[module(setup = fn, teardown = fn, traits(Trait, ...))]`: on the struct. All optional. `traits` lists the launch traits that match the Python wrapper's bases, such as `dimos_tf::TfModule`. `setup` and `teardown` name methods on `Self`. `setup` runs once before the input dispatch loop starts (use it to spawn background tasks or initialize resources); `teardown` runs once after the loop exits (use it for cleanup).
 - `#[input(decode = fn, handler = fn)]`: on a field of type `Input<T>`. `decode` is required; `handler` defaults to `handle_<field_name>`.
 - `#[output(encode = fn)]`: on a field of type `Output<T>`. `encode` is required.
 - `#[io(decode = fn, encode = fn, handler = fn)]`: on a field of type `Io<T>`, a port that publishes to and subscribes on one topic. `decode` and `encode` are required; `handler` defaults to `handle_<field_name>`. The transports deliver a message back to its own sender, so the handler also sees what the module publishes. Use `#[output]` instead when the module only publishes.
 - `#[config]`: on one field. The type must be defined with `#[native_config]` (see [Config](#config)). At most one per struct. If absent, `Config` defaults to `dimos_module::NoConfig`.
-- `#[tf]`: on a field of type `Tf`. Subscribes to the `tf` topic, answers transform queries, and publishes transforms (see [Transforms](#transforms)). No arguments.
+- `#[from_builder]`: on a field whose type builds itself from the `Builder` (it implements `FromBuilder`), such as `dimos_tf::Tf` (see [Transforms](#transforms)). `#[from_builder(handler = fn)]` also sends each message its `recv` yields to that method.
 - Unattributed fields are initialized via `Default::default()` and treated as module state.
 
 ## Config
@@ -119,14 +120,14 @@ Field name = port name. Ports map to topics via the stdin JSON; unmapped ports f
 
 ## Transforms
 
-A `#[tf]` field gives a module a view of the transform graph, the Rust counterpart to Python's `tf.get()` and `tf.publish()`. It subscribes to the `tf` topic (mapped like any other port, default `/tf`), buffers each `parent -> child` edge it sees, and answers queries by composing transforms along the shortest path through the graph.
+A `#[from_builder]` field of type `dimos_tf::Tf` gives a module a view of the transform graph, the Rust counterpart to Python's `tf.get()` and `tf.publish()`. It subscribes to the `tf` topic (mapped like any other port, default `/tf`), buffers each `parent -> child` edge it sees, and answers queries by composing transforms along the shortest path through the graph.
 
 ```rust
 #[derive(Module)]
 struct VoxelMap {
     #[input(decode = PointCloud2::decode)]
     lidar: Input<PointCloud2>,
-    #[tf]
+    #[from_builder]
     tf: Tf,
 }
 
@@ -164,11 +165,11 @@ Either way the result is `None` when no path connects the frames or no sample fa
 
 A result composed over several edges carries the stamp of the stalest edge on the path, so `ts` reads as the age of the whole answer rather than of one hop. A chain mixing a live edge with a static one is only as fresh as the live edge, in either direction.
 
-`publish` sends transforms onto the same `tf` topic, the counterpart to Python's `tf.publish()`. Published transforms also feed the module's own graph, so a lookup right after the publish sees them. Build the isometry from `dimos_module::nalgebra`, re-exported so the version matches the SDK's types:
+`publish` sends transforms onto the same `tf` topic, the counterpart to Python's `tf.publish()`. Published transforms also feed the module's own graph, so a lookup right after the publish sees them. Build the isometry from `dimos_tf::nalgebra`, re-exported so the version matches the crate's types:
 
 ```rust
-use dimos_module::nalgebra::Isometry3;
-use dimos_module::Transform;
+use dimos_tf::nalgebra::Isometry3;
+use dimos_tf::Transform;
 
 let iso = Isometry3::translation(0.5, 0.0, 0.0);
 self.tf.publish(&[Transform::new("base_link", "gripper", ts, iso)]).await?;
