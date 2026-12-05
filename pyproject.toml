@@ -51,6 +51,8 @@ exclude = [
     "orchestration/**/*.toml",
     "robot/**/blueprints/**/*.toml",
     "**/*.pyi",
+    # dimos.msgs.raw generates its classes from these on import.
+    "messages/**/*.lcm",
     "robot/galaxea/r1pro/vendor_setup.sh",
     "robot/manipulators/piper/can_setup.sh",
 ]
@@ -106,7 +108,6 @@ classifiers = [
 dependencies = [
     "matplotlib>=3.7.1", # control benchmark plots, SVG drawings (memory/vis) and occupancy-map images
     # Transport Protocols
-    "dimos-lcm>=0.1.6",
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
     "eclipse-zenoh==1.10.2",
     "imagecodecs>=2024.6.1", # JPEG-XL for CompressedImage
@@ -553,7 +554,7 @@ docs = {requires-python = ">=3.11"}
 required-version = ">=0.9.25"
 default-groups = ["tests"]
 exclude-newer = "7 days"
-exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, dimos-lcm = false, lcm = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
+exclude-newer-package = { dimos-cdrgen = false, dimos-viewer = false, lcm = false, roboplan = false, md-babel-py = false, can-motor-control = false, edgetam-dimos = false, dim-odom = false, eclipse-zenoh = false, mjcf-to-urdf = false, unitree-sdk2py-dimos = false }
 constraint-dependencies = [
     # TODO(PY311): drop this fork. onnxruntime(-gpu) 1.24 dropped cp310
     # wheels, so 3.10 environments resolve 1.23.x (matching what a 3.10
@@ -609,7 +610,7 @@ known_first_party = ["dimos"]
 [tool.deptry.per_rule_ignores]
 # ROS, system bindings, vendor SDKs and in-tree native builds are installed
 # outside uv. Isaac imports come from the Isaac Sim application runtime;
-# lcm_msgs is a legacy optional message namespace guarded by ImportError.
+# lcm_msgs is the habitat server's own name for dimos/msgs/raw (it runs without dimos).
 # Ignore both codes so installing an external package cannot change the result.
 DEP001 = [
     "a1z",
@@ -731,7 +732,7 @@ ignore = [
 "dimos/web/relay_bridge/topic_protocol.py" = ["N815"]
 "dimos/web/relay_bridge/manifest.py" = ["N815"]
 "experimental/gateway/routes/*.py" = ["N815"]
-# Polyfill module: re-exports ROS message types (with a dimos_lcm fallback).
+# Polyfill module: re-exports ROS message types (with a dimos.msgs.raw fallback).
 "dimos/types/ros_polyfill.py" = ["F401"]
 
 [tool.ruff.lint.pydocstyle]
@@ -770,7 +771,7 @@ module = [
     "cel_expr_python.*",
     "cyclonedds",
     "cyclonedds.*",
-    "dimos_lcm.*",
+    "lcm_msgs.*",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",
@@ -840,6 +841,11 @@ module = [
     "optuna",
     "optuna.*",
 ]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Generated on import by dimos/msgs/raw/__init__.py, so mypy types it as Any.
+module = ["dimos.msgs.raw.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

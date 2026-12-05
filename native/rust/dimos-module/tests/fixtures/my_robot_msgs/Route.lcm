@@ -1,0 +1,9 @@
+package my_robot_msgs;
+
+struct Route
+{
+    std_msgs.Header header;
+    string name;
+    int32_t waypoints_length;
+    Waypoint waypoints[waypoints_length];
+}

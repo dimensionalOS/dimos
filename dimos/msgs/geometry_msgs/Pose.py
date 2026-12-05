@@ -16,15 +16,13 @@ from __future__ import annotations
 
 from typing import Any, TypeAlias, overload
 
-from dimos_lcm.geometry_msgs import (
-    Pose as LCMPose,
-    Transform as LCMTransform,
-)
 from plum import dispatch
 
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion, QuaternionConvertable
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorConvertable
+from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
+from dimos.msgs.raw.geometry_msgs.Transform import Transform as LCMTransform
 
 # Types that can be converted to/from Pose
 PoseConvertable: TypeAlias = (

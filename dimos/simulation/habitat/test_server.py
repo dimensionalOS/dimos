@@ -12,18 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The native encodes with dimos_lcm; dimos decodes. These pin that contract.
+"""The native encodes with the generated messages; dimos decodes. These pin that contract.
 
-server.py runs under python 3.9 in nix/env, but its encoders are pure dimos_lcm
-and import fine here, so the wire format is testable without habitat installed.
+server.py runs under python 3.9 in nix/env, but its encoders are pure-python generated
+messages and import fine here, so the wire format is testable without habitat installed.
 """
 
 import ast
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from dimos.msgs.nav_msgs.Odometry import Odometry
+import dimos.msgs.raw as raw
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -32,6 +34,7 @@ from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.simulation.habitat import server
 
 SERVER_PY = Path(server.__file__)
+MESSAGES_PY = Path(raw.__file__)
 
 
 def test_color_image_round_trip():
@@ -235,9 +238,10 @@ def test_server_is_standalone():
     assert "dimos" not in imported, f"server.py must not import dimos, got {sorted(imported)}"
 
 
-def test_server_is_py39_compatible():
-    """No 3.10+ syntax: the habitat env has no newer interpreter."""
-    src = SERVER_PY.read_text()
+@pytest.mark.parametrize("path", [SERVER_PY, MESSAGES_PY], ids=lambda p: p.name)
+def test_server_is_py39_compatible(path: Path) -> None:
+    """No 3.10+ syntax in the server or the message generator it loads: the habitat env has no newer interpreter."""
+    src = path.read_text()
     tree = ast.parse(src)
     for node in ast.walk(tree):
         assert not isinstance(node, ast.Match), "match statement is not valid on python 3.9"

@@ -15,6 +15,9 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use crate::lcm_msgs::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
+use crate::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::mapper::{register, Mapper, Pose};
 use crate::region_viz::{pack_cell, RegionSweep};
 use crate::voxel_ray_tracer::{
@@ -26,9 +29,6 @@ use dimos_module::pointcloud::{extract_xyz, ExtractError};
 use dimos_module::{
     debug_throttled, error_throttled, warn_throttled, Input, Module, Output, Tf, Transform,
 };
-use lcm_msgs::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
-use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::task::JoinHandle;
