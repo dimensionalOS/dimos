@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import ctypes
 import hashlib
 import importlib.abc
@@ -470,7 +471,12 @@ class MessageFinder(importlib.abc.MetaPathFinder):
     def __init__(self, root: str) -> None:
         self.root = root
 
-    def find_spec(self, fullname, path=None, target=None):  # type: ignore[no-untyped-def]
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None = None,
+        target: types.ModuleType | None = None,
+    ) -> importlib.machinery.ModuleSpec | None:
         parts = fullname.split(".")
         root = self.root.split(".")
         if parts[: len(root)] != root or len(parts) not in (len(root) + 1, len(root) + 2):
