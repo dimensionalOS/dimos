@@ -4,7 +4,7 @@
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
 - **`dimos-hardware-loader`**: the `#[module(kind = hardware)]` runtime (static tf and files from the module's USD), and fetching other hardware's USDs over a transport. A hardware module's crate depends on it.
 - **`dimos-usd`**: USD layer work on files only: namespacing, tf frame names, composing hardware USDs.
-- **`usd-body-mask`**: cut or label a robot's body (from its UsdPhysics USD) out of point clouds; depends on no dimos crate.
+- **`usd-body-mask`**: cut or label a robot's body (from its UsdPhysics USD) out of point clouds; depends on no dimos crate (only the lcm-msgs message crate).
 
 ## Writing a module
 

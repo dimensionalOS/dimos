@@ -21,13 +21,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
+use dimos_module::nalgebra::{Isometry3, Quaternion, Translation3, UnitQuaternion};
 use serde::Deserialize;
 use tokio::task::JoinHandle;
 use tracing::{error, warn};
 
 use dimos_module::tf::{Tf, Transform};
-use dimos_module::time::now_secs;
+use dimos_module::time;
 use dimos_module::{Builder, Input, KindRuntime, KindStart, Output};
 
 use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
@@ -239,6 +239,12 @@ async fn provide_files(
         }
     };
     tokio::join!(announce, serve);
+}
+
+/// The wall clock in seconds, from the message stamp `time::now()` gives.
+fn now_secs() -> f64 {
+    let now = time::now();
+    now.sec as f64 + now.nsec as f64 * 1e-9
 }
 
 fn stamp(edges: &[TfEdge], ts: f64) -> Vec<Transform> {
