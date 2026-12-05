@@ -15,14 +15,17 @@
 
 """Release-wheel smoke test, run by cibuildwheel against the installed wheel.
 
-Imports the native extension, asserts the packaged relay + Cockpit files, then
-starts the packaged relay and fetches /api/info and the Cockpit at /. Deno is
-not preinstalled in the manylinux test containers: ensure_deno() downloads the
-pinned DENO_VERSION there, exactly as it does on a customer machine.
+Imports the native extension, asserts the packaged relay + Cockpit files and the
+scripts the WebXR teleop page imports, then starts the packaged relay and
+fetches /api/info and the Cockpit at /. Deno is not preinstalled in the
+manylinux test containers: ensure_deno() downloads the pinned DENO_VERSION
+there, exactly as it does on a customer machine.
 """
 
+import importlib.util
 import json
 from pathlib import Path
+import re
 import urllib.request
 
 from dimos.navigation.go2.replanning_a_star.min_cost_astar_ext import (
@@ -45,6 +48,21 @@ REQUIRED = (
 RELAY_READY_TIMEOUT_S = 120.0
 
 
+def check_teleop_page_imports() -> None:
+    # Not imported: the module needs fastapi, which is in the web extra, not the base install.
+    package = importlib.util.find_spec("dimos.teleop.webxr")
+    static = Path(next(iter(package.submodule_search_locations))) / "web" / "static"
+    scripts = sorted(static.glob("*.*js"))
+    if not scripts:
+        raise SystemExit(f"no WebXR teleop scripts in the installed wheel at {static}")
+    for script in scripts:
+        for name in re.findall(r"""["']\./([^"']+\.m?js)["']""", script.read_text()):
+            if not (static / name).is_file():
+                raise SystemExit(
+                    f"{script.name} imports ./{name}, missing from the installed wheel"
+                )
+
+
 def main() -> None:
     dist = Path(locate.__file__).resolve().parent / "_relay_dist"
     for rel in REQUIRED:
@@ -53,6 +71,7 @@ def main() -> None:
     leaked = [p for p in dist.rglob("*") if p.name.endswith("_test.ts") or p.name == "testdata"]
     if leaked:
         raise SystemExit(f"test files leaked into the wheel: {leaked}")
+    check_teleop_page_imports()
     web_dir = locate.find_web_dir()
     if web_dir != dist:
         raise SystemExit(f"find_web_dir() resolved {web_dir}, not the packaged {dist}")
