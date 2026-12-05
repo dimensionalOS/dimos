@@ -68,7 +68,7 @@ class Struct(NamedTuple):
 def parse(text: str) -> Struct:
     """Parse a .lcm file holding one struct, the subset of lcm-gen's grammar dimos/messages uses."""
     text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.DOTALL)
-    tokens = re.findall(r"[A-Za-z_][\w.]*|[-+]?[0-9][\w.+-]*|[{}\[\];,=]", text)
+    tokens: list[str] = re.findall(r"[A-Za-z_][\w.]*|[-+]?[0-9][\w.+-]*|[{}\[\];,=]", text)
     position = 0
 
     def take(expected: str | None = None) -> str:
@@ -516,6 +516,7 @@ class _Source(importlib.abc.Loader):
         exec(compile(self.source, self.origin, "exec"), module.__dict__)
 
 
-__path__: list[str] = []
+# Every submodule comes from MessageFinder, never from the folder.
+__path__.clear()
 if not any(isinstance(f, MessageFinder) and f.root == __name__ for f in sys.meta_path):
     sys.meta_path.insert(0, MessageFinder(__name__))
