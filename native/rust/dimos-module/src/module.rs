@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Debug;
+use std::future::Future;
 use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, watch};
@@ -25,7 +28,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use crate::transport::{Deliver, Dispatch, Transport};
+use crate::transport::{Deliver, Dispatch, ModuleTransport, Transport};
 
 /// Marker trait for a config checked by `#[native_config]`: every field required,
 /// no Rust-side defaults, no unknown fields. Implemented only by the macro.
@@ -61,7 +64,7 @@ pub(crate) fn init_tracing() {
 
 // Only absorbs jitter between the transport and the handler. A full buffer
 // blocks the transport so congestion reaches the publisher's QoS.
-const INPUT_BUFFER_LEN: usize = 8;
+pub(crate) const INPUT_BUFFER_LEN: usize = 8;
 // One, so a slow transport blocks the publisher instead of queueing stale messages.
 const PUBLISH_CHANNEL_CAPACITY: usize = 1;
 
@@ -203,6 +206,32 @@ fn parse_config_value<C: DeserializeOwned + Serialize>(
     Ok((topics, config))
 }
 
+/// Check the launch's `traits` (none, without a Python wrapper, is no traits) against the module's own, and take its `tf` section.
+fn parse_traits<M: Module>(json: &serde_json::Value) -> io::Result<Option<crate::tf::TfDecl>> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let launched: BTreeSet<ModuleTrait> = match json.get("traits") {
+        None | Some(serde_json::Value::Null) => BTreeSet::new(),
+        Some(traits) => serde_json::from_value(traits.clone())
+            .map_err(|e| invalid(format!("bad module traits {traits}: {e}")))?,
+    };
+    let own: BTreeSet<ModuleTrait> = M::TRAITS.iter().copied().collect();
+    if launched != own {
+        return Err(invalid(format!(
+            "the Python wrapper launched a module with traits {launched:?}, but the Rust module has {own:?}; \
+             match #[module(traits(...))] to the wrapper's base classes"
+        )));
+    }
+    if !own.contains(&ModuleTrait::Tf) {
+        return Ok(None);
+    }
+    let tf = json
+        .get("tf")
+        .ok_or_else(|| invalid("a tf module's launch has no 'tf' section".to_string()))?;
+    serde_json::from_value(tf.clone())
+        .map(Some)
+        .map_err(|e| invalid(format!("bad 'tf' section: {e}")))
+}
+
 fn object_keys(value: &serde_json::Value) -> BTreeSet<String> {
     value
         .as_object()
@@ -297,7 +326,21 @@ fn validate_config<C: Validate>(config: &C) -> io::Result<()> {
 pub trait Module: Sized + Send + 'static {
     type Config: ModuleConfig;
 
+    /// The Python bases that wrap it beyond NativeModule; `#[module(traits(...))]` sets them, and launch refuses a mismatch.
+    const TRAITS: &'static [ModuleTrait] = &[];
+
     fn build(builder: &mut Builder, config: Self::Config) -> Self;
+
+    /// The work its traits run besides the module, read from the launch line; `#[module(traits(hardware))]` takes it from dimos-hardware-loader's `HardwareModule`.
+    fn trait_runtimes(_launch: &serde_json::Value) -> io::Result<Vec<Box<dyn TraitRuntime>>> {
+        if Self::TRAITS.contains(&ModuleTrait::Hardware) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a hardware module runs dimos-hardware-loader's runtime, which #[derive(Module)] supplies",
+            ));
+        }
+        Ok(Vec::new())
+    }
 
     fn setup(&mut self) -> impl std::future::Future<Output = ()> + Send {
         async {}
@@ -310,6 +353,28 @@ pub trait Module: Sized + Send + 'static {
     }
 }
 
+/// A Python base that wraps the module beyond NativeModule; each brings its own launch section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModuleTrait {
+    /// `TfModule`: declared frames and edges, which its tf checks.
+    Tf,
+    /// `HardwareModule`: a tf module that publishes its own hardware description.
+    Hardware,
+}
+
+/// A module whose Python wrapper is a `TfModule`: it gets the launch's `tf` section, and its `#[frames]` and tf check against it.
+pub trait TfModule: Module {}
+
+/// What a module trait runs besides the module itself (a hardware module's static tf and files), implemented by the crate that provides the trait.
+pub trait TraitRuntime: Send {
+    /// Claim the trait's own ports after the module's; the returned future starts its work once the transport is wired.
+    fn claim(self: Box<Self>, builder: &mut Builder) -> TraitStart;
+}
+
+/// Starts a trait's work; dropping what it yields stops that work.
+pub type TraitStart = Pin<Box<dyn Future<Output = io::Result<Box<dyn Any + Send>>> + Send>>;
+
 pub struct Builder {
     topics: HashMap<String, String>,
     // Every port the module asked for a topic, matched against topics after build.
@@ -318,6 +383,10 @@ pub struct Builder {
     // One publish queue per output channel, drained by its own worker.
     outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
     tf: Option<crate::tf::Tf>,
+    // Only a tf or hardware module gets one.
+    tf_decl: Option<crate::tf::TfDecl>,
+    // Connected to the module's own transport once it runs, so helpers built here share its session.
+    transport: ModuleTransport,
 }
 
 impl Builder {
@@ -328,7 +397,24 @@ impl Builder {
             routes: HashMap::new(),
             outputs: Vec::new(),
             tf: None,
+            tf_decl: None,
+            transport: ModuleTransport::default(),
         }
+    }
+
+    /// A handle to the transport this module runs on, usable from `setup` on.
+    pub fn transport(&self) -> ModuleTransport {
+        self.transport.clone()
+    }
+
+    /// The module's frame ids by role. `#[frames]` calls this.
+    pub fn frames(&self) -> crate::tf::Frames {
+        crate::tf::Frames::new(
+            self.tf_decl
+                .as_ref()
+                .map(|decl| decl.frames.clone())
+                .unwrap_or_default(),
+        )
     }
 
     fn topic_for(&mut self, port: &str) -> String {
@@ -423,16 +509,33 @@ impl Builder {
     /// The graph fills in the background as `tf` messages arrive. Repeated calls
     /// share one graph.
     pub fn tf(&mut self) -> crate::tf::Tf {
-        if let Some(tf) = &self.tf {
-            return tf.clone();
+        self.tf_port(false)
+    }
+
+    /// The same handle, whose [`Tf::recv`](crate::tf::Tf::recv) yields each incoming message; `#[tf(handler = ...)]` calls this.
+    pub fn tf_with_handler(&mut self) -> crate::tf::Tf {
+        self.tf_port(true)
+    }
+
+    fn tf_port(&mut self, with_handler: bool) -> crate::tf::Tf {
+        if self.tf.is_none() {
+            let topic = self.topic_for("tf");
+            let sender = self.add_publisher(&topic);
+            let (tf, route) = crate::tf::tf_subscription(
+                topic.clone(),
+                crate::tf::DEFAULT_TF_WINDOW_SECS,
+                sender,
+                self.tf_decl.as_ref(),
+            );
+            self.routes.entry(topic).or_default().push(route);
+            self.tf = Some(tf);
         }
-        let topic = self.topic_for("tf");
-        let sender = self.add_publisher(&topic);
-        let (tf, route) =
-            crate::tf::tf_subscription(topic.clone(), crate::tf::DEFAULT_TF_WINDOW_SECS, sender);
-        self.routes.entry(topic).or_default().push(route);
-        self.tf = Some(tf.clone());
-        tf
+        // On the shared handle, so port order cannot cost a handler its messages.
+        let tf = self.tf.as_mut().expect("the handle was just built");
+        if with_handler {
+            tf.enable_handler();
+        }
+        tf.clone()
     }
 }
 
@@ -539,6 +642,8 @@ async fn run_module_core<M, T>(
     transport: Arc<T>,
     topics: HashMap<String, String>,
     config: M::Config,
+    tf_decl: Option<crate::tf::TfDecl>,
+    runtimes: Vec<Box<dyn TraitRuntime>>,
     mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()>
 where
@@ -546,12 +651,24 @@ where
     T: Transport,
 {
     let mut builder = Builder::new(topics);
+    builder.tf_decl = tf_decl;
     let mut module = M::build(&mut builder, config);
+    builder.transport.connect(Arc::clone(&transport));
+    let trait_starts: Vec<TraitStart> = runtimes
+        .into_iter()
+        .map(|runtime| runtime.claim(&mut builder))
+        .collect();
     builder.enforce_topics_match_ports()?;
 
     subscribe_routes(transport.as_ref(), builder.routes).await?;
     // Kept alive until teardown so the subscriptions stay live.
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
+
+    // The traits' work (a hardware module's static tf and files) runs from here until teardown.
+    let mut traits_running = Vec::new();
+    for start in trait_starts {
+        traits_running.push(start.await?);
+    }
 
     module.setup().await;
 
@@ -563,6 +680,7 @@ where
     };
 
     module.teardown().await;
+    drop(traits_running);
 
     // if the result was an error, handle it here
     if let Some((name, res)) = failure {
@@ -592,20 +710,34 @@ where
     M: Module,
     T: Transport,
 {
-    let (topics, config) = parse_config_value::<M::Config>(&json)?;
-    validate_config(&config)?;
-    transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
-
-    log_wiring(&exe_name(), &topics, &config);
-
     let (tx, rx) = watch::channel(false);
     tokio::spawn(async move {
         if shutdown_signal().await.is_ok() {
             let _ = tx.send(true);
         }
     });
+    run_until::<M, T>(Arc::new(transport), json, rx).await
+}
 
-    run_module_core::<M, T>(Arc::new(transport), topics, config, rx).await
+/// Run module `M` from its launch line on an open transport until it finishes or `shutdown` flips (`run` flips it on a signal).
+pub async fn run_until<M, T>(
+    transport: Arc<T>,
+    json: serde_json::Value,
+    shutdown: watch::Receiver<bool>,
+) -> io::Result<()>
+where
+    M: Module,
+    T: Transport,
+{
+    let (topics, config) = parse_config_value::<M::Config>(&json)?;
+    validate_config(&config)?;
+    let tf_decl = parse_traits::<M>(&json)?;
+    let runtimes = M::trait_runtimes(&json)?;
+    transport.set_publisher_qos(json.get("qos").unwrap_or(&serde_json::Value::Null));
+
+    log_wiring(&exe_name(), &topics, &config);
+
+    run_module_core::<M, T>(transport, topics, config, tf_decl, runtimes, shutdown).await
 }
 
 #[cfg(unix)]
@@ -1399,6 +1531,90 @@ mod tests {
             let (topic, rx) = &mut builder.outputs[0];
             assert_eq!(topic, "/robot/cmd");
             assert_eq!(rx.recv().await.expect("handler reply"), b"pong");
+        }
+    }
+
+    // Exercises a tf module: its traits, its frames field and its tf handler.
+    mod derive_tf_trait {
+        use super::*;
+        use crate::tf::{Frames, Tf, Transform};
+
+        #[derive(crate::Module)]
+        #[module(traits(tf))]
+        struct Odom {
+            #[tf(handler = handle_tf)]
+            tf: Tf,
+            #[frames]
+            frames: Frames,
+            seen: Vec<String>,
+        }
+
+        impl Odom {
+            async fn handle_tf(&mut self, transforms: Vec<Transform>) {
+                self.seen.extend(transforms.into_iter().map(|t| t.child));
+            }
+        }
+
+        fn launch(traits: Option<serde_json::Value>) -> serde_json::Value {
+            let mut json = serde_json::json!({
+                "topics": {"tf": "/tf"},
+                "config": null,
+                "tf": {
+                    "frames": {"world": "world", "body": "go2/base_link"},
+                    "edges": [["world", "go2/base_link"]],
+                    "skip_tf_checks": false,
+                },
+            });
+            if let Some(traits) = traits {
+                json["traits"] = traits;
+            }
+            json
+        }
+
+        #[test]
+        fn launch_refuses_traits_the_module_does_not_have() {
+            let tf = || Some(serde_json::json!(["tf"]));
+            assert!(parse_traits::<Odom>(&launch(tf())).unwrap().is_some());
+            for wrong in [
+                Some(serde_json::json!([])),
+                Some(serde_json::json!(["tf", "hardware"])),
+                None,
+            ] {
+                let err = parse_traits::<Odom>(&launch(wrong)).unwrap_err();
+                assert!(
+                    err.to_string().contains("match #[module(traits(...))]"),
+                    "{err}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn frames_come_from_the_launch_and_the_handler_gets_each_message() {
+            let mut builder = Builder::new(topics(&[("tf", "/tf")]));
+            builder.tf_decl =
+                parse_traits::<Odom>(&launch(Some(serde_json::json!(["tf"])))).unwrap();
+            let mut odom = Odom::build(&mut builder, NoConfig);
+            assert_eq!(&odom.frames["body"], "go2/base_link");
+
+            let body = Transform::new(
+                "world",
+                "go2/base_link",
+                1.0,
+                nalgebra::Isometry3::identity(),
+            );
+            builder.routes["/tf"][0].dispatch(
+                &lcm_msgs::tf2_msgs::TFMessage {
+                    transforms: vec![crate::tf::to_stamped(&body)],
+                }
+                .encode(),
+            );
+            builder.routes.clear();
+            odom.handle().await;
+            assert_eq!(odom.seen, ["go2/base_link"]);
+            // Checked: the declared edge publishes, an undeclared one does not.
+            odom.tf.publish(&[body]).await.expect("declared");
+            let stray = Transform::new("world", "go2/lidar", 1.0, nalgebra::Isometry3::identity());
+            assert!(odom.tf.publish(&[stray]).await.is_err());
         }
     }
 }

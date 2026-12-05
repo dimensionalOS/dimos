@@ -51,7 +51,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, Any
+from typing import IO, Any, cast
 
 from pydantic import Field, model_validator
 
@@ -59,6 +59,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.core.transport_factory import session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
@@ -232,7 +233,13 @@ class NativeModuleConfig(ModuleConfig):
         return self
 
     def _ignore_fields(self) -> set[str]:
-        return set(NativeModuleConfig.model_fields) - self.base_fields
+        # A tf module's frames and edges go in the launch's tf section, not its config.
+        tf_fields = set(TfModuleConfig.model_fields) if isinstance(self, TfModuleConfig) else set()
+        from dimos.hardware.hardware_module import HardwareModuleConfig
+
+        if isinstance(self, HardwareModuleConfig):
+            tf_fields |= set(HardwareModuleConfig.model_fields)
+        return (set(NativeModuleConfig.model_fields) | tf_fields) - self.base_fields
 
     def to_config_dict(self) -> dict[str, Any]:
         """Module-specific config fields as a plain dict, for the stdin JSON."""
@@ -366,14 +373,73 @@ class NativeModule(Module):
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
         blob: dict[str, Any] = {
+            "traits": self._traits,
             "topics": topics,
             "config": config_dict or None,
             "session": self._session().to_wire(),
         }
+        if isinstance(self, TfModule):
+            blob["tf"] = {
+                "frames": self.tf_frames,
+                "edges": sorted(self.tf_edge_ids),
+                "skip_tf_checks": self.config.skip_tf_checks,
+            }
+        if "hardware" in self._traits:
+            blob["hardware"] = self._hardware_section()
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
+
+    def provide_hardware_files(self) -> None:
+        """A hardware module's process serves its files itself, so its wrapper does not."""
+
+    def publish_static_tf(self) -> None:
+        """A hardware module's process publishes its static tf itself, so its wrapper does not."""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        from dimos.hardware.hardware_module import HardwareModule
+
+        # The two no-ops above only win over HardwareModule's when NativeModule comes first.
+        if issubclass(cls, HardwareModule) and cls.__mro__.index(NativeModule) > cls.__mro__.index(
+            HardwareModule
+        ):
+            raise TypeError(f"{cls.__name__} must list NativeModule before HardwareModule")
+
+    def _hardware_section(self) -> dict[str, Any]:
+        """What a Rust hardware module reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
+        from dimos.hardware.hardware_module import HardwareModule
+
+        hardware = cast("HardwareModule", self)
+        usd = hardware.config.usd
+        return {
+            "usd": usd.usd,
+            "asset_root": None if usd.asset_root is None else str(usd.asset_root.absolute()),
+            "usd_hashes": hardware.config.usd_hashes,
+            "check_usd_skeleton": hardware.config.check_usd_skeleton,
+            "static_tf_rate_hz": hardware.config.static_tf_rate_hz,
+            "namespace": hardware.namespace,
+            "attached_to": hardware.config.attached_to,
+            # In declaration order: the first role or mount naming a frame is its name on tf.
+            "tf_frames_local": list(hardware.config.tf_frames_local.items()),
+            "mounts": list(hardware.mounts.roles().items()),
+        }
+
+    @property
+    def _sends_the_launch_line(self) -> bool:
+        """Whether the process gets the stdin launch line: when asked, and always for a tf or hardware module, whose frames reach it no other way."""
+        return self.config.stdin_config or bool(self._traits)
+
+    @property
+    def _traits(self) -> list[str]:
+        """Which bases wrap the process beyond NativeModule (tf, hardware); its Rust `#[module(traits(...))]` must match."""
+        from dimos.hardware.hardware_module import HardwareModule
+
+        traits: list[str] = ["tf"] if isinstance(self, TfModule) else []
+        if isinstance(self, HardwareModule):
+            traits.append("hardware")
+        return traits
 
     @rpc
     def start(self) -> None:
@@ -392,7 +458,7 @@ class NativeModule(Module):
 
         # Built before the spawn: a config that cannot be serialized must fail
         # without leaving a child blocked on a stdin line it will never get.
-        stdin_blob = self._stdin_blob(topics) if self.config.stdin_config else None
+        stdin_blob = self._stdin_blob(topics) if self._sends_the_launch_line else None
 
         env = self._spawn_env()
         cwd = self._cwd or str(Path(self._executable).resolve().parent)

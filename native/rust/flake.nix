@@ -16,7 +16,31 @@
 
         src = nix-filter.lib { root = ./.; exclude = [ "target" "build" "result" "__pycache__" ]; };
 
-        crateOf = name:
+        # The USD test fixtures (data/.lfs/dimos_module_usd_fixtures.tar.gz), fetched by their LFS object id: this flake sees nothing outside native/rust.
+        usdFixtures = let
+          object = { oid = "69f295defc637cbce29601d79196c50a6353aba054188c39d9e649d9747540c9"; size = 27743; };
+          archive = pkgs.runCommand "dimos_module_usd_fixtures.tar.gz" {
+            nativeBuildInputs = [ pkgs.curl pkgs.jq ];
+            SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+            outputHashMode = "flat";
+            outputHashAlgo = "sha256";
+            outputHash = object.oid;
+          } ''
+            href=$(curl -sfS -X POST https://lfs.dimensionalos.com/dimensionalOS/dimos/objects/batch \
+              -H 'Accept: application/vnd.git-lfs+json' -H 'Content-Type: application/vnd.git-lfs+json' \
+              -d '${builtins.toJSON { operation = "download"; transfers = [ "basic" ]; objects = [ object ]; }}' \
+              | jq -r '.objects[0].actions.download.href')
+            curl -sfSL "$href" -o $out
+          '';
+        in pkgs.runCommand "dimos_module_usd_fixtures" { } ''
+          mkdir $out && tar -xzf ${archive} -C $out --strip-components=1
+        '';
+
+        # The crates here, which are linted and tested; their dependencies are only built.
+        firstParty = [ "dimos-module" "dimos-module-macros" "dimos-usd" "dimos-hardware-loader" "usd-body-mask" ];
+
+        # The tests the build sandbox cannot run.
+        crateOf = name: { sandboxSkips ? [ ] }:
           let
             generated = crate2nix.tools.${system}.generatedCargoNix {
               inherit name src;
@@ -29,7 +53,7 @@
                 (cratePkgs.buildRustCrate.override {
                   defaultCrateOverrides = cratePkgs.defaultCrateOverrides // { stabby-macros = _: { preConfigure = "export NIX_BUILD_CORES=1"; }; };
                 }) (crate // pkgs.lib.optionalAttrs
-                  (mode != null && pkgs.lib.hasPrefix "dimos-module" crate.crateName)
+                  (mode != null && builtins.elem crate.crateName firstParty)
                   ({
                     release = false;
                     extraRustcOpts = (crate.extraRustcOpts or [ ]) ++ [ "-C" "debuginfo=0" ];
@@ -48,14 +72,27 @@
               runTests = true;
               testCrateFlags = [ "--list" ];
             };
-            tests = (buildOf (callWith "test")).override { runTests = true; };
+            # Tests run from a fresh copy of the source; the USD fixtures come from the LFS fetch above.
+            tests = (buildOf (callWith "test")).override {
+              runTests = true;
+              testPreRun = "export CARGO_MANIFEST_DIR=$PWD DIMOS_MODULE_FIXTURES=${usdFixtures}";
+              testCrateFlags = pkgs.lib.concatMap (test: [ "--skip" test ]) sandboxSkips;
+            };
           };
 
-        module = crateOf "dimos-module";
-        macros = crateOf "dimos-module-macros";
+        crates = [
+          (crateOf "dimos-module" { })
+          (crateOf "dimos-module-macros" { })
+          (crateOf "dimos-usd" { })
+          (crateOf "dimos-hardware-loader" {
+            # LCM needs multicast, which the build sandbox has no network for; cargo test still runs it.
+            sandboxSkips = [ "parts_and_the_m20_are_fetched_over_lcm" ];
+          })
+          (crateOf "usd-body-mask" { })
+        ];
       in {
-        packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" [ module.lint macros.lint ];
-        packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" [ module.tests macros.tests ];
+        packages.lint = pkgs.linkFarmFromDrvs "dimos-module-lint" (map (crate: crate.lint) crates);
+        packages.tests = pkgs.linkFarmFromDrvs "dimos-module-tests" (map (crate: crate.tests) crates);
         checks.lint = self.packages.${system}.lint;
         checks.tests = self.packages.${system}.tests;
 
