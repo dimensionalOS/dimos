@@ -323,12 +323,7 @@ class ManipulationModule(Module):
         self._planner = planning_specs.planner
         self._kinematics = planning_specs.kinematics
         self._trajectory_parametrizer = planning_specs.trajectory_parametrizer
-        visualization = create_manipulation_visualization(
-            self.config.visualization,
-            world=world,
-            world_monitor=self._world_monitor,
-            manipulation_module=self,
-        )
+        visualization = create_manipulation_visualization(self.config.visualization)
 
         self._world_monitor.load_model(self.config.model)
 
