@@ -27,8 +27,8 @@ Then open http://localhost:5555.
 
 ### 3. Build the premap in the Map Editor
 
-You need Map Editor [v0.3.12](https://github.com/dimensionalOS/dim-map-editor/releases/tag/v0.3.12) or newer.
-That release added the GSC premap step.
+You need Map Editor [v0.3.14](https://github.com/dimensionalOS/dim-map-editor/releases/tag/v0.3.14) or newer.
+Older versions double the walls on a robot with two lidars, like the M20.
 
 1. Open the Map Editor and click **Pick a recording**. Pick the recording from step 2.
 
