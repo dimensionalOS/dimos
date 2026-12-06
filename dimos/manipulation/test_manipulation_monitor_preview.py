@@ -24,6 +24,7 @@ import pytest
 
 from dimos.manipulation.manipulation_module import BASE_POSE_MAX_AGE, ManipulationModule
 from dimos.manipulation.manipulation_spec import CommandStatus
+from dimos.manipulation.planning.backends.mock import MockMotionBackend
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
 from dimos.manipulation.planning.monitor.world_monitor import WorldMonitor
@@ -140,11 +141,7 @@ def _make_trajectory(*points: tuple[float, list[float]]) -> JointTrajectory:
 
 
 def _make_world_monitor_with_viz(viz: VisualizationSpec | None) -> WorldMonitor:
-    world = MagicMock()
-    return WorldMonitor(
-        world=world,
-        visualization=viz,
-    )
+    return WorldMonitor(MockMotionBackend(), visualization=viz)
 
 
 class FakeVisualization:
@@ -306,8 +303,6 @@ class TestWorldMonitorVisualization:
         monitor._obstacle_monitor = obstacle_monitor
         monitor._viz_thread = MagicMock()
         monitor._viz_thread.is_alive.return_value = False
-        monitor._world.get_live_context.return_value = object()
-        monitor._world.get_joint_state.return_value = JointState()
 
         assert monitor.get_visualization_url() == "123"
         monitor.update_visualization_state()
