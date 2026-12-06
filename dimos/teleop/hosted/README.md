@@ -11,9 +11,9 @@ The session (dial-out, datachannel lifecycle, video track) is owned by the
 per-process `BrokerProvider`
 (`dimos/protocol/pubsub/impl/webrtc/providers/`); blueprints bind
 `Cloudflare*` transports to the streams of several small, per-concern modules
-that all run in one shared worker so everything shares that single session
-(`n_workers=1`; the `GO2Connection` driver is a dedicated module, so it gets a
-worker of its own on top):
+that all run in one shared worker (`n_workers=1`) so everything shares that
+single session. The `GO2Connection` driver is a dedicated module, so it gets a
+worker of its own on top. The files:
 
 - **`go2_command.py`** — `Go2CommandModule`: operator command / E-STOP dispatch
   and the manual-drive guard. Reaches the driver over `@rpc` (`GO2Connection`).

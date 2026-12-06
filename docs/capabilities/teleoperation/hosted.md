@@ -78,7 +78,7 @@ of several small, per-concern modules: `Go2CommandModule` (command / E-STOP /
 drive guard), `CameraMuxModule` (camera → video track), `MapCompressModule`
 (costmap → minimap), and `HostedStatsModule` (telemetry + acks). The
 broker-bound modules run in one shared worker (`n_workers=1`) so they share a
-single broker session; the `GO2Connection` driver is a dedicated module and gets
+single broker session. The `GO2Connection` driver is a dedicated module and gets
 a worker of its own.
 
 Enable the glass-to-glass latency benchmark with

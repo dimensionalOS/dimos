@@ -585,7 +585,7 @@ def test_dedicated_worker_gets_own_process(manager_and_modules):
 
 
 @pytest.mark.parametrize("n_workers", [0, 2], ids=["automatic", "manual"])
-def test_dedicated_modules_start_no_shared_workers(manager_and_modules, n_workers):
+def test_dedicated_modules_do_not_grow_the_shared_pool(manager_and_modules, n_workers):
     manager, modules = manager_and_modules(n_workers=n_workers)
 
     modules.extend(
