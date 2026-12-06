@@ -23,7 +23,7 @@ Then open http://localhost:5555.
 3. Drive through the whole area. Coming back past where you started helps the map close its loops.
 4. Click **Record** again to stop. The recording is saved in Desktop's recordings folder (`~/.dimos/recordings`).
 
-![The Controller app, with the Record button](assets/premap_controller_record.png)
+![The Controller app, with the Record button](gsc_premap/controller_record.webp)
 
 ### 3. Build the premap in the Map Editor
 
@@ -32,13 +32,13 @@ That release added the GSC premap step.
 
 1. Open the Map Editor and click **Pick a recording**. Pick the recording from step 2.
 
-   ![The Map Editor, with the Pick a recording button](assets/premap_map_editor_pick.png)
+   ![The Map Editor, with the Pick a recording button](gsc_premap/map_editor_pick.webp)
 
 2. The **Generate the map** window opens (or click the **Generate the map** button at the top left).
    Open **Details**, then tick **include** on **GSC premap (to relocalize on)**.
 3. Click **Generate corrected map**.
 
-   ![The Generate the map window, with the GSC premap step ticked](assets/premap_map_editor_generate.png)
+   ![The Generate the map window, with the GSC premap step ticked](gsc_premap/map_editor_generate.webp)
 
 The premap is written into the recording file itself. Its name is the map's name: `v1` for a recording's first map.
 
@@ -46,18 +46,18 @@ The premap is written into the recording file itself. Its name is the map's name
 
 1. Pick your blueprint in the Launcher, then click **Details** on the bottom bar. This opens the Dimos Engine view.
 
-   ![Desktop's bottom bar, with the Details button](assets/premap_desktop_details.png)
+   ![Desktop's bottom bar, with the Details button](gsc_premap/desktop_details.webp)
 
 2. Click **Configure**.
 
-   ![The Dimos Engine view, with the Configure button](assets/premap_engine_configure.png)
+   ![The Dimos Engine view, with the Configure button](gsc_premap/engine_configure.webp)
 
 3. Type `premap` in the search box. Under **GscPGO**, set:
    - **premap file**: the recording's full path, for example `/home/me/.dimos/recordings/my_area.mcap`.
    - **premap name**: the map's name from step 3 (`v1`).
 4. Click **Done**, then relaunch the blueprint. The config is saved for every launch of this blueprint.
 
-   ![The Config window, with the search box](assets/premap_engine_config_search.png)
+   ![The Config window, with the search box](gsc_premap/engine_config_search.webp)
 
 The pictures show the `mid360-pointlio` blueprint. Your blueprint needs the `gsc-pgo` module in it (see
 [Add GSC to a blueprint](#add-gsc-to-a-blueprint)).
@@ -70,7 +70,7 @@ there. Desktop restarts just that module.
 At first GSC builds its own map from where the robot starts. Once enough loops between the live map and the premap
 agree, it places the premap and the live map lines up with it. From then on the premap's frame (`map/v1`) is on tf.
 
-![The robot relocalizing on a premap](assets/premap_relocalization_gir_park.gif)
+![The robot relocalizing on a premap](https://github.com/user-attachments/assets/dddedc7f-0593-47d4-bed3-d7b165794c80)
 
 The grey-blue points are the premap. The colored points and the path are the live run, which started cold and was
 placed on the premap 112 s in.
