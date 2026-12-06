@@ -31,6 +31,20 @@ pub fn transform_cloud(cloud: &[[f32; 3]], rotation: &Mat3, translation: &Vec3) 
         .collect()
 }
 
+/// The planar range within which `share` of a scan's points lie (0.0 if empty): how far the scan reaches.
+pub fn reach(points: &[[f32; 3]], share: f64) -> f64 {
+    let mut ranges: Vec<f64> = points
+        .iter()
+        .map(|point| ((point[0] as f64).powi(2) + (point[1] as f64).powi(2)).sqrt())
+        .filter(|range| *range > 0.0)
+        .collect();
+    if ranges.is_empty() {
+        return 0.0;
+    }
+    let index = ((ranges.len() - 1) as f64 * share).round() as usize;
+    *ranges.select_nth_unstable_by(index, f64::total_cmp).1
+}
+
 /// Voxel downsample (cubic `leaf`, m; <= 0 = no-op): one centroid per occupied cell, ordered by (z, y, x) cell.
 pub fn voxel_downsample(cloud: &[[f32; 3]], leaf: f64) -> PointCloud {
     if leaf <= 0.0 || cloud.is_empty() {

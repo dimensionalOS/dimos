@@ -313,7 +313,7 @@ impl GscPgo {
         };
         // a placed premap: nodes after the live ones, saved edges + anchors as odometry, later cross-map closures for GNC, shared landmarks
         let live_closures = closures.len();
-        let (mut odometry, mut closures, mut sightings, mut landmark_ids) =
+        let (mut odometry, mut closures, mut sightings, landmark_ids) =
             (odometry, closures, sightings, landmark_ids);
         let node = |k: usize| -> (usize, crate::solve::graph_simplify::Pose) {
             if simplified {
@@ -323,7 +323,7 @@ impl GscPgo {
             }
         };
         let start = |k: usize| (rotations[k], positions[k]);
-        let premap = self.premap_solve_inputs(m, &node, &start, &mut landmark_ids);
+        let premap = self.premap_solve_inputs(m, &node, &start, &landmark_ids);
         let mut premap_seeds = Vec::new();
         if let Some(premap) = premap {
             for (rotation, position) in premap.starts {
@@ -355,14 +355,6 @@ impl GscPgo {
                     .iter()
                     .map(|&k| self.key_poses.global(k))
                     .chain(premap_seeds.iter().copied())
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            seed_closure_weights: if config.solve_seed_gnc_verdicts {
-                closure_index
-                    .iter()
-                    .map(|&i| self.committed_closures.weight(i))
                     .collect()
             } else {
                 Vec::new()

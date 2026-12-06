@@ -190,9 +190,14 @@ pub(crate) fn fit_structure(
             out.correlation_pairs[step] += 1;
         }
     }
-    for step in 0..FIT_STRUCTURE_LADDER {
-        out.correlation[step] = if out.correlation_pairs[step] > 0 && mean_square > 0.0 {
-            sums[step] / out.correlation_pairs[step] as f64 / mean_square
+    for ((correlation, &pairs), sum) in out
+        .correlation
+        .iter_mut()
+        .zip(&out.correlation_pairs)
+        .zip(sums)
+    {
+        *correlation = if pairs > 0 && mean_square > 0.0 {
+            sum / pairs as f64 / mean_square
         } else {
             f64::NAN
         };

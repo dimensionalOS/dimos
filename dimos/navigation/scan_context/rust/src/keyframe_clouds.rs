@@ -51,46 +51,49 @@ const HEADER_BYTES: usize = size_of::<f64>() + size_of::<f32>() + size_of::<u32>
 /// One xyz point.
 const POINT_BYTES: usize = size_of::<[f32; 3]>();
 
-/// Every record of a keyframe-cloud file, in order.
-pub fn read_keyframes(input: &mut impl Read) -> io::Result<Vec<KeyframeCloud>> {
-    let mut bytes = Vec::new();
-    input.read_to_end(&mut bytes)?;
+/// The next record, None at the end of the input (a stream reads them as they come).
+pub fn read_keyframe(input: &mut impl Read) -> io::Result<Option<KeyframeCloud>> {
     let short = || {
         io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "keyframe-cloud file cut short",
         )
     };
-    let mut keyframes = Vec::new();
-    let mut rest = &bytes[..];
-    while !rest.is_empty() {
-        if rest.len() < HEADER_BYTES {
-            return Err(short());
+    let mut header = [0u8; HEADER_BYTES];
+    let mut filled = 0;
+    while filled < HEADER_BYTES {
+        match input.read(&mut header[filled..])? {
+            0 if filled == 0 => return Ok(None),
+            0 => return Err(short()),
+            n => filled += n,
         }
-        let time = f64::from_le_bytes(rest[..8].try_into().expect("8 bytes"));
-        let pressure = f32::from_le_bytes(rest[8..12].try_into().expect("4 bytes"));
-        let count = u32::from_le_bytes(rest[12..16].try_into().expect("4 bytes"));
-        rest = &rest[HEADER_BYTES..];
-        let cloud = if count == u32::MAX {
-            None
-        } else {
-            let length = count as usize * POINT_BYTES;
-            if rest.len() < length {
-                return Err(short());
-            }
-            let value =
-                |i: usize| f32::from_le_bytes(rest[4 * i..4 * i + 4].try_into().expect("4 bytes"));
-            let cloud = (0..count as usize)
-                .map(|p| [value(3 * p), value(3 * p + 1), value(3 * p + 2)])
-                .collect();
-            rest = &rest[length..];
-            Some(cloud)
-        };
-        keyframes.push(KeyframeCloud {
-            time,
-            pressure,
-            cloud,
+    }
+    let time = f64::from_le_bytes(header[..8].try_into().expect("8 bytes"));
+    let pressure = f32::from_le_bytes(header[8..12].try_into().expect("4 bytes"));
+    let count = u32::from_le_bytes(header[12..16].try_into().expect("4 bytes"));
+    let cloud = if count == u32::MAX {
+        None
+    } else {
+        let mut bytes = vec![0u8; count as usize * POINT_BYTES];
+        input.read_exact(&mut bytes).map_err(|_| short())?;
+        let points = bytes.as_chunks::<POINT_BYTES>().0.iter().map(|point| {
+            let values = point.as_chunks::<4>().0;
+            std::array::from_fn(|axis| f32::from_le_bytes(values[axis]))
         });
+        Some(points.collect())
+    };
+    Ok(Some(KeyframeCloud {
+        time,
+        pressure,
+        cloud,
+    }))
+}
+
+/// Every record of a keyframe-cloud file, in order.
+pub fn read_keyframes(input: &mut impl Read) -> io::Result<Vec<KeyframeCloud>> {
+    let mut keyframes = Vec::new();
+    while let Some(keyframe) = read_keyframe(input)? {
+        keyframes.push(keyframe);
     }
     Ok(keyframes)
 }

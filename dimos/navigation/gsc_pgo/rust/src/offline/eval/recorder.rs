@@ -39,6 +39,8 @@ pub(crate) struct Recorder {
     /// `--closure-candidates`: the precomputed candidates, by query time, and how many were handed over.
     pub(crate) closure_candidates: Vec<ClosureCandidate>,
     pub(crate) candidates_fed: usize,
+    /// `--scan-context`: the module, streamed (keyframe records to its stdin, each one's candidates back).
+    pub(crate) scan_context: Option<ScanContextStream>,
     /// With a premap and `--event-dump`: `<dump>.premap` JSON lines (the premap, each cross-map event, its map poses as solves move them).
     pub(crate) premap_log: Option<(std::io::BufWriter<std::fs::File>, usize, u64)>,
     pub(crate) event_dump: Option<std::path::PathBuf>,
@@ -69,6 +71,7 @@ impl Recorder {
             keyframe_clouds: None,
             closure_candidates: Vec::new(),
             candidates_fed: 0,
+            scan_context: None,
             loop_overlap: Vec::new(),
             scan_thread_ms: Vec::new(),
             step_waits_s: 0.0,
@@ -112,7 +115,7 @@ impl Recorder {
         &mut self,
         keyframe_clouds: Option<&std::path::Path>,
         closure_candidates: Option<&std::path::Path>,
-        scan_context: &dimos_scan_context::index::Config,
+        scan_context: &serde_json::Value,
     ) -> Result<(), String> {
         if let Some(path) = keyframe_clouds {
             let file = std::fs::File::create(path).map_err(|e| format!("create {path:?}: {e}"))?;
@@ -131,15 +134,53 @@ impl Recorder {
         Ok(())
     }
 
+    /// Start `scan-context-offline --stream` as the scan_context module (with the premap's keyframes, if any).
+    pub(crate) fn start_scan_context(
+        &mut self,
+        binary: &std::path::Path,
+        config: &std::path::Path,
+        premap_keyframes: Option<&std::path::PathBuf>,
+    ) -> Result<(), String> {
+        let mut command = std::process::Command::new(binary);
+        command.arg("--stream").arg("--config").arg(config);
+        if let Some(path) = premap_keyframes {
+            command.arg("--premap-keyframes").arg(path);
+        }
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("start {binary:?}: {e}"))?;
+        let (input, output) = (child.stdin.take(), child.stdout.take());
+        self.scan_context = Some(ScanContextStream {
+            input: std::io::BufWriter::new(input.expect("piped")),
+            output: std::io::BufReader::new(output.expect("piped")),
+            child,
+        });
+        Ok(())
+    }
+
     /// A new keyframe: write its cloud, and hand over the candidates for it (they arrive with it, as from a module that never lags).
     fn place_recognition(&mut self, pgo: &mut GscPgo) {
         let time = pgo.key_poses().last().map_or(f64::NAN, |kp| kp.time);
+        if let Some(stream) = &mut self.scan_context {
+            let cloud = pgo.newest_keyframe_cloud().map(|cloud| &cloud[..]);
+            let answered = stream.answer(time, pgo.look_alike_pressure() as f32, cloud);
+            match answered {
+                Ok(candidates) => candidates
+                    .into_iter()
+                    .for_each(|candidate| pgo.add_closure_candidate(candidate)),
+                Err(e) => {
+                    eprintln!("pgo-eval: the scan context stream failed, no more candidates: {e}");
+                    self.scan_context = None;
+                }
+            }
+        }
         if let Some(out) = &mut self.keyframe_clouds {
             let cloud = pgo.newest_keyframe_cloud().map(|cloud| &cloud[..]);
             // the pressure GSC had when it made the keyframe, as its `pressure` output last sent it
             let pressure = pgo.look_alike_pressure() as f32;
-            let written =
-                dimos_scan_context::keyframe_clouds::write_keyframe(out, time, pressure, cloud);
+            let written = write_keyframe(out, time, pressure, cloud);
             if let Err(e) = written {
                 eprintln!("pgo-eval: writing the keyframe clouds failed: {e}");
                 self.keyframe_clouds = None;
@@ -282,5 +323,68 @@ impl Recorder {
             }
         }
         out.flush()
+    }
+}
+
+/// One keyframe of a keyframe-cloud file (`scan-context-offline --keyframes`), little-endian: time f64, pressure f32, point
+/// count u32 (MAX = no cloud), then the xyz f32s.
+pub(crate) fn write_keyframe(
+    out: &mut impl Write,
+    time: f64,
+    pressure: f32,
+    cloud: Option<&[[f32; 3]]>,
+) -> std::io::Result<()> {
+    out.write_all(&time.to_le_bytes())?;
+    out.write_all(&pressure.to_le_bytes())?;
+    let Some(cloud) = cloud else {
+        return out.write_all(&u32::MAX.to_le_bytes());
+    };
+    out.write_all(&(cloud.len() as u32).to_le_bytes())?;
+    let bytes: Vec<u8> = cloud
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    out.write_all(&bytes)
+}
+
+/// `scan-context-offline --stream` running beside the replay.
+pub(crate) struct ScanContextStream {
+    input: std::io::BufWriter<std::process::ChildStdin>,
+    output: std::io::BufReader<std::process::ChildStdout>,
+    child: std::process::Child,
+}
+
+impl ScanContextStream {
+    /// One keyframe's record in; its candidates (a candidate file's records up to a zero length) back.
+    fn answer(
+        &mut self,
+        time: f64,
+        pressure: f32,
+        cloud: Option<&[[f32; 3]]>,
+    ) -> std::io::Result<Vec<ClosureCandidate>> {
+        use std::io::Read;
+        write_keyframe(&mut self.input, time, pressure, cloud)?;
+        self.input.flush()?;
+        let mut candidates = Vec::new();
+        loop {
+            let mut length = [0u8; 4];
+            self.output.read_exact(&mut length)?;
+            let length = u32::from_le_bytes(length) as usize;
+            if length == 0 {
+                return Ok(candidates);
+            }
+            let mut bytes = vec![0u8; length];
+            self.output.read_exact(&mut bytes)?;
+            candidates.push(ClosureCandidate::decode(&bytes)?);
+        }
+    }
+}
+
+impl Drop for ScanContextStream {
+    fn drop(&mut self) {
+        // it keeps nothing worth finishing
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }

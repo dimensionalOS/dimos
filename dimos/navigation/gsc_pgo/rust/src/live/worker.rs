@@ -39,6 +39,8 @@ pub(crate) struct Worker {
     pub(crate) pose_graph: Output<PointCloud2>,
     pub(crate) new_keyframe: Output<PointCloud2>,
     pub(crate) keyframe_cloud: Output<PointCloud2>,
+    pub(crate) premap_keyframe_count: Output<std_msgs::Int32>,
+    pub(crate) premap_keyframe_cloud: Output<PointCloud2>,
     pub(crate) pressure: Output<std_msgs::Float32>,
     pub(crate) loop_closure_event: Output<PointCloud2>,
     pub(crate) closure_edges: Output<PointCloud2>,
@@ -52,6 +54,21 @@ impl Worker {
     fn publish<T>(&self, out: &Output<T>, msg: &T, what: &str) {
         if let Err(e) = self.rt.block_on(out.publish(msg)) {
             error!(error = %e, "{what} failed to publish");
+        }
+    }
+
+    /// The premap's keyframe count, then each keyframe's place-recognition cloud (body frame, stamped with its time).
+    fn publish_premap(&self, pgo: &GscPgo, body_frame: &str) {
+        let clouds = pgo.premap_place_recognition_clouds();
+        let count = std_msgs::Int32 {
+            data: clouds.len() as i32,
+        };
+        self.publish(&self.premap_keyframe_count, &count, "premap_keyframe_count");
+        for (time, cloud) in &clouds {
+            let nsec = ((time.fract() * 1e9) as u32).min(999_999_999);
+            let points = cloud.as_deref().map_or(&[][..], |c| &c[..]);
+            let msg = build_xyz_cloud(points, time.floor() as i32, nsec, body_frame);
+            self.publish(&self.premap_keyframe_cloud, &msg, "premap_keyframe_cloud");
         }
     }
 
@@ -132,12 +149,14 @@ impl Worker {
                     match s.sighting {
                         Some(sighting) => pgo.replace_landmark_factor(
                             sighting,
-                            s.ts,
-                            s.landmark,
-                            s.rotation,
-                            s.position,
-                            s.information,
-                            s.inlier_probability,
+                            (
+                                s.ts,
+                                s.landmark,
+                                s.rotation,
+                                s.position,
+                                s.information,
+                                s.inlier_probability,
+                            ),
                         ),
                         None => pgo.add_landmark_factor(
                             s.ts,
@@ -164,6 +183,9 @@ impl Worker {
                 }
                 pgo.step_closure_candidates();
             }
+            if std::mem::take(&mut self.state.lock().expect("state").premap_requested) {
+                self.publish_premap(&pgo, &body_frame);
+            }
             if std::mem::take(&mut self.state.lock().expect("state").pose_graph_requested) {
                 let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
                 publisher.send(&pgo, true, last_time);
@@ -185,6 +207,7 @@ impl Worker {
                     && state.landmark_factors.is_empty()
                     && state.closure_candidates.is_empty()
                     && !state.pose_graph_requested
+                    && !state.premap_requested
                 {
                     drop(self.wake.wait(state).expect("state"));
                 }

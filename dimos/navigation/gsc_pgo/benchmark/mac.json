@@ -1,7 +1,6 @@
 {
   "deterministic_config": {
     "fast_match_scans_fixed_overhead": 0.0,
-    "fast_match_scans_per_keyframe": 0.0,
     "fast_match_scans_per_point": 0.00022384978714598132,
     "fast_match_scans_per_source_point": 0.00045272555378726394,
     "verification_scans_fixed_overhead": 0.4598487436262123,
@@ -17,7 +16,6 @@
     "pressure_scans_fixed_overhead": 0.0005000581417996717,
     "pressure_scans_per_keyframe": 5.599824645773182e-06,
     "pressure_scans_per_closure": 8.087717219024442e-06,
-    "look_alike_count_scans_per_candidate": 0.0020231882158850854,
     "look_alike_count_scans_per_place_check": 0.00031514213752815594,
     "parallel_fit_width": 18.0,
     "solve_rounds_power": 0.31163344881504346,

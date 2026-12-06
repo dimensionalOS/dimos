@@ -250,10 +250,7 @@ impl GscPgo {
         };
         // how far this keyframe's scan reaches, for loop_overlap's sensor range
         if let Some(stored) = &stored {
-            let reach = dimos_scan_context::descriptor::auto_max_range(
-                stored,
-                self.config.scan_reach_share,
-            );
+            let reach = crate::pointcloud::reach(stored, self.config.scan_reach_share);
             if reach > 0.0 {
                 self.keyframe_reach.0 += reach;
                 self.keyframe_reach.1 += 1;
@@ -280,10 +277,7 @@ impl GscPgo {
         } else {
             cloud
         };
-        // the cloud as it arrived is what place recognition indexes: in process, or by a module from `keyframe_cloud`
-        if let Some(index) = &mut self.scan_context_index {
-            index.add_keyframe(cloud.as_deref().map(|cloud| &cloud[..]));
-        }
+        // the cloud as it arrived is what place recognition (the scan_context module, from `keyframe_cloud`) indexes
         self.newest_keyframe_cloud = cloud;
         // placed by the current correction (`KeyFrames::global` rides it on the odometry pose when read)
         let scan_box = self.take_scan_box(pose);

@@ -79,7 +79,7 @@ struct SharedState {
     pub(crate) landmark_names: Vec<String>,
     /// Sighting ids (`constraint_instance_id`); index = id in the pose graph.
     sighting_names: Vec<String>,
-    /// Closure candidates (`closure_candidates = external`) not yet handed to the pose graph.
+    /// Closure candidates not yet handed to the pose graph.
     closure_candidates: Vec<ClosureCandidate>,
     /// Reject out-of-order scans.
     last_scan_time: f64,
@@ -91,6 +91,8 @@ struct SharedState {
     work_finished: bool,
     /// A render asked for the whole pose graph and it hasn't been sent yet.
     pose_graph_requested: bool,
+    /// The premap's place-recognition clouds are to go out (at startup, and per premap_request).
+    premap_requested: bool,
 }
 
 type Shared<T> = Arc<Mutex<T>>;
@@ -119,9 +121,13 @@ struct GscPgoModule {
     #[input(decode = LocationConstraint::decode, handler = on_landmark_factor)]
     landmark_factor: Input<LocationConstraint>,
 
-    // a place-recognition source's match for a keyframe (`closure_candidates = external`), proposed from once its query is complete
+    // a place-recognition source's match for a keyframe (the scan_context module), proposed from once its query is complete
     #[input(decode = ClosureCandidate::decode, handler = on_closure_candidate)]
     closure_candidate: Input<ClosureCandidate>,
+
+    // any message asks for the premap's place-recognition clouds again (a place-recognition source that started late)
+    #[input(decode = std_msgs::Bool::decode, handler = on_premap_request)]
+    premap_request: Input<std_msgs::Bool>,
 
     // any message asks for one pose_graph publish (for rendering); pose_graph is not sent otherwise
     #[input(decode = std_msgs::Bool::decode, handler = on_pose_graph_request)]
@@ -144,6 +150,14 @@ struct GscPgoModule {
     // once per keyframe: its cloud in the body frame as it arrived (stamped with the keyframe's time), for place recognition
     #[output(encode = PointCloud2::encode)]
     keyframe_cloud: Output<PointCloud2>,
+
+    // at startup and per premap_request: how many premap_keyframe_cloud messages follow (0 = no premap)
+    #[output(encode = std_msgs::Int32::encode)]
+    premap_keyframe_count: Output<std_msgs::Int32>,
+
+    // then each premap keyframe's place-recognition cloud in the body frame, stamped with its time (no points = no cloud)
+    #[output(encode = PointCloud2::encode)]
+    premap_keyframe_cloud: Output<PointCloud2>,
 
     // the loop-overlap pressure when it changes; place recognition walks top_k / (1 - pressure) look-alikes deep
     #[output(encode = std_msgs::Float32::encode)]
@@ -180,6 +194,8 @@ struct WorkerHandle {
 
 impl GscPgoModule {
     async fn spawn_worker(&mut self) {
+        // the premap's clouds go out once at startup; a source that subscribed later asks again (premap_request)
+        self.state.lock().expect("state").premap_requested = true;
         let stop = Arc::new(AtomicBool::new(false));
         let worker = Worker {
             state: Arc::clone(&self.state),
@@ -188,6 +204,8 @@ impl GscPgoModule {
             pose_graph: self.pose_graph.clone(),
             new_keyframe: self.new_keyframe.clone(),
             keyframe_cloud: self.keyframe_cloud.clone(),
+            premap_keyframe_count: self.premap_keyframe_count.clone(),
+            premap_keyframe_cloud: self.premap_keyframe_cloud.clone(),
             pressure: self.pressure.clone(),
             loop_closure_event: self.loop_closure_event.clone(),
             closure_edges: self.closure_edges.clone(),
@@ -243,6 +261,11 @@ impl GscPgoModule {
             .expect("state")
             .closure_candidates
             .push(msg);
+        self.wake.notify_one();
+    }
+
+    async fn on_premap_request(&mut self, _msg: std_msgs::Bool) {
+        self.state.lock().expect("state").premap_requested = true;
         self.wake.notify_one();
     }
 

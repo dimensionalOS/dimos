@@ -41,7 +41,7 @@ impl GscPgo {
         if self.config.closure_sources == ClosureSources::InputsOnly {
             self.propose_from_landmarks();
         } else {
-            for query in self.place_queries() {
+            for query in self.complete_queries() {
                 self.propose(query);
                 self.buffer_waiting_proposal();
             }
@@ -81,8 +81,6 @@ impl GscPgo {
         }
 
         // stage 2, similarity discovery: the source's proposal, else the nearest past keyframe by position
-        self.timing.scan_context_s += query.lookup_s;
-        diag.cost_lookup_s = query.lookup_s;
         diag.speed_mps = self.recent_speed();
         diag.scan_index_proposed = self.scans_seen;
         diag.from_scan_context = query.proposal.is_some();
@@ -101,13 +99,8 @@ impl GscPgo {
         diag.candidate_distance = mat3::norm(&mat3::sub(&diag.source_xyz, &diag.target_xyz));
         // a position-only candidate ranks below any match (cosine distance is at most 2)
         let similarity = Self::similarity_of(query.proposal.as_ref());
-        // the second best is known only in process (and an exact tie for best, a second of 0, records neither)
-        if diag.from_scan_context && !(query.second_distance <= 0.0) {
+        if diag.from_scan_context {
             diag.scan_context_best = similarity;
-            if query.second_distance.is_finite() {
-                diag.scan_context_second = query.second_distance;
-                diag.lowe_ratio = similarity / query.second_distance;
-            }
         }
         // a zero (or no) yaw seeds as +0.0, as a position-only candidate does
         let seed_yaw = query.proposal.map_or(0.0, |found| {

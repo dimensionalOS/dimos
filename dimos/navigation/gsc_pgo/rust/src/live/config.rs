@@ -28,7 +28,8 @@ macro_rules! config {
         }
         impl Config {
             pub(crate) fn pgo(&self) -> PgoConfig {
-                PgoConfig { $($pgo: self.$pgo.clone(),)* }
+                // the module writes no files: a solve log is pgo-eval's (`solve_log_path`)
+                PgoConfig { $($pgo: self.$pgo.clone(),)* solve_log_path: String::new() }
             }
         }
     };
@@ -40,8 +41,6 @@ config! {
     // the fixed frame tf poses the body in; the map -> odom_frame correction goes on tf
     odom_frame: String,
     body_frame: String,
-    // keyframe dump file for offline checks ("" = none)
-    dump_path: String,
     // depth of each scan queue (waiting for tf: drop the oldest; waiting for the worker: keep only the newest; <= 0 = unbounded)
     max_scan_queue: i32,
     // rayon threads for closure search and solves (0 = every core)
@@ -80,7 +79,6 @@ config! {
     decisive_pressure_rate: f64,
     extension_cloud_spacing: f64,
     solve_seed_from_accepted: bool,
-    solve_seed_gnc_verdicts: bool,
     solve_factorization_threads: usize,
     solve_lm_relative_error_tolerance: f64,
     solve_lm_max_iterations: usize,
@@ -89,7 +87,6 @@ config! {
     verification_workers: usize,
     verification_buffer_slots: usize,
     solve_speed_window_poses: usize,
-    closure_icp_dump_dir: String,
     closure_extended_icp_max_keyframes: usize,
     closure_extended_icp_min_keyframes: usize,
     extension_round_landing_gap_cap: f64,
@@ -106,10 +103,7 @@ config! {
     learned_odometry_error_estimate_stiffness: f64,
     scan_context_num_rings: i32,
     scan_context_num_sectors: i32,
-    scan_context_max_range_m: f64,
     scan_context_top_k: i32,
-    scan_context_match_threshold: f64,
-    scan_context_lidar_height_m: f64,
     scan_reach_share: f64,
     closure_likelihood_visibility: bool,
     closure_likelihood_width_samples: usize,
@@ -131,14 +125,11 @@ config! {
     graph_simplify_chain_fold_max_m: f64,
     // "scan_context" (default) or "inputs_only": no place recognition, landmarks/world positions only, landmark-seeded ICP closures
     closure_sources: dimos_gsc_pgo::gsc_pgo::ClosureSources,
-    // "internal" (default): scan context in process; "external": closure candidates from the closure_candidate input
-    closure_candidates: dimos_gsc_pgo::gsc_pgo::ClosureCandidates,
     landmark_closure_icp: bool,
     // 2D: odometry as x, y, yaw and the solve holding z, roll, pitch at 0
     planar_pose_graph: bool,
     world_position_yaw_min_spread_over_noise: f64,
     kd_tree_leaf_points: usize,
-    solve_log_path: String,
     fit_structure_diagnostics: bool,
     // loop_closure_event only once a keyframe moved past this (m, default 4 cm = the ray tracer's reform min_shift_m) or turn (rad)
     event_min_shift_m: f64,
@@ -149,4 +140,6 @@ config! {
     premap_frame: String,
     // the chance a premap placement is right before it is accepted (0 = closure_gnc_inlier_probability)
     relocalization_accept_probability: f64,
+    // how far apart (m) the fits and tag sightings that place a premap must be (0 = the scans' mean reach)
+    relocalization_separation_m: f64,
 }

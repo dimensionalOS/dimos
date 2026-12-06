@@ -22,7 +22,6 @@ then score every run against ground truth.
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -173,38 +172,10 @@ def run_one(
     log(f"{out}: exit {result.returncode}")
 
 
-def closure_candidates(
-    cache: Path,
-    pgo_eval: Path,
-    recording: dict[str, Any],
-    db: Path,
-    config: dict[str, Any],
-    stationary_tail_s: float,
-) -> Path:
-    """The map's precomputed scan context candidates, made once per config: a pgo-eval run dumps its keyframe clouds
-    and the pressure at each (which sizes each query's look-alike walk, so the whole config keys the file), then
-    scan-context-offline answers them."""
-    key = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:12]
-    out = cache / f"{recording['name']}_{key}.candidates.bin"
-    if out.is_file():
-        return out
-    prep = cache / f"{recording['name']}_{key}.prep"
-    run_one(
-        pgo_eval,
-        recording,
-        db,
-        prep,
-        config,
-        DEFAULT_TIMING,
-        stationary_tail_s,
-        extra_args=("--keyframe-clouds", "kf_clouds.bin"),
-    )
-    offline = cargo_build(SCAN_CONTEXT_CRATE, "scan-context-offline")
-    keyframes = prep / "kf_clouds.bin"
-    subprocess.run([str(offline), "--keyframes", str(keyframes), "--output", str(out)], check=True)
-    # the clouds run to hundreds of MB; the candidates and the prep run's logs stay
-    keyframes.unlink()
-    return out
+def takes_scan_context(pgo_eval: Path) -> bool:
+    """Whether this pgo-eval runs the scan_context module beside it (`--scan-context`); an older one runs it in process."""
+    probe = subprocess.run([str(pgo_eval), "--scan-context"], capture_output=True, text=True)
+    return "--scan-context needs a value" in probe.stderr
 
 
 def run(args: argparse.Namespace) -> None:
@@ -221,6 +192,8 @@ def run(args: argparse.Namespace) -> None:
             args.base_config or args.config,
             parse_timing(args.base_timing or args.timing),
         )
+    scan_context = cargo_build(SCAN_CONTEXT_CRATE, "scan-context-offline")
+    streams = {side: takes_scan_context(pgo_eval) for side, (pgo_eval, _, _) in sides.items()}
     jobs = []
     for name in names:
         db = dataset(name, overrides, args.data_dir)
@@ -239,18 +212,8 @@ def run(args: argparse.Namespace) -> None:
                 config = side_config(t, overlay, files)
                 if args.nondeterministic:
                     config["mode"] = "fast"
-                # precomputed scan context: every run takes the same candidates, and no scan context runs inside GSC
-                extra_args: tuple[str, ...] = ()
-                if args.closure_candidates:
-                    candidates = closure_candidates(
-                        args.closure_candidates,
-                        pgo_eval,
-                        RECORDINGS[name],
-                        db,
-                        config,
-                        args.stationary_tail_s,
-                    )
-                    extra_args = ("--closure-candidates", str(candidates))
+                # scan context runs as its module would, in lockstep beside the replay
+                extra_args = ("--scan-context", str(scan_context)) if streams[side] else ()
                 jobs.append(
                     (
                         pgo_eval,
@@ -394,14 +357,6 @@ def main() -> None:
         help="simulate a real robot running as fast as possible: scans at their recorded times (1x real time), every job "
         "on the real worker pools with no holds (mode fast); not reproducible run to run; the stationary tail runs until "
         "the pipeline is idle",
-    )
-    r.add_argument(
-        "--closure-candidates",
-        type=Path,
-        metavar="DIR",
-        help="precomputed scan context: each map's candidates are made once into DIR (a keyframe-cloud run, then "
-        "scan-context-offline) and every run takes them (pgo-eval --closure-candidates), so GSC runs and is timed "
-        "without scan context",
     )
     r.add_argument(
         "--only-timing",

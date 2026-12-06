@@ -34,7 +34,7 @@ pub mod uncertainty_range;
 pub mod yank_gate;
 
 // what the stages share
-pub use dimos_scan_context::closure_candidate;
+pub mod closure_candidate;
 pub mod config;
 pub mod diagnostics;
 pub mod location_constraint;

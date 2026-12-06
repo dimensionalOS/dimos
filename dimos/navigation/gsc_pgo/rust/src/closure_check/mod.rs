@@ -61,12 +61,8 @@ pub struct ClosureSearch {
     pub(crate) icp_cache: Option<Arc<dyn crate::closure_check::alignment_memo::AlignmentCache>>,
     /// Each keyframe's voxelized scan and range image, built once and shared by every closure search.
     pub(crate) keyframe_clouds: Arc<crate::closure_check::clouds::KeyframeClouds>,
-    /// Seconds spent writing debug dumps (`closure_icp_dump_dir`), taken out of the stage timings.
-    pub(crate) debug_io_s: SharedF64,
     /// Source and target squared surface thicknesses, summed (m²), measured once at the fast match; NaN before.
     pub(crate) surface_variance: SharedF64,
-    /// Every debug dump's seconds in this search (`closure_icp_dump_dir`), left out of `TimingStats::search_s`.
-    pub(crate) dump_s: Arc<std::sync::Mutex<f64>>,
     /// Diagnostics (`Config::fit_structure_diagnostics`): each fit's structure, by memo tag ("icpr" single, "xi<j>" round).
     pub(crate) fit_structures:
         Arc<std::sync::Mutex<Vec<(String, crate::closure_check::connection_fit::FitStructure)>>>,
@@ -91,21 +87,6 @@ impl SharedF64 {
     pub(crate) fn set(&self, value: f64) {
         self.0
             .store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
-    }
-    pub(crate) fn take(&self) -> f64 {
-        f64::from_bits(
-            self.0
-                .swap(0.0f64.to_bits(), std::sync::atomic::Ordering::Relaxed),
-        )
-    }
-    pub(crate) fn add(&self, value: f64) {
-        self.0
-            .fetch_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |bits| Some((f64::from_bits(bits) + value).to_bits()),
-            )
-            .expect("the update always returns Some");
     }
 }
 
@@ -163,11 +144,11 @@ pub(crate) fn rejected(
 impl ClosureSearch {
     /// Fast match (`schedule::closure_search`): up to the extension; a clear pass/fail is decided here, else `SearchStage::Extend`.
     pub(crate) fn run_stage(mut self) -> SearchStage {
-        let (started, dumps) = (std::time::Instant::now(), self.dump_s.clone());
+        let started = std::time::Instant::now();
         let structures = self.fit_structures.clone();
         self.prepare();
         let stage = self.search_stage();
-        let seconds = started.elapsed().as_secs_f64() - *dumps.lock().expect("dump seconds");
+        let seconds = started.elapsed().as_secs_f64();
         let taken = std::mem::take(&mut *structures.lock().expect("fit structures"));
         match stage {
             SearchStage::Done(mut result) => {
@@ -341,7 +322,9 @@ impl ClosureSearch {
     pub(crate) fn degenerate(&self, noise: &Noise, diag: &mut ClosureCandidateDiag) -> bool {
         diag.weakest_translation_sd_m =
             crate::closure_check::connection_fit::weakest_translation_sd(noise);
-        !(diag.weakest_translation_sd_m <= self.config.closure_search_radius)
+        diag.weakest_translation_sd_m
+            .partial_cmp(&self.config.closure_search_radius)
+            .is_none_or(std::cmp::Ordering::is_gt)
     }
     /// Per-axis variance (m²) of a correct fit's point gap: the grids' quantization floor plus both surface thicknesses².
     pub(crate) fn point_variance(&self, target_grid: f64) -> f64 {
@@ -456,19 +439,15 @@ impl ClosureSearch {
         inliers: f64,
     ) -> (f64, usize, f64) {
         let moved = transform_cloud(source, &icp.rotation, &icp.translation);
-        let samples = self.config.closure_likelihood_width_samples;
+        let scale = connection_fit::LikelihoodScale {
+            reach: self.mean_reach,
+            inlier_squared_distance: inliers,
+            samples: self.config.closure_likelihood_width_samples,
+            leaf_points: self.config.kd_tree_leaf_points,
+        };
         if !self.config.closure_likelihood_visibility {
             let tree_points = KdTree::build(target, self.config.kd_tree_leaf_points);
-            return connection_fit::likelihood_ratio(
-                &moved,
-                target,
-                &tree_points,
-                self.mean_reach,
-                inliers,
-                samples,
-                None,
-                self.config.kd_tree_leaf_points,
-            );
+            return connection_fit::likelihood_ratio(&moved, target, &tree_points, &scale, None);
         }
         let views: Vec<connection_fit::RangeImage> = target_ids
             .iter()
@@ -482,16 +461,7 @@ impl ClosureSearch {
                 ))
             })
             .collect();
-        connection_fit::likelihood_ratio(
-            &moved,
-            target,
-            tree,
-            self.mean_reach,
-            inliers,
-            samples,
-            Some(&views),
-            self.config.kd_tree_leaf_points,
-        )
+        connection_fit::likelihood_ratio(&moved, target, tree, &scale, Some(&views))
     }
 
     /// The ICP cache key suffix: what besides the pair changes a cloud computation's result.
@@ -542,7 +512,6 @@ impl GscPgo {
             let diag = &mut search.diag;
             diag.cost_begin_s = seconds;
             diag.map_keyframes = search.key_poses.len();
-            diag.scan_context_candidates = search.look_alikes.ranked();
         }
         search
     }
@@ -610,9 +579,7 @@ impl GscPgo {
             judged_yanks: Vec::new(),
             icp_cache: self.icp_cache.clone(),
             keyframe_clouds: self.keyframe_clouds.clone(),
-            debug_io_s: SharedF64::new(0.0),
             surface_variance: SharedF64::new(f64::NAN),
-            dump_s: Arc::new(std::sync::Mutex::new(0.0)),
             fit_structures: Arc::new(std::sync::Mutex::new(Vec::new())),
             progress: None,
             mean_reach: self.mean_reach(),

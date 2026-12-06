@@ -346,7 +346,7 @@ impl Hypothesis {
             &add2(&tag.live_covariance, &xy_block(&drift.1)),
         );
         let determinant = covariance[0][0] * covariance[1][1] - covariance[0][1] * covariance[1][0];
-        if !(determinant > 0.0) {
+        if determinant.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             return f64::INFINITY;
         }
         (covariance[1][1] * difference[0] * difference[0]
@@ -463,7 +463,7 @@ pub fn joint_placement(
             let covariance = add2(&tag.live_covariance, &turned(yaw, &tag.premap_covariance));
             let determinant =
                 covariance[0][0] * covariance[1][1] - covariance[0][1] * covariance[1][0];
-            if !(determinant > 0.0) {
+            if determinant.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
                 continue;
             }
             let weight = vec![
@@ -489,7 +489,7 @@ pub fn joint_placement(
         let step = mat3::mat_vec(&inverse, &gradient);
         // converged once a step no longer shrinks (Gauss-Newton on this nearly linear problem shrinks it to rounding)
         let size = step.iter().map(|s| s * s).sum::<f64>();
-        if !(size < last_step) {
+        if size.partial_cmp(&last_step) != Some(std::cmp::Ordering::Less) {
             return (yaw, t);
         }
         last_step = size;

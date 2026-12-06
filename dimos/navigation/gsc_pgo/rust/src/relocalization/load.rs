@@ -223,9 +223,7 @@ mod tests {
             std::env::temp_dir().join(format!("gsc_premap_{}_{file_name}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         write(&path);
-        let error = load_premap(&path, "v1", "base_link", &mut |_| 0)
-            .err()
-            .expect("an error");
+        let error = load_premap(&path, "v1", "base_link", &mut |_| 0).expect_err("an error");
         let _ = std::fs::remove_file(&path);
         error
     }
@@ -264,8 +262,10 @@ mod tests {
         let mut rows = Vec::new();
         for i in 0..3 {
             let ts = 10.0 + i as f64;
-            let mut pose = lcm_msgs::geometry_msgs::PoseStamped::default();
-            pose.header = crate::publish::make_header("world", ts);
+            let mut pose = lcm_msgs::geometry_msgs::PoseStamped {
+                header: crate::publish::make_header("world", ts),
+                ..Default::default()
+            };
             pose.pose.position.x = i as f64;
             pose.pose.orientation.w = 1.0;
             rows.push(("keyframe_poses", ts, pose.encode()));

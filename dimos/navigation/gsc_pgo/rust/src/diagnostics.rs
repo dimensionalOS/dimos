@@ -43,10 +43,8 @@ pub struct ClosureCandidateDiag {
     pub from_scan_context: bool,
     /// Occupied scan-context cells of the source keyframe (the occupancy gate input).
     pub descriptor_occupancy: i32,
-    /// Best / second-best scan-context distances and their Lowe ratio (best/second); NaN for a position-fallback candidate.
+    /// The source's proposal as a cosine distance; NaN for a position-fallback candidate.
     pub scan_context_best: f32,
-    pub scan_context_second: f32,
-    pub lowe_ratio: f32,
     /// Pressure at search start (0 before any); keep_rate = similar-yank judged closures' (kept+1)/(judged+2); look_alike_places 0 = not counted.
     pub pressure: f64,
     /// Odometry error estimate at search start, as ratios to the reported variances (xy, z, yaw, roll/pitch).
@@ -119,8 +117,7 @@ pub struct ClosureCandidateDiag {
     /// Each look-alike's prior cost from the graph (nats, `place_cost` at its yank), and how many rounds were skipped as negligible.
     pub look_alike_costs: Vec<f64>,
     pub look_alike_skipped: usize,
-    /// Fast-match look-alike count: candidates scored, same-place checks, seconds, deterministic estimate (`look_alike_count_scans_*`).
-    pub look_alike_scored: usize,
+    /// Fast-match look-alike count: same-place checks, seconds, deterministic estimate (`look_alike_count_scans_per_place_check`).
     pub look_alike_place_checks: usize,
     pub look_alike_count_s: f64,
     pub look_alike_count_estimate_scans: f64,
@@ -135,7 +132,6 @@ pub struct ClosureCandidateDiag {
     /// Each fit's structure by memo tag (`Config::fit_structure_diagnostics` on; `connection_fit::fit_structure`).
     pub fit_structures: Vec<(String, crate::closure_check::connection_fit::FitStructure)>,
     /// Search cost in seconds per step (NaN where it did not run), for fitting pre-search cost estimates.
-    pub cost_lookup_s: f64,
     pub cost_begin_s: f64,
     pub cost_submap_s: f64,
     pub cost_icp_s: f64,
@@ -143,9 +139,8 @@ pub struct ClosureCandidateDiag {
     pub cost_extension_rounds_s: Vec<f64>,
     pub cost_gates_s: f64,
     pub cost_search_s: f64,
-    /// Known before the search: map size, scan-context candidates, clouds, ICP points, speed (m/s), scan indices.
+    /// Known before the search: map size, clouds, ICP points, speed (m/s), scan indices.
     pub map_keyframes: usize,
-    pub scan_context_candidates: usize,
     pub extension_clouds_planned: usize,
     pub extension_clouds_used: usize,
     pub single_source_points: usize,
@@ -208,8 +203,6 @@ impl ClosureCandidateDiag {
             from_scan_context: false,
             descriptor_occupancy: -1,
             scan_context_best: f32::NAN,
-            scan_context_second: f32::NAN,
-            lowe_ratio: f32::NAN,
             pressure: 0.0,
             learned_odometry_error_estimate: [1.0; 4],
             odometry_error_estimate_gate: [1.0; 4],
@@ -258,7 +251,6 @@ impl ClosureCandidateDiag {
             look_alike_fits: 0,
             look_alike_costs: Vec::new(),
             look_alike_skipped: 0,
-            look_alike_scored: 0,
             look_alike_place_checks: 0,
             look_alike_count_s: 0.0,
             look_alike_count_estimate_scans: 0.0,
@@ -267,7 +259,6 @@ impl ClosureCandidateDiag {
             cloud_agreement_distance2: Vec::new(),
             extension_round_differences: Vec::new(),
             fit_structures: Vec::new(),
-            cost_lookup_s: f64::NAN,
             cost_begin_s: f64::NAN,
             cost_submap_s: f64::NAN,
             cost_icp_s: f64::NAN,
@@ -276,7 +267,6 @@ impl ClosureCandidateDiag {
             cost_gates_s: f64::NAN,
             cost_search_s: f64::NAN,
             map_keyframes: 0,
-            scan_context_candidates: 0,
             extension_clouds_planned: 0,
             extension_clouds_used: 0,
             single_source_points: 0,
@@ -368,15 +358,14 @@ impl ClosureEdgeEvent {
 }
 
 impl GscPgo {
-    /// Cumulative wall seconds per stage: scan context, submaps, ICP, extended ICP, pose-graph solves.
-    pub fn stage_seconds(&self) -> [(&'static str, f64); 9] {
+    /// Cumulative wall seconds per stage: submaps, ICP, extended ICP, pose-graph solves.
+    pub fn stage_seconds(&self) -> [(&'static str, f64); 8] {
         let t = &self.timing;
         [
             ("scan", t.scan_s),
             ("pressure", t.pressure_s),
             ("propose", t.propose_s),
             ("search", t.search_s),
-            ("scan_context", t.scan_context_s),
             ("submap", t.submap_s),
             ("icp", t.icp_s),
             ("extended_icp", t.extended_icp_s),

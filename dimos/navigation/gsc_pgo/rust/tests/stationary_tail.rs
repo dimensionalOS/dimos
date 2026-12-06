@@ -12,12 +12,36 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stationary tail: standing still, the live handling goes idle; stepping the closure search every scan never does.
+//! Stationary tail: standing still, the live handling goes idle.
 
 use std::sync::Arc;
 
+use dimos_gsc_pgo::closure_candidate::ClosureCandidate;
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, Mode, PoseWithTime};
 use dimos_gsc_pgo::mat3::{self, Vec3};
+
+/// A source's answer for the newest keyframe that found no match, so GSC proposes by position (the scheduling under test).
+fn answer_newest(pgo: &mut GscPgo) {
+    let query_time = pgo.key_poses().last().expect("a keyframe").time;
+    pgo.add_closure_candidate(ClosureCandidate {
+        ts: query_time,
+        source: "test".into(),
+        query_time,
+        match_time: f64::NAN,
+        guess_position: [0.0; 3],
+        guess_orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+        guess_covariance: [0.0; 36],
+        score: 0.0,
+        look_alikes: 0,
+        distinctiveness: f64::NAN,
+        rank: -1,
+        proposed: false,
+        guess_yaw: f64::NAN,
+        walked: -1,
+        inlier_probability: f64::NAN,
+        match_map: String::new(),
+    });
+}
 
 /// A 12 m room (floor, ceiling, 2 m walls) and three pillars, every 0.1 m.
 fn room() -> Vec<Vec3> {
@@ -67,11 +91,9 @@ fn scan(world: &[Vec3], yaw: f64, at: Vec3, time: f64) -> CloudWithPose {
 
 /// Repeated scans the idle test stands still for at most (5 minutes of data at 10 Hz).
 const MAX_IDLE_TAIL_SCANS: usize = 3000;
-/// Repeated scans the every-scan test stands still for (10 s of data at 10 Hz).
-const EVERY_SCAN_TAIL_SCANS: usize = 100;
 
-/// Three laps of the 6 m square, 0.1 m a scan, live (`Mode::Fast`) or lockstep (`Mode::Deterministic`, as pgo-eval replays).
-fn walk(pgo: &mut GscPgo, world: &[Vec3], lockstep: bool) -> (f64, Vec3, f64) {
+/// Three laps of the 6 m square, 0.1 m a scan, live.
+fn walk(pgo: &mut GscPgo, world: &[Vec3]) -> (f64, Vec3, f64) {
     let corners: [[f64; 2]; 5] = [
         [-3.0, -3.0],
         [3.0, -3.0],
@@ -88,12 +110,8 @@ fn walk(pgo: &mut GscPgo, world: &[Vec3], lockstep: bool) -> (f64, Vec3, f64) {
             let f = i as f64 / 60.0;
             let at = [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), 0.5];
             let keyframe = pgo.add_key_pose(&scan(world, yaw, at, time));
-            if lockstep {
-                if keyframe {
-                    pgo.search_for_closure_pairs();
-                }
-                pgo.wait_for_due_solve();
-            } else if keyframe {
+            if keyframe {
+                answer_newest(pgo);
                 pgo.step_closure_search(false);
                 pgo.update();
             }
@@ -104,26 +122,20 @@ fn walk(pgo: &mut GscPgo, world: &[Vec3], lockstep: bool) -> (f64, Vec3, f64) {
     last
 }
 
-/// A pgo for the room in `mode`; the room's sparse scans fill little of the descriptor, and the test is about scheduling.
-fn room_pgo(mode: Mode) -> GscPgo {
-    let mut pgo = GscPgo::new(Config {
-        mode,
-        closure_min_occupancy: 0,
-        ..Config::default()
-    });
-    pgo.set_wait_for_due_jobs(mode == Mode::Deterministic);
-    pgo
-}
-
 #[test]
 fn standing_still_starts_no_fast_match_and_goes_idle() {
     let world = room();
-    let mut pgo = room_pgo(Mode::Fast);
+    // live; the test is about scheduling, so no occupancy gate
+    let mut pgo = GscPgo::new(Config {
+        mode: Mode::Fast,
+        closure_min_occupancy: 0,
+        ..Config::default()
+    });
     let (solve_finished, solve_finished_events) = std::sync::mpsc::channel();
     pgo.notify_when_solved(move || {
         let _ = solve_finished.send(());
     });
-    let (yaw, at, mut time) = walk(&mut pgo, &world, false);
+    let (yaw, at, mut time) = walk(&mut pgo, &world);
     let before = pgo.fast_matches_dispatched();
     assert!(before > 0, "the walk started no fast match");
     // solves the walk already finished are not waited on again
@@ -132,6 +144,7 @@ fn standing_still_starts_no_fast_match_and_goes_idle() {
     for _ in 0..MAX_IDLE_TAIL_SCANS {
         time += 0.1;
         if pgo.add_key_pose(&scan(&world, yaw, at, time)) {
+            answer_newest(&mut pgo);
             pgo.step_closure_search(false);
         }
         pgo.update();
@@ -151,21 +164,4 @@ fn standing_still_starts_no_fast_match_and_goes_idle() {
         0,
         "fast matches started while standing still"
     );
-}
-
-#[test]
-fn a_closure_search_step_on_every_repeated_scan_keeps_starting_fast_matches() {
-    let world = room();
-    let mut pgo = room_pgo(Mode::Deterministic);
-    let (yaw, at, mut time) = walk(&mut pgo, &world, true);
-    let before = pgo.fast_matches_dispatched();
-    assert!(before > 0, "the walk started no fast match");
-    for _ in 0..EVERY_SCAN_TAIL_SCANS {
-        time += 0.1;
-        pgo.add_key_pose(&scan(&world, yaw, at, time));
-        pgo.search_for_closure_pairs();
-        pgo.wait_for_due_solve();
-    }
-    let started = pgo.fast_matches_dispatched() - before;
-    assert!(started > 1, "{started} fast matches started standing still");
 }

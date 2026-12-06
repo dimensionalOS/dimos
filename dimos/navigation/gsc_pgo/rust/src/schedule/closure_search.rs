@@ -425,13 +425,8 @@ impl GscPgo {
             SearchStage::Done(result) => &mut result.diag,
             SearchStage::Extend(pending) => &mut pending.diag,
         };
-        // this job's own seconds (lookup + search, up to a hand-off)
-        let lookup = if job.kind == JobKind::Verification || !diag.cost_lookup_s.is_finite() {
-            0.0
-        } else {
-            diag.cost_lookup_s
-        };
-        let seconds = lookup + handed_on_s.unwrap_or(diag.cost_search_s - job.earlier_s);
+        // this job's own seconds (its search, up to a hand-off)
+        let seconds = handed_on_s.unwrap_or(diag.cost_search_s - job.earlier_s);
         // data time from dispatch to the hold's end scan (None if data ended first)
         let due = (job.dispatch_scan + estimate_scans).saturating_sub(self.search_scan_base);
         let spanned = self
@@ -447,14 +442,6 @@ impl GscPgo {
             let inputs = vec![
                 ("source_points", diag.dispatch_source_points as f64),
                 ("target_points", diag.dispatch_target_points as f64),
-                (
-                    "map_keyframes",
-                    if diag.cost_lookup_s > 0.0 {
-                        diag.map_keyframes as f64
-                    } else {
-                        0.0
-                    },
-                ),
                 ("handed_on", handed_on_s.is_some() as u8 as f64),
                 ("look_alike_fits", diag.look_alike_fits as f64),
                 ("icp_s", diag.cost_icp_s),
@@ -466,10 +453,7 @@ impl GscPgo {
                 inputs,
             );
             if count_s > 0.0 {
-                let inputs = vec![
-                    ("scored", diag.look_alike_scored as f64),
-                    ("place_checks", diag.look_alike_place_checks as f64),
-                ];
+                let inputs = vec![("place_checks", diag.look_alike_place_checks as f64)];
                 self.record_job_ratio("look_alike_count", count_s, count_scans, inputs);
             }
         } else {
@@ -504,7 +488,6 @@ impl GscPgo {
                 ("source_points", diag.dispatch_source_points as f64),
                 ("target_points", diag.dispatch_target_points as f64),
                 ("map_keyframes", diag.map_keyframes as f64),
-                ("look_alike_scored", diag.look_alike_scored as f64),
                 (
                     "look_alike_place_checks",
                     diag.look_alike_place_checks as f64,
@@ -590,15 +573,7 @@ impl GscPgo {
             .map(points)
             .sum::<usize>();
         let (source, target) = (source_points.max(1) as f64, target_points.max(2) as f64);
-        // lookup grows with the map (none when no scan-context lookup ran)
-        let lookup = if search.diag.cost_lookup_s > 0.0 {
-            config.deterministic_config.fast_match_scans_per_keyframe
-                * search.diag.map_keyframes as f64
-        } else {
-            0.0
-        };
         let scans = config.deterministic_config.fast_match_scans_fixed_overhead
-            + lookup
             + config.deterministic_config.fast_match_scans_per_point * (source + target)
             + config
                 .deterministic_config

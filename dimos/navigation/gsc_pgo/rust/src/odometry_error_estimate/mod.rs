@@ -48,7 +48,7 @@ fn residual_ln_ratio_weighted(sum: f64, redundancy: f64, dispatched: f64, weight
         let e = sum * (dispatched - u).exp();
         let (gradient, curvature) = (redundancy - e + 2.0 * weight * u, e + 2.0 * weight);
         let step = gradient / curvature;
-        if !(step.abs() < last_step) {
+        if step.abs().partial_cmp(&last_step) != Some(std::cmp::Ordering::Less) {
             break;
         }
         u -= step;

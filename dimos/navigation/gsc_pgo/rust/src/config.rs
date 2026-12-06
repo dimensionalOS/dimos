@@ -85,20 +85,6 @@ pub enum ClosureSources {
     InputsOnly,
 }
 
-/// `Config::closure_candidates`: where scan-context closure candidates come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "native",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(rename_all = "snake_case")
-)]
-pub enum ClosureCandidates {
-    /// The scan context index runs in process on every keyframe (the transition path).
-    Internal,
-    /// Candidates arrive (`GscPgo::add_closure_candidate`, the `closure_candidate` input); nothing is indexed here.
-    External,
-}
-
 /// `Config::premap_tf_mode`: what tf a placed premap goes out on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
@@ -129,13 +115,11 @@ pub const ZIP_JETSON_SCANS: [f64; 3] = [0.0, 5.468e-3, 0.0];
 pub struct DeterministicConfig {
     /// Fast match (search up to the extension): fixed, per keyframe (scan-context lookup), per point, per source point.
     pub fast_match_scans_fixed_overhead: f64,
-    pub fast_match_scans_per_keyframe: f64,
     pub fast_match_scans_per_point: f64,
     pub fast_match_scans_per_source_point: f64,
     /// Worker pool width (threads) of the machine the estimates describe, so holds don't depend on where it runs; 1 = parallel fits charged one after another.
     pub parallel_fit_width: f64,
-    /// Look-alike count (`ClosureSearch::look_alike_seeds`) cost per candidate scored in process (none from the input) and per same-place check.
-    pub look_alike_count_scans_per_candidate: f64,
+    /// Look-alike count (`ClosureSearch::look_alike_seeds`) cost per same-place check.
     pub look_alike_count_scans_per_place_check: f64,
     /// Verification (extension): fixed at start, and per round plus per point of that round's source cloud and target.
     pub verification_scans_fixed_overhead: f64,
@@ -173,13 +157,11 @@ impl Default for DeterministicConfig {
         // R1 Jetson fit (gsc_stable_0.0.3 fast mode, MLS + raytracer load), max over nine maps; solve powers from the Mac fit
         DeterministicConfig {
             fast_match_scans_fixed_overhead: 1.3885433563125162,
-            fast_match_scans_per_keyframe: 1.448251991030438e-07,
             fast_match_scans_per_point: 7.970467536600849e-05,
             fast_match_scans_per_source_point: 0.00019838511484150277,
             // not measured on the Jetson (Mac-only refit): fits charged one after another, as the Jetson fit measured them
             parallel_fit_width: 1.0,
             // not measured on the Jetson (Mac-only refit): no charge, the hold the fast match had before
-            look_alike_count_scans_per_candidate: 0.0,
             look_alike_count_scans_per_place_check: 0.0,
             verification_scans_fixed_overhead: 5.036066465159226,
             verification_scans_per_round: 0.7489339387672495,
@@ -273,8 +255,6 @@ pub struct Config {
     pub extension_cloud_spacing: f64,
     /// Seed a solve from the accepted graph when it already fits every closure GNC would weigh; otherwise from the odometry.
     pub solve_seed_from_accepted: bool,
-    /// GNC starts from the newest adopted solve's verdicts (rejected closures start out).
-    pub solve_seed_gnc_verdicts: bool,
     /// Threads per sparse factorization (1 = sequential); parallel faer was slower (a huge_l1 solve went 11.5 s -> 69 s).
     pub solve_factorization_threads: usize,
     /// LM stops once a step lowers the cost by no more than this x (cost + 1), as GTSAM and 0.0.6 (a tighter stop ran 1,339 iterations per call on huge_l1).
@@ -288,8 +268,6 @@ pub struct Config {
     pub verification_buffer_slots: usize,
     /// Recent speed (diagnostics only) is the median over this many newest steps between distinct odometry poses.
     pub solve_speed_window_poses: usize,
-    /// When set, each candidate ICP writes `<dir>/<source>_<target>.icp` (clouds as ICP got them, then its result; see `dump_icp`).
-    pub closure_icp_dump_dir: String,
     /// Max source clouds an uncertain candidate's extension fits, one more per round (0 = off); a compute budget, past it a candidate is decided at once.
     pub closure_extended_icp_max_keyframes: usize,
     /// Least source clouds an extended candidate is budgeted (the single scan plus one); raise to always extend further.
@@ -318,16 +296,11 @@ pub struct Config {
     pub odometry_error_estimate_from_lidar_range: bool,
     /// How many closed loops' evidence the stated estimate counts as (0 = closures alone, infinite = never learn); prior sd of ln estimate = sqrt(2 / this).
     pub learned_odometry_error_estimate_stiffness: f64,
-    /// Scan context grid (Kim & Kim 2018's 20 rings x 60 sectors; max range 0 = auto from `scan_reach_share`); a sector is the yaw error the fit must converge from.
+    /// The scan_context module's grid (its num_rings x num_sectors; the occupancy gate's cells), a sector the yaw error the fit must converge from.
     pub scan_context_num_rings: i32,
     pub scan_context_num_sectors: i32,
-    pub scan_context_max_range_m: f64,
-    /// Ring-key neighbours scored on the full descriptor per keyframe: linear compute vs how far down a true match may rank.
+    /// The scan_context module's top_k: a look-alike count asks for top_k / (1 - pressure) ranks.
     pub scan_context_top_k: i32,
-    /// Cosine distance (0..2) under which descriptors match (Kim & Kim's 0.4); loose, since the fit and gates reject false ones.
-    pub scan_context_match_threshold: f64,
-    /// Added to body-frame z so ground cells are positive (0 = empty cell): at least the sensor's height above the lowest structure.
-    pub scan_context_lidar_height_m: f64,
     /// A scan's reach is the planar range holding this share of its points: all but stray far returns (glass, rain, sky).
     pub scan_reach_share: f64,
     /// Score only source points a target scan could see (`connection_fit::likelihood_ratio`).
@@ -366,14 +339,14 @@ pub struct Config {
     pub graph_simplify_chain_fold_max_m: f64,
     /// `scan_context` (default): scan-context proposals; `inputs_only`: none, only landmark sightings and world positions (`ClosureSources`).
     pub closure_sources: ClosureSources,
-    /// `internal` (default): scan context in process; `external`: from the `closure_candidate` input (`ClosureCandidates`).
-    pub closure_candidates: ClosureCandidates,
     /// A loaded premap's tf (`PremapTfMode`).
     pub premap_tf_mode: PremapTfMode,
     /// The premap's tf frame ("" = `map/<premap name>`).
     pub premap_frame: String,
     /// The chance a premap placement is right before acceptance (0 = `closure_gnc_inlier_probability`): agreement cutoff and wrong-chance bar.
     pub relocalization_accept_probability: f64,
+    /// How far apart (m) the agreeing fits and tag sightings that place a premap must be (0 = the scans' mean reach).
+    pub relocalization_separation_m: f64,
     /// With `inputs_only`: a landmark re-seen on a later visit proposes an ICP closure between its two sighting keyframes.
     pub landmark_closure_icp: bool,
     /// 2D: odometry as x, y, yaw (cloud levelled), and the solve holds every keyframe's z, roll and pitch at 0.
@@ -392,20 +365,6 @@ pub struct Config {
 }
 
 impl Config {
-    /// The scan context index this config runs in process (and a `scan_context` module or offline run must match).
-    pub fn scan_context(&self) -> dimos_scan_context::index::Config {
-        dimos_scan_context::index::Config {
-            n_rings: self.scan_context_num_rings.max(0) as usize,
-            n_sectors: self.scan_context_num_sectors.max(0) as usize,
-            max_range_m: self.scan_context_max_range_m,
-            candidate_top_k: self.scan_context_top_k.max(0) as usize,
-            match_threshold: self.scan_context_match_threshold,
-            lidar_height_m: self.scan_context_lidar_height_m,
-            scan_reach_share: self.scan_reach_share,
-            // a match's submap must leave out the query's own scan (`GscPgo::newest_closure_target`)
-            recent_keyframes_skipped: self.target_half_range(1) + 1,
-        }
-    }
     pub fn target_half_range(&self, clouds: usize) -> usize {
         (clouds.max(1) as f64 * (1.0 + self.closure_target_extra_fraction.max(0.0))).ceil() as usize
             + self.closure_target_extra_keyframes
@@ -425,8 +384,14 @@ impl Config {
         if self.closure_likelihood_width_samples == 0 {
             return Err("closure_likelihood_width_samples must be > 0".to_string());
         }
+        if !(self.relocalization_separation_m >= 0.0) {
+            return Err(format!(
+                "relocalization_separation_m must be >= 0, 0 = the scans' mean reach (got {})",
+                self.relocalization_separation_m
+            ));
+        }
         let accept = self.relocalization_accept_probability;
-        if !(accept >= 0.0 && accept < 1.0) {
+        if !(0.0..1.0).contains(&accept) {
             return Err(format!(
                 "relocalization_accept_probability must be in [0, 1), 0 = closure_gnc_inlier_probability (got {accept})"
             ));
@@ -455,10 +420,6 @@ impl Config {
                 self.deterministic_config.fast_match_scans_fixed_overhead,
             ),
             (
-                "fast_match_scans_per_keyframe",
-                self.deterministic_config.fast_match_scans_per_keyframe,
-            ),
-            (
                 "fast_match_scans_per_point",
                 self.deterministic_config.fast_match_scans_per_point,
             ),
@@ -469,11 +430,6 @@ impl Config {
             (
                 "parallel_fit_width",
                 self.deterministic_config.parallel_fit_width,
-            ),
-            (
-                "look_alike_count_scans_per_candidate",
-                self.deterministic_config
-                    .look_alike_count_scans_per_candidate,
             ),
             (
                 "look_alike_count_scans_per_place_check",
@@ -602,7 +558,6 @@ impl Default for Config {
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
             solve_seed_from_accepted: true,
-            solve_seed_gnc_verdicts: false,
             solve_factorization_threads: 1,
             solve_lm_relative_error_tolerance: 1e-5,
             solve_lm_max_iterations: 100,
@@ -611,7 +566,6 @@ impl Default for Config {
             verification_workers: 2,
             verification_buffer_slots: 2,
             solve_speed_window_poses: 500,
-            closure_icp_dump_dir: String::new(),
             closure_extended_icp_max_keyframes: 16,
             closure_extended_icp_min_keyframes: 2,
             extension_round_landing_gap_cap: 5.0,
@@ -628,10 +582,7 @@ impl Default for Config {
             learned_odometry_error_estimate_stiffness: 10.0,
             scan_context_num_rings: 20,
             scan_context_num_sectors: 60,
-            scan_context_max_range_m: 0.0,
             scan_context_top_k: 10,
-            scan_context_match_threshold: 0.4,
-            scan_context_lidar_height_m: 2.0,
             scan_reach_share: 0.95,
             closure_likelihood_visibility: true,
             closure_likelihood_width_samples: 500,
@@ -652,10 +603,10 @@ impl Default for Config {
             graph_simplify_chain_odometry: true,
             graph_simplify_chain_fold_max_m: 30.0,
             closure_sources: ClosureSources::ScanContext,
-            closure_candidates: ClosureCandidates::Internal,
             premap_tf_mode: PremapTfMode::PremapOnly,
             premap_frame: String::new(),
             relocalization_accept_probability: 0.0,
+            relocalization_separation_m: 0.0,
             landmark_closure_icp: true,
             planar_pose_graph: false,
             world_position_yaw_min_spread_over_noise: 2.0,

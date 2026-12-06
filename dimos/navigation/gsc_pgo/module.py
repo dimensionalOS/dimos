@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Lidar loop closure (Rust): Scan Context place recognition (in process, or closure candidates from a module), gated ICP, and a background GNC pose graph solve.
+"""Lidar loop closure (Rust): closure candidates from a place-recognition module (scan_context), gated ICP, and a background GNC pose graph solve.
 
 Takes only lidar scans and tf: each scan is posed by odom_frame -> body_frame and its points put in body_frame, both from
 tf at the scan's stamp, so a scan may be in any frame (sensor, body, or a fixed one like world).
@@ -33,6 +33,7 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.logging_config import setup_logger
@@ -62,11 +63,9 @@ class PGOConfig(NativeModuleConfig):
     deterministic_config: dict[str, float] = Field(
         default_factory=lambda: {
             "fast_match_scans_fixed_overhead": 1.3885433563125162,
-            "fast_match_scans_per_keyframe": 1.448251991030438e-07,
             "fast_match_scans_per_point": 7.970467536600849e-05,
             "fast_match_scans_per_source_point": 0.00019838511484150277,
             "parallel_fit_width": 1.0,
-            "look_alike_count_scans_per_candidate": 0.0,
             "look_alike_count_scans_per_place_check": 0.0,
             "verification_scans_fixed_overhead": 5.036066465159226,
             "verification_scans_per_round": 0.7489339387672495,
@@ -103,6 +102,8 @@ class PGOConfig(NativeModuleConfig):
     premap_world_frame: str = "world"
     # the chance a placement is right before it is accepted (0 = closure_gnc_inlier_probability)
     relocalization_accept_probability: float = 0.0
+    # how far apart (m) the fits and tag sightings that place a premap must be (0 = the scans' mean reach)
+    relocalization_separation_m: float = 0.0
 
     # Keyframe detection
     keyframe_min_rotation_degrees: float = 10.0
@@ -127,17 +128,11 @@ class PGOConfig(NativeModuleConfig):
     # min occupied Scan-Context cells (0 = off)
     closure_min_occupancy: int = 80
 
-    # keyframe dump file for offline checks (f64 ts, raw xyz+q, corrected xyz+q); "" = none
-    dump_path: str = ""
-
+    # the scan_context module's num_rings, num_sectors and top_k (keep them equal)
     scan_context_num_rings: int = 20
     scan_context_num_sectors: int = 60
-    # ring range (m), near the lidar's useful range; 0 = auto-scale from the first scan's extent
-    scan_context_max_range_m: float = 0.0
     scan_context_top_k: int = 10
-    scan_context_match_threshold: float = 0.4
-    scan_context_lidar_height_m: float = 2.0
-    # a scan's reach (pressure sensor range, extension spacing, auto scan-context range) holds this share of its points
+    # a scan's reach (pressure sensor range, extension spacing) holds this share of its points
     scan_reach_share: float = 0.95
     # recompute the loop-overlap pressure every this-many-th scan if the graph changed (0 = never)
     pressure_check_frequency: int = 5
@@ -179,9 +174,8 @@ class PGOConfig(NativeModuleConfig):
     decisive_pressure_rate: float = 1.0
     # odometry distance between an extension's source clouds, as a fraction of mean scan reach
     extension_cloud_spacing: float = 0.25
-    # seed a solve from the accepted graph (when it fits) and optionally from the last adopted GNC verdicts
+    # seed a solve from the accepted graph (when it fits)
     solve_seed_from_accepted: bool = True
-    solve_seed_gnc_verdicts: bool = False
     # threads per solve factorization (1 = sequential; parallel made a huge_l1 solve 6x slower)
     solve_factorization_threads: int = 1
     # Levenberg-Marquardt stops when a step lowers the cost by <= this x (cost + 1) (GTSAM's default; 0.0.6's value)
@@ -195,8 +189,6 @@ class PGOConfig(NativeModuleConfig):
     verification_buffer_slots: int = 2
     # recent speed = median over the newest this many distinct-pose steps
     solve_speed_window_poses: int = 500
-    # write each ICP-scored candidate to <dir>/<source>_<target>.icp ("" = off)
-    closure_icp_dump_dir: str = ""
     # re-check a weak match on the last 2, 4, 8, ... (up to this many) keyframes (0 = off)
     closure_extended_icp_max_keyframes: int = 16
     # least source clouds an extended candidate is budgeted (the single scan plus one); raise to always extend further
@@ -217,8 +209,6 @@ class PGOConfig(NativeModuleConfig):
     odometry_error_estimate_trace_probes: int = 32
     # "scan_context" = place recognition proposes closures; "inputs_only" = odometry plus external inputs (landmarks seed ICP)
     closure_sources: str = "scan_context"
-    # "internal" = scan context in process; "external" = a scan_context module's closure_candidate input
-    closure_candidates: str = "internal"
     # with inputs_only: run that landmark-seeded ICP closure (false = landmarks and world positions alone)
     landmark_closure_icp: bool = True
     # 2D graph: x, y, yaw only (z, roll, pitch held at 0, clouds levelled), for ground robots
@@ -227,8 +217,6 @@ class PGOConfig(NativeModuleConfig):
     world_position_yaw_min_spread_over_noise: float = 2.0
     # max points per k-d tree leaf: a speed knob only (nearest neighbours are exact at any size)
     kd_tree_leaf_points: int = 16
-    # append one JSON line per finished solve (adopted, rejected or superseded) to this file, for debugging solves ("" = off)
-    solve_log_path: str = ""
     # record each closure fit's structure (occupied cells, residual correlogram) in the diagnostics; costs time, for studying point-error correlation
     fit_structure_diagnostics: bool = False
     # closure ICP iteration cap, a compute budget per fit
@@ -287,8 +275,10 @@ class GscPGO(NativeModule):
     coordinate_factor: In[Odometry]
     # optional: landmark sightings (AprilTags); a repeated constraint_instance_id replaces that sighting
     landmark_factor: In[LocationConstraint]
-    # with closure_candidates = "external": a place-recognition source's matches per keyframe (the scan_context module)
+    # a place-recognition source's matches per keyframe (the scan_context module)
     closure_candidate: In[ClosureCandidate]
+    # any message asks for the premap's place-recognition clouds again (a source that started after GSC)
+    premap_request: In[Bool]
     # optional: any message asks for one pose_graph publish (for rendering); pose_graph is not sent otherwise
     pose_graph_request: In[Bool]
     corrected_odometry: Out[Odometry]
@@ -300,6 +290,10 @@ class GscPGO(NativeModule):
     new_keyframe: Out[PointCloud2]
     # per new keyframe: its cloud in body_frame as it arrived, stamped with its time (what place recognition indexes)
     keyframe_cloud: Out[PointCloud2]
+    # at startup and per premap_request: how many premap_keyframe_cloud messages follow (0 = no premap)
+    premap_keyframe_count: Out[Int32]
+    # then each premap keyframe's place-recognition cloud in body_frame, stamped with its time (no points = no cloud)
+    premap_keyframe_cloud: Out[PointCloud2]
     # the loop-overlap pressure (unresolved-loop probability) each time it changes; scan_context sizes its look-alike walks by it
     pressure: Out[Float32]
     # per solve that moved keyframes: each pre pose, delta (post = delta * pre), version, closed_with (u32::MAX = none)

@@ -90,7 +90,7 @@ fn main() {
             noise: None,
         })
         .collect();
-    let mut chains: Vec<Chain> = (0..3)
+    let mut chains: Vec<Chain> = (0..2)
         .map(|_| Chain {
             previous: None,
             seeded: 0,
@@ -98,7 +98,7 @@ fn main() {
             iterations: Vec::new(),
         })
         .collect();
-    let (mut kept_differs, mut worst_gap, mut final_gap) = ([0usize; 3], [0.0f64; 3], [0.0f64; 3]);
+    let (mut kept_differs, mut worst_gap, mut final_gap) = ([0usize; 2], [0.0f64; 2], [0.0f64; 2]);
     let mut ends: Vec<usize> = (step..=closures.len()).step_by(step).collect();
     if ends.last() != Some(&closures.len()) {
         ends.push(closures.len());
@@ -115,7 +115,7 @@ fn main() {
         let mut solutions: Vec<Solution> = Vec::new();
         for (way, chain) in chains.iter_mut().enumerate() {
             let (rotations, positions): (Vec<Mat3>, Vec<Vec3>) = poses[..n].iter().copied().unzip();
-            let (mut seed_start, mut seed_closure_weights) = (Vec::new(), Vec::new());
+            let mut seed_start = Vec::new();
             if way > 0 {
                 if let Some((before, previous)) = &chain.previous {
                     // previously solved keyframes where it put them, newer ones shifted by its newest correction
@@ -141,11 +141,6 @@ fn main() {
                             }
                         })
                         .collect();
-                    if way == 2 {
-                        seed_closure_weights = (0..count)
-                            .map(|i| previous.closure_weights.get(i).copied().unwrap_or(f64::NAN))
-                            .collect();
-                    }
                 }
             }
             let solve_config = SolveConfig {
@@ -154,7 +149,6 @@ fn main() {
                 gnc_bent_state: config.gnc_bent_state_handling,
                 evidence_core: false,
                 learned_evidence: false,
-                seed_closure_weights,
                 factorization_threads: 1,
                 lm_relative_error_tolerance: config.solve_lm_relative_error_tolerance,
                 lm_max_iterations: config.solve_lm_max_iterations,
@@ -188,7 +182,7 @@ fn main() {
                     .fold(0.0, f64::max)
             })
             .collect();
-        for way in 0..3 {
+        for way in 0..2 {
             if solutions[way].closure_weights != solutions[0].closure_weights {
                 kept_differs[way] += 1;
             }
@@ -202,28 +196,21 @@ fn main() {
                 .count()
         };
         println!(
-            "{{\"closures\":{count},\"keyframes\":{n},\"seconds\":[{:.4},{:.4},{:.4}],\"gnc_iterations\":[{},{},{}],\"kept\":[{},{},{}],\"gap_m\":[{:.3},{:.3},{:.3}],\"error\":[{:.3},{:.3},{:.3}],\"converged\":[{},{},{}],\"seeded\":[{},{},{}]}}",
+            "{{\"closures\":{count},\"keyframes\":{n},\"seconds\":[{:.4},{:.4}],\"gnc_iterations\":[{},{}],\"kept\":[{},{}],\"gap_m\":[{:.3},{:.3}],\"error\":[{:.3},{:.3}],\"converged\":[{},{}],\"seeded\":[{},{}]}}",
             chains[0].seconds.last().unwrap(),
             chains[1].seconds.last().unwrap(),
-            chains[2].seconds.last().unwrap(),
             chains[0].iterations.last().unwrap(),
             chains[1].iterations.last().unwrap(),
-            chains[2].iterations.last().unwrap(),
             kept(&solutions[0]),
             kept(&solutions[1]),
-            kept(&solutions[2]),
             gaps[0],
             gaps[1],
-            gaps[2],
             solutions[0].error,
             solutions[1].error,
-            solutions[2].error,
             solutions[0].converged,
             solutions[1].converged,
-            solutions[2].converged,
             solutions[0].seeded,
             solutions[1].seeded,
-            solutions[2].seeded,
         );
         for (chain, solution) in chains.iter_mut().zip(solutions) {
             chain.seeded += solution.seeded as usize;
@@ -235,7 +222,7 @@ fn main() {
         v.sort_by(f64::total_cmp);
         v.get(v.len() / 2).copied().unwrap_or(0.0)
     };
-    for (way, name) in ["odometry", "poses", "poses+verdicts"].iter().enumerate() {
+    for (way, name) in ["odometry", "poses"].iter().enumerate() {
         let chain = &chains[way];
         let iterations: Vec<f64> = chain.iterations.iter().map(|&i| i as f64).collect();
         println!(

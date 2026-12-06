@@ -1,11 +1,9 @@
 {
   "deterministic_config": {
     "fast_match_scans_fixed_overhead": 0.9675902334355795,
-    "fast_match_scans_per_keyframe": 1.0091974987342732e-07,
     "fast_match_scans_per_point": 5.554127286893711e-05,
     "fast_match_scans_per_source_point": 0.00013824235210731938,
     "parallel_fit_width": 1.0,
-    "look_alike_count_scans_per_candidate": 0.00988613926211412,
     "look_alike_count_scans_per_place_check": 0.0001666085373024862,
     "verification_scans_fixed_overhead": 0.9801505595784497,
     "verification_scans_per_round": 0.14576217852732465,

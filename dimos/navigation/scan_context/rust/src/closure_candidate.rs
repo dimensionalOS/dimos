@@ -166,6 +166,9 @@ impl ClosureCandidate {
     }
 }
 
+/// Cross-map candidates' `match_map`: GSC relocalizes against one premap, whatever it is named.
+pub const PREMAP: &str = "premap";
+
 /// The score a cosine distance (0..2) sends: 1 at identical, 0 at opposite.
 pub fn score_of_distance(distance: f32) -> f64 {
     1.0 - distance as f64 / 2.0

@@ -13,13 +13,23 @@
 // limitations under the License.
 
 //! Native scan context module: each keyframe cloud GSC publishes is indexed and queried; its matches go out as closure candidates.
+//!
+//! A prior map (premap) comes from GSC too: at its startup and per `premap_request` it sends `premap_keyframe_count`, then
+//! that many `premap_keyframe_cloud`s. This module asks at its own startup, and again on each keyframe cloud while the
+//! premap has made no progress since the last ask (two modules starting together can each miss the other's first message;
+//! a keyframe cloud shows GSC is up and connected). Premap queries start once every premap cloud is in; live queries never
+//! wait for them.
+
+use std::collections::BTreeMap;
 
 use dimos_module::pointcloud::extract_xyz;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use dimos_scan_context::closure_candidate::{candidates_of, premap_candidates, ClosureCandidate};
+use dimos_scan_context::closure_candidate::{
+    candidates_of, premap_candidates, ClosureCandidate, PREMAP,
+};
 use dimos_scan_context::index::{self, look_alike_cap, PremapIndex, ScanContextIndex};
 use lcm_msgs::sensor_msgs::PointCloud2;
-use lcm_msgs::std_msgs::Float32;
+use lcm_msgs::std_msgs::{Bool, Float32, Int32};
 use tracing::{error, info};
 
 /// `index::Config`'s fields (see `module.py` for their meaning).
@@ -34,10 +44,6 @@ pub struct Config {
     lidar_height_m: f64,
     scan_reach_share: f64,
     recent_keyframes_skipped: usize,
-    // a prior map's keyframes (`pgo-eval --premap ... --keyframe-clouds` writes them beside its dump as `<file>.premap`), "" = none
-    premap_keyframes: String,
-    // the prior map's name: its cross-map candidates' match_map
-    premap_name: String,
 }
 
 impl Config {
@@ -55,6 +61,31 @@ impl Config {
     }
 }
 
+/// A body-frame cloud and its data time from a stamped PointCloud2 (no points = no cloud).
+fn stamped_cloud(msg: &PointCloud2) -> TimedCloud {
+    // as GSC derives a keyframe's time from its stamp (`PoseWithTime::set_time`), so the times match bit for bit
+    let time = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 / 1e9;
+    match extract_xyz(msg) {
+        Ok(cloud) => (time, (!cloud.is_empty()).then_some(cloud)),
+        Err(e) => {
+            // still a keyframe: without a cloud it only keeps the numbering
+            error!(error = %e, "keyframe cloud parse failed; indexed without a cloud");
+            (time, None)
+        }
+    }
+}
+
+/// A keyframe's data time and body-frame cloud (None: no points).
+type TimedCloud = (f64, Option<Vec<[f32; 3]>>);
+
+/// The premap as it arrives: how many clouds GSC said follow, those in so far by time, and how many were in at the last ask.
+#[derive(Default)]
+struct PremapArrival {
+    expected: Option<usize>,
+    clouds: BTreeMap<u64, TimedCloud>,
+    at_last_request: Option<usize>,
+}
+
 #[derive(Module)]
 #[module(setup = start)]
 struct ScanContextModule {
@@ -66,6 +97,18 @@ struct ScanContextModule {
     #[input(decode = Float32::decode, handler = on_pressure)]
     pressure: Input<Float32>,
 
+    // how many premap_keyframe_cloud messages GSC sends next (0 = it has no premap)
+    #[input(decode = Int32::decode, handler = on_premap_keyframe_count)]
+    premap_keyframe_count: Input<Int32>,
+
+    // each premap keyframe's place-recognition cloud in the body frame, stamped with its time
+    #[input(decode = PointCloud2::decode, handler = on_premap_keyframe_cloud)]
+    premap_keyframe_cloud: Input<PointCloud2>,
+
+    // sent once at startup: GSC (re)sends its premap clouds
+    #[output(encode = Bool::encode)]
+    premap_request: Output<Bool>,
+
     // per keyframe: every match (the proposal flagged), or one record with no match; look_alikes says how many more follow
     #[output(encode = ClosureCandidate::encode)]
     closure_candidate: Output<ClosureCandidate>,
@@ -74,8 +117,11 @@ struct ScanContextModule {
     config: Config,
 
     index: Option<ScanContextIndex>,
-    /// The prior map's keyframes (`premap_keyframes`), if any.
+    /// The prior map's keyframes, once all of them are in.
     premap: Option<PremapIndex>,
+    premap_arrival: PremapArrival,
+    /// Until GSC said whether it has a premap and all of it is in: the live keyframes' clouds, to re-index at its ring range.
+    pending_live: Vec<Option<Vec<[f32; 3]>>>,
     /// Every keyframe's time so far, index = keyframe.
     keyframe_times: Vec<f64>,
     /// The latest pressure GSC sent (0 before any, as GSC counts it).
@@ -85,15 +131,8 @@ struct ScanContextModule {
 impl ScanContextModule {
     async fn start(&mut self) {
         self.index = Some(ScanContextIndex::new(self.config.index()));
-        if !self.config.premap_keyframes.is_empty() {
-            match load_premap(&self.config) {
-                Ok(premap) => {
-                    info!(keyframes = premap.len(), map = %premap.name(), "prior map indexed");
-                    self.premap = Some(premap);
-                }
-                Err(e) => error!(error = %e, "prior map not loaded; no cross-map candidates"),
-            }
-        }
+        // GSC sends its premap at its own startup; this covers starting after that
+        self.request_premap().await;
         info!("scan context module started");
     }
 
@@ -101,21 +140,92 @@ impl ScanContextModule {
         self.latest_pressure = msg.data;
     }
 
-    async fn on_keyframe_cloud(&mut self, msg: PointCloud2) {
-        // as GSC derives a keyframe's time from its stamp (`PoseWithTime::set_time`), so the times match bit for bit
-        let time = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 / 1e9;
-        let cloud = match extract_xyz(&msg) {
-            Ok(cloud) => cloud,
-            Err(e) => {
-                // still a keyframe: without a cloud it only keeps the numbering
-                error!(error = %e, "keyframe cloud parse failed; indexed without a cloud");
-                Vec::new()
+    /// Ask GSC for its premap (again).
+    async fn request_premap(&mut self) {
+        self.premap_arrival.at_last_request = Some(self.premap_arrival.clouds.len());
+        if let Err(e) = self.premap_request.publish(&Bool { data: true }).await {
+            error!(error = %e, "premap_request failed to publish");
+        }
+    }
+
+    /// Whether premap clouds may still come: GSC has not said it has none, and not all of them are in.
+    fn premap_pending(&self) -> bool {
+        self.premap.is_none() && self.premap_arrival.expected != Some(0)
+    }
+
+    async fn on_premap_keyframe_count(&mut self, msg: Int32) {
+        if self.premap.is_some() {
+            return;
+        }
+        let count = usize::try_from(msg.data).unwrap_or(0);
+        self.premap_arrival.expected = Some(count);
+        if count == 0 {
+            info!("GSC has no premap");
+            self.pending_live.clear();
+        }
+        self.index_premap_when_complete();
+    }
+
+    async fn on_premap_keyframe_cloud(&mut self, msg: PointCloud2) {
+        if self.premap.is_some() {
+            return;
+        }
+        let (time, cloud) = stamped_cloud(&msg);
+        // a resend repeats keyframes: each is kept once, by its time
+        self.premap_arrival
+            .clouds
+            .insert(time.to_bits(), (time, cloud));
+        self.index_premap_when_complete();
+    }
+
+    /// Once every premap cloud is in: index them, and the live keyframes again at the premap's ring range if theirs differs.
+    fn index_premap_when_complete(&mut self) {
+        let arrival = &self.premap_arrival;
+        if arrival
+            .expected
+            .is_none_or(|n| n == 0 || arrival.clouds.len() < n)
+        {
+            return;
+        }
+        let keyframes: Vec<(f64, Option<&[[f32; 3]]>)> = arrival
+            .clouds
+            .values()
+            .map(|(time, cloud)| (*time, cloud.as_deref()))
+            .collect();
+        let premap = PremapIndex::from_keyframes(PREMAP, self.config.index(), &keyframes);
+        let range = premap.config().max_range_m;
+        info!(keyframes = premap.len(), map = %premap.name(), ring_range_m = range, "premap indexed");
+        let live_range = self.index.as_ref().map(|index| index.config().max_range_m);
+        if live_range != Some(range) {
+            // descriptors compare only at one ring range: the premap's
+            let mut index = ScanContextIndex::new(index::Config {
+                max_range_m: range,
+                ..self.config.index()
+            });
+            for cloud in &self.pending_live {
+                index.add_keyframe(cloud.as_deref());
             }
-        };
+            self.index = Some(index);
+        }
+        self.premap = Some(premap);
+        self.premap_arrival = PremapArrival::default();
+        self.pending_live = Vec::new();
+    }
+
+    async fn on_keyframe_cloud(&mut self, msg: PointCloud2) {
+        let (time, cloud) = stamped_cloud(&msg);
+        if self.premap_pending() {
+            self.pending_live.push(cloud.clone());
+            // GSC is up (it sent this): ask again if nothing of the premap came since the last ask
+            let arrival = &self.premap_arrival;
+            if arrival.expected.is_none() || arrival.at_last_request == Some(arrival.clouds.len()) {
+                self.request_premap().await;
+            }
+        }
         let index = self
             .index
             .get_or_insert_with(|| ScanContextIndex::new(self.config.index()));
-        index.add_keyframe((!cloud.is_empty()).then_some(&cloud[..]));
+        index.add_keyframe(cloud.as_deref());
         self.keyframe_times.push(time);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -166,22 +276,6 @@ impl ScanContextModule {
             }
         }
     }
-}
-
-/// The prior map's keyframe file (`premap_keyframes`) indexed at the module's config (its ring range must be the premap's).
-fn load_premap(config: &Config) -> Result<PremapIndex, String> {
-    if config.max_range_m <= 0.0 {
-        return Err("premap_keyframes needs max_range_m set to the premap's ring range".into());
-    }
-    let path = &config.premap_keyframes;
-    let mut file = std::fs::File::open(path).map_err(|e| format!("open {path}: {e}"))?;
-    let records = dimos_scan_context::keyframe_clouds::read_keyframes(&mut file)
-        .map_err(|e| format!("read {path}: {e}"))?;
-    let mut premap = PremapIndex::new(&config.premap_name, config.index());
-    for record in &records {
-        premap.add_keyframe(record.time, record.cloud.as_deref());
-    }
-    Ok(premap)
 }
 
 #[tokio::main]

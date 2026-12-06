@@ -17,8 +17,8 @@
 use std::sync::{Arc, Condvar, Mutex};
 
 use dimos_gsc_pgo::gsc_pgo::GscPgo;
-use dimos_gsc_pgo::publish::{append_pose_changes, write_keyframes, GraphOutputs};
-use tracing::{error, warn};
+use dimos_gsc_pgo::publish::GraphOutputs;
+use tracing::error;
 
 use crate::worker::Worker;
 
@@ -45,7 +45,7 @@ impl GraphPublisher {
         let (pose_graph, loop_closure_event) =
             (worker.pose_graph.clone(), worker.loop_closure_event.clone());
         let new_keyframe = worker.new_keyframe.clone();
-        let (rt, dump_path) = (worker.rt.clone(), worker.config.dump_path.clone());
+        let rt = worker.rt.clone();
         let event_config = worker.config.pgo();
         std::thread::Builder::new()
             .name("gsc-publish".into())
@@ -85,7 +85,7 @@ impl GraphPublisher {
                             "new_keyframe",
                         );
                     }
-                    if let Some((records, changes)) = &messages.loop_closure_event {
+                    if let Some((records, _)) = &messages.loop_closure_event {
                         publish(
                             &|| {
                                 rt.block_on(loop_closure_event.publish(records))
@@ -93,16 +93,6 @@ impl GraphPublisher {
                             },
                             "loop_closure_event",
                         );
-                        if !dump_path.is_empty() {
-                            let appended = std::fs::OpenOptions::new()
-                                .create(true)
-                                .append(true)
-                                .open(format!("{dump_path}.closures"))
-                                .and_then(|mut file| append_pose_changes(&mut file, ts, changes));
-                            if let Err(e) = appended {
-                                warn!(error = %e, "Failed to dump the loop closure.");
-                            }
-                        }
                     }
                     if let Some(records) = &messages.pose_graph {
                         publish(
@@ -112,11 +102,6 @@ impl GraphPublisher {
                             },
                             "pose_graph",
                         );
-                    }
-                    if !dump_path.is_empty() {
-                        if let Err(e) = write_keyframes(dump_path.as_ref(), &keys) {
-                            warn!(error = %e, "Failed to dump the keyframes.");
-                        }
                     }
                 }
             })

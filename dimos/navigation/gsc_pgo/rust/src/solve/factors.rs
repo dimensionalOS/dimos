@@ -14,6 +14,7 @@
 
 //! The solve's other inputs: world-position fixes (`add_coordinate_factor`) and landmark sightings.
 
+use crate::candidates::landmark_proposal::LandmarkSightingRecord;
 use crate::gsc_pgo::GscPgo;
 use crate::mat3::{self, Mat3, Vec3};
 use crate::solve::landmarks::LandmarkSighting;
@@ -61,25 +62,8 @@ impl GscPgo {
             inlier_probability,
         ));
     }
-    /// As `add_landmark_factor`, but a later call with the same `sighting` replaces its factor instead of adding another.
-    pub fn replace_landmark_factor(
-        &mut self,
-        sighting: u64,
-        time: f64,
-        landmark: u64,
-        rotation: Mat3,
-        position: Vec3,
-        information: [[f64; 6]; 6],
-        inlier_probability: f64,
-    ) {
-        let record = (
-            time,
-            landmark,
-            rotation,
-            position,
-            information,
-            inlier_probability,
-        );
+    /// As `add_landmark_factor` (its arguments as one record), but a later call with the same `sighting` replaces its factor instead of adding another.
+    pub fn replace_landmark_factor(&mut self, sighting: u64, record: LandmarkSightingRecord) {
         match self.landmark_sighting_index.get(&sighting) {
             // in place, so the sightings already placed (`sightings_placed`) keep their indices
             Some(&index) => {
@@ -1138,23 +1122,27 @@ mod tests {
         );
         pgo.replace_landmark_factor(
             3,
-            10.0,
-            7,
-            older.rotation,
-            older.position,
-            older.information,
-            f64::NAN,
+            (
+                10.0,
+                7,
+                older.rotation,
+                older.position,
+                older.information,
+                f64::NAN,
+            ),
         );
         pgo.finish();
         assert!(!pgo.unsolved());
         pgo.replace_landmark_factor(
             3,
-            10.0,
-            7,
-            newer.rotation,
-            newer.position,
-            newer.information,
-            f64::NAN,
+            (
+                10.0,
+                7,
+                newer.rotation,
+                newer.position,
+                newer.information,
+                f64::NAN,
+            ),
         );
         assert!(pgo.unsolved(), "a replacement needs a solve");
         pgo.finish();

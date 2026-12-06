@@ -14,6 +14,7 @@
 
 //! The Scan Context descriptor (Kim & Kim 2018): polar max-z grid, ring key, column-shift cosine distance.
 
+use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 /// The largest cosine distance (opposite descriptors): the "nothing matched yet" start of a minimum.
@@ -199,7 +200,7 @@ pub fn column_cosine_distance(query: &Descriptor, candidate: &Descriptor, shift:
         let query_norm = query_sq.sqrt();
         let candidate_norm = candidate_sq.sqrt();
         // an empty column (on either side) has no direction
-        if !(query_norm * candidate_norm > 0.0) {
+        if (query_norm * candidate_norm).partial_cmp(&0.0) != Some(Ordering::Greater) {
             continue;
         }
         let cos_sim = dot / (query_norm * candidate_norm);
@@ -298,7 +299,7 @@ impl PreparedDescriptor {
         let mut dots = vec![0.0f32; self.stride];
         for shift in 0..cols {
             // each column's dot over the rings in order, `LANES` columns at once (padding lanes are never read)
-            for (chunk, chunk_dots) in dots.chunks_exact_mut(LANES).enumerate() {
+            for (chunk, chunk_dots) in dots.as_chunks_mut::<LANES>().0.iter_mut().enumerate() {
                 let mut sums = [0.0f32; LANES];
                 let j0 = chunk * LANES;
                 for i in 0..rings {
@@ -313,7 +314,7 @@ impl PreparedDescriptor {
                         sums[lane] += row[lane] * shifted[lane];
                     }
                 }
-                chunk_dots.copy_from_slice(&sums);
+                *chunk_dots = sums;
             }
             let mut total = 0.0f32;
             let mut valid_cols = 0usize;
@@ -325,7 +326,7 @@ impl PreparedDescriptor {
             {
                 let norms = norm * shifted_norm;
                 // an empty column (on either side) has no direction
-                if !(norms > 0.0) {
+                if norms.partial_cmp(&0.0) != Some(Ordering::Greater) {
                     continue;
                 }
                 total += 1.0 - dot / norms;
