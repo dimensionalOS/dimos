@@ -907,7 +907,8 @@ def _worker_modules(coordinator: ModuleCoordinator) -> list[list[str]]:
     return [sorted(worker.module_names) for worker in manager.workers]
 
 
-def test_load_and_unload_start_and_stop_workers_on_demand(dynamic_coordinator) -> None:
+def test_load_and_unload_start_and_stop_workers_on_demand(dynamic_coordinator, mocker) -> None:
+    mocker.patch("dimos.core.coordination.worker_manager_python.usable_cores", return_value=2)
     assert _worker_modules(dynamic_coordinator) == []
 
     dynamic_coordinator.load_module(ModuleA)
@@ -931,16 +932,49 @@ def test_load_and_unload_start_and_stop_workers_on_demand(dynamic_coordinator) -
 
 @pytest.mark.parametrize("n_workers", [0, 1], ids=["automatic", "manual"])
 def test_n_workers_of_a_loaded_blueprint_is_ignored(n_workers: int) -> None:
-    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=n_workers, viewer="none"))
+    config = GlobalConfig(n_workers=n_workers, viewer="none")
+    coordinator = ModuleCoordinator(g=config)
     coordinator.start()
     try:
         coordinator.load_blueprint(
             autoconnect(ModuleA.blueprint(), ModuleC.blueprint()).global_config(n_workers=4)
         )
 
+        assert config.n_workers == n_workers
+        assert coordinator.get_instance(ModuleA).get_config()["g"]["n_workers"] == n_workers
         assert _worker_modules(coordinator) == [["ModuleA", "ModuleC"]]
     finally:
         coordinator.stop()
+
+
+class BrokerCommand(Module):
+    worker_group = "broker"
+    cpu_request = 0.4
+
+
+class BrokerCamera(Module):
+    worker_group = "broker"
+    cpu_request = 0.4
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_worker_group_shares_one_process_across_loads_and_restarts(
+    dynamic_coordinator, mocker, batch
+):
+    mocker.patch("dimos.core.coordination.worker_manager_python.usable_cores", return_value=3)
+    coordinator = dynamic_coordinator
+    if batch:
+        coordinator.load_blueprint(autoconnect(BrokerCommand.blueprint(), BrokerCamera.blueprint()))
+    else:
+        coordinator.load_module(BrokerCommand)
+        coordinator.load_module(BrokerCamera)
+    assert _worker_modules(coordinator) == [["BrokerCamera", "BrokerCommand"]]
+
+    coordinator.restart_module(BrokerCamera, reload_source=False)
+    assert _worker_modules(coordinator) == [["BrokerCamera", "BrokerCommand"]]
+    with pytest.raises(ValueError, match="would split worker group"):
+        coordinator.restart_module(BrokerCommand)
+    assert _worker_modules(coordinator) == [["BrokerCamera", "BrokerCommand"]]
 
 
 def test_check_requirements_failure(mocker) -> None:

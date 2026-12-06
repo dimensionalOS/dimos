@@ -160,16 +160,14 @@ _LINE2: list[tuple[str, str, Callable[[float], str]]] = [
 # IO r/w is a compound field handled specially in _make_lines
 _IO_KEYS = ("io_read_bytes", "io_write_bytes")
 
-# Only workers have this line: the share of time the worker's GIL is held, the sum of
-# its modules' cpu_request to compare it with, and how long a thread waits for the GIL.
-_GIL_LINE: list[tuple[str, str, Callable[[float], str]]] = [
-    ("GIL", "gil_share", _fmt_share),
+_WORKER_LINE: list[tuple[str, str, Callable[[float], str]]] = [
     ("Req", "cpu_requested", _fmt_share),
-    ("GIL wait p99", "gil_wait_p99_ms", _fmt_ms),
-    ("max", "gil_wait_max_ms", _fmt_ms),
+    ("Wake-up delay p99", "wakeup_p99_ms", _fmt_ms),
+    ("max", "wakeup_max_ms", _fmt_ms),
+    ("Probe age", "probe_age_s", _fmt_secs),
 ]
 
-_ALL_KEYS = {key for _, key, _ in _LINE1 + _LINE2 + _GIL_LINE} | set(_IO_KEYS) | {"rss"}
+_ALL_KEYS = {key for _, key, _ in _LINE1 + _LINE2 + _WORKER_LINE} | set(_IO_KEYS) | {"rss"}
 
 LOGGED_METRICS = (
     "cpu_percent",
@@ -183,7 +181,7 @@ LOGGED_METRICS = (
     "cpu_time_iowait",
     "io_read_bytes",
     "io_write_bytes",
-    *(key for _, key, _ in _GIL_LINE),
+    *(key for _, key, _ in _WORKER_LINE),
 )
 
 
@@ -197,7 +195,7 @@ def _compute_ranges(data_dicts: list[dict[str, Any]]) -> dict[str, tuple[float, 
     """(min, max) per metric across all processes (for relative coloring)."""
     ranges: dict[str, tuple[float, float]] = {}
     for key in _ALL_KEYS:
-        vals = [d.get(key, 0) for d in data_dicts]
+        vals = [d.get(key) or 0 for d in data_dicts]
         ranges[key] = (min(vals), max(vals))
     return ranges
 
@@ -457,18 +455,19 @@ class ResourceSpyApp(App[None]):
         line2.append("/", style=label2_style)
         line2.append(_fmt_io(io_w), style=dim if stale else _rel_style(io_w, lo_w, hi_w))
 
-        if "gil_share" not in d:
+        if "probe_age_s" not in d:
             return [line1, line2]
 
         line3 = Text()
-        for idx, (label, key, fmt) in enumerate(_GIL_LINE):
-            val = d.get(key, 0)
-            # The share is colored like CPU, on its own scale. The rest compare the workers.
-            heat = _heat(min(val, 1.0)) if key == "gil_share" else _rel_style(val, *ranges[key])
+        for idx, (label, key, fmt) in enumerate(_WORKER_LINE):
+            val = d.get(key)
             if idx > 0:
                 line3.append(sep, style=sep_style)
             line3.append(f"{label} ", style=label2_style)
-            line3.append(fmt(val), style=dim if stale else heat)
+            if val is None:
+                line3.append("n/a", style=dim)
+            else:
+                line3.append(fmt(val), style=dim if stale else _rel_style(val, *ranges[key]))
 
         return [line1, line2, line3]
 
@@ -506,9 +505,9 @@ _PREVIEW_DATA: dict[str, Any] = {
             "io_write_bytes": 12_582_912,
             "pid": 1235,
             "cpu_requested": 0.2,
-            "gil_share": 0.31,
-            "gil_wait_p99_ms": 5.1,
-            "gil_wait_max_ms": 19.0,
+            "probe_age_s": 0.3,
+            "wakeup_p99_ms": 5.1,
+            "wakeup_max_ms": 19.0,
         },
         {
             "worker_id": 1,
@@ -528,9 +527,9 @@ _PREVIEW_DATA: dict[str, Any] = {
             "io_write_bytes": 536_870_912,
             "pid": 1236,
             "cpu_requested": 0.1,
-            "gil_share": 0.84,
-            "gil_wait_p99_ms": 5.3,
-            "gil_wait_max_ms": 7.2,
+            "probe_age_s": 0.8,
+            "wakeup_p99_ms": 5.3,
+            "wakeup_max_ms": 7.2,
         },
     ],
 }

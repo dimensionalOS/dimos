@@ -32,17 +32,17 @@ def test_make_lines_selects_one_memory_metric_for_panel(
     assert expected in line1.plain
 
 
-def test_make_lines_adds_a_gil_line_for_a_worker_only() -> None:
+def test_make_lines_adds_wakeup_delays_for_a_worker_only() -> None:
     coordinator = {"cpu_percent": 3.0}
     worker = {
         "cpu_percent": 40.0,
-        "gil_share": 0.364,
+        "probe_age_s": 12.3,
         "cpu_requested": 0.3,
-        "gil_wait_p99_ms": 5.2,
-        "gil_wait_max_ms": 18.9,
+        "wakeup_p99_ms": 5.2,
+        "wakeup_max_ms": 18.9,
     }
     ranges = _compute_ranges([coordinator, worker])
 
     assert len(ResourceSpyApp._make_lines(coordinator, stale=False, ranges=ranges)) == 2
-    *_, gil_line = ResourceSpyApp._make_lines(worker, stale=False, ranges=ranges)
-    assert gil_line.plain == "GIL 0.36 · Req 0.30 · GIL wait p99 5 ms · max 19 ms"
+    *_, worker_line = ResourceSpyApp._make_lines(worker, stale=False, ranges=ranges)
+    assert worker_line.plain == "Req 0.30 · Wake-up delay p99 5 ms · max 19 ms · Probe age 12.3s"

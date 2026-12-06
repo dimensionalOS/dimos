@@ -81,7 +81,7 @@ def test_failed_monitor_start_does_not_announce_success(
     assert not any(entry["event"] == "Resource monitor started" for entry in logs)
 
 
-def test_dtop_publishes_each_workers_request_and_gil_stats(
+def test_dtop_publishes_each_workers_request_and_wakeup_stats(
     worker_manager: WorkerManagerPython, worker_config: GlobalConfig
 ) -> None:
     broadcast = transport_factory.make_transport.return_value.broadcast  # patched by the fixture
@@ -89,10 +89,14 @@ def test_dtop_publishes_each_workers_request_and_gil_stats(
     try:
         published: list[dict] = []
         deadline = time.monotonic() + 15
-        # The probe reports about a second after its worker starts.
+        # Wait for a report that includes the deployed module and its probe.
         while time.monotonic() < deadline:
             published = broadcast.call_args.args[1]["workers"] if broadcast.called else []
-            if published and published[0]["gil_wait_max_ms"] > 0:
+            if (
+                published
+                and published[0]["modules"] == ["SimpleModule"]
+                and published[0]["wakeup_max_ms"] is not None
+            ):
                 break
             time.sleep(0.1)
     finally:
@@ -101,18 +105,18 @@ def test_dtop_publishes_each_workers_request_and_gil_stats(
     (worker,) = published
     assert worker["modules"] == ["SimpleModule"]
     assert worker["cpu_requested"] == pytest.approx(0.1)
-    assert worker["gil_wait_max_ms"] >= worker["gil_wait_p99_ms"] > 0
-    assert 0 <= worker["gil_share"] <= 1
+    assert worker["wakeup_max_ms"] >= worker["wakeup_p99_ms"] >= 0
+    assert worker["probe_age_s"] >= 0
 
 
-def test_no_gil_probe_runs_without_dtop(
+def test_no_wakeup_probe_runs_without_dtop(
     worker_manager: WorkerManagerPython, worker_config: GlobalConfig
 ) -> None:
     worker_config.dtop = False
     proxy = worker_manager.deploy(SimpleModule, worker_config, {})
     try:
         (worker,) = worker_manager.workers
-        assert worker._gil_stats is None
+        assert worker.wakeup_stats is None
     finally:
         proxy.stop_rpc_client()
 

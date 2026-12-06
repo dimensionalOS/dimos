@@ -151,6 +151,9 @@ class ModuleBase(Configurable, CompositeResource):
     # each other for CPU and the GIL.
     dedicated_worker: ClassVar[bool] = False
 
+    # Shared modules with the same group need the same process, e.g. a broker session.
+    worker_group: ClassVar[str | None] = None
+
     # Share of one Python interpreter this module needs at normal load: the time its
     # Python code holds the GIL, as a fraction of one core. Work that releases the
     # GIL (BLAS, OpenCV, a native subprocess) does not count.

@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+import os
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -64,6 +66,11 @@ class SimpleModule(Module):
     @rpc
     def read_global_robot_ip(self) -> str | None:
         return global_config.robot_ip
+
+    @rpc
+    def console_suppressed(self) -> bool:
+        null = os.stat(os.devnull)
+        return all(os.path.samestat(null, os.fstat(fd)) for fd in (1, 2))
 
     @rpc
     def unencodable(self) -> threading.Lock:
@@ -419,21 +426,21 @@ def test_collect_stats(create_worker_manager):
     module2.stop()
 
 
-def test_gil_probe_reports_to_the_parent_through_shared_memory():
-    worker = PythonWorker(gil_probe=True)
+def test_wakeup_probe_reports_to_the_parent_through_shared_memory():
+    worker = PythonWorker(wakeup_probe=True)
     worker.start_process()
     try:
         deadline = time.monotonic() + 10
-        while worker.gil_stats.wait_max_ms == 0 and time.monotonic() < deadline:
+        sample = worker.wakeup_stats
+        assert sample is not None
+        while sample.max_ms is None and time.monotonic() < deadline:
             time.sleep(0.05)
-        # Even an idle interpreter wakes up a little late, so the probe has written.
-        assert worker.gil_stats.wait_max_ms > 0
+            sample = worker.wakeup_stats
+            assert sample is not None
+        assert sample.max_ms is not None and sample.p99_ms is not None
+        assert sample.max_ms >= sample.p99_ms >= 0
     finally:
         worker.shutdown()
-
-
-def test_worker_without_a_gil_probe_reports_zeros():
-    assert PythonWorker().gil_stats == (0.0, 0.0, 0.0)
 
 
 def test_worker_pool_modules_share_workers(create_worker_manager):
@@ -510,7 +517,8 @@ def _deploy_simple_modules(manager, modules, count):
     modules.extend(manager.deploy_parallel(specs))
 
 
-def test_automatic_mode_sizes_the_pool_from_the_requests(manager_and_modules):
+def test_automatic_mode_sizes_the_pool_from_the_requests(manager_and_modules, mocker):
+    mocker.patch("dimos.core.coordination.worker_manager_python.usable_cores", return_value=3)
     manager, modules = manager_and_modules(n_workers=0)
 
     # Six default requests of 0.1 need two workers under the budget of 0.5.
@@ -568,6 +576,81 @@ def test_a_failed_deploy_stops_the_worker_started_for_it(manager_and_modules, de
     with pytest.raises(RuntimeError, match="cannot construct"):
         manager.deploy(BrokenModule, global_config, {})
     assert [w.module_names for w in manager.workers] == [["SimpleModule"]]
+
+
+def test_shutdown_waits_for_a_deploy_in_progress(create_worker_manager, monkeypatch, request):
+    manager = create_worker_manager(n_workers=1)
+    started = threading.Event()
+    stopping = threading.Event()
+    release = threading.Event()
+    start_process = PythonWorker.start_process
+    workers = []
+
+    def paused_start(worker, **kwargs):
+        start_process(worker, **kwargs)
+        request.addfinalizer(worker.shutdown)
+        workers.append(worker)
+        started.set()
+        assert release.wait(5)
+
+    def stop():
+        stopping.set()
+        manager.stop()
+
+    monkeypatch.setattr(PythonWorker, "start_process", paused_start)
+    with ThreadPoolExecutor(2) as pool:
+        deploying = pool.submit(manager.deploy, SimpleModule, global_config, {})
+        assert started.wait(5)
+        shutting_down = pool.submit(stop)
+        try:
+            assert stopping.wait(5)
+            assert not shutting_down.done()
+        finally:
+            release.set()
+        deploying.result(timeout=10).stop_rpc_client()
+        shutting_down.result(timeout=10)
+    assert workers[0].pid is None
+    assert manager.workers == []
+    assert not manager.health_check()
+
+
+def test_concurrent_deploys_share_one_manual_worker(manager_and_modules):
+    manager, proxies = manager_and_modules(n_workers=1)
+    barrier = threading.Barrier(2)
+
+    def deploy(cls):
+        barrier.wait(timeout=5)
+        return manager.deploy(cls, global_config, {})
+
+    with ThreadPoolExecutor(2) as pool:
+        proxies.extend(pool.map(deploy, [SimpleModule, AnotherModule]))
+    assert [worker.module_count for worker in manager.workers] == [2]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_rpc_client_failure_rolls_back_actor(manager_and_modules, mocker, existing):
+    manager, proxies = manager_and_modules(n_workers=1)
+    if existing:
+        proxies.append(manager.deploy(SimpleModule, global_config, {}))
+    mocker.patch(
+        "dimos.core.coordination.worker_manager_python.RPCClient",
+        side_effect=RuntimeError("cannot open RPC"),
+    )
+
+    with pytest.raises(RuntimeError, match="cannot open RPC"):
+        manager.deploy(AnotherModule, global_config, {})
+
+    assert [w.module_names for w in manager.workers] == ([["SimpleModule"]] if existing else [])
+
+
+def test_later_worker_inherits_console_suppression(manager_and_modules):
+    manager, proxies = manager_and_modules(n_workers=2)
+    proxies.append(manager.deploy(AnotherModule, global_config, {}))
+    manager.suppress_console()
+    later = manager.deploy(SimpleModule, global_config, {})
+    proxies.append(later)
+    assert len(manager.workers) == 2
+    assert later.console_suppressed()
 
 
 def test_load_balancing_distributes_modules(manager_and_modules):

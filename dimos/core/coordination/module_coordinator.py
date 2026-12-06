@@ -265,17 +265,16 @@ class ModuleCoordinator(Resource):
         global_config: GlobalConfig = global_config,
         **kwargs: Any,
     ) -> ModuleProxy:
-        if not self._managers:
-            raise ValueError("Trying to dimos.deploy before the client has started")
-
-        deployed_module = self._managers[module_class.deployment].deploy(
-            module_class, global_config, kwargs
-        )
-        name = kwargs.get("instance_name") or module_class.name
         with self._modules_lock:
+            if self._stopped:
+                raise RuntimeError("ModuleCoordinator is stopped")
+            deployed_module = self._managers[module_class.deployment].deploy(
+                module_class, global_config, kwargs
+            )
+            name = kwargs.get("instance_name") or module_class.name
             self._deployed_modules[name] = deployed_module
             self._instance_classes[name] = module_class
-        return deployed_module  # type: ignore[return-value]
+            return deployed_module  # type: ignore[return-value]
 
     def deploy_parallel(self, module_specs: list[ModuleSpec]) -> list[ModuleProxy]:
         if not self._managers:
@@ -298,18 +297,19 @@ class ModuleCoordinator(Resource):
                 results[index] = module
 
         try:
-            safe_thread_map(list(specs_by_deployment.keys()), _deploy_group)
-        except:
+            with self._modules_lock:
+                if self._stopped:
+                    raise RuntimeError("ModuleCoordinator is stopped")
+                safe_thread_map(list(specs_by_deployment.keys()), _deploy_group)
+                for (cls, _, kwargs), mod in zip(module_specs, results, strict=True):
+                    if mod is None:
+                        continue
+                    name = kwargs.get("instance_name") or cls.name
+                    self._deployed_modules[name] = mod
+                    self._instance_classes[name] = cls
+        except BaseException:
             self.stop()
             raise
-
-        with self._modules_lock:
-            for (cls, _, kwargs), mod in zip(module_specs, results, strict=True):
-                if mod is None:
-                    continue
-                name = kwargs.get("instance_name") or cls.name
-                self._deployed_modules[name] = mod
-                self._instance_classes[name] = cls
         return results
 
     def build_all_modules(self) -> None:
@@ -585,6 +585,7 @@ class ModuleCoordinator(Resource):
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config, sparse_globals=True
         )
+        global_values.pop("n_workers", None)
         self._global_config.update(**global_values)
         if "serve_coordinator_rpc" in global_values:
             self._serve_coordinator_rpc = self._global_config.serve_coordinator_rpc
@@ -733,7 +734,8 @@ class ModuleCoordinator(Resource):
         Accepts a module class (must have exactly one deployed instance) or an
         instance name. Unloads the module, optionally reloads its source file
         via ``importlib.reload`` so edited code is picked up, then redeploys it
-        onto a fresh worker process, reconnects its streams to the existing
+        onto a fresh worker for a source reload (reusing its worker for a config
+        change when possible), reconnects its streams to the existing
         transports, and re-injects the new proxy into every other module that
         held a reference to it. ``config`` (field -> value) is merged over the
         module's config first, so a changed setting takes effect, and is kept for
@@ -770,6 +772,19 @@ class ModuleCoordinator(Resource):
             if consumer == name
         ]
 
+        if (
+            reload_source
+            and module_class.worker_group
+            and any(
+                other != name and cls.worker_group == module_class.worker_group
+                for other, cls in self._instance_classes.items()
+            )
+        ):
+            raise ValueError(
+                f"Reloading {name!r} would split worker group {module_class.worker_group!r}. "
+                "Restart the stack to reload its source."
+            )
+        previous = self._deployed_modules[name]
         self._unload_module(name)
 
         if reload_source:
@@ -788,7 +803,10 @@ class ModuleCoordinator(Resource):
             self._class_aliases[module_class] = new_class
 
         python_wm = cast("WorkerManagerPython", self._managers["python"])
-        new_proxy = python_wm.deploy_fresh(new_class, self._global_config, kwargs)
+        if reload_source:
+            new_proxy = python_wm.deploy_fresh(new_class, self._global_config, kwargs)
+        else:
+            new_proxy = python_wm.deploy(new_class, self._global_config, kwargs, previous=previous)
         self._deployed_modules[name] = new_proxy
         self._instance_classes[name] = new_class
 

@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-import math
 import os
 import threading
 import time
@@ -32,14 +31,12 @@ from dimos.utils.logging_config import setup_logger
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from dimos.core.resource_monitor.gil_probe import GilStats
     from dimos.core.resource_monitor.logger import ResourceLogger
+    from dimos.core.resource_monitor.wakeup_probe import WakeupStats
 
 logger = setup_logger()
 
-# A shared worker whose GIL share stays above this for this long gets a warning.
-_OVERLOAD_SHARE = 0.8
-_OVERLOAD_SECONDS = 10.0
+_PROBE_TIMEOUT = 10.0
 
 
 @runtime_checkable
@@ -60,10 +57,7 @@ class WorkerInfo(Protocol):
     def cpu_requested(self) -> float: ...
 
     @property
-    def module_requests(self) -> dict[str, float]: ...
-
-    @property
-    def gil_stats(self) -> GilStats: ...
+    def wakeup_stats(self) -> WakeupStats | None: ...
 
 
 @runtime_checkable
@@ -91,8 +85,7 @@ class StatsMonitor(Resource):
         self._coordinator_pid = coordinator_pid or os.getpid()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        # Worker id -> when its GIL share went over the limit, or inf once warned.
-        self._overloaded_since: dict[int, float] = {}
+        self._stalled_workers: set[int] = set()
 
         if resource_logger is not None:
             self._logger = resource_logger
@@ -129,6 +122,7 @@ class StatsMonitor(Resource):
         coordinator = collect_process_stats(self._coordinator_pid)
 
         worker_stats: list[WorkerStats] = []
+        stalled: set[int] = set()
         for w in self._worker_source.workers:
             pid = w.pid
             if pid is not None:
@@ -136,8 +130,17 @@ class StatsMonitor(Resource):
                 children = collect_children_stats(pid)
                 ps_dict = asdict(ps)
                 ps_dict["cpu_percent"] += sum(c.cpu_percent for c in children)
-                gil = w.gil_stats
-                self._warn_if_overloaded(w, gil.share)
+                sample = w.wakeup_stats
+                age = time.monotonic() - sample.reported_at if sample else None
+                if ps.alive and age is not None and age >= _PROBE_TIMEOUT:
+                    stalled.add(w.worker_id)
+                    if w.worker_id not in self._stalled_workers:
+                        logger.warning(
+                            "Worker wake-up probe has stopped reporting.",
+                            worker_id=w.worker_id,
+                            modules=w.module_names,
+                            probe_age_s=round(age, 1),
+                        )
                 worker_stats.append(
                     WorkerStats(
                         **ps_dict,
@@ -146,9 +149,9 @@ class StatsMonitor(Resource):
                         dedicated=w.dedicated,
                         children=children,
                         cpu_requested=w.cpu_requested,
-                        gil_share=gil.share,
-                        gil_wait_p99_ms=gil.wait_p99_ms,
-                        gil_wait_max_ms=gil.wait_max_ms,
+                        wakeup_p99_ms=sample.p99_ms if sample else None,
+                        wakeup_max_ms=sample.max_ms if sample else None,
+                        probe_age_s=age,
                     )
                 )
             else:
@@ -163,20 +166,5 @@ class StatsMonitor(Resource):
                     )
                 )
 
+        self._stalled_workers = stalled
         self._logger.log_stats(coordinator, worker_stats)
-
-    def _warn_if_overloaded(self, worker: WorkerInfo, gil_share: float) -> None:
-        """Warn once each time a shared worker's interpreter stays too busy for its modules."""
-        if worker.dedicated or gil_share <= _OVERLOAD_SHARE:
-            self._overloaded_since.pop(worker.worker_id, None)
-            return
-        now = time.monotonic()
-        if now - self._overloaded_since.setdefault(worker.worker_id, now) >= _OVERLOAD_SECONDS:
-            self._overloaded_since[worker.worker_id] = math.inf
-            logger.warning(
-                "A shared worker is overloaded: its modules wait for each other. "
-                "Raise the cpu_request of the busy module, or give it a dedicated worker.",
-                worker_id=worker.worker_id,
-                gil_share=round(gil_share, 2),
-                cpu_requests=worker.module_requests,
-            )

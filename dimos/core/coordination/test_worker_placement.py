@@ -14,7 +14,12 @@
 
 import pytest
 
-from dimos.core.coordination.worker_placement import Placement, place_modules, usable_cores
+from dimos.core.coordination.worker_placement import (
+    Placement,
+    _cgroup_cpu_limit,
+    place_modules,
+    usable_cores,
+)
 
 
 def _place(requests, loads=(), *, n_workers=0, max_workers=32) -> Placement:
@@ -162,3 +167,31 @@ def test_manual_mode_uses_workers_above_the_count() -> None:
 
 def test_usable_cores_is_at_least_one() -> None:
     assert usable_cores() >= 1
+
+
+@pytest.mark.parametrize("cores", [2, 3])
+def test_batch_is_repacked_before_growing_or_exceeding_the_budget(cores):
+    requests = [0.25, 0.25, 0.2, 0.2, 0.1]
+    result = _place(requests, max_workers=cores)
+    assert _loads(requests, [], result) == [0.5, 0.5]
+    assert not result.overcommitted
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_cgroup_quota_includes_visible_ancestors_and_affinity(tmp_path, version):
+    child = tmp_path / "child"
+    child.mkdir()
+    if version == 2:
+        membership = "0::/slice/child"
+        mount = f"1 0 0:1 /slice {tmp_path} rw - cgroup2 cgroup rw"
+        (tmp_path / "cpu.max").write_text("100000 100000")
+        (child / "cpu.max").write_text("max 100000")
+    else:
+        membership = "3:cpu,cpuacct:/slice/child"
+        mount = f"1 0 0:1 /slice {tmp_path} rw - cgroup cgroup rw,cpu,cpuacct"
+        (tmp_path / "cpu.cfs_quota_us").write_text("100000")
+        (tmp_path / "cpu.cfs_period_us").write_text("100000")
+        (child / "cpu.cfs_quota_us").write_text("-1")
+        (child / "cpu.cfs_period_us").write_text("100000")
+
+    assert _cgroup_cpu_limit(membership, mount, 32) == 1

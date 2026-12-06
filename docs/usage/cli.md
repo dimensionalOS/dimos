@@ -506,15 +506,15 @@ dtop
 
 Without `--dtop` on the run, the monitor only shows a hint to add it. A stack started with `--transport lcm` needs `dtop --transport lcm`.
 
-Each worker has one more line, about its Python interpreter:
+Each worker also reports its requested CPU and how promptly a thread in its interpreter can run.
 
 | Field | Meaning |
 |-------|---------|
-| `GIL` | Share of time the worker's GIL is held, from 0 to 1. This is how busy the interpreter is. CPU percent does not show it, because work that releases the GIL can use many cores. |
-| `Req` | Sum of the `cpu_request` of the worker's modules. Compare it with `GIL`. |
-| `GIL wait p99`, `max` | How long a thread in the worker waited for the GIL over the last few seconds. One long wait delays a control loop even when `GIL` is low. |
+| `Req` | Sum of the modules' `cpu_request` values. |
+| `Wake-up delay p99`, `max` | 99th percentile and maximum overshoot of a sleeping thread's timer over the last five seconds. OS scheduling and waiting for the GIL both contribute. |
+| `Probe age` | Seconds since the probe last reported, or since worker creation while the first sample is pending. The delay values describe the last completed window. |
 
-A warning is logged when the `GIL` of a shared worker stays above 0.8 for 10 seconds. It names the worker's modules and their requests.
+The monitor logs a warning if a live worker's probe falls silent for ten seconds.
 
 ### `dimos rerun-bridge`
 

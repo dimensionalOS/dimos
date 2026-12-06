@@ -165,11 +165,13 @@ class PlannerModule(Module):
 
 A worker's load is the sum of its modules' requests. New modules are placed largest first, each on the least loaded shared worker.
 
-To check a request, run with `--dtop`. The [dtop](/docs/usage/cli.md) monitor shows what each worker's interpreter measures next to what its modules requested.
+With `--dtop`, the [resource monitor](/docs/usage/cli.md) shows the total CPU request on each worker and its thread wake-up delays.
 
-With `n_workers=0`, a shared worker takes modules until their requests add up to `0.5`. A module that does not fit starts a new worker. The budget is below `1.0` because requests are averages, and waiting for the GIL gets long well before an interpreter is full. There are never more shared workers than usable cores. Past that, modules go over the budget and a warning is logged.
+With `n_workers=0`, a shared worker takes modules until their requests add up to `0.5`. A module that does not fit starts a new worker. The budget is below `1.0` because requests are averages, and waiting for the GIL gets long well before an interpreter is full. Placement respects CPU affinity and Linux cgroup quotas. At the CPU limit, remaining modules share existing workers and a warning is logged if placement exceeds the budget. Reloading source code needs a fresh interpreter and can take the pool above this limit until a worker empties.
 
 A blueprint loaded into a running coordinator is placed the same way. It fills free room first, and its own `n_workers` is ignored. Running modules are never moved.
+
+Modules that share process-local state can declare the same `worker_group` string. The manager places the group together and sends later members to the same worker. Hosted teleoperation uses this for its broker session.
 
 **Dedicated workers.** Set `dedicated_worker = True` on the class and the module gets a worker process to itself. Use it for heavy modules (robot connections, voxel mappers) and for modules that need their own process for another reason, such as a window. Dedicated workers come on top of `n_workers`.
 
@@ -275,7 +277,7 @@ and pick up the changes without tearing down the whole coordinator. The
 `restart_module` call stops a single deployed module, reloads its source
 via `importlib.reload`, then redeploys it onto a fresh worker process while
 keeping its stream transports and reconnecting any other modules that held
-a reference to it.
+a reference to it. A config-only restart (`reload_source=False`) reuses the original worker if it still hosts other modules. Reload the whole stack to update source for modules sharing a worker group.
 
 ```python skip
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
