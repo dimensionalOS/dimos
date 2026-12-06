@@ -1,0 +1,261 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The recording a premap is read from: a memory2 .db (streams `map_<name>_<leaf>`) or an .mcap (LCM channels
+//! `map/<name>/<leaf>`), the same payloads either way (the Map Editor's GSC premap step writes both).
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use mcap::sans_io::indexed_reader::{IndexedReadEvent, IndexedReader, IndexedReaderOptions};
+use mcap::{Channel, Summary};
+use rusqlite::Connection;
+
+use crate::offline::memory2::{read_stream, TfTree};
+
+/// The Map Editor's channel metadata: when a generation step wrote the channel (a re-run appends a newer one).
+const GENERATION_KEY: &str = "map_builder_generation";
+
+pub enum PremapFile {
+    Db(Connection),
+    Mcap {
+        file: memmap2::Mmap,
+        summary: Summary,
+        /// each topic's channel to read: its newest Map Editor generation, else the recorded one
+        channels: HashMap<String, Arc<Channel<'static>>>,
+    },
+}
+
+impl PremapFile {
+    /// The .db or .mcap at `path` (told apart by its first bytes), or why it is neither.
+    pub fn open(path: &Path) -> Result<PremapFile, String> {
+        let mut header = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| {
+                std::io::Read::read_to_end(&mut std::io::Read::take(file, 16), &mut header)
+            })
+            .map_err(|e| format!("open {path:?}: {e}"))?;
+        if header == b"SQLite format 3\0" {
+            let connection =
+                Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(|e| format!("open {path:?}: {e}"))?;
+            return Ok(PremapFile::Db(connection));
+        }
+        if !header.starts_with(b"\x89MCAP") {
+            return Err(format!("{path:?} is neither a memory2 .db nor an .mcap"));
+        }
+        let file = std::fs::File::open(path).map_err(|e| format!("open {path:?}: {e}"))?;
+        // SAFETY: read-only map of a recording nothing writes while GSC starts
+        let file =
+            unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("map {path:?}: {e}"))?;
+        let summary = Summary::read(&file)
+            .map_err(|e| format!("{path:?}: {e}"))?
+            .ok_or_else(|| format!("{path:?} has no summary (an unfinished .mcap)"))?;
+        let mut channels: HashMap<String, Arc<Channel<'static>>> = HashMap::new();
+        for channel in summary.channels.values() {
+            let generation = |c: &Channel| {
+                c.metadata
+                    .get(GENERATION_KEY)
+                    .and_then(|g| g.parse::<f64>().ok())
+            };
+            let newer = match channels.get(&channel.topic) {
+                Some(kept) => {
+                    generation(channel).unwrap_or(f64::NEG_INFINITY)
+                        > generation(kept).unwrap_or(f64::NEG_INFINITY)
+                }
+                None => true,
+            };
+            if newer {
+                channels.insert(channel.topic.clone(), Arc::clone(channel));
+            }
+        }
+        Ok(PremapFile::Mcap {
+            file,
+            summary,
+            channels,
+        })
+    }
+
+    /// Map `name`'s stream `leaf` as this file names it.
+    pub fn stream(&self, name: &str, leaf: &str) -> String {
+        match self {
+            PremapFile::Db(_) => format!("map_{}_{leaf}", name.replace('/', "_")),
+            PremapFile::Mcap { .. } => format!("map/{name}/{leaf}"),
+        }
+    }
+
+    /// Whether the file has `stream` with at least one message.
+    pub fn has(&self, stream: &str) -> bool {
+        match self {
+            PremapFile::Db(connection) => connection
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [stream],
+                    |row| row.get::<_, i64>(0),
+                )
+                .is_ok_and(|n| n > 0),
+            PremapFile::Mcap {
+                summary, channels, ..
+            } => channels.get(stream).is_some_and(|channel| {
+                summary
+                    .stats
+                    .as_ref()
+                    .and_then(|stats| stats.channel_message_counts.get(&channel.id))
+                    .is_none_or(|&count| count > 0)
+            }),
+        }
+    }
+
+    /// Every message of `stream` in time order that `decode` (ts in seconds, payload) keeps.
+    pub fn read<T>(
+        &self,
+        stream: &str,
+        mut decode: impl FnMut(f64, &[u8]) -> Option<T>,
+    ) -> Result<Vec<T>, String> {
+        match self {
+            PremapFile::Db(connection) => read_stream(connection, stream, decode),
+            PremapFile::Mcap { channels, .. } => {
+                let Some(channel) = channels.get(stream) else {
+                    return Err(format!("no channel {stream:?}"));
+                };
+                let mut out = Vec::new();
+                self.each_message(&[channel.id], |_, ts, data| {
+                    if let Some(value) = decode(ts, data) {
+                        out.push(value);
+                    }
+                })?;
+                Ok(out)
+            }
+        }
+    }
+
+    /// The frame the keyframes are posed in ("" if unnamed): a .db row's `frame` tag, an .mcap channel's `premap.frame`.
+    pub fn keyframe_frame(&self, keyframes: &str) -> Result<String, String> {
+        match self {
+            PremapFile::Db(connection) => {
+                let sql = format!(
+                    "SELECT json_extract(tags, '$.frame') FROM \"{}\" LIMIT 1",
+                    keyframes.replace('"', "")
+                );
+                connection
+                    .query_row(&sql, [], |row| row.get::<_, Option<String>>(0))
+                    .map(|frame| frame.unwrap_or_default())
+                    .map_err(|e| format!("{keyframes}: {e}"))
+            }
+            PremapFile::Mcap { channels, .. } => Ok(channels
+                .get(keyframes)
+                .and_then(|channel| channel.metadata.get("premap.frame").cloned())
+                .unwrap_or_default()),
+        }
+    }
+
+    /// The recording's tf tree: a .db's `tf` stream, an .mcap's LCM tf channels (`tf`, `/tf`, `/tf_static`, ...).
+    pub fn tf(&self) -> Result<TfTree, String> {
+        match self {
+            PremapFile::Db(connection) => TfTree::read(connection),
+            PremapFile::Mcap { channels, .. } => {
+                let ids: Vec<u16> = channels
+                    .values()
+                    .filter(|c| c.message_encoding == "lcm")
+                    .filter(|c| matches!(c.topic.trim_start_matches('/'), "tf" | "tf_static"))
+                    .map(|c| c.id)
+                    .collect();
+                let mut tree = TfTree::empty();
+                if !ids.is_empty() {
+                    self.each_message(&ids, |_, _, data| tree.add_message(data))?;
+                }
+                Ok(tree)
+            }
+        }
+    }
+
+    /// The names of the premaps the file holds (each with a `keyframe_poses` stream).
+    pub fn premap_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = match self {
+            PremapFile::Db(connection) => {
+                let names = || -> rusqlite::Result<Vec<String>> {
+                    let mut statement = connection.prepare(
+                        "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'map\\_%\\_keyframe\\_poses' ESCAPE '\\'",
+                    )?;
+                    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+                    rows.collect()
+                };
+                names()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|table| {
+                        Some(
+                            table
+                                .strip_prefix("map_")?
+                                .strip_suffix("_keyframe_poses")?
+                                .to_string(),
+                        )
+                    })
+                    .collect()
+            }
+            PremapFile::Mcap { channels, .. } => channels
+                .keys()
+                .filter_map(|topic| {
+                    Some(
+                        topic
+                            .strip_prefix("map/")?
+                            .strip_suffix("/keyframe_poses")?
+                            .to_string(),
+                    )
+                })
+                .collect(),
+        };
+        names.sort();
+        names
+    }
+
+    /// Visits each message of the channels `ids` in log-time order: (channel id, seconds, payload).
+    fn each_message(
+        &self,
+        ids: &[u16],
+        mut visit: impl FnMut(u16, f64, &[u8]),
+    ) -> Result<(), String> {
+        let PremapFile::Mcap { file, summary, .. } = self else {
+            unreachable!("each_message reads an .mcap");
+        };
+        let topics: Vec<String> = ids
+            .iter()
+            .filter_map(|id| summary.channels.get(id).map(|c| c.topic.clone()))
+            .collect();
+        let options = IndexedReaderOptions::new().include_topics(topics);
+        let mut reader =
+            IndexedReader::new_with_options(summary, options).map_err(|e| e.to_string())?;
+        while let Some(event) = reader.next_event() {
+            match event.map_err(|e| e.to_string())? {
+                IndexedReadEvent::ReadChunkRequest { offset, length } => {
+                    let start = offset as usize;
+                    let chunk = file
+                        .get(start..start + length)
+                        .ok_or_else(|| "chunk past the end of the .mcap".to_string())?;
+                    reader
+                        .insert_chunk_record_data(offset, chunk)
+                        .map_err(|e| e.to_string())?;
+                }
+                IndexedReadEvent::Message { header, data } => {
+                    // a topic's older generations share its name: only the channel asked for counts
+                    if ids.contains(&header.channel_id) {
+                        visit(header.channel_id, header.log_time as f64 * 1e-9, data);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
