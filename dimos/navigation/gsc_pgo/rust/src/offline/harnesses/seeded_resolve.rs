@@ -195,7 +195,12 @@ fn main() {
             worst_gap[way] = worst_gap[way].max(gaps[way]);
             final_gap[way] = gaps[way];
         }
-        let kept = |s: &Solution| s.closure_weights.iter().filter(|&&w| w > 0.5).count();
+        let kept = |s: &Solution| {
+            s.closure_weights
+                .iter()
+                .filter(|&&w| w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
+                .count()
+        };
         println!(
             "{{\"closures\":{count},\"keyframes\":{n},\"seconds\":[{:.4},{:.4},{:.4}],\"gnc_iterations\":[{},{},{}],\"kept\":[{},{},{}],\"gap_m\":[{:.3},{:.3},{:.3}],\"error\":[{:.3},{:.3},{:.3}],\"converged\":[{},{},{}],\"seeded\":[{},{},{}]}}",
             chains[0].seconds.last().unwrap(),

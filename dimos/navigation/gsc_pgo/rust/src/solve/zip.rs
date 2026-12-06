@@ -144,7 +144,7 @@ impl GscPgo {
                 fixed.target_id.max(fixed.source_id) >= start
                     && fixed.source_id < n
                     && fixed.target_id < n
-                    && !(self.committed_closures.weight(i) <= 0.5)
+                    && !(self.committed_closures.weight(i) <= crate::solve::gnc::KEPT_WEIGHT)
             })
             .collect();
         let mut outside: Vec<usize> = inside
@@ -295,7 +295,7 @@ impl GscPgo {
                 continue;
             }
             // only a loop the stretch takes counts; one it can't absorb (a big loop) is left to GNC, never rejected here
-            if weight <= 0.5 {
+            if weight <= crate::solve::gnc::KEPT_WEIGHT {
                 continue;
             }
             weights[i] = weight;

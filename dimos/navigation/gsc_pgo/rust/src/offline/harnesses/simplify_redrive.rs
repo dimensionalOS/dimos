@@ -126,7 +126,7 @@ fn main() {
             "keyframes": rows.len(),
             "simplify": stats,
             "closures": committed.len(),
-            "kept_closures": pgo.committed_closures().iter().filter(|c| c.gnc_weight > 0.5).count(),
+            "kept_closures": pgo.committed_closures().iter().filter(|c| c.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
             "solves": pgo.solve_records().len(),
             "solve_s": pgo.solve_records().iter().map(|r| r.2).sum::<f64>(),
             "wall_s": started.elapsed().as_secs_f64(),

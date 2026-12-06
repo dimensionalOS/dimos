@@ -660,7 +660,7 @@ impl GscPgo {
         let mut ends: Vec<usize> = self
             .committed_closures
             .iter()
-            .filter(|c| c.gnc_weight > 0.5)
+            .filter(|c| c.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
             .flat_map(|c| [c.source_id, c.target_id])
             .collect();
         ends.sort_unstable();

@@ -274,8 +274,8 @@ impl Recorder {
                         "placement": [round(placement.translation[0]), round(placement.translation[1]),
                                       round(placement.translation[2]), round(yaw(&placement.rotation))],
                         "anchors": anchors,
-                        "closures_kept": closures.iter().filter(|&&w| w > 0.5).count(),
-                        "closures_rejected": closures.iter().filter(|&&w| w <= 0.5).count(),
+                        "closures_kept": closures.iter().filter(|&&w| w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
+                        "closures_rejected": closures.iter().filter(|&&w| w <= dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
                         "poses": poses,
                     })
                 )?;

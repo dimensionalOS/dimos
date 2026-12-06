@@ -839,7 +839,7 @@ impl GscPgo {
                     .closures
                     .iter()
                     .zip(&relocalization.closure_weights)
-                    .filter(|(_, &w)| w.is_nan() || w > 0.5)
+                    .filter(|(_, &w)| w.is_nan() || w > crate::solve::gnc::KEPT_WEIGHT)
                     .map(|(&c, _)| c),
             )
             .collect();
@@ -948,7 +948,7 @@ impl GscPgo {
             .closure_weights
             .iter()
             .filter(|w| !w.is_nan())
-            .map(|&w| w > 0.5)
+            .map(|&w| w > crate::solve::gnc::KEPT_WEIGHT)
             .collect();
         (judged.iter().filter(|&&k| k).count() as f64 + 1.0) / (judged.len() as f64 + 2.0)
     }
@@ -1125,7 +1125,11 @@ impl GscPgo {
             nodes: r.premap.keyframes.len(),
             // saved loops, anchors and later cross-map closures are loops; saved odometry edges count with the nodes
             closures: r.premap.loop_edges.len() + r.anchors.len() + r.closures.len(),
-            rejected: r.closure_weights.iter().filter(|&&w| w <= 0.5).count(),
+            rejected: r
+                .closure_weights
+                .iter()
+                .filter(|&&w| w <= crate::solve::gnc::KEPT_WEIGHT)
+                .count(),
         }
     }
     /// Whether an anchor or cross-map closure arrived after the newest solve started.

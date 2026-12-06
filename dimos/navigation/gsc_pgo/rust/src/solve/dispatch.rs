@@ -135,7 +135,7 @@ impl GscPgo {
         // a closure no solve has judged yet has a NaN weight, so it is not counted
         let rejected = (closure_index
             .iter()
-            .filter(|&&i| self.committed_closures.weight(i) <= 0.5)
+            .filter(|&&i| self.committed_closures.weight(i) <= crate::solve::gnc::KEPT_WEIGHT)
             .count()
             + premap.rejected) as f64;
         let d = &config.deterministic_config;
@@ -382,7 +382,7 @@ impl GscPgo {
             closure_index.len(),
             closure_index
                 .iter()
-                .filter(|&&i| self.committed_closures.weight(i) <= 0.5)
+                .filter(|&&i| self.committed_closures.weight(i) <= crate::solve::gnc::KEPT_WEIGHT)
                 .count(),
         );
         // a simplified solve's nodes expand back to every keyframe (and its closures to every committed one) on its thread
