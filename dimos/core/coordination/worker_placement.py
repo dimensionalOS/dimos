@@ -48,6 +48,7 @@ def place_modules(
     *,
     n_workers: int,
     max_workers: int,
+    budget: float = WORKER_CPU_BUDGET,
 ) -> Placement:
     """Assign new modules to shared workers by their ``cpu_request``.
 
@@ -55,7 +56,7 @@ def place_modules(
     one the sum of the requests of its modules. Dedicated modules take no part.
 
     With ``n_workers`` 0 the pool is sized automatically: a worker takes modules until
-    their requests reach ``WORKER_CPU_BUDGET``, up to ``max_workers`` workers. A positive
+    their requests reach ``budget``, up to ``max_workers`` workers. A positive
     ``n_workers`` is the number of shared workers, with no budget.
     """
     loads = list(loads)
@@ -64,9 +65,9 @@ def place_modules(
     if automatic:
         # Add the workers for the whole batch first, so the batch spreads evenly over them.
         # A module above the budget fills one worker, not several.
-        free = sum(max(0.0, WORKER_CPU_BUDGET - load) for load in loads)
-        overflow = sum(min(request, WORKER_CPU_BUDGET) for request in requests) - free
-        to_add = min(math.ceil(overflow / WORKER_CPU_BUDGET - _TOLERANCE), max_workers - n_existing)
+        free = sum(max(0.0, budget - load) for load in loads)
+        overflow = sum(min(request, budget) for request in requests) - free
+        to_add = min(math.ceil(overflow / budget - _TOLERANCE), max_workers - n_existing)
     else:
         to_add = n_workers - n_existing
 
@@ -81,7 +82,7 @@ def place_modules(
             worker = len(loads) - 1
         else:
             worker = min(range(len(loads)), key=loads.__getitem__)
-            if automatic and loads[worker] + requests[i] > WORKER_CPU_BUDGET + _TOLERANCE:
+            if automatic and loads[worker] + requests[i] > budget + _TOLERANCE:
                 if len(loads) < max_workers:
                     loads.append(0.0)
                     worker = len(loads) - 1

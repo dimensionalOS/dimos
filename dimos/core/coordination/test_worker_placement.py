@@ -14,12 +14,11 @@
 
 import pytest
 
-from dimos.constants import DEFAULT_CPU_REQUEST, WORKER_CPU_BUDGET
 from dimos.core.coordination.worker_placement import Placement, place_modules, usable_cores
 
 
 def _place(requests, loads=(), *, n_workers=0, max_workers=32) -> Placement:
-    return place_modules(requests, loads, n_workers=n_workers, max_workers=max_workers)
+    return place_modules(requests, loads, n_workers=n_workers, max_workers=max_workers, budget=0.5)
 
 
 def _loads(requests, loads, placement) -> list[float]:
@@ -28,10 +27,6 @@ def _loads(requests, loads, placement) -> list[float]:
     for request, worker in zip(requests, placement.workers, strict=True):
         result[worker] += request
     return [round(load, 6) for load in result]
-
-
-def test_constants_fit_five_default_modules_in_a_worker() -> None:
-    assert (DEFAULT_CPU_REQUEST, WORKER_CPU_BUDGET) == (0.1, 0.5)
 
 
 def test_no_modules_adds_no_worker() -> None:
@@ -67,7 +62,7 @@ def test_ten_modules_at_the_smallest_request_share_one_worker() -> None:
 def test_float_rounding_does_not_add_a_worker() -> None:
     # Three default modules are loaded, and two more fill the worker exactly.
     load = 0.1 + 0.1 + 0.1
-    assert 0.1 + 0.1 > WORKER_CPU_BUDGET - load
+    assert 0.1 + 0.1 > 0.5 - load
 
     assert _place([0.1, 0.1], [load]) == Placement([0, 0], 0, False)
 
