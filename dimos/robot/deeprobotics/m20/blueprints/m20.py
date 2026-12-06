@@ -170,24 +170,6 @@ def m20_relocalization(
     ).remappings([(PremapModule, "lidar", lidar)])
 
 
-def m20_gsc_relocalization(lidar: str = "deskewed_cloud") -> Blueprint:
-    """GSC relocalization against the Map Editor's GSC premap (``--gscpgo.premap-file``): Scan Context + ICP loops from the scans on `lidar` into the premap's keyframes."""
-    return GscPGO.blueprint(
-        # live, each job lands when it is done (deterministic mode holds jobs to replay estimates)
-        mode="fast",
-        # GSC's loop-closure correction sits between world and the odometry frame dimSLAM poses base_link in
-        map_frame=constants.GSC_MAP_FRAME,
-        odom_frame=MAP_FRAME,
-        body_frame=constants.BASE_FRAME,
-        # as the cloud relocalizer: world -> premap fixed at the first placement, later corrections move world -> gsc_map
-        premap_tf_mode="relocalization_module",
-        premap_frame=constants.PREMAP_FRAME,
-        premap_world_frame=WORLD_FRAME,
-        # two of GOS's eight cores: a relocalizer on every core starved the planners
-        worker_threads=2,
-    ).remappings([(GscPGO, "cloud", lidar)])
-
-
 # lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired
 _DIM_SLAM_UNUSED_INPUTS = (
     "image",
@@ -430,7 +412,21 @@ _m20_real = autoconnect(
                 attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
                 attempt_every_sweeps=10,
             ),
-            "gsc": m20_gsc_relocalization(lidar="deskewed_cloud"),
+            # GSC against the Map Editor's GSC premap (--gscpgo.premap-file): Scan Context + ICP loops into its keyframes
+            "gsc": GscPGO.blueprint(
+                # live, each job lands when it is done (deterministic mode holds jobs to replay estimates)
+                mode="fast",
+                # GSC's loop-closure correction sits between world and the odometry frame dimSLAM poses base_link in
+                map_frame=constants.GSC_MAP_FRAME,
+                odom_frame=MAP_FRAME,
+                body_frame=constants.BASE_FRAME,
+                # as the cloud relocalizer: world -> premap fixed at the first placement, later corrections move world -> gsc_map
+                premap_tf_mode="relocalization_module",
+                premap_frame=constants.PREMAP_FRAME,
+                premap_world_frame=WORLD_FRAME,
+                # two of GOS's eight cores: a relocalizer on every core starved the planners
+                worker_threads=2,
+            ).remappings([(GscPGO, "cloud", "deskewed_cloud")]),
         },
     ),
 ).global_config(
