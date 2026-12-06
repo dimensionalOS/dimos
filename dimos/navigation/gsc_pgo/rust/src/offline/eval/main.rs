@@ -490,12 +490,14 @@ fn run() -> Result<(), String> {
                 match sighting {
                     Some(sighting) => pgo.replace_landmark_factor(
                         sighting,
-                        time,
-                        landmark,
-                        rotation,
-                        position,
-                        information,
-                        inlier_probability,
+                        (
+                            time,
+                            landmark,
+                            rotation,
+                            position,
+                            information,
+                            inlier_probability,
+                        ),
                     ),
                     None => pgo.add_landmark_factor(
                         time,

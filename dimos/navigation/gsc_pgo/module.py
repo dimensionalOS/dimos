@@ -103,6 +103,8 @@ class PGOConfig(NativeModuleConfig):
     premap_world_frame: str = "world"
     # the chance a placement is right before it is accepted (0 = closure_gnc_inlier_probability)
     relocalization_accept_probability: float = 0.0
+    # how far apart (m) the fits and tag sightings that place a premap must be (0 = the scans' mean reach)
+    relocalization_separation_m: float = 0.0
 
     # Keyframe detection
     keyframe_min_rotation_degrees: float = 10.0

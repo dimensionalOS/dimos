@@ -144,7 +144,11 @@ impl GscPgo {
                 fixed.target_id.max(fixed.source_id) >= start
                     && fixed.source_id < n
                     && fixed.target_id < n
-                    && !(self.committed_closures.weight(i) <= crate::solve::gnc::KEPT_WEIGHT)
+                    && self
+                        .committed_closures
+                        .weight(i)
+                        .partial_cmp(&crate::solve::gnc::KEPT_WEIGHT)
+                        .is_none_or(std::cmp::Ordering::is_gt)
             })
             .collect();
         let mut outside: Vec<usize> = inside

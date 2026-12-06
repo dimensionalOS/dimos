@@ -17,7 +17,7 @@
 //!
 //! 1. Cross-map candidates (a `ClosureCandidate` whose `match_map` names the premap) are fitted by ICP (`fit`).
 //! 2. Unplaced: each fit implies a placement of the premap (map <- premap). The premap is placed once enough fits from
-//!    places farther apart than a scan reaches agree on one (chi-square on their own covariances plus the odometry
+//!    places farther apart than a scan reaches (or `relocalization_separation_m`) agree on one (chi-square on their own covariances plus the odometry
 //!    between them at `relocalization_accept_probability`; enough = the chance all of them are wrong, the product of
 //!    their own wrong chances, is at most 1 - that probability). Those fits anchor it, kept like odometry.
 //! 3. Placed: a later fit's yank against the joint graph sets its evidence bar (`yank_gate::place_cost`); a passing one is
@@ -612,10 +612,14 @@ impl GscPgo {
                 [tags[i - count_fits].live[0], tags[i - count_fits].live[1]]
             }
         };
-        let reach = self.mean_reach();
+        let separation = if self.config.relocalization_separation_m > 0.0 {
+            self.config.relocalization_separation_m
+        } else {
+            self.mean_reach()
+        };
         let separated = |a: usize, b: usize| {
             let (sa, sb) = (xy(a), xy(b));
-            ((sa[0] - sb[0]).powi(2) + (sa[1] - sb[1]).powi(2)).sqrt() > reach
+            ((sa[0] - sb[0]).powi(2) + (sa[1] - sb[1]).powi(2)).sqrt() > separation
         };
         // each pair judged once, every live source's drift model built once (both cost a pass over the keyframes)
         let (cutoff, tag_cutoff) = (
@@ -1085,21 +1089,21 @@ impl GscPgo {
         )
         .ok_or("icp_reject")?;
         if degeneracy
-            && !(connection_fit::weakest_translation_sd(&fit_noise) <= config.closure_search_radius)
+            && connection_fit::weakest_translation_sd(&fit_noise)
+                .partial_cmp(&config.closure_search_radius)
+                .is_none_or(std::cmp::Ordering::is_gt)
         {
             return Err("degeneracy_reject");
         }
         let moved = transform_cloud(&source, &icp.rotation, &icp.translation);
-        let (likelihood_ratio, _, _) = connection_fit::likelihood_ratio(
-            &moved,
-            &target_cloud,
-            &target_tree,
+        let scale = connection_fit::LikelihoodScale {
             reach,
-            inliers,
+            inlier_squared_distance: inliers,
             samples,
-            None,
-            config.kd_tree_leaf_points,
-        );
+            leaf_points: config.kd_tree_leaf_points,
+        };
+        let (likelihood_ratio, _, _) =
+            connection_fit::likelihood_ratio(&moved, &target_cloud, &target_tree, &scale, None);
         Ok(CrossMapFit {
             source: candidate.query,
             target: candidate.target,
@@ -1145,7 +1149,7 @@ impl GscPgo {
         live_nodes: usize,
         node: &dyn Fn(usize) -> (usize, (Mat3, Vec3)),
         start: &dyn Fn(usize) -> (Mat3, Vec3),
-        landmark_ids: &mut Vec<u64>,
+        landmark_ids: &[u64],
     ) -> Option<PremapSolveInputs> {
         let relocalization = self.relocalization.as_ref()?;
         relocalization.placement?;

@@ -161,17 +161,28 @@ impl RangeImage {
     }
 }
 
+/// `likelihood_ratio`'s scale: the wrong placement's reach (m), the inlier cut (m²), noise samples, kd-tree leaf size.
+pub struct LikelihoodScale {
+    pub reach: f64,
+    pub inlier_squared_distance: f64,
+    pub samples: usize,
+    pub leaf_points: usize,
+}
+
 /// (mean log ratio/point, half-normal vs uniform-to-`reach`; points; width); `visible`: only inliers + seen-through points.
 pub fn likelihood_ratio(
     source: &[[f32; 3]],
     target: &[[f32; 3]],
     target_tree: &impl NearestIndex,
-    reach: f64,
-    inlier_squared_distance: f64,
-    samples: usize,
+    scale: &LikelihoodScale,
     visible: Option<&[RangeImage]>,
-    leaf_points: usize,
 ) -> (f64, usize, f64) {
+    let &LikelihoodScale {
+        reach,
+        inlier_squared_distance,
+        samples,
+        leaf_points,
+    } = scale;
     if source.len() < 3 || target.len() < 3 {
         return (f64::NEG_INFINITY, 0, f64::NAN);
     }

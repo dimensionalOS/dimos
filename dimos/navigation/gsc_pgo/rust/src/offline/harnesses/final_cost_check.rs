@@ -78,7 +78,7 @@ fn main() {
                 let back = mat3::transpose(&pair[0].0);
                 let distance = mat3::norm(&mat3::sub(&pair[1].1, &pair[0].1));
                 let turn = mat3::angular_distance(&pair[0].0, &pair[1].0);
-                let [xy, z, yaw, tilt]: [f64; 4] = motion_variances(&config, distance, turn);
+                let [xy, z, yaw, tilt]: [f64; 4] = motion_variances(config, distance, turn);
                 Edge {
                     from: i,
                     to: i + 1,
@@ -175,8 +175,8 @@ fn main() {
         let between = |a: usize, b: usize| -> [f64; 6] {
             let mut v = [0.0; 6];
             for e in &odometry[a.min(b)..a.max(b)] {
-                for k in 0..6 {
-                    v[k] += e.variances[k];
+                for (sum, variance) in v.iter_mut().zip(e.variances) {
+                    *sum += variance;
                 }
             }
             v
@@ -223,7 +223,8 @@ fn main() {
         return;
     }
     // per adopted solve (1-based, as logged), the map it left: its poses, and the ride of the keyframes past them
-    let mut adopted: Vec<(Vec<Mat3>, Vec<Vec3>, Mat3, Vec3, Vec<f64>)> = Vec::new();
+    type AdoptedMap = (Vec<Mat3>, Vec<Vec3>, Mat3, Vec3, Vec<f64>);
+    let mut adopted: Vec<AdoptedMap> = Vec::new();
     // the run's own verdicts as its adopted solves left them (each line lists the closures it changed)
     let mut run_kept: Vec<bool> = Vec::new();
     // `--heat DECAY`: adopt a solve only if jump / heat < 0.5 or > 2 (heat += jump, *= DECAY per scan), seeding from it

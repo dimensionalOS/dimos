@@ -24,7 +24,7 @@ pub(crate) use likelihood::least_spread_direction;
 mod fit_information;
 mod likelihood;
 
-pub use likelihood::{likelihood_ratio, noise_and_spacing, RangeBins, RangeImage};
+pub use likelihood::{likelihood_ratio, noise_and_spacing, LikelihoodScale, RangeBins, RangeImage};
 
 use rayon::prelude::*;
 
@@ -135,7 +135,7 @@ fn independent_inliers<'a>(
     inlier_squared_distance: f64,
 ) -> usize {
     let cell = inlier_squared_distance.sqrt();
-    if !(cell > 0.0) {
+    if cell.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
         return points.count();
     }
     points

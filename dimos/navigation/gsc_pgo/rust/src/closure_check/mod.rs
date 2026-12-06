@@ -341,7 +341,9 @@ impl ClosureSearch {
     pub(crate) fn degenerate(&self, noise: &Noise, diag: &mut ClosureCandidateDiag) -> bool {
         diag.weakest_translation_sd_m =
             crate::closure_check::connection_fit::weakest_translation_sd(noise);
-        !(diag.weakest_translation_sd_m <= self.config.closure_search_radius)
+        diag.weakest_translation_sd_m
+            .partial_cmp(&self.config.closure_search_radius)
+            .is_none_or(std::cmp::Ordering::is_gt)
     }
     /// Per-axis variance (m²) of a correct fit's point gap: the grids' quantization floor plus both surface thicknesses².
     pub(crate) fn point_variance(&self, target_grid: f64) -> f64 {
@@ -456,19 +458,15 @@ impl ClosureSearch {
         inliers: f64,
     ) -> (f64, usize, f64) {
         let moved = transform_cloud(source, &icp.rotation, &icp.translation);
-        let samples = self.config.closure_likelihood_width_samples;
+        let scale = connection_fit::LikelihoodScale {
+            reach: self.mean_reach,
+            inlier_squared_distance: inliers,
+            samples: self.config.closure_likelihood_width_samples,
+            leaf_points: self.config.kd_tree_leaf_points,
+        };
         if !self.config.closure_likelihood_visibility {
             let tree_points = KdTree::build(target, self.config.kd_tree_leaf_points);
-            return connection_fit::likelihood_ratio(
-                &moved,
-                target,
-                &tree_points,
-                self.mean_reach,
-                inliers,
-                samples,
-                None,
-                self.config.kd_tree_leaf_points,
-            );
+            return connection_fit::likelihood_ratio(&moved, target, &tree_points, &scale, None);
         }
         let views: Vec<connection_fit::RangeImage> = target_ids
             .iter()
@@ -482,16 +480,7 @@ impl ClosureSearch {
                 ))
             })
             .collect();
-        connection_fit::likelihood_ratio(
-            &moved,
-            target,
-            tree,
-            self.mean_reach,
-            inliers,
-            samples,
-            Some(&views),
-            self.config.kd_tree_leaf_points,
-        )
+        connection_fit::likelihood_ratio(&moved, target, tree, &scale, Some(&views))
     }
 
     /// The ICP cache key suffix: what besides the pair changes a cloud computation's result.

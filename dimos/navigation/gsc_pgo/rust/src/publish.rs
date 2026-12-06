@@ -250,7 +250,9 @@ pub fn build_loop_closure_records(
     let mut data =
         Vec::with_capacity(count * (POSE_CHANGE_RECORD_BYTES + record_bytes(&CLOSURE_ID_FIELDS)));
     for (record, partner) in changes
-        .chunks_exact(POSE_CHANGE_RECORD_BYTES)
+        .as_chunks::<POSE_CHANGE_RECORD_BYTES>()
+        .0
+        .iter()
         .zip(closed_with)
     {
         data.extend_from_slice(record);

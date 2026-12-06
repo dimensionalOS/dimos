@@ -57,19 +57,19 @@ fn upper_triangular_factor<const N: usize>(mut a: [[f64; N]; N]) -> [[f64; N]; N
         if length == 0.0 {
             continue;
         }
-        for j in k..N {
-            let along = 2.0 * (k..N).map(|i| v[i] * a[i][j]).sum::<f64>() / length;
-            for i in k..N {
-                a[i][j] -= along * v[i];
+        // each column's reflection uses only that column, so all are measured before any changes
+        let along: [f64; N] =
+            std::array::from_fn(|j| 2.0 * (k..N).map(|i| v[i] * a[i][j]).sum::<f64>() / length);
+        for (row, &vi) in a.iter_mut().zip(&v).skip(k) {
+            for (x, &along_j) in row.iter_mut().zip(&along).skip(k) {
+                *x -= along_j * vi;
             }
         }
     }
-    for i in 0..N {
-        for j in 0..i {
-            a[i][j] = 0.0;
-        }
-        if a[i][i] < 0.0 {
-            for v in a[i][i..].iter_mut() {
+    for (i, row) in a.iter_mut().enumerate() {
+        row[..i].fill(0.0);
+        if row[i] < 0.0 {
+            for v in row[i..].iter_mut() {
                 *v = -*v;
             }
         }

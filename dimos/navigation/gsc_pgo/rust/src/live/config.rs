@@ -149,4 +149,6 @@ config! {
     premap_frame: String,
     // the chance a premap placement is right before it is accepted (0 = closure_gnc_inlier_probability)
     relocalization_accept_probability: f64,
+    // how far apart (m) the fits and tag sightings that place a premap must be (0 = the scans' mean reach)
+    relocalization_separation_m: f64,
 }

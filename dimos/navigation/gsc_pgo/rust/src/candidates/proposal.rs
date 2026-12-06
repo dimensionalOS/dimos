@@ -102,7 +102,12 @@ impl GscPgo {
         // a position-only candidate ranks below any match (cosine distance is at most 2)
         let similarity = Self::similarity_of(query.proposal.as_ref());
         // the second best is known only in process (and an exact tie for best, a second of 0, records neither)
-        if diag.from_scan_context && !(query.second_distance <= 0.0) {
+        if diag.from_scan_context
+            && query
+                .second_distance
+                .partial_cmp(&0.0)
+                .is_none_or(std::cmp::Ordering::is_gt)
+        {
             diag.scan_context_best = similarity;
             if query.second_distance.is_finite() {
                 diag.scan_context_second = query.second_distance;

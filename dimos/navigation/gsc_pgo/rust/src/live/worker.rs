@@ -132,12 +132,14 @@ impl Worker {
                     match s.sighting {
                         Some(sighting) => pgo.replace_landmark_factor(
                             sighting,
-                            s.ts,
-                            s.landmark,
-                            s.rotation,
-                            s.position,
-                            s.information,
-                            s.inlier_probability,
+                            (
+                                s.ts,
+                                s.landmark,
+                                s.rotation,
+                                s.position,
+                                s.information,
+                                s.inlier_probability,
+                            ),
                         ),
                         None => pgo.add_landmark_factor(
                             s.ts,

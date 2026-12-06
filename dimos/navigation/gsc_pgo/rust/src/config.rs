@@ -374,6 +374,8 @@ pub struct Config {
     pub premap_frame: String,
     /// The chance a premap placement is right before acceptance (0 = `closure_gnc_inlier_probability`): agreement cutoff and wrong-chance bar.
     pub relocalization_accept_probability: f64,
+    /// How far apart (m) the agreeing fits and tag sightings that place a premap must be (0 = the scans' mean reach).
+    pub relocalization_separation_m: f64,
     /// With `inputs_only`: a landmark re-seen on a later visit proposes an ICP closure between its two sighting keyframes.
     pub landmark_closure_icp: bool,
     /// 2D: odometry as x, y, yaw (cloud levelled), and the solve holds every keyframe's z, roll and pitch at 0.
@@ -425,8 +427,14 @@ impl Config {
         if self.closure_likelihood_width_samples == 0 {
             return Err("closure_likelihood_width_samples must be > 0".to_string());
         }
+        if !(self.relocalization_separation_m >= 0.0) {
+            return Err(format!(
+                "relocalization_separation_m must be >= 0, 0 = the scans' mean reach (got {})",
+                self.relocalization_separation_m
+            ));
+        }
         let accept = self.relocalization_accept_probability;
-        if !(accept >= 0.0 && accept < 1.0) {
+        if !(0.0..1.0).contains(&accept) {
             return Err(format!(
                 "relocalization_accept_probability must be in [0, 1), 0 = closure_gnc_inlier_probability (got {accept})"
             ));
@@ -656,6 +664,7 @@ impl Default for Config {
             premap_tf_mode: PremapTfMode::PremapOnly,
             premap_frame: String::new(),
             relocalization_accept_probability: 0.0,
+            relocalization_separation_m: 0.0,
             landmark_closure_icp: true,
             planar_pose_graph: false,
             world_position_yaw_min_spread_over_noise: 2.0,

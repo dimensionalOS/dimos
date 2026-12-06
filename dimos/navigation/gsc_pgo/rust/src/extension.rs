@@ -1087,16 +1087,15 @@ mod extension_tests {
         };
         let fit = icp(scan, place, &tree, &mat3::identity(), seed, &params);
         let moved = crate::pointcloud::transform_cloud(scan, &fit.rotation, &fit.translation);
-        let samples = crate::gsc_pgo::Config::default().closure_likelihood_width_samples;
+        let defaults = crate::gsc_pgo::Config::default();
+        let scale = crate::closure_check::connection_fit::LikelihoodScale {
+            reach: 10.0,
+            inlier_squared_distance: 0.04,
+            samples: defaults.closure_likelihood_width_samples,
+            leaf_points: defaults.kd_tree_leaf_points,
+        };
         let ratio = crate::closure_check::connection_fit::likelihood_ratio(
-            &moved,
-            place,
-            &tree,
-            10.0,
-            0.04,
-            samples,
-            None,
-            crate::gsc_pgo::Config::default().kd_tree_leaf_points,
+            &moved, place, &tree, &scale, None,
         )
         .0;
         if fit.converged && ratio.is_finite() {
