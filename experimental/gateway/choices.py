@@ -40,7 +40,8 @@ def _parts(fragment: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     for child in fragment.blueprints:
         child_modules, child_choices = _parts(child)
         modules += [module for module in child_modules if module not in modules]
-        choices += child_choices
+        # one ChoiceAtom object composed twice is one choice
+        choices += [choice for choice in child_choices if choice not in choices]
     return modules, choices
 
 
@@ -54,10 +55,12 @@ def choice_tree(atom: Any) -> dict[str, Any]:
 
 def resolve(blueprint: Any, picks: Mapping[str, str] | None = None) -> dict[str, Any]:
     """The concrete modules (with their streams' wires) under `picks`; a choice not picked takes its own default."""
+    from dimos.core.coordination.blueprints import autoconnect
     from dimos.robot.all_blueprints import all_modules
     from experimental.gateway.introspect import blueprint_modules
 
-    solid = blueprint.solidify(choices=dict(picks or {}))
+    # a plain Blueprint has no choices; autoconnect wraps it so both kinds solidify
+    solid = autoconnect(blueprint).solidify(choices=dict(picks or {}))
     return {"modules": blueprint_modules(solid, {path: name for name, path in all_modules.items()})}
 
 
@@ -88,11 +91,9 @@ def to_yaml(tree: dict[str, Any]) -> str:
 
         def generate_anchor(self, node: Any) -> str:
             # anchors named after the module or option they stand for
-            names = [
-                value.value
-                for key, value in node.value
-                if isinstance(node, yaml.MappingNode) and key.value in ("name", "value", "id")
-            ] or ["shared"]
+            pairs = node.value if isinstance(node, yaml.MappingNode) else []
+            names = [value.value for key, value in pairs if key.value in ("name", "value", "id")]
+            names = names or ["shared"]
             anchor, number = str(names[0]), 1
             while anchor in self.used:
                 number += 1
