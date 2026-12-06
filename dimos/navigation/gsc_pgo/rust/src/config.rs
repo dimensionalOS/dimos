@@ -115,13 +115,11 @@ pub const ZIP_JETSON_SCANS: [f64; 3] = [0.0, 5.468e-3, 0.0];
 pub struct DeterministicConfig {
     /// Fast match (search up to the extension): fixed, per keyframe (scan-context lookup), per point, per source point.
     pub fast_match_scans_fixed_overhead: f64,
-    pub fast_match_scans_per_keyframe: f64,
     pub fast_match_scans_per_point: f64,
     pub fast_match_scans_per_source_point: f64,
     /// Worker pool width (threads) of the machine the estimates describe, so holds don't depend on where it runs; 1 = parallel fits charged one after another.
     pub parallel_fit_width: f64,
-    /// Look-alike count (`ClosureSearch::look_alike_seeds`) cost per candidate scored in process (none from the input) and per same-place check.
-    pub look_alike_count_scans_per_candidate: f64,
+    /// Look-alike count (`ClosureSearch::look_alike_seeds`) cost per same-place check.
     pub look_alike_count_scans_per_place_check: f64,
     /// Verification (extension): fixed at start, and per round plus per point of that round's source cloud and target.
     pub verification_scans_fixed_overhead: f64,
@@ -159,13 +157,11 @@ impl Default for DeterministicConfig {
         // R1 Jetson fit (gsc_stable_0.0.3 fast mode, MLS + raytracer load), max over nine maps; solve powers from the Mac fit
         DeterministicConfig {
             fast_match_scans_fixed_overhead: 1.3885433563125162,
-            fast_match_scans_per_keyframe: 1.448251991030438e-07,
             fast_match_scans_per_point: 7.970467536600849e-05,
             fast_match_scans_per_source_point: 0.00019838511484150277,
             // not measured on the Jetson (Mac-only refit): fits charged one after another, as the Jetson fit measured them
             parallel_fit_width: 1.0,
             // not measured on the Jetson (Mac-only refit): no charge, the hold the fast match had before
-            look_alike_count_scans_per_candidate: 0.0,
             look_alike_count_scans_per_place_check: 0.0,
             verification_scans_fixed_overhead: 5.036066465159226,
             verification_scans_per_round: 0.7489339387672495,
@@ -424,10 +420,6 @@ impl Config {
                 self.deterministic_config.fast_match_scans_fixed_overhead,
             ),
             (
-                "fast_match_scans_per_keyframe",
-                self.deterministic_config.fast_match_scans_per_keyframe,
-            ),
-            (
                 "fast_match_scans_per_point",
                 self.deterministic_config.fast_match_scans_per_point,
             ),
@@ -438,11 +430,6 @@ impl Config {
             (
                 "parallel_fit_width",
                 self.deterministic_config.parallel_fit_width,
-            ),
-            (
-                "look_alike_count_scans_per_candidate",
-                self.deterministic_config
-                    .look_alike_count_scans_per_candidate,
             ),
             (
                 "look_alike_count_scans_per_place_check",

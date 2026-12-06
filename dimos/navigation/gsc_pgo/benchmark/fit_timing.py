@@ -33,7 +33,7 @@ not fitted. The largest ratio (no overshoot in the fit runs) has no fixed target
 depends on how many jobs were measured, and a single slow job sets it.
 
 The look-alike count (the fast match's place count, charged once its work is known) gets its shape first: its
-seconds (x the run's scan rate) least-squares fit, non-negative, on its candidates scored and same-place checks
+seconds (x the run's scan rate) least-squares fit, non-negative, on its same-place checks
 (a.json closure_diagnostics), then the same scale rule on its measured / estimated ratios.
 
 Leave-one-recording-out check: each run's overshoots under the fit from the other runs.
@@ -61,12 +61,10 @@ from scipy.optimize import nnls
 GROUPS = {
     "fast_match": [
         "fast_match_scans_fixed_overhead",
-        "fast_match_scans_per_keyframe",
         "fast_match_scans_per_point",
         "fast_match_scans_per_source_point",
     ],
     "look_alike_count": [
-        "look_alike_count_scans_per_candidate",
         "look_alike_count_scans_per_place_check",
     ],
     "verification": [
@@ -122,7 +120,7 @@ def legacy_records(a: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
             COUNT,
             d["look_alike_count_s"] * rate,
             math.nan,
-            {"scored": d["look_alike_scored"], "place_checks": d["look_alike_place_checks"]},
+            {"place_checks": d["look_alike_place_checks"]},
         )
         for d in a["closure_diagnostics"]
         if d.get("look_alike_count_s", 0.0) > 0.0
@@ -212,24 +210,14 @@ def main() -> None:
     runs = load_runs(sources)
     every = [r for recs in runs.values() for r in recs]
 
-    # the count's shape: scans per candidate and per check, non-negative least squares over every count measured
+    # the count's shape: scans per same-place check, non-negative least squares over every count measured
     counts = [r for r in every if r["job"] == COUNT]
-    per_candidate, per_check = (
-        old["look_alike_count_scans_per_candidate"],
-        old["look_alike_count_scans_per_place_check"],
-    )
+    per_check = old["look_alike_count_scans_per_place_check"]
     # a shape is refit only where the records determine it (more of them than its parameters, full rank); else the file's
-    count_rows = np.array(
-        [[r["inputs"]["scored"], r["inputs"]["place_checks"]] for r in counts], float
-    ).reshape(-1, 2)
-    if len(counts) > 2 and np.linalg.matrix_rank(count_rows) == 2:
-        (per_candidate, per_check), _ = nnls(
-            count_rows, np.array([r["measured_scans"] for r in counts])
-        )
-        (
-            old["look_alike_count_scans_per_candidate"],
-            old["look_alike_count_scans_per_place_check"],
-        ) = per_candidate, per_check
+    count_rows = np.array([[r["inputs"]["place_checks"]] for r in counts], float).reshape(-1, 1)
+    if len(counts) > 1 and np.linalg.matrix_rank(count_rows) == 1:
+        (per_check,), _ = nnls(count_rows, np.array([r["measured_scans"] for r in counts]))
+        old["look_alike_count_scans_per_place_check"] = per_check
     # the solve's shape: log of each measured solve with closures on log keyframes, closures, rejected, GNC rounds
     solves = [
         r
@@ -288,7 +276,7 @@ def main() -> None:
     def ratio(r: dict[str, Any]) -> float:
         i = r["inputs"]
         if r["job"] == COUNT:
-            charge = per_candidate * i["scored"] + per_check * i["place_checks"]
+            charge = per_check * i["place_checks"]
         elif r["job"] == "solve" and i.get("closures") and "keyframes" in i:
             charge = solve_estimate(old, i)
         elif r["job"] == "solve" and "keyframes" in i:
@@ -339,9 +327,7 @@ def main() -> None:
         print(
             f"solve shape kept from {used.name}: {len(solves)} solves cannot determine its {SOLVE_SHAPE_PARAMETERS} parameters"
         )
-    print(
-        f"look-alike count shape (scans): {per_candidate:.3e} per candidate, {per_check:.3e} per check, from {len(counts)} counts"
-    )
+    print(f"look-alike count shape (scans): {per_check:.3e} per check, from {len(counts)} counts")
     print()
     print("| LET | runs | jobs | median ratio | largest | scale (fit-run overshoots) |")
     print("|---|---|---|---|---|---|")

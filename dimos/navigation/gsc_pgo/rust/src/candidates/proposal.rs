@@ -81,8 +81,6 @@ impl GscPgo {
         }
 
         // stage 2, similarity discovery: the source's proposal, else the nearest past keyframe by position
-        // the lookup is the source's work, none of GSC's
-        diag.cost_lookup_s = 0.0;
         diag.speed_mps = self.recent_speed();
         diag.scan_index_proposed = self.scans_seen;
         diag.from_scan_context = query.proposal.is_some();

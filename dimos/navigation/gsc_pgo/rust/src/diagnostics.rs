@@ -117,8 +117,7 @@ pub struct ClosureCandidateDiag {
     /// Each look-alike's prior cost from the graph (nats, `place_cost` at its yank), and how many rounds were skipped as negligible.
     pub look_alike_costs: Vec<f64>,
     pub look_alike_skipped: usize,
-    /// Fast-match look-alike count: candidates scored, same-place checks, seconds, deterministic estimate (`look_alike_count_scans_*`).
-    pub look_alike_scored: usize,
+    /// Fast-match look-alike count: same-place checks, seconds, deterministic estimate (`look_alike_count_scans_per_place_check`).
     pub look_alike_place_checks: usize,
     pub look_alike_count_s: f64,
     pub look_alike_count_estimate_scans: f64,
@@ -133,7 +132,6 @@ pub struct ClosureCandidateDiag {
     /// Each fit's structure by memo tag (`Config::fit_structure_diagnostics` on; `connection_fit::fit_structure`).
     pub fit_structures: Vec<(String, crate::closure_check::connection_fit::FitStructure)>,
     /// Search cost in seconds per step (NaN where it did not run), for fitting pre-search cost estimates.
-    pub cost_lookup_s: f64,
     pub cost_begin_s: f64,
     pub cost_submap_s: f64,
     pub cost_icp_s: f64,
@@ -253,7 +251,6 @@ impl ClosureCandidateDiag {
             look_alike_fits: 0,
             look_alike_costs: Vec::new(),
             look_alike_skipped: 0,
-            look_alike_scored: 0,
             look_alike_place_checks: 0,
             look_alike_count_s: 0.0,
             look_alike_count_estimate_scans: 0.0,
@@ -262,7 +259,6 @@ impl ClosureCandidateDiag {
             cloud_agreement_distance2: Vec::new(),
             extension_round_differences: Vec::new(),
             fit_structures: Vec::new(),
-            cost_lookup_s: f64::NAN,
             cost_begin_s: f64::NAN,
             cost_submap_s: f64::NAN,
             cost_icp_s: f64::NAN,
