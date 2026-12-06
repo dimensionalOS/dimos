@@ -9,7 +9,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # The sibling scan_context crate it builds on (a path dependency in Cargo.toml), pinned like any shared code.
-    dimos-scan-context.url = "github:dimensionalOS/dimos/b1a2f21a555a5af511fe7dcb0c41f870814ad1b9?dir=dimos/navigation/scan_context/rust";
+    dimos-scan-context.url = "github:dimensionalOS/dimos/45ec1c0156655ad3b75fa2a7f09d756177b20c2d?dir=dimos/navigation/scan_context/rust";
     dimos-scan-context.inputs.nixpkgs.follows = "nixpkgs";
     dimos-scan-context.inputs.flake-utils.follows = "flake-utils";
     dimos-scan-context.inputs.crate2nix.follows = "crate2nix";

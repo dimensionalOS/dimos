@@ -87,18 +87,18 @@
       },
       "locked": {
         "dir": "dimos/navigation/scan_context/rust",
-        "lastModified": 1796585543,
-        "narHash": "sha256-FfHPJCIR9RHTaFONGLd+PEdenx8Dty68wVVMYw7WWgE=",
+        "lastModified": 1796585165,
+        "narHash": "sha256-0CA+yBN3K/S2fHQFRFiZpiJ3JGCdIJvFt6MwEYdDqwM=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "08b9e0152ac55fcbdd8351b19da7e1edabf8cba9",
+        "rev": "45ec1c0156655ad3b75fa2a7f09d756177b20c2d",
         "type": "github"
       },
       "original": {
         "dir": "dimos/navigation/scan_context/rust",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "b1a2f21a555a5af511fe7dcb0c41f870814ad1b9",
+        "rev": "45ec1c0156655ad3b75fa2a7f09d756177b20c2d",
         "type": "github"
       }
     },
