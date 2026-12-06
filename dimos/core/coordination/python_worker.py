@@ -37,6 +37,7 @@ from dimos.core.coordination.worker_messages import (
     WorkerResponse,
 )
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.core.resource_monitor.gil_probe import GilProbe, GilStats
 from dimos.protocol.encode.cbor import decode, encode
 from dimos.protocol.pubsub.impl.webrtc.providers.spec import shutdown_all_providers
 from dimos.utils.logging_config import setup_logger
@@ -189,9 +190,12 @@ _module_ids = SequentialIds()
 
 
 class PythonWorker:
-    def __init__(self) -> None:
+    def __init__(self, *, gil_probe: bool = False) -> None:
         self._lock = threading.Lock()
         self._modules: dict[int, Actor] = {}
+        # Shared with the worker process, whose GIL probe writes its three stats here.
+        # Not sent through the pipe, which can be busy for minutes during build().
+        self._gil_stats: Any = get_forkserver_context().RawArray("d", 3) if gil_probe else None
         self._process: Any = None
         self._conn: Connection | None = None
         self._worker_id: int = _worker_ids.next()
@@ -205,6 +209,18 @@ class PythonWorker:
     def cpu_requested(self) -> float:
         """The worker's load for placement: the sum of its modules' ``cpu_request``."""
         return sum(cls.cpu_request for cls in self._module_classes())
+
+    @property
+    def module_requests(self) -> dict[str, float]:
+        """The ``cpu_request`` of each module class on this worker."""
+        return {cls.__name__: cls.cpu_request for cls in self._module_classes()}
+
+    @property
+    def gil_stats(self) -> GilStats:
+        """What the worker's GIL probe last measured. All zero without a probe."""
+        if self._gil_stats is None:
+            return GilStats(0.0, 0.0, 0.0)
+        return GilStats(*self._gil_stats)
 
     @property
     def has_exited(self) -> bool:
@@ -251,7 +267,7 @@ class PythonWorker:
 
         self._process = ctx.Process(
             target=_worker_entrypoint,
-            args=(child_conn, self._worker_id),
+            args=(child_conn, self._worker_id, self._gil_stats),
             daemon=True,
         )
         self._process.start()
@@ -390,9 +406,11 @@ class _WorkerState:
     should_stop: bool = False
 
 
-def _worker_entrypoint(conn: Connection, worker_id: int) -> None:
+def _worker_entrypoint(conn: Connection, worker_id: int, gil_stats: Any) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # coordinator handles shutdown
     state = _WorkerState(instances={}, worker_id=worker_id)
+    if gil_stats is not None:
+        GilProbe(gil_stats).start()
 
     try:
         _worker_loop(conn, state)

@@ -15,8 +15,10 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import math
 import os
 import threading
+import time
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from dimos.core.resource import Resource
@@ -30,9 +32,14 @@ from dimos.utils.logging_config import setup_logger
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from dimos.core.resource_monitor.gil_probe import GilStats
     from dimos.core.resource_monitor.logger import ResourceLogger
 
 logger = setup_logger()
+
+# A shared worker whose GIL share stays above this for this long gets a warning.
+_OVERLOAD_SHARE = 0.8
+_OVERLOAD_SECONDS = 10.0
 
 
 @runtime_checkable
@@ -48,6 +55,15 @@ class WorkerInfo(Protocol):
 
     @property
     def dedicated(self) -> bool: ...
+
+    @property
+    def cpu_requested(self) -> float: ...
+
+    @property
+    def module_requests(self) -> dict[str, float]: ...
+
+    @property
+    def gil_stats(self) -> GilStats: ...
 
 
 @runtime_checkable
@@ -75,6 +91,8 @@ class StatsMonitor(Resource):
         self._coordinator_pid = coordinator_pid or os.getpid()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # Worker id -> when its GIL share went over the limit, or inf once warned.
+        self._overloaded_since: dict[int, float] = {}
 
         if resource_logger is not None:
             self._logger = resource_logger
@@ -118,6 +136,8 @@ class StatsMonitor(Resource):
                 children = collect_children_stats(pid)
                 ps_dict = asdict(ps)
                 ps_dict["cpu_percent"] += sum(c.cpu_percent for c in children)
+                gil = w.gil_stats
+                self._warn_if_overloaded(w, gil.share)
                 worker_stats.append(
                     WorkerStats(
                         **ps_dict,
@@ -125,6 +145,10 @@ class StatsMonitor(Resource):
                         modules=w.module_names,
                         dedicated=w.dedicated,
                         children=children,
+                        cpu_requested=w.cpu_requested,
+                        gil_share=gil.share,
+                        gil_wait_p99_ms=gil.wait_p99_ms,
+                        gil_wait_max_ms=gil.wait_max_ms,
                     )
                 )
             else:
@@ -135,7 +159,24 @@ class StatsMonitor(Resource):
                         worker_id=w.worker_id,
                         modules=w.module_names,
                         dedicated=w.dedicated,
+                        cpu_requested=w.cpu_requested,
                     )
                 )
 
         self._logger.log_stats(coordinator, worker_stats)
+
+    def _warn_if_overloaded(self, worker: WorkerInfo, gil_share: float) -> None:
+        """Warn once each time a shared worker's interpreter stays too busy for its modules."""
+        if worker.dedicated or gil_share <= _OVERLOAD_SHARE:
+            self._overloaded_since.pop(worker.worker_id, None)
+            return
+        now = time.monotonic()
+        if now - self._overloaded_since.setdefault(worker.worker_id, now) >= _OVERLOAD_SECONDS:
+            self._overloaded_since[worker.worker_id] = math.inf
+            logger.warning(
+                "A shared worker is overloaded: its modules wait for each other. "
+                "Raise the cpu_request of the busy module, or give it a dedicated worker.",
+                worker_id=worker.worker_id,
+                gil_share=round(gil_share, 2),
+                cpu_requests=worker.module_requests,
+            )

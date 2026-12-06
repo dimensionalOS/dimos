@@ -121,6 +121,14 @@ def _fmt_io(v: float) -> str:
     return f"{v / 1048576:.0f} MB"
 
 
+def _fmt_share(v: float) -> str:
+    return f"{v:.2f}"
+
+
+def _fmt_ms(v: float) -> str:
+    return f"{v:.0f} ms"
+
+
 def _cpu_metric(line: Text, cpu: float, stale: bool, cpu_hist: deque[float] | None = None) -> None:
     """Append a CPU label + value + sparkline/bar to an existing Text line."""
     dim = "#606060"
@@ -152,7 +160,16 @@ _LINE2: list[tuple[str, str, Callable[[float], str]]] = [
 # IO r/w is a compound field handled specially in _make_lines
 _IO_KEYS = ("io_read_bytes", "io_write_bytes")
 
-_ALL_KEYS = {key for _, key, _ in _LINE1 + _LINE2} | set(_IO_KEYS) | {"rss"}
+# Only workers have this line: the share of time the worker's GIL is held, the sum of
+# its modules' cpu_request to compare it with, and how long a thread waits for the GIL.
+_GIL_LINE: list[tuple[str, str, Callable[[float], str]]] = [
+    ("GIL", "gil_share", _fmt_share),
+    ("Req", "cpu_requested", _fmt_share),
+    ("GIL wait p99", "gil_wait_p99_ms", _fmt_ms),
+    ("max", "gil_wait_max_ms", _fmt_ms),
+]
+
+_ALL_KEYS = {key for _, key, _ in _LINE1 + _LINE2 + _GIL_LINE} | set(_IO_KEYS) | {"rss"}
 
 LOGGED_METRICS = (
     "cpu_percent",
@@ -166,6 +183,7 @@ LOGGED_METRICS = (
     "cpu_time_iowait",
     "io_read_bytes",
     "io_write_bytes",
+    *(key for _, key, _ in _GIL_LINE),
 )
 
 
@@ -439,7 +457,20 @@ class ResourceSpyApp(App[None]):
         line2.append("/", style=label2_style)
         line2.append(_fmt_io(io_w), style=dim if stale else _rel_style(io_w, lo_w, hi_w))
 
-        return [line1, line2]
+        if "gil_share" not in d:
+            return [line1, line2]
+
+        line3 = Text()
+        for idx, (label, key, fmt) in enumerate(_GIL_LINE):
+            val = d.get(key, 0)
+            # The share is colored like CPU, on its own scale. The rest compare the workers.
+            heat = _heat(min(val, 1.0)) if key == "gil_share" else _rel_style(val, *ranges[key])
+            if idx > 0:
+                line3.append(sep, style=sep_style)
+            line3.append(f"{label} ", style=label2_style)
+            line3.append(fmt(val), style=dim if stale else heat)
+
+        return [line1, line2, line3]
 
 
 _PREVIEW_DATA: dict[str, Any] = {
@@ -474,6 +505,10 @@ _PREVIEW_DATA: dict[str, Any] = {
             "io_read_bytes": 47_185_920,
             "io_write_bytes": 12_582_912,
             "pid": 1235,
+            "cpu_requested": 0.2,
+            "gil_share": 0.31,
+            "gil_wait_p99_ms": 5.1,
+            "gil_wait_max_ms": 19.0,
         },
         {
             "worker_id": 1,
@@ -492,6 +527,10 @@ _PREVIEW_DATA: dict[str, Any] = {
             "io_read_bytes": 1_073_741_824,
             "io_write_bytes": 536_870_912,
             "pid": 1236,
+            "cpu_requested": 0.1,
+            "gil_share": 0.84,
+            "gil_wait_p99_ms": 5.3,
+            "gil_wait_max_ms": 7.2,
         },
     ],
 }

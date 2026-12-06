@@ -403,6 +403,7 @@ def test_collect_stats(create_worker_manager):
     for s in stats:
         assert s.alive is True
         assert s.pid > 0
+        assert s.cpu_requested == pytest.approx(0.1)
         assert s.pss >= 0
         assert s.num_threads >= 1
         assert s.num_fds >= 0
@@ -416,6 +417,23 @@ def test_collect_stats(create_worker_manager):
 
     module1.stop()
     module2.stop()
+
+
+def test_gil_probe_reports_to_the_parent_through_shared_memory():
+    worker = PythonWorker(gil_probe=True)
+    worker.start_process()
+    try:
+        deadline = time.monotonic() + 10
+        while worker.gil_stats.wait_max_ms == 0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        # Even an idle interpreter wakes up a little late, so the probe has written.
+        assert worker.gil_stats.wait_max_ms > 0
+    finally:
+        worker.shutdown()
+
+
+def test_worker_without_a_gil_probe_reports_zeros():
+    assert PythonWorker().gil_stats == (0.0, 0.0, 0.0)
 
 
 def test_worker_pool_modules_share_workers(create_worker_manager):

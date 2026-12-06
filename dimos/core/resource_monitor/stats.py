@@ -168,3 +168,9 @@ class WorkerStats(ProcessStats):
     modules: list[str] = field(default_factory=list)
     dedicated: bool = False
     children: list[ChildProcessStats] = field(default_factory=list)
+    # The sum of the modules' cpu_request, to compare with the measured gil_share.
+    cpu_requested: float = 0.0
+    # From the worker's GIL probe (see gil_probe.py), over its last few seconds.
+    gil_share: float = 0.0
+    gil_wait_p99_ms: float = 0.0
+    gil_wait_max_ms: float = 0.0

@@ -227,7 +227,8 @@ class WorkerManagerPython:
         ]
 
     def _start_worker(self, *, dedicated: bool = False) -> PythonWorker:
-        worker = PythonWorker()
+        # The probe is only worth its thread when the monitor reads it.
+        worker = PythonWorker(gil_probe=self._stats_monitor is not None)
         worker.dedicated = dedicated
         worker.start_process()
         self._workers.append(worker)
