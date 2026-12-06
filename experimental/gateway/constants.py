@@ -85,3 +85,6 @@ ACCOUNT_CACHE_S = 20.0
 # cloud account: reading the login touches the OS keyring, which can stall; past this the request
 # answers with an error instead of never answering at all
 ACCOUNT_TIMEOUT_S = 15.0
+
+# choices: up to this many options show side by side as buttons, more in a dropdown (annotations.yaml can say either)
+MOST_BUTTONS = 4

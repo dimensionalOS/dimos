@@ -124,17 +124,15 @@ go2_dds_choices = (
                         default="pointlio",
                         choices={
                             # go2-nav's stack: its GO2DDS replaces the one above, odometry and lidar renamed out of Point-LIO's way
-                            "pointlio": _go2_nav_stack,
+                            "pointlio": _go2_nav_stack.global_config(n_workers=_GO2_NAV_WORKERS),
                             # the Go2's built-in odometry and head L1 lidar, no extra sensor
                             "go2": autoconnect(
                                 _go2_nav, GO2DDS.blueprint(**JETSON, obstacle_avoidance=False)
                             ),
                         },
                     )
-                )
-                # keys go through MovementManager, which hands cmd_vel to nav or the keyboard
-                .remappings([(KeyboardTeleop, "cmd_vel", "tele_cmd_vel")])
-                .global_config(n_workers=_GO2_NAV_WORKERS),
+                    # keys go through MovementManager, which hands cmd_vel to nav or the keyboard
+                ).remappings([(KeyboardTeleop, "cmd_vel", "tele_cmd_vel")]),
             },
         ),
     )

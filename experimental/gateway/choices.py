@@ -22,26 +22,25 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from experimental.gateway import constants
+
 # how a choice shows: inferred from its options (display_for), annotations.yaml may say another
 DISPLAYS = ("checkbox", "buttons", "dropdown")
 # options that read as a yes/no switch
 SWITCHES = ({"off", "on"}, {"false", "true"})
-# up to this many options show side by side as buttons, more in a dropdown
-MOST_BUTTONS = 4
 
 
 class ChoicesError(ValueError):
     """A pick names no active choice, or an option the choice doesn't have, or a required choice is left out."""
 
 
-def _kinds() -> tuple[Any, Any, Any]:
+def _kinds() -> tuple[Any, Any]:
     # a checkout from before blueprint choices has Blueprint only
     from dimos.core.coordination import blueprints
 
     return (
         blueprints.Blueprint,
         getattr(blueprints, "ChoiceAtom", None),
-        getattr(blueprints, "MetaBlueprint", None),
     )
 
 
@@ -66,7 +65,7 @@ def _parts(
     fragment: Any, registry_names: Mapping[str, str]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """A fragment's own modules (outside any choice) and its choices, in the order they're composed."""
-    blueprint_kind, choice_kind, _ = _kinds()
+    blueprint_kind, choice_kind = _kinds()
     if isinstance(fragment, blueprint_kind):
         return [_module(atom, registry_names) for atom in fragment.blueprints], []
     if choice_kind is not None and isinstance(fragment, choice_kind):
@@ -85,7 +84,7 @@ def display_for(values: list[str]) -> str:
     """checkbox for exactly off/on (or false/true), buttons for a few options, a dropdown for more."""
     if {value.lower() for value in values} in SWITCHES and len(values) == 2:
         return "checkbox"
-    return "buttons" if len(values) <= MOST_BUTTONS else "dropdown"
+    return "buttons" if len(values) <= constants.MOST_BUTTONS else "dropdown"
 
 
 def _choice(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
@@ -108,7 +107,7 @@ def _choice(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
 
 def every_atom(fragment: Any) -> Iterator[Any]:
     """Every BlueprintAtom in the fragment, under every option of every choice."""
-    blueprint_kind, choice_kind, _ = _kinds()
+    blueprint_kind, choice_kind = _kinds()
     if isinstance(fragment, blueprint_kind):
         yield from fragment.blueprints
     elif choice_kind is not None and isinstance(fragment, choice_kind):
