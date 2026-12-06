@@ -47,7 +47,7 @@ class TestPrDescription(unittest.TestCase):
         for fake_cla in ("- [x] I ran tests.", f"<!-- {CLA} -->", f"```md\n{CLA}\n```"):
             with self.subTest(fake_cla=fake_cla):
                 self.assertEqual(len(check_description(empty.replace(CLA, fake_cla))), 3)
-        self.assertEqual(len(check_description(f"~~~~md\n{VALID}\n~~~~")), 3)
+        self.assertEqual(len(check_description(f"~~~~md\n{VALID}\n~~~~")), 4)
 
     def test_require_ticket(self) -> None:
         for ticket in (
@@ -66,6 +66,7 @@ class TestPrDescription(unittest.TestCase):
             "Fixes DIM-XXX",
             "Prefixes DIM-1",
             "<!-- Fixes DIM-1 -->",
+            "```\nFixes DIM-1\n```",
         ):
             with self.subTest(ticket=ticket):
                 self.assertEqual(len(check_description(VALID.replace("Fixes DIM-42", ticket))), 1)

@@ -46,6 +46,7 @@ def check_description(body: str) -> list[str]:
     section = ""
     fence = ""
     checked_cla = False
+    linked_ticket = False
     for line in body.splitlines():
         if fence:
             if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}[ \t]*", line):
@@ -61,6 +62,8 @@ def check_description(body: str) -> list[str]:
         elif checkbox := CLA.fullmatch(line):
             checked_cla |= checkbox[1].lower() == "x"
             continue
+        elif TICKET.search(line):
+            linked_ticket = True
         sections[section].append(line)
 
     for required in ("Why do we need this?", "What is this feature?"):
@@ -73,7 +76,7 @@ def check_description(body: str) -> list[str]:
             'Remove pytest commands from "## How to manually run this". '
             "Give manual verification steps or leave the section empty."
         )
-    if not TICKET.search("\n".join(line for lines in sections.values() for line in lines)):
+    if not linked_ticket:
         errors.append(
             'Link the ticket with "Fixes DIM-123" or "Closes DIM-123" '
             '("Fixes #123" for a GitHub issue).'
