@@ -65,9 +65,14 @@ impl Worker {
         };
         self.publish(&self.premap_keyframe_count, &count, "premap_keyframe_count");
         for (time, cloud) in &clouds {
-            let nsec = ((time.fract() * 1e9) as u32).min(999_999_999);
+            let stamp = std::time::Duration::from_secs_f64(time.max(0.0));
             let points = cloud.as_deref().map_or(&[][..], |c| &c[..]);
-            let msg = build_xyz_cloud(points, time.floor() as i32, nsec, body_frame);
+            let msg = build_xyz_cloud(
+                points,
+                stamp.as_secs() as i32,
+                stamp.subsec_nanos(),
+                body_frame,
+            );
             self.publish(&self.premap_keyframe_cloud, &msg, "premap_keyframe_cloud");
         }
     }

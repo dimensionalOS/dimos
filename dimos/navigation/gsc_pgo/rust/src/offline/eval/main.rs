@@ -196,8 +196,7 @@ fn run() -> Result<(), String> {
     let event_thresholds = (pgo_config.event_min_shift_m, pgo_config.event_min_turn_rad);
     let deterministic = pgo_config.deterministic();
     let mut pgo = GscPgo::new(pgo_config);
-    // the premap's place-recognition clouds for `scan-context-offline --premap-keyframes`: beside the keyframe clouds, and
-    // for the streamed module
+    // the premap's place-recognition clouds for `scan-context-offline --premap-keyframes`
     let mut premap_keyframes = Vec::new();
     if let Some(premap) = premap {
         pgo.load_premap(premap);

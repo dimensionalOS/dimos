@@ -101,8 +101,7 @@ impl ClosureSearch {
         let (places, checks) = self.count_places(cap, diag.source_id, sums);
         diag.look_alike_places = places.len().max(1);
         let seeds = self.seeds_of(diag.source_id, &places, sums);
-        // the count's own LET charge, once its work is known (the fast match's hold grows by it before the job lands); the walk
-        // itself is the source's work
+        // the count's own LET charge, once its work is known (the fast match's hold grows by it before the job lands)
         diag.look_alike_walk_short = self.look_alikes.short_of(cap);
         diag.look_alike_place_checks = checks;
         let config = &self.config.deterministic_config;
@@ -185,8 +184,7 @@ impl ClosureSearch {
     }
 }
 
-/// How many of a source's ranked look-alikes a count reads at `pressure`: top_k / (1 - pressure) are needed to meet top_k that
-/// are not the query's own place (the scan_context module walks as deep at the pressure it last heard).
+/// Look-alike ranks a count reads at `pressure`: top_k / (1 - pressure) meet top_k that are not the query's own place.
 pub(crate) fn look_alike_cap(top_k: usize, pressure: f64) -> usize {
     (top_k as f64 / (1.0 - pressure))
         .ceil()

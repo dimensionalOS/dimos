@@ -73,8 +73,7 @@ pub(crate) struct Args {
     pub(crate) keyframe_clouds: Option<PathBuf>,
     /// `--closure-candidates <path>`: the closure candidates GSC takes, a `scan-context-offline` file (none: GSC gets no candidates).
     pub(crate) closure_candidates: Option<PathBuf>,
-    /// `--scan-context <scan-context-offline>`: run it as the scan_context module in lockstep (`--stream`): each keyframe's
-    /// cloud in, its candidates back before GSC proposes, as deep as GSC's pressure then asks.
+    /// `--scan-context <scan-context-offline>`: run it `--stream` as the scan_context module, in lockstep with each keyframe.
     pub(crate) scan_context: Option<PathBuf>,
     /// `--neighbour-fits`: also write every keyframe's fit onto the one before it (diagnostics) to neighbour_fits.jsonl.
     pub(crate) neighbour_fits: bool,

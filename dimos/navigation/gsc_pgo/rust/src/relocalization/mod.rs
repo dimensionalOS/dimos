@@ -193,8 +193,7 @@ impl GscPgo {
         }
         self.relocalization = Some(Relocalization::new(premap));
     }
-    /// Each premap keyframe's data time and place-recognition cloud (body frame, aggregated as live keyframes are), for the
-    /// scan_context module to index; none without a premap.
+    /// Each premap keyframe's data time and place-recognition cloud (body frame, aggregated), for the scan_context module.
     pub fn premap_place_recognition_clouds(&self) -> Vec<(f64, Option<Arc<PointCloud>>)> {
         let Some(relocalization) = &self.relocalization else {
             return Vec::new();
