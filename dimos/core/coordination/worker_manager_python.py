@@ -14,11 +14,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from dimos.core.coordination.python_worker import PythonWorker
+from dimos.core.coordination.worker_placement import place_modules, usable_cores
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import ModuleBase, ModuleSpec
 from dimos.core.resource_monitor.logger import RESOURCE_STATS_TOPIC
@@ -39,6 +40,8 @@ class WorkerManagerPython:
         self._cfg = g
         # Each coordinator owns its worker pool, including dynamically loaded modules.
         self._module_rpc_namespace = module_rpc_namespace or f"runs/{uuid4().hex}/modules"
+        # 0 sizes the pool from the modules' cpu_request. A positive number fixes the number
+        # of shared workers. Read once, so a blueprint loaded later cannot change the mode.
         self._n_workers = g.n_workers
         self._workers: list[PythonWorker] = []
         self._closed = False
@@ -49,31 +52,13 @@ class WorkerManagerPython:
         if self._started:
             return
         self._started = True
-        for _ in range(self._n_workers):
-            worker = PythonWorker()
-            worker.start_process()
-            self._workers.append(worker)
-        logger.info("Worker pool started.", n_workers=self._n_workers)
-
+        # No workers yet: each one starts with the first module placed on it.
         if self._cfg.dtop:
             from dimos.core.resource_monitor.monitor import StatsMonitor
 
             self._stats_monitor = StatsMonitor(self)
             self._stats_monitor.start()
             logger.info("Resource monitor started", topic=RESOURCE_STATS_TOPIC)
-
-    def add_workers(self, n: int) -> None:
-        """Spawn *n* additional worker processes into the pool."""
-        if self._closed:
-            raise RuntimeError("WorkerManager is closed")
-        if not self._started:
-            raise RuntimeError("WorkerManager not started; call start() first")
-        for _ in range(n):
-            worker = PythonWorker()
-            worker.start_process()
-            self._workers.append(worker)
-        self._n_workers += n
-        logger.info("Added workers to pool.", added=n, total=self._n_workers)
 
     def deploy(
         self,
@@ -87,9 +72,8 @@ class WorkerManagerPython:
         if not self._started:
             self.start()
 
-        self._ensure_capacity_for_dedicated([(module_class, global_config, kwargs)])
-        worker = self._select_worker(dedicated=module_class.dedicated_worker)
-        return self._deploy_on(worker, (module_class, global_config, kwargs))
+        (worker,) = self._place([module_class])
+        return self._deploy_one(worker, (module_class, global_config, kwargs))
 
     def deploy_fresh(
         self,
@@ -108,13 +92,16 @@ class WorkerManagerPython:
         if not self._started:
             self.start()
 
-        worker = PythonWorker()
-        worker.start_process()
-        self._workers.append(worker)
-        self._n_workers += 1
-        if module_class.dedicated_worker:
-            worker.dedicated = True
-        return self._deploy_on(worker, (module_class, global_config, kwargs))
+        worker = self._start_worker(dedicated=module_class.dedicated_worker)
+        return self._deploy_one(worker, (module_class, global_config, kwargs))
+
+    def _deploy_one(self, worker: PythonWorker, spec: ModuleSpec) -> RPCClient:
+        """Deploy outside a batch. A worker started for a module that fails to deploy is stopped."""
+        try:
+            return self._deploy_on(worker, spec)
+        except BaseException:
+            self._stop_if_empty(worker)
+            raise
 
     def _deploy_on(self, worker: PythonWorker, spec: ModuleSpec) -> RPCClient:
         module_class, global_config, kwargs = spec
@@ -143,11 +130,12 @@ class WorkerManagerPython:
             raise ValueError(f"No worker holds module_id={module_id}")
 
         target.undeploy_module(module_id)
+        self._stop_if_empty(target)
 
-        if not target._modules:
-            target.shutdown()
-            self._workers.remove(target)
-            self._n_workers = max(0, self._n_workers - 1)
+    def _stop_if_empty(self, worker: PythonWorker) -> None:
+        if worker.module_count == 0:
+            worker.shutdown()
+            self._workers.remove(worker)
 
     def deploy_parallel(self, specs: Iterable[ModuleSpec]) -> list[ModuleProxyProtocol]:
         if self._closed:
@@ -160,36 +148,19 @@ class WorkerManagerPython:
         if not self._started:
             self.start()
 
-        self._ensure_capacity_for_dedicated(specs)
-
-        # Pre-assign workers sequentially (so least-loaded accounting is
-        # correct), then deploy concurrently via threads. The per-worker lock
-        # serializes deploys that land on the same worker process.
-        # Process dedicated specs first so they claim empty workers before
-        # non-dedicated specs land on them; preserve input order in output.
-        workers_by_index: dict[int, PythonWorker] = {}
-        order = sorted(range(len(specs)), key=lambda i: not specs[i][0].dedicated_worker)
-        for i in order:
-            module_class, _, _ = specs[i]
-            worker = self._select_worker(dedicated=module_class.dedicated_worker)
-            worker.reserve_slot()
-            workers_by_index[i] = worker
-
-        assignments = [(workers_by_index[i], specs[i]) for i in range(len(specs))]
-
         def _deploy(item: tuple[PythonWorker, ModuleSpec]) -> ModuleProxyProtocol:
             return self._deploy_on(*item)
 
         try:
-            return safe_thread_map(assignments, _deploy)
+            # Place the whole batch first, then deploy concurrently via threads. The
+            # per-worker lock serializes deploys that land on the same worker process.
+            workers = self._place([spec[0] for spec in specs])
+            return safe_thread_map(list(zip(workers, specs, strict=True)), _deploy)
         except:
             self.stop()
             raise
 
     def health_check(self) -> bool:
-        if len(self._workers) == 0:
-            logger.error("health_check: no workers found")
-            return False
         for w in self._workers:
             if w.pid is None:
                 logger.error("health_check: worker died", worker_id=w.worker_id)
@@ -226,42 +197,39 @@ class WorkerManagerPython:
 
         logger.info("All workers shut down")
 
-    def _select_worker(self, dedicated: bool = False) -> PythonWorker:
-        """Pick a worker for a new module and mark it dedicated if needed."""
-        if dedicated:
-            for w in self._workers:
-                if not w.dedicated and w.module_count == 0:
-                    w.dedicated = True
-                    return w
-            self.add_workers(1)
-            w = self._workers[-1]
-            w.dedicated = True
-            return w
+    def _place(self, module_classes: Sequence[type[ModuleBase]]) -> list[PythonWorker]:
+        """Pick the worker of each module, starting the workers that are missing.
 
-        candidates = [w for w in self._workers if not w.dedicated]
-        if not candidates:
-            self.add_workers(1)
-            return self._workers[-1]
-        return min(candidates, key=lambda w: w.module_count)
-
-    def _ensure_capacity_for_dedicated(self, specs: Iterable[ModuleSpec]) -> None:
-        """Grow the pool so non-dedicated workers >= dedicated workers.
-
-        If the total number of dedicated modules (already deployed + about to be)
-        exceeds half the worker pool, scale up to `2 * total_dedicated` workers.
+        A dedicated module gets a new worker of its own. The others share workers
+        by ``cpu_request`` (see ``place_modules``).
         """
-        new_dedicated = sum(1 for spec in specs if spec[0].dedicated_worker)
-        already_dedicated = sum(1 for w in self._workers if w.dedicated)
-        total_dedicated = already_dedicated + new_dedicated
-        if total_dedicated == 0:
-            return
-        total_workers = len(self._workers)
-        if total_dedicated * 2 > total_workers:
-            n_to_add = total_dedicated * 2 - total_workers
-            logger.info(
-                "Auto-scaling worker pool for dedicated modules.",
-                dedicated=total_dedicated,
-                before=total_workers,
-                added=n_to_add,
+        shared_workers = [w for w in self._workers if not w.dedicated]
+        cores = usable_cores()
+        placement = place_modules(
+            [cls.cpu_request for cls in module_classes if not cls.dedicated_worker],
+            [w.cpu_requested for w in shared_workers],
+            n_workers=self._n_workers,
+            max_workers=cores,
+        )
+        if placement.overcommitted:
+            logger.warning(
+                "The machine is overcommitted: the modules request more shared workers "
+                "than it has usable cores, so some workers are over the budget.",
+                usable_cores=cores,
             )
-            self.add_workers(n_to_add)
+        shared_workers += [self._start_worker() for _ in range(placement.n_new)]
+        shared = iter(placement.workers)
+        return [
+            self._start_worker(dedicated=True)
+            if cls.dedicated_worker
+            else shared_workers[next(shared)]
+            for cls in module_classes
+        ]
+
+    def _start_worker(self, *, dedicated: bool = False) -> PythonWorker:
+        worker = PythonWorker()
+        worker.dedicated = dedicated
+        worker.start_process()
+        self._workers.append(worker)
+        logger.info("Started worker.", worker_id=worker.worker_id, dedicated=dedicated)
+        return worker

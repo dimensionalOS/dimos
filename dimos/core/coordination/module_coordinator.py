@@ -563,8 +563,9 @@ class ModuleCoordinator(Resource):
         """Load a blueprint into an already-running coordinator.
 
         Deploys, wires, builds and starts the modules described by *blueprint*.
-        Workers are added automatically based on the blueprint's ``n_workers``
-        global-config override (additive). ``parsed_config``, when provided,
+        The modules go to workers that have room, and new workers start when the
+        room runs out. The blueprint's ``n_workers`` is ignored: the coordinator
+        keeps the mode it was created with. ``parsed_config``, when provided,
         must have been produced for this exact blueprint.
         """
         if not self._started:
@@ -589,14 +590,6 @@ class ModuleCoordinator(Resource):
             self._serve_coordinator_rpc = self._global_config.serve_coordinator_rpc
         _validate_module_configs(blueprint, module_kwargs, self._global_config)
         transports = _materialize_transports(blueprint, transport_overrides)
-
-        # Scale worker pool.
-        n_extra = int(blueprint.global_config_overrides.get("n_workers", 0))
-        python_wm = cast("WorkerManagerPython", self._managers["python"])
-        if n_extra:
-            python_wm.add_workers(n_extra)
-        if not python_wm.workers and blueprint.active_blueprints:
-            python_wm.add_workers(1)
 
         _run_configurators(blueprint)
         _check_requirements(blueprint)

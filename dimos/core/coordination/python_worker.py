@@ -192,7 +192,6 @@ class PythonWorker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._modules: dict[int, Actor] = {}
-        self._reserved: int = 0
         self._process: Any = None
         self._conn: Connection | None = None
         self._worker_id: int = _worker_ids.next()
@@ -200,7 +199,12 @@ class PythonWorker:
 
     @property
     def module_count(self) -> int:
-        return len(self._modules) + self._reserved
+        return len(self._modules)
+
+    @property
+    def cpu_requested(self) -> float:
+        """The worker's load for placement: the sum of its modules' ``cpu_request``."""
+        return sum(cls.cpu_request for cls in self._module_classes())
 
     @property
     def has_exited(self) -> bool:
@@ -228,17 +232,17 @@ class PythonWorker:
 
     @property
     def module_names(self) -> list[str]:
-        names = []
-        for actor in self._modules.values():
+        return [cls.__name__ for cls in self._module_classes()]
+
+    def _module_classes(self) -> list[type[ModuleBase]]:
+        classes = []
+        # A copy, because the stats monitor reads this on its thread while deploys add modules.
+        for actor in list(self._modules.values()):
             # Parent-side actors always carry their class; only copies that crossed a
             # process boundary drop it.
             assert actor._cls is not None
-            names.append(actor._cls.__name__)
-        return names
-
-    def reserve_slot(self) -> None:
-        """Reserve a slot so _select_worker() sees the pending load."""
-        self._reserved += 1
+            classes.append(actor._cls)
+        return classes
 
     def start_process(self) -> None:
         ctx = get_forkserver_context()
@@ -267,29 +271,26 @@ class PythonWorker:
         module_id = _module_ids.next()
 
         request = DeployModuleRequest(module_id=module_id, module_class=module_class, kwargs=kwargs)
-        try:
-            payload = encode(request)
-            with self._lock:
-                self._conn.send_bytes(payload)
-                reply = self._conn.recv_bytes()
-            response: WorkerResponse = decode(reply)
+        payload = encode(request)
+        with self._lock:
+            self._conn.send_bytes(payload)
+            reply = self._conn.recv_bytes()
+        response: WorkerResponse = decode(reply)
 
-            if response.error:
-                raise RuntimeError(f"Failed to deploy module: {response.error}")
+        if response.error:
+            raise RuntimeError(f"Failed to deploy module: {response.error}")
 
-            actor = Actor(self._conn, module_class, self._worker_id, module_id, self._lock)
-            actor.set_ref(actor).result()
+        actor = Actor(self._conn, module_class, self._worker_id, module_id, self._lock)
+        actor.set_ref(actor).result()
 
-            self._modules[module_id] = actor
-            logger.info(
-                "Deployed module.",
-                module=module_class.__name__,
-                worker_id=self._worker_id,
-                module_id=module_id,
-            )
-            return actor
-        finally:
-            self._reserved = max(0, self._reserved - 1)
+        self._modules[module_id] = actor
+        logger.info(
+            "Deployed module.",
+            module=module_class.__name__,
+            worker_id=self._worker_id,
+            module_id=module_id,
+        )
+        return actor
 
     def undeploy_module(self, module_id: int) -> None:
         """Stop and remove a single module from the worker process."""
@@ -363,7 +364,6 @@ class PythonWorker:
             self._process.close()
             self._process = None
         self._modules.clear()
-        self._reserved = 0
 
 
 def _suppress_console_output() -> None:

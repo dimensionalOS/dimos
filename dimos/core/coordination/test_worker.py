@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from pytest_mock import MockerFixture
+from structlog.testing import capture_logs
 
 from dimos.agents.annotation import skill
 from dimos.core.coordination.python_worker import (
@@ -121,6 +122,11 @@ class AnotherHeavyModule(Module):
     @rpc
     def start(self) -> None:
         pass
+
+
+class BrokenModule(Module):
+    def __init__(self, **kwargs) -> None:
+        raise RuntimeError("cannot construct")
 
 
 @pytest.fixture
@@ -466,17 +472,84 @@ def test_health_check_alive_workers(manager_and_modules):
     assert manager.health_check() is True
 
 
-def test_add_workers_grows_pool(manager_and_modules):
-    manager, modules = manager_and_modules(n_workers=1)
-    manager.add_workers(2)
+@pytest.mark.parametrize("n_workers", [0, 2], ids=["automatic", "manual"])
+def test_no_worker_starts_before_the_first_deploy(manager_and_modules, n_workers):
+    manager, modules = manager_and_modules(n_workers=n_workers)
 
-    assert len(manager._workers) == 3
+    assert manager.workers == []
+    assert manager.health_check() is True
 
-    # Deploy on the expanded pool and verify it works
     module = manager.deploy(SimpleModule, global_config, {})
     modules.append(module)
-    module.start()
+
+    assert len(manager.workers) == 1
     assert module.increment() == 1
+
+
+def _deploy_simple_modules(manager, modules, count):
+    names = [f"simple{len(modules) + i}" for i in range(count)]
+    specs = [(SimpleModule, global_config, {"instance_name": name}) for name in names]
+    modules.extend(manager.deploy_parallel(specs))
+
+
+def test_automatic_mode_sizes_the_pool_from_the_requests(manager_and_modules):
+    manager, modules = manager_and_modules(n_workers=0)
+
+    # Six default requests of 0.1 need two workers under the budget of 0.5.
+    _deploy_simple_modules(manager, modules, 6)
+    assert [w.module_count for w in manager.workers] == [3, 3]
+    assert [w.cpu_requested for w in manager.workers] == pytest.approx([0.3, 0.3])
+
+    # Four more fit in the free room, an eleventh module does not.
+    _deploy_simple_modules(manager, modules, 4)
+    assert [w.module_count for w in manager.workers] == [5, 5]
+    _deploy_simple_modules(manager, modules, 1)
+    assert [w.module_count for w in manager.workers] == [5, 5, 1]
+
+
+def test_automatic_mode_warns_when_the_cores_run_out(manager_and_modules, mocker):
+    mocker.patch("dimos.core.coordination.worker_manager_python.usable_cores", return_value=1)
+    manager, modules = manager_and_modules(n_workers=0)
+
+    with capture_logs() as logs:
+        _deploy_simple_modules(manager, modules, 6)
+
+    assert [w.module_count for w in manager.workers] == [6]
+    warnings = [entry for entry in logs if entry["log_level"] == "warning"]
+    assert [entry["usable_cores"] for entry in warnings] == [1]
+    assert "overcommitted" in warnings[0]["event"]
+
+
+def test_undeploying_the_last_module_stops_the_worker(manager_and_modules):
+    manager, _ = manager_and_modules(n_workers=0)
+    first = manager.deploy(SimpleModule, global_config, {})
+    second = manager.deploy(AnotherModule, global_config, {})
+    (worker,) = manager.workers
+
+    manager.undeploy(first)
+    first.stop_rpc_client()
+    assert manager.workers == [worker]
+    assert worker.cpu_requested == pytest.approx(0.1)
+
+    manager.undeploy(second)
+    second.stop_rpc_client()
+    assert manager.workers == []
+    assert worker.pid is None
+
+
+@pytest.mark.parametrize("deployment", ["deploy", "deploy_fresh"])
+def test_a_failed_deploy_stops_the_worker_started_for_it(manager_and_modules, deployment):
+    manager, modules = manager_and_modules(n_workers=0)
+
+    with pytest.raises(RuntimeError, match="cannot construct"):
+        getattr(manager, deployment)(BrokenModule, global_config, {})
+    assert manager.workers == []
+
+    # A worker that already runs a module survives a failed deploy on it.
+    modules.append(manager.deploy(SimpleModule, global_config, {}))
+    with pytest.raises(RuntimeError, match="cannot construct"):
+        manager.deploy(BrokenModule, global_config, {})
+    assert [w.module_names for w in manager.workers] == [["SimpleModule"]]
 
 
 def test_load_balancing_distributes_modules(manager_and_modules):
@@ -493,7 +566,8 @@ def test_load_balancing_distributes_modules(manager_and_modules):
 
 
 def test_dedicated_worker_gets_own_process(manager_and_modules):
-    manager, modules = manager_and_modules(n_workers=2)
+    # n_workers counts shared workers only. The dedicated one comes on top.
+    manager, modules = manager_and_modules(n_workers=1)
 
     heavy = manager.deploy(HeavyModule, global_config, {})
     modules.append(heavy)
@@ -510,20 +584,30 @@ def test_dedicated_worker_gets_own_process(manager_and_modules):
     assert sum(1 for w in manager._workers if w.dedicated) == 1
 
 
-def test_dedicated_workers_trigger_autoscale(manager_and_modules):
-    manager, modules = manager_and_modules(n_workers=2)
+@pytest.mark.parametrize("n_workers", [0, 2], ids=["automatic", "manual"])
+def test_dedicated_modules_start_no_shared_workers(manager_and_modules, n_workers):
+    manager, modules = manager_and_modules(n_workers=n_workers)
 
-    heavy1 = manager.deploy(HeavyModule, global_config, {})
-    modules.append(heavy1)
-    heavy1.start()
-    heavy2 = manager.deploy(AnotherHeavyModule, global_config, {})
-    modules.append(heavy2)
-    heavy2.start()
+    modules.extend(
+        manager.deploy_parallel(
+            [
+                (HeavyModule, global_config, {}),
+                (SimpleModule, global_config, {}),
+                (AnotherHeavyModule, global_config, {}),
+            ]
+        )
+    )
 
-    # 2 dedicated modules require >= 4 total workers so non-dedicated workers
-    # at least match the dedicated count.
-    assert len(manager._workers) == 4
-    assert sum(1 for w in manager._workers if w.dedicated) == 2
+    assert sorted(w.module_names for w in manager.workers) == [
+        ["AnotherHeavyModule"],
+        ["HeavyModule"],
+        ["SimpleModule"],
+    ]
+    assert sum(1 for w in manager.workers if w.dedicated) == 2
+
+    # A later shared module never joins a dedicated worker, whatever its load.
+    modules.append(manager.deploy(AnotherModule, global_config, {}))
+    assert sorted(w.module_count for w in manager.workers if w.dedicated) == [1, 1]
 
 
 class WarmedMsg:

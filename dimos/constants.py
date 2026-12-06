@@ -70,6 +70,13 @@ WORKER_SHUTDOWN_TIMEOUT = 10.0
 # Cover both worker waits plus escalation and coordinator cleanup before killing the run.
 RUN_SHUTDOWN_TIMEOUT = 2 * WORKER_SHUTDOWN_TIMEOUT + 10.0
 
+# Worker placement. A module requests a share of one Python interpreter (Module.cpu_request),
+# and a shared worker takes modules until their requests add up to the budget. The budget is
+# below 1.0 on purpose: requests are averages, and waiting for the GIL gets long well before
+# an interpreter is full.
+DEFAULT_CPU_REQUEST = 0.1
+WORKER_CPU_BUDGET = 0.5
+
 # When a test gives up waiting and fails. Well under pytest's 600 s timeout, which kills the whole worker.
 HUNG_TEST_TIMEOUT = 30.0
 

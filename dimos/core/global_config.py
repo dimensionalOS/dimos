@@ -84,7 +84,9 @@ class GlobalConfig(BaseSettings):
     zenoh_domain: str = Field(default="", pattern=r"^[A-Za-z0-9_.-]*$")
     # rerun is the `visualization` extra; without it there is no viewer
     viewer: ViewerBackend = "rerun" if importlib.util.find_spec("rerun") else "none"
-    n_workers: int = 2
+    # Number of shared Python workers. 0 sizes the pool from the modules' cpu_request.
+    # A module with dedicated_worker gets its own worker on top of this number.
+    n_workers: int = Field(default=2, ge=0)
     scene_package: str | None = None
     robot_model: str | None = None
     # Robot geometry shared by every navigation and patrol module in a stack;
