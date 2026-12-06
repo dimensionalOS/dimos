@@ -191,7 +191,7 @@ def test_refused_obstacle_raises_and_keeps_the_scene(backend: MotionBackend) -> 
 
 
 # The mock loads no meshes, so it cannot tell a missing file from a real one.
-@pytest.mark.parametrize("backend", [ROBOPLAN], indirect=True)
+@pytest.mark.parametrize("backend", [ROBOPLAN, DRAKE], indirect=True)
 def test_obstacle_the_scene_cannot_load_raises_and_keeps_the_old_one(
     backend: MotionBackend, tmp_path: Path
 ) -> None:

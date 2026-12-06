@@ -554,7 +554,13 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
         elif obstacle.obstacle_type == ObstacleType.MESH:
             if not obstacle.mesh_path:
                 raise ValueError("MESH obstacle requires mesh_path")
-            return Convex(Path(obstacle.mesh_path))
+            mesh = Convex(Path(obstacle.mesh_path))
+            # Read the mesh now: SceneGraph half-registers a mesh it cannot read.
+            try:
+                mesh.GetConvexHull()
+            except RuntimeError as error:
+                raise ValueError(f"Cannot load mesh '{obstacle.mesh_path}': {error}") from error
+            return mesh
         else:
             raise ValueError(f"Unsupported obstacle type: {obstacle.obstacle_type}")
 
@@ -605,13 +611,18 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             return True
 
     def update_obstacle(self, obstacle: Obstacle) -> bool:
-        """Atomically replace a complete obstacle."""
+        """Swap the obstacle with the same name for this one; False if there is none.
+
+        Raises ValueError, keeping the old obstacle, if the scene cannot hold the
+        new one, such as an unreadable mesh or an octree.
+        """
         with self._lock:
             self._require_finalized()
             self._validate_obstacle(obstacle)
             snapshot = deepcopy(obstacle)
             if snapshot.name not in self._obstacles:
                 return False
+            self._create_shape(snapshot)
             self._replace_obstacle_locked(snapshot)
             return True
 
