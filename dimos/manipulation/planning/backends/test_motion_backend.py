@@ -181,6 +181,17 @@ def test_obstacle_around_the_base_makes_the_robot_collide(backend: MotionBackend
     assert backend.is_collision_free(state)
 
 
+def test_plan_from_a_colliding_start_is_refused(
+    backend: MotionBackend, selection: PlanningGroupSelection
+) -> None:
+    backend.add_obstacle(_box("cage", 0.0, size=1.0))
+
+    plan = backend.plan_to_joints(selection, _state(0.0, 0.0), _state(0.3, 0.5))
+
+    assert plan.status is PlanningStatus.COLLISION_AT_START
+    assert plan.trajectory.points == []
+
+
 @pytest.mark.parametrize("backend", BACKENDS_WITHOUT_CARTESIAN, indirect=True)
 def test_unsupported_goal_kind_comes_back_as_a_status(
     backend: MotionBackend, selection: PlanningGroupSelection

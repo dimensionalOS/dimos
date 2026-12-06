@@ -53,7 +53,8 @@ class MockMotionBackend(MotionBackend):
     Attributes:
         ik_result: Answer to every IK solve and pose goal. None answers with the seed.
         collision_free: Answer to every collision check. None reports a collision
-            while any obstacle's centre is within 0.5 m of the world origin.
+            while any obstacle's centre is within 0.5 m of the world origin. Plans
+            and collision-checked IK fail while it reports a collision.
         link_poses: Pose to report per link name; other model links are at the origin.
         supports_cartesian: False makes Cartesian plans come back UNSUPPORTED.
     """
@@ -124,6 +125,8 @@ class MockMotionBackend(MotionBackend):
         if self.ik_result is not None:
             return deepcopy(self.ik_result)
         answer = filter_joint_state_to_selected_joints(seed, selection.joint_names)
+        if check_collision and not self.is_collision_free(answer):
+            return IKResult(status=IKStatus.COLLISION, message="IK answer is in collision")
         return IKResult(status=IKStatus.SUCCESS, joint_state=answer)
 
     def plan_to_joints(
@@ -142,6 +145,9 @@ class MockMotionBackend(MotionBackend):
             goal_q = space.from_joint_state(goal)
         except ValueError as exc:
             return _failed(selection, PlanningStatus.INVALID_GOAL, str(exc))
+        # The mock's collision answer does not depend on joint positions, so the start stands for the whole path.
+        if not self.is_collision_free(start):
+            return _failed(selection, PlanningStatus.COLLISION_AT_START, "Start is in collision")
 
         delta = space.delta(start_q, goal_q)
         # Constant speed: the slowest joint, at its scaled top speed, sets the duration.
@@ -175,7 +181,8 @@ class MockMotionBackend(MotionBackend):
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         speed_scale: float = 1.0,
     ) -> GeneratedPlan:
-        ik = self.solve_ik(selection, start, pose_targets)
+        # plan_to_joints reports a collision, as COLLISION_AT_START.
+        ik = self.solve_ik(selection, start, pose_targets, check_collision=False)
         if not ik.is_success() or ik.joint_state is None:
             return _failed(selection, PlanningStatus.NO_SOLUTION, f"IK failed: {ik.message}")
         return self.plan_to_joints(selection, start, ik.joint_state, speed_scale)
