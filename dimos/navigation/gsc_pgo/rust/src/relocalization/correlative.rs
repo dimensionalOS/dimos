@@ -203,7 +203,9 @@ pub fn window(
     resolution: f64,
     near_radius: f64,
 ) -> Window {
+    let built = std::time::Instant::now();
     let table = Table::build(target, resolution / 2.0, scale.sigma * scale.cap.sqrt());
+    let built = built.elapsed().as_secs_f64();
     let around: Vec<[f64; 3]> = fitted
         .iter()
         .map(|p| {
@@ -228,9 +230,20 @@ pub fn window(
     };
     let yaw_steps = (half_yaw / yaw_step).floor() as i64;
     let count = ((2 * steps + 1) * (2 * steps + 1) * (2 * yaw_steps + 1)) as f64;
-    // a pose this far under the fit adds less than one rounding step to the sum, even counted once per pose
-    let drop = fit_log_weight - count.ln() + f64::EPSILON.ln();
+    // a pose this far under the fit (or under none of these, which the result is weighed against too) adds less than
+    // one rounding step to the sum, even counted once per pose
+    let drop = fit_log_weight.max(scale.log_null()) - count.ln() + f64::EPSILON.ln();
     let per_sample = scale.weight / around.len().max(1) as f64;
+    eprintln!(
+        "gsc_pgo: window: {} target points, table {:?} cells built in {:.2} s; {} samples, {} x {} x {} poses",
+        target.len(),
+        table.size,
+        built,
+        around.len(),
+        2 * steps + 1,
+        2 * steps + 1,
+        2 * yaw_steps + 1
+    );
     let rows: Vec<(i64, i64)> = (-yaw_steps..=yaw_steps)
         .flat_map(|a| (-steps..=steps).map(move |i| (a, i)))
         .collect();
