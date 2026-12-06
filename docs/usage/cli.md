@@ -22,7 +22,7 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 | `--record-topics` | TEXT | `*` | Comma-separated globs on stream names to record |
 | `--record-encoding-threads` | INT | unset (Rust uses `4`) | Native encoding workers; valid only with `--record-engine rust` |
 | `--viewer` | `rerun\|none` | `rerun` | Visualization backend |
-| `--n-workers` | INT | `2` | Number of forkserver workers |
+| `--n-workers` | INT | `2` | Number of shared worker processes. `0` sizes the pool from the modules' `cpu_request` |
 | `--transport` | `lcm\|zenoh` | `zenoh` | Transport backend for streams, RPC, and TF. Zenoh is the default on every platform and is pinned to localhost until you pass `--robot-ip` or enable scouting. Set `DIMOS_TRANSPORT` (env var or `.env`) to switch every process at once. Standalone CLIs like `humancli`, `agentspy`, and `dtop` also accept `--transport`. |
 | `--dtop` / `--no-dtop` | bool | `False` | Publish live resource stats for `dtop` |
 | `--robot-model` | TEXT | `None` | Robot model identifier |

@@ -247,8 +247,9 @@ if __name__ == "__main__":
 ```
 
 ```results
-12:36:05.648 [inf][ation/worker_manager_python.py] Worker pool started. n_workers=2
+12:36:05.648 [inf][ation/worker_manager_python.py] Started worker. dedicated=False worker_id=0
 12:36:06.053 [inf][/coordination/python_worker.py] Deployed module. module=TickerCameraModule module_id=0 worker_id=0
+12:36:06.057 [inf][ation/worker_manager_python.py] Started worker. dedicated=False worker_id=1
 12:36:06.159 [inf][/coordination/python_worker.py] Deployed module. module=ImageListener module_id=1 worker_id=1
 12:36:08.283 [inf][dination/module_coordinator.py] Stopping module... module=imagelistener
 12:36:08.284 [inf][dination/module_coordinator.py] Module stopped. module=imagelistener

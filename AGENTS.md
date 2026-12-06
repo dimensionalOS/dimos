@@ -155,7 +155,7 @@ Adding a robot arm: follow `docs/capabilities/manipulation/adding_a_custom_arm.m
 
 ### Modules
 
-Autonomous subsystems. Communicate via `In[T]`/`Out[T]` typed streams. Run in forkserver worker processes.
+Autonomous subsystems. Communicate via `In[T]`/`Out[T]` typed streams. Run in forkserver worker processes, which start on demand. `n_workers` is the number of shared workers (`0` sizes the pool from each module's `cpu_request` class attribute). A module with `dedicated_worker = True` gets a worker of its own on top.
 
 ```python
 from dimos.core.module import Module

@@ -11,8 +11,9 @@ The session (dial-out, datachannel lifecycle, video track) is owned by the
 per-process `BrokerProvider`
 (`dimos/protocol/pubsub/impl/webrtc/providers/`); blueprints bind
 `Cloudflare*` transports to the streams of several small, per-concern modules
-that all run in one worker so everything shares that single session (the
-`GO2Connection` driver runs in a second worker — `n_workers=2`):
+that all run in one shared worker so everything shares that single session
+(`n_workers=1`; the `GO2Connection` driver is a dedicated module, so it gets a
+worker of its own on top):
 
 - **`go2_command.py`** — `Go2CommandModule`: operator command / E-STOP dispatch
   and the manual-drive guard. Reaches the driver over `@rpc` (`GO2Connection`).
@@ -32,8 +33,9 @@ that all run in one worker so everything shares that single session (the
 - **`robot_type.py`** — `RobotType`: carried in the broker session config so
   the operator page auto-selects the right view (drive vs arm).
 - **`blueprints/cloudflare.py`** — wires the above into the four hosted
-  blueprints: `teleop-hosted-go2-transport` / `-multicam` (`n_workers=2`) and
-  `teleop-hosted-xarm6` / `-xarm7` (`n_workers=1`, coordinator + dual cams).
+  blueprints: `teleop-hosted-go2-transport` / `-multicam` and
+  `teleop-hosted-xarm6` / `-xarm7` (coordinator + dual cams), all with
+  `n_workers=1`.
 
 The operator HTML lives in the dimensional-teleop broker repo (`web/`).
 
