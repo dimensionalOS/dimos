@@ -15,8 +15,10 @@
 //! Native scan context module: each keyframe cloud GSC publishes is indexed and queried; its matches go out as closure candidates.
 //!
 //! A prior map (premap) comes from GSC too: at its startup and per `premap_request` it sends `premap_keyframe_count`, then
-//! that many `premap_keyframe_cloud`s. This module asks once at its own startup, so whichever of the two starts second
-//! triggers the delivery. Premap queries start once every premap cloud is in; live queries never wait for them.
+//! that many `premap_keyframe_cloud`s. This module asks at its own startup, and again on each keyframe cloud while the
+//! premap has made no progress since the last ask (two modules starting together can each miss the other's first message;
+//! a keyframe cloud shows GSC is up and connected). Premap queries start once every premap cloud is in; live queries never
+//! wait for them.
 
 use std::collections::BTreeMap;
 
@@ -76,11 +78,12 @@ fn stamped_cloud(msg: &PointCloud2) -> TimedCloud {
 /// A keyframe's data time and body-frame cloud (None: no points).
 type TimedCloud = (f64, Option<Vec<[f32; 3]>>);
 
-/// The premap as it arrives: how many clouds GSC said follow, and those in so far by time.
+/// The premap as it arrives: how many clouds GSC said follow, those in so far by time, and how many were in at the last ask.
 #[derive(Default)]
 struct PremapArrival {
     expected: Option<usize>,
     clouds: BTreeMap<u64, TimedCloud>,
+    at_last_request: Option<usize>,
 }
 
 #[derive(Module)]
@@ -129,14 +132,20 @@ impl ScanContextModule {
     async fn start(&mut self) {
         self.index = Some(ScanContextIndex::new(self.config.index()));
         // GSC sends its premap at its own startup; this covers starting after that
-        if let Err(e) = self.premap_request.publish(&Bool { data: true }).await {
-            error!(error = %e, "premap_request failed to publish");
-        }
+        self.request_premap().await;
         info!("scan context module started");
     }
 
     async fn on_pressure(&mut self, msg: Float32) {
         self.latest_pressure = msg.data;
+    }
+
+    /// Ask GSC for its premap (again).
+    async fn request_premap(&mut self) {
+        self.premap_arrival.at_last_request = Some(self.premap_arrival.clouds.len());
+        if let Err(e) = self.premap_request.publish(&Bool { data: true }).await {
+            error!(error = %e, "premap_request failed to publish");
+        }
     }
 
     /// Whether premap clouds may still come: GSC has not said it has none, and not all of them are in.
@@ -207,6 +216,11 @@ impl ScanContextModule {
         let (time, cloud) = stamped_cloud(&msg);
         if self.premap_pending() {
             self.pending_live.push(cloud.clone());
+            // GSC is up (it sent this): ask again if nothing of the premap came since the last ask
+            let arrival = &self.premap_arrival;
+            if arrival.expected.is_none() || arrival.at_last_request == Some(arrival.clouds.len()) {
+                self.request_premap().await;
+            }
         }
         let index = self
             .index
