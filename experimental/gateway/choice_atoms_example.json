@@ -1,0 +1,655 @@
+{
+  "blueprint": "go2",
+  "modules": [],
+  "choices": [
+    {
+      "id": "mode",
+      "label": "mode",
+      "default": "nav",
+      "options": [
+        {
+          "value": "teleop",
+          "label": "teleop",
+          "modules": [
+            {
+              "name": "go2dds",
+              "class": "dimos.robot.unitree.go2.dds.module.GO2DDS"
+            },
+            {
+              "name": "keyboardteleop",
+              "class": "dimos.robot.unitree.keyboard_teleop.KeyboardTeleop"
+            }
+          ],
+          "choices": []
+        },
+        {
+          "value": "nav",
+          "label": "nav",
+          "modules": [
+            {
+              "name": "raytracingvoxelmap",
+              "class": "dimos.mapping.ray_tracing.module.RayTracingVoxelMap"
+            },
+            {
+              "name": "mlsplannernative",
+              "class": "dimos.navigation.global_planner.mls_planner.mls_planner_native.MLSPlannerNative"
+            },
+            {
+              "name": "localplannernative",
+              "class": "dimos.navigation.local_planner.native.LocalPlannerNative"
+            },
+            {
+              "name": "trajectoryfollowernative",
+              "class": "dimos.navigation.trajectory_follower.native.TrajectoryFollowerNative"
+            },
+            {
+              "name": "movementmanager",
+              "class": "dimos.navigation.movement_manager.movement_manager.MovementManager"
+            }
+          ],
+          "choices": [
+            {
+              "id": "odometry",
+              "label": "odometry",
+              "default": "pointlio",
+              "options": [
+                {
+                  "value": "pointlio",
+                  "label": "pointlio",
+                  "modules": [
+                    {
+                      "name": "go2dds",
+                      "class": "dimos.robot.unitree.go2.dds.module.GO2DDS"
+                    },
+                    {
+                      "name": "mid360",
+                      "class": "dimos.hardware.sensors.lidar.livox.module.Mid360"
+                    },
+                    {
+                      "name": "pointlio",
+                      "class": "dimos.hardware.sensors.lidar.pointlio.module.PointLio"
+                    },
+                    {
+                      "name": "premapmodule",
+                      "class": "dimos.mapping.relocalization.module.PremapModule"
+                    }
+                  ],
+                  "choices": []
+                },
+                {
+                  "value": "go2",
+                  "label": "go2",
+                  "modules": [
+                    {
+                      "name": "go2dds",
+                      "class": "dimos.robot.unitree.go2.dds.module.GO2DDS"
+                    }
+                  ],
+                  "choices": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "defaults": {
+    "mode": "nav",
+    "odometry": "pointlio"
+  },
+  "graph": {
+    "choices": {
+      "mode": "nav",
+      "odometry": "pointlio"
+    },
+    "modules": [
+      {
+        "name": "raytracingvoxelmap",
+        "class": "dimos.mapping.ray_tracing.module.RayTracingVoxelMap",
+        "module": "ray-tracing-voxel-map",
+        "streams": [
+          {
+            "name": "global_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "global_map",
+            "topic": "/global_map"
+          },
+          {
+            "name": "lidar",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "lidar",
+            "topic": "/lidar"
+          },
+          {
+            "name": "loaded_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "loaded_map",
+            "topic": "/loaded_map"
+          },
+          {
+            "name": "tf",
+            "type": "dimos.msgs.tf2_msgs.TFMessage.TFMessage",
+            "direction": "in",
+            "wire": "tf",
+            "topic": "/tf"
+          },
+          {
+            "name": "local_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "local_map",
+            "topic": "/local_map"
+          },
+          {
+            "name": "local_map_fine",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "local_map_fine",
+            "topic": "/local_map_fine"
+          },
+          {
+            "name": "region_bounds",
+            "type": "dimos.msgs.geometry_msgs.PoseStamped.PoseStamped",
+            "direction": "out",
+            "wire": "region_bounds",
+            "topic": "/region_bounds"
+          },
+          {
+            "name": "seed_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "seed_map",
+            "topic": "/seed_map"
+          },
+          {
+            "name": "seed_bounds",
+            "type": "dimos.msgs.geometry_msgs.PoseStamped.PoseStamped",
+            "direction": "out",
+            "wire": "seed_bounds",
+            "topic": "/seed_bounds"
+          },
+          {
+            "name": "map_regions",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "map_regions",
+            "topic": "/map_regions"
+          }
+        ]
+      },
+      {
+        "name": "mlsplannernative",
+        "class": "dimos.navigation.global_planner.mls_planner.mls_planner_native.MLSPlannerNative",
+        "module": "mls-planner-native",
+        "streams": [
+          {
+            "name": "tf",
+            "type": "dimos.msgs.tf2_msgs.TFMessage.TFMessage",
+            "direction": "in",
+            "wire": "tf",
+            "topic": "/tf"
+          },
+          {
+            "name": "goal",
+            "type": "dimos.msgs.geometry_msgs.PoseStamped.PoseStamped",
+            "direction": "in",
+            "wire": "goal",
+            "topic": "/goal"
+          },
+          {
+            "name": "path",
+            "type": "dimos.msgs.nav_msgs.Path.Path",
+            "direction": "out",
+            "wire": "planner_path",
+            "topic": "/planner_path"
+          },
+          {
+            "name": "global_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "global_map_unused",
+            "topic": "/global_map_unused"
+          },
+          {
+            "name": "local_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "local_map",
+            "topic": "/local_map"
+          },
+          {
+            "name": "region_bounds",
+            "type": "dimos.msgs.geometry_msgs.PoseStamped.PoseStamped",
+            "direction": "in",
+            "wire": "region_bounds",
+            "topic": "/region_bounds"
+          },
+          {
+            "name": "seed_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "seed_map",
+            "topic": "/seed_map"
+          },
+          {
+            "name": "seed_bounds",
+            "type": "dimos.msgs.geometry_msgs.PoseStamped.PoseStamped",
+            "direction": "in",
+            "wire": "seed_bounds",
+            "topic": "/seed_bounds"
+          },
+          {
+            "name": "nav_status",
+            "type": "dimos_lcm.actionlib_msgs.GoalStatus.GoalStatus",
+            "direction": "out",
+            "wire": "nav_status",
+            "topic": "/nav_status"
+          },
+          {
+            "name": "surface_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "surface_map",
+            "topic": "/surface_map"
+          },
+          {
+            "name": "nodes",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "nodes",
+            "topic": "/nodes"
+          },
+          {
+            "name": "node_edges",
+            "type": "dimos.msgs.nav_msgs.LineSegments3D.LineSegments3D",
+            "direction": "out",
+            "wire": "node_edges",
+            "topic": "/node_edges"
+          }
+        ]
+      },
+      {
+        "name": "localplannernative",
+        "class": "dimos.navigation.local_planner.native.LocalPlannerNative",
+        "module": "local-planner-native",
+        "streams": [
+          {
+            "name": "planner_path",
+            "type": "dimos.msgs.nav_msgs.Path.Path",
+            "direction": "in",
+            "wire": "planner_path",
+            "topic": "/planner_path"
+          },
+          {
+            "name": "local_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "local_map",
+            "topic": "/local_map"
+          },
+          {
+            "name": "tf",
+            "type": "dimos.msgs.tf2_msgs.TFMessage.TFMessage",
+            "direction": "inout",
+            "wire": "tf",
+            "topic": "/tf"
+          },
+          {
+            "name": "path",
+            "type": "dimos.msgs.nav_msgs.Path.Path",
+            "direction": "out",
+            "wire": "path",
+            "topic": "/path"
+          },
+          {
+            "name": "ground_support",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "ground_support",
+            "topic": "/ground_support"
+          }
+        ]
+      },
+      {
+        "name": "trajectoryfollowernative",
+        "class": "dimos.navigation.trajectory_follower.native.TrajectoryFollowerNative",
+        "module": "trajectory-follower-native",
+        "streams": [
+          {
+            "name": "tf",
+            "type": "dimos.msgs.tf2_msgs.TFMessage.TFMessage",
+            "direction": "inout",
+            "wire": "tf",
+            "topic": "/tf"
+          },
+          {
+            "name": "path",
+            "type": "dimos.msgs.nav_msgs.Path.Path",
+            "direction": "in",
+            "wire": "path",
+            "topic": "/path"
+          },
+          {
+            "name": "nav_cmd_vel",
+            "type": "dimos.msgs.geometry_msgs.Twist.Twist",
+            "direction": "out",
+            "wire": "nav_cmd_vel",
+            "topic": "/nav_cmd_vel"
+          },
+          {
+            "name": "goal_reached",
+            "type": "dimos.msgs.std_msgs.Bool.Bool",
+            "direction": "out",
+            "wire": "goal_reached",
+            "topic": "/goal_reached"
+          }
+        ]
+      },
+      {
+        "name": "movementmanager",
+        "class": "dimos.navigation.movement_manager.movement_manager.MovementManager",
+        "module": "movement-manager",
+        "streams": [
+          {
+            "name": "clicked_point",
+            "type": "dimos.msgs.geometry_msgs.PointStamped.PointStamped",
+            "direction": "in",
+            "wire": "clicked_point",
+            "topic": "/clicked_point"
+          },
+          {
+            "name": "nav_cmd_vel",
+            "type": "dimos.msgs.geometry_msgs.Twist.Twist",
+            "direction": "in",
+            "wire": "nav_cmd_vel",
+            "topic": "/nav_cmd_vel"
+          },
+          {
+            "name": "tele_cmd_vel",
+            "type": "dimos.msgs.geometry_msgs.Twist.Twist",
+            "direction": "in",
+            "wire": "tele_cmd_vel",
+            "topic": "/tele_cmd_vel"
+          },
+          {
+            "name": "goal",
+            "type": "dimos.msgs.geometry_msgs.PoseStamped.PoseStamped",
+            "direction": "out",
+            "wire": "goal",
+            "topic": "/goal"
+          },
+          {
+            "name": "way_point",
+            "type": "dimos.msgs.geometry_msgs.PointStamped.PointStamped",
+            "direction": "out",
+            "wire": "way_point",
+            "topic": "/way_point"
+          },
+          {
+            "name": "cmd_vel",
+            "type": "dimos.msgs.geometry_msgs.Twist.Twist",
+            "direction": "out",
+            "wire": "cmd_vel",
+            "topic": "/cmd_vel"
+          },
+          {
+            "name": "stop_movement",
+            "type": "dimos_lcm.std_msgs.Bool.Bool",
+            "direction": "out",
+            "wire": "stop_movement",
+            "topic": "/stop_movement"
+          }
+        ]
+      },
+      {
+        "name": "go2dds",
+        "class": "dimos.robot.unitree.go2.dds.module.GO2DDS",
+        "module": "GO2DDS",
+        "streams": [
+          {
+            "name": "cmd_vel",
+            "type": "dimos.msgs.geometry_msgs.Twist.Twist",
+            "direction": "in",
+            "wire": "cmd_vel",
+            "topic": "/cmd_vel"
+          },
+          {
+            "name": "command",
+            "type": "dimos.msgs.std_msgs.String.String",
+            "direction": "in",
+            "wire": "command",
+            "topic": "/command"
+          },
+          {
+            "name": "odometry",
+            "type": "dimos.msgs.nav_msgs.Odometry.Odometry",
+            "direction": "out",
+            "wire": "go2_odometry_unused",
+            "topic": "/go2_odometry_unused"
+          },
+          {
+            "name": "lidar",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "go2_lidar_unused",
+            "topic": "/go2_lidar_unused"
+          },
+          {
+            "name": "video",
+            "type": "dimos.msgs.foxglove_msgs.CompressedVideo.CompressedVideo",
+            "direction": "out",
+            "wire": "video",
+            "topic": "/video"
+          },
+          {
+            "name": "camera_info",
+            "type": "dimos.msgs.sensor_msgs.CameraInfo.CameraInfo",
+            "direction": "out",
+            "wire": "camera_info",
+            "topic": "/camera_info"
+          },
+          {
+            "name": "tf",
+            "type": "dimos.msgs.tf2_msgs.TFMessage.TFMessage",
+            "direction": "out",
+            "wire": "tf",
+            "topic": "/tf"
+          },
+          {
+            "name": "image",
+            "type": "dimos.msgs.sensor_msgs.CompressedImage.CompressedImage",
+            "direction": "out",
+            "wire": "image",
+            "topic": "/image"
+          },
+          {
+            "name": "lidar_raw",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "l1_lidar_raw",
+            "topic": "/l1_lidar_raw"
+          },
+          {
+            "name": "lidar_imu",
+            "type": "dimos.msgs.sensor_msgs.Imu.Imu",
+            "direction": "out",
+            "wire": "l1_lidar_imu",
+            "topic": "/l1_lidar_imu"
+          },
+          {
+            "name": "joint_state",
+            "type": "dimos.msgs.sensor_msgs.JointState.JointState",
+            "direction": "out",
+            "wire": "joint_state",
+            "topic": "/joint_state"
+          },
+          {
+            "name": "motor_state",
+            "type": "dimos_lcm.control_msgs.DynamicJointState.DynamicJointState",
+            "direction": "out",
+            "wire": "motor_state",
+            "topic": "/motor_state"
+          },
+          {
+            "name": "joint_command",
+            "type": "dimos_lcm.control_msgs.DynamicJointState.DynamicJointState",
+            "direction": "out",
+            "wire": "joint_command",
+            "topic": "/joint_command"
+          },
+          {
+            "name": "height_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "height_map",
+            "topic": "/height_map"
+          },
+          {
+            "name": "imu",
+            "type": "dimos.msgs.sensor_msgs.Imu.Imu",
+            "direction": "out",
+            "wire": "go2_imu",
+            "topic": "/go2_imu"
+          },
+          {
+            "name": "battery",
+            "type": "dimos.msgs.sensor_msgs.BatteryState.BatteryState",
+            "direction": "out",
+            "wire": "battery",
+            "topic": "/battery"
+          },
+          {
+            "name": "joy",
+            "type": "dimos.msgs.sensor_msgs.Joy.Joy",
+            "direction": "out",
+            "wire": "joy",
+            "topic": "/joy"
+          }
+        ]
+      },
+      {
+        "name": "mid360",
+        "class": "dimos.hardware.sensors.lidar.livox.module.Mid360",
+        "module": "Mid360",
+        "streams": [
+          {
+            "name": "imu",
+            "type": "dimos.msgs.sensor_msgs.Imu.Imu",
+            "direction": "out",
+            "wire": "imu_raw",
+            "topic": "/imu_raw"
+          },
+          {
+            "name": "lidar",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "lidar_raw",
+            "topic": "/lidar_raw"
+          }
+        ]
+      },
+      {
+        "name": "pointlio",
+        "class": "dimos.hardware.sensors.lidar.pointlio.module.PointLio",
+        "module": "point-lio",
+        "streams": [
+          {
+            "name": "odometry",
+            "type": "dimos.msgs.nav_msgs.Odometry.Odometry",
+            "direction": "out",
+            "wire": "odometry",
+            "topic": "/odometry"
+          },
+          {
+            "name": "lidar",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "lidar",
+            "topic": "/lidar"
+          },
+          {
+            "name": "lidar_raw",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "lidar_raw",
+            "topic": "/lidar_raw"
+          },
+          {
+            "name": "imu_raw",
+            "type": "dimos.msgs.sensor_msgs.Imu.Imu",
+            "direction": "in",
+            "wire": "imu_raw",
+            "topic": "/imu_raw"
+          },
+          {
+            "name": "tf",
+            "type": "dimos.msgs.tf2_msgs.TFMessage.TFMessage",
+            "direction": "out",
+            "wire": "tf",
+            "topic": "/tf"
+          }
+        ]
+      },
+      {
+        "name": "premapmodule",
+        "class": "dimos.mapping.relocalization.module.PremapModule",
+        "module": "premap-module",
+        "streams": [
+          {
+            "name": "tf",
+            "type": "dimos.msgs.tf2_msgs.TFMessage.TFMessage",
+            "direction": "inout",
+            "wire": "tf",
+            "topic": "/tf"
+          },
+          {
+            "name": "loaded_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "out",
+            "wire": "loaded_map",
+            "topic": "/loaded_map"
+          },
+          {
+            "name": "relocalization_strength",
+            "type": "dimos.msgs.std_msgs.Float32.Float32",
+            "direction": "out",
+            "wire": "relocalization_strength",
+            "topic": "/relocalization_strength"
+          },
+          {
+            "name": "named_locations",
+            "type": "dimos.msgs.visualization_msgs.InteractiveMarkerUpdate.InteractiveMarkerUpdate",
+            "direction": "inout",
+            "wire": "named_locations",
+            "topic": "/named_locations"
+          },
+          {
+            "name": "named_locations_request",
+            "type": "dimos.msgs.std_msgs.String.String",
+            "direction": "in",
+            "wire": "named_locations_request",
+            "topic": "/named_locations_request"
+          },
+          {
+            "name": "local_map",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "local_map",
+            "topic": "/local_map"
+          },
+          {
+            "name": "lidar",
+            "type": "dimos.msgs.sensor_msgs.PointCloud2.PointCloud2",
+            "direction": "in",
+            "wire": "lidar",
+            "topic": "/lidar"
+          }
+        ]
+      }
+    ]
+  }
+}
