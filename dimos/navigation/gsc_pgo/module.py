@@ -129,9 +129,6 @@ class PGOConfig(NativeModuleConfig):
     # min occupied Scan-Context cells (0 = off)
     closure_min_occupancy: int = 80
 
-    # keyframe dump file for offline checks (f64 ts, raw xyz+q, corrected xyz+q); "" = none
-    dump_path: str = ""
-
     scan_context_num_rings: int = 20
     scan_context_num_sectors: int = 60
     # ring range (m), near the lidar's useful range; 0 = auto-scale from the first scan's extent
@@ -226,8 +223,6 @@ class PGOConfig(NativeModuleConfig):
     world_position_yaw_min_spread_over_noise: float = 2.0
     # max points per k-d tree leaf: a speed knob only (nearest neighbours are exact at any size)
     kd_tree_leaf_points: int = 16
-    # append one JSON line per finished solve (adopted, rejected or superseded) to this file, for debugging solves ("" = off)
-    solve_log_path: str = ""
     # record each closure fit's structure (occupied cells, residual correlogram) in the diagnostics; costs time, for studying point-error correlation
     fit_structure_diagnostics: bool = False
     # closure ICP iteration cap, a compute budget per fit

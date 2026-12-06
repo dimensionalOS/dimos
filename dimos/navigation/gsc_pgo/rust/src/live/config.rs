@@ -28,7 +28,8 @@ macro_rules! config {
         }
         impl Config {
             pub(crate) fn pgo(&self) -> PgoConfig {
-                PgoConfig { $($pgo: self.$pgo.clone(),)* }
+                // the module writes no files: a solve log is pgo-eval's (`solve_log_path`)
+                PgoConfig { $($pgo: self.$pgo.clone(),)* solve_log_path: String::new() }
             }
         }
     };
@@ -40,8 +41,6 @@ config! {
     // the fixed frame tf poses the body in; the map -> odom_frame correction goes on tf
     odom_frame: String,
     body_frame: String,
-    // keyframe dump file for offline checks ("" = none)
-    dump_path: String,
     // depth of each scan queue (waiting for tf: drop the oldest; waiting for the worker: keep only the newest; <= 0 = unbounded)
     max_scan_queue: i32,
     // rayon threads for closure search and solves (0 = every core)
@@ -136,7 +135,6 @@ config! {
     planar_pose_graph: bool,
     world_position_yaw_min_spread_over_noise: f64,
     kd_tree_leaf_points: usize,
-    solve_log_path: String,
     fit_structure_diagnostics: bool,
     // loop_closure_event only once a keyframe moved past this (m, default 4 cm = the ray tracer's reform min_shift_m) or turn (rad)
     event_min_shift_m: f64,
