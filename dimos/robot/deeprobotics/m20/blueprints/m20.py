@@ -426,6 +426,10 @@ _m20_real = autoconnect(
                     premap_tf_mode="relocalization_module",
                     premap_frame=constants.PREMAP_FRAME,
                     premap_world_frame=WORLD_FRAME,
+                    # it wakes on the charger: one confident fit places it, but only near the Map Editor's "charging station"
+                    relocalization_instant=True,
+                    relocalization_start_location="charging station",
+                    relocalization_start_radius_m=1.0,
                     # two of GOS's eight cores: a relocalizer on every core starved the planners
                     worker_threads=2,
                 ).remappings([(GscPGO, "cloud", "deskewed_cloud")]),
