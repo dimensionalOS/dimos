@@ -67,7 +67,17 @@ def _mock_without_cartesian() -> MockMotionBackend:
     return backend
 
 
-BACKENDS = [pytest.param(MockMotionBackend, id="mock")]
+def _roboplan() -> MotionBackend:
+    # RoboPlan's planners ship in the planning extra, which only the self-hosted runner installs.
+    roboplan = pytest.importorskip("dimos.manipulation.planning.backends.roboplan")
+    backend: MotionBackend = roboplan.RoboPlanBackend()
+    return backend
+
+
+BACKENDS = [
+    pytest.param(MockMotionBackend, id="mock"),
+    pytest.param(_roboplan, id="roboplan", marks=pytest.mark.self_hosted),
+]
 BACKENDS_WITHOUT_CARTESIAN = [pytest.param(_mock_without_cartesian, id="mock-no-cartesian")]
 
 
