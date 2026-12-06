@@ -179,7 +179,12 @@ class RoboPlanWorld:
             return True
 
     def update_obstacle(self, obstacle: Obstacle) -> bool:
-        """Atomically replace a complete obstacle."""
+        """Swap the obstacle with the same name for this one; False if there is none.
+
+        Raises ValueError if the scene cannot load the new obstacle, such as a
+        missing mesh file; the old one is put back. The world becomes unusable
+        only if the old one cannot be put back either.
+        """
         with self._lock:
             self._require_finalized()
             self._validate_obstacle(obstacle)
@@ -190,10 +195,18 @@ class RoboPlanWorld:
             scene = self._require_scene()
             try:
                 scene.removeGeometry(obstacle_id)
-                self._add_obstacle_to_scene(snapshot, obstacle_id)
             except Exception:
                 self._usable = False
                 raise
+            try:
+                self._add_obstacle_to_scene(snapshot, obstacle_id)
+            except Exception as error:
+                try:
+                    self._add_obstacle_to_scene(self._obstacles[obstacle_id], obstacle_id)
+                except Exception:
+                    self._usable = False
+                    raise
+                raise ValueError(f"Scene refused obstacle '{obstacle_id}': {error}") from error
             self._obstacles[obstacle_id] = snapshot
             return True
 

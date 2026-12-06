@@ -15,6 +15,7 @@
 """Behaviour every MotionBackend must share, run against each backend."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
@@ -74,10 +75,8 @@ def _roboplan() -> MotionBackend:
     return backend
 
 
-BACKENDS = [
-    pytest.param(MockMotionBackend, id="mock"),
-    pytest.param(_roboplan, id="roboplan", marks=pytest.mark.self_hosted),
-]
+ROBOPLAN = pytest.param(_roboplan, id="roboplan", marks=pytest.mark.self_hosted)
+BACKENDS = [pytest.param(MockMotionBackend, id="mock"), ROBOPLAN]
 BACKENDS_WITHOUT_CARTESIAN = [pytest.param(_mock_without_cartesian, id="mock-no-cartesian")]
 
 
@@ -178,6 +177,22 @@ def test_refused_obstacle_raises_and_keeps_the_scene(backend: MotionBackend) -> 
 
     assert not backend.is_collision_free(state)
     assert not backend.remove_obstacle("other")
+
+
+# The mock loads no meshes, so it cannot tell a missing file from a real one.
+@pytest.mark.parametrize("backend", [ROBOPLAN], indirect=True)
+def test_obstacle_the_scene_cannot_load_raises_and_keeps_the_old_one(
+    backend: MotionBackend, tmp_path: Path
+) -> None:
+    backend.add_obstacle(_box("cage", 0.0, size=1.0))
+    missing = replace(
+        _box("cage", 5.0), obstacle_type=ObstacleType.MESH, mesh_path=str(tmp_path / "no.stl")
+    )
+
+    with pytest.raises(ValueError):
+        backend.replace_obstacle(missing)
+
+    assert not backend.is_collision_free(_state(0.0, 0.0))
 
 
 def test_obstacle_around_the_base_makes_the_robot_collide(backend: MotionBackend) -> None:
