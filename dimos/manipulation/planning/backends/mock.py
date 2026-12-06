@@ -171,7 +171,7 @@ class MockMotionBackend(MotionBackend):
                 JointState(name=names, position=(start_q + delta).tolist()),
             ],
             status=PlanningStatus.SUCCESS,
-            path_length=space.distance(start_q, goal_q),
+            path_length=float(np.linalg.norm(delta)),
         )
 
     def plan_to_poses(
