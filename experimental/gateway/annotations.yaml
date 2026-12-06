@@ -1,5 +1,10 @@
 # Only what reflection can't know. A setting: `global: <field>` or `module:` + `field:`, plus optional label, placeholder,
 # docs, required, kind: recording (+ streams), choices [{value, label}], when: {<key>: <value>}; a pick's choices `set:` several.
+# A blueprint's `choices:` describe its ChoiceAtoms (dimos run --choice <id>=<option>), whose structure lives in its code:
+# by choice id, an optional label, description, display and `options:` {<value>: {label, description}}. display defaults to
+# checkbox for options exactly off/on (or false/true), buttons for 2-4 options, dropdown for 5+; `display:` overrides it;
+# quote 'on'/'off'/'yes'/'no' values, which YAML reads as booleans. GET /catalog/blueprints/<name>/choices serves the tree
+# (choices.py, choices.schema.json), .../graph the modules some picks resolve to (?all=true: every option's at once).
 # A blueprint's recommended_config overrides its robot's defaults. Blueprints named coordinator-*, *test*, *benchmark* are hidden.
 
 # What robots can do (relocalization, loop closure, arm control, …): a module has the abilities `modules:` gives it, and
@@ -396,6 +401,23 @@ robots:
           title: 'Go2: navigation + head L1'
           description: 'go2-nav plus the head L1 lidar''s deskewed scans, in Point-LIO''s odometry frame.'
           recommended_config: *go2_dds_config
+        go2-dds-choices:
+          title: 'Go2 (pick what it runs)'
+          description: 'DDS Go2 driven from the keyboard, with navigate-to-location on top if you want it, on Point-LIO or the Go2''s own odometry.'
+          recommended_config: *go2_dds_config
+          choices:
+            navigation:
+              label: Include navigate-to-location
+              description: Map, plan and drive to a spot you click; off, it's keyboard driving only.
+              options:
+                'off': {label: 'Off'}
+                'on': {label: 'On'}
+            odometry:
+              label: Odometry
+              description: Where navigation's pose comes from.
+              options:
+                pointlio: {label: Point-LIO, description: 'A Mid-360 lidar on the Go2''s back, into Point-LIO.'}
+                go2: {label: Go2 built-in, description: 'The Go2''s own odometry and head lidar: no extra sensor.'}
         go2-nav-viewer:
           title: 'Go2: nav viewer'
           description: 'The screen for go2-nav on another machine: dials the Go2''s zenoh router and shows its maps and plans.'

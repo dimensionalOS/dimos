@@ -116,6 +116,66 @@ BlueprintModule = TypedDict(
 with_config(CONFIG)(BlueprintModule)
 
 
+ChoiceModule = TypedDict("ChoiceModule", {"name": str, "class": str, "module": str})
+"""A module instance an option (or the blueprint itself) adds: its name in the blueprint, class and registry name."""
+with_config(CONFIG)(ChoiceModule)
+
+
+class ChoiceOption(Body):
+    """One option of a choice: the modules it adds, and the choices that apply only while it's picked."""
+
+    value: str
+    label: str
+    description: str | None
+    modules: list[ChoiceModule]
+    choices: list[Choice]
+    # the catalog's only: annotations.yaml abilities its modules give
+    abilities: NotRequired[list[str]]
+
+
+class Choice(Body):
+    """A ChoiceAtom (dimos run --choice <id>=<value>), with annotations.yaml's labels; display: checkbox for off/on, buttons for 2-4 options, dropdown for more, unless annotations.yaml says otherwise."""
+
+    id: str
+    label: str
+    description: str | None
+    display: Literal["checkbox", "buttons", "dropdown"]
+    default: str | None
+    options: list[ChoiceOption]
+
+
+class ChoiceTree(Body):
+    """A blueprint as an option with no parent: the modules it always runs, and its choices."""
+
+    name: str
+    modules: list[ChoiceModule]
+    choices: list[Choice]
+
+
+GraphModule = TypedDict(
+    "GraphModule",
+    {
+        "name": str,
+        "class": str,
+        "module": str,
+        "streams": list[Stream],
+        "always": NotRequired[bool],
+        "added_by": NotRequired[list[dict[str, str]]],
+    },
+)
+"""A module of a resolved graph; in the every-option graph, whether it always runs and the options that add it."""
+with_config(CONFIG)(GraphModule)
+
+
+class BlueprintGraph(Body):
+    """The modules some picks resolve to (picks: every active choice's option), or with all, every option's at once."""
+
+    name: str
+    all: bool
+    picks: dict[str, str] | None
+    modules: list[GraphModule]
+
+
 class Arg(Body):
     """One config field: its type, default and description, and whether it's secret."""
 
@@ -193,6 +253,8 @@ class BlueprintFields(Body, total=False):
     scanned_at: str | None
     # annotations.yaml abilities it has: its modules'
     abilities: list[str]
+    # its ChoiceAtoms, labelled by annotations.yaml (GET .../choices has the whole tree)
+    choices: list[Choice]
 
 
 class CatalogBlueprint(BlueprintFields, total=False):

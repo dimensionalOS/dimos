@@ -17,11 +17,12 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
+from fastapi.responses import PlainTextResponse
 
-from experimental.gateway import catalog, constants, introspect, launches, responses
+from experimental.gateway import catalog, choices, constants, introspect, launches, responses
 from experimental.gateway.names import check_name
 from experimental.gateway.state import ApiError, GatewayState, State
 
@@ -128,7 +129,7 @@ async def everything(
         "robots": catalog.robot_list(notes),
         "types": notes.get("types", {}),
         "abilities": notes.get("abilities", {}),
-        "errors": catalog.errors(cache),
+        "errors": catalog.errors(cache, notes),
         "scan": await scan(state),
     }
     return picked(answer, fields)
@@ -188,6 +189,55 @@ async def blueprint_config(state: GatewayState, name: str) -> Any:
     found = await from_run_checkout(state, ["config", name], await has_locally(state, name))
     found.pop("checkout")
     found.pop("checkoutError")
+    return found
+
+
+@router.get(
+    "/blueprints/{name}/choices",
+    response_model=responses.ChoiceTree,
+    openapi_extra={"x-slow": True},
+)
+async def blueprint_choices(state: GatewayState, name: str, format: str = "json") -> Any:
+    """Its choice tree, labelled by annotations.yaml; ?format=yaml writes each repeated thing once."""
+    if format not in ("json", "yaml"):
+        raise ApiError(400, f"format is json or yaml, not {format}")
+    await check_blueprint(state, name)
+    found = await state.introspected(["choices", name])
+    notes = await asyncio.to_thread(catalog.choice_notes, state.dimos_dir, name)
+    # a mislabelled choice still shows, by its id; GET /catalog's errors say what's wrong
+    tree, _ = catalog.labelled(found, {}, notes)
+    for choice in choices.every_choice(tree["choices"]):
+        for option in choice["options"]:
+            del option["abilities"]
+    if format == "yaml":
+        return PlainTextResponse(choices.to_yaml(tree), media_type="application/yaml")
+    return tree
+
+
+@router.get(
+    "/blueprints/{name}/graph",
+    response_model=responses.BlueprintGraph,
+    openapi_extra={"x-slow": True},
+)
+async def blueprint_graph(
+    state: GatewayState,
+    name: str,
+    choice: Annotated[list[str] | None, Query()] = None,
+    all: bool = False,
+) -> dict[str, Any]:
+    """The graph ?choice=<id>=<value> picks resolve to (other choices at their defaults); ?all=true every option's at once."""
+    await check_blueprint(state, name)
+    picks: dict[str, str] = {}
+    for pick in choice or []:
+        choice_id, equals, value = pick.partition("=")
+        if not equals or not choice_id or choice_id in picks:
+            raise ApiError(400, f"choice {pick!r}: give each choice once, as <id>=<value>")
+        picks[choice_id] = value
+    if all and picks:
+        raise ApiError(400, "all=true shows every option, so it takes no choice=")
+    found: dict[str, Any] = await state.introspected(["graph", name], {"picks": picks, "all": all})
+    if "refused" in found:
+        raise ApiError(400, found["refused"])
     return found
 
 

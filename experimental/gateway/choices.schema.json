@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dimensional.org/schemas/dimos-gateway/choices.schema.json",
+  "title": "Blueprint choice tree",
+  "description": "GET /catalog/blueprints/{name}/choices: a blueprint as an option with no parent. A choice nested in an option applies only while that option is picked; a choice not picked takes its own default.",
+  "type": "object",
+  "required": [
+    "name",
+    "modules",
+    "choices"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "The blueprint's registry name."
+    },
+    "modules": {
+      "$ref": "#/$defs/modules",
+      "description": "The modules it runs whatever is picked."
+    },
+    "choices": {
+      "$ref": "#/$defs/choices"
+    }
+  },
+  "$defs": {
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "class",
+          "module"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The module instance's name in the blueprint."
+          },
+          "class": {
+            "type": "string",
+            "description": "Its class, as module.path.ClassName."
+          },
+          "module": {
+            "type": "string",
+            "description": "Its registry name (all_modules), or the class name when unregistered."
+          }
+        }
+      }
+    },
+    "choices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/choice"
+      }
+    },
+    "choice": {
+      "type": "object",
+      "description": "A ChoiceAtom: dimos run --choice <id>=<value>.",
+      "required": [
+        "id",
+        "label",
+        "description",
+        "display",
+        "default",
+        "options"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "description": "annotations.yaml's label, else the id."
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "display": {
+          "enum": [
+            "checkbox",
+            "buttons",
+            "dropdown"
+          ],
+          "description": "How to show it: checkbox when its options are exactly off/on (or false/true), buttons for 2-4 options, dropdown for 5 or more; annotations.yaml's display overrides it."
+        },
+        "default": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The option taken when it isn't picked; null means it must be picked."
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/option"
+          }
+        }
+      }
+    },
+    "option": {
+      "type": "object",
+      "required": [
+        "value",
+        "label",
+        "description",
+        "modules",
+        "choices"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "description": "annotations.yaml's label, else the value."
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modules": {
+          "$ref": "#/$defs/modules",
+          "description": "The modules picking it adds (or, by the same name, reconfigures)."
+        },
+        "choices": {
+          "$ref": "#/$defs/choices",
+          "description": "Choices that apply only while it's picked."
+        }
+      }
+    }
+  }
+}

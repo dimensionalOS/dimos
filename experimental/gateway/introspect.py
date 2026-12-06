@@ -617,6 +617,31 @@ def module_class(name: str) -> tuple[str, Any]:
     ), cls
 
 
+def blueprint_choices(name: str) -> dict[str, Any]:
+    """The blueprint's choice tree (choices.py)."""
+    from dimos.robot.get_all_blueprints import get_by_name
+    from experimental.gateway import choices
+
+    return choices.describe(name, get_by_name(name))
+
+
+def blueprint_graph(name: str, request: Any) -> dict[str, Any]:
+    """The modules `request`'s picks resolve to (defaults for the rest), or with all: every option's at once."""
+    from dimos.robot.get_all_blueprints import get_by_name
+    from experimental.gateway import choices
+
+    request = request if isinstance(request, dict) else {}
+    composed = get_by_name(name)
+    tree = choices.describe(name, composed)
+    if request.get("all"):
+        return choices.super_graph(composed, tree)
+    try:
+        return choices.graph(composed, tree, request.get("picks"))
+    except choices.ChoicesError as error:
+        # a pick the tree refuses is the asker's mistake, told apart from a failed import
+        return {"refused": str(error)}
+
+
 def module(name: str) -> dict[str, Any]:
     registry, cls = module_class(name)
     record = module_record(registry, cls)
@@ -675,6 +700,7 @@ def scan(request: Any) -> dict[str, Any]:
     from dimos.robot.all_blueprints import all_blueprints, all_modules
     from dimos.robot.external_blueprints import list_external_blueprint_names
     from dimos.robot.get_all_blueprints import OptionalDependencyError, get_by_name, load_blueprint
+    from experimental.gateway import choices
 
     request = request if isinstance(request, dict) else {}
     registry_names = {path: name for name, path in all_modules.items()}
@@ -707,9 +733,9 @@ def scan(request: Any) -> dict[str, Any]:
             "builtin": ref is not None,
         }
         try:
-            blueprint = solid_blueprint(
-                load_blueprint(name) if ref is not None else get_by_name(name)
-            )
+            composed = load_blueprint(name) if ref is not None else get_by_name(name)
+            blueprint = solid_blueprint(composed)
+            tree = choices.describe(name, composed)
             file = ref.split(":")[0] if ref else None
             doc = first_line(importlib.import_module(file)) if file and per_file[file] == 1 else ""
             modules = blueprint_modules(blueprint, registry_names)
@@ -721,10 +747,12 @@ def scan(request: Any) -> dict[str, Any]:
                     "import_error": None,
                     "missing_module": None,
                     "modules": modules,
+                    "choices": tree["choices"],
                     "doc": doc,
                 }
             )
-            for atom in blueprint.active_blueprints:
+            # every option's modules, so the catalog has the ones only a non-default pick runs
+            for atom in [*blueprint.active_blueprints, *choices.every_atom(composed)]:
                 seen(registry_names.get(type_name(atom.module), atom.module.__name__), atom.module)
         except BaseException as error:
             emit(
@@ -735,6 +763,7 @@ def scan(request: Any) -> dict[str, Any]:
                     "import_error": f"{type(error).__name__}: {error}",
                     "missing_module": missing_module(error),
                     "modules": [],
+                    "choices": [],
                     "doc": "",
                 }
             )
@@ -812,6 +841,8 @@ def main(argv: list[str]) -> None:
     request = json.loads(sys.stdin.read() or "null")
     commands: dict[str, Callable[..., dict[str, Any]]] = {
         "blueprint": blueprint_detail,
+        "choices": blueprint_choices,
+        "graph": blueprint_graph,
         "source": lambda name: {"name": name, **blueprint_source(name)},
         "config": config,
         "targets": targets,
@@ -826,7 +857,7 @@ def main(argv: list[str]) -> None:
         command = commands[argv[0]]
         result = (
             command(*argv[1:], request)
-            if argv[0] in {"scan", "targets", "validate_launch"}
+            if argv[0] in {"scan", "targets", "validate_launch", "graph"}
             else command(*argv[1:])
         )
     except Exception as error:

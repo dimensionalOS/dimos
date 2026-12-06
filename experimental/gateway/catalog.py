@@ -16,10 +16,11 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any
 
-from experimental.gateway import annotations as annotation_file
+from experimental.gateway import annotations as annotation_file, choices
 from experimental.gateway.errors import StatusError
 
 
@@ -45,6 +46,32 @@ def abilities_of(modules: list[str], notes: dict[str, Any]) -> list[str]:
     return [ability for ability in notes.get("abilities", {}) if ability in have]
 
 
+def choice_notes(dimos_dir: Path, name: str) -> dict[str, Any]:
+    """annotations.yaml's `choices:` for one blueprint (the checkout's own file when it has one)."""
+    checkout = dimos_dir / "experimental" / "gateway" / annotation_file.SOURCE_FILE.name
+    doc = annotation_file.load(checkout if checkout.exists() else annotation_file.SOURCE_FILE)
+    for robot in doc["robots"].values():
+        if name in robot.get("blueprints", {}):
+            return robot["blueprints"][name].get("choices") or {}
+    return {}
+
+
+def labelled(
+    tree: dict[str, Any], notes: dict[str, Any], choice_notes: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """A copy of the choice tree with annotations.yaml's labels, each option with its modules' abilities."""
+    tree = copy.deepcopy(tree)
+    errors = annotation_file.choice_note_errors(tree["name"], choice_notes)
+    if not errors:
+        errors = choices.annotate(tree, choice_notes)
+    for choice in choices.every_choice(tree["choices"]):
+        for option in choice["options"]:
+            option["abilities"] = abilities_of(
+                [module["module"] for module in option["modules"]], notes
+            )
+    return tree, errors
+
+
 def blueprints(
     listed: list[dict[str, Any]], cache: dict[str, Any] | None, notes: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -61,6 +88,7 @@ def blueprints(
         name = entry["name"]
         record, note = results.get(name) or {}, annotated.get(name) or {}
         ref = record.get("ref") or all_blueprints.get(name)
+        tree = {"name": name, "modules": [], "choices": record.get("choices") or []}
         found.append(
             {
                 "name": name,
@@ -77,6 +105,7 @@ def blueprints(
                 "abilities": abilities_of(
                     [module["module"] for module in record.get("modules") or []], notes
                 ),
+                "choices": labelled(tree, notes, note.get("choices") or {})[0]["choices"],
                 "importable": record.get("importable"),
                 "import_error": record.get("import_error"),
                 "missing_module": record.get("missing_module"),
@@ -95,7 +124,14 @@ def modules(
     robots_of: dict[str, set[str]] = {}
     blueprints_of: dict[str, set[str]] = {}
     for record in cache.get("results", {}).values():
-        for module in record.get("modules") or []:
+        # what any option runs, not only the default picks
+        optional = [
+            module
+            for choice in choices.every_choice(record.get("choices") or [])
+            for option in choice["options"]
+            for module in option["modules"]
+        ]
+        for module in [*(record.get("modules") or []), *optional]:
             blueprints_of.setdefault(module["class"], set()).add(record["name"])
             if record.get("robot"):
                 robots_of.setdefault(module["class"], set()).add(record["robot"])
@@ -138,9 +174,25 @@ def robot_list(notes: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def errors(cache: dict[str, Any] | None) -> list[str]:
+def errors(cache: dict[str, Any] | None, notes: dict[str, Any] | None = None) -> list[str]:
     cache = cache or {}
-    found = [
+    annotated = {
+        name: blueprint.get("choices") or {}
+        for robot in (notes or {}).get("robots", {}).values()
+        for name, blueprint in robot["blueprints"].items()
+    }
+    # annotations.yaml choices that are malformed, or name a choice or option the blueprint doesn't have
+    mislabelled = [
+        error
+        for name, choice_notes in annotated.items()
+        if choice_notes and name in cache.get("results", {})
+        for error in labelled(
+            {"name": name, "modules": [], "choices": cache["results"][name].get("choices") or []},
+            notes or {},
+            choice_notes,
+        )[1]
+    ]
+    found = mislabelled + [
         f"blueprint {result['name']}: {result['import_error']}"
         for result in cache.get("results", {}).values()
         if not result["importable"]

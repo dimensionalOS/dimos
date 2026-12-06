@@ -117,8 +117,8 @@ def saved_scan_file(dimos_dir: Path) -> Path:
     )
 
 
-# a saved scan in an older format reads as never scanned (2: modules carry rpcs, not skills)
-SCAN_FORMAT = 2
+# a saved scan in an older format reads as never scanned (2: modules carry rpcs, not skills; 3: blueprints carry choices)
+SCAN_FORMAT = 3
 
 
 class Scanner:

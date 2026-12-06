@@ -120,6 +120,8 @@ def test_openapi_lists_the_routes(client: TestClient) -> None:
     assert slow == {
         "/catalog/blueprints/{name}",
         "/catalog/blueprints/{name}/config",
+        "/catalog/blueprints/{name}/choices",
+        "/catalog/blueprints/{name}/graph",
         "/catalog/modules/{name}",
         "/catalog/modules/{name}/config",
     }

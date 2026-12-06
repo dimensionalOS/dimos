@@ -48,6 +48,39 @@ def load_abilities(path: Path = SOURCE_FILE) -> tuple[dict[str, Any], dict[str, 
     return source.get("abilities") or {}, modules
 
 
+CHOICE_KEYS = {"label", "description", "display", "options"}
+OPTION_KEYS = {"label", "description"}
+
+
+def choice_note_errors(name: str, notes: Any) -> list[str]:
+    """What's wrong with a blueprint's `choices:` in annotations.yaml, each as one sentence."""
+    from experimental.gateway.choices import DISPLAYS
+
+    if not isinstance(notes, dict):
+        return [f"{name}: choices must map each choice id to its labels"]
+    errors = []
+    for choice_id, note in notes.items():
+        at = f"{name}: choice {choice_id!r}"
+        if not isinstance(note, dict):
+            errors.append(f"{at} must be a mapping of {', '.join(sorted(CHOICE_KEYS))}")
+            continue
+        errors += [f"{at} has unknown key {key!r}" for key in note if key not in CHOICE_KEYS]
+        if note.get("display") is not None and note["display"] not in DISPLAYS:
+            errors.append(f"{at} has display {note['display']!r}, not one of {', '.join(DISPLAYS)}")
+        options = note.get("options") or {}
+        if not isinstance(options, dict):
+            errors.append(f"{at} options must map each option value to its labels")
+            continue
+        for value, option in options.items():
+            if not isinstance(value, str):
+                errors.append(f"{at} option {value!r} isn't a string: quote it ('on', 'off')")
+            if not isinstance(option, dict) or set(option) - OPTION_KEYS:
+                errors.append(
+                    f"{at} option {value!r} may only have {', '.join(sorted(OPTION_KEYS))}"
+                )
+    return errors
+
+
 def owner_of(doc: dict[str, Any], path: str) -> str | None:
     owners = [
         (len(directory), str(robot_id))
@@ -190,6 +223,7 @@ def resolved(source: dict[str, Any], registry: Collection[str]) -> dict[str, Any
                 )
                 for index, setting in enumerate(settings)
             ]
+            blueprint.setdefault("choices", {})
             blueprint.setdefault("starter", None)
             blueprint.setdefault("hidden", HIDDEN_NAME.search(name) is not None)
             blueprint["registered"] = name in registry
