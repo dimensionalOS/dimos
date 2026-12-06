@@ -26,7 +26,7 @@ required-features = ["native"]
 
 [features]
 default = ["native"]
-native = ["dimos-scan-context/native", "dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:serde", "dep:serde_json", "dep:rusqlite", "dep:tracing", "dep:validator"]
+native = ["dimos-scan-context/native", "dep:dimos-module", "dep:lcm-msgs", "dep:tokio", "dep:serde", "dep:serde_json", "dep:rusqlite", "dep:mcap", "dep:memmap2", "dep:tracing", "dep:validator"]
 
 [dependencies]
 rayon = "1"
@@ -39,6 +39,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "syn
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 rusqlite = { version = "0.40.2", features = ["bundled"], optional = true }
+# a premap in an .mcap (the Map Editor writes one into a .db or an .mcap): read through its index, the file memory-mapped
+mcap = { version = "0.25", default-features = false, features = ["lz4", "zstd"], optional = true }
+memmap2 = { version = "0.9", optional = true }
 tracing = { version = "0.1", optional = true }
 validator = { version = "0.21", features = ["derive"], optional = true }
 

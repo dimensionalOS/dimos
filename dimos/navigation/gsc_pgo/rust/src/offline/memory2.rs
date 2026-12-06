@@ -145,17 +145,20 @@ fn odom_from_pose(
     }
 }
 
+/// One `nav_msgs/Odometry` or `geometry_msgs/PoseStamped` payload at `ts`, if it decodes as either.
+pub(crate) fn odometry_row(ts: f64, data: &[u8]) -> Option<OdomRow> {
+    if let Ok(message) = Odometry::decode(data) {
+        return Some(odom_from_odometry(ts, &message));
+    }
+    if let Ok(message) = PoseStamped::decode(data) {
+        return Some(odom_from_pose_stamped(ts, &message));
+    }
+    None
+}
+
 /// Read an odometry stream of `nav_msgs/Odometry` or `geometry_msgs/PoseStamped` (legacy go2) payloads.
 pub fn read_odometry(connection: &Connection, stream: &str) -> Result<Vec<OdomRow>, String> {
-    let rows = read_stream(connection, stream, |ts, data| {
-        if let Ok(message) = Odometry::decode(data) {
-            return Some(odom_from_odometry(ts, &message));
-        }
-        if let Ok(message) = PoseStamped::decode(data) {
-            return Some(odom_from_pose_stamped(ts, &message));
-        }
-        None
-    })?;
+    let rows = read_stream(connection, stream, odometry_row)?;
     if rows.is_empty() {
         return Err(format!(
             "odom stream {stream:?} decoded no Odometry/PoseStamped rows"
@@ -257,48 +260,58 @@ impl TfTree {
                 |row| row.get(0),
             )
             .map_err(|e| e.to_string())?;
-        let mut edges: Vec<TfEdge> = Vec::new();
-        if !has_tf {
-            return Ok(TfTree { edges });
+        let mut tree = TfTree { edges: Vec::new() };
+        if has_tf {
+            for_each_row(connection, "tf", f64::INFINITY, |_, data| {
+                tree.add_message(data);
+                Ok(())
+            })?;
         }
-        for_each_row(connection, "tf", f64::INFINITY, |_, data| {
-            let Ok(message) = TFMessage::decode(data) else {
-                return Ok(());
+        Ok(tree)
+    }
+
+    /// An empty tree, for recordings read another way (each TFMessage given to `add_message`).
+    pub fn empty() -> TfTree {
+        TfTree { edges: Vec::new() }
+    }
+
+    /// Adds a TFMessage payload's transforms (one that doesn't decode is skipped).
+    pub fn add_message(&mut self, data: &[u8]) {
+        let Ok(message) = TFMessage::decode(data) else {
+            return;
+        };
+        for stamped in &message.transforms {
+            let t = &stamped.transform.translation;
+            let q = &stamped.transform.rotation;
+            let transform = Rigid {
+                rotation: mat3::mat_from_quat(&[q.w, q.x, q.y, q.z]),
+                translation: [t.x, t.y, t.z],
             };
-            for stamped in &message.transforms {
-                let t = &stamped.transform.translation;
-                let q = &stamped.transform.rotation;
-                let transform = Rigid {
-                    rotation: mat3::mat_from_quat(&[q.w, q.x, q.y, q.z]),
-                    translation: [t.x, t.y, t.z],
-                };
-                let (parent, child) = (&stamped.header.frame_id, &stamped.child_frame_id);
-                match edges
-                    .iter_mut()
-                    .find(|e| e.parent == *parent && e.child == *child)
-                {
-                    Some(edge) => {
-                        let same = (0..3).all(|a| {
-                            (edge.transform.translation[a] - transform.translation[a]).abs()
-                                < STATIC_EDGE_TOLERANCE
-                                && (0..3).all(|b| {
-                                    (edge.transform.rotation[a][b] - transform.rotation[a][b]).abs()
-                                        < STATIC_EDGE_TOLERANCE
-                                })
-                        });
-                        edge.constant &= same;
-                    }
-                    None => edges.push(TfEdge {
-                        parent: parent.clone(),
-                        child: child.clone(),
-                        transform,
-                        constant: true,
-                    }),
+            let (parent, child) = (&stamped.header.frame_id, &stamped.child_frame_id);
+            match self
+                .edges
+                .iter_mut()
+                .find(|e| e.parent == *parent && e.child == *child)
+            {
+                Some(edge) => {
+                    let same = (0..3).all(|a| {
+                        (edge.transform.translation[a] - transform.translation[a]).abs()
+                            < STATIC_EDGE_TOLERANCE
+                            && (0..3).all(|b| {
+                                (edge.transform.rotation[a][b] - transform.rotation[a][b]).abs()
+                                    < STATIC_EDGE_TOLERANCE
+                            })
+                    });
+                    edge.constant &= same;
                 }
+                None => self.edges.push(TfEdge {
+                    parent: parent.clone(),
+                    child: child.clone(),
+                    transform,
+                    constant: true,
+                }),
             }
-            Ok(())
-        })?;
-        Ok(TfTree { edges })
+        }
     }
 
     /// The fixed transform taking points in `source` to `target` through constant edges (walked either way); Err if none.

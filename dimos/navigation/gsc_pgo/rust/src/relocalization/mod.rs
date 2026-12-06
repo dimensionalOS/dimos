@@ -29,6 +29,8 @@
 pub mod load;
 pub mod placement;
 pub mod premap;
+#[cfg(feature = "native")]
+pub mod premap_file;
 
 use std::sync::Arc;
 

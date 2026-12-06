@@ -12,38 +12,38 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Reads a premap from a memory2 .db the Map Editor's "GSC premap" step wrote (streams `map_<name>_<leaf>`, see its schema).
+//! Reads a premap from the .db or .mcap the Map Editor's "GSC premap" step wrote (see its schema).
 
 use std::sync::Arc;
 
 use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::PointCloud2;
-use rusqlite::Connection;
 
 use crate::closure_check::alignment_memo::target_from_world;
 use crate::location_constraint::LocationConstraint;
 use crate::mat3::{self, Mat3};
-use crate::offline::memory2::{read_odometry, read_stream, Rigid, TfTree};
+use crate::offline::memory2::{odometry_row, Rigid};
 use crate::pointcloud::transform_cloud;
 use crate::relocalization::premap::{Premap, PremapKeyframe, PremapLandmark, PremapScanContext};
+use crate::relocalization::premap_file::PremapFile;
 use crate::solve::{Edge, Noise};
 
-/// Premap `name` from the .db at `path`, moved into `body_frame` by the file's static tf; `landmark_id` numbers its landmarks as live ones.
+/// Premap `name` from the .db or .mcap at `path`, moved into `body_frame` by the file's static tf; `landmark_id` numbers its landmarks as live ones.
 pub fn load_premap(
     path: &std::path::Path,
     name: &str,
     body_frame: &str,
     landmark_id: &mut dyn FnMut(&str) -> u64,
 ) -> Result<Premap, String> {
-    let connection = open_premap_db(path)?;
-    let stream = |leaf: &str| format!("map_{}_{leaf}", name.replace('/', "_"));
+    let file = PremapFile::open(path).map_err(|e| format!("premap {e}. {HOW_TO_BUILD}"))?;
+    let stream = |leaf: &str| file.stream(name, leaf);
     let missing: Vec<String> = REQUIRED_STREAMS
         .iter()
         .map(|leaf| stream(leaf))
-        .filter(|table| !stream_exists(&connection, table).unwrap_or(false))
+        .filter(|table| !file.has(table))
         .collect();
     if !missing.is_empty() {
-        let maps = premap_names(&connection);
+        let maps = file.premap_names();
         let found = if maps.is_empty() {
             "it has no GSC premap".to_string()
         } else {
@@ -53,20 +53,20 @@ pub fn load_premap(
             "{path:?} has no GSC premap {name:?} (missing {missing:?}); {found}. {HOW_TO_BUILD}"
         ));
     }
-    let poses = read_odometry(&connection, &stream("keyframe_poses"))?;
+    let poses = file.read(&stream("keyframe_poses"), odometry_row)?;
     // each keyframe's cloud, in the frame its tags name (`frame`), keyed by the keyframe index in its frame_id
-    let clouds = read_stream(&connection, &stream("keyframes"), |ts, data| {
+    let clouds = file.read(&stream("keyframes"), |ts, data| {
         let message = PointCloud2::decode(data).ok()?;
         let index = keyframe_index(&message.header.frame_id)?;
         let points = crate::publish::extract_xyz(&message).ok()?;
         Some((index, ts, points))
     })?;
-    let frame = read_keyframe_frame(&connection, &stream("keyframes"))?;
+    let frame = file.keyframe_frame(&stream("keyframes"))?;
     // the Map Editor poses keyframes in the odometry's child frame; GSC's body frame may sit at a static mount from it
     let body_in_frame = if frame.is_empty() || frame == body_frame {
         Rigid::identity()
     } else {
-        TfTree::read(&connection)?
+        file.tf()?
             .lookup(&frame, body_frame)
             .map_err(|e| format!("premap keyframe frame {frame:?} -> {body_frame}: {e}"))?
     };
@@ -89,7 +89,7 @@ pub fn load_premap(
         })
         .collect();
     // each keyframe's odometry pose (older premaps have none), moved to the body frame as the solved ones
-    if let Ok(odometry) = read_odometry(&connection, &stream("keyframe_odometry")) {
+    if let Ok(odometry) = file.read(&stream("keyframe_odometry"), odometry_row) {
         if odometry.len() == keyframes.len() {
             for (keyframe, row) in keyframes.iter_mut().zip(&odometry) {
                 let pose = Rigid {
@@ -111,7 +111,7 @@ pub fn load_premap(
         }
     }
     let edges = |leaf: &str| -> Result<Vec<Edge>, String> {
-        read_stream(&connection, &stream(leaf), |_, data| {
+        file.read(&stream(leaf), |_, data| {
             let message = Odometry::decode(data).ok()?;
             let from = keyframe_index(&message.header.frame_id)?;
             let to = keyframe_index(&message.child_frame_id)?;
@@ -120,38 +120,40 @@ pub fn load_premap(
     };
     let odometry_edges = edges("odometry_edges")?;
     // the Map Editor leaves an empty stream out of a .db: a premap whose single pass closed no loop has no loop_edges table
-    let loop_edges = if stream_exists(&connection, &stream("loop_edges"))? {
+    let loop_edges = if file.has(&stream("loop_edges")) {
         edges("loop_edges")?
     } else {
         Vec::new()
     };
-    let landmarks = read_stream(&connection, &stream("landmarks"), |_, data| {
-        let constraint = LocationConstraint::decode(data).ok()?;
-        let covariance: Mat3 = std::array::from_fn(|i| {
-            std::array::from_fn(|j| constraint.covariance[(3 + i) * 6 + 3 + j])
-        });
-        Some(PremapLandmark {
-            id: landmark_id(&constraint.to_id),
-            time: constraint.ts,
-            position: constraint.position,
-            covariance,
+    let landmarks = file
+        .read(&stream("landmarks"), |_, data| {
+            let constraint = LocationConstraint::decode(data).ok()?;
+            let covariance: Mat3 = std::array::from_fn(|i| {
+                std::array::from_fn(|j| constraint.covariance[(3 + i) * 6 + 3 + j])
+            });
+            Some(PremapLandmark {
+                id: landmark_id(&constraint.to_id),
+                time: constraint.ts,
+                position: constraint.position,
+                covariance,
+            })
         })
-    })
-    .unwrap_or_default();
-    let scan_context = read_stream(&connection, &stream("scan_context"), |_, data| {
-        let message = lcm_msgs::std_msgs::String::decode(data).ok()?;
-        let json: serde_json::Value = serde_json::from_str(&message.data).ok()?;
-        Some(PremapScanContext {
-            num_rings: json["rings"].as_i64()? as i32,
-            num_sectors: json["sectors"].as_i64()? as i32,
-            max_range_m: json["max_range_m"].as_f64()?,
-            lidar_height_m: json["lidar_height_m"].as_f64()?,
-            top_k: json["top_k"].as_i64()? as i32,
-            match_threshold: json["match_threshold"].as_f64()?,
+        .unwrap_or_default();
+    let scan_context = file
+        .read(&stream("scan_context"), |_, data| {
+            let message = lcm_msgs::std_msgs::String::decode(data).ok()?;
+            let json: serde_json::Value = serde_json::from_str(&message.data).ok()?;
+            Some(PremapScanContext {
+                num_rings: json["rings"].as_i64()? as i32,
+                num_sectors: json["sectors"].as_i64()? as i32,
+                max_range_m: json["max_range_m"].as_f64()?,
+                lidar_height_m: json["lidar_height_m"].as_f64()?,
+                top_k: json["top_k"].as_i64()? as i32,
+                match_threshold: json["match_threshold"].as_f64()?,
+            })
         })
-    })
-    .ok()
-    .and_then(|settings| settings.into_iter().next());
+        .ok()
+        .and_then(|settings| settings.into_iter().next());
     if keyframes.is_empty() {
         return Err(format!("{path:?} has no premap {name:?} keyframes"));
     }
@@ -169,80 +171,12 @@ pub fn load_premap(
 const REQUIRED_STREAMS: [&str; 3] = ["keyframe_poses", "keyframes", "odometry_edges"];
 
 const HOW_TO_BUILD: &str = "Build a premap with the Map Editor (dimOS Desktop, v0.3.12 or newer): open the run's \
-.db recording, click Generate, open Details, tick \"GSC premap (to relocalize on)\" (it needs the corrected tf step \
-too) and run it; the map's name there is premap_name, and that .db is the premap file";
-
-/// The premap .db at `path` opened read-only, or why it is not one.
-fn open_premap_db(path: &std::path::Path) -> Result<Connection, String> {
-    let mut header = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| {
-            std::io::Read::read_to_end(&mut std::io::Read::take(file, 16), &mut header)
-        })
-        .map_err(|e| format!("premap {path:?}: {e}. {HOW_TO_BUILD}"))?;
-    if header != b"SQLite format 3\0" {
-        let mcap = header.starts_with(b"\x89MCAP");
-        let what = if mcap {
-            "an .mcap; GSC reads a premap only from a memory2 .db (the Map Editor writes it into either)"
-        } else {
-            "not a memory2 .db"
-        };
-        return Err(format!("premap {path:?} is {what}. {HOW_TO_BUILD}"));
-    }
-    Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("open {path:?}: {e}"))
-}
-
-/// The names of the premaps a .db holds (each `map_<name>_keyframe_poses` table).
-fn premap_names(connection: &Connection) -> Vec<String> {
-    let names = || -> rusqlite::Result<Vec<String>> {
-        let mut statement = connection.prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'map\\_%\\_keyframe\\_poses' ESCAPE '\\'",
-        )?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-        rows.collect()
-    };
-    names()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|table| {
-            Some(
-                table
-                    .strip_prefix("map_")?
-                    .strip_suffix("_keyframe_poses")?
-                    .to_string(),
-            )
-        })
-        .collect()
-}
-
-/// Whether the .db has a table named `stream`.
-fn stream_exists(connection: &Connection, stream: &str) -> Result<bool, String> {
-    connection
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [stream],
-            |row| row.get::<_, i64>(0),
-        )
-        .map(|n| n > 0)
-        .map_err(|e| format!("{stream}: {e}"))
-}
+recording (.db or .mcap), click Generate, open Details, tick \"GSC premap (to relocalize on)\" (it needs the corrected \
+tf step too) and run it; the map's name there is premap_name, and that recording is the premap file";
 
 /// `keyframe/<i>` -> i.
 fn keyframe_index(frame_id: &str) -> Option<usize> {
     frame_id.strip_prefix("keyframe/")?.parse().ok()
-}
-
-/// The frame the keyframes' clouds and poses are in: the `frame` tag of the keyframes stream's rows ("" if untagged).
-fn read_keyframe_frame(connection: &Connection, stream: &str) -> Result<String, String> {
-    let sql = format!(
-        "SELECT json_extract(tags, '$.frame') FROM \"{}\" LIMIT 1",
-        stream.replace('"', "")
-    );
-    connection
-        .query_row(&sql, [], |row| row.get::<_, Option<String>>(0))
-        .map(|frame| frame.unwrap_or_default())
-        .map_err(|e| format!("{stream}: {e}"))
 }
 
 /// An edge `from -> to` (pose of `to` in `from`, ROS covariance x y z rx ry rz) between body frames `M` from the sensor frame.
@@ -282,6 +216,7 @@ fn edge_in_body(from: usize, to: usize, message: &Odometry, body_in_frame: &Rigi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
 
     fn error_for(file_name: &str, write: impl FnOnce(&std::path::Path)) -> String {
         let path =
@@ -296,12 +231,12 @@ mod tests {
     }
 
     #[test]
-    fn an_mcap_premap_says_to_use_a_db_built_by_the_map_editor() {
-        let error = error_for("a.mcap", |path| {
-            std::fs::write(path, b"\x89MCAP0\r\n").unwrap()
+    fn a_file_that_is_no_recording_says_how_to_build_a_premap() {
+        let error = error_for("a.txt", |path| {
+            std::fs::write(path, b"not a recording").unwrap()
         });
         assert!(
-            error.contains("is an .mcap") && error.contains("Map Editor"),
+            error.contains("neither a memory2 .db nor an .mcap") && error.contains("Map Editor"),
             "{error}"
         );
     }
@@ -321,6 +256,123 @@ mod tests {
         assert!(
             error.contains("[\"office\"]") && error.contains("GSC premap (to relocalize on)"),
             "{error}"
+        );
+    }
+
+    /// One premap's streams (leaf, ts, payload) and its keyframes' frame: three keyframes 1 m apart, their two odometry edges.
+    fn premap_streams() -> Vec<(&'static str, f64, Vec<u8>)> {
+        let mut rows = Vec::new();
+        for i in 0..3 {
+            let ts = 10.0 + i as f64;
+            let mut pose = lcm_msgs::geometry_msgs::PoseStamped::default();
+            pose.header = crate::publish::make_header("world", ts);
+            pose.pose.position.x = i as f64;
+            pose.pose.orientation.w = 1.0;
+            rows.push(("keyframe_poses", ts, pose.encode()));
+            let cloud: Vec<[f32; 3]> = (0..50).map(|k| [k as f32 * 0.1, i as f32, 0.5]).collect();
+            let cloud =
+                crate::publish::build_xyz_cloud(&cloud, ts as i32, 0, &format!("keyframe/{i}"));
+            rows.push(("keyframes", ts, cloud.encode()));
+            if i > 0 {
+                let mut edge = crate::publish::build_odometry(
+                    &mat3::identity(),
+                    &[1.0, 0.0, 0.0],
+                    ts,
+                    &format!("keyframe/{}", i - 1),
+                    &format!("keyframe/{i}"),
+                );
+                edge.pose.covariance = std::array::from_fn(|k| if k % 7 == 0 { 0.01 } else { 0.0 });
+                rows.push(("odometry_edges", ts, edge.encode()));
+            }
+        }
+        rows
+    }
+
+    fn write_db(path: &std::path::Path, rows: &[(&str, f64, Vec<u8>)]) {
+        let connection = Connection::open(path).unwrap();
+        for (leaf, ts, data) in rows {
+            let table = format!("map_v1_{leaf}");
+            connection
+                .execute_batch(&format!(
+                    "CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY, ts REAL, tags TEXT); \
+                     CREATE TABLE IF NOT EXISTS {table}_blob (id INTEGER PRIMARY KEY, data BLOB);"
+                ))
+                .unwrap();
+            connection
+                .execute(&format!("INSERT INTO {table} (ts, tags) VALUES (?1, '{{\"frame\": \"base_link\"}}')"), [ts])
+                .unwrap();
+            let id = connection.last_insert_rowid();
+            connection
+                .execute(
+                    &format!("INSERT INTO {table}_blob (id, data) VALUES (?1, ?2)"),
+                    rusqlite::params![id, data],
+                )
+                .unwrap();
+        }
+    }
+
+    /// As the Map Editor appends a re-run: an older generation of each channel first, then the newest.
+    fn write_mcap(path: &std::path::Path, rows: &[(&str, f64, Vec<u8>)]) {
+        let mut writer = mcap::Writer::new(std::io::BufWriter::new(
+            std::fs::File::create(path).unwrap(),
+        ))
+        .unwrap();
+        let schema = writer.add_schema("lcm", "lcm", b"").unwrap();
+        let mut channels = std::collections::HashMap::new();
+        for generation in ["1.000000", "2.000000"] {
+            for (leaf, ts, data) in rows {
+                let metadata = std::collections::BTreeMap::from([
+                    (GENERATION_KEY.to_string(), generation.to_string()),
+                    ("premap.frame".to_string(), "base_link".to_string()),
+                ]);
+                let id = *channels.entry((generation, *leaf)).or_insert_with(|| {
+                    writer
+                        .add_channel(schema, &format!("map/v1/{leaf}"), "lcm", &metadata)
+                        .unwrap()
+                });
+                // the older generation is shifted, so reading it shows
+                let shift = if generation == "1.000000" { 100.0 } else { 0.0 };
+                let time = ((ts + shift) * 1e9) as u64;
+                let header = mcap::records::MessageHeader {
+                    channel_id: id,
+                    sequence: 0,
+                    log_time: time,
+                    publish_time: time,
+                };
+                writer.write_to_known_channel(&header, data).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+    }
+
+    const GENERATION_KEY: &str = "map_builder_generation";
+
+    #[test]
+    fn a_premap_loads_the_same_from_a_db_and_from_an_mcap() {
+        let rows = premap_streams();
+        let dir = std::env::temp_dir();
+        let db = dir.join(format!("gsc_premap_{}_same.db", std::process::id()));
+        let mcap = dir.join(format!("gsc_premap_{}_same.mcap", std::process::id()));
+        let _ = std::fs::remove_file(&db);
+        write_db(&db, &rows);
+        write_mcap(&mcap, &rows);
+        let load =
+            |path: &std::path::Path| load_premap(path, "v1", "base_link", &mut |_| 0).unwrap();
+        let (from_db, from_mcap) = (load(&db), load(&mcap));
+        let _ = (std::fs::remove_file(&db), std::fs::remove_file(&mcap));
+        assert_eq!(from_db.keyframes.len(), 3);
+        for (a, b) in from_db.keyframes.iter().zip(&from_mcap.keyframes) {
+            assert_eq!(
+                (a.time, a.position, a.rotation),
+                (b.time, b.position, b.rotation)
+            );
+            assert_eq!(a.cloud.as_ref().unwrap().len(), 50);
+            assert_eq!(a.cloud, b.cloud);
+        }
+        assert_eq!(from_db.odometry_edges.len(), 2);
+        assert_eq!(
+            format!("{:?}", from_db.odometry_edges),
+            format!("{:?}", from_mcap.odometry_edges)
         );
     }
 }
