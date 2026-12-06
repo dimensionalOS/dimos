@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from dimos.manipulation.planning.backends.drake import DrakeBackend
 from dimos.manipulation.planning.backends.mock import MockMotionBackend
 from dimos.manipulation.planning.backends.motion_backend import MotionBackend
 from dimos.manipulation.planning.groups.models import (
@@ -75,9 +76,19 @@ def _roboplan() -> MotionBackend:
     return backend
 
 
+def _drake() -> MotionBackend:
+    # Drake ships in the planning extra, which only the self-hosted runner installs.
+    pytest.importorskip("pydrake")
+    return DrakeBackend()
+
+
 ROBOPLAN = pytest.param(_roboplan, id="roboplan", marks=pytest.mark.self_hosted)
-BACKENDS = [pytest.param(MockMotionBackend, id="mock"), ROBOPLAN]
-BACKENDS_WITHOUT_CARTESIAN = [pytest.param(_mock_without_cartesian, id="mock-no-cartesian")]
+DRAKE = pytest.param(_drake, id="drake", marks=pytest.mark.self_hosted)
+BACKENDS = [pytest.param(MockMotionBackend, id="mock"), ROBOPLAN, DRAKE]
+BACKENDS_WITHOUT_CARTESIAN = [
+    pytest.param(_mock_without_cartesian, id="mock-no-cartesian"),
+    DRAKE,
+]
 
 
 @pytest.fixture
