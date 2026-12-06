@@ -347,6 +347,12 @@ pub struct Config {
     pub relocalization_accept_probability: f64,
     /// How far apart (m) the agreeing fits and tag sightings that place a premap must be (0 = the scans' mean reach).
     pub relocalization_separation_m: f64,
+    /// Place a premap on one piece of evidence (one confident fit, its scans all from one spot) instead of separated ones.
+    pub relocalization_instant: bool,
+    /// With `relocalization_instant`: a premap named location ("" = anywhere) the robot must be within
+    /// `relocalization_start_radius_m` of for a one-spot placement (elsewhere separated evidence still decides).
+    pub relocalization_start_location: String,
+    pub relocalization_start_radius_m: f64,
     /// With `inputs_only`: a landmark re-seen on a later visit proposes an ICP closure between its two sighting keyframes.
     pub landmark_closure_icp: bool,
     /// 2D: odometry as x, y, yaw (cloud levelled), and the solve holds every keyframe's z, roll and pitch at 0.
@@ -389,6 +395,20 @@ impl Config {
                 "relocalization_separation_m must be >= 0, 0 = the scans' mean reach (got {})",
                 self.relocalization_separation_m
             ));
+        }
+        if !self.relocalization_start_location.is_empty() {
+            if !self.relocalization_instant {
+                return Err(format!(
+                    "relocalization_start_location {:?} only applies with relocalization_instant",
+                    self.relocalization_start_location
+                ));
+            }
+            if !(self.relocalization_start_radius_m > 0.0) {
+                return Err(format!(
+                    "relocalization_start_radius_m must be > 0 with a relocalization_start_location (got {})",
+                    self.relocalization_start_radius_m
+                ));
+            }
         }
         let accept = self.relocalization_accept_probability;
         if !(0.0..1.0).contains(&accept) {
@@ -607,6 +627,9 @@ impl Default for Config {
             premap_frame: String::new(),
             relocalization_accept_probability: 0.0,
             relocalization_separation_m: 0.0,
+            relocalization_instant: false,
+            relocalization_start_location: String::new(),
+            relocalization_start_radius_m: 0.0,
             landmark_closure_icp: true,
             planar_pose_graph: false,
             world_position_yaw_min_spread_over_noise: 2.0,

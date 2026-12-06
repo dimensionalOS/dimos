@@ -25,6 +25,7 @@
 //! 4. The solve appends the premap's keyframes after the live ones (`dispatch_solve`); the premap's placement is the
 //!    yaw + translation fit of its solved keyframes onto its own poses (`world_positions::align_priors`).
 
+pub mod correlative;
 #[cfg(feature = "native")]
 pub mod load;
 pub mod placement;
@@ -33,6 +34,8 @@ pub mod premap;
 pub mod premap_file;
 
 use std::sync::Arc;
+
+use rayon::prelude::*;
 
 use crate::closure_check::clouds::KeyframeClouds;
 use crate::closure_check::connection_fit::{self, IcpParams};
@@ -52,6 +55,8 @@ pub struct CrossMapCandidate {
     pub query: usize,
     pub target: usize,
     pub yaw: f64,
+    /// Where the source starts in the target's frame (zero = on the target, as scan context proposes).
+    pub offset: Vec3,
     pub score: f64,
     /// The source's walked matches in the premap by rank (premap keyframe, yaw seed): its look-alike places.
     pub look_alikes: Vec<(usize, f64)>,
@@ -67,9 +72,14 @@ pub struct CrossMapFit {
     /// The edge noise GSC gives a closure (`ClosureSearch::measured_noise`) and the fit's own covariance (agreement, yank).
     pub noise: Noise,
     pub fit_noise: Noise,
+    /// ln(the weight of this place's window near the fit / the weight of its far poses and of none of these), `correlative`.
     pub likelihood_ratio: f64,
-    /// 1 - e^-likelihood_ratio, the live gate's confidence: the chance it is right.
+    /// The chance it is right among its alternatives (after look-alike places, and once placed its yank).
     pub confidence: f64,
+    /// Its sampled scan points' gaps (m) at the fit, as `correlative` weighs it under another fit's scale.
+    pub gaps: Vec<f32>,
+    /// A judged fit's scale and its baseline (ln weight of its window's far poses and of none of these).
+    pub relative: Option<(correlative::Scale, f64)>,
 }
 
 /// What happened to one cross-map candidate (for logs and the replay).
@@ -123,6 +133,12 @@ pub struct Relocalization {
     pub(crate) tag_anchors: Vec<(usize, Mat3)>,
     /// Live tag sightings already offered to the placement search.
     pub(crate) sightings_considered: usize,
+    /// Live keyframes already proposed at the start location (`relocalization_start_location`).
+    pub(crate) start_proposed: usize,
+    /// The premap's between-cloud gap scale (m), once measured (`correlative`).
+    pub(crate) premap_sigma: std::sync::OnceLock<Option<f64>>,
+    /// Each live keyframe's median gap to its recent live submap (m), in order, for the live side's scale.
+    pub(crate) live_gaps: Vec<f64>,
     /// Anchors and closures handed to the newest solve.
     pub(crate) dispatched: (usize, usize),
     /// The newest adopted solve's premap keyframe poses in the map frame.
@@ -145,6 +161,9 @@ impl Relocalization {
             closure_weights: Vec::new(),
             tag_anchors: Vec::new(),
             sightings_considered: 0,
+            start_proposed: 0,
+            premap_sigma: std::sync::OnceLock::new(),
+            live_gaps: Vec::new(),
             dispatched: (0, 0),
             solved: None,
             events: Vec::new(),
@@ -208,6 +227,56 @@ impl GscPgo {
             .iter()
             .map(|k| k.time)
             .zip(clouds)
+            .collect()
+    }
+    /// Whether the loaded premap has the configured start location (none configured passes).
+    pub fn check_start_location(&self) -> Result<(), String> {
+        let name = &self.config.relocalization_start_location;
+        match self.premap() {
+            Some(premap) if !name.is_empty() && premap.named_location(name).is_none() => Err(format!(
+                "relocalization_start_location {name:?} is not a named location of premap {:?} (it has {:?}); add it with the Map Editor's named locations",
+                premap.name,
+                premap
+                    .landmarks
+                    .iter()
+                    .filter_map(|l| l.named.as_ref().map(|(n, _)| n.clone()))
+                    .collect::<Vec<_>>()
+            )),
+            _ => Ok(()),
+        }
+    }
+    /// Each premap named location's pose in the premap frame, bent with the map: its nearest keyframe's map pose now
+    /// times its offset from that keyframe, through the placement back into the premap frame (a free point with one
+    /// sighting solves to exactly this, so it is computed rather than added to the solve). Unplaced: as loaded.
+    pub fn premap_named_locations(&self) -> Vec<(String, Mat3, Vec3)> {
+        let Some(relocalization) = &self.relocalization else {
+            return Vec::new();
+        };
+        let premap = &relocalization.premap;
+        premap
+            .landmarks
+            .iter()
+            .filter_map(|landmark| {
+                let (name, heading) = landmark.named.as_ref()?;
+                let Some(placement) = relocalization.placement else {
+                    return Some((name.clone(), *heading, landmark.position));
+                };
+                let k = premap.keyframe_nearest(&landmark.position)?;
+                let keyframe = &premap.keyframes[k];
+                let to_keyframe = invert((&keyframe.rotation, &keyframe.position));
+                let from_keyframe = compose(
+                    (&to_keyframe.0, &to_keyframe.1),
+                    (heading, &landmark.position),
+                );
+                let map_pose = relocalization.map_pose(k)?;
+                let in_map = compose(
+                    (&map_pose.0, &map_pose.1),
+                    (&from_keyframe.0, &from_keyframe.1),
+                );
+                let back = invert((&placement.rotation, &placement.translation));
+                let (rotation, position) = compose((&back.0, &back.1), (&in_map.0, &in_map.1));
+                Some((name.clone(), rotation, position))
+            })
             .collect()
     }
     /// The premap, if one is loaded.
@@ -324,6 +393,7 @@ impl GscPgo {
                 query,
                 target,
                 yaw: seed(yaw),
+                offset: [0.0; 3],
                 score,
                 look_alikes,
             });
@@ -331,6 +401,8 @@ impl GscPgo {
     }
     /// Fit every waiting cross-map candidate and judge it: toward placing the premap while unplaced, else the yank gate.
     pub(crate) fn step_relocalization(&mut self) {
+        self.propose_start_location();
+        self.measure_live_gaps();
         let Some(inbox) = self
             .relocalization
             .as_mut()
@@ -360,15 +432,12 @@ impl GscPgo {
             };
             let placed = relocalization.placement.is_some();
             // its look-alike places in the premap lower its odds, as the live gate's do
-            let look_alikes = self.look_alike_terms(&candidate);
+            let look_alikes = self.look_alike_terms(&candidate, &fit);
             if !placed {
-                // unplaced, no place has a prior cost: the confidence is the odds against the look-alikes and none
-                let odds = crate::extension::log_posterior_odds(
-                    fit.likelihood_ratio.max(0.0),
-                    &look_alikes,
-                );
+                // unplaced, no place has a prior cost: the chance it is right against its far poses, the look-alikes and none
+                let odds = crate::extension::log_posterior_odds(fit.likelihood_ratio, &look_alikes);
                 let fit = CrossMapFit {
-                    confidence: 1.0 - (-odds.max(0.0)).exp(),
+                    confidence: logistic(odds),
                     ..fit
                 };
                 self.hypothesize(fit, time);
@@ -385,6 +454,142 @@ impl GscPgo {
                 self.try_place(self.scan_time);
             }
         }
+    }
+
+    /// The premap's between-cloud scale: 1.4826 · the median over its keyframes of each one's median gap to its
+    /// neighbours' submap (the target a cross fit uses, less itself) at their saved poses. Measured once.
+    fn premap_sigma(&self) -> Option<f64> {
+        let relocalization = self.relocalization.as_ref()?;
+        let config = &self.config;
+        *relocalization.premap_sigma.get_or_init(|| {
+            let premap = &relocalization.premap;
+            let resolution = self.config.submap_resolution;
+            let half_range = self.config.target_half_range(1);
+            let medians: Vec<f32> = (0..premap.keyframes.len())
+                .into_par_iter()
+                .filter_map(|k| {
+                    let keyframe = &premap.keyframes[k];
+                    let cloud = relocalization.clouds.get(k, keyframe.cloud.as_ref()?);
+                    let to_k = invert((&keyframe.rotation, &keyframe.position));
+                    let handles: Vec<_> = (k.saturating_sub(half_range)
+                        ..=(k + half_range).min(premap.keyframes.len() - 1))
+                        .filter(|&n| n != k)
+                        .filter_map(|n| {
+                            let other = &premap.keyframes[n];
+                            let (rotation, translation) =
+                                compose((&to_k.0, &to_k.1), (&other.rotation, &other.position));
+                            Some((
+                                relocalization.clouds.get(n, other.cloud.as_ref()?),
+                                rotation,
+                                translation,
+                            ))
+                        })
+                        .collect();
+                    let neighbours: Vec<(&PointCloud, Mat3, Vec3)> = handles
+                        .iter()
+                        .map(|(points, r, t)| (points.voxelized(resolution), *r, *t))
+                        .collect();
+                    median_gap(config, cloud.voxelized(resolution), &neighbours).map(|g| g as f32)
+                })
+                .collect();
+            correlative::mad_scale(&medians)
+        })
+    }
+
+    /// Each new live keyframe's median gap to the recent live keyframes before it, at their live poses.
+    fn measure_live_gaps(&mut self) {
+        let Some(relocalization) = self.relocalization.as_ref() else {
+            return;
+        };
+        let resolution = self.config.submap_resolution;
+        let half_range = self.config.target_half_range(1);
+        let mut found = Vec::new();
+        for k in (relocalization.live_gaps.len() + 1)..self.key_poses.len() {
+            let Some(body) = self.key_poses.body_cloud(k) else {
+                found.push(f64::NAN);
+                continue;
+            };
+            let to_k = invert((&self.key_poses.rotation(k), &self.key_poses.position(k)));
+            let clouds: Vec<(PointCloud, Mat3, Vec3)> = (k.saturating_sub(half_range)..k)
+                .filter_map(|n| {
+                    let points = self.key_poses.body_cloud(n)?;
+                    let (rotation, translation) = compose(
+                        (&to_k.0, &to_k.1),
+                        (&self.key_poses.rotation(n), &self.key_poses.position(n)),
+                    );
+                    Some((voxel_downsample(&points, resolution), rotation, translation))
+                })
+                .collect();
+            let neighbours: Vec<(&PointCloud, Mat3, Vec3)> =
+                clouds.iter().map(|(c, r, t)| (c, *r, *t)).collect();
+            found.push(
+                median_gap(
+                    &self.config,
+                    &voxel_downsample(&body, resolution),
+                    &neighbours,
+                )
+                .unwrap_or(f64::NAN),
+            );
+        }
+        let relocalization = self.relocalization.as_mut().expect("checked above");
+        if relocalization.live_gaps.is_empty() && self.key_poses.len() > 1 {
+            // keyframe 0 has nothing before it
+            relocalization.live_gaps.push(f64::NAN);
+        }
+        relocalization.live_gaps.extend(found);
+    }
+
+    /// The live side's between-cloud scale: 1.4826 · the median of its keyframes' median gaps so far; None before one.
+    fn live_sigma(&self) -> Option<f64> {
+        let gaps: Vec<f32> = self
+            .relocalization
+            .as_ref()?
+            .live_gaps
+            .iter()
+            .filter(|g| g.is_finite())
+            .map(|&g| g as f32)
+            .collect();
+        correlative::mad_scale(&gaps)
+    }
+
+    /// Unplaced, with a start location: each new live keyframe is proposed as standing at that named location (its
+    /// pose seeds the fit), wherever the robot really is; the fit's posterior then accepts or refuses it like any other.
+    fn propose_start_location(&mut self) {
+        let keyframes = self.key_poses.len();
+        let name = self.config.relocalization_start_location.clone();
+        let Some(relocalization) = self.relocalization.as_mut() else {
+            return;
+        };
+        if name.is_empty() || relocalization.placement.is_some() {
+            relocalization.start_proposed = keyframes;
+            return;
+        }
+        let premap = &relocalization.premap;
+        let Some((heading, at)) = premap.landmarks.iter().find_map(|l| match &l.named {
+            Some((n, heading)) if *n == name => Some((*heading, l.position)),
+            _ => None,
+        }) else {
+            return;
+        };
+        let Some(target) = premap.keyframe_nearest(&at) else {
+            return;
+        };
+        let keyframe = &premap.keyframes[target];
+        // the robot at the location, in the target keyframe's frame (its height the keyframe's own)
+        let back = invert((&keyframe.rotation, &keyframe.position));
+        let (rotation, offset) = compose((&back.0, &back.1), (&heading, &at));
+        let yaw = yaw_of(&rotation);
+        for query in relocalization.start_proposed..keyframes {
+            relocalization.inbox.push(CrossMapCandidate {
+                query,
+                target,
+                yaw,
+                offset: [offset[0], offset[1], 0.0],
+                score: f64::NAN,
+                look_alikes: Vec::new(),
+            });
+        }
+        relocalization.start_proposed = keyframes;
     }
 
     /// Live tag sightings of landmarks the premap placed, each with the premap's position of that tag (mean of its sightings).
@@ -739,7 +944,23 @@ impl GscPgo {
                     ]) <= self.config.closure_search_radius
                 })
             };
-            if chosen.len() >= 2
+            // one spot's evidence alone only with relocalization_instant, and then only near its start location if named
+            let instant = || {
+                from_fit
+                    && self.config.relocalization_instant
+                    && match self.config.relocalization_start_location.as_str() {
+                        "" => true,
+                        name => relocalization
+                            .premap
+                            .named_location(name)
+                            .is_some_and(|at| {
+                                let robot = fits[seed[0]].premap_xy;
+                                (at[0] - robot[0]).hypot(at[1] - robot[1])
+                                    <= self.config.relocalization_start_radius_m
+                            }),
+                    }
+            };
+            if (chosen.len() >= 2 || (chosen.len() == 1 && instant()))
                 && wrong <= 1.0 - probability
                 && sure()
                 && best.as_ref().is_none_or(|(w, ..)| wrong < *w)
@@ -855,14 +1076,12 @@ impl GscPgo {
         let required =
             crate::yank_gate::place_cost(&self.config, yank_stdevs, self.cross_map_keep_rate());
         // as the live gate with look-alikes: the target's log posterior odds against them and none (= evidence - bar alone)
-        let odds = crate::extension::log_posterior_odds(
-            fit.likelihood_ratio.max(0.0) - required,
-            look_alikes,
-        );
+        let odds =
+            crate::extension::log_posterior_odds(fit.likelihood_ratio - required, look_alikes);
         let passed = odds >= 0.0;
         // logged and kept: the confidence after its look-alikes and its yank (the posterior odds), not the bare fit's
         let fit = CrossMapFit {
-            confidence: 1.0 - (-odds.max(0.0)).exp(),
+            confidence: logistic(odds),
             ..fit
         };
         let record = self.fit_record(&fit);
@@ -884,8 +1103,12 @@ impl GscPgo {
         }
     }
 
-    /// The candidate's other look-alike places in the premap, each its fit's evidence less its prior cost (nats).
-    fn look_alike_terms(&self, candidate: &CrossMapCandidate) -> Vec<f64> {
+    /// The candidate's other look-alike places in the premap, each its ln weight under `judged`'s scale against
+    /// `judged`'s baseline, less its prior cost once placed.
+    fn look_alike_terms(&self, candidate: &CrossMapCandidate, judged: &CrossMapFit) -> Vec<f64> {
+        let Some((scale, baseline)) = judged.relative else {
+            return Vec::new();
+        };
         let relocalization = self.relocalization.as_ref().expect("premap");
         let premap = &relocalization.premap;
         let radius = self.config.closure_search_radius;
@@ -906,11 +1129,13 @@ impl GscPgo {
         places
             .iter()
             .map(|&(keyframe, yaw)| {
-                // a fit that misses the fit gate or has no covariance adds nothing (the live extension's NaN -> 0)
-                let Ok(fit) = self.fit_premap_place(candidate.query, keyframe, yaw, false) else {
-                    return 0.0;
+                // a place whose fit misses the fit gate holds no more than none of these does
+                let Ok(fit) =
+                    self.fit_premap_place(candidate.query, keyframe, yaw, &[0.0; 3], false)
+                else {
+                    return scale.log_null() - baseline;
                 };
-                let evidence = fit.likelihood_ratio.max(0.0);
+                let evidence = scale.log_weight(&fit.gaps) - baseline;
                 if !placed {
                     return evidence;
                 }
@@ -948,21 +1173,50 @@ impl GscPgo {
 
     /// ICP of live keyframe `query` onto premap keyframe `target`'s submap (in its frame), through the live search's gates.
     fn fit_cross_map(&self, candidate: &CrossMapCandidate) -> Result<CrossMapFit, &'static str> {
-        self.fit_premap_place(candidate.query, candidate.target, candidate.yaw, true)
+        self.fit_premap_place(
+            candidate.query,
+            candidate.target,
+            candidate.yaw,
+            &candidate.offset,
+            true,
+        )
     }
 
-    /// ICP of live keyframe `query` onto premap keyframe `target`'s submap from `yaw` (`degeneracy`: apply that gate).
+    /// ICP of live keyframe `query` onto premap keyframe `target`'s submap from `yaw`; `judged`: the candidate's own
+    /// place (the degeneracy gate and its window), else a look-alike weighed under the judged fit's scale.
     fn fit_premap_place(
         &self,
         query: usize,
         target: usize,
         yaw: f64,
-        degeneracy: bool,
+        offset: &Vec3,
+        judged: bool,
+    ) -> Result<CrossMapFit, &'static str> {
+        let body = self.key_poses.body_cloud(query).ok_or("no_cloud")?;
+        let source = self
+            .keyframe_clouds
+            .get(query, &body)
+            .voxelized(self.config.submap_resolution)
+            .clone();
+        self.fit_cloud_at_premap(source, query, target, yaw, offset, judged)
+    }
+
+    /// ICP of `source` (keyframe `query`'s cloud on the submap grid, body frame) onto premap keyframe `target`'s
+    /// submap, as `fit_premap_place`.
+    fn fit_cloud_at_premap(
+        &self,
+        source: PointCloud,
+        query: usize,
+        target: usize,
+        yaw: f64,
+        offset: &Vec3,
+        judged: bool,
     ) -> Result<CrossMapFit, &'static str> {
         let candidate = CrossMapCandidate {
             query,
             target,
             yaw,
+            offset: *offset,
             score: f64::NAN,
             look_alikes: Vec::new(),
         };
@@ -971,15 +1225,6 @@ impl GscPgo {
         let premap = &relocalization.premap;
         let config = &self.config;
         let resolution = config.submap_resolution;
-        let body = self
-            .key_poses
-            .body_cloud(candidate.query)
-            .ok_or("no_cloud")?;
-        let source = self
-            .keyframe_clouds
-            .get(candidate.query, &body)
-            .voxelized(resolution)
-            .clone();
         // the target submap: the premap keyframes around the target, in the target's frame
         let half_range = config.target_half_range(1);
         let target_pose = &premap.keyframes[candidate.target];
@@ -1027,16 +1272,17 @@ impl GscPgo {
         let reach = self.mean_reach();
         let half_sector = (std::f64::consts::PI / config.scan_context_num_sectors.max(1) as f64)
             .min(std::f64::consts::FRAC_PI_2);
+        let max_correspondence_distance =
+            config.closure_search_radius + 2.0 * reach * half_sector.sin();
         let icp = connection_fit::icp_thinned(
             &source,
             &target_cloud,
             &target_tree,
             &mat3::rot_z(candidate.yaw),
-            &[0.0; 3],
+            &candidate.offset,
             &IcpParams {
                 max_iterations: config.closure_icp_max_iterations as usize,
-                max_correspondence_distance: config.closure_search_radius
-                    + 2.0 * reach * half_sector.sin(),
+                max_correspondence_distance,
                 inlier_squared_distance: inliers,
                 point_to_plane: config.closure_icp_point_to_plane,
                 settled_motion: floor.sqrt(),
@@ -1064,22 +1310,64 @@ impl GscPgo {
             &connection_fit::quantization_floor(target_grid, resolution, reach),
         )
         .ok_or("icp_reject")?;
-        if degeneracy
+        if judged
             && connection_fit::weakest_translation_sd(&fit_noise)
                 .partial_cmp(&config.closure_search_radius)
                 .is_none_or(std::cmp::Ordering::is_gt)
         {
             return Err("degeneracy_reject");
         }
-        let moved = transform_cloud(&source, &icp.rotation, &icp.translation);
-        let scale = connection_fit::LikelihoodScale {
-            reach,
-            inlier_squared_distance: inliers,
-            samples,
-            leaf_points: config.kd_tree_leaf_points,
+        // the same sampled points for every place this scan is weighed at
+        let fitted = correlative::moved(
+            &correlative::samples(&source, samples),
+            &icp.rotation,
+            &icp.translation,
+        );
+        let gaps = correlative::gaps(&fitted, &target_tree);
+        let (likelihood_ratio, relative) = if judged {
+            // both maps' own between-cloud scales; until the live side has two keyframes the premap's stands in for it
+            let premap_sigma = self.premap_sigma().ok_or("icp_reject")?;
+            let live_sigma = self.live_sigma();
+            let sigma = premap_sigma.hypot(live_sigma.unwrap_or(premap_sigma));
+            let scale = correlative::Scale::new(
+                sigma,
+                icp.independent,
+                config.closure_gnc_inlier_probability,
+            )
+            .ok_or("icp_reject")?;
+            let fit_log_weight = scale.log_weight(&gaps);
+            // Olson's window: every pose ICP could have reached from its seed, near = within the search radius
+            let started = std::time::Instant::now();
+            let window = correlative::window(
+                &fitted,
+                &icp.translation,
+                &target_cloud,
+                &scale,
+                fit_log_weight,
+                max_correspondence_distance,
+                half_sector,
+                resolution,
+                config.closure_search_radius,
+            );
+            // none of these: every sample an outlier (the all-outlier hypothesis)
+            let none = scale.log_null();
+            let baseline = correlative::log_add(window.log_far, none);
+            eprintln!(
+                "gsc_pgo: premap fit of keyframe {query} at premap keyframe {target}: sigma {:.3} m (premap {:.3}, live {}; the fit's own gaps {:.3}) over {} independent points; ln weights near {:.1}, far {:.1}, none {:.1} ({:.2} s)",
+                scale.sigma,
+                premap_sigma,
+                live_sigma.map_or("not yet measured, the premap's stands in".to_string(), |s| format!("{s:.3}")),
+                correlative::mad_scale(&gaps).unwrap_or(f64::NAN),
+                icp.independent,
+                window.log_near,
+                window.log_far,
+                none,
+                started.elapsed().as_secs_f64()
+            );
+            (window.log_near - baseline, Some((scale, baseline)))
+        } else {
+            (f64::NAN, None)
         };
-        let (likelihood_ratio, _, _) =
-            connection_fit::likelihood_ratio(&moved, &target_cloud, &target_tree, &scale, None);
         Ok(CrossMapFit {
             source: candidate.query,
             target: candidate.target,
@@ -1088,7 +1376,9 @@ impl GscPgo {
             noise,
             fit_noise,
             likelihood_ratio,
-            confidence: 1.0 - (-likelihood_ratio.max(0.0)).exp(),
+            confidence: logistic(likelihood_ratio),
+            gaps,
+            relative,
         })
     }
 
@@ -1315,6 +1605,37 @@ fn live_drift_of(
 }
 
 /// x, y, z, yaw of a placement.
+/// The chance log odds `odds` stand for.
+fn logistic(odds: f64) -> f64 {
+    if odds.is_nan() {
+        return 0.0;
+    }
+    1.0 / (1.0 + (-odds).exp())
+}
+
+/// Median gap (m) of `cloud`'s sampled points to `neighbours` (clouds with their pose in `cloud`'s frame), on the
+/// submap grid; None without neighbours.
+fn median_gap(
+    config: &Config,
+    cloud: &PointCloud,
+    neighbours: &[(&PointCloud, Mat3, Vec3)],
+) -> Option<f64> {
+    let mut submap = PointCloud::new();
+    for (points, rotation, translation) in neighbours {
+        submap.extend(transform_cloud(points, rotation, translation));
+    }
+    let submap = voxel_downsample(&submap, config.submap_resolution);
+    if submap.len() < 3 {
+        return None;
+    }
+    let tree = KdTree::build(&submap, config.kd_tree_leaf_points);
+    let points = correlative::samples(cloud, config.closure_likelihood_width_samples);
+    let mut gaps = correlative::gaps(&points, &tree);
+    gaps.retain(|g| g.is_finite());
+    gaps.sort_by(f32::total_cmp);
+    gaps.get(gaps.len() / 2).map(|&g| g as f64)
+}
+
 fn placement_row(placement: &(Mat3, Vec3)) -> [f64; 4] {
     [
         placement.1[0],

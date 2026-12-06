@@ -142,4 +142,8 @@ config! {
     relocalization_accept_probability: f64,
     // how far apart (m) the fits and tag sightings that place a premap must be (0 = the scans' mean reach)
     relocalization_separation_m: f64,
+    // place the premap on one confident piece of evidence (from one spot), only within the radius of the start location if one is named
+    relocalization_instant: bool,
+    relocalization_start_location: String,
+    relocalization_start_radius_m: f64,
 }

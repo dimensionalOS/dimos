@@ -47,6 +47,38 @@ fn quaternion(rotation: &Mat3) -> Quaternion {
     Quaternion { x, y, z, w }
 }
 
+/// Named locations (name, heading, position) in `frame_id` as one InteractiveMarkerUpdate list (PremapModule's form).
+pub fn build_named_locations(
+    locations: &[(String, Mat3, Vec3)],
+    ts: f64,
+    frame_id: &str,
+    revision: i64,
+) -> lcm_msgs::visualization_msgs::InteractiveMarkerUpdate {
+    lcm_msgs::visualization_msgs::InteractiveMarkerUpdate {
+        server_id: "gsc_pgo".to_string(),
+        seq_num: revision,
+        r#type: lcm_msgs::visualization_msgs::InteractiveMarkerUpdate::UPDATE as u8,
+        poses: locations
+            .iter()
+            .map(
+                |(name, rotation, position)| lcm_msgs::visualization_msgs::InteractiveMarkerPose {
+                    header: make_header(frame_id, ts),
+                    pose: lcm_msgs::geometry_msgs::Pose {
+                        position: Point {
+                            x: position[0],
+                            y: position[1],
+                            z: position[2],
+                        },
+                        orientation: quaternion(rotation),
+                    },
+                    name: name.clone(),
+                },
+            )
+            .collect(),
+        ..Default::default()
+    }
+}
+
 pub fn build_odometry(
     rotation: &Mat3,
     translation: &Vec3,
