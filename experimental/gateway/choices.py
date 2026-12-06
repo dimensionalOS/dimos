@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A blueprint's ChoiceAtoms as JSON: the choice tree, its defaults, and the module graph a set of picks resolves to."""
+"""A blueprint's ChoiceAtoms as JSON (the choice tree), and the module graph a set of picks resolves to."""
 
 from __future__ import annotations
 
@@ -51,22 +51,8 @@ def choice_tree(atom: Any) -> dict[str, Any]:
     return {"id": atom.name, "label": atom.name, "default": atom.default, "options": options}
 
 
-def defaults(choices: list[dict[str, Any]]) -> dict[str, str]:
-    """Each choice's default, and its default option's nested choices' defaults (only the active ones)."""
-    picked: dict[str, str] = {}
-    for choice in choices:
-        if choice["default"] is None:
-            continue
-        picked[choice["id"]] = choice["default"]
-        option = next(
-            option for option in choice["options"] if option["value"] == choice["default"]
-        )
-        picked.update(defaults(option["choices"]))
-    return picked
-
-
-def graph(blueprint: Any, picks: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """The concrete modules (with their streams' wires) a MetaBlueprint solidifies to under `picks`."""
+def resolve(blueprint: Any, picks: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """The concrete modules (with their streams' wires) under `picks`; a choice not picked takes its own default."""
     from dimos.robot.all_blueprints import all_modules
     from experimental.gateway.introspect import blueprint_modules
 
@@ -75,13 +61,6 @@ def graph(blueprint: Any, picks: Mapping[str, str] | None = None) -> dict[str, A
 
 
 def describe(name: str, blueprint: Any) -> dict[str, Any]:
-    """The whole JSON form: always-on modules, the choice tree, the defaults, and the default graph."""
+    """A blueprint as an option with no parent: its own modules and its choices."""
     modules, choices = _parts(blueprint)
-    picked = defaults(choices)
-    return {
-        "blueprint": name,
-        "modules": modules,
-        "choices": choices,
-        "defaults": picked,
-        "graph": {"choices": picked, **graph(blueprint, picked)},
-    }
+    return {"name": name, "modules": modules, "choices": choices}
