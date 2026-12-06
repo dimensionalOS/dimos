@@ -155,7 +155,6 @@ impl Recorder {
         self.scan_context = Some(ScanContextStream {
             input: std::io::BufWriter::new(input.expect("piped")),
             output: std::io::BufReader::new(output.expect("piped")),
-            child,
         });
         Ok(())
     }
@@ -326,8 +325,7 @@ impl Recorder {
     }
 }
 
-/// One keyframe of a keyframe-cloud file (`scan-context-offline --keyframes`), little-endian: time f64, pressure f32, point
-/// count u32 (MAX = no cloud), then the xyz f32s.
+/// One keyframe-cloud record (LE): time f64, pressure f32, point count u32 (MAX = no cloud), xyz f32s.
 pub(crate) fn write_keyframe(
     out: &mut impl Write,
     time: f64,
@@ -348,11 +346,10 @@ pub(crate) fn write_keyframe(
     out.write_all(&bytes)
 }
 
-/// `scan-context-offline --stream` running beside the replay.
+/// `scan-context-offline --stream` running beside the replay (it ends when its stdin closes).
 pub(crate) struct ScanContextStream {
     input: std::io::BufWriter<std::process::ChildStdin>,
     output: std::io::BufReader<std::process::ChildStdout>,
-    child: std::process::Child,
 }
 
 impl ScanContextStream {
@@ -378,13 +375,5 @@ impl ScanContextStream {
             self.output.read_exact(&mut bytes)?;
             candidates.push(ClosureCandidate::decode(&bytes)?);
         }
-    }
-}
-
-impl Drop for ScanContextStream {
-    fn drop(&mut self) {
-        // it keeps nothing worth finishing
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }

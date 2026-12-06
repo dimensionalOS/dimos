@@ -335,8 +335,7 @@ impl PremapIndex {
             times: Vec::new(),
         }
     }
-    /// Map `name`'s keyframes (data time, body-frame cloud, in order) at `config`, its ring range from the first cloud a full
-    /// window aggregates (keyframe `recent_keyframes_skipped - 1`, as GSC aggregates a premap's), else `config`'s.
+    /// Map `name`'s keyframes (time, body cloud) at `config`, ring range from keyframe `recent_keyframes_skipped - 1` (else config's).
     pub fn from_keyframes(
         name: &str,
         mut config: Config,
