@@ -1,0 +1,50 @@
+name: go2
+modules: []
+choices:
+- id: mode
+  label: mode
+  default: nav
+  options:
+  - value: teleop
+    label: teleop
+    modules:
+    - &go2dds
+      name: go2dds
+      class: dimos.robot.unitree.go2.dds.module.GO2DDS
+    - name: keyboardteleop
+      class: dimos.robot.unitree.keyboard_teleop.KeyboardTeleop
+    choices: []
+  - value: nav
+    label: nav
+    modules:
+    - name: raytracingvoxelmap
+      class: dimos.mapping.ray_tracing.module.RayTracingVoxelMap
+    - name: mlsplannernative
+      class: dimos.navigation.global_planner.mls_planner.mls_planner_native.MLSPlannerNative
+    - name: localplannernative
+      class: dimos.navigation.local_planner.native.LocalPlannerNative
+    - name: trajectoryfollowernative
+      class: dimos.navigation.trajectory_follower.native.TrajectoryFollowerNative
+    - name: movementmanager
+      class: dimos.navigation.movement_manager.movement_manager.MovementManager
+    choices:
+    - id: odometry
+      label: odometry
+      default: pointlio
+      options:
+      - value: pointlio
+        label: pointlio
+        modules:
+        - *go2dds
+        - name: mid360
+          class: dimos.hardware.sensors.lidar.livox.module.Mid360
+        - name: pointlio
+          class: dimos.hardware.sensors.lidar.pointlio.module.PointLio
+        - name: premapmodule
+          class: dimos.mapping.relocalization.module.PremapModule
+        choices: []
+      - value: go2
+        label: go2
+        modules:
+        - *go2dds
+        choices: []

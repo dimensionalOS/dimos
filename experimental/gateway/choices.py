@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 from typing import Any
 
 
@@ -64,3 +65,39 @@ def describe(name: str, blueprint: Any) -> dict[str, Any]:
     """A blueprint as an option with no parent: its own modules and its choices."""
     modules, choices = _parts(blueprint)
     return {"name": name, "modules": modules, "choices": choices}
+
+
+def to_yaml(tree: dict[str, Any]) -> str:
+    """The same tree as YAML, each repeated dict or list written once (an anchor, then aliases)."""
+    import yaml
+
+    seen: dict[str, Any] = {}
+
+    def shared(value: Any) -> Any:
+        if isinstance(value, dict):
+            value = {key: shared(item) for key, item in value.items()}
+        elif isinstance(value, list):
+            value = [shared(item) for item in value]
+        else:
+            return value
+        # empty ones stay inline: an alias would be longer than `[]`
+        return seen.setdefault(json.dumps(value, sort_keys=True), value) if value else value
+
+    class Dumper(yaml.SafeDumper):
+        used: set[str] = set()
+
+        def generate_anchor(self, node: Any) -> str:
+            # anchors named after the module or option they stand for
+            names = [
+                value.value
+                for key, value in node.value
+                if isinstance(node, yaml.MappingNode) and key.value in ("name", "value", "id")
+            ] or ["shared"]
+            anchor, number = str(names[0]), 1
+            while anchor in self.used:
+                number += 1
+                anchor = f"{names[0]}{number}"
+            self.used.add(anchor)
+            return anchor
+
+    return yaml.dump(shared(tree), Dumper=Dumper, sort_keys=False, width=120)
