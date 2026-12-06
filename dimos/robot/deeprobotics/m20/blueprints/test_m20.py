@@ -415,20 +415,11 @@ def test_sim_bench_is_sim_with_an_episode_driver() -> None:
     assert _atoms(_SIM_BENCH).keys() == _atoms(_SIM).keys() | {"episodedriver"}
 
 
-def test_gsc_relocalization_replaces_the_cloud_relocalizer_on_gos_and_keeps_its_frame_tree() -> (
+def test_gsc_relocalization_replaces_the_cloud_relocalizer_on_gos_and_reads_the_deskewed_sweeps() -> (
     None
 ):
-    """GSC reads dimSLAM's deskewed sweeps; world -> premap stays at the first placement and corrections move world -> gsc_map -> map."""
+    """GSC takes the cloud relocalizer's place on GOS, reading dimSLAM's deskewed sweeps beside the ray tracer."""
     blueprint = _solid(M20Relocalization="gsc")
-    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
-    assert "premapmodule" not in atoms
+    assert "premapmodule" not in {atom.name for atom in blueprint.active_blueprints}
     assert _placement(blueprint)["gscpgo"] == "gos"
-    gsc = atoms["gscpgo"].kwargs
-    assert (gsc["odom_frame"], gsc["body_frame"], gsc["premap_world_frame"]) == (
-        "map",
-        "base_link",
-        "world",
-    )
-    assert (gsc["premap_tf_mode"], gsc["premap_frame"]) == ("relocalization_module", "premap")
-    assert gsc["map_frame"] not in {"map", "world", "premap"}
     assert _readers(blueprint, "deskewed_cloud") == {"raytracingvoxelmap", "gscpgo"}

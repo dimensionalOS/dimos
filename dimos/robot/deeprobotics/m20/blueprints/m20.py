@@ -145,7 +145,7 @@ def m20_relocalization(
     """Continuous relocalization against the premap, matching a live map built from the scans on `lidar` (each placed by tf at its stamp)."""
     return PremapModule.blueprint(
         world_frame=WORLD_FRAME,
-        map_frame="premap",
+        map_frame=constants.PREMAP_FRAME,
         # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
         relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
         # body scans placed in map (odometry), so a world -> map jump leaves the kept live map as it was
@@ -176,12 +176,12 @@ def m20_gsc_relocalization(lidar: str = "deskewed_cloud") -> Blueprint:
         # live, each job lands when it is done (deterministic mode holds jobs to replay estimates)
         mode="fast",
         # GSC's loop-closure correction sits between world and the odometry frame dimSLAM poses base_link in
-        map_frame="gsc_map",
+        map_frame=constants.GSC_MAP_FRAME,
         odom_frame=MAP_FRAME,
         body_frame=constants.BASE_FRAME,
         # as the cloud relocalizer: world -> premap fixed at the first placement, later corrections move world -> gsc_map
         premap_tf_mode="relocalization_module",
-        premap_frame="premap",
+        premap_frame=constants.PREMAP_FRAME,
         premap_world_frame=WORLD_FRAME,
         # two of GOS's eight cores: a relocalizer on every core starved the planners
         worker_threads=2,
