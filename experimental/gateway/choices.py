@@ -290,7 +290,7 @@ def to_yaml(tree: dict[str, Any]) -> str:
             self.used.add(anchor)
             return anchor
 
-    return str(yaml.dump(shared(tree), Dumper=Dumper, sort_keys=False, width=120))
+    return str(yaml.dump(shared(tree), Dumper=Dumper, sort_keys=False))
 
 
 def labelled_tree(name: str) -> dict[str, Any]:

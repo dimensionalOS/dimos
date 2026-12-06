@@ -31,33 +31,7 @@
           "value": "on",
           "label": "On",
           "description": null,
-          "modules": [
-            {
-              "name": "raytracingvoxelmap",
-              "class": "dimos.mapping.ray_tracing.module.RayTracingVoxelMap",
-              "module": "ray-tracing-voxel-map"
-            },
-            {
-              "name": "mlsplannernative",
-              "class": "dimos.navigation.global_planner.mls_planner.mls_planner_native.MLSPlannerNative",
-              "module": "mls-planner-native"
-            },
-            {
-              "name": "localplannernative",
-              "class": "dimos.navigation.local_planner.native.LocalPlannerNative",
-              "module": "local-planner-native"
-            },
-            {
-              "name": "trajectoryfollowernative",
-              "class": "dimos.navigation.trajectory_follower.native.TrajectoryFollowerNative",
-              "module": "trajectory-follower-native"
-            },
-            {
-              "name": "movementmanager",
-              "class": "dimos.navigation.movement_manager.movement_manager.MovementManager",
-              "module": "movement-manager"
-            }
-          ],
+          "modules": [],
           "choices": [
             {
               "id": "odometry",
@@ -82,14 +56,39 @@
                       "module": "Mid360"
                     },
                     {
-                      "name": "pointlio",
-                      "class": "dimos.hardware.sensors.lidar.pointlio.module.PointLio",
-                      "module": "point-lio"
+                      "name": "raytracingvoxelmap",
+                      "class": "dimos.mapping.ray_tracing.module.RayTracingVoxelMap",
+                      "module": "ray-tracing-voxel-map"
+                    },
+                    {
+                      "name": "mlsplannernative",
+                      "class": "dimos.navigation.global_planner.mls_planner.mls_planner_native.MLSPlannerNative",
+                      "module": "mls-planner-native"
+                    },
+                    {
+                      "name": "localplannernative",
+                      "class": "dimos.navigation.local_planner.native.LocalPlannerNative",
+                      "module": "local-planner-native"
+                    },
+                    {
+                      "name": "trajectoryfollowernative",
+                      "class": "dimos.navigation.trajectory_follower.native.TrajectoryFollowerNative",
+                      "module": "trajectory-follower-native"
+                    },
+                    {
+                      "name": "movementmanager",
+                      "class": "dimos.navigation.movement_manager.movement_manager.MovementManager",
+                      "module": "movement-manager"
                     },
                     {
                       "name": "premapmodule",
                       "class": "dimos.mapping.relocalization.module.PremapModule",
                       "module": "premap-module"
+                    },
+                    {
+                      "name": "pointlio",
+                      "class": "dimos.hardware.sensors.lidar.pointlio.module.PointLio",
+                      "module": "point-lio"
                     }
                   ],
                   "choices": []
@@ -99,6 +98,31 @@
                   "label": "Go2 built-in",
                   "description": "The Go2's own odometry and head lidar: no extra sensor.",
                   "modules": [
+                    {
+                      "name": "raytracingvoxelmap",
+                      "class": "dimos.mapping.ray_tracing.module.RayTracingVoxelMap",
+                      "module": "ray-tracing-voxel-map"
+                    },
+                    {
+                      "name": "mlsplannernative",
+                      "class": "dimos.navigation.global_planner.mls_planner.mls_planner_native.MLSPlannerNative",
+                      "module": "mls-planner-native"
+                    },
+                    {
+                      "name": "localplannernative",
+                      "class": "dimos.navigation.local_planner.native.LocalPlannerNative",
+                      "module": "local-planner-native"
+                    },
+                    {
+                      "name": "trajectoryfollowernative",
+                      "class": "dimos.navigation.trajectory_follower.native.TrajectoryFollowerNative",
+                      "module": "trajectory-follower-native"
+                    },
+                    {
+                      "name": "movementmanager",
+                      "class": "dimos.navigation.movement_manager.movement_manager.MovementManager",
+                      "module": "movement-manager"
+                    },
                     {
                       "name": "go2dds",
                       "class": "dimos.robot.unitree.go2.dds.module.GO2DDS",
