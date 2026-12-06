@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What both replays record: loop-overlap pressures, per-keyframe timings and closures, and the `--event-dump` files;
-//! and the place-recognition files: keyframe clouds out (`--keyframe-clouds`), precomputed candidates in (`--closure-candidates`).
+//! What both replays record and read: timings, closures, event dumps, keyframe clouds and precomputed candidates.
 
 use std::io::Write;
 use std::time::Instant;
@@ -275,8 +274,8 @@ impl Recorder {
                         "placement": [round(placement.translation[0]), round(placement.translation[1]),
                                       round(placement.translation[2]), round(yaw(&placement.rotation))],
                         "anchors": anchors,
-                        "closures_kept": closures.iter().filter(|&&w| w > 0.5).count(),
-                        "closures_rejected": closures.iter().filter(|&&w| w <= 0.5).count(),
+                        "closures_kept": closures.iter().filter(|&&w| w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
+                        "closures_rejected": closures.iter().filter(|&&w| w <= dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
                         "poses": poses,
                     })
                 )?;

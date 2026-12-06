@@ -196,13 +196,6 @@ def load_runs(sources: list[Path]) -> dict[str, list[dict[str, Any]]]:
     return {name: recs for name, recs in runs.items() if recs}
 
 
-def closure_free_estimate(c: dict[str, float], i: dict[str, float]) -> float:
-    return float(
-        c["solve_closure_free_scans_scale"]
-        * i["keyframes"] ** c["solve_closure_free_keyframe_power"]
-    )
-
-
 def solve_estimate(c: dict[str, float], i: dict[str, float]) -> float:
     return float(
         c["solve_scans_scale"]
@@ -299,7 +292,10 @@ def main() -> None:
         elif r["job"] == "solve" and i.get("closures") and "keyframes" in i:
             charge = solve_estimate(old, i)
         elif r["job"] == "solve" and "keyframes" in i:
-            charge = closure_free_estimate(old, i)
+            charge = float(
+                old["solve_closure_free_scans_scale"]
+                * i["keyframes"] ** old["solve_closure_free_keyframe_power"]
+            )
         else:
             charge = r["estimate_scans"]
         return r["measured_scans"] / charge if charge > 0 else math.nan

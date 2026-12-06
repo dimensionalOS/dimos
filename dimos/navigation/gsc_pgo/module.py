@@ -86,7 +86,7 @@ class PGOConfig(NativeModuleConfig):
     )
     source_dir: str | None = "dimos/navigation/gsc_pgo/rust"
     executable: str = "result/bin/gsc-pgo"
-    build_command: str | None = "nix build .#default --no-write-lock-file"
+    build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
 
     # tf poses body_frame in odom_frame; the map_frame -> odom_frame correction goes back on tf
@@ -94,13 +94,10 @@ class PGOConfig(NativeModuleConfig):
     odom_frame: str = "odom"
     body_frame: str = "base_link"
 
-    # Relocalization against a prior map: a .db with the Map Editor's GSC premap streams ("" = none) and its map name.
-    # The live map stays pinned at this run's start; the premap is placed once enough separated cross-map loops agree
-    # (closure_candidates "external" with a scan_context module given the premap's keyframes, or "internal").
+    # Prior map to relocalize on: a Map Editor premap .db or .mcap ("" = none) and its map name.
     premap_file: str = ""
     premap_name: str = "v1"
-    # "premap_only": map_frame -> premap_frame, the current placement; "relocalization_module": premap_world_frame ->
-    # premap_frame fixed at the first placement, premap_world_frame -> map_frame taking later corrections
+    # "premap_only": publish map_frame -> premap_frame; "relocalization_module": premap_world_frame -> both frames
     premap_tf_mode: str = "premap_only"
     premap_frame: str = ""  # "" = map/<premap_name>
     premap_world_frame: str = "world"
@@ -220,8 +217,7 @@ class PGOConfig(NativeModuleConfig):
     odometry_error_estimate_trace_probes: int = 32
     # "scan_context" = place recognition proposes closures; "inputs_only" = odometry plus external inputs (landmarks seed ICP)
     closure_sources: str = "scan_context"
-    # "internal" = scan context runs in process; "external" = closure candidates come in on closure_candidate (the
-    # scan_context module, fed keyframe_cloud; its config must match the scan_context_* fields here)
+    # "internal" = scan context in process; "external" = a scan_context module's closure_candidate input
     closure_candidates: str = "internal"
     # with inputs_only: run that landmark-seeded ICP closure (false = landmarks and world positions alone)
     landmark_closure_icp: bool = True

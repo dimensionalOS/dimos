@@ -130,8 +130,7 @@ pub struct GscPgo {
     pub(crate) verification_overshoots: usize,
     /// Commonality's rolling buffer (`closure_commonality`).
     pub(crate) commonality: crate::commonality::Commonality,
-    /// Zipping (`solve_zip`): the running zip solve, the closures already handed to one, what zipping did, and how many
-    /// closures the newest adopted full solve judged.
+    /// Zipping (`solve_zip`) state; `zip_through`: how many closures the newest adopted full solve judged.
     pub(crate) zipping: Option<crate::solve::zip::Zipping>,
     pub(crate) zip_through: usize,
     pub(crate) zip_stats: crate::solve::zip::ZipStats,

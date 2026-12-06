@@ -91,8 +91,7 @@ impl Premap {
             ),
         ))
     }
-    /// Each keyframe's place-recognition cloud: its own and the `half_range` before it, in its body frame, on a `resolution`
-    /// grid; placed by their odometry poses when every keyframe has one (as the live side aggregates), else by the solved ones.
+    /// Each keyframe's place-recognition cloud: it and the `half_range` before it, in its body frame, on a `resolution` grid.
     pub fn place_recognition_clouds(
         &self,
         half_range: usize,

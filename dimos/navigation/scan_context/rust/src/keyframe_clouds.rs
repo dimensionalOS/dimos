@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The keyframe-cloud file `pgo-eval --keyframe-clouds` writes: per keyframe, its time (f64), GSC's pressure then (f32, as
-//! its `pressure` output sends it), point count (u32, u32::MAX = no cloud), xyz f32s; little-endian.
+//! `pgo-eval --keyframe-clouds` file, per keyframe LE: time f64, pressure f32, count u32 (MAX = none), xyz f32s.
 
 use std::io::{self, Read, Write};
 
@@ -38,7 +37,7 @@ pub fn write_keyframe(
         return out.write_all(&u32::MAX.to_le_bytes());
     };
     out.write_all(&(cloud.len() as u32).to_le_bytes())?;
-    let mut bytes = Vec::with_capacity(cloud.len() * 12);
+    let mut bytes = Vec::with_capacity(cloud.len() * POINT_BYTES);
     for point in cloud {
         for value in point {
             bytes.extend(value.to_le_bytes());
@@ -46,6 +45,11 @@ pub fn write_keyframe(
     }
     out.write_all(&bytes)
 }
+
+/// A record's time, pressure and point count.
+const HEADER_BYTES: usize = size_of::<f64>() + size_of::<f32>() + size_of::<u32>();
+/// One xyz point.
+const POINT_BYTES: usize = size_of::<[f32; 3]>();
 
 /// Every record of a keyframe-cloud file, in order.
 pub fn read_keyframes(input: &mut impl Read) -> io::Result<Vec<KeyframeCloud>> {
@@ -60,17 +64,17 @@ pub fn read_keyframes(input: &mut impl Read) -> io::Result<Vec<KeyframeCloud>> {
     let mut keyframes = Vec::new();
     let mut rest = &bytes[..];
     while !rest.is_empty() {
-        if rest.len() < 16 {
+        if rest.len() < HEADER_BYTES {
             return Err(short());
         }
         let time = f64::from_le_bytes(rest[..8].try_into().expect("8 bytes"));
         let pressure = f32::from_le_bytes(rest[8..12].try_into().expect("4 bytes"));
         let count = u32::from_le_bytes(rest[12..16].try_into().expect("4 bytes"));
-        rest = &rest[16..];
+        rest = &rest[HEADER_BYTES..];
         let cloud = if count == u32::MAX {
             None
         } else {
-            let length = count as usize * 12;
+            let length = count as usize * POINT_BYTES;
             if rest.len() < length {
                 return Err(short());
             }

@@ -304,7 +304,10 @@ impl Worker {
         }
         let closures = pgo.committed_closures();
         let judged = closures.iter().filter(|c| !c.gnc_weight.is_nan()).count();
-        let kept = closures.iter().filter(|c| c.gnc_weight > 0.5).count();
+        let kept = closures
+            .iter()
+            .filter(|c| c.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
+            .count();
         self.log(
             "solve",
             ts,
@@ -326,7 +329,7 @@ impl Worker {
         let kept = pgo
             .committed_closures()
             .iter()
-            .filter(|c| c.gnc_weight > 0.5)
+            .filter(|c| c.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
             .count();
         if kept > 0 {
             let (drift, measured) = pgo.odometry_error_estimate_for_next_run();

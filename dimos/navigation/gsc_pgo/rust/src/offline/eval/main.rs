@@ -301,8 +301,7 @@ fn run() -> Result<(), String> {
         Ok(Some((cloud_with_pose, latest.ts)))
     };
     if args.live {
-        // as the module: scans arrive at recorded times; closure search runs on its own thread, starting only while no scans wait
-        // (scans, data ended, work finished)
+        // as the module: scans at recorded times, closure search on its own thread only while no scans wait
         let queue = Arc::new(std::sync::Mutex::new((
             std::collections::VecDeque::new(),
             false,

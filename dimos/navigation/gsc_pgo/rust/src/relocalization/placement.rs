@@ -407,9 +407,7 @@ pub fn weakest_sd(covariance: &Mat2) -> f64 {
     (half_trace + gap).max(0.0).sqrt()
 }
 
-/// The placement (yaw, xy translation: live = R(yaw) premap + t) that best fits every agreeing fit and tag sighting at once:
-/// weighted least squares, each fit's (yaw, point) residual by its own covariance (`Hypothesis::of_fit`) and each tag's
-/// point residual by its live + turned premap covariance, Gauss-Newton from `seed` until a step no longer changes it.
+/// The placement (live = R(yaw) premap + t) fitting every agreeing fit and tag at once: weighted Gauss-Newton from `seed`.
 pub fn joint_placement(
     seed: &Hypothesis,
     fits: &[PlanarFit],

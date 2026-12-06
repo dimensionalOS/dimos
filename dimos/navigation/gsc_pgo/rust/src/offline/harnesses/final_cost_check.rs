@@ -399,7 +399,13 @@ fn main() {
         let verdicts: String = solution
             .closure_weights
             .iter()
-            .map(|&w| if w > 0.5 { '1' } else { '0' })
+            .map(|&w| {
+                if w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
             .collect();
         // the run's verdicts after this solve (adopted lines only) and whether this re-solve matches the logged one
         if kind == "adopted" {
@@ -430,7 +436,7 @@ fn main() {
         let kept = solution
             .closure_weights
             .iter()
-            .filter(|&&w| w > 0.5)
+            .filter(|&&w| w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
             .count();
         let logged_mu = row["gnc_mu"].as_f64();
         let matches = row["kept"].as_u64() == Some(kept as u64)
@@ -446,7 +452,7 @@ fn main() {
                 || run_kept
                     .iter()
                     .zip(&solution.closure_weights)
-                    .all(|(&r, &w)| r == (w > 0.5)));
+                    .all(|(&r, &w)| r == (w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)));
         // how far this solve moves the published pose: the newest keyframe's accepted pose at dispatch vs solved
         let tip_jump_m = mat3::norm(&mat3::sub(&solution.positions[n - 1], &global(n - 1).1));
         let mut heat_verdict = "";

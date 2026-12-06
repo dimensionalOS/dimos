@@ -116,9 +116,7 @@ pub enum PremapTfMode {
 /// Commonality's R1 Jetson cost in scans (fixed, per buffer loop): the Mac p99 fit (2.923e-4, 4.542e-6) times the pressure job's Jetson/Mac ratio (2.77).
 pub const COMMONALITY_JETSON_SCANS: [f64; 2] = [8.098e-4, 1.258e-5];
 
-/// The zip solve's cost on the R1 Jetson (scans: fixed, per keyframe, per closure): the Mac upper envelope (NNLS on the slowest
-/// of 155 zips on huge_fastlio + gir2_pointlio, scaled to one overshoot per run: 0, 1.975e-3, 0) times the pressure LET's
-/// Jetson/Mac ratio (2.77) as commonality's; the full solve model's ratio is size-dependent (0.005 at the median zip).
+/// The zip solve's cost on the R1 Jetson (scans: fixed, per keyframe, per closure), fitted like the other job costs.
 pub const ZIP_JETSON_SCANS: [f64; 3] = [0.0, 5.468e-3, 0.0];
 
 /// Deterministic-mode job estimates in scans (a job holds `ceil(estimate)`, at least one); defaults are the R1 Jetson fit.
@@ -394,7 +392,6 @@ pub struct Config {
 }
 
 impl Config {
-    /// The closure target submap's half range with `clouds` source clouds in the extension (1: the single scan).
     /// The scan context index this config runs in process (and a `scan_context` module or offline run must match).
     pub fn scan_context(&self) -> dimos_scan_context::index::Config {
         dimos_scan_context::index::Config {

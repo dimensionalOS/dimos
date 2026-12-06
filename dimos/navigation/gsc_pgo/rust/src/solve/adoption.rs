@@ -145,7 +145,7 @@ impl GscPgo {
             solution
                 .sighting_weights
                 .iter()
-                .filter(|&&w| w > 0.5)
+                .filter(|&&w| w > crate::solve::gnc::KEPT_WEIGHT)
                 .count(),
         );
         if !landmark_ids.is_empty() {
@@ -176,7 +176,7 @@ impl GscPgo {
         let previous_kept: Vec<bool> = if dispatched.is_some() {
             self.committed_closures
                 .iter()
-                .map(|c| c.gnc_weight > 0.5)
+                .map(|c| c.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
                 .collect()
         } else {
             Vec::new()
@@ -219,7 +219,7 @@ impl GscPgo {
             let fixed = *self.committed_closures.fixed(index);
             let (source, target) = (fixed.source_id, fixed.target_id);
             let (confidence, yank_stdevs) = (fixed.fit_confidence, fixed.yank_stdevs);
-            if weight > 0.5 {
+            if weight > crate::solve::gnc::KEPT_WEIGHT {
                 self.push_edge(
                     source,
                     target,
@@ -265,7 +265,7 @@ impl GscPgo {
         {
             if latency.gnc.is_none() {
                 latency.gnc = Some(now);
-                latency.gnc_kept = Some(weight > 0.5);
+                latency.gnc_kept = Some(weight > crate::solve::gnc::KEPT_WEIGHT);
             }
         }
         self.adopted_closures = solution.closure_weights.len();
@@ -285,7 +285,7 @@ impl GscPgo {
             None => self
                 .committed_closures
                 .iter()
-                .filter(|c| c.gnc_weight > 0.5)
+                .filter(|c| c.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
                 .map(|c| c.source_id.abs_diff(c.target_id))
                 .max()
                 .unwrap_or(0),

@@ -191,15 +191,14 @@ impl ClosureSearch {
         self.mean_step_xy_variance =
             crate::solve::mean_step_variances(&self.key_poses, &self.config)[0];
         // kept, or not judged yet
-        self.kept_closures = closure_edges(
-            self.closures
-                .iter()
-                .filter(|l| l.gnc_weight.is_nan() || l.gnc_weight > 0.5),
-        );
+        self.kept_closures =
+            closure_edges(self.closures.iter().filter(|l| {
+                l.gnc_weight.is_nan() || l.gnc_weight > crate::solve::gnc::KEPT_WEIGHT
+            }));
         self.judged_yanks = (0..self.closures.len())
             .map(|i| (self.closures.fixed(i).yank_stdevs, self.closures.weight(i)))
             .filter(|(z, weight)| !weight.is_nan() && z.is_finite())
-            .map(|(z, weight)| (z, weight > 0.5))
+            .map(|(z, weight)| (z, weight > crate::solve::gnc::KEPT_WEIGHT))
             .collect();
         let (source_id, target_idx) = (self.diag.source_id, self.target_idx);
         let inputs = crate::loop_overlap::OverlapInputs {

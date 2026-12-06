@@ -183,7 +183,10 @@ impl GscPgo {
         // 10. the learned estimate for the next run's config: one more solve of the final graph (a planar solve measures none)
         if self.config.learned_odometry_error_estimate_from_closures
             && !self.config.planar_pose_graph
-            && self.committed_closures.iter().any(|c| c.gnc_weight > 0.5)
+            && self
+                .committed_closures
+                .iter()
+                .any(|c| c.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
         {
             self.learned_evidence_requested = true;
             self.evidence_solve_due = true;

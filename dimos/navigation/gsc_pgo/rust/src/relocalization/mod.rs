@@ -85,8 +85,7 @@ pub struct RelocalizationEvent {
     pub yank_stdevs: f64,
     /// The placement this fit implies (map <- premap: x, y, z, yaw), NaN when it was not fitted.
     pub placement: [f64; 4],
-    /// A fitted candidate's planar fit as the placement test reads it, and its height offset (live minus premap z) with
-    /// that offset's variance: what an offline replay of the placement decision needs.
+    /// The fit as the placement test reads it, its height offset (live minus premap z) and that offset's variance.
     pub fit: Option<(PlanarFit, f64, f64)>,
 }
 
@@ -292,8 +291,7 @@ impl GscPgo {
         }
     }
 
-    /// Stage 2's cross-map half: take a source's cross-map candidates for `query` (time-named premap keyframes).
-    /// `look_alikes`: the walked matches by rank (match time, yaw), as deep as the look-alike count reads at the pressure now.
+    /// Stage 2's cross-map half: take a source's cross-map candidates (and walked look-alikes) for `query`.
     pub(crate) fn take_cross_map(
         &mut self,
         query: usize,
@@ -464,8 +462,7 @@ impl GscPgo {
             .collect()
     }
 
-    /// A fit as the placement test reads it (`PlanarFit` at the live source's current pose), with its height offset
-    /// (live source z minus where the fit puts it in the premap) and that offset's variance.
+    /// A fit as the placement test reads it, with its height offset (live minus premap z) and that offset's variance.
     fn fit_record(&self, fit: &CrossMapFit) -> (PlanarFit, f64, f64) {
         let premap = &self.relocalization.as_ref().expect("premap").premap;
         let target = &premap.keyframes[fit.target];
@@ -737,8 +734,7 @@ impl GscPgo {
             }
             // every chosen fit or tag wrong at once is the only way an agreeing set of separated ones places it wrongly
             let wrong = wrong_of(&chosen);
-            // the placement must be sure enough to close loops with: at every chosen item, its sd (with the live drift
-            // from the seed's source) within the closure search radius, as a closure's degeneracy gate asks of a fit
+            // the placement must be sure enough to close loops with: every chosen item's sd within the search radius
             let premap_point = |i: usize| -> [f64; 2] {
                 if i < count_fits {
                     fits[i].premap_xy
@@ -772,9 +768,7 @@ impl GscPgo {
             }
         }
         let (_, _, agreeing, seed) = best?;
-        // the placement: the least-squares yaw + xy of every agreeing fit and tag sighting at once (each by its own
-        // covariance), not the seed's alone; the height is the fits' z offsets weighed by their z variance (the tags'
-        // mean when no fit agrees), as the map is gravity-aligned
+        // least-squares yaw + xy of every agreeing fit and tag; height = the z offsets weighed by their variance
         let agreeing_fits: Vec<PlanarFit> = agreeing
             .iter()
             .filter(|&&i| i < count_fits)
@@ -819,9 +813,7 @@ impl GscPgo {
         })
     }
 
-    /// Placed: the fit's yank against the joint graph sets its evidence bar; a passing fit is committed for GNC.
-    /// A fit's yank (stdevs) against where the joint graph has its two ends: both fits' translation noise and the live
-    /// odometry from the nearest kept cross-map fit (or placing tag sighting).
+    /// A fit's yank (stdevs) against where the joint graph has its two ends, which sets its evidence bar once placed.
     fn placed_yank(&self, fit: &CrossMapFit) -> f64 {
         let relocalization = self.relocalization.as_ref().expect("premap");
         let (target_rotation, target_position) =
@@ -847,7 +839,7 @@ impl GscPgo {
                     .closures
                     .iter()
                     .zip(&relocalization.closure_weights)
-                    .filter(|(_, &w)| w.is_nan() || w > 0.5)
+                    .filter(|(_, &w)| w.is_nan() || w > crate::solve::gnc::KEPT_WEIGHT)
                     .map(|(&c, _)| c),
             )
             .collect();
@@ -912,9 +904,7 @@ impl GscPgo {
         }
     }
 
-    /// The candidate's look-alike places in the premap, each its single fit's evidence less its prior cost (nats), as the
-    /// live extension's terms: the walked matches by rank, the first at each place (premap keyframes within the search
-    /// radius are one place), the target's place left out; unplaced, every place's prior cost is alike (no yank to price).
+    /// The candidate's other look-alike places in the premap, each its fit's evidence less its prior cost (nats).
     fn look_alike_terms(&self, candidate: &CrossMapCandidate) -> Vec<f64> {
         let relocalization = self.relocalization.as_ref().expect("premap");
         let premap = &relocalization.premap;
@@ -958,7 +948,7 @@ impl GscPgo {
             .closure_weights
             .iter()
             .filter(|w| !w.is_nan())
-            .map(|&w| w > 0.5)
+            .map(|&w| w > crate::solve::gnc::KEPT_WEIGHT)
             .collect();
         (judged.iter().filter(|&&k| k).count() as f64 + 1.0) / (judged.len() as f64 + 2.0)
     }
@@ -981,8 +971,7 @@ impl GscPgo {
         self.fit_premap_place(candidate.query, candidate.target, candidate.yaw, true)
     }
 
-    /// ICP of live keyframe `query` onto premap keyframe `target`'s submap seeded at `yaw`; `degeneracy` also applies that
-    /// gate (a look-alike's fit, as the live extension's, needs only the fit gate and a covariance).
+    /// ICP of live keyframe `query` onto premap keyframe `target`'s submap from `yaw` (`degeneracy`: apply that gate).
     fn fit_premap_place(
         &self,
         query: usize,
@@ -1136,7 +1125,11 @@ impl GscPgo {
             nodes: r.premap.keyframes.len(),
             // saved loops, anchors and later cross-map closures are loops; saved odometry edges count with the nodes
             closures: r.premap.loop_edges.len() + r.anchors.len() + r.closures.len(),
-            rejected: r.closure_weights.iter().filter(|&&w| w <= 0.5).count(),
+            rejected: r
+                .closure_weights
+                .iter()
+                .filter(|&&w| w <= crate::solve::gnc::KEPT_WEIGHT)
+                .count(),
         }
     }
     /// Whether an anchor or cross-map closure arrived after the newest solve started.
@@ -1368,8 +1361,7 @@ impl Config {
             self.closure_gnc_inlier_probability
         }
     }
-    /// Take a premap's scan context settings, the ring range from its first full window of aggregated keyframes; returns
-    /// those aggregated clouds (what place recognition indexes for each premap keyframe).
+    /// Take a premap's scan context settings; returns each premap keyframe's place-recognition cloud.
     pub fn adopt_premap(&mut self, premap: &Premap) -> Vec<Option<Arc<PointCloud>>> {
         if let Some(settings) = premap.scan_context {
             self.adopt_premap_scan_context(&settings);

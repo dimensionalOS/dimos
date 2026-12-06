@@ -348,8 +348,7 @@ impl GscPgo {
             .collect();
         (sightings, ids)
     }
-    /// `sightings` without the landmarks whose own sightings disagree, renumbered (a newly dropped one logged); one whose
-    /// visits agree with the common drift of the others seen in both is a known inlier (`inconsistent_landmarks`).
+    /// `sightings` without the moved landmarks, renumbered, and the known inliers (`inconsistent_landmarks`).
     pub(crate) fn consistent_sightings(&mut self) -> (Vec<LandmarkSighting>, Vec<u64>) {
         let (sightings, ids) = self.sightings();
         let (inconsistent, agreeing) = self.inconsistent_landmarks(&sightings);
@@ -391,9 +390,7 @@ impl GscPgo {
             .collect();
         (sightings, kept_ids)
     }
-    /// The landmarks that moved (with why: sightings in one visit disagree, or an offset off the others' common drift across
-    /// two visits), and those whose offset across two visits agrees with the common drift of two or more others.
-    // cutoffs are chi-square at the landmark's inlier probability, Bonferroni over its tests: a still one is dropped with chance <= 1 - p
+    /// Moved landmarks (and why) and agreeing ones; Bonferroni chi-square cutoffs drop a still one with chance <= 1 - p.
     pub(crate) fn inconsistent_landmarks(
         &self,
         sightings: &[LandmarkSighting],
@@ -543,8 +540,7 @@ fn common_drift(before: &[Vec3], after: &[Vec3]) -> (Mat3, Vec3) {
     (turn, shift)
 }
 
-/// Across two visits, a landmark off the drift fitted to the others seen in both (leave-one-out, worst first, while two
-/// others remain); returns the landmarks left agreeing with two or more others.
+/// Across two visits, drop landmarks off the others' fitted drift (leave-one-out, worst first); returns those agreeing.
 fn judge_across_visits(
     visits: &[&[PlacedLandmark]],
     inconsistent: &mut std::collections::BTreeMap<usize, String>,

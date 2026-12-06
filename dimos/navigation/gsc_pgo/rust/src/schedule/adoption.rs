@@ -86,7 +86,7 @@ impl GscPgo {
                 let longest_kept = weights
                     .iter()
                     .enumerate()
-                    .filter(|(_, &weight)| weight > 0.5)
+                    .filter(|(_, &weight)| weight > crate::solve::gnc::KEPT_WEIGHT)
                     .map(|(i, _)| {
                         let fixed = closures.fixed(i);
                         fixed.source_id.abs_diff(fixed.target_id)

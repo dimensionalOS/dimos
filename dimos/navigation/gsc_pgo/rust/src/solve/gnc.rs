@@ -38,6 +38,8 @@ pub enum GncBentState {
 
 /// Published GNC parameter (Yang et al. 2020, GTSAM lambdaStep): μ growth per round; 2 kept a wrong closure on huge_l1.
 const MU_GROWTH: f64 = 1.4;
+/// A closure GNC kept: its weight settles to 0 (rejected) or 1 (kept), so above half is kept.
+pub const KEPT_WEIGHT: f64 = 0.5;
 /// GTSAM GncParams defaults: least starting μ, relative cost change that stops GNC, and its round cap.
 const GTSAM_LEAST_START_MU: f64 = 1e-6;
 const GTSAM_RELATIVE_COST_TOL: f64 = 1e-5;
@@ -281,8 +283,7 @@ pub(crate) fn solve_core(
         |state: &State| -> Vec<f64> { unary.iter().map(|u| unary_whitened(u, state)).collect() };
     let unary_worst = unary_residuals(&state).into_iter().fold(0.0, f64::max);
     let mut unary_weights = vec![1.0; unary.len()];
-    // landmark sightings: the same, each against the cutoff for its known dims and its own inlier probability (infinite
-    // for a known inlier, so it is always in); residuals as fractions of that cutoff
+    // landmark sightings: the same, each against its own cutoff (infinite for a known inlier)
     let sighting_thresholds: Vec<f64> = sightings
         .iter()
         .map(|s| {

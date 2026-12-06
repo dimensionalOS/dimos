@@ -90,7 +90,7 @@ impl GscPgo {
         let mut changed = String::new();
         for (index, &weight) in weights.iter().enumerate() {
             let was = previous_kept.get(index).copied();
-            let kept = solution.closure_weights[index] > 0.5;
+            let kept = solution.closure_weights[index] > crate::solve::gnc::KEPT_WEIGHT;
             let new = index >= dispatched.closures_before;
             if new || was != Some(kept) {
                 let closure = self.committed_closures.get(index);
@@ -146,7 +146,7 @@ impl GscPgo {
         let kept = solution
             .closure_weights
             .iter()
-            .filter(|&&w| w > 0.5)
+            .filter(|&&w| w > crate::solve::gnc::KEPT_WEIGHT)
             .count();
         let trace = solution.trace.as_ref();
         format!(

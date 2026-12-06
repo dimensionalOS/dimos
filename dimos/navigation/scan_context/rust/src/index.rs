@@ -271,8 +271,7 @@ impl ScanContextIndex {
     pub fn query_premap(&self, query: usize, premap: &PremapIndex) -> Option<Match> {
         self.query_premap_walk(query, premap)?.proposal
     }
-    /// Keyframe `query` against every premap keyframe, answered as `query_at` answers a live one: the proposal (the
-    /// best match, as `query_premap`) and the walk a look-alike count reads (premap keyframe numbering).
+    /// Keyframe `query` against every premap keyframe, answered as `query_at` answers a live one.
     pub fn query_premap_walk(&self, query: usize, premap: &PremapIndex) -> Option<QueryAnswer> {
         let descriptor = self.descriptors.get(query)?;
         if descriptor.is_empty() {
