@@ -73,6 +73,35 @@
         "type": "github"
       }
     },
+    "dimos-scan-context": {
+      "inputs": {
+        "crate2nix": [
+          "crate2nix"
+        ],
+        "flake-utils": [
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "dir": "dimos/navigation/scan_context/rust",
+        "lastModified": 1796515401,
+        "narHash": "sha256-ievaXhdqLdTHDc83wzduv8JlMXkuh+aOJ/VP4VBhfGw=",
+        "owner": "dimensionalOS",
+        "repo": "dimos",
+        "rev": "b1a2f21a555a5af511fe7dcb0c41f870814ad1b9",
+        "type": "github"
+      },
+      "original": {
+        "dir": "dimos/navigation/scan_context/rust",
+        "owner": "dimensionalOS",
+        "repo": "dimos",
+        "rev": "b1a2f21a555a5af511fe7dcb0c41f870814ad1b9",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "locked": {
         "lastModified": 1733328505,
@@ -277,6 +306,7 @@
     "root": {
       "inputs": {
         "crate2nix": "crate2nix",
+        "dimos-scan-context": "dimos-scan-context",
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs_2"
       }

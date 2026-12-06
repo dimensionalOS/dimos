@@ -1,6 +1,4 @@
 {
-  # Build from inside the repo (`nix build .#default`, as module.py does): the scan_context crate it depends on is a sibling
-  # folder, which `path:.` would leave out. `nix develop path:.` is still fine for a dev shell.
   description = "dimos-gsc-pgo: lidar loop closure (closure candidates + ICP) and pose graph optimization, all Rust";
 
   inputs = {
@@ -10,9 +8,14 @@
       url = "github:nix-community/crate2nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # The sibling scan_context crate it builds on (a path dependency in Cargo.toml), pinned like any shared code.
+    dimos-scan-context.url = "github:dimensionalOS/dimos/b1a2f21a555a5af511fe7dcb0c41f870814ad1b9?dir=dimos/navigation/scan_context/rust";
+    dimos-scan-context.inputs.nixpkgs.follows = "nixpkgs";
+    dimos-scan-context.inputs.flake-utils.follows = "flake-utils";
+    dimos-scan-context.inputs.crate2nix.follows = "crate2nix";
   };
 
-  outputs = { self, nixpkgs, flake-utils, crate2nix, ... }:
+  outputs = { self, nixpkgs, flake-utils, crate2nix, dimos-scan-context, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
@@ -26,7 +29,7 @@
         src = pkgs.runCommand "dimos-gsc-pgo-src" { } ''
           mkdir -p $out/${here} $out/navigation/scan_context
           cp -r ${clean ./.}/. $out/${here}
-          cp -r ${clean ../../scan_context/rust} $out/navigation/scan_context/rust
+          cp -r ${dimos-scan-context} $out/navigation/scan_context/rust
         '';
 
         # crate2nix: one derivation per crate (no cargoHash); rerun `crate2nix generate` when a git dependency's ref changes.
