@@ -61,6 +61,7 @@ from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
 from dimos.navigation.embodiment.m20 import M20
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
+from dimos.navigation.gsc_pgo.module import GscPGO
 from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
@@ -167,6 +168,24 @@ def m20_relocalization(
         attempt_after_frames=attempt_after_frames or [],
         attempt_every_sweeps=attempt_every_sweeps,
     ).remappings([(PremapModule, "lidar", lidar)])
+
+
+def m20_gsc_relocalization(lidar: str = "deskewed_cloud") -> Blueprint:
+    """GSC relocalization against the Map Editor's GSC premap (``--gscpgo.premap-file``): Scan Context + ICP loops from the scans on `lidar` into the premap's keyframes."""
+    return GscPGO.blueprint(
+        # live, each job lands when it is done (deterministic mode holds jobs to replay estimates)
+        mode="fast",
+        # GSC's loop-closure correction sits between world and the odometry frame dimSLAM poses base_link in
+        map_frame="gsc_map",
+        odom_frame=MAP_FRAME,
+        body_frame=constants.BASE_FRAME,
+        # as the cloud relocalizer: world -> premap fixed at the first placement, later corrections move world -> gsc_map
+        premap_tf_mode="relocalization_module",
+        premap_frame="premap",
+        premap_world_frame=WORLD_FRAME,
+        # two of GOS's eight cores: a relocalizer on every core starved the planners
+        worker_threads=2,
+    ).remappings([(GscPGO, "cloud", lidar)])
 
 
 # lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired
@@ -401,11 +420,18 @@ _m20_real = autoconnect(
     UrdfManager.blueprint(model=M20_MODEL),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
     m20_nav_stack(lidar="deskewed_cloud", emit_every=1),
-    # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
-    m20_relocalization(
-        lidar="deskewed_cloud",
-        attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
-        attempt_every_sweeps=10,
+    ChoiceAtom(
+        name="M20Relocalization",
+        default="cloud",
+        choices={
+            # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
+            "cloud": m20_relocalization(
+                lidar="deskewed_cloud",
+                attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
+                attempt_every_sweeps=10,
+            ),
+            "gsc": m20_gsc_relocalization(lidar="deskewed_cloud"),
+        },
     ),
 ).global_config(
     n_workers=5,
