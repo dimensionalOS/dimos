@@ -193,7 +193,7 @@ fn main() {
     let mut time = START_TIME_S;
     let total_scans = (hours * 3600.0 * rate) as usize;
     let started = std::time::Instant::now();
-    let mut last_report = (0.0f64, 0usize, 0usize, 0usize, [0.0f64; 9]);
+    let mut last_report = (0.0f64, 0usize, 0usize);
     let (mut peak_rss, mut peak_heap) = (0.0f64, 0.0f64);
     for scan in 0..total_scans {
         // drive toward the next corner, turning at up to MAX_TURN_RATE
@@ -246,9 +246,6 @@ fn main() {
         }) {
             keyframe_truth.push(gt);
             let n = pgo.key_poses().len();
-            // scan-context lookup as the search would do it (the ICP half is not run)
-            pgo.propose_closure();
-            drop(pgo.begin_closure_search());
             // every 10th keyframe: a closure from truth onto the nearest older keyframe that still holds its cloud
             if n.is_multiple_of(10) && n > 100 {
                 let here = keyframe_truth[n - 1];
@@ -293,7 +290,6 @@ fn main() {
             peak_heap = peak_heap.max(heap_mb());
             let solves = &pgo.solve_records()[last_report.1..];
             let pressure = &pgo.pressure_calls()[last_report.2..];
-            let stages = pgo.stage_seconds();
             let stats = pgo.simplify_stats();
             let mean = |v: &mut dyn Iterator<Item = f64>| {
                 let (s, c) = v.fold((0.0, 0usize), |(s, c), x| (s + x, c + 1));
@@ -320,8 +316,6 @@ fn main() {
                 "solve_max_s": solves.iter().map(|s| s.2).fold(f64::NAN, f64::max),
                 "pressure_calls": pressure.len(),
                 "pressure_mean_ms": mean(&mut pressure.iter().map(|p| p.2 * 1e3)),
-                "scan_context_ms_per_keyframe": (stages[4].1 - last_report.4[4]) * 1e3
-                    / (pgo.key_poses().len() - last_report.3).max(1) as f64,
                 "wall_s": started.elapsed().as_secs_f64(),
             });
             println!("{line}");
@@ -329,8 +323,6 @@ fn main() {
                 data_s,
                 pgo.solve_records().len(),
                 pgo.pressure_calls().len(),
-                pgo.key_poses().len(),
-                stages.map(|s| s.1),
             );
         }
     }

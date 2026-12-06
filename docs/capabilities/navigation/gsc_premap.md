@@ -113,17 +113,20 @@ dimos run <your-blueprint> \
 
 ### Add GSC to a blueprint
 
-`gsc-pgo` reads one lidar stream named `cloud` and the tf from `odom` to the robot's body frame. For example, on a
-Mid-360 with Point-LIO:
+`gsc-pgo` reads one lidar stream named `cloud` and the tf from `odom` to the robot's body frame. Its loop closure
+candidates come from the `scan-context` module ([`scan_context`](/dimos/navigation/scan_context/module.py)), which
+also searches the premap, so add both. For example, on a Mid-360 with Point-LIO:
 
 ```python
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_pointlio
 from dimos.navigation.gsc_pgo.module import GscPGO
+from dimos.navigation.scan_context.module import ScanContext
 
 mid360_pointlio_gsc = autoconnect(
     mid360_pointlio,
     GscPGO.blueprint(body_frame="mid360_link"),
+    ScanContext.blueprint(),
 ).remappings([(GscPGO, "cloud", "lidar")])
 ```
 

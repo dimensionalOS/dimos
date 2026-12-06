@@ -200,8 +200,7 @@ impl Speed {
         let scan = at("scan");
         let search = at("propose") + at("pressure") + at("search");
         let search_parts = BTreeMap::from([
-            ("lookup".to_string(), at("scan_context")),
-            ("proposals".to_string(), at("propose") - at("scan_context")),
+            ("proposals".to_string(), at("propose")),
             ("pressure".to_string(), at("pressure")),
             ("icp".to_string(), at("icp")),
             ("extension".to_string(), at("extended_icp")),

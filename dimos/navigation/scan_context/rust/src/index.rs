@@ -20,9 +20,13 @@ use std::sync::Arc;
 
 use crate::descriptor::{self, Descriptor, PreparedDescriptor, RingKey, MAX_COSINE_DISTANCE};
 
-/// What the index needs besides the descriptor grid; `gsc_pgo` builds the same from its own config for its in-process path.
+/// What the index needs besides the descriptor grid; a field left out of a JSON config takes the module's default.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "native", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "native",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(default)
+)]
 pub struct Config {
     pub n_rings: usize,
     pub n_sectors: usize,
@@ -38,6 +42,23 @@ pub struct Config {
     pub scan_reach_share: f64,
     /// The newest this many keyframes before a query are never its matches (GSC: a target's submap must leave out the query's scan).
     pub recent_keyframes_skipped: usize,
+}
+
+/// The module's defaults (`module.py`): Kim & Kim 2018's grid and threshold, the range set from the first cloud.
+impl Default for Config {
+    fn default() -> Config {
+        let published = descriptor::Config::default();
+        Config {
+            n_rings: published.n_rings,
+            n_sectors: published.n_sectors,
+            max_range_m: 0.0,
+            candidate_top_k: published.candidate_top_k,
+            match_threshold: published.match_threshold,
+            lidar_height_m: published.lidar_height_m,
+            scan_reach_share: 0.95,
+            recent_keyframes_skipped: 6,
+        }
+    }
 }
 
 impl Config {
@@ -182,11 +203,6 @@ impl ScanContextIndex {
         self.descriptors
             .push(Arc::new(PreparedDescriptor::new(descriptor)));
     }
-    /// Drop keyframe `k` from every later query (GSC simplified it away).
-    pub fn forget(&mut self, k: usize) {
-        self.ring_keys[k] = Vec::new();
-        self.descriptors[k] = Arc::new(PreparedDescriptor::new(Descriptor::empty()));
-    }
     /// The newest keyframe against every older one but the `recent_keyframes_skipped`; None while none is old enough.
     pub fn query_newest(&self) -> Option<QueryAnswer> {
         self.query_at(self.descriptors.len().checked_sub(1)?)
@@ -319,8 +335,35 @@ impl PremapIndex {
             times: Vec::new(),
         }
     }
+    /// Map `name`'s keyframes (data time, body-frame cloud, in order) at `config`, its ring range from the first cloud a full
+    /// window aggregates (keyframe `recent_keyframes_skipped - 1`, as GSC aggregates a premap's), else `config`'s.
+    pub fn from_keyframes(
+        name: &str,
+        mut config: Config,
+        keyframes: &[(f64, Option<&[[f32; 3]]>)],
+    ) -> PremapIndex {
+        let first = config
+            .recent_keyframes_skipped
+            .saturating_sub(1)
+            .min(keyframes.len().saturating_sub(1));
+        if let Some(&(_, Some(cloud))) = keyframes.get(first) {
+            let range = descriptor::auto_max_range(cloud, config.scan_reach_share);
+            if range > 0.0 {
+                config.max_range_m = range;
+            }
+        }
+        let mut premap = PremapIndex::new(name, config);
+        for &(time, cloud) in keyframes {
+            premap.add_keyframe(time, cloud);
+        }
+        premap
+    }
     pub fn name(&self) -> &str {
         &self.name
+    }
+    /// The config its keyframes were described with: the live index must share its ring range for descriptors to compare.
+    pub fn config(&self) -> &Config {
+        &self.config
     }
     pub fn len(&self) -> usize {
         self.descriptors.len()
@@ -418,15 +461,6 @@ mod tests {
         index.add_keyframe(None);
         let empty = index.query_newest().expect("old enough");
         assert!(empty.distinctiveness.is_none() && empty.walk.is_empty());
-        // a forgotten keyframe is never ranked
-        index.forget(0);
-        index.add_keyframe(Some(&room(0.0)));
-        let answer = index.query_newest().expect("old enough");
-        assert!(answer
-            .walk
-            .matches(usize::MAX)
-            .iter()
-            .all(|m| m.keyframe != 0));
     }
 
     /// A live keyframe matches the prior map's keyframe of the same place, even with no live keyframe old enough to query.

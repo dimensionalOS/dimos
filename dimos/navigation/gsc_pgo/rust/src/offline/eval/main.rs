@@ -152,11 +152,14 @@ fn run() -> Result<(), String> {
     {
         eprintln!("pgo-eval: could not cap the worker threads: {e}");
     }
-    // precomputed candidates stand in for the in-process scan context
-    if args.closure_candidates.is_some() {
-        pgo_config.closure_candidates = dimos_gsc_pgo::gsc_pgo::ClosureCandidates::External;
+    if args.closure_candidates.is_none()
+        && args.scan_context.is_none()
+        && args.keyframe_clouds.is_none()
+        && pgo_config.closure_sources == dimos_gsc_pgo::gsc_pgo::ClosureSources::ScanContext
+    {
+        eprintln!("pgo-eval: no --scan-context or --closure-candidates: GSC gets no place-recognition candidates");
     }
-    // a prior map: its scan context settings are this run's, so the candidates (and the written config) compare
+    // a prior map: its scan context grid is this run's (`GscPgo::load_premap`), so the written config compares
     let premap = match &args.premap {
         Some(path) => {
             let premap = dimos_gsc_pgo::relocalization::load::load_premap(
@@ -165,31 +168,50 @@ fn run() -> Result<(), String> {
                 BODY_FRAME,
                 &mut landmark_id_of,
             )?;
-            let clouds = pgo_config.adopt_premap(&premap);
+            if let Some(settings) = &premap.scan_context {
+                pgo_config.adopt_premap_scan_context(settings);
+            }
             eprintln!(
-                "pgo-eval: premap {:?}: {} keyframes, {} odometry + {} loop edges, {} landmarks, scan context {:?}, ring range from its aggregated keyframes {:.2} m",
+                "pgo-eval: premap {:?}: {} keyframes, {} odometry + {} loop edges, {} landmarks, scan context {:?}",
                 premap.name,
                 premap.keyframes.len(),
                 premap.odometry_edges.len(),
                 premap.loop_edges.len(),
                 premap.landmarks.len(),
                 premap.scan_context,
-                pgo_config.scan_context_max_range_m
             );
-            Some((premap, clouds))
+            Some(premap)
         }
         None => None,
     };
-    let scan_context = pgo_config.scan_context();
+    // the scan_context module's settings GSC shares (`scan-context-offline` takes the rest at the module's defaults)
+    let scan_context = serde_json::json!({
+        "n_rings": pgo_config.scan_context_num_rings.max(0),
+        "n_sectors": pgo_config.scan_context_num_sectors.max(0),
+        "candidate_top_k": pgo_config.scan_context_top_k.max(0),
+        "scan_reach_share": pgo_config.scan_reach_share,
+        // a match's submap must leave out the query's own scan (`GscPgo::newest_closure_target`)
+        "recent_keyframes_skipped": pgo_config.target_half_range(1) + 1,
+    });
     let event_thresholds = (pgo_config.event_min_shift_m, pgo_config.event_min_turn_rad);
     let deterministic = pgo_config.deterministic();
     let mut pgo = GscPgo::new(pgo_config);
-    if let Some((premap, clouds)) = premap {
-        // its place-recognition clouds beside the live ones for `scan-context-offline --premap-keyframes`
-        if let Some(path) = &args.keyframe_clouds {
-            write_premap_keyframes(&premap, &clouds, path)?;
-        }
+    // the premap's place-recognition clouds for `scan-context-offline --premap-keyframes`: beside the keyframe clouds, and
+    // for the streamed module
+    let mut premap_keyframes = Vec::new();
+    if let Some(premap) = premap {
         pgo.load_premap(premap);
+        let clouds = pgo.premap_place_recognition_clouds();
+        let beside_output = args.output.with_file_name("scan_context.premap");
+        let paths = args
+            .keyframe_clouds
+            .iter()
+            .map(|path| std::path::PathBuf::from(format!("{}.premap", path.display())))
+            .chain(args.scan_context.is_some().then_some(beside_output));
+        for path in paths {
+            write_premap_keyframes(&clouds, &path)?;
+            premap_keyframes.push(path);
+        }
     }
     // a lockstep replay waits for a due job that has not finished (live, it lands late)
     pgo.set_wait_for_due_jobs(!args.live);
@@ -222,6 +244,12 @@ fn run() -> Result<(), String> {
         args.closure_candidates.as_deref(),
         &scan_context,
     )?;
+    if let Some(binary) = &args.scan_context {
+        let config_path = args.output.with_file_name("scan_context.json");
+        std::fs::write(&config_path, scan_context.to_string())
+            .map_err(|e| format!("write {config_path:?}: {e}"))?;
+        recorder.start_scan_context(binary, &config_path, premap_keyframes.last())?;
+    }
     let mut last_scan: Option<(CloudWithPose, f64)> = None;
     let started = Instant::now();
     let mut lidar_frame: Option<String> = None;
@@ -965,24 +993,20 @@ fn landmark_id_of(to_id: &str) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-/// The premap's place-recognition clouds (body frame, aggregated) at `<keyframe-clouds>.premap`, in the keyframe-cloud format.
+/// The premap's place-recognition clouds (body frame, aggregated) at `path`, in the keyframe-cloud format.
 fn write_premap_keyframes(
-    premap: &dimos_gsc_pgo::relocalization::premap::Premap,
-    clouds: &[Option<std::sync::Arc<dimos_gsc_pgo::pointcloud::PointCloud>>],
-    keyframe_clouds: &std::path::Path,
+    clouds: &[(
+        f64,
+        Option<std::sync::Arc<dimos_gsc_pgo::pointcloud::PointCloud>>,
+    )],
+    path: &std::path::Path,
 ) -> Result<(), String> {
-    let path = format!("{}.premap", keyframe_clouds.display());
     let mut out = std::io::BufWriter::new(
-        std::fs::File::create(&path).map_err(|e| format!("create {path}: {e}"))?,
+        std::fs::File::create(path).map_err(|e| format!("create {path:?}: {e}"))?,
     );
-    for (keyframe, cloud) in premap.keyframes.iter().zip(clouds) {
-        dimos_scan_context::keyframe_clouds::write_keyframe(
-            &mut out,
-            keyframe.time,
-            0.0,
-            cloud.as_deref().map(|c| &c[..]),
-        )
-        .map_err(|e| format!("write {path}: {e}"))?;
+    for (time, cloud) in clouds {
+        recorder::write_keyframe(&mut out, *time, 0.0, cloud.as_deref().map(|c| &c[..]))
+            .map_err(|e| format!("write {path:?}: {e}"))?;
     }
     Ok(())
 }

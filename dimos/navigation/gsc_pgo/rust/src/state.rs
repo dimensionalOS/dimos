@@ -171,9 +171,7 @@ pub struct GscPgo {
     pub(crate) solved_relative_covariance: Option<(usize, Arc<Vec<Mat3>>)>,
     /// The reduced pose graph (`graph_simplify`).
     pub(crate) simplify: crate::solve::graph_simplify::GraphSimplify,
-    /// `closure_candidates = internal`: the in-process scan context index each keyframe joins (None: candidates come in).
-    pub(crate) scan_context_index: Option<dimos_scan_context::index::ScanContextIndex>,
-    /// `closure_candidates = external`: candidates received whose query is not yet complete or not yet proposed from.
+    /// Candidates received whose query is not yet complete or not yet proposed from.
     pub(crate) closure_candidate_inbox: Vec<crate::closure_candidate::ClosureCandidate>,
     /// Incomplete queries a newer one superseded (their missing candidates were lost).
     pub(crate) closure_candidates_superseded: usize,
@@ -201,7 +199,6 @@ pub struct GscPgo {
 /// Cumulative per-stage wall time (`GscPgo::stage_seconds`), purely observational (never read back into the pipeline).
 #[derive(Default)]
 pub(crate) struct TimingStats {
-    pub(crate) scan_context_s: f64,
     pub(crate) submap_s: f64,
     pub(crate) icp_s: f64,
     pub(crate) extended_icp_s: f64,
@@ -210,7 +207,7 @@ pub(crate) struct TimingStats {
     pub(crate) scan_s: f64,
     /// The loop-overlap pressure checks (`pressure_check_frequency`).
     pub(crate) pressure_s: f64,
-    /// `propose_closure` and `begin_closure_search`, the scan-context lookup (`scan_context_s`) included.
+    /// `propose_closure` and `begin_closure_search`.
     pub(crate) propose_s: f64,
     /// `ClosureSearch::run` (its ICP, gates and extension), debug dumps left out.
     pub(crate) search_s: f64,

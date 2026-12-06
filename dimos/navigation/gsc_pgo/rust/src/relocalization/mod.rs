@@ -112,8 +112,6 @@ pub struct PremapSolution {
 pub struct Relocalization {
     pub(crate) premap: Arc<Premap>,
     pub(crate) clouds: Arc<KeyframeClouds>,
-    /// Premap scan context, in process (`closure_candidates = internal`).
-    pub(crate) scan_context: Option<dimos_scan_context::index::PremapIndex>,
     pub(crate) inbox: Vec<CrossMapCandidate>,
     pub(crate) fits: Vec<CrossMapFit>,
     pub(crate) placement: Option<Placement>,
@@ -139,7 +137,6 @@ impl Relocalization {
         Relocalization {
             premap: Arc::new(premap),
             clouds: Arc::new(KeyframeClouds::default()),
-            scan_context: None,
             inbox: Vec::new(),
             fits: Vec::new(),
             placement: None,
@@ -189,23 +186,30 @@ pub(crate) fn yaw_of(rotation: &Mat3) -> f64 {
 }
 
 impl GscPgo {
-    /// Relocalize against `premap` (before the first scan); its scan context settings become this run's so descriptors compare.
+    /// Relocalize against `premap` (before the first scan); its scan context grid becomes this run's, as the module's must.
     pub fn load_premap(&mut self, premap: Premap) {
-        let clouds = self.config.adopt_premap(&premap);
-        let mut relocalization = Relocalization::new(premap);
-        // in process, the premap's keyframes get their own index at this run's (now the premap's) settings
-        if let Some(index) = self.scan_context_index.as_mut() {
-            *index = dimos_scan_context::index::ScanContextIndex::new(self.config.scan_context());
-            let mut premap_index = dimos_scan_context::index::PremapIndex::new(
-                &relocalization.premap.name,
-                self.config.scan_context(),
-            );
-            for (keyframe, cloud) in relocalization.premap.keyframes.iter().zip(&clouds) {
-                premap_index.add_keyframe(keyframe.time, cloud.as_deref().map(|c| &c[..]));
-            }
-            relocalization.scan_context = Some(premap_index);
+        if let Some(settings) = premap.scan_context {
+            self.config.adopt_premap_scan_context(&settings);
         }
-        self.relocalization = Some(relocalization);
+        self.relocalization = Some(Relocalization::new(premap));
+    }
+    /// Each premap keyframe's data time and place-recognition cloud (body frame, aggregated as live keyframes are), for the
+    /// scan_context module to index; none without a premap.
+    pub fn premap_place_recognition_clouds(&self) -> Vec<(f64, Option<Arc<PointCloud>>)> {
+        let Some(relocalization) = &self.relocalization else {
+            return Vec::new();
+        };
+        let premap = &relocalization.premap;
+        let clouds = premap.place_recognition_clouds(
+            self.config.target_half_range(1),
+            self.config.submap_resolution,
+        );
+        premap
+            .keyframes
+            .iter()
+            .map(|k| k.time)
+            .zip(clouds)
+            .collect()
     }
     /// The premap, if one is loaded.
     pub fn premap(&self) -> Option<&Premap> {
@@ -300,7 +304,7 @@ impl GscPgo {
         score: f64,
         look_alikes: &[(f64, f64)],
     ) {
-        let cap = dimos_scan_context::index::look_alike_cap(
+        let cap = crate::yank_gate::look_alike_cap(
             self.config.scan_context_top_k.max(0) as usize,
             self.look_alike_pressure(),
         );
@@ -326,33 +330,6 @@ impl GscPgo {
             });
         }
     }
-    /// In process: the newest keyframe's best premap match joins the inbox.
-    pub(crate) fn query_premap_in_process(&mut self, query: usize) {
-        let cap = dimos_scan_context::index::look_alike_cap(
-            self.config.scan_context_top_k.max(0) as usize,
-            self.look_alike_pressure(),
-        );
-        let found = self.relocalization.as_ref().and_then(|r| {
-            let premap_index = r.scan_context.as_ref()?;
-            let answer = self
-                .scan_context_index
-                .as_ref()?
-                .query_premap_walk(query, premap_index)?;
-            let found = answer.proposal?;
-            let walked: Vec<(f64, f64)> = answer
-                .walk
-                .matches(cap)
-                .iter()
-                .map(|m| (premap_index.time(m.keyframe), m.yaw))
-                .collect();
-            Some((premap_index.time(found.keyframe), found, walked))
-        });
-        if let Some((time, found, walked)) = found {
-            let score = dimos_scan_context::closure_candidate::score_of_distance(found.distance);
-            self.take_cross_map(query, time, found.yaw, score, &walked);
-        }
-    }
-
     /// Fit every waiting cross-map candidate and judge it: toward placing the premap while unplaced, else the yank gate.
     pub(crate) fn step_relocalization(&mut self) {
         let Some(inbox) = self
@@ -1365,32 +1342,11 @@ impl Config {
             self.closure_gnc_inlier_probability
         }
     }
-    /// Take a premap's scan context settings; returns each premap keyframe's place-recognition cloud.
-    pub fn adopt_premap(&mut self, premap: &Premap) -> Vec<Option<Arc<PointCloud>>> {
-        if let Some(settings) = premap.scan_context {
-            self.adopt_premap_scan_context(&settings);
-        }
-        let half_range = self.target_half_range(1);
-        let clouds = premap.place_recognition_clouds(half_range, self.submap_resolution);
-        // as the index sets a range from its first cloud, from the first cloud a full window aggregates
-        let first = half_range.min(clouds.len().saturating_sub(1));
-        if let Some(Some(cloud)) = clouds.get(first) {
-            let range =
-                dimos_scan_context::descriptor::auto_max_range(cloud, self.scan_reach_share);
-            if range > 0.0 {
-                self.scan_context_max_range_m = range;
-            }
-        }
-        clouds
-    }
-    /// Take a premap's scan context settings, so this run's descriptors compare with its.
+    /// Take the grid a premap's descriptors were made with (rings, sectors, top k), as the scan_context module must.
     pub fn adopt_premap_scan_context(&mut self, settings: &premap::PremapScanContext) {
         self.scan_context_num_rings = settings.num_rings;
         self.scan_context_num_sectors = settings.num_sectors;
-        self.scan_context_max_range_m = settings.max_range_m;
-        self.scan_context_lidar_height_m = settings.lidar_height_m;
         self.scan_context_top_k = settings.top_k;
-        self.scan_context_match_threshold = settings.match_threshold;
     }
 }
 

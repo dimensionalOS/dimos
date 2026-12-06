@@ -40,8 +40,8 @@ pub use crate::candidates::proposal::ClosureProposal;
 pub use crate::closure_check::{ClosureSearch, ClosureSearchResult, SearchStage};
 pub use crate::closures::CommittedClosure;
 pub use crate::config::{
-    ClosureCandidates, ClosureSources, Config, DeterministicConfig, Mode,
-    OdometryErrorEstimateTable, PremapTfMode, RobotCalibration,
+    ClosureSources, Config, DeterministicConfig, Mode, OdometryErrorEstimateTable, PremapTfMode,
+    RobotCalibration,
 };
 pub use crate::diagnostics::{
     ClosureCandidateDiag, ClosureEdgeEvent, ClosureEdgeState, ClosureLatency,
@@ -56,14 +56,8 @@ impl GscPgo {
         if let Err(e) = config.validate() {
             panic!("gsc_pgo config: {e}");
         }
-        // in process, every keyframe joins the scan context index; external candidates need none
-        let in_process = config.closure_candidates == ClosureCandidates::Internal
-            && config.closure_sources == ClosureSources::ScanContext;
-        let scan_context_index = in_process
-            .then(|| dimos_scan_context::index::ScanContextIndex::new(config.scan_context()));
         GscPgo {
             config,
-            scan_context_index,
             rotation_offset: mat3::identity(),
             ..Default::default()
         }

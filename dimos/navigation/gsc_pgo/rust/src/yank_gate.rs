@@ -87,7 +87,7 @@ impl ClosureSearch {
         }
         let started = std::time::Instant::now();
         // stage 4b, look-alike places: top_k / (1 - pressure) candidates are needed to meet top_k that are not this place
-        let cap = dimos_scan_context::index::look_alike_cap(
+        let cap = look_alike_cap(
             self.config.scan_context_top_k.max(0) as usize,
             diag.pressure,
         );
@@ -101,14 +101,13 @@ impl ClosureSearch {
         let (places, checks) = self.count_places(cap, diag.source_id, sums);
         diag.look_alike_places = places.len().max(1);
         let seeds = self.seeds_of(diag.source_id, &places, sums);
-        // the count's own LET charge, once its work is known (the fast match's hold grows by it before the job lands)
-        let scored = self.look_alikes.scored(cap);
+        // the count's own LET charge, once its work is known (the fast match's hold grows by it before the job lands); the walk
+        // itself is the source's work
         diag.look_alike_walk_short = self.look_alikes.short_of(cap);
-        (diag.look_alike_scored, diag.look_alike_place_checks) = (scored, checks);
+        diag.look_alike_place_checks = checks;
         let config = &self.config.deterministic_config;
-        diag.look_alike_count_estimate_scans = config.look_alike_count_scans_per_candidate
-            * scored as f64
-            + config.look_alike_count_scans_per_place_check * checks as f64;
+        diag.look_alike_count_estimate_scans =
+            config.look_alike_count_scans_per_place_check * checks as f64;
         diag.look_alike_count_s = started.elapsed().as_secs_f64();
         if let Some(progress) = &self.progress {
             progress.round_started(diag.look_alike_count_estimate_scans);
@@ -184,6 +183,14 @@ impl ClosureSearch {
             cutoff,
         )
     }
+}
+
+/// How many of a source's ranked look-alikes a count reads at `pressure`: top_k / (1 - pressure) are needed to meet top_k that
+/// are not the query's own place (the scan_context module walks as deep at the pressure it last heard).
+pub(crate) fn look_alike_cap(top_k: usize, pressure: f64) -> usize {
+    (top_k as f64 / (1.0 - pressure))
+        .ceil()
+        .min(usize::MAX as f64) as usize
 }
 
 /// A yank in predicted stdevs: the Mahalanobis length of `innovation` against `covariance`; infinite when either is unusable.

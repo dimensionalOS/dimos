@@ -17,9 +17,7 @@
 use std::sync::Arc;
 
 use dimos_gsc_pgo::closure_candidate::ClosureCandidate;
-use dimos_gsc_pgo::gsc_pgo::{
-    ClosureCandidates, CloudWithPose, Config, GscPgo, Mode, PoseWithTime, PremapTfMode,
-};
+use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, Mode, PoseWithTime, PremapTfMode};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
 use dimos_gsc_pgo::relocalization::premap::{Premap, PremapKeyframe, PremapLandmark};
 use dimos_gsc_pgo::solve::{Edge, Noise};
@@ -157,7 +155,6 @@ fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
     let world = hall();
     let config = Config {
         mode: Mode::Deterministic,
-        closure_candidates: ClosureCandidates::External,
         premap_tf_mode: tf_mode,
         ..Config::default()
     };
@@ -314,7 +311,6 @@ fn walk_with_tags(premap_tags: &[u64]) -> GscPgo {
     let world = hall();
     let config = Config {
         mode: Mode::Deterministic,
-        closure_candidates: ClosureCandidates::External,
         ..Config::default()
     };
     let mut pgo = GscPgo::new(config);
@@ -410,7 +406,6 @@ fn with_a_premap_place_recognition_sees_the_keyframes_before() {
     let world = hall();
     let keyframe_clouds = |with_premap: bool| -> Vec<usize> {
         let mut pgo = GscPgo::new(Config {
-            closure_candidates: ClosureCandidates::External,
             ..Config::default()
         });
         if with_premap {

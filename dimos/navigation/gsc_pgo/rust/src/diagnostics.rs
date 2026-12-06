@@ -43,10 +43,8 @@ pub struct ClosureCandidateDiag {
     pub from_scan_context: bool,
     /// Occupied scan-context cells of the source keyframe (the occupancy gate input).
     pub descriptor_occupancy: i32,
-    /// Best / second-best scan-context distances and their Lowe ratio (best/second); NaN for a position-fallback candidate.
+    /// The source's proposal as a cosine distance; NaN for a position-fallback candidate.
     pub scan_context_best: f32,
-    pub scan_context_second: f32,
-    pub lowe_ratio: f32,
     /// Pressure at search start (0 before any); keep_rate = similar-yank judged closures' (kept+1)/(judged+2); look_alike_places 0 = not counted.
     pub pressure: f64,
     /// Odometry error estimate at search start, as ratios to the reported variances (xy, z, yaw, roll/pitch).
@@ -143,9 +141,8 @@ pub struct ClosureCandidateDiag {
     pub cost_extension_rounds_s: Vec<f64>,
     pub cost_gates_s: f64,
     pub cost_search_s: f64,
-    /// Known before the search: map size, scan-context candidates, clouds, ICP points, speed (m/s), scan indices.
+    /// Known before the search: map size, clouds, ICP points, speed (m/s), scan indices.
     pub map_keyframes: usize,
-    pub scan_context_candidates: usize,
     pub extension_clouds_planned: usize,
     pub extension_clouds_used: usize,
     pub single_source_points: usize,
@@ -208,8 +205,6 @@ impl ClosureCandidateDiag {
             from_scan_context: false,
             descriptor_occupancy: -1,
             scan_context_best: f32::NAN,
-            scan_context_second: f32::NAN,
-            lowe_ratio: f32::NAN,
             pressure: 0.0,
             learned_odometry_error_estimate: [1.0; 4],
             odometry_error_estimate_gate: [1.0; 4],
@@ -276,7 +271,6 @@ impl ClosureCandidateDiag {
             cost_gates_s: f64::NAN,
             cost_search_s: f64::NAN,
             map_keyframes: 0,
-            scan_context_candidates: 0,
             extension_clouds_planned: 0,
             extension_clouds_used: 0,
             single_source_points: 0,
@@ -368,15 +362,14 @@ impl ClosureEdgeEvent {
 }
 
 impl GscPgo {
-    /// Cumulative wall seconds per stage: scan context, submaps, ICP, extended ICP, pose-graph solves.
-    pub fn stage_seconds(&self) -> [(&'static str, f64); 9] {
+    /// Cumulative wall seconds per stage: submaps, ICP, extended ICP, pose-graph solves.
+    pub fn stage_seconds(&self) -> [(&'static str, f64); 8] {
         let t = &self.timing;
         [
             ("scan", t.scan_s),
             ("pressure", t.pressure_s),
             ("propose", t.propose_s),
             ("search", t.search_s),
-            ("scan_context", t.scan_context_s),
             ("submap", t.submap_s),
             ("icp", t.icp_s),
             ("extended_icp", t.extended_icp_s),

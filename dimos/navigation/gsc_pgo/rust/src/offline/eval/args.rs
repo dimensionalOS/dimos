@@ -71,8 +71,11 @@ pub(crate) struct Args {
     pub(crate) stationary_tail_s: f64,
     /// `--keyframe-clouds <path>`: write every keyframe's cloud there (and the scan context config at `<path>.json`) for `scan-context-offline`.
     pub(crate) keyframe_clouds: Option<PathBuf>,
-    /// `--closure-candidates <path>`: take closure candidates from that `scan-context-offline` file (`closure_candidates = external`).
+    /// `--closure-candidates <path>`: the closure candidates GSC takes, a `scan-context-offline` file (none: GSC gets no candidates).
     pub(crate) closure_candidates: Option<PathBuf>,
+    /// `--scan-context <scan-context-offline>`: run it as the scan_context module in lockstep (`--stream`): each keyframe's
+    /// cloud in, its candidates back before GSC proposes, as deep as GSC's pressure then asks.
+    pub(crate) scan_context: Option<PathBuf>,
     /// `--neighbour-fits`: also write every keyframe's fit onto the one before it (diagnostics) to neighbour_fits.jsonl.
     pub(crate) neighbour_fits: bool,
     /// `--premap <db> [--premap-name <name>]`: relocalize against that prior map (the Map Editor's GSC premap streams).
@@ -97,6 +100,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
     let mut neighbour_fits = false;
     let mut keyframe_clouds = None;
     let mut closure_candidates = None;
+    let mut scan_context = None;
     let mut premap = None;
     let mut premap_name = "v1".to_string();
 
@@ -119,6 +123,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
             }
             "--keyframe-clouds" => keyframe_clouds = Some(PathBuf::from(value()?)),
             "--closure-candidates" => closure_candidates = Some(PathBuf::from(value()?)),
+            "--scan-context" => scan_context = Some(PathBuf::from(value()?)),
             "--world-positions" => world_positions = Some(PathBuf::from(value()?)),
             "--landmark-sightings" => landmark_sightings = Some(PathBuf::from(value()?)),
             "--premap" => premap = Some(PathBuf::from(value()?)),
@@ -156,6 +161,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
         neighbour_fits,
         keyframe_clouds,
         closure_candidates,
+        scan_context,
         premap,
         premap_name,
     })

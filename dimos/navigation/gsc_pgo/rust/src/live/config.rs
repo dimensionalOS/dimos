@@ -103,10 +103,7 @@ config! {
     learned_odometry_error_estimate_stiffness: f64,
     scan_context_num_rings: i32,
     scan_context_num_sectors: i32,
-    scan_context_max_range_m: f64,
     scan_context_top_k: i32,
-    scan_context_match_threshold: f64,
-    scan_context_lidar_height_m: f64,
     scan_reach_share: f64,
     closure_likelihood_visibility: bool,
     closure_likelihood_width_samples: usize,
@@ -128,8 +125,6 @@ config! {
     graph_simplify_chain_fold_max_m: f64,
     // "scan_context" (default) or "inputs_only": no place recognition, landmarks/world positions only, landmark-seeded ICP closures
     closure_sources: dimos_gsc_pgo::gsc_pgo::ClosureSources,
-    // "internal" (default): scan context in process; "external": closure candidates from the closure_candidate input
-    closure_candidates: dimos_gsc_pgo::gsc_pgo::ClosureCandidates,
     landmark_closure_icp: bool,
     // 2D: odometry as x, y, yaw and the solve holding z, roll, pitch at 0
     planar_pose_graph: bool,

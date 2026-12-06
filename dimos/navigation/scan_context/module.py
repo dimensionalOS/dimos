@@ -16,9 +16,10 @@
 
 Each keyframe cloud joins the index and is queried against the older ones (Kim & Kim 2018: polar max-z descriptor,
 ring-key retrieval, column-shift cosine distance). Every match goes out as a ClosureCandidate: the closest of the
-ring key's top k under the threshold is proposed, the others count as look-alike places. Wire GscPGO's keyframe_cloud
-here and closure_candidate back with GscPGO's closure_candidates = "external"; the grid fields must equal GscPGO's
-scan_context_* fields (the in-process path builds the same index from those).
+ring key's top k under the threshold is proposed, the others count as look-alike places. Run it beside GscPGO (its
+keyframe_cloud, pressure and premap streams in, closure_candidate back); num_rings, num_sectors and top_k must equal
+GscPGO's scan_context_* fields. A premap GscPGO loaded arrives as its place-recognition clouds (asked for once at
+startup), and each keyframe's best match there goes out as a cross-map candidate.
 """
 
 from __future__ import annotations
@@ -27,7 +28,9 @@ from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.gsc_msgs.ClosureCandidate import ClosureCandidate
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.Float32 import Float32
+from dimos.msgs.std_msgs.Int32 import Int32
 
 
 class ScanContextConfig(NativeModuleConfig):
@@ -39,7 +42,7 @@ class ScanContextConfig(NativeModuleConfig):
     # descriptor grid (Kim & Kim 2018's 20 rings x 60 sectors); a sector is the yaw error a match's seed carries
     num_rings: int = 20
     num_sectors: int = 60
-    # ring range (m); 0 = set once from the first cloud's extent (scan_reach_share of its points)
+    # ring range (m); 0 = set once from the first cloud's extent (scan_reach_share of its points); a premap sets its own
     max_range_m: float = 0.0
     # ring-key neighbours a proposal is scored from
     top_k: int = 10
@@ -50,9 +53,6 @@ class ScanContextConfig(NativeModuleConfig):
     scan_reach_share: float = 0.95
     # the newest keyframes before a query never match it: GscPGO's target_half_range(1) + 1 at its defaults
     recent_keyframes_skipped: int = 6
-    # a prior map's keyframe-clouds file ("" = none); max_range_m must then be the premap's stored ring range
-    premap_keyframes: str = ""
-    premap_name: str = ""
 
 
 class ScanContext(NativeModule):
@@ -64,5 +64,10 @@ class ScanContext(NativeModule):
     keyframe_cloud: In[PointCloud2]
     # GscPGO's loop-overlap pressure: each query walks top_k / (1 - pressure) look-alikes deep
     pressure: In[Float32]
+    # GscPGO's premap: how many premap_keyframe_cloud messages follow (0 = none), then each one (body frame, stamped)
+    premap_keyframe_count: In[Int32]
+    premap_keyframe_cloud: In[PointCloud2]
+    # sent once at startup, so GscPGO sends its premap again if it started first
+    premap_request: Out[Bool]
     # per keyframe: every match (the proposal flagged), or one record with no match
     closure_candidate: Out[ClosureCandidate]

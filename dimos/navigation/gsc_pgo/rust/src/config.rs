@@ -85,20 +85,6 @@ pub enum ClosureSources {
     InputsOnly,
 }
 
-/// `Config::closure_candidates`: where scan-context closure candidates come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "native",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(rename_all = "snake_case")
-)]
-pub enum ClosureCandidates {
-    /// The scan context index runs in process on every keyframe (the transition path).
-    Internal,
-    /// Candidates arrive (`GscPgo::add_closure_candidate`, the `closure_candidate` input); nothing is indexed here.
-    External,
-}
-
 /// `Config::premap_tf_mode`: what tf a placed premap goes out on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
@@ -314,16 +300,11 @@ pub struct Config {
     pub odometry_error_estimate_from_lidar_range: bool,
     /// How many closed loops' evidence the stated estimate counts as (0 = closures alone, infinite = never learn); prior sd of ln estimate = sqrt(2 / this).
     pub learned_odometry_error_estimate_stiffness: f64,
-    /// Scan context grid (Kim & Kim 2018's 20 rings x 60 sectors; max range 0 = auto from `scan_reach_share`); a sector is the yaw error the fit must converge from.
+    /// The scan_context module's grid (its num_rings x num_sectors; the occupancy gate's cells), a sector the yaw error the fit must converge from.
     pub scan_context_num_rings: i32,
     pub scan_context_num_sectors: i32,
-    pub scan_context_max_range_m: f64,
-    /// Ring-key neighbours scored on the full descriptor per keyframe: linear compute vs how far down a true match may rank.
+    /// The scan_context module's top_k: a look-alike count asks for top_k / (1 - pressure) ranks.
     pub scan_context_top_k: i32,
-    /// Cosine distance (0..2) under which descriptors match (Kim & Kim's 0.4); loose, since the fit and gates reject false ones.
-    pub scan_context_match_threshold: f64,
-    /// Added to body-frame z so ground cells are positive (0 = empty cell): at least the sensor's height above the lowest structure.
-    pub scan_context_lidar_height_m: f64,
     /// A scan's reach is the planar range holding this share of its points: all but stray far returns (glass, rain, sky).
     pub scan_reach_share: f64,
     /// Score only source points a target scan could see (`connection_fit::likelihood_ratio`).
@@ -362,8 +343,6 @@ pub struct Config {
     pub graph_simplify_chain_fold_max_m: f64,
     /// `scan_context` (default): scan-context proposals; `inputs_only`: none, only landmark sightings and world positions (`ClosureSources`).
     pub closure_sources: ClosureSources,
-    /// `internal` (default): scan context in process; `external`: from the `closure_candidate` input (`ClosureCandidates`).
-    pub closure_candidates: ClosureCandidates,
     /// A loaded premap's tf (`PremapTfMode`).
     pub premap_tf_mode: PremapTfMode,
     /// The premap's tf frame ("" = `map/<premap name>`).
@@ -390,20 +369,6 @@ pub struct Config {
 }
 
 impl Config {
-    /// The scan context index this config runs in process (and a `scan_context` module or offline run must match).
-    pub fn scan_context(&self) -> dimos_scan_context::index::Config {
-        dimos_scan_context::index::Config {
-            n_rings: self.scan_context_num_rings.max(0) as usize,
-            n_sectors: self.scan_context_num_sectors.max(0) as usize,
-            max_range_m: self.scan_context_max_range_m,
-            candidate_top_k: self.scan_context_top_k.max(0) as usize,
-            match_threshold: self.scan_context_match_threshold,
-            lidar_height_m: self.scan_context_lidar_height_m,
-            scan_reach_share: self.scan_reach_share,
-            // a match's submap must leave out the query's own scan (`GscPgo::newest_closure_target`)
-            recent_keyframes_skipped: self.target_half_range(1) + 1,
-        }
-    }
     pub fn target_half_range(&self, clouds: usize) -> usize {
         (clouds.max(1) as f64 * (1.0 + self.closure_target_extra_fraction.max(0.0))).ceil() as usize
             + self.closure_target_extra_keyframes
@@ -630,10 +595,7 @@ impl Default for Config {
             learned_odometry_error_estimate_stiffness: 10.0,
             scan_context_num_rings: 20,
             scan_context_num_sectors: 60,
-            scan_context_max_range_m: 0.0,
             scan_context_top_k: 10,
-            scan_context_match_threshold: 0.4,
-            scan_context_lidar_height_m: 2.0,
             scan_reach_share: 0.95,
             closure_likelihood_visibility: true,
             closure_likelihood_width_samples: 500,
@@ -654,7 +616,6 @@ impl Default for Config {
             graph_simplify_chain_odometry: true,
             graph_simplify_chain_fold_max_m: 30.0,
             closure_sources: ClosureSources::ScanContext,
-            closure_candidates: ClosureCandidates::Internal,
             premap_tf_mode: PremapTfMode::PremapOnly,
             premap_frame: String::new(),
             relocalization_accept_probability: 0.0,
