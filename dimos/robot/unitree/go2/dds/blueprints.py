@@ -131,7 +131,10 @@ go2_dds_choices = (
                             ),
                         },
                     )
-                ).global_config(n_workers=_GO2_NAV_WORKERS),
+                )
+                # keys go through MovementManager, which hands cmd_vel to nav or the keyboard
+                .remappings([(KeyboardTeleop, "cmd_vel", "tele_cmd_vel")])
+                .global_config(n_workers=_GO2_NAV_WORKERS),
             },
         ),
     )
