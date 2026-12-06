@@ -19,7 +19,7 @@ from functools import partial
 import os
 from typing import Any
 
-from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.global_config import global_config
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hardware.sensors.lidar.pointlio.pointlio_blueprints import mid360_for_pointlio
@@ -39,6 +39,7 @@ from dimos.robot.unitree.go2.blueprints.navigation.go2_nav import (
 )
 from dimos.robot.unitree.go2.dds.module import GO2DDS, GO2L1Lidar
 from dimos.robot.unitree.go2.nav_3d_config import NAV_VIEWER_TOPICS, voxel_size
+from dimos.robot.unitree.keyboard_teleop import KeyboardTeleop
 from dimos.visualization.vis_module import vis_module
 
 # The Host daemon on the Jetson is the robot's zenoh router (the Go2 forwards 7447 to it,
@@ -105,6 +106,47 @@ go2_nav_l1 = autoconnect(
 ).global_config(n_workers=12)
 
 # h264 lands here off `video`; jpeg is redirected onto it, whichever the robot serves
+# keyboard driving always; navigation and its odometry are choices (--choice navigation=off, --choice odometry=go2)
+go2_dds_choices = (
+    autoconnect(
+        GO2DDS.blueprint(**JETSON),
+        KeyboardTeleop.blueprint(publish_only_when_active=True),
+        ChoiceAtom(
+            name="navigation",
+            default="on",
+            choices={
+                "off": autoconnect(),
+                "on": autoconnect(
+                    _go2_nav,
+                    ChoiceAtom(
+                        name="odometry",
+                        default="pointlio",
+                        choices={
+                            # replaces the GO2DDS above: its odometry and lidar renamed out of Point-LIO's way
+                            "pointlio": autoconnect(
+                                GO2DDS.blueprint(
+                                    **_MID360_KWARGS, obstacle_avoidance=False
+                                ).remappings(_MID360_REMAPPINGS),
+                                mid360_for_pointlio(),
+                                PointLio.blueprint(),
+                                PremapModule.blueprint(
+                                    world_frame="odom",
+                                    live_cloud="local_map",
+                                    relocalize=MID360_NAV,
+                                ),
+                            ),
+                            # the Go2's built-in odometry and head L1 lidar, no extra sensor
+                            "go2": GO2DDS.blueprint(**JETSON, obstacle_avoidance=False),
+                        },
+                    ),
+                ).global_config(n_workers=11),
+            },
+        ),
+    )
+    .global_config(transport="zenoh", zenoh_connect=HOST_ROUTER, robot_model="unitree_go2")
+    .requirements(host_router)
+)
+
 CAMERA_ENTITY = "world/video"
 
 
