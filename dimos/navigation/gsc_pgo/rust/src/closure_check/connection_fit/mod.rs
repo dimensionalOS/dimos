@@ -538,52 +538,6 @@ fn rigid_fit(pairs: &[Correspondence]) -> (Mat3, Vec3) {
     )
 }
 
-/// `.icp` dump layout version, the file's last 4 bytes; a file without it is version 1.
-pub const ICP_DUMP_VERSION: u32 = 2;
-
-/// Write an ICP's input and result (little-endian, layout in the body below) to `<dir>/<source>_<target><suffix>.icp`.
-#[allow(clippy::too_many_arguments)]
-pub fn dump_icp(
-    dir: &str,
-    source_id: usize,
-    target_id: usize,
-    source: &[[f32; 3]],
-    target: &[[f32; 3]],
-    init: (&Mat3, &Vec3),
-    icp: &IcpResult,
-    suffix: &str,
-) {
-    let mut bytes = Vec::with_capacity(8 + 12 * (source.len() + target.len()) + 105);
-    bytes.extend_from_slice(&(source.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&(target.len() as u32).to_le_bytes());
-    for v in source.iter().chain(target).flatten() {
-        bytes.extend_from_slice(&v.to_le_bytes());
-    }
-    for v in icp
-        .rotation
-        .iter()
-        .flatten()
-        .chain(&icp.translation)
-        .chain([&icp.fitness])
-    {
-        bytes.extend_from_slice(&v.to_le_bytes());
-    }
-    bytes.push(icp.converged as u8);
-    for v in init.0.iter().flatten().chain(init.1) {
-        bytes.extend_from_slice(&v.to_le_bytes());
-    }
-    bytes.extend_from_slice(&icp.iterations.to_le_bytes());
-    bytes.push(icp.stop.code());
-    bytes.extend_from_slice(&ICP_DUMP_VERSION.to_le_bytes());
-    let path = std::path::Path::new(dir).join(format!("{source_id}_{target_id}{suffix}.icp"));
-    if let Err(e) = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&path, bytes)) {
-        eprintln!(
-            "closure_icp_dump_dir: could not write {}: {e}",
-            path.display()
-        );
-    }
-}
-
 #[cfg(test)]
 mod fitness_gate_tests {
     use super::{fit_quality, independent_inliers, FitnessGate};

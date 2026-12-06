@@ -17,7 +17,7 @@
 use rayon::prelude::*;
 
 use crate::closure_check::connection_fit::{
-    closure_noise, dump_icp, icp, quantization_floor, IcpParams, IcpResult,
+    closure_noise, icp, quantization_floor, IcpParams, IcpResult,
 };
 use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult};
 use crate::diagnostics::{ClosureCandidateDiag, RoundDifference};
@@ -45,16 +45,13 @@ impl PendingExtension {
     /// Verification stage: extension rounds and the yank verdict; the result's seconds include the fast match's.
     pub(crate) fn run(self) -> ClosureSearchResult {
         let fast_s = self.fast_s;
-        let dumps = self.search.dump_s.clone();
         let structures = self.search.fit_structures.clone();
-        let dumped_before = *dumps.lock().expect("dump seconds");
         let started = std::time::Instant::now();
         let mut result = self.extend();
         result.diag.fit_structures.extend(std::mem::take(
             &mut *structures.lock().expect("fit structures"),
         ));
-        let dumped = *dumps.lock().expect("dump seconds") - dumped_before;
-        result.timing.search_s = fast_s + started.elapsed().as_secs_f64() - dumped;
+        result.timing.search_s = fast_s + started.elapsed().as_secs_f64();
         result.finalize_costs();
         result
     }
@@ -89,7 +86,7 @@ impl PendingExtension {
             &seeds,
             &memo_alignment,
         );
-        timing.extended_icp_s += t0.elapsed().as_secs_f64() - search.debug_io_s.take();
+        timing.extended_icp_s += t0.elapsed().as_secs_f64();
         let Some(extended) = extended else {
             return search.yank_rejected(diag, timing, &icp);
         };
@@ -315,7 +312,6 @@ impl ClosureSearch {
         params: &IcpParams,
         inliers: f64,
         tag: &str,
-        dump_suffix: &str,
         memo: &PlaceMemo,
     ) -> Vec<f64> {
         memo(place.keyframe, tag, 1, &mut || {
@@ -353,21 +349,6 @@ impl ClosureSearch {
                         .expect("fit structures")
                         .push((tag.to_string(), structure));
                 }
-            }
-            if !self.config.closure_icp_dump_dir.is_empty() {
-                let t0 = std::time::Instant::now();
-                dump_icp(
-                    &self.config.closure_icp_dump_dir,
-                    self.diag.source_id,
-                    place.keyframe,
-                    &source,
-                    target_points,
-                    (&place.first.rotation, &place.first.translation),
-                    &icp,
-                    dump_suffix,
-                );
-                self.debug_io_s.add(t0.elapsed().as_secs_f64());
-                *self.dump_s.lock().expect("dump seconds") += t0.elapsed().as_secs_f64();
             }
             let mut v = vec![source.len() as f64];
             v.extend(crate::closure_check::alignment_memo::encode_icp_logged(
@@ -608,9 +589,7 @@ impl ClosureSearch {
             (icp, likelihood, evidence)
         };
         for (step, &j) in clouds.iter().enumerate() {
-            // round seconds, minus debug dumps
             let round_started = std::time::Instant::now();
-            let dumped_before = *self.dump_s.lock().expect("dump seconds");
             let step = step + 1;
             // widen each place's stack for this many clouds, then add keyframes near where this cloud lands there
             let range_half = self.config.target_half_range(step + 1);
@@ -642,26 +621,17 @@ impl ClosureSearch {
                 );
             }
             // "xi": the round's fit information is stored (`encode_icp_logged`); older "xc" entries lack it
-            let round = self.round_fit(
-                &target,
-                j,
-                &params,
-                inliers,
-                &format!("xi{j}"),
-                &format!("_c{j}"),
-                memo,
-            );
+            let round = self.round_fit(&target, j, &params, inliers, &format!("xi{j}"), memo);
             let (icp, likelihood, evidence) = scored(&round, j, &placed);
             target.evidence += evidence;
             // the same cloud onto each look-alike in parallel; evidence added in place order so sums are deterministic
             let tag = format!("la{target_idx}xi{j}");
-            let suffix = format!("_l{target_idx}_c{j}");
             let evidences: Vec<Option<f64>> = places
                 .par_iter()
                 .zip(look_alike_placed.par_iter())
                 .map(|(place, placed)| {
                     placed.as_ref().map(|placed| {
-                        let round = self.round_fit(place, j, &params, inliers, &tag, &suffix, memo);
+                        let round = self.round_fit(place, j, &params, inliers, &tag, memo);
                         scored(&round, j, placed).2
                     })
                 })
@@ -739,10 +709,8 @@ impl ClosureSearch {
             diag.cloud_agreement_distance2.push(distance2);
             diag.agreement_evidence = agreement;
             diag.extension_clouds_used = step;
-            diag.cost_extension_rounds_s.push(
-                round_started.elapsed().as_secs_f64()
-                    - (*self.dump_s.lock().expect("dump seconds") - dumped_before),
-            );
+            diag.cost_extension_rounds_s
+                .push(round_started.elapsed().as_secs_f64());
             margin = place_margin(target.evidence, agreement, base, &terms(&places));
             let odds = log_posterior_odds(target.evidence - base, &terms(&places));
             let look_alike = target.evidence - base - odds;

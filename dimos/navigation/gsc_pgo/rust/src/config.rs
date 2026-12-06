@@ -286,8 +286,6 @@ pub struct Config {
     pub verification_buffer_slots: usize,
     /// Recent speed (diagnostics only) is the median over this many newest steps between distinct odometry poses.
     pub solve_speed_window_poses: usize,
-    /// When set, each candidate ICP writes `<dir>/<source>_<target>.icp` (clouds as ICP got them, then its result; see `dump_icp`).
-    pub closure_icp_dump_dir: String,
     /// Max source clouds an uncertain candidate's extension fits, one more per round (0 = off); a compute budget, past it a candidate is decided at once.
     pub closure_extended_icp_max_keyframes: usize,
     /// Least source clouds an extended candidate is budgeted (the single scan plus one); raise to always extend further.
@@ -616,7 +614,6 @@ impl Default for Config {
             verification_workers: 2,
             verification_buffer_slots: 2,
             solve_speed_window_poses: 500,
-            closure_icp_dump_dir: String::new(),
             closure_extended_icp_max_keyframes: 16,
             closure_extended_icp_min_keyframes: 2,
             extension_round_landing_gap_cap: 5.0,

@@ -132,11 +132,7 @@ fn run() -> Result<(), String> {
         })
         .collect();
 
-    // with an ICP cache the clouds are not dumped: the cache stands in for them (and the dumps run to gigabytes)
     let mut pgo_config = config.pgo.clone();
-    if args.icp_cache.is_some() {
-        pgo_config.closure_icp_dump_dir.clear();
-    }
     // every finished solve's record goes next to the output unless the config's solve_log_path names a file
     if pgo_config.solve_log_path.is_empty() {
         let path = args.output.with_file_name("solve.jsonl");

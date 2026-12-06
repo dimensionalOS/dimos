@@ -14,7 +14,7 @@
 
 //! Stage 3's fast match: single-scan ICP and gates decide a clear pass or fail; one inside the uncertainty range goes to the extension.
 
-use crate::closure_check::connection_fit::{dump_icp, noise_and_spacing, IcpParams};
+use crate::closure_check::connection_fit::{noise_and_spacing, IcpParams};
 use crate::closure_check::{rejected, ClosureSearch, ClosureSearchResult, SearchStage};
 use crate::extension::PendingExtension;
 use crate::mat3::{self, Mat3, Vec3};
@@ -169,40 +169,6 @@ impl ClosureSearch {
             diag.single_target_points = target.len();
         }
         diag.single_target_points_thinned = icp.target_points;
-        if !self.config.closure_icp_dump_dir.is_empty() && cache.is_none() {
-            let dump_started = std::time::Instant::now();
-            let (source_cloud, target_cloud, _) = clouds();
-            dump_icp(
-                &self.config.closure_icp_dump_dir,
-                cur_idx,
-                target_idx,
-                source_cloud,
-                target_cloud,
-                (&init_rotation, &init_translation),
-                &icp,
-                "",
-            );
-            // diagnostics: both keyframes' graph poses at this fit, beside the dump
-            let pose = |k: usize| (self.key_poses.rotation(k), self.key_poses.position(k));
-            let poses_path = std::path::Path::new(&self.config.closure_icp_dump_dir)
-                .join(format!("{cur_idx}_{target_idx}.poses.json"));
-            if let Err(e) = std::fs::write(
-                &poses_path,
-                format!(
-                    "{{\"source\":{:?},\"target\":{:?}}}",
-                    pose(cur_idx),
-                    pose(target_idx)
-                )
-                .replace('(', "[")
-                .replace(')', "]"),
-            ) {
-                eprintln!(
-                    "closure_icp_dump_dir: could not write {}: {e}",
-                    poses_path.display()
-                );
-            }
-            *self.dump_s.lock().expect("dump seconds") += dump_started.elapsed().as_secs_f64();
-        }
         diag.icp_converged = icp.converged;
         diag.icp_iterations = icp.iterations;
         diag.icp_stop = icp.stop.name();

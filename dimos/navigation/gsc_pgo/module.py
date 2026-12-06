@@ -196,8 +196,6 @@ class PGOConfig(NativeModuleConfig):
     verification_buffer_slots: int = 2
     # recent speed = median over the newest this many distinct-pose steps
     solve_speed_window_poses: int = 500
-    # write each ICP-scored candidate to <dir>/<source>_<target>.icp ("" = off)
-    closure_icp_dump_dir: str = ""
     # re-check a weak match on the last 2, 4, 8, ... (up to this many) keyframes (0 = off)
     closure_extended_icp_max_keyframes: int = 16
     # least source clouds an extended candidate is budgeted (the single scan plus one); raise to always extend further

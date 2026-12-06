@@ -88,7 +88,6 @@ config! {
     verification_workers: usize,
     verification_buffer_slots: usize,
     solve_speed_window_poses: usize,
-    closure_icp_dump_dir: String,
     closure_extended_icp_max_keyframes: usize,
     closure_extended_icp_min_keyframes: usize,
     extension_round_landing_gap_cap: f64,
