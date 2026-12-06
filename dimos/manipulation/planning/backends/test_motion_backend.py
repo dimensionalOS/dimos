@@ -142,6 +142,8 @@ def test_ik_answer_puts_the_tip_on_the_target(
     assert list(ik.joint_state.name) == _JOINTS
     reached = backend.get_link_pose(_TIP, ik.joint_state)
     assert reached.position.distance(target.position) == pytest.approx(0.0, abs=2e-3)
+    # joint2 turns the tip in place, so position alone would accept the wrong joint2.
+    assert reached.orientation.angle_to(target.orientation) == pytest.approx(0.0, abs=2e-2)
 
 
 def test_obstacles_are_kept_one_per_name(backend: MotionBackend) -> None:
