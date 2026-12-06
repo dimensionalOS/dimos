@@ -181,9 +181,8 @@ class PGOConfig(NativeModuleConfig):
     decisive_pressure_rate: float = 1.0
     # odometry distance between an extension's source clouds, as a fraction of mean scan reach
     extension_cloud_spacing: float = 0.25
-    # seed a solve from the accepted graph (when it fits) and optionally from the last adopted GNC verdicts
+    # seed a solve from the accepted graph (when it fits)
     solve_seed_from_accepted: bool = True
-    solve_seed_gnc_verdicts: bool = False
     # threads per solve factorization (1 = sequential; parallel made a huge_l1 solve 6x slower)
     solve_factorization_threads: int = 1
     # Levenberg-Marquardt stops when a step lowers the cost by <= this x (cost + 1) (GTSAM's default; 0.0.6's value)

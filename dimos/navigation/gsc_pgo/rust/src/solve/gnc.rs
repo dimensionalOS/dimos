@@ -57,8 +57,6 @@ pub struct SolveConfig {
     pub evidence_core: bool,
     /// Compute that evidence (a polishing solve plus Hutchinson traces); it only feeds the logged learned estimate.
     pub learned_evidence: bool,
-    /// Per closure, the verdict (1 kept, 0 out, NaN unjudged) GNC starts from; empty = all in (`solve_seed_gnc_verdicts`).
-    pub seed_closure_weights: Vec<f64>,
     /// Threads each sparse factorization and solve may use (`solve_factorization_threads`; 1 = sequential).
     pub factorization_threads: usize,
     /// LM stops when a step lowers the cost by no more than this x (cost + 1) (`Config::solve_lm_relative_error_tolerance`).
@@ -189,10 +187,6 @@ pub(crate) fn solve_core(
     } else {
         (odometry, closures)
     };
-    // a closure the newest adopted solve rejected starts out (`seed_closure_weights`)
-    let seeded_out: Vec<bool> = (0..closures.len())
-        .map(|i| config.seed_closure_weights.get(i) == Some(&0.0))
-        .collect();
     // closure chi-square cutoff on the weighed components: all 6, or the in-plane 3 when planar
     let closure_dof = if config.planar {
         6 - OUT_OF_PLANE.len()
@@ -268,15 +262,8 @@ pub(crate) fn solve_core(
             .collect()
     };
     // GNC's starting mu from the start's residuals (as GTSAM's GncOptimizer): worse start, gentler tightening
-    let worst = residual(&state)
-        .into_iter()
-        .zip(&seeded_out)
-        .filter(|&(_, &out)| !out)
-        .fold(0.0, |worst: f64, (r, _)| worst.max(r));
-    let mut weights: Vec<f64> = seeded_out
-        .iter()
-        .map(|&out| if out { 0.0 } else { 1.0 })
-        .collect();
+    let worst = residual(&state).into_iter().fold(0.0, f64::max);
+    let mut weights = vec![1.0; closures.len()];
     // position priors: GNC-weighted the same way, against the 3-DoF cutoff
     let unary_threshold = crate::loop_overlap::chi2_inverse_3dof(config.gnc_inlier_probability);
     let unary_residuals =
@@ -444,32 +431,8 @@ pub(crate) fn solve_core(
             previous_cost = round_cost;
             mu *= MU_GROWTH;
         }
-    } else if seeded_out.iter().any(|&out| out) {
-        // no GNC: a closure that started out comes back in once the solve puts it under the cutoff
-        let mut readmitted = false;
-        for ((w, &r), &out) in weights.iter_mut().zip(&r2).zip(&seeded_out) {
-            if out && r <= threshold {
-                *w = 1.0;
-                readmitted = true;
-            }
-        }
-        if readmitted {
-            levenberg_marquardt(
-                &mut state,
-                &pattern,
-                odometry,
-                closures,
-                &weights,
-                unary,
-                &unary_weights,
-                sightings,
-                &sighting_weights,
-                config.lm_relative_error_tolerance,
-                config.lm_max_iterations,
-            );
-        }
     }
-    // after GNC, TLS's own verdict (μ -> ∞): in iff within the cutoff; without GNC, the seeded weights
+    // after GNC, TLS's own verdict (μ -> ∞): in iff within the cutoff; without GNC, all in
     let verdict = |residuals: &[f64], threshold: f64| -> Vec<f64> {
         residuals
             .iter()

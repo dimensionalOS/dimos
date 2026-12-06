@@ -347,14 +347,6 @@ fn main() {
             } else {
                 Vec::new()
             },
-            seed_closure_weights: if config.solve_seed_gnc_verdicts {
-                let weights = seed.checked_sub(1).map_or(&[][..], |s| &adopted[s].4[..]);
-                (0..count)
-                    .map(|i| weights.get(i).copied().unwrap_or(f64::NAN))
-                    .collect()
-            } else {
-                Vec::new()
-            },
             factorization_threads: config.solve_factorization_threads,
             lm_relative_error_tolerance: config.solve_lm_relative_error_tolerance,
             lm_max_iterations: config.solve_lm_max_iterations,

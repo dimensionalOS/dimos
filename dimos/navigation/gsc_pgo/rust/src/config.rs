@@ -273,8 +273,6 @@ pub struct Config {
     pub extension_cloud_spacing: f64,
     /// Seed a solve from the accepted graph when it already fits every closure GNC would weigh; otherwise from the odometry.
     pub solve_seed_from_accepted: bool,
-    /// GNC starts from the newest adopted solve's verdicts (rejected closures start out).
-    pub solve_seed_gnc_verdicts: bool,
     /// Threads per sparse factorization (1 = sequential); parallel faer was slower (a huge_l1 solve went 11.5 s -> 69 s).
     pub solve_factorization_threads: usize,
     /// LM stops once a step lowers the cost by no more than this x (cost + 1), as GTSAM and 0.0.6 (a tighter stop ran 1,339 iterations per call on huge_l1).
@@ -610,7 +608,6 @@ impl Default for Config {
             decisive_pressure_rate: 1.0,
             extension_cloud_spacing: 0.25,
             solve_seed_from_accepted: true,
-            solve_seed_gnc_verdicts: false,
             solve_factorization_threads: 1,
             solve_lm_relative_error_tolerance: 1e-5,
             solve_lm_max_iterations: 100,

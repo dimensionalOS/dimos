@@ -89,7 +89,6 @@ fn residuals_measure_translation_and_heading_noise_apart() {
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,
         learned_evidence: true,
-        seed_closure_weights: Vec::new(),
         factorization_threads: 1,
         lm_relative_error_tolerance: 1e-5,
         lm_max_iterations: 100,

@@ -216,14 +216,6 @@ impl GscPgo {
             evidence_core: config.odometry_error_estimate_evidence_core,
             learned_evidence: false,
             seed_start: Vec::new(),
-            seed_closure_weights: if config.solve_seed_gnc_verdicts {
-                inside
-                    .iter()
-                    .map(|&i| self.committed_closures.weight(i))
-                    .collect()
-            } else {
-                Vec::new()
-            },
             factorization_threads: config.solve_factorization_threads,
             lm_relative_error_tolerance: config.solve_lm_relative_error_tolerance,
             lm_max_iterations: config.solve_lm_max_iterations,
