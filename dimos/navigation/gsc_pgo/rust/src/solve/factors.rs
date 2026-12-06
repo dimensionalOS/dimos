@@ -390,8 +390,7 @@ impl GscPgo {
             .collect();
         (sightings, kept_ids)
     }
-    /// The landmarks that moved (and why), and those whose offset agrees with two or more others' common drift.
-    // cutoffs are chi-square at the landmark's inlier probability, Bonferroni over its tests: a still one is dropped with chance <= 1 - p
+    /// Moved landmarks (and why) and agreeing ones; Bonferroni chi-square cutoffs drop a still one with chance <= 1 - p.
     pub(crate) fn inconsistent_landmarks(
         &self,
         sightings: &[LandmarkSighting],
