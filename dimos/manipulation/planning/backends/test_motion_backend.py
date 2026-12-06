@@ -157,15 +157,16 @@ def test_obstacles_are_kept_one_per_name(backend: MotionBackend) -> None:
 
 
 def test_refused_obstacle_raises_and_keeps_the_scene(backend: MotionBackend) -> None:
-    backend.add_obstacle(_box("box", 2.0))
-    malformed = _box("box", 2.0, size=-1.0)
+    state = _state(0.0, 0.0)
+    backend.add_obstacle(_box("cage", 0.0, size=1.0))
 
+    # The refused replacement sits far from the robot: had it been stored, the collision would be gone.
     with pytest.raises(ValueError):
-        backend.replace_obstacle(malformed)
+        backend.replace_obstacle(_box("cage", 5.0, size=-1.0))
     with pytest.raises(ValueError):
-        backend.add_obstacle(_box("other", 2.0, size=-1.0))
+        backend.add_obstacle(_box("other", 5.0, size=-1.0))
 
-    assert backend.remove_obstacle("box")
+    assert not backend.is_collision_free(state)
     assert not backend.remove_obstacle("other")
 
 
