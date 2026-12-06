@@ -281,8 +281,7 @@ pub(crate) fn solve_core(
         |state: &State| -> Vec<f64> { unary.iter().map(|u| unary_whitened(u, state)).collect() };
     let unary_worst = unary_residuals(&state).into_iter().fold(0.0, f64::max);
     let mut unary_weights = vec![1.0; unary.len()];
-    // landmark sightings: the same, each against the cutoff for its known dims and its own inlier probability (infinite
-    // for a known inlier, so it is always in); residuals as fractions of that cutoff
+    // landmark sightings: the same, each against its own cutoff (infinite for a known inlier)
     let sighting_thresholds: Vec<f64> = sightings
         .iter()
         .map(|s| {

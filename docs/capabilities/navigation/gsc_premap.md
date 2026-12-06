@@ -6,11 +6,11 @@ when it starts somewhere it has been before.
 
 There are three parts: record the area, turn the recording into a premap, and point `gsc-pgo` at it.
 
-## With DimOS Desktop
+## With dimOS Desktop
 
-### 1. Install DimOS Desktop
+### 1. Install dimOS Desktop
 
-```sh
+```sh skip
 curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos-desktop-releases/main/install.sh | bash
 ```
 
@@ -79,7 +79,7 @@ placed on the premap 112 s in.
 
 ### 1. Record the area
 
-```sh
+```sh skip
 dimos --record run <your-blueprint>
 ```
 
@@ -89,7 +89,7 @@ The recording lands at `recordings/<run-id>/memory.db`. `--record mcap` writes a
 
 The Map Editor does this from the command line too. Desktop must be running.
 
-```sh
+```sh skip
 dimos-desktop run dim-map-builder post-open path: /full/path/to/memory.db
 dimos-desktop run dim-map-builder post-sessions-id-generate-premap current
 ```
@@ -97,13 +97,13 @@ dimos-desktop run dim-map-builder post-sessions-id-generate-premap current
 This is the same step as ticking **GSC premap** in the Map Editor. It runs in the background and also makes the
 corrected tf first if the recording has none. Check on it with:
 
-```sh
+```sh skip
 dimos-desktop run dim-map-builder get-sessions-id current
 ```
 
 ### 3. Run with the premap
 
-```sh
+```sh skip
 dimos run <your-blueprint> \
     --gscpgo.premap-file /full/path/to/memory.db \
     --gscpgo.premap-name v1

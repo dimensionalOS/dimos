@@ -68,16 +68,17 @@ impl Reader<'_> {
     }
     fn f64(&mut self) -> io::Result<f64> {
         Ok(f64::from_be_bytes(
-            self.take(8)?.try_into().expect("8 bytes"),
+            self.take(size_of::<f64>())?.try_into().expect("8 bytes"),
         ))
     }
     fn i32(&mut self) -> io::Result<i32> {
         Ok(i32::from_be_bytes(
-            self.take(4)?.try_into().expect("4 bytes"),
+            self.take(size_of::<i32>())?.try_into().expect("4 bytes"),
         ))
     }
     fn text(&mut self) -> io::Result<String> {
-        let length = u32::from_be_bytes(self.take(4)?.try_into().expect("4 bytes")) as usize;
+        let length =
+            u32::from_be_bytes(self.take(size_of::<u32>())?.try_into().expect("4 bytes")) as usize;
         String::from_utf8(self.take(length)?.to_vec())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
@@ -270,9 +271,7 @@ fn candidates_at(
         .collect()
 }
 
-/// A query's answer in prior map `premap` (`ScanContextIndex::query_premap_walk`) as the candidates a source sends: its
-/// matches walked `walked` deep and the proposal, as `candidates_of`, named by the premap's keyframe times and `match_map`;
-/// none without a proposal (no cross-map query to answer).
+/// A query's premap answer (`query_premap_walk`) as cross-map candidates, as `candidates_of`; none without a proposal.
 #[allow(clippy::too_many_arguments)]
 pub fn premap_candidates(
     answer: &QueryAnswer,
@@ -325,7 +324,8 @@ pub fn read_candidates(bytes: &[u8]) -> io::Result<Vec<ClosureCandidate>> {
     let mut candidates = Vec::new();
     let mut reader = Reader(bytes);
     while !reader.0.is_empty() {
-        let length = u32::from_le_bytes(reader.take(4)?.try_into().expect("4 bytes")) as usize;
+        let length = u32::from_le_bytes(reader.take(size_of::<u32>())?.try_into().expect("4 bytes"))
+            as usize;
         candidates.push(ClosureCandidate::decode(reader.take(length)?)?);
     }
     Ok(candidates)

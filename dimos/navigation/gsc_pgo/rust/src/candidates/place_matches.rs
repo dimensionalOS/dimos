@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Stage 2, similarity discovery: the closure candidates a place-recognition source sent for a keyframe (Scan Context in
-//! process with `closure_candidates = internal`, else the `closure_candidate` input), resolved to keyframes; and the
-//! nearest earlier keyframe by position, which GSC proposes itself when the source matched nothing.
+//! Stage 2: a keyframe's place-recognition candidates, else the nearest earlier keyframe by position.
 
 use std::sync::Arc;
 
@@ -301,9 +299,12 @@ impl GscPgo {
             ClosureCandidates::External => self.complete_queries(),
         }
     }
-    /// The cosine distance a proposal's score stands for (2 = none: a position-only candidate ranks below every match).
+    /// The cosine distance a proposal's score stands for (none: a position-only candidate ranks below every match).
     pub(crate) fn similarity_of(proposal: Option<&PlaceMatch>) -> f32 {
-        proposal.map_or(2.0, |found| distance_of_score(found.score))
+        proposal.map_or(
+            dimos_scan_context::descriptor::MAX_COSINE_DISTANCE,
+            |found| distance_of_score(found.score),
+        )
     }
 }
 

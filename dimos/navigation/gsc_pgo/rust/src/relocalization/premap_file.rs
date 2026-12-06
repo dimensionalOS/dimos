@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The recording a premap is read from: a memory2 .db (streams `map_<name>_<leaf>`) or an .mcap (LCM channels
-//! `map/<name>/<leaf>`), the same payloads either way (the Map Editor's GSC premap step writes both).
+//! Reads a premap from a .db (streams `map_<name>_<leaf>`) or an .mcap (LCM channels `map/<name>/<leaf>`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -27,6 +26,8 @@ use crate::offline::memory2::{read_stream, TfTree};
 
 /// The Map Editor's channel metadata: when a generation step wrote the channel (a re-run appends a newer one).
 const GENERATION_KEY: &str = "map_builder_generation";
+/// The first bytes of every SQLite file.
+const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
 
 pub enum PremapFile {
     Db(Connection),
@@ -44,10 +45,13 @@ impl PremapFile {
         let mut header = Vec::new();
         std::fs::File::open(path)
             .and_then(|file| {
-                std::io::Read::read_to_end(&mut std::io::Read::take(file, 16), &mut header)
+                std::io::Read::read_to_end(
+                    &mut std::io::Read::take(file, SQLITE_MAGIC.len() as u64),
+                    &mut header,
+                )
             })
             .map_err(|e| format!("open {path:?}: {e}"))?;
-        if header == b"SQLite format 3\0" {
+        if header == SQLITE_MAGIC {
             let connection =
                 Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
                     .map_err(|e| format!("open {path:?}: {e}"))?;

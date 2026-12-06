@@ -3,7 +3,7 @@
   description = "dimos-scan-context: Scan Context place recognition over lidar keyframes, sending closure candidates";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/549bd84d6279f9852cae6225e372cc67fb91a4c1";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils/11707dc2f618dd54ca8739b309ec4fc024de578b";
     crate2nix = {
       url = "github:nix-community/crate2nix";

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Fast path (`solve_zip`): real-time de-drift. When a loop is committed, the keyframes since the newest full solve are re-solved on their own against the old map (held where that solve put it), so the recent stretch snaps onto the map at once; GNC's full solves still do the whole map and replace it.
-//! A loop the stretch can't absorb (a big loop that needs the old map to move) is left to GNC, never rejected here; it runs only once a full solve would hold the map back longer.
+//! Fast path (`solve_zip`): on a new loop, re-solve only the keyframes since the newest full solve against the held map.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -117,8 +116,7 @@ impl GscPgo {
         true
     }
 
-    /// Start a zip solve over the stretch from the oldest end of the closures no solve has taken yet to the newest
-    /// keyframe, when it costs less than a full solve of the map now.
+    /// Start a zip solve over the stretch with the not-yet-solved closures, when it costs less than a full solve.
     fn dispatch_zip(&mut self) {
         let committed = self.committed_closures.len();
         let fresh_from = self.closures_dispatched.max(self.zip_through);
@@ -127,8 +125,7 @@ impl GscPgo {
         }
         self.zip_through = committed;
         let n = self.key_poses.len();
-        // the stretch since the newest full solve or the fresh loops' newer ends, whichever is older (the closure search lags
-        // the solves, so a loop's newer end is usually already in the full solve); the keyframe before it is held
+        // the stretch starts at the newest full solve or the fresh loops' newer ends, whichever is older
         let newest_end = (fresh_from..committed)
             .map(|i| {
                 let fixed = self.committed_closures.fixed(i);
@@ -269,8 +266,7 @@ impl GscPgo {
         });
     }
 
-    /// The zip solve's window becomes the map: keyframes before it stay, the window takes the solve's poses, and newer
-    /// ones ride its newest keyframe's correction; its verdicts go to the closures no full solve has judged yet.
+    /// Adopt a zip solve: the window takes its poses and newer keyframes ride its newest keyframe's correction.
     fn adopt_zip(&mut self, start: usize, n: usize, closures: &[usize], solution: Solution) {
         let (mut rotations, mut positions): (Vec<_>, Vec<_>) =
             (0..start).map(|k| self.key_poses.global(k)).unzip();

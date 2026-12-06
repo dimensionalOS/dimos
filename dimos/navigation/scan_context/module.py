@@ -33,7 +33,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 class ScanContextConfig(NativeModuleConfig):
     source_dir: str | None = "dimos/navigation/scan_context/rust"
     executable: str = "result/bin/scan-context"
-    build_command: str | None = "nix build .#default --no-write-lock-file"
+    build_command: str | None = "nix build -L path:."
     stdin_config: bool = True
 
     # descriptor grid (Kim & Kim 2018's 20 rings x 60 sectors); a sector is the yaw error a match's seed carries
@@ -49,11 +49,8 @@ class ScanContextConfig(NativeModuleConfig):
     lidar_height_m: float = 2.0
     scan_reach_share: float = 0.95
     # the newest keyframes before a query never match it: GscPGO's target_half_range(1) + 1 at its defaults
-    # (a target's submap must leave out the query's own scan)
     recent_keyframes_skipped: int = 6
-    # a prior map's keyframes (body frame; `pgo-eval --premap` writes them as `<keyframe-clouds>.premap`), "" = none.
-    # Its best match for each keyframe goes out as a cross-map candidate (match_map = premap_name); max_range_m must
-    # then be the premap's stored ring range, so both maps' descriptors compare.
+    # a prior map's keyframe-clouds file ("" = none); max_range_m must then be the premap's stored ring range
     premap_keyframes: str = ""
     premap_name: str = ""
 
@@ -65,8 +62,7 @@ class ScanContext(NativeModule):
 
     # one per keyframe, in order: its body-frame cloud stamped with the keyframe's time (GscPGO.keyframe_cloud)
     keyframe_cloud: In[PointCloud2]
-    # GscPGO's loop-overlap pressure: each query's look-alike walk goes top_k / (1 - pressure) ranks deep, as deep as
-    # GscPGO's look-alike count reads at that pressure (it flags a search whose later pressure asked for more)
+    # GscPGO's loop-overlap pressure: each query walks top_k / (1 - pressure) look-alikes deep
     pressure: In[Float32]
     # per keyframe: every match (the proposal flagged), or one record with no match
     closure_candidate: Out[ClosureCandidate]

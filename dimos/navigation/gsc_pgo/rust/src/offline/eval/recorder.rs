@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What both replays record: loop-overlap pressures, per-keyframe timings and closures, and the `--event-dump` files;
-//! and the place-recognition files: keyframe clouds out (`--keyframe-clouds`), precomputed candidates in (`--closure-candidates`).
+//! What both replays record and read: timings, closures, event dumps, keyframe clouds and precomputed candidates.
 
 use std::io::Write;
 use std::time::Instant;

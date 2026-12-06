@@ -145,8 +145,7 @@ struct GscPgoModule {
     #[output(encode = PointCloud2::encode)]
     keyframe_cloud: Output<PointCloud2>,
 
-    // the loop-overlap pressure (unresolved-loop probability) each time it changes: a place-recognition module walks
-    // top_k / (1 - pressure) look-alike ranks deep, as deep as the look-alike count reads
+    // the loop-overlap pressure when it changes; place recognition walks top_k / (1 - pressure) look-alikes deep
     #[output(encode = std_msgs::Float32::encode)]
     pressure: Output<std_msgs::Float32>,
 
