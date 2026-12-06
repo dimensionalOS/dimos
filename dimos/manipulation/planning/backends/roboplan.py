@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A motion backend built on RoboPlan, Pink IK and TOPP-RA timing."""
+"""A motion backend built on RoboPlan and Pink IK."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import threading
 import numpy as np
 
 from dimos.manipulation.planning.backends.motion_backend import MotionBackend
+from dimos.manipulation.planning.factory import create_trajectory_parametrizer
 from dimos.manipulation.planning.groups.models import PlanningGroupSelection
 from dimos.manipulation.planning.groups.utils import filter_joint_state_to_selected_joints
 from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
@@ -45,9 +46,7 @@ from dimos.manipulation.planning.spec.models import (
 from dimos.manipulation.planning.spec.validation import PreparedRobotModel
 from dimos.manipulation.planning.trajectory_generator.config import (
     RoboPlanTOPPRAParametrizationConfig,
-)
-from dimos.manipulation.planning.trajectory_generator.roboplan_toppra_parametrizer import (
-    RoboPlanTOPPRAParametrizer,
+    TrajectoryParametrizationConfig,
 )
 from dimos.manipulation.planning.world.roboplan_world import RoboPlanWorld
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -62,15 +61,15 @@ _IK_FAILURES = {
 
 
 class RoboPlanBackend(MotionBackend):
-    """Plan arm motion with RoboPlan's collision scene and RRT, Pink IK and TOPP-RA timing.
+    """Plan arm motion with RoboPlan's collision scene and RRT, and solve IK with Pink.
 
     Every method may be called from several threads at once.
 
     Args:
         planner: RRT path shortcutting settings. None uses the defaults.
         kinematics: Pink IK solver settings. None uses the defaults.
-        trajectory_parametrization: TOPP-RA output period and speed limits. None
-            uses the defaults.
+        trajectory_parametrization: How plans are timed, TOPP-RA or a simple
+            trapezoid, with its speed limits. None uses TOPP-RA defaults.
         planning_timeout: Longest a joint-space plan may search, in seconds.
     """
 
@@ -78,14 +77,15 @@ class RoboPlanBackend(MotionBackend):
         self,
         planner: RoboPlanPlannerConfig | None = None,
         kinematics: PinkKinematicsConfig | None = None,
-        trajectory_parametrization: RoboPlanTOPPRAParametrizationConfig | None = None,
+        trajectory_parametrization: TrajectoryParametrizationConfig | None = None,
         planning_timeout: float = 10.0,
     ) -> None:
         self._world = RoboPlanWorld()
         self._ik = PinkIK(kinematics)
         self._planner = RoboPlanPlanner(self._world, planner or RoboPlanPlannerConfig())
-        self._parametrizer = RoboPlanTOPPRAParametrizer(
-            trajectory_parametrization or RoboPlanTOPPRAParametrizationConfig()
+        self._parametrizer = create_trajectory_parametrizer(
+            trajectory_parametrization or RoboPlanTOPPRAParametrizationConfig(),
+            world_backend="roboplan",
         )
         self._planning_timeout = planning_timeout
         # The world locks its own scene and joint state. Pink IK reuses one

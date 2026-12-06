@@ -26,6 +26,12 @@ from dimos.manipulation.planning.factory import create_planning_specs, create_wo
 from dimos.manipulation.planning.groups.utils import filter_joint_state_to_selected_joints
 from dimos.manipulation.planning.spec.enums import PlanningStatus
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
+from dimos.manipulation.planning.trajectory_generator.config import (
+    SimpleTrapezoidParametrizationConfig,
+)
+from dimos.manipulation.planning.trajectory_generator.simple_parametrizer import (
+    SimpleTrapezoidParametrizer,
+)
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.xarm.config import make_xarm6_model_config
 
@@ -75,3 +81,8 @@ def test_pose_plan_matches_the_pieces_called_in_turn() -> None:
     assert plan.path[-1].position == pytest.approx(expected.path[-1].position, abs=1e-9)
     end = expected.trajectory.points[-1].positions
     assert plan.trajectory.points[-1].positions == pytest.approx(end, abs=1e-9)
+
+
+def test_trapezoid_timing_is_used_when_chosen() -> None:
+    backend = RoboPlanBackend(trajectory_parametrization=SimpleTrapezoidParametrizationConfig())
+    assert isinstance(backend._parametrizer, SimpleTrapezoidParametrizer)
