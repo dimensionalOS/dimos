@@ -165,6 +165,8 @@ class PlannerModule(Module):
 
 A worker's load is the sum of its modules' requests. New modules are placed largest first, each on the least loaded shared worker.
 
+To check a request, run with `--dtop`. The [dtop](/docs/usage/cli.md) monitor shows what each worker's interpreter measures next to what its modules requested.
+
 With `n_workers=0`, a shared worker takes modules until their requests add up to `0.5`. A module that does not fit starts a new worker. The budget is below `1.0` because requests are averages, and waiting for the GIL gets long well before an interpreter is full. There are never more shared workers than usable cores. Past that, modules go over the budget and a warning is logged.
 
 A blueprint loaded into a running coordinator is placed the same way. It fills free room first, and its own `n_workers` is ignored. Running modules are never moved.

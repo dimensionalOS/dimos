@@ -506,6 +506,16 @@ dtop
 
 Without `--dtop` on the run, the monitor only shows a hint to add it. A stack started with `--transport lcm` needs `dtop --transport lcm`.
 
+Each worker has one more line, about its Python interpreter:
+
+| Field | Meaning |
+|-------|---------|
+| `GIL` | Share of time the worker's GIL is held, from 0 to 1. This is how busy the interpreter is. CPU percent does not show it, because work that releases the GIL can use many cores. |
+| `Req` | Sum of the `cpu_request` of the worker's modules. Compare it with `GIL`. |
+| `GIL wait p99`, `max` | How long a thread in the worker waited for the GIL over the last few seconds. One long wait delays a control loop even when `GIL` is low. |
+
+A warning is logged when the `GIL` of a shared worker stays above 0.8 for 10 seconds. It names the worker's modules and their requests.
+
 ### `dimos rerun-bridge`
 
 Launch the Rerun visualization bridge as a standalone process (outside of a blueprint). It takes the bridge module's settings as flags or as `RERUNBRIDGEMODULE__*` environment variables, and serves the web viewer by default. Global options such as `--transport` are accepted after the command as well.
