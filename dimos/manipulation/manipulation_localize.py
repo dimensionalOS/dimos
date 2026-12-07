@@ -88,6 +88,8 @@ class ManipulationLocalize(PerceptionLocalize):
     """
 
     config: ManipulationLocalizeConfig
+    # Scans hold the GIL a third of the time, often for more than 50 ms at once.
+    dedicated_worker = True
 
     # Where add_surface puts the surface; optional, for blueprints without a planner.
     _obstacles: PlanningObstaclesSpec | None = None
