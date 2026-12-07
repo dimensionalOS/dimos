@@ -216,6 +216,7 @@ class RelayBridgeModule(Module):
     """Bridges robot streams to the relay; encodes only while viewers watch."""
 
     config: RelayBridgeConfig
+    cpu_request = 0.25
     # Exact producer types (GO2Connection/CostMapper outputs) so autoconnect
     # matches.
     color_image: In[Image]

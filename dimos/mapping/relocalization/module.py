@@ -133,6 +133,7 @@ class PremapModule(Module):
     """
 
     config: Config
+    cpu_request = 0.05
     tf: IO[TFMessage]
     loaded_map: Out[PointCloud2]
     # Every match attempt's fitness (0-1, the share of live points the premap explains), accepted or not

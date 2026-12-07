@@ -58,6 +58,7 @@ class UrdfManager(Module):
     """Poses the URDF from the joint state onto tf, and serves the URDF and the files it names to renderers."""
 
     config: UrdfManagerConfig
+    cpu_request = 0.1
 
     # IO: the joints it poses are published on it (and UrdfManagerPointClearing reads a cloud's mount from it).
     tf: IO[TFMessage]

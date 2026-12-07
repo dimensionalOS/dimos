@@ -194,6 +194,7 @@ class ManipulationModule(Module):
     """Primitive manipulation RPCs; agent skills live in a separate adapter."""
 
     config: ManipulationModuleConfig
+    cpu_request = 0.25
     _control_coordinator: ControlCoordinator
 
     # Input: Joint state from coordinator (for world sync)

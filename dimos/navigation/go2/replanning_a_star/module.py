@@ -43,6 +43,7 @@ class ReplanningAStarPlannerConfig(ModuleConfig):
 
 class ReplanningAStarPlanner(Module, NavigationInterface):
     config: ReplanningAStarPlannerConfig
+    cpu_request = 0.1
 
     odom: In[PoseStamped]  # TODO: Use TF.
     odometry: In[Odometry]

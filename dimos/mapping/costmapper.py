@@ -45,6 +45,7 @@ class Config(ModuleConfig):
 
 class CostMapper(Module):
     config: Config
+    cpu_request = 0.05
     global_map: In[PointCloud2]
     global_costmap: Out[OccupancyGrid]
 
