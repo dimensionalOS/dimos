@@ -20,7 +20,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,7 @@ use lcm_msgs::vision_msgs::{
     BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose,
 };
 use locus_core::CameraIntrinsics;
+use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::camera::intrinsics;
@@ -128,13 +129,14 @@ impl FiducialDetector {
 /// The module's work without its ports.
 pub struct Pipeline {
     shared: Arc<Shared>,
-    video: Option<SyncSender<CompressedVideo>>,
+    frames: watch::Sender<Option<Arc<Gray>>>,
+    video: SyncSender<CompressedVideo>,
     threads: Vec<JoinHandle<()>>,
 }
 
 #[derive(Default)]
 struct Shared {
-    frames: Latest<Gray>,
+    frames_received: AtomicUsize,
     image_gate: Mutex<RateGate>,
     camera: Mutex<Option<Camera>>,
     dropped_packets: AtomicUsize,
@@ -166,7 +168,9 @@ impl Pipeline {
             min_side_px: config.min_side_px,
             max_reprojection_px: config.max_reprojection_px,
         };
+        let (frames, latest) = watch::channel(None);
         let (video, packets) = sync_channel::<CompressedVideo>(VIDEO_QUEUE);
+        let decode_frames = frames.clone();
         let decode_shared = Arc::clone(&shared);
         let detect_shared = Arc::clone(&shared);
         let threads = vec![
@@ -178,7 +182,10 @@ impl Pipeline {
                     for packet in packets {
                         match decoder.decode(&packet) {
                             Ok(Some(frame)) if gate.pass(frame.stamp) => {
-                                decode_shared.frames.put(frame)
+                                decode_frames.send_replace(Some(Arc::new(frame)));
+                                decode_shared
+                                    .frames_received
+                                    .fetch_add(1, Ordering::Relaxed);
                             }
                             Ok(_) => {}
                             Err(error) => {
@@ -190,12 +197,13 @@ impl Pipeline {
                 .expect("spawn the decode thread"),
             std::thread::Builder::new()
                 .name("fiducial-detect".into())
-                .spawn(move || detect_loop(&detect_shared, settings, &output, &runtime))
+                .spawn(move || run_detector(&detect_shared, latest, settings, &output, &runtime))
                 .expect("spawn the detect thread"),
         ];
         Self {
             shared,
-            video: Some(video),
+            frames,
+            video,
             threads,
         }
     }
@@ -206,16 +214,17 @@ impl Pipeline {
             return;
         }
         match from_image(msg) {
-            Ok(frame) => self.shared.frames.put(frame),
+            Ok(frame) => {
+                self.frames.send_replace(Some(Arc::new(frame)));
+                self.shared.frames_received.fetch_add(1, Ordering::Relaxed);
+            }
             Err(error) => warn_throttled!(THROTTLE, %error, "image not used"),
         }
     }
 
     pub fn on_video(&self, msg: CompressedVideo) {
-        if let Some(video) = &self.video {
-            if let Err(TrySendError::Full(_)) = video.try_send(msg) {
-                self.shared.dropped_packets.fetch_add(1, Ordering::Relaxed);
-            }
+        if let Err(TrySendError::Full(_)) = self.video.try_send(msg) {
+            self.shared.dropped_packets.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -237,10 +246,15 @@ impl Pipeline {
         *camera = Some(Camera { info, intrinsics });
     }
 
-    pub fn stop(mut self) {
-        self.video = None;
-        self.shared.frames.close();
-        for thread in self.threads.drain(..) {
+    pub fn stop(self) {
+        let Self {
+            frames,
+            video,
+            threads,
+            ..
+        } = self;
+        drop((frames, video));
+        for thread in threads {
             let _ = thread.join();
         }
     }
@@ -272,8 +286,9 @@ struct Stats {
     detect_s: f64,
 }
 
-fn detect_loop(
+fn run_detector(
     shared: &Shared,
+    mut frames: watch::Receiver<Option<Arc<Gray>>>,
     settings: Settings,
     output: &Output<Detection3DArray>,
     runtime: &tokio::runtime::Handle,
@@ -282,7 +297,10 @@ fn detect_loop(
     let mut detector = TagDetector::new(settings);
     let mut stats = Stats::default();
     let mut window = Instant::now();
-    while let Some(frame) = shared.frames.take() {
+    while runtime.block_on(frames.changed()).is_ok() {
+        let Some(frame) = frames.borrow_and_update().clone() else {
+            continue;
+        };
         let Some(camera) = shared.camera.lock().unwrap().clone() else {
             warn_throttled!(THROTTLE, "no CameraInfo yet, frames skipped");
             continue;
@@ -332,10 +350,10 @@ fn detect_loop(
         }
         if window.elapsed() >= STATS_EVERY {
             info!(
+                frames_received = shared.frames_received.swap(0, Ordering::Relaxed),
                 frames = stats.frames,
                 tags = stats.tags,
                 rejected = ?stats.rejected,
-                frames_dropped = shared.frames.take_dropped(),
                 packets_dropped = shared.dropped_packets.swap(0, Ordering::Relaxed),
                 detect_ms = stats.detect_s * 1000.0 / stats.frames.max(1) as f64,
                 "fiducial detection"
@@ -440,55 +458,6 @@ impl RateGate {
 impl Default for RateGate {
     fn default() -> Self {
         Self::new(0.0)
-    }
-}
-
-/// One frame handed to the detect thread: a newer one replaces one still waiting.
-struct Latest<T> {
-    slot: Mutex<(Option<T>, bool)>,
-    filled: Condvar,
-    dropped: AtomicUsize,
-}
-
-impl<T> Default for Latest<T> {
-    fn default() -> Self {
-        Self {
-            slot: Mutex::new((None, false)),
-            filled: Condvar::new(),
-            dropped: AtomicUsize::new(0),
-        }
-    }
-}
-
-impl<T> Latest<T> {
-    fn put(&self, item: T) {
-        if self.slot.lock().unwrap().0.replace(item).is_some() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-        }
-        self.filled.notify_one();
-    }
-
-    /// The waiting item, blocking until there is one, None once closed.
-    fn take(&self) -> Option<T> {
-        let mut slot = self.slot.lock().unwrap();
-        loop {
-            if let Some(item) = slot.0.take() {
-                return Some(item);
-            }
-            if slot.1 {
-                return None;
-            }
-            slot = self.filled.wait(slot).unwrap();
-        }
-    }
-
-    fn close(&self) {
-        self.slot.lock().unwrap().1 = true;
-        self.filled.notify_all();
-    }
-
-    fn take_dropped(&self) -> usize {
-        self.dropped.swap(0, Ordering::Relaxed)
     }
 }
 

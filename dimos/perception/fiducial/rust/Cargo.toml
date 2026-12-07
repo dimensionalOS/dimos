@@ -35,7 +35,7 @@ locus-core = { version = "=0.11.0", default-features = false, features = ["non_r
 nalgebra = "0.35"
 rusty_h264-decoder = "=0.17.4"
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
 tracing = "0.1"
 validator = { version = "0.21", features = ["derive"] }
 
