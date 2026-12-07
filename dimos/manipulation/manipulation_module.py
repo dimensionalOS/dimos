@@ -130,6 +130,10 @@ _SHAPE_TO_OBSTACLE_TYPE: dict[str, ObstacleType] = {
 }
 
 
+# A joint that travels less than this (rad or m) between two readings has not moved.
+_STILL_JOINT_TRAVEL = 1e-3
+
+
 class ManipulationModuleConfig(ModuleConfig):
     """Configuration for ManipulationModule."""
 
@@ -175,6 +179,11 @@ class ManipulationModuleConfig(ModuleConfig):
     # until every measured joint is this close (rad or m) to the trajectory end.
     arrival_tolerance: float | None = Field(default=None, gt=0.0)
     arrival_timeout: float = Field(default=30.0, gt=0.0)
+    # When set, the wait for arrival also ends once no joint has moved for this many
+    # seconds: the arm has stopped, short of the trajectory end. Further than
+    # arrival_stall_tolerance from the end, the result says so: something is in its way.
+    arrival_stall_s: float | None = Field(default=None, gt=0.0)
+    arrival_stall_tolerance: float = Field(default=0.05, gt=0.0)
     # Trajectory task -> the joints it drives. Empty means the joint trajectory
     # task drives every model joint; joints no task is bound to are preview-only.
     trajectory_tasks: dict[str, list[str]] = Field(default_factory=dict)
@@ -1254,12 +1263,16 @@ class ManipulationModule(Module):
         return result
 
     def _wait_for_arrival(self, result: ExecutionResult) -> ExecutionResult:
-        """Wait for the measured joints to reach the trajectory end (arrival_tolerance)."""
+        """Wait for the measured joints to reach the trajectory end (arrival_tolerance),
+        or to stop moving short of it (arrival_stall_s)."""
         goal, tolerance = self._dispatched_goal, self.config.arrival_tolerance
         if not goal or tolerance is None or self._world_monitor is None:
             return result
+        stall_s = self.config.arrival_stall_s
         deadline = time.monotonic() + self.config.arrival_timeout
         error = math.inf
+        still_at: dict[str, float] = {}
+        still_since = time.monotonic()
         while True:
             state = self._world_monitor.get_current_joint_state()
             if state is not None:
@@ -1268,6 +1281,20 @@ class ManipulationModule(Module):
                     error = max(abs(measured[name] - value) for name, value in goal.items())
                     if error <= tolerance:
                         return result
+                    now = time.monotonic()
+                    if not still_at or any(
+                        abs(measured[name] - still_at[name]) > _STILL_JOINT_TRAVEL for name in goal
+                    ):
+                        still_at = {name: measured[name] for name in goal}
+                        still_since = now
+                    elif stall_s is not None and now - still_since >= stall_s:
+                        if error <= self.config.arrival_stall_tolerance:
+                            return result
+                        return replace(
+                            result,
+                            message=f"{result.message}. The arm stopped {error:.3f} short of "
+                            "the trajectory end and is not moving: something may be in its way",
+                        )
             if time.monotonic() >= deadline:
                 return replace(
                     result,

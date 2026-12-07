@@ -69,6 +69,8 @@ class FakeRunner:
         self._status = self.session.declare_publisher("robolab/status")
         # rad that joint 1 turns in each state; 0 keeps the arm still.
         self.step_rad = 0.0
+        # Send "paused" states: the sim waits at its target and its clock stands still.
+        self.paused = False
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._send_state, daemon=True)
         self._thread.start()
@@ -85,7 +87,7 @@ class FakeRunner:
                     {
                         "step": step,
                         "sim_time": step / 15,
-                        "paused": False,
+                        "paused": self.paused,
                         "seq": -1,
                         "q": [HOME[0] + step * self.step_rad, *HOME[1:]],
                         "ee_pos": [0.36, 0.0, 0.47],
@@ -94,7 +96,8 @@ class FakeRunner:
                     }
                 )
             )
-            self.step = step + 1
+            if not self.paused:
+                self.step = step + 1
             time.sleep(self.period_s)
 
     def end_episode(self) -> None:
@@ -298,6 +301,44 @@ def test_a_halt_drops_the_rest_of_the_motion(rig: Callable[..., Rig]) -> None:
     # The arm is held where it is measured: the motion's end never goes out.
     assert r.commands()[-1]["q"] == pytest.approx(HOME)
     assert max(command["q"][6] for command in r.commands()) < 0.6
+
+
+def test_an_arm_stopped_short_of_its_target_is_held_where_it_is(rig: Callable[..., Rig]) -> None:
+    r = rig(stall_steps=4)
+    wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
+
+    # The fake arm never moves: a target 0.3 rad away is one it stops short of.
+    blocked = dict(zip([f"panda_joint{i}" for i in range(1, 8)], [*HOME[:6], 0.3], strict=True))
+    r.move(**blocked)
+    wait_until(lambda: len(r.commands()) >= 2, timeout=5.0)
+    assert r.commands()[0]["q"] == pytest.approx([*HOME[:6], 0.3])
+    assert r.commands()[1]["q"] == pytest.approx(HOME)
+
+    # The coordinator goes on asking for the blocked target, and closes the gripper:
+    # the arm stays held, and the gripper closes.
+    r.move(**blocked, finger_joint=math.pi / 4)
+    wait_until(lambda: len(r.commands()) >= 3, timeout=5.0)
+    time.sleep(0.5)
+    assert len(r.commands()) == 3
+    assert r.commands()[2]["q"] == pytest.approx(HOME)
+    assert r.commands()[2]["gripper"] == pytest.approx(1.0)
+
+    # A new target ends the hold.
+    r.move(**{**blocked, "panda_joint7": 0.1})
+    wait_until(lambda: len(r.commands()) >= 4, timeout=5.0)
+    assert r.commands()[3]["q"] == pytest.approx([*HOME[:6], 0.1])
+
+
+def test_an_arm_at_rest_at_its_target_is_left_alone(rig: Callable[..., Rig]) -> None:
+    r = rig(stall_steps=4)
+    wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
+
+    r.move(panda_joint7=0.005)
+    wait_until(lambda: len(r.commands()) >= 1, timeout=5.0)
+    time.sleep(1.0)
+
+    # 0.005 rad from the target counts as there for RoboLab: nothing more is sent.
+    assert len(r.commands()) == 1
 
 
 def test_a_speed_is_refused(rig: Callable[..., Rig]) -> None:

@@ -163,6 +163,40 @@ def test_set_gripper_position_routes_normalized_command(module_factory) -> None:
     )
 
 
+def _stopped_arm(module_factory, at: float):
+    """A module that waits for joint1 to reach 1.0 rad, with the arm at rest at ``at``."""
+    module = module_factory()
+    module.config.arrival_tolerance = 0.01
+    module.config.arrival_timeout = 5.0
+    module.config.arrival_stall_s = 0.2
+    module._world_monitor = MagicMock()
+    module._world_monitor.get_current_joint_state.return_value = JointState(
+        name=["joint1"], position=[at]
+    )
+    module._dispatched_goal = {"joint1": 1.0}
+    return module
+
+
+def test_an_arm_stopped_far_from_the_trajectory_end_is_reported_at_once(module_factory) -> None:
+    module = _stopped_arm(module_factory, at=0.8)
+    done = ExecutionResult(ExecutionStatus.COMPLETED, "Trajectory completed")
+
+    result = module._wait_for_arrival(done)
+
+    assert result.status is ExecutionStatus.COMPLETED
+    assert result.message == (
+        "Trajectory completed. The arm stopped 0.200 short of the trajectory end "
+        "and is not moving: something may be in its way"
+    )
+
+
+def test_an_arm_stopped_close_to_the_trajectory_end_has_arrived(module_factory) -> None:
+    module = _stopped_arm(module_factory, at=0.97)
+    done = ExecutionResult(ExecutionStatus.COMPLETED, "Trajectory completed")
+
+    assert module._wait_for_arrival(done) == done
+
+
 def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factory) -> None:
     module = module_factory()
     model = make_openyam_model_config()

@@ -70,6 +70,8 @@ _SIM_STEP_S = 1.0 / 15.0
 # A target sent on one state drives the step after next: RoboLab has by then taken its
 # target for the step it is about to run.
 _LOOKAHEAD_STEPS = 2
+# RoboLab waits for dimos only once every arm joint is this close (rad) to its target.
+_ARRIVED_RAD = 0.01
 # Targets further apart than this on the wall clock were not one motion: the pause
 # between them is not played back.
 _MAX_TARGET_GAP_S = 0.1
@@ -89,6 +91,11 @@ class RoboLabConnectionConfig(ConnectionConfig):
             the arm as fast in sim time as the targets came in on the wall clock.
             None sends each target at once, so a sim slower than the wall clock
             squeezes a motion into fewer steps and the arm moves faster than planned.
+        stall_steps: An arm that has not reached its target and has moved less than
+            ``stall_travel`` (rad) in this many sim steps is stopped by something,
+            or sags short of the target: RoboLab would step on and on, and the
+            episode's time would run out while dimos decides what to do. The arm
+            is then held where it is, so RoboLab waits. None never holds it.
     """
 
     address: str = DEFAULT_ENDPOINT
@@ -97,6 +104,8 @@ class RoboLabConnectionConfig(ConnectionConfig):
     joint_commands: dict[str, tuple[Interface, ...]] = {}
     deadman_timeout_s: float = 1.0
     playback_speed: float | None = Field(default=1.0, gt=0.0)
+    stall_steps: int | None = Field(default=10, ge=2)
+    stall_travel: float = Field(default=0.005, gt=0.0)
 
     @model_validator(mode="after")
     def _droid_joints(self) -> Self:
@@ -154,6 +163,11 @@ class RoboLabConnection(ConnectionModule):
         self._asked: list[float] | None = None
         self._asked_wall = 0.0
         self._asked_motion_s = 0.0
+        # The arm joints' last readings, one for a sim step, to see a stall in.
+        self._recent: deque[np.ndarray] = deque(maxlen=(self.config.stall_steps or 1) + 1)
+        # While the arm is held after a stall: the arm target that was asked for, and
+        # where the arm is held instead.
+        self._hold: tuple[list[float], list[float]] | None = None
         # RoboLab's time (s) at which the motion's time 0 plays, and its step (s).
         self._motion_sim_start = 0.0
         self._sim_step = _SIM_STEP_S
@@ -189,35 +203,38 @@ class RoboLabConnection(ConnectionModule):
         logger.info("RoboLabConnection connected", endpoint=endpoint, prefix=prefix)
 
     def write(self, values: Values) -> None:
-        # A joint left out keeps its last target; before the first, where it is measured.
-        with self._playback_lock:
-            asked = self._asked
-        last = asked if asked is not None else self._measured()
-        target = [
-            *(
-                values.get(f"{joint}/{Interface.POSITION}", old)
-                for joint, old in zip(self._arm, last[:ARM_DOF], strict=True)
-            ),
-            values.get(f"{self._gripper}/{Interface.POSITION}", last[ARM_DOF]),
-        ]
         if self._cmd_pub is None:
             raise ConnectionError("not connected to RoboLab's runner")
-        if self.config.playback_speed is None:
-            with self._playback_lock:
-                self._asked = target
-            self._send(target)
-            return
         now = time.monotonic()
         with self._playback_lock:
+            # A joint left out keeps its last target; before the first, where it is measured.
+            asked = self._asked
+            last = asked if asked is not None else self._measured()
+            target = [
+                *(
+                    values.get(f"{joint}/{Interface.POSITION}", old)
+                    for joint, old in zip(self._arm, last[:ARM_DOF], strict=True)
+                ),
+                values.get(f"{self._gripper}/{Interface.POSITION}", last[ARM_DOF]),
+            ]
+            hold = self._hold
+            if hold is not None:
+                if np.allclose(target[:ARM_DOF], hold[0], atol=1e-6):
+                    # Still the target the arm could not reach: it stays held.
+                    target = [*hold[1], target[ARM_DOF]]
+                elif not np.allclose(target[:ARM_DOF], hold[1], atol=1e-6):
+                    self._hold = None
             if asked is not None and np.allclose(target, asked, atol=1e-6):
                 return
             self._asked = target
             gap = now - self._asked_wall
             self._asked_wall = now
-            starts_motion = not self._pending and gap > _MAX_TARGET_GAP_S
-            with self._state_lock:
-                state = self._state
+            starts_motion = self.config.playback_speed is None or (
+                not self._pending and gap > _MAX_TARGET_GAP_S
+            )
             if starts_motion:
+                with self._state_lock:
+                    state = self._state
                 self._motion_sim_start = state.sim_time if state is not None else 0.0
                 self._asked_motion_s = 0.0
             else:
@@ -235,7 +252,37 @@ class RoboLabConnection(ConnectionModule):
             gripper = self._asked[ARM_DOF] if self._asked is not None else 0.0
             target = [*self._measured()[:ARM_DOF], gripper]
             self._pending.clear()
+            self._hold = None
             self._asked = target
+        self._send(target)
+
+    def _hold_if_stalled(self, state: RobotState) -> None:
+        """Hold the arm where it is once it has stopped short of its target."""
+        if self.config.stall_steps is None:
+            return
+        if state.paused:
+            self._recent.clear()
+            return
+        self._recent.append(state.q)
+        with self._playback_lock:
+            asked = self._asked
+            if self._pending or asked is None or len(self._recent) < (self._recent.maxlen or 0):
+                return
+            travel = float(np.max(np.abs(state.q - self._recent[0])))
+            short = float(np.max(np.abs(state.q - np.asarray(asked[:ARM_DOF]))))
+            if travel >= self.config.stall_travel or short < _ARRIVED_RAD:
+                return
+            held = state.q.tolist()
+            if self._hold is None:
+                self._hold = (asked[:ARM_DOF], held)
+            else:
+                self._hold = (self._hold[0], held)
+            target = [*held, asked[ARM_DOF]]
+            self._asked = target
+            self._recent.clear()
+        logger.info(
+            "RoboLabConnection: the arm stopped short of its target, holding it", short=short
+        )
         self._send(target)
 
     def _play(self, state: RobotState) -> None:
@@ -297,6 +344,7 @@ class RoboLabConnection(ConnectionModule):
                 velocity = self._velocity.tolist()
             self._first_state.set()
             self._play(state)
+            self._hold_if_stalled(state)
             self._publish(state, velocity)
         except Exception as error:
             self._report(f"reading failed: {type(error).__name__}: {error}")
