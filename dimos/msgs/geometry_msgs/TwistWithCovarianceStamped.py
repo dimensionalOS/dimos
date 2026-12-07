@@ -17,14 +17,14 @@ from __future__ import annotations
 import time
 from typing import TypeAlias
 
-from dimos_lcm.geometry_msgs import (
-    TwistWithCovarianceStamped as LCMTwistWithCovarianceStamped,
-)
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistWithCovariance import TwistWithCovariance
 from dimos.msgs.geometry_msgs.Vector3 import VectorConvertable
+from dimos.msgs.raw.geometry_msgs.TwistWithCovarianceStamped import (
+    TwistWithCovarianceStamped as LCMTwistWithCovarianceStamped,
+)
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from TwistWithCovarianceStamped

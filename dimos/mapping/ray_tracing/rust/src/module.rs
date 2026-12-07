@@ -15,6 +15,9 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use crate::lcm_msgs::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
+use crate::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
+use crate::lcm_msgs::std_msgs::{Header, Time};
 use crate::mapper::{register, Mapper, Pose};
 use crate::region_viz::{pack_cell, RegionSweep};
 use crate::voxel_ray_tracer::{
@@ -26,9 +29,6 @@ use dimos_module::pointcloud::{extract_xyz, ExtractError};
 use dimos_module::{
     debug_throttled, error_throttled, warn_throttled, Input, Module, Output, Tf, Transform,
 };
-use lcm_msgs::geometry_msgs::{Point, Pose as PoseMsg, PoseStamped, Quaternion};
-use lcm_msgs::sensor_msgs::{PointCloud2, PointField};
-use lcm_msgs::std_msgs::{Header, Time};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::task::JoinHandle;
@@ -961,7 +961,7 @@ mod tests {
             UnitQuaternion::from_axis_angle(&Vector3::z_axis(), std::f64::consts::FRAC_PI_2),
         );
         let t = Transform::new("odom", "map", 0.0, iso);
-        let cloud = points_to_cloud(&[3.5, 0.0, 0.5], false, "map", Time::default());
+        let cloud = points_to_cloud(&[3.5, -0.5, 0.5], false, "map", Time::default());
 
         let part = prepare_seed(&cloud, tf_to_pose(&t), 1.0, (0.0, 0.0, 0.0), 4.0)
             .expect("loaded map must decode");
@@ -975,8 +975,10 @@ mod tests {
         assert_eq!(created, 1);
 
         let region = mapper.local_points(&part.regions[0].cylinder.bounds());
-        let seeded = points_to_cloud(&region, false, "odom", Time::default());
-        assert!(cloud_points(&seeded).contains(&voxel_center(10, 3, 0)));
+        assert_eq!(region.len(), 3);
+        for (got, want) in region.iter().zip([10.5, 3.5, 0.5]) {
+            assert!((got - want).abs() < 1e-4, "{region:?}");
+        }
     }
 
     /// A loaded cloud's `flags` field survives the wire into the seed, and the

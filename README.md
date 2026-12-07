@@ -367,8 +367,3 @@ uv run pytest --numprocesses=auto dimos
 ## Multi Language Support
 
 Python is our glue and prototyping language, but we support many languages via LCM interop.
-
-Check our language interop examples:
-- [C++](examples/language-interop/cpp/)
-- [Lua](examples/language-interop/lua/)
-- [TypeScript](examples/language-interop/ts/)
