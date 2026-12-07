@@ -16,6 +16,8 @@
 
 use std::sync::Arc;
 
+use rayon::prelude::*;
+
 use crate::mat3::{self, Mat3, Vec3};
 use crate::pointcloud::PointCloud;
 use crate::solve::Edge;
@@ -127,6 +129,7 @@ impl Premap {
             _ => (keyframe.rotation, keyframe.position),
         };
         (0..self.keyframes.len())
+            .into_par_iter()
             .map(|k| {
                 let window = k.saturating_sub(half_range)..=k;
                 let poses = window.clone().map(|j| {

@@ -79,7 +79,7 @@ impl Calibration {
             String::new()
         };
         format!(
-            "calibration sigma {:.3} m, {} right (revisit) and {} wrong fits, best confidence {best:.4}{loud}",
+            "calibration sigma {:.3} m, {} right and {} wrong fits, best confidence {best:.4}{loud}",
             self.sigma,
             self.right.len(),
             self.wrong.len()
@@ -315,20 +315,34 @@ pub fn compute(premap: &Premap, config: &Config, rank: &Ranking) -> Option<Calib
         .filter(|&k| k < count)
         .collect();
     let (mut right, mut wrong) = (Vec::new(), Vec::new());
-    let batch = rayon::current_num_threads().max(1);
     let mut used = 0;
-    for chunk in order.chunks(batch) {
-        if right.len() >= wanted && wrong.len() >= wanted {
-            break;
+    while used < order.len() && (right.len() < wanted || wrong.len() < wanted) {
+        // the keyframes the rarer side still needs at its yield so far, at most doubling (a round of threads first)
+        let need = |have: usize| -> usize {
+            let rate = have as f64 / used.max(1) as f64;
+            if have >= wanted {
+                0
+            } else if rate > 0.0 {
+                (((wanted - have) as f64 / rate).ceil() as usize).min(used)
+            } else {
+                used
+            }
+        };
+        let batch = if used == 0 {
+            rayon::current_num_threads()
+        } else {
+            need(right.len()).max(need(wrong.len()))
         }
-        used += chunk.len();
-        let found: Vec<Sample> = chunk
+        .clamp(1, order.len() - used);
+        let chunk = &order[used..used + batch];
+        used += batch;
+        let pairs: Vec<(usize, usize, f64)> = chunk
             .par_iter()
-            .flat_map_iter(|&k| {
-                rank(k)
-                    .into_iter()
-                    .filter_map(move |(j, yaw)| sample(k, j, (&mat3::rot_z(yaw), &[0.0; 3])))
-            })
+            .flat_map_iter(|&k| rank(k).into_iter().map(move |(j, yaw)| (k, j, yaw)))
+            .collect();
+        let found: Vec<Sample> = pairs
+            .par_iter()
+            .filter_map(|&(k, j, yaw)| sample(k, j, (&mat3::rot_z(yaw), &[0.0; 3])))
             .collect();
         for s in found {
             if s.right {
