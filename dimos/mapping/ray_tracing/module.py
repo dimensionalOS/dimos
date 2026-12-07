@@ -111,7 +111,8 @@ class RayTracingVoxelMap(NativeModule, mapping.GlobalPointcloud):
     seed_map: Out[PointCloud2]
     seed_bounds: Out[PoseStamped]
     # The map for viewers, one region cell per message with the cell packed in
-    # the header seq.
+    # the header seq. Voxels are at their centers: a region is sent again when its
+    # occupancy changes, not when a centroid moves.
     map_regions: Out[PointCloud2]
 
 

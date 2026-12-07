@@ -13,29 +13,8 @@ path = "src/lib.rs"
 name = "voxel_ray_tracing"
 path = "src/main.rs"
 
-# Bake registry entry, cross-checked at compile time by the module macro.
-# threads = 2 keeps per-scan map compute from serializing with publish work.
-[package.metadata.dimos.module.ray_tracing]
-path = "dimos_voxel_ray_tracing::module::RayTracingVoxelMap"
-python = "dimos.mapping.ray_tracing.module:RayTracingVoxelMap"
-threads = 2
-
-[package.metadata.dimos.module.ray_tracing.inputs]
-lidar = "sensor_msgs.PointCloud2"
-loaded_map = "sensor_msgs.PointCloud2"
-tf = "tf2_msgs.TFMessage"
-
-[package.metadata.dimos.module.ray_tracing.outputs]
-global_map = "sensor_msgs.PointCloud2"
-local_map = "sensor_msgs.PointCloud2"
-local_map_fine = "sensor_msgs.PointCloud2"
-seed_map = "sensor_msgs.PointCloud2"
-seed_bounds = "geometry_msgs.PoseStamped"
-region_bounds = "geometry_msgs.PoseStamped"
-map_regions = "sensor_msgs.PointCloud2"
-
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5eb9e7ae757a82f3481d537a86f3a96884c77fb1" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "294473c5908e78de0402e62b5f3c8e6882d7a470" }
 lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }

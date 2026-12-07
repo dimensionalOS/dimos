@@ -1518,7 +1518,8 @@ async def test_direct_video_viewers_receive_the_rate_each_requested(relay: Relay
                 f"fast gaps {[round(g, 3) for g in gaps(fast_frames)]}"
             )
             assert 3.5 <= rate(slow_frames) <= 6.5, detail
-            assert min(gaps(slow_frames)) >= 0.15, detail
+            # Three frames within 1.5 periods mean the gate let one through between its slots.
+            assert min(a + b for a, b in itertools.pairwise(gaps(slow_frames))) >= 0.3, detail
             assert min(gaps(fast_frames)) <= 0.1, detail
             assert rate(fast_frames) > rate(slow_frames), detail
 

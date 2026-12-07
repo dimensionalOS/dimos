@@ -202,6 +202,48 @@ def test_local_sessions_link_and_deliver_over_shared_memory(
     assert samples == [(True, payload)]
 
 
+@pytest.mark.parametrize(
+    "shm",
+    [
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                _memlock_limit_below(
+                    int(
+                        zenoh.Config().get_json(
+                            "transport/shared_memory/transport_optimization/pool_size"
+                        )
+                    )
+                ),
+                reason="zenoh cannot lock its shared-memory segments under this limit",
+            ),
+        ),
+        False,
+    ],
+)
+def test_the_shm_switch_decides_whether_a_link_uses_shared_memory(
+    zenoh_defaults: None, monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int, shm: bool
+) -> None:
+    monkeypatch.setattr(zenohservice.global_config, "zenoh_shm", shm)
+    endpoint = f"tcp/127.0.0.1:{unused_tcp_port}"
+    links_shm: list[bool] = []
+    linked = threading.Event()
+
+    def on_transport(event: zenoh.TransportEvent) -> None:
+        if event.kind == zenoh.SampleKind.PUT:
+            links_shm.append(event.transport.is_shm)  # type: ignore[attr-defined]
+            linked.set()
+
+    listener_config = ZenohConfig(listen=[endpoint], multicast=False, gossip=False)
+    dialer_config = ZenohConfig(connect=[endpoint], multicast=False, gossip=False)
+    with zenoh.open(zenohservice._zenoh_config(listener_config)) as listener:
+        listener.info.declare_transport_events_listener(on_transport, history=True)
+        with zenoh.open(zenohservice._zenoh_config(dialer_config)):
+            linked.wait()
+
+    assert links_shm == [shm]
+
+
 def test_different_modes_produce_different_keys() -> None:
     peer = ZenohConfig(mode="peer")
     client = ZenohConfig(mode="client")
