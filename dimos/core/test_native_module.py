@@ -23,6 +23,7 @@ import importlib
 from io import BytesIO
 import json
 from pathlib import Path
+import pickle
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -39,7 +40,7 @@ from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
 from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
-from dimos.core.tf_module import TfModule, TfModuleConfig, native_tf
+from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig
@@ -445,9 +446,25 @@ class StubTfConfig(NativeModuleConfig, TfModuleConfig):
     some_param: float = 1.5
 
 
-@native_tf
-class StubTfModule(NativeModule, TfModule):
+@native_tf_module
+class StubTfModule(NativeModule):
     config: StubTfConfig
+
+
+def test_a_decorated_module_is_still_found_by_its_name() -> None:
+    """Workers get a module class by pickling it, which looks it up by module and name."""
+    assert pickle.loads(pickle.dumps(StubTfModule)) is StubTfModule
+
+
+def test_a_decorator_refuses_a_config_without_the_fields_it_needs() -> None:
+    class PlainConfig(NativeModuleConfig):
+        executable: str = _ECHO
+
+    class Plain(NativeModule):
+        config: PlainConfig
+
+    with pytest.raises(TypeError, match="TfModuleConfig"):
+        native_tf_module(Plain)
 
 
 def test_a_plain_launch_has_no_traits_and_no_tf_section(monkeypatch) -> None:
@@ -546,7 +563,7 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
     from dimos.hardware.hardware_module import (
         HardwareModule,
         HardwareModuleConfig,
-        native_hardware,
+        native_hardware_module,
     )
     from dimos.robot.assets.model import UsdModel
 
@@ -555,18 +572,17 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
         usd: UsdModel = UsdModel.from_layer(_CAMERA_USD)
         some_param: float = 1.5
 
-    @native_hardware
-    class Camera(NativeModule, HardwareModule):
+    @native_hardware_module
+    class Camera(NativeModule):
         config: CameraConfig
 
-    @native_hardware
     class BackwardsCamera(HardwareModule, NativeModule):
         config: CameraConfig
 
     # Any rate but the default proves the module's own rate reaches the launch line.
     rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
     launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=rate)
-    # The bases may come in either order.
+    # Mixing HardwareModule in by hand, in either order, launches the same.
     backwards = _launch(
         monkeypatch, "lcm", BackwardsCamera, instance_name="go2/camera", static_tf_rate_hz=rate
     )

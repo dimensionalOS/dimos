@@ -41,7 +41,7 @@ Example usage::
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 import enum
 import functools
 import json
@@ -52,7 +52,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, Any, ClassVar
+from typing import IO, Any
 
 from pydantic import Field, model_validator
 
@@ -268,25 +268,6 @@ class NativeModuleConfig(ModuleConfig):
         return args
 
 
-_NativeModuleClass = TypeVar("_NativeModuleClass", bound=type["NativeModule"])
-
-
-def with_launch_section(
-    cls: _NativeModuleClass,
-    name: str,
-    build: Callable[[Any], Any],
-    fields: Collection[str] = (),
-) -> _NativeModuleClass:
-    """Give a NativeModule class a launch-line section ``name`` (listed in ``traits``, which its Rust ``#[module(traits(...))]`` must match), built per launch by ``build(module)``; ``fields`` leave its config."""
-    if not (isinstance(cls, type) and issubclass(cls, NativeModule)):
-        raise TypeError(
-            f"{cls!r} is not a NativeModule, so it has no launch line for a {name!r} section"
-        )
-    cls.launch_sections = {**cls.launch_sections, name: build}
-    cls.launch_section_fields = cls.launch_section_fields | frozenset(fields)
-    return cls
-
-
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
@@ -311,9 +292,6 @@ class NativeModule(Module):
 
     config: NativeModuleConfig
     warm_up_inputs = False  # the native process subscribes and decodes itself
-    # Extra launch-line sections (name -> builder) and the config fields they carry instead; with_launch_section adds them.
-    launch_sections: ClassVar[dict[str, Callable[[Any], Any]]] = {}
-    launch_section_fields: ClassVar[frozenset[str]] = frozenset()
 
     _process: subprocess.Popen[bytes] | None = None
     _watchdog: threading.Thread | None = None
@@ -378,7 +356,7 @@ class NativeModule(Module):
         cmd = [self._executable]
         for name, topic_str in topics.items():
             cmd.extend([f"--{name}", topic_str])
-        cmd.extend(self.config.to_cli_args(self.launch_section_fields))
+        cmd.extend(self.config.to_cli_args(self._launch_section_fields()))
         cmd.extend(self.config.extra_args)
         return cmd
 
@@ -388,12 +366,12 @@ class NativeModule(Module):
         config_dict = {
             k: v
             for k, v in self.config.to_config_dict().items()
-            if k not in self.launch_section_fields
+            if k not in self._launch_section_fields()
         }
         if "frame_id_prefix" in self.config.base_fields:
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
-        sections = {name: build(self) for name, build in self.launch_sections.items()}
+        sections = self._launch_sections()
         blob: dict[str, Any] = {
             "traits": list(sections),
             "topics": topics,
@@ -409,7 +387,24 @@ class NativeModule(Module):
     @property
     def _sends_the_launch_line(self) -> bool:
         """Whether the process gets the stdin launch line: when asked, and always for a module with a launch section, which reaches it no other way."""
-        return self.config.stdin_config or bool(self.launch_sections)
+        return self.config.stdin_config or any(
+            "native_launch_section" in vars(base) for base in type(self).__mro__
+        )
+
+    def _launch_sections(self) -> dict[str, Any]:
+        """Each base's own ``native_launch_section`` (name -> section), most basic first; the names are the launch's traits, which its Rust ``#[module(traits(...))]`` must match."""
+        sections: dict[str, Any] = {}
+        for base in reversed(type(self).__mro__):
+            if "native_launch_section" in vars(base):
+                sections.update(vars(base)["native_launch_section"](self))
+        return sections
+
+    @classmethod
+    def _launch_section_fields(cls) -> frozenset[str]:
+        """The config fields a base's launch section carries (its ``native_launch_fields``), which leave the config."""
+        return frozenset().union(
+            *(vars(base).get("native_launch_fields", ()) for base in cls.__mro__)
+        )
 
     @rpc
     def start(self) -> None:
