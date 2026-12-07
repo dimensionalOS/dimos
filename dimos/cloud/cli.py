@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 import functools
 from pathlib import Path
 import re
+import sqlite3
 from typing import Any
 from urllib.parse import quote
 
@@ -128,7 +129,7 @@ def upload(
                 typer.echo(
                     f"  console: {console_url}/console/data?open={quote(r['upload_id'], safe='')}"
                 )
-        except (RuntimeError, OSError) as e:
+        except (RuntimeError, OSError, sqlite3.Error) as e:
             typer.echo(f"{t.name}: {e}", err=True)
             failed = True
     if failed:

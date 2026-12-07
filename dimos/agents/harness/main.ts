@@ -5,6 +5,7 @@ import type { ConversationDefaults } from "#dimos/agents/harness/conversations.t
 import type { DimosInstall } from "#dimos/agents/harness/dimos/install.ts";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { JobFiringDeps } from "#dimos/agents/harness/jobs/fire.ts";
+import type { Live } from "#dimos/agents/shared/protocol/status.ts";
 import type { Models } from "@earendil-works/pi-ai";
 import type { RuntimeToolSchemas } from "#dimos/agents/harness/tools/runtime-catalog.ts";
 import type { SkillSummary } from "#dimos/agents/shared/protocol/skills.ts";
@@ -28,6 +29,7 @@ import { RuntimeLoader } from "#dimos/agents/harness/dimos/loader.ts";
 import { RuntimeObserver } from "#dimos/agents/harness/context/observer.ts";
 import { RuntimeToolCatalog } from "#dimos/agents/harness/tools/runtime-catalog.ts";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { Status } from "#dimos/agents/shared/protocol/status.ts";
 import { TrajectorySender } from "#dimos/agents/harness/trajectory/sender.ts";
 import { bashTool } from "#dimos/agents/harness/tools/bash.ts";
 import { contextExtension } from "#dimos/agents/harness/context/extension.ts";
@@ -39,7 +41,7 @@ import { jobFacts } from "#dimos/agents/harness/jobs/registry.ts";
 import { backgroundTool } from "#dimos/agents/harness/tools/background.ts";
 import { jobTool } from "#dimos/agents/harness/tools/job.ts";
 import { jobsExtension } from "#dimos/agents/harness/jobs/extension.ts";
-import { loadSkills, skillsExtension } from "#dimos/agents/harness/skills/catalog.ts";
+import { skillsExtension, watchSkills } from "#dimos/agents/harness/skills/catalog.ts";
 import { mayChangeSystem, toolsExtension } from "#dimos/agents/harness/tools/extension.ts";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { promptExtension } from "#dimos/agents/harness/prompt.ts";
@@ -75,7 +77,7 @@ export type Agent = {
   /** The store's scan of a conversation's submissions, settled ones included, which the harness does not offer. */
   readonly storage: Pick<Storage, "scanSubmissions">;
   readonly inputs: InputGate;
-  readonly skills: readonly SkillSummary[];
+  readonly skills: Live<readonly SkillSummary[]>;
   readonly conversations: Conversations;
   readonly history: ConversationHistory;
   readonly runtime: RuntimeClient;
@@ -157,8 +159,16 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     timeoutMs: 3_000,
     report,
   });
-  const skills = await loadSkills(options.skillRoots, report);
-  const inputs = new InputGate({ harness, observer, limiter, skills });
+  const skillCatalog = await watchSkills(options.skillRoots, report);
+  const skills = new Status<readonly SkillSummary[]>([], report);
+  const inputs = new InputGate({
+    harness,
+    observer,
+    limiter,
+    get skills() {
+      return skillCatalog.skills.value;
+    },
+  });
   const detacher = new Detacher(inputs, report);
   const firing: JobFiringDeps = { inputs, connection, skillTimeoutMs: 120_000 };
   const jobTask = createJobTask(firing);
@@ -183,7 +193,10 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     registry.install(toolsExtension(table, limiter, detacher));
   };
   registry.install(promptExtension(install));
-  registry.install(skillsExtension(skills));
+  skillCatalog.skills.subscribe((entries) => {
+    registry.install(skillsExtension(entries));
+    skills.set(entries.map(({ name, description }) => ({ name, description })));
+  });
   registry.install(contextExtension({ inputs, mayChangeSystem: (name) => mayChangeSystem(table)(name) }));
   catalog.schemas.subscribe(installTools);
   registry.install(budget.extension());
@@ -244,7 +257,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     harness,
     storage,
     inputs,
-    skills: skills.map(({ name, description }) => ({ name, description })),
+    skills,
     conversations,
     history,
     runtime,
@@ -255,6 +268,7 @@ export async function openAgent(options: AgentOptions, context: Context): Promis
     runs,
     stateDir: install.stateDir,
     close: async (closeContext) => {
+      skillCatalog.close();
       clearInterval(refreshTimer);
       stopRuntimeRefresh();
       kicker.stop();

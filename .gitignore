@@ -74,7 +74,7 @@ results/
 /assets/model-cache/
 /assets/agent/memory.txt
 /assets/teleop_certs/
-/misc/fresh-ubuntu-tests/cache
+/release/app-image-testing/vm/cache
 
 # Default output of `dimos apriltag`
 /apriltags.pdf

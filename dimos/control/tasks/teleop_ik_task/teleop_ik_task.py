@@ -16,11 +16,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import attrs
 
@@ -75,6 +75,7 @@ class TeleopIKTaskConfig:
     pink: PinkKinematicsConfig = attrs.field(factory=PinkKinematicsConfig)
     priority: int = 10
     timeout: float = 0.5
+    output_mode: Literal["ik", "pose"] = "ik"
     max_joint_velocity_rad_s: float = 5.0
     joint_velocity_limits_rad_s: dict[str, float] = attrs.field(factory=dict)
     joint_command_filter_cutoff_hz: float | None = 5.0
@@ -117,6 +118,7 @@ class TeleopIKTask(PoseTargetIKTask):
         *,
         solver: PinkPoseTargetSolver | None = None,
         solver_type: type[PinkPoseTargetSolver] | None = None,
+        publish_pose: Callable[[PoseStamped], None] | None = None,
     ) -> None:
         self._teleop_config = config
         self._bindings = {binding.hand: binding for binding in config.bindings}
@@ -134,6 +136,7 @@ class TeleopIKTask(PoseTargetIKTask):
                 pink=config.pink,
                 priority=config.priority,
                 timeout=config.timeout,
+                output_mode=config.output_mode,
                 max_joint_velocity_rad_s=config.max_joint_velocity_rad_s,
                 joint_velocity_limits_rad_s=config.joint_velocity_limits_rad_s,
                 joint_command_filter_cutoff_hz=config.joint_command_filter_cutoff_hz,
@@ -143,6 +146,7 @@ class TeleopIKTask(PoseTargetIKTask):
             ),
             solver=solver,
             solver_type=solver_type,
+            publish_pose=publish_pose,
         )
 
     def is_active(self) -> bool:
@@ -268,7 +272,11 @@ class TeleopIKTask(PoseTargetIKTask):
                     return None
                 delta = current - controller_reference
                 targets[binding.target_frame] = PoseStamped(
-                    frame_id=self._teleop_config.robot_model.base_pose.frame_id,
+                    frame_id=(
+                        robot_reference.frame_id
+                        if self.direct_pose
+                        else self._teleop_config.robot_model.base_pose.frame_id
+                    ),
                     position=robot_reference.position + delta.position,
                     orientation=delta.orientation * robot_reference.orientation,
                 )
@@ -329,6 +337,7 @@ def create_task(
         pink=params.pink,
         priority=cfg.priority,
         timeout=params.timeout,
+        output_mode=params.output_mode,
         max_joint_velocity_rad_s=params.max_joint_velocity_rad_s,
         joint_velocity_limits_rad_s=params.joint_velocity_limits_rad_s,
         joint_command_filter_cutoff_hz=params.joint_command_filter_cutoff_hz,
