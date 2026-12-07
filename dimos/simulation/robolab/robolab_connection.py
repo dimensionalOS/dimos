@@ -72,6 +72,8 @@ _SIM_STEP_S = 1.0 / 15.0
 _LOOKAHEAD_STEPS = 2
 # RoboLab waits for dimos only once every arm joint is this close (rad) to its target.
 _ARRIVED_RAD = 0.01
+# A held arm is held again only if the last hold brought it this much nearer its target.
+_RELIEVED = 0.7
 # Targets further apart than this on the wall clock were not one motion: the pause
 # between them is not played back.
 _MAX_TARGET_GAP_S = 0.1
@@ -168,6 +170,8 @@ class RoboLabConnection(ConnectionModule):
         # While the arm is held after a stall: the arm target that was asked for, and
         # where the arm is held instead.
         self._hold: tuple[list[float], list[float]] | None = None
+        # How far short of its target (rad) the arm was when it was last held.
+        self._hold_short = 0.0
         # RoboLab's time (s) at which the motion's time 0 plays, and its step (s).
         self._motion_sim_start = 0.0
         self._sim_step = _SIM_STEP_S
@@ -276,8 +280,14 @@ class RoboLabConnection(ConnectionModule):
             held = state.q.tolist()
             if self._hold is None:
                 self._hold = (asked[:ARM_DOF], held)
+            elif short > _RELIEVED * self._hold_short:
+                # As far short of where it is held as it was before the hold: a load
+                # it carries bends it, nothing is in its way. Each further hold would
+                # let it sink that much more.
+                return
             else:
                 self._hold = (self._hold[0], held)
+            self._hold_short = short
             target = [*held, asked[ARM_DOF]]
             self._asked = target
             self._recent.clear()

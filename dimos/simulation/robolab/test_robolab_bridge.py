@@ -71,6 +71,9 @@ class FakeRunner:
         self.step_rad = 0.0
         # Send "paused" states: the sim waits at its target and its clock stands still.
         self.paused = False
+        # Set, the arm goes where it is told but joint 7 stays this far (rad) under
+        # its target, as under a load.
+        self.sag_rad: float | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._send_state, daemon=True)
         self._thread.start()
@@ -89,7 +92,7 @@ class FakeRunner:
                         "sim_time": step / 15,
                         "paused": self.paused,
                         "seq": -1,
-                        "q": [HOME[0] + step * self.step_rad, *HOME[1:]],
+                        "q": self._arm(step),
                         "ee_pos": [0.36, 0.0, 0.47],
                         "ee_quat": [0.0, 1.0, 0.0, 0.0],
                         "gripper": 0.5,
@@ -99,6 +102,12 @@ class FakeRunner:
             if not self.paused:
                 self.step = step + 1
             time.sleep(self.period_s)
+
+    def _arm(self, step: int) -> list[float]:
+        if self.sag_rad is None or not self.commands:
+            return [HOME[0] + step * self.step_rad, *HOME[1:]]
+        target = list(self.commands[-1]["q"])
+        return [*target[:6], target[6] - self.sag_rad]
 
     def end_episode(self) -> None:
         """Stop the sim mid-motion: no more state, then the episode's end on ``status``."""
@@ -327,6 +336,21 @@ def test_an_arm_stopped_short_of_its_target_is_held_where_it_is(rig: Callable[..
     r.move(**{**blocked, "panda_joint7": 0.1})
     wait_until(lambda: len(r.commands()) >= 4, timeout=5.0)
     assert r.commands()[3]["q"] == pytest.approx([*HOME[:6], 0.1])
+
+
+def test_an_arm_bent_by_its_load_is_held_once_and_does_not_sink(rig: Callable[..., Rig]) -> None:
+    r = rig(stall_steps=4)
+    assert r.runner is not None
+    wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
+    r.runner.sag_rad = 0.03
+
+    r.move(panda_joint7=0.3)
+    wait_until(lambda: len(r.commands()) >= 2, timeout=5.0)
+    time.sleep(1.5)
+
+    # Held once, where it came to rest; it rests 0.03 rad under that too, and is left there.
+    assert len(r.commands()) == 2
+    assert r.commands()[1]["q"][6] == pytest.approx(0.27)
 
 
 def test_an_arm_at_rest_at_its_target_is_left_alone(rig: Callable[..., Rig]) -> None:
