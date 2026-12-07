@@ -42,6 +42,14 @@ _TOP_BAND = 0.01
 _FOOTPRINT_CELL = 0.004
 # One length is clearly less than another under this share of it.
 _CLEARLY = 0.95
+# The share of an object's length, about its middle, a grasp on a part of it may be
+# in. The ends of a round object are narrow too, but slope away under the pads.
+_MIDDLE_SHARE = 0.6
+# A part of an object is narrow when it is under this share of the object's width.
+# A round object is a little narrower off its middle, and that is not a part to hold.
+_NARROW_PART = 0.8
+# Fewer points than this do not show how wide a part of an object is.
+_FEWEST_POINTS = 10
 
 
 class HeuristicGraspModuleConfig(ModuleConfig):
@@ -58,6 +66,10 @@ class HeuristicGraspModuleConfig(ModuleConfig):
     # The gap between the open pads, metres. Set, a grasp on an object too wide to
     # fit between them comes with a warning.
     max_opening: float | None = None
+    # How far a finger pad reaches along the object, metres. Set together with
+    # max_opening, an object too wide to hold whole is grasped where a part of it
+    # is narrow enough: the middle of a banana, the handle of a hammer.
+    pad_width: float | None = None
     # The tool tip's orientation (x, y, z, w) the arm is most at ease in, e.g. at its
     # home pose. A parallel gripper holds a grasp either way round; set, each grasp
     # comes the way round that is nearer this.
@@ -85,8 +97,9 @@ class HeuristicGraspModule(GraspGeneratorModule):
             raise ValueError("object pointcloud XYZ values must be finite floats in metres")
 
         yaw = self._narrow_axis_yaw(points[:, :2])
-        center_xy, _ = self._footprint(points, yaw)
-        low_z, high_z = np.quantile(points[:, 2], [0.05, 0.95])
+        held = self._part_to_hold(points, yaw)
+        center_xy, _ = self._footprint(held, yaw)
+        low_z, high_z = np.quantile(held[:, 2], [0.05, 0.95])
         pose = Pose(
             Vector3(float(center_xy[0]), float(center_xy[1]), self._tip_height(low_z, high_z)),
             Quaternion.from_euler(Vector3(-math.pi, 0.0, yaw)),
@@ -123,11 +136,13 @@ class HeuristicGraspModule(GraspGeneratorModule):
         ``considered`` and ``nearest_angle_deg``, the angle of the closest grasp
         made, which says how far off approach is when ``grasps`` is empty; and
         ``object_width``, how far (metres) the object's points reach along the line
-        the pads close on. A ``warning`` says when that is too wide for the gripper.
+        the pads close on, at the part of it the grasp holds. A ``warning`` says
+        when that is too wide for the gripper.
         """
         proposed = self._propose_for(cloud, approach, max_angle_deg, limit)
         points = cloud.points_f32()
-        _, width = self._footprint(points, self._narrow_axis_yaw(points[:, :2]))
+        yaw = self._narrow_axis_yaw(points[:, :2])
+        _, width = self._footprint(self._part_to_hold(points, yaw), yaw)
         proposed["object_width"] = round(width, 3)
         opening = self.config.max_opening
         if opening is not None and width > opening - _CLEARANCE:
@@ -138,6 +153,38 @@ class HeuristicGraspModule(GraspGeneratorModule):
                 "another side, or move it another way."
             )
         return proposed
+
+    def _part_to_hold(self, points: NDArray[np.float32], yaw: float) -> NDArray[np.float32]:
+        """The object's points a straight-down grasp at this yaw closes on.
+
+        All of them when the object fits between the open pads, or the gripper's
+        sizes are not set. An object too wide for that can still have a part that
+        fits. The object is cut across into slices one pad wide; the slice nearest
+        its middle that fits, and is clearly narrower than the object, is the part
+        to hold. With no such slice it is all of the points again.
+
+        Args:
+            points: The object's points (x, y, z), z up, metres.
+            yaw: The grasp's yaw, rad: the pads close along the line at yaw + pi/2.
+        """
+        opening, pad = self.config.max_opening, self.config.pad_width
+        if opening is None or pad is None:
+            return points
+        fits = opening - _CLEARANCE
+        whole = self._footprint(points, yaw)[1]
+        if whole <= fits:
+            return points
+        fits = min(fits, _NARROW_PART * whole)
+        along = points[:, :2] @ np.asarray([math.cos(yaw), math.sin(yaw)])
+        low, high = np.quantile(along, [0.02, 0.98])
+        middle = float(low + high) / 2.0
+        reach = _MIDDLE_SHARE * float(high - low) / 2.0
+        for step in np.arange(0.0, reach, pad / 2.0):
+            for side in (step, -step) if step else (0.0,):
+                part: NDArray[np.float32] = points[np.abs(along - (middle + side)) <= pad / 2.0]
+                if len(part) >= _FEWEST_POINTS and self._footprint(part, yaw)[1] <= fits:
+                    return part
+        return points
 
     @staticmethod
     def _footprint(points: NDArray[np.float32], yaw: float) -> tuple[NDArray[np.float64], float]:

@@ -276,3 +276,83 @@ def test_a_top_that_slopes_does_not_move_the_grasp_along_the_object(
 
     assert pose.position.x == pytest.approx(0.0, abs=0.003)
     assert pose.position.y == pytest.approx(0.0, abs=0.003)
+
+
+def _banana(half_arc_deg: float = 65.0) -> PointCloud2:
+    """The top of a banana 3.5 cm thick, bent on a 12 cm circle about (0.4, 0): its
+    middle is at (0.52, 0) and its ends bend back toward the circle's centre."""
+    angles, radii = np.meshgrid(
+        np.radians(np.linspace(-half_arc_deg, half_arc_deg, 80)),
+        np.linspace(0.12 - 0.0175, 0.12 + 0.0175, 12),
+    )
+    xs, ys = 0.4 + radii * np.cos(angles), radii * np.sin(angles)
+    points = np.stack([xs.ravel(), ys.ravel(), np.full(xs.size, 0.04)], axis=1)
+    return _cloud(points)
+
+
+def _hammer() -> PointCloud2:
+    """The top of a hammer along x: a handle 3 cm wide from x = 0.3 to 0.55, and a
+    head 3 cm long and 10 cm wide on its far end."""
+    hx, hy = np.meshgrid(np.linspace(0.30, 0.55, 80), np.linspace(-0.015, 0.015, 10))
+    tx, ty = np.meshgrid(np.linspace(0.55, 0.58, 10), np.linspace(-0.05, 0.05, 30))
+    xs, ys = np.concatenate([hx.ravel(), tx.ravel()]), np.concatenate([hy.ravel(), ty.ravel()])
+    return _cloud(np.stack([xs, ys, np.full(xs.size, 0.03)], axis=1))
+
+
+def _disc(diameter: float) -> PointCloud2:
+    """The flat top of a round object centred at (0.4, 0)."""
+    xs, ys = np.meshgrid(np.linspace(-0.5, 0.5, 60), np.linspace(-0.5, 0.5, 60))
+    inside = xs**2 + ys**2 <= 0.25
+    points = np.stack(
+        [0.4 + diameter * xs[inside], diameter * ys[inside], np.full(inside.sum(), 0.05)], axis=1
+    )
+    return _cloud(points)
+
+
+@pytest.fixture
+def robotiq() -> Iterator[HeuristicGraspModule]:
+    instance = HeuristicGraspModule(max_opening=0.085, pad_width=0.022)
+    yield instance
+    instance.stop()
+
+
+def test_a_bent_object_wider_than_the_gripper_is_held_at_its_middle(
+    robotiq: HeuristicGraspModule,
+) -> None:
+    proposed = robotiq.propose_grasps_for(_banana())
+
+    position = proposed["grasps"][0]["position"]
+    assert position[:2] == pytest.approx([0.52, 0.0], abs=0.004)
+    assert proposed["object_width"] == pytest.approx(0.035, abs=0.004)
+    assert "warning" not in proposed
+
+
+def test_a_hammer_is_held_by_its_handle(robotiq: HeuristicGraspModule) -> None:
+    proposed = robotiq.propose_grasps_for(_hammer())
+
+    position = proposed["grasps"][0]["position"]
+    assert 0.38 < position[0] < 0.50
+    assert position[1] == pytest.approx(0.0, abs=0.003)
+    assert proposed["object_width"] == pytest.approx(0.03, abs=0.004)
+    assert "warning" not in proposed
+
+
+@pytest.mark.parametrize("diameter", [0.09, 0.16])
+def test_a_round_object_too_wide_is_not_held_by_its_edge(
+    robotiq: HeuristicGraspModule, diameter: float
+) -> None:
+    proposed = robotiq.propose_grasps_for(_disc(diameter))
+
+    assert proposed["grasps"][0]["position"][:2] == pytest.approx([0.4, 0.0], abs=0.004)
+    assert proposed["object_width"] == pytest.approx(diameter, abs=0.02)
+    assert "warning" in proposed
+
+
+def test_without_a_pad_width_a_wide_object_is_held_whole() -> None:
+    gripper = HeuristicGraspModule(max_opening=0.085)
+    try:
+        proposed = gripper.propose_grasps_for(_banana())
+    finally:
+        gripper.stop()
+
+    assert "warning" in proposed
