@@ -218,13 +218,24 @@ mod tests {
     use super::*;
     use rusqlite::Connection;
 
+    /// Deletes a test's temp file; only "not there" is fine.
+    fn remove_if_present(path: &std::path::Path) {
+        if let Err(error) = std::fs::remove_file(path) {
+            assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::NotFound,
+                "remove {path:?}: {error}"
+            );
+        }
+    }
+
     fn error_for(file_name: &str, write: impl FnOnce(&std::path::Path)) -> String {
         let path =
             std::env::temp_dir().join(format!("gsc_premap_{}_{file_name}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        remove_if_present(&path);
         write(&path);
         let error = load_premap(&path, "v1", "base_link", &mut |_| 0).expect_err("an error");
-        let _ = std::fs::remove_file(&path);
+        remove_if_present(&path);
         error
     }
 
@@ -353,13 +364,14 @@ mod tests {
         let dir = std::env::temp_dir();
         let db = dir.join(format!("gsc_premap_{}_same.db", std::process::id()));
         let mcap = dir.join(format!("gsc_premap_{}_same.mcap", std::process::id()));
-        let _ = std::fs::remove_file(&db);
+        remove_if_present(&db);
         write_db(&db, &rows);
         write_mcap(&mcap, &rows);
         let load =
             |path: &std::path::Path| load_premap(path, "v1", "base_link", &mut |_| 0).unwrap();
         let (from_db, from_mcap) = (load(&db), load(&mcap));
-        let _ = (std::fs::remove_file(&db), std::fs::remove_file(&mcap));
+        remove_if_present(&db);
+        remove_if_present(&mcap);
         assert_eq!(from_db.keyframes.len(), 3);
         for (a, b) in from_db.keyframes.iter().zip(&from_mcap.keyframes) {
             assert_eq!(
