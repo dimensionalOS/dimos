@@ -221,12 +221,13 @@ def with_choice_notes(text: str, notes: Mapping[str, dict[str, Any]]) -> str:
     def indent(line: str) -> int:
         return len(line) - len(line.lstrip())
 
-    def entry_line(name: str) -> int:
-        return next(i for i, line in enumerate(lines) if line.strip() == f"{name}:")
-
+    entry_lines = {
+        name: next(i for i, line in enumerate(lines) if line.strip() == f"{name}:")
+        for name in notes
+    }
     # in file order, so an anchor comes before its aliases
-    for name in sorted(notes, key=entry_line):
-        start = entry_line(name)
+    for name in sorted(notes, key=entry_lines.__getitem__):
+        start = entry_lines[name]
         # the file's own indents: the entry's, its keys' one step in, a key's contents one more
         key_indent = indent(next(line for line in lines[start + 1 :] if line.strip()))
         step = key_indent - indent(lines[start])
