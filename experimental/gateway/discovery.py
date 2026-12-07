@@ -117,10 +117,6 @@ def saved_scan_file(dimos_dir: Path) -> Path:
     )
 
 
-# a saved scan in an older format reads as never scanned (2: modules carry rpcs, not skills; 3: blueprints carry choices)
-SCAN_FORMAT = 3
-
-
 class Scanner:
     """The blueprint scan's cache: it changes only when a scan (POST /catalog/scan) finishes, and survives restarts."""
 
@@ -153,7 +149,7 @@ class Scanner:
             saved = store.read_json(saved_scan_file(self.dimos_dir))
             if (
                 isinstance(saved, dict)
-                and saved.get("format") == SCAN_FORMAT
+                and saved.get("format") == constants.SCAN_FORMAT
                 and {"results", "modules", "finished_at"} <= saved.keys()
             ):
                 self.saved = saved
@@ -245,7 +241,7 @@ class Scanner:
                     self.blueprints[name] = failed_record(name, problem or "no answer")
                 found = await asyncio.to_thread(self.finish)
                 cache = self.cache() or {
-                    "format": SCAN_FORMAT,
+                    "format": constants.SCAN_FORMAT,
                     "fingerprint": None,
                     "finished_at": None,
                     "results": {},
@@ -303,7 +299,7 @@ class Scanner:
             results = await asyncio.to_thread(self.finish)
             finished = now_iso()
             self.saved = {
-                "format": SCAN_FORMAT,
+                "format": constants.SCAN_FORMAT,
                 "fingerprint": before,
                 "finished_at": finished,
                 "results": {
