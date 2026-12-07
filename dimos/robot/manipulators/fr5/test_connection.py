@@ -334,12 +334,16 @@ def test_clear_errors_fails_if_the_fault_comes_back_before_the_arm_has_settled(r
     rig.sdk.feedback.main_code, rig.sdk.feedback.sub_code = 4, 1
     rig.arm.start()
 
-    def clear_briefly() -> int:
-        _clear_fault_code(rig)
-        threading.Timer(0.03, setattr, (rig.sdk.feedback, "main_code", 4)).start()
-        return 0
+    read = rig.sdk.GetRobotRealTimeState.side_effect
 
-    rig.sdk.ResetAllError.side_effect = clear_briefly
+    def read_then_fault_again() -> tuple[int, SimpleNamespace]:
+        sample = read()
+        if rig.sdk.ResetAllError.called:
+            rig.sdk.feedback.main_code = 4
+        return sample  # type: ignore[no-any-return]
+
+    rig.sdk.GetRobotRealTimeState.side_effect = read_then_fault_again
+    rig.sdk.ResetAllError.side_effect = lambda: _clear_fault_code(rig)
     with pytest.raises(RuntimeError, match="FR5 fault 4/0"):
         rig.arm.clear_errors()
     rig.move()
