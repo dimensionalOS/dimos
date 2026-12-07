@@ -60,6 +60,9 @@ DROID_GRIPPER_SWEEP_VOLUME = {
 # 0.05 rad of zero it ended over 0.05 rad off in 11 of 21 motions, against 9 of 331
 # elsewhere, and coasted up to 1.5 rad past. No motion should end in this band (rad).
 DROID_SHOULDER_KEEP_OUT = {"panda_joint2": (-0.1, 0.1)}
+# The gripper body's front face is 0.090 m out from that origin, so 0.040 m behind
+# grasp_frame: a top-down grasp deeper than that on a tall object rests the body on it.
+DROID_PALM_BEHIND_TCP = 0.040
 # That origin -> grasp_frame, the planning tip: out the 0.1301 m to the pad midpoint, and
 # the quarter turn from GraspGenX's X onto grasp_frame's y.
 DROID_GRASP_FRAME_TO_TCP = (
