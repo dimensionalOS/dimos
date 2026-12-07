@@ -16,19 +16,21 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 import ctypes
 import threading
 
-from dimos.core.core import rpc
+from pydantic import Field
+
 from dimos.core.module import Module, ModuleConfig
 
 
 class GilBurnerConfig(ModuleConfig):
-    # Share of the time the GIL is held, between 0 and 1.
-    share: float = 0.3
+    # A zero share provides an idle baseline.
+    share: float = Field(default=0.3, ge=0, le=1)
     # Length of one hold. Nothing interrupts a hold. Python code is different: it
     # gives the GIL up after the switch interval, which is 5 ms.
-    hold_ms: float = 5.0
+    hold_ms: float = Field(default=5.0, ge=0.001, allow_inf_nan=False)
 
 
 class GilBurner(Module):
@@ -41,25 +43,27 @@ class GilBurner(Module):
 
     config: GilBurnerConfig
 
-    @rpc
-    def start(self) -> None:
-        super().start()
-        self._stopping = threading.Event()
-        self._thread = threading.Thread(target=self._burn, name="gil-burner", daemon=True)
-        self._thread.start()
+    async def main(self) -> AsyncIterator[None]:
+        if self.config.share == 0:
+            yield
+            return
+        stopping = threading.Event()
+        thread = threading.Thread(
+            target=self._burn, args=(stopping,), name="gil-burner", daemon=True
+        )
+        thread.start()
+        try:
+            yield
+        finally:
+            stopping.set()
+            thread.join()
 
-    @rpc
-    def stop(self) -> None:
-        self._stopping.set()
-        self._thread.join()
-        super().stop()
-
-    def _burn(self) -> None:
+    def _burn(self, stopping: threading.Event) -> None:
         # A PyDLL call keeps the GIL until it returns, and usleep uses no CPU while it does.
         hold_gil = ctypes.PyDLL(None).usleep
         hold = self.config.hold_ms / 1000
         idle = hold / self.config.share - hold
-        while not self._stopping.wait(idle):
+        while not stopping.wait(idle):
             hold_gil(int(hold * 1_000_000))
 
 

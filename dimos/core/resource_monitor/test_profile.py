@@ -18,6 +18,7 @@ import subprocess
 from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
 from dimos.cli.dimos import main
@@ -28,6 +29,7 @@ from dimos.core.resource_monitor.profile import (
     suggest_request,
     summarize,
 )
+from dimos.robot.all_blueprints import all_modules
 
 
 def _worker(pid: int, modules: list[str], cpu: float, **fields: Any) -> dict[str, Any]:
@@ -76,17 +78,17 @@ def test_suggest_request(gil_peak: float, wakeup_p99_ms: float, expected: float 
     assert suggest_request(gil_peak, wakeup_p99_ms, scale=3.0) == expected
 
 
-def test_count_gil_samples_counts_a_stack_for_the_innermost_process() -> None:
-    # A forkserver command line holds semicolons and quotes of its own.
-    forkserver = 'process 10:"dimos run";process 11:"python -c from x import main; main(4)"'
-    raw = (
-        f'{forkserver};process 20:"python -c from x import main; main(4)";run (a.py:1) 7\n'
-        f'{forkserver};process 20:"python -c from x import main; main(4)";step (b.py:2) 3\n'
-        f'{forkserver};process 21:"python -c from x import main; main(4)";run (a.py:1) 5\n'
-        'process 10:"dimos run";loop (c.py:3) 2\n'
-    )
+def test_count_gil_samples_adds_threads_without_parsing_their_stack_frames() -> None:
+    recording = {
+        "shared": {"frames": [{"name": 'process 20:"python -c print(1)\nprint(2)"'}]},
+        "profiles": [
+            {"name": 'Process 20 Thread 1 "main"', "samples": [[0], [0]]},
+            {"name": 'Process 20 Thread 2 "worker"', "samples": [[0]]},
+            {"name": 'Process 21 Thread 1 "main"', "samples": [[0]]},
+        ],
+    }
 
-    assert count_gil_samples(raw) == {20: 10, 21: 5, 10: 2}
+    assert count_gil_samples(recording) == {20: 3, 21: 1}
 
 
 def test_summarize_makes_a_row_per_worker_with_the_busiest_first() -> None:
@@ -101,9 +103,7 @@ def test_summarize_makes_a_row_per_worker_with_the_busiest_first() -> None:
         for cpu, p99 in [(2.0, 1.0), (4.0, 6.0), (30.0, 3.0)]
     ]
 
-    chunks = [count_gil_samples(f'process 21:"x";f {count}\n') for count in (100, 500)]
-
-    mapper, planner = summarize(messages, chunks, 1000)
+    mapper, planner = summarize(messages[0], messages, {21: (0.3, 0.5)})
 
     assert (mapper["modules"], mapper["cpu_request"]) == (["Mapper", "Costs"], 0.2)
     assert (mapper["gil_share"], mapper["gil_peak"]) == (0.3, 0.5)
@@ -135,49 +135,73 @@ def test_is_off(fields: dict[str, Any], expected: bool) -> None:
     assert is_off(_row(**fields), scale=3.0) is expected
 
 
-def test_profile_measures_the_running_stack(mocker, tmp_path: Path) -> None:
-    message = {
+def test_summarize_suppresses_recommendations_when_a_neighbor_was_unloaded() -> None:
+    initial = {"workers": [_worker(20, ["Planner", "Busy"], 4.0)]}
+    measured = {"workers": [_worker(20, ["Planner"], 4.0)]}
+
+    (row,) = summarize(initial, [measured], {20: (0.3, 0.5)})
+
+    assert row["membership_changed"]
+    assert not is_off(row, scale=3.0)
+
+
+def test_profile_measures_the_running_stack(mocker: MockerFixture, tmp_path: Path) -> None:
+    startup = {
         "coordinator": {"pid": 10},
-        "workers": [_worker(20, ["Planner"], 4.0), _worker(21, ["Mapper"], 60.0)],
+        "workers": [_worker(20, ["Planner"], 99.0), _worker(21, ["Mapper"], 99.0)],
     }
-    startup = {"coordinator": {"pid": 10}, "workers": [_worker(20, ["Planner"], 99.0)]}
-
-    def py_spy(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-        assert "--pid=10" in command and "--duration=10" in command
-        # The stats of the measured window arrive while py-spy records.
-        transport.subscribe.call_args.args[0](message)
-        output = next(arg for arg in command if arg.startswith("--output="))
-        raw = b'process 21:"not utf-8: \xff";f %d\n' % next(counts)
-        Path(output.removeprefix("--output=")).write_bytes(raw)
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    # The recording is made in two chunks, and the second one is the busy one.
-    counts = iter([200, 600])
-
     transport = mocker.patch.object(profile, "make_transport").return_value
     transport.subscribe.side_effect = lambda on_stats: on_stats(startup)
-    mocker.patch.object(profile.shutil, "which", return_value="py-spy")
-    mocker.patch.object(profile.subprocess, "run", side_effect=py_spy)
+    mocker.patch.object(profile, "get_most_recent", return_value=mocker.Mock(pid=10))
+    mocker.patch.object(profile, "find_executable", return_value="/venv/bin/py-spy")
+
+    def py_spy(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        seconds, count, mapper_mb = next(chunks)
+        assert command[0] == "/venv/bin/py-spy"
+        assert "--format=speedscope" in command
+        assert "--pid=10" in command and f"--duration={seconds}" in command
+        on_stats = transport.subscribe.call_args.args[0]
+        on_stats(
+            {
+                "coordinator": {"pid": 10},
+                "workers": [
+                    _worker(20, ["Planner"], 4.0, pss=(100 - mapper_mb) * 1048576),
+                    _worker(21, ["Mapper"], 60.0, pss=mapper_mb * 1048576),
+                ],
+            }
+        )
+        other_workers = [_worker(31, ["OtherStack"], 1.0)]
+        on_stats({"coordinator": {"pid": 30}, "workers": other_workers})
+        on_stats({"hostname": "another-host", "coordinator": {"pid": 10}, "workers": other_workers})
+        output = next(arg for arg in command if arg.startswith("--output="))
+        recording = {"profiles": [{"name": "Process 21 Thread 1", "samples": [[0]] * count}]}
+        Path(output.removeprefix("--output=")).write_text(json.dumps(recording))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    # At t=19 the trailing 10-second window includes the middle second and the last nine.
+    chunks = iter([(9, 0, 10), (1, 100, 50), (9, 470, 90)])
+    mocker.patch.object(subprocess, "run", side_effect=py_spy)
     report = tmp_path / "report.json"
 
-    result = CliRunner().invoke(main, ["profile", "--seconds", "20", "--json", str(report)])
+    result = CliRunner().invoke(main, ["profile", "--seconds", "19", "--json", str(report)])
 
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
     assert (
-        lines[1].split() == "Mapper 0.400 0.600 60% 60% 50 MB 1.0 ms 2.0 ms 0.10 dedicated".split()
+        lines[1].split() == "Mapper 0.300 0.570 60% 60% 90 MB 1.0 ms 2.0 ms 0.10 dedicated".split()
     )
-    assert lines[2].split() == "Planner 0.000 0.000 4% 4% 50 MB 1.0 ms 2.0 ms 0.10 0.05".split()
-    assert lines[3].startswith("2 workers (0 dedicated), 100 MB PSS in total.")
+    assert lines[2].split() == "Planner 0.000 0.000 4% 4% 90 MB 1.0 ms 2.0 ms 0.10 0.05".split()
+    assert lines[3].startswith("2 workers (0 dedicated), 100 MB peak total worker PSS.")
     saved = json.loads(report.read_text())
-    assert (saved["seconds"], saved["scale"]) == (20, 3.0)
+    assert (saved["seconds"], saved["scale"]) == (19, 3.0)
     assert [row["modules"] for row in saved["workers"]] == [["Mapper"], ["Planner"]]
     transport.stop.assert_called_once()
 
 
-def test_profile_without_a_dtop_run_says_how_to_start_one(mocker) -> None:
+def test_profile_without_a_dtop_run_says_how_to_start_one(mocker: MockerFixture) -> None:
     mocker.patch.object(profile, "make_transport")
-    mocker.patch.object(profile.shutil, "which", return_value="py-spy")
+    mocker.patch.object(profile, "find_executable", return_value="py-spy")
+    mocker.patch.object(profile, "get_most_recent", return_value=None)
     mocker.patch.object(profile, "_STATS_TIMEOUT", 0.0)
 
     result = CliRunner().invoke(main, ["profile"])
@@ -186,22 +210,25 @@ def test_profile_without_a_dtop_run_says_how_to_start_one(mocker) -> None:
     assert "dimos --dtop run" in result.output
 
 
-def test_compare_lists_modules_whose_current_request_is_off(mocker, tmp_path: Path) -> None:
-    # GilBurner declares the default request of 0.1, and it is not dedicated.
-    mocker.patch.dict(
-        profile.all_modules, {"gil-burner": "dimos.core.demos.gil_burner.GilBurner"}, clear=True
-    )
+def test_compare_lists_current_discrepancies_and_reports_unresolved_modules(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    mocker.patch.dict(all_modules, {"sdk-module": "missing_test_sdk.SdkModule"})
     report = tmp_path / "report.json"
     rows = [
-        # Ran dedicated, when its request did not matter. The checkout now shares it on 0.1.
-        _row(modules=["GilBurner"], gil_peak=0.1, cpu_request=0.5, dedicated=True),
-        _row(modules=["NotRegistered"], gil_peak=0.03),
+        _row(modules=["SdkModule"]),
+        _row(modules=["FakeBattery"], gil_peak=0.0, cpu_request=0.25),
+        # Was dedicated. The checkout now shares it with a request of 0.05.
+        _row(modules=["CostMapper"], gil_peak=0.1, cpu_request=0.5, dedicated=True),
+        _row(modules=["CostMapper"], gil_peak=0.1, membership_changed=True),
     ]
     report.write_text(json.dumps({"seconds": 60, "scale": 3.0, "workers": rows}))
 
     result = CliRunner().invoke(main, ["profile", "--compare", str(report)])
 
     assert result.exit_code == 0, result.output
-    _, *listed = result.output.splitlines()
-    assert [line.split()[0] for line in listed] == ["GilBurner"]
-    assert listed[0].split()[-2:] == ["0.10", "0.50"]
+    assert "Skipping SdkModule: cannot load its declaration" in result.stderr
+    assert "Skipping FakeBattery: no declaration" in result.stderr
+    _, *listed = result.stdout.splitlines()
+    assert [line.split()[0] for line in listed] == ["CostMapper"]
+    assert listed[0].split()[-2:] == ["0.05", "0.50"]

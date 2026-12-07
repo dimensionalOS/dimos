@@ -14,7 +14,30 @@
 
 import time
 
-from dimos.core.demos.gil_burner import GilBurner
+from pydantic import ValidationError
+import pytest
+from pytest_mock import MockerFixture
+
+from dimos.core.demos.gil_burner import GilBurner, GilBurnerConfig
+
+
+@pytest.mark.parametrize("settings", [{"share": -0.1}, {"share": 1.1}, {"hold_ms": 0}])
+def test_invalid_workloads_fail_during_configuration(settings: dict[str, float]) -> None:
+    with pytest.raises(ValidationError):
+        GilBurnerConfig.model_validate(settings)
+
+
+def test_zero_share_runs_without_a_burn_thread(mocker: MockerFixture) -> None:
+    burn = mocker.spy(GilBurner, "_burn")
+    with GilBurner(share=0):
+        pass
+    burn.assert_not_called()
+
+
+def test_unstarted_burner_can_be_unloaded() -> None:
+    burner = GilBurner()
+    burner.stop()
+    assert burner._module_closed
 
 
 def test_a_neighbor_thread_waits_for_a_whole_hold() -> None:
