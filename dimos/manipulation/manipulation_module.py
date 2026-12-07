@@ -133,6 +133,9 @@ _SHAPE_TO_OBSTACLE_TYPE: dict[str, ObstacleType] = {
 
 # A joint that travels less than this (rad or m) between two readings has not moved.
 _STILL_JOINT_TRAVEL = 1e-3
+# A gripper that did not move and is this far (0-1 of its travel) from where it was sent
+# is blocked, not there already.
+_GRIPPER_BLOCKED_SHORT = 0.1
 
 
 def _keep_out_end(plan: GeneratedPlan, keep_out: Mapping[str, tuple[float, float]]) -> str:
@@ -1598,9 +1601,14 @@ class ManipulationModule(Module):
                 f"{message}; after {timeout:.0f} s it is {settle.position:.0%} open "
                 "and has not stopped moving",
             )
-        return CommandResult(
-            CommandStatus.SUCCEEDED, f"{message}; it stopped {settle.position:.0%} open"
-        )
+        opening = min(1.0, max(0.0, settle.position))
+        if not settle.moved and abs(opening - position) > _GRIPPER_BLOCKED_SHORT:
+            return CommandResult(
+                CommandStatus.SUCCEEDED,
+                f"{message}; but it did not move and is still {opening:.0%} open: "
+                "something may be blocking the fingers",
+            )
+        return CommandResult(CommandStatus.SUCCEEDED, f"{message}; it stopped {opening:.0%} open")
 
     def _resolve_pose_group(
         self, planning_group: PlanningGroupID | None

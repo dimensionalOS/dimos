@@ -254,6 +254,26 @@ def test_set_gripper_position_waits_for_the_gripper_and_says_where_it_stopped(
     assert result.message == "Gripper set to 0% open; it stopped 23% open"
 
 
+def test_set_gripper_position_says_when_the_gripper_did_not_move(module_factory) -> None:
+    module = module_factory()
+    _set_groups(module, _model())
+    module.config.gripper_tasks = {"tool": "arm_gripper"}
+    module.config.gripper_settle_timeout = 0.3
+    module.config.gripper_settle_poll = 0.01
+    # The fingers are pressed on a surface and stay open.
+    module._control_coordinator.task_invoke.side_effect = lambda task, method, args: (
+        True if method == "set_normalized" else [1.0]
+    )
+
+    result = module.set_gripper_position(0.0, "tool")
+
+    assert result.succeeded
+    assert result.message == (
+        "Gripper set to 0% open; but it did not move and is still 100% open: "
+        "something may be blocking the fingers"
+    )
+
+
 def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factory) -> None:
     module = module_factory()
     model = make_openyam_model_config()
