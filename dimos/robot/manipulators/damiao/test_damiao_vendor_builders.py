@@ -119,8 +119,11 @@ def test_native_wiring_and_commands(
     physics.gravity.return_value = np.zeros(len(groups) * len(motors))
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.start")
     mocker.patch("dimos.protocol.rpc.zenohrpc.ZenohRPC.serve_module_rpc")
+    # This test exercises stock MIT wiring with a synthetic URDF, not policy FK/inference.
+    options = {"use_rl_policy": False} if connection_type is OpenYamConnection else {}
     module = connection_type(
         **ports,
+        **options,
         source="arm",
         model=_local_test_model(connection_type, tmp_path / "control.urdf"),
         deadman_timeout_s=10,

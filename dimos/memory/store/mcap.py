@@ -28,7 +28,7 @@ has a dimos twin: the mcap embeds their schema (``_Ros2Codec``). An injected
 codec still wins where these apply.
 
 Read-only: no append, blobs, vectors, or embeddings. Payloads decode lazily on
-``obs.data``; ts and counts are cheap (counts come from the mcap index).
+``obs.data``; ts, counts and sizes are cheap (counts and sizes come from the mcap index).
 """
 
 from __future__ import annotations
@@ -36,9 +36,10 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from functools import partial
+from functools import cached_property, partial
+import io
 import re
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
 from dimos.memory.backend import Backend
@@ -56,6 +57,9 @@ from dimos.msgs.helpers import lcm_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.rospubsub_conversion import get_dimos_type
+
+if TYPE_CHECKING:
+    from mcap.records import ChunkIndex
 
 
 @runtime_checkable
@@ -104,9 +108,9 @@ _LCM_PRIMITIVES = {
 
 
 def _ros_to_lcm(ros: Any, lcm_type: Any) -> Any:
-    """Copy a decoded ROS 2 message into its dimos_lcm twin, which shares its field names."""
+    """Copy a decoded ROS 2 message into its generated LCM twin, which shares its field names."""
     out = lcm_type()
-    package = lcm_type.__module__.split(".")[-2]  # dimos_lcm.sensor_msgs.PointCloud2
+    package = lcm_type.__module__.split(".")[-2]  # dimos.msgs.raw.sensor_msgs.PointCloud2
     for name, kind, dims in zip(
         lcm_type.__slots__, lcm_type.__typenames__, lcm_type.__dimensions__, strict=True
     ):
@@ -223,6 +227,101 @@ def _slug(topic: str) -> str:
     return topic.removeprefix("rt/").strip("/").replace("/", "_")
 
 
+# channel id, sequence, log time, publish time
+_MESSAGE_FIELDS_BYTES = 2 + 4 + 8 + 8
+# opcode, record length
+_RECORD_PREFIX_BYTES = 1 + 8
+
+
+def _payload_bytes(path: str) -> dict[str, int]:
+    """Payload bytes per topic, opening chunks only to look for schema or channel records.
+
+    The index sizes a message as the gap to the next one, which such a record would inflate.
+    """
+    from mcap.data_stream import ReadDataStream, RecordBuilder  # optional mcap dependency
+    from mcap.opcode import Opcode
+    from mcap.reader import make_reader
+    from mcap.records import Chunk, Message, MessageIndex
+    from mcap.stream_reader import StreamReader, get_chunk_data_stream
+
+    def indexed(chunk: ChunkIndex) -> tuple[Counter[int], int]:
+        """Sizes per channel and the bytes before the first message, from the index."""
+        f.seek(min(chunk.message_index_offsets.values()))
+        records = ReadDataStream(io.BytesIO(f.read(chunk.message_index_length)))
+        starts: list[tuple[int, int]] = []
+        while records.count < chunk.message_index_length:
+            opcode, length = records.read1(), records.read8()
+            if opcode == Opcode.MESSAGE_INDEX:
+                index = MessageIndex.read(records)
+                starts += [(offset, index.channel_id) for _, offset in index.records]
+            else:
+                records.read(length)
+        starts.sort()
+        ends = [offset for offset, _ in starts[1:]] + [chunk.uncompressed_size]
+        sizes: Counter[int] = Counter()
+        for (start, channel_id), end in zip(starts, ends, strict=True):
+            sizes[channel_id] += end - start - _RECORD_PREFIX_BYTES - _MESSAGE_FIELDS_BYTES
+        return sizes, starts[0][0] if starts else chunk.uncompressed_size
+
+    def walked(chunk: ChunkIndex) -> tuple[Counter[int], int]:
+        """Sizes per channel and the non-message bytes, from the chunk itself."""
+        f.seek(chunk.chunk_start_offset)
+        header = ReadDataStream(f)
+        header.read(_RECORD_PREFIX_BYTES)
+        records, other = get_chunk_data_stream(Chunk.read(header))
+        sizes: Counter[int] = Counter()
+        while records.count < chunk.uncompressed_size:
+            opcode, length = records.read1(), records.read8()
+            if opcode == Opcode.MESSAGE:
+                sizes[records.read2()] += length - _MESSAGE_FIELDS_BYTES
+                records.read(length - 2)
+                other -= _RECORD_PREFIX_BYTES + length
+            else:
+                records.read(length)
+        return sizes, other
+
+    with open(path, "rb") as f:
+        summary = make_reader(f).get_summary()
+        if summary is None:
+            return {}
+        sizes: Counter[int] = Counter()
+        if not summary.chunk_indexes:
+            f.seek(0)
+            for record in StreamReader(f).records:
+                if isinstance(record, Message):
+                    sizes[record.channel_id] += len(record.data)
+        described = RecordBuilder()
+        for declaration in (*summary.schemas.values(), *summary.channels.values()):
+            declaration.write(described)
+        unplaced = described.count
+        seen: set[int] = set()
+        first_uses: list[ChunkIndex] = []
+        others: list[ChunkIndex] = []
+        for chunk in summary.chunk_indexes:
+            if not chunk.message_index_offsets:
+                exact, other = walked(chunk)
+                sizes.update(exact)
+                unplaced -= other
+                continue
+            estimate, leading = indexed(chunk)
+            sizes.update(estimate)
+            unplaced -= leading
+            (others if seen.issuperset(chunk.message_index_offsets) else first_uses).append(chunk)
+            seen.update(chunk.message_index_offsets)
+        for chunk in first_uses + others:
+            if unplaced == 0:
+                break
+            estimate, leading = indexed(chunk)
+            exact, other = walked(chunk)
+            sizes.subtract(estimate)
+            sizes.update(exact)
+            unplaced -= other - leading
+    by_topic: Counter[str] = Counter()
+    for channel_id, size in sizes.items():
+        by_topic[summary.channels[channel_id].topic] += size
+    return dict(by_topic)
+
+
 class McapObservationStoreConfig(ObservationStoreConfig):
     name: str = "<mcap>"
 
@@ -240,6 +339,7 @@ class McapObservationStore(ObservationStore[Any]):
         topic: str,
         codec: StreamCodec,
         count: int,
+        size_bytes: Callable[[], int],
         observation_uses_publish_time: bool,
     ) -> None:
         super().__init__(name=name)
@@ -247,6 +347,7 @@ class McapObservationStore(ObservationStore[Any]):
         self._topic = topic
         self._codec = codec
         self._count = count
+        self._size_bytes = size_bytes
         # Immutable channel metadata: this store never writes and each iterator
         # owns its own file reader, so timestamp selection has no async state.
         self._observation_uses_publish_time = observation_uses_publish_time
@@ -304,6 +405,9 @@ class McapObservationStore(ObservationStore[Any]):
                 n = min(n, q.limit_val)
             return n
         return sum(1 for _ in self.query(q))
+
+    def size_bytes(self) -> int | None:
+        return self._size_bytes()
 
     def fetch_by_ids(self, ids: list[int]) -> list[Observation[Any]]:
         want = set(ids)
@@ -421,8 +525,9 @@ class McapStore(Store):
                 if ch.topic not in self._codecs and ch.message_encoding in {"lcm", "lz4+lcm"}:
                     # Artifact metadata may select only a built-in message class,
                     # never an arbitrary Python module or pickle decoder.
+                    # dimos_lcm is where older recordings name the generated classes.
                     match = re.fullmatch(
-                        r"(dimos\.msgs|dimos_lcm)\.([a-z][a-z0-9_]*_msgs)\.([A-Z][A-Za-z0-9]*)\.\3",
+                        r"(dimos\.msgs|dimos\.msgs\.raw|dimos_lcm)\.([a-z][a-z0-9_]*_msgs)\.([A-Z][A-Za-z0-9]*)\.\3",
                         ch.metadata.get("dimos.payload_type", ""),
                     )
                     kind = None
@@ -471,6 +576,17 @@ class McapStore(Store):
         """Stream names two topics fold to (name -> error), left out of :meth:`list_streams`."""
         return dict(self._ambiguous)
 
+    def pose_counts(self) -> dict[str, int]:
+        """Zero for every stream: the mcap reader attaches no poses."""
+        return dict.fromkeys(self.list_streams(), 0)
+
+    def raw_schemas(self) -> dict[str, str | None]:
+        return dict(self._raw)
+
+    @cached_property
+    def _topic_bytes(self) -> dict[str, int]:
+        return _payload_bytes(self.config.path)
+
     def summary(self) -> str:
         """Base summary, tagging codecless streams with ``[raw bytes: <schema>]``."""
         lines = []
@@ -501,6 +617,7 @@ class McapStore(Store):
             topic=topic,
             codec=codec,
             count=self._available[name],
+            size_bytes=lambda: self._topic_bytes.get(topic, 0),
             observation_uses_publish_time=self._observation_uses_publish_time[name],
         )
         return Backend(

@@ -104,7 +104,6 @@ def test_records_tf_with_numeric_timestamp(tmp_path: Path, ts: float) -> None:
 
 
 def test_depth_is_recorded_losslessly_and_colour_as_jpeg(tmp_path: Path) -> None:
-    pytest.importorskip("turbojpeg")
     path = tmp_path / "memory.db"
     store = SqliteStore(path=str(path))
     store.start()
