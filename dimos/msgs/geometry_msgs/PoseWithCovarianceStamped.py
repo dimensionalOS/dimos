@@ -17,13 +17,13 @@ from __future__ import annotations
 import time
 from typing import TypeAlias
 
-from dimos_lcm.geometry_msgs import (
-    PoseWithCovarianceStamped as LCMPoseWithCovarianceStamped,
-)
 import numpy as np
 
 from dimos.msgs.geometry_msgs.Pose import Pose, PoseConvertable
 from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
+from dimos.msgs.raw.geometry_msgs.PoseWithCovarianceStamped import (
+    PoseWithCovarianceStamped as LCMPoseWithCovarianceStamped,
+)
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from PoseWithCovarianceStamped

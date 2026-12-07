@@ -13,12 +13,14 @@
 # limitations under the License.
 
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 
 import pytest
 
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.utils.testing.replay import MemoryReplayAdapter
+from dimos.utils.testing.replay import MemoryReplayAdapter, _close_all
 
 
 @pytest.fixture
@@ -45,3 +47,24 @@ def test_duration_uses_earliest_source_timestamp(replay: MemoryReplayAdapter[int
 
 def test_find_closest_seek_uses_earliest_source_timestamp(replay: MemoryReplayAdapter[int]) -> None:
     assert replay.find_closest_seek(0.005) == 0
+
+
+def test_replay_does_not_change_the_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "recording.db"
+    with SqliteStore(path=path) as store:
+        store.stream("odom", int).append(17, ts=1.0)
+    # Rollback mode: a writable open would switch the file to WAL.
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA journal_mode=DELETE")
+    original = path.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("dimos.utils.testing.replay._stores", {})
+
+    try:
+        assert list(MemoryReplayAdapter("recording.db/odom").iterate_ts()) == [(1.0, 17)]
+    finally:
+        _close_all()
+
+    assert path.read_bytes() == original

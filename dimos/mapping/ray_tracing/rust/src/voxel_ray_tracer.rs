@@ -65,6 +65,21 @@ fn voxel_center(key: VoxelKey, voxel_size: f32) -> (f32, f32, f32) {
     )
 }
 
+/// How far from its center a voxel's emitted point may sit, in voxels. Short of the
+/// face, so f32 rounding cannot put the point in the next voxel.
+const CENTROID_REACH: f32 = 0.49;
+
+/// The point a voxel is emitted at: the centroid of its returns, or its `center` before any.
+#[inline]
+fn voxel_point(center: (f32, f32, f32), voxel: Option<&Voxel>, voxel_size: f32) -> (f32, f32, f32) {
+    let Some(voxel) = voxel else {
+        return center;
+    };
+    let reach = CENTROID_REACH * voxel_size;
+    let off = voxel.mean_offset().map(|c| c.clamp(-reach, reach));
+    (center.0 + off.x, center.1 + off.y, center.2 + off.z)
+}
+
 #[native_config]
 #[validate(schema(function = "validate_config"))]
 #[derive(Clone)]
@@ -529,6 +544,15 @@ impl Voxel {
         self.stamp = frame;
     }
 
+    /// Mean of the returns folded in, as an offset from the voxel center.
+    fn mean_offset(&self) -> Vector3<f32> {
+        if self.num_pts == 0 {
+            Vector3::zeros()
+        } else {
+            self.sum / self.num_pts as f32
+        }
+    }
+
     /// Fold a centered point into the running moments. True when the count
     /// crosses the refit milestone, which then advances geometrically.
     fn observe(&mut self, q: Vector3<f32>) -> bool {
@@ -668,7 +692,7 @@ fn flat3(v: Option<Vector3<f32>>) -> [f32; 3] {
     v.map_or([0.0; 3], |n| [n[0], n[1], n[2]])
 }
 
-/// Healthy voxel centers and their surface normals, flat, the zero vector
+/// Each healthy voxel's point and surface normal, flat, the zero vector
 /// where there is no plane. Stale normals are fit for the output only.
 /// Whole-map cost. A visualization helper, not for control paths.
 pub fn global_normals(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>) {
@@ -677,7 +701,8 @@ pub fn global_normals(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>) {
             NormalFit::Fitted(n) => n,
             NormalFit::Stale => pooled_normal(&map.voxels, key, voxel_size).map(|(n, _)| n),
         };
-        (voxel_center(key, voxel_size), flat3(normal))
+        let center = voxel_center(key, voxel_size);
+        (voxel_point(center, Some(v), voxel_size), flat3(normal))
     });
     let mut positions: Vec<f32> = Vec::with_capacity(fits.len() * 3);
     let mut normals: Vec<f32> = Vec::with_capacity(fits.len() * 3);
@@ -691,10 +716,15 @@ pub fn global_normals(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>) {
 /// `global_normals` with every fit recomputed, plus each fit's smallest
 /// eigenvalue, zero where there is no plane.
 pub fn global_normal_fits(map: &VoxelMap, voxel_size: f32) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
-    let fits = par_map_healthy(map, |key, _| {
+    let fits = par_map_healthy(map, |key, v| {
         let (normal, min_eig) =
             pooled_normal(&map.voxels, key, voxel_size).map_or((None, 0.0), |(n, e)| (Some(n), e));
-        (voxel_center(key, voxel_size), flat3(normal), min_eig)
+        let center = voxel_center(key, voxel_size);
+        (
+            voxel_point(center, Some(v), voxel_size),
+            flat3(normal),
+            min_eig,
+        )
     });
     let mut positions: Vec<f32> = Vec::with_capacity(fits.len() * 3);
     let mut normals: Vec<f32> = Vec::with_capacity(fits.len() * 3);
@@ -859,7 +889,8 @@ where
 }
 
 /// Points of the given chunks, flat (x, y, z) triples: their healthy voxels
-/// that clear the map's support gate.
+/// that clear the map's support gate, each at its center. A chunk is sent again
+/// when its occupancy changes, not when a centroid moves, so it carries cells.
 pub fn chunk_points(map: &VoxelMap, voxel_size: f32, chunks: &[ChunkKey]) -> Vec<f32> {
     let chunks: Vec<ChunkRef> = chunks
         .iter()
@@ -877,8 +908,9 @@ pub fn chunk_points(map: &VoxelMap, voxel_size: f32, chunks: &[ChunkKey]) -> Vec
 }
 
 /// Points for an emitted cloud, flat (x, y, z) triples: healthy surface voxels
-/// within `bounds` that clear the map's support gate, plus this frame's
-/// not-yet-healthy `live` voxels within `bounds`. No bounds means the whole map.
+/// within `bounds` that clear the map's support gate, plus this frame's `live`
+/// voxels within `bounds`, gate or not. No bounds means the whole map. Each voxel
+/// is one point at the centroid of its returns, and is in `bounds` by its center.
 pub fn emit_points(
     map: &VoxelMap,
     voxel_size: f32,
@@ -928,11 +960,12 @@ fn emit_points_impl(
         1,
         live.len(),
         |hv, chunk_inside, part| {
-            if gated && !voxel_supported(hv.support, map.support_min) {
+            if gated && !voxel_supported(hv.support, map.support_min) && !live.contains(&hv.key) {
                 return;
             }
-            let (x, y, z) = voxel_center(hv.key, voxel_size);
-            if chunk_inside || bounds.is_none_or(|b| b.contains(x, y, z)) {
+            let center = voxel_center(hv.key, voxel_size);
+            if chunk_inside || bounds.is_none_or(|b| b.contains(center.0, center.1, center.2)) {
+                let (x, y, z) = voxel_point(center, Some(hv.voxel), voxel_size);
                 part.extend_from_slice(&[x, y, z]);
                 if with_flags {
                     part.push(f32::from_bits(hv.voxel.flags().bits()));
@@ -946,10 +979,11 @@ fn emit_points_impl(
         if map.voxels.is_healthy(&key) {
             continue;
         }
-        let (x, y, z) = voxel_center(key, voxel_size);
-        if !bounds.is_none_or(|b| b.contains(x, y, z)) {
+        let center = voxel_center(key, voxel_size);
+        if !bounds.is_none_or(|b| b.contains(center.0, center.1, center.2)) {
             continue;
         }
+        let (x, y, z) = voxel_point(center, map.voxels.get(&key), voxel_size);
         out.extend_from_slice(&[x, y, z]);
         if with_flags {
             out.push(f32::from_bits(0));
@@ -960,7 +994,7 @@ fn emit_points_impl(
 
 /// Points for a fine emitted cloud, flat (x, y, z) triples: observed fine
 /// cells inside healthy voxels clearing the map's support gate, within `bounds`,
-/// plus this frame's `live_fine` cells whose voxel is not yet healthy. No bounds
+/// plus this frame's `live_fine` cells those did not cover, gate or not. No bounds
 /// means the whole map.
 pub fn emit_points_fine(
     map: &VoxelMap,
@@ -1005,7 +1039,12 @@ pub fn emit_points_fine(
 
     for &fine_key in live_fine.iter() {
         let (coarse, _) = split_fine_key(fine_key, divisor);
-        if map.voxels.is_healthy(&coarse) {
+        let covered = map.voxels.is_healthy(&coarse)
+            && map
+                .voxels
+                .support(&coarse)
+                .is_some_and(|support| voxel_supported(support, map.support_min));
+        if covered {
             continue;
         }
         let (x, y, z) = voxel_center(fine_key, fine_size);
