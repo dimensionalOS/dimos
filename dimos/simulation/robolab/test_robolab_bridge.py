@@ -61,6 +61,9 @@ class FakeRunner:
         self.commands: list[dict[str, Any]] = []
         self.session.declare_subscriber("robolab/cmd", self._on_cmd)
         self._state = self.session.declare_publisher("robolab/state")
+        self._status = self.session.declare_publisher("robolab/status")
+        # rad that joint 1 turns in each state; 0 keeps the arm still.
+        self.step_rad = 0.0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._send_state, daemon=True)
         self._thread.start()
@@ -78,7 +81,7 @@ class FakeRunner:
                         "sim_time": step / 15,
                         "paused": False,
                         "seq": -1,
-                        "q": HOME,
+                        "q": [HOME[0] + step * self.step_rad, *HOME[1:]],
                         "ee_pos": [0.36, 0.0, 0.47],
                         "ee_quat": [0.0, 1.0, 0.0, 0.0],
                         "gripper": 0.5,
@@ -87,6 +90,12 @@ class FakeRunner:
             )
             step += 1
             time.sleep(0.05)
+
+    def end_episode(self) -> None:
+        """Stop the sim mid-motion: no more state, then the episode's end on ``status``."""
+        self._stop.set()
+        self._thread.join(timeout=1.0)
+        self._status.put(msgpack.packb({"event": "episode_end", "episode": 0, "steps": 1}))
 
     def close(self) -> None:
         self._stop.set()
@@ -251,6 +260,18 @@ def test_no_command_within_the_deadman_holds_the_arm_and_keeps_the_grip(
     assert held["q"] == pytest.approx(HOME)
     assert held["gripper"] == pytest.approx(1.0)
     assert r.module.status().deadman_fired
+
+
+def test_the_arm_reads_at_rest_once_the_episode_ends(rig: Callable[..., Rig]) -> None:
+    r = rig()
+    assert r.runner is not None
+    r.runner.step_rad = 0.01
+    wait_until(lambda: abs(r.readings()[-1].velocity[0]) > 0.05, timeout=5.0)
+
+    r.runner.end_episode()
+
+    wait_until(lambda: r.readings()[-1].velocity == [0.0] * 8, timeout=5.0)
+    assert r.readings()[-1].position[0] > HOME[0]
 
 
 def test_state_and_camera_frame_decode() -> None:

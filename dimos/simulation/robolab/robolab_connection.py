@@ -104,7 +104,8 @@ class RoboLabConnection(ConnectionModule):
     its last target, and a target RoboLab already has is not sent again: it steps
     toward the latest one at 15 Hz. ``joint_state`` goes out once for each state
     the runner sends: every sim step, and every 0.2 s while it waits for a new
-    target. A halt holds the arm where it is measured.
+    target; then once more, at rest, when the episode ends. A halt holds the arm
+    where it is measured.
     """
 
     config: RoboLabConnectionConfig
@@ -151,6 +152,7 @@ class RoboLabConnection(ConnectionModule):
             raise ConnectionError(f"RoboLab's runner never answered at {endpoint}")
         self._session = session
         session.declare_subscriber(f"{prefix}/state", self._on_state)
+        session.declare_subscriber(f"{prefix}/status", self._on_status)
         self._cmd_pub = session.declare_publisher(f"{prefix}/cmd")
         if not self._first_state.wait(_FIRST_STATE_TIMEOUT_S):
             self._close()
@@ -208,17 +210,34 @@ class RoboLabConnection(ConnectionModule):
                 self._state = state
                 velocity = self._velocity.tolist()
             self._first_state.set()
-            self.joint_state.publish(
-                JointState(
-                    ts=time.time(),
-                    name=[*self._arm, self._gripper],
-                    # RoboLab measures the gripper 0 open .. 1 closed.
-                    position=[*state.q.tolist(), state.gripper * GRIPPER_CLOSED_RAD],
-                    velocity=[*velocity, 0.0],
-                )
-            )
+            self._publish(state, velocity)
         except Exception as error:
             self._report(f"reading failed: {type(error).__name__}: {error}")
+
+    def _on_status(self, sample: zenoh.Sample) -> None:
+        """When the episode ends the sim stops, and so does the arm: say so once,
+        because no state follows to replace the last speed."""
+        try:
+            if unpack(sample).get("event") != "episode_end":
+                return
+            with self._state_lock:
+                state = self._state
+                self._velocity = np.zeros(ARM_DOF)
+            if state is not None:
+                self._publish(state, [0.0] * ARM_DOF)
+        except Exception as error:
+            self._report(f"status failed: {type(error).__name__}: {error}")
+
+    def _publish(self, state: RobotState, velocity: list[float]) -> None:
+        self.joint_state.publish(
+            JointState(
+                ts=time.time(),
+                name=[*self._arm, self._gripper],
+                # RoboLab measures the gripper 0 open .. 1 closed.
+                position=[*state.q.tolist(), state.gripper * GRIPPER_CLOSED_RAD],
+                velocity=[*velocity, 0.0],
+            )
+        )
 
     def _close(self) -> None:
         session, self._session = self._session, None
