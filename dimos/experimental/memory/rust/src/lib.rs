@@ -12,6 +12,36 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+dimos_module::messages!(
+    dir = "../../../messages",
+    foxglove_msgs::CompressedVideo,
+    geometry_msgs::PointStamped,
+    geometry_msgs::PoseStamped,
+    geometry_msgs::PoseWithCovarianceStamped,
+    geometry_msgs::TransformStamped,
+    geometry_msgs::TwistStamped,
+    geometry_msgs::TwistWithCovarianceStamped,
+    geometry_msgs::WrenchStamped,
+    nav_msgs::OccupancyGrid,
+    nav_msgs::Odometry,
+    nav_msgs::Path,
+    sensor_msgs::CameraInfo,
+    sensor_msgs::CompressedImage,
+    sensor_msgs::Image,
+    sensor_msgs::Imu,
+    sensor_msgs::JointState,
+    sensor_msgs::Joy,
+    sensor_msgs::PointCloud2,
+    std_msgs::Header,
+    std_msgs::String,
+    std_msgs::Time,
+    tf2_msgs::TFMessage,
+    vision_msgs::Detection2D,
+    vision_msgs::Detection2DArray,
+    vision_msgs::Detection3D,
+    vision_msgs::Detection3DArray
+);
+
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -457,9 +487,9 @@ fn write_ready(
 mod tests {
     use std::io::Read;
 
-    use lcm_msgs::sensor_msgs::{Image, Imu};
-    use lcm_msgs::std_msgs::{Header, Time};
-    use lcm_msgs::tf2_msgs::TFMessage;
+    use crate::lcm_msgs::sensor_msgs::{Image, Imu};
+    use crate::lcm_msgs::std_msgs::{Header, Time};
+    use crate::lcm_msgs::tf2_msgs::TFMessage;
     use lz4_flex::frame::FrameDecoder;
     use rusqlite::Connection;
     use tempfile::NamedTempFile;
@@ -531,10 +561,10 @@ mod tests {
 
     #[test]
     fn tf_batches_become_individually_timestamped_observations() {
-        let mut first = lcm_msgs::geometry_msgs::TransformStamped::default();
+        let mut first = crate::lcm_msgs::geometry_msgs::TransformStamped::default();
         first.header.stamp = Time { sec: 10, nsec: 5 };
         first.child_frame_id = "first".to_string();
-        let mut second = lcm_msgs::geometry_msgs::TransformStamped::default();
+        let mut second = crate::lcm_msgs::geometry_msgs::TransformStamped::default();
         second.header.stamp = Time { sec: 20, nsec: 7 };
         second.child_frame_id = "second".to_string();
         let message = TFMessage {
@@ -816,7 +846,7 @@ mod tests {
     #[test]
     fn json_storage_is_portable_and_keeps_both_timestamps() {
         let text = r#"{"sent":12.5,"label":"拿起积木"}"#;
-        let message = lcm_msgs::std_msgs::String { data: text.into() };
+        let message = crate::lcm_msgs::std_msgs::String { data: text.into() };
         let schema = serde_json::json!({"type":"object","properties":{"sent":{"type":"number"}}});
         let stream = Arc::new(StreamConfig {
             port: "events".into(),
