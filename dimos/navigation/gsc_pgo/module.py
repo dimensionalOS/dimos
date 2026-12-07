@@ -36,6 +36,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import InteractiveMarkerUpdate
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -104,6 +105,11 @@ class PGOConfig(NativeModuleConfig):
     relocalization_accept_probability: float = 0.0
     # how far apart (m) the fits and tag sightings that place a premap must be (0 = the scans' mean reach)
     relocalization_separation_m: float = 0.0
+    # place the premap on one confident piece of evidence (fits from one spot); default off: separated evidence decides
+    relocalization_instant: bool = False
+    # with relocalization_instant: a premap named location ("" = anywhere) the robot must be within this many meters of
+    relocalization_start_location: str = ""
+    relocalization_start_radius_m: float = 0.0
 
     # Keyframe detection
     keyframe_min_rotation_degrees: float = 10.0
@@ -294,6 +300,8 @@ class GscPGO(NativeModule):
     premap_keyframe_count: Out[Int32]
     # then each premap keyframe's place-recognition cloud in body_frame, stamped with its time (no points = no cloud)
     premap_keyframe_cloud: Out[PointCloud2]
+    # the premap's named locations bent with the map, in the premap frame (PremapModule's form), when its poses change
+    named_locations: Out[InteractiveMarkerUpdate]
     # the loop-overlap pressure (unresolved-loop probability) each time it changes; scan_context sizes its look-alike walks by it
     pressure: Out[Float32]
     # per solve that moved keyframes: each pre pose, delta (post = delta * pre), version, closed_with (u32::MAX = none)

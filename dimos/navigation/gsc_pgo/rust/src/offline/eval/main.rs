@@ -200,6 +200,7 @@ fn run() -> Result<(), String> {
     let mut premap_keyframes = Vec::new();
     if let Some(premap) = premap {
         pgo.load_premap(premap);
+        pgo.check_start_location()?;
         let clouds = pgo.premap_place_recognition_clouds();
         let beside_output = args.output.with_file_name("scan_context.premap");
         let paths = args
@@ -937,6 +938,15 @@ fn run() -> Result<(), String> {
             stats.passes,
             stats.committed,
             1000.0 * stats.seconds,
+        );
+    }
+    for (name, rotation, position) in pgo.premap_named_locations() {
+        eprintln!(
+            "pgo-eval: named location {name:?} in the premap frame: x {:.3} y {:.3} z {:.3} yaw {:.2} deg",
+            position[0],
+            position[1],
+            position[2],
+            rotation[1][0].atan2(rotation[0][0]).to_degrees()
         );
     }
     // the learned odometry error estimate (a.json odometry_drift)

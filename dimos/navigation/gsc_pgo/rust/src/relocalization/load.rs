@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::PointCloud2;
+use lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
 
 use crate::closure_check::alignment_memo::target_from_world;
 use crate::location_constraint::LocationConstraint;
@@ -27,6 +28,9 @@ use crate::pointcloud::transform_cloud;
 use crate::relocalization::premap::{Premap, PremapKeyframe, PremapLandmark, PremapScanContext};
 use crate::relocalization::premap_file::PremapFile;
 use crate::solve::{Edge, Noise};
+
+/// A named location's landmark id: the prefix, then its name.
+pub const NAMED_LOCATION_PREFIX: &str = "named/";
 
 /// Premap `name` from the .db or .mcap at `path`, moved into `body_frame` by the file's static tf; `landmark_id` numbers its landmarks as live ones.
 pub fn load_premap(
@@ -136,9 +140,42 @@ pub fn load_premap(
                 time: constraint.ts,
                 position: constraint.position,
                 covariance,
+                named: None,
             })
         })
         .unwrap_or_default();
+    // the Map Editor's named locations (its newest list), each a landmark on its nearest keyframe, bent with the map
+    let named = file
+        .read(&stream("named_locations"), |_, data| {
+            InteractiveMarkerUpdate::decode(data).ok()
+        })
+        .ok()
+        .and_then(|lists| lists.into_iter().last())
+        .map(|list| {
+            list.poses
+                .iter()
+                .map(|named| {
+                    let (p, q) = (&named.pose.position, &named.pose.orientation);
+                    PremapLandmark {
+                        id: landmark_id(&format!("{NAMED_LOCATION_PREFIX}{}", named.name)),
+                        time: f64::NAN,
+                        position: [p.x, p.y, p.z],
+                        covariance: [[0.0; 3]; 3],
+                        // a location saved without a heading carries a zero quaternion: no turn
+                        named: Some((
+                            named.name.clone(),
+                            if q.w == 0.0 && q.x == 0.0 && q.y == 0.0 && q.z == 0.0 {
+                                mat3::identity()
+                            } else {
+                                mat3::rotation_from_quat(&[q.w, q.x, q.y, q.z])
+                            },
+                        )),
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let landmarks: Vec<PremapLandmark> = landmarks.into_iter().chain(named).collect();
     let scan_context = file
         .read(&stream("scan_context"), |_, data| {
             let message = lcm_msgs::std_msgs::String::decode(data).ok()?;

@@ -25,6 +25,7 @@ use dimos_module::{Output, Tf, Transform};
 use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::PointCloud2;
 use lcm_msgs::std_msgs;
+use lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
 use tracing::{error, warn};
 
 use crate::config::Config;
@@ -41,6 +42,7 @@ pub(crate) struct Worker {
     pub(crate) keyframe_cloud: Output<PointCloud2>,
     pub(crate) premap_keyframe_count: Output<std_msgs::Int32>,
     pub(crate) premap_keyframe_cloud: Output<PointCloud2>,
+    pub(crate) named_locations: Output<InteractiveMarkerUpdate>,
     pub(crate) pressure: Output<std_msgs::Float32>,
     pub(crate) loop_closure_event: Output<PointCloud2>,
     pub(crate) closure_edges: Output<PointCloud2>,
@@ -77,6 +79,27 @@ impl Worker {
         }
     }
 
+    /// The premap's named locations, bent with the map, in the premap frame; each time the premap's poses change.
+    fn publish_named_locations(&self, pgo: &GscPgo, sent: &mut Option<u64>, again: bool) {
+        let version = pgo.premap_version();
+        let Some(premap) = pgo.premap() else {
+            return;
+        };
+        if *sent == Some(version) && !again {
+            return;
+        }
+        *sent = Some(version);
+        let locations = pgo.premap_named_locations();
+        if locations.is_empty() {
+            return;
+        }
+        let ts = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
+        let frame = self.config.pgo().premap_frame_name(&premap.name);
+        let msg =
+            dimos_gsc_pgo::publish::build_named_locations(&locations, ts, &frame, version as i64);
+        self.publish(&self.named_locations, &msg, "named_locations");
+    }
+
     pub(crate) fn run(self) {
         if let Err(e) = rayon::ThreadPoolBuilder::new()
             .num_threads(self.config.worker_threads)
@@ -104,6 +127,9 @@ impl Worker {
                         "premap loaded; relocalizing against it"
                     );
                     pgo.load_premap(premap);
+                    if let Err(e) = pgo.check_start_location() {
+                        error!(error = %e, "premap's start location missing: instant placement is off");
+                    }
                 }
                 Err(e) => error!(error = %e, "premap not loaded; running without it"),
             }
@@ -128,6 +154,7 @@ impl Worker {
         let mut closures_logged = 0usize;
         let mut timings_logged = 0usize;
         let mut edges_sent = 0usize;
+        let mut named_locations_sent = None;
 
         while !self.stop.load(Ordering::Relaxed) {
             // finished work moves on even without scans: a solve is adopted, a match or verification lands, a zip starts or lands
@@ -188,9 +215,12 @@ impl Worker {
                 }
                 pgo.step_closure_candidates();
             }
-            if std::mem::take(&mut self.state.lock().expect("state").premap_requested) {
+            let premap_requested =
+                std::mem::take(&mut self.state.lock().expect("state").premap_requested);
+            if premap_requested {
                 self.publish_premap(&pgo, &body_frame);
             }
+            self.publish_named_locations(&pgo, &mut named_locations_sent, premap_requested);
             if std::mem::take(&mut self.state.lock().expect("state").pose_graph_requested) {
                 let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
                 publisher.send(&pgo, true, last_time);

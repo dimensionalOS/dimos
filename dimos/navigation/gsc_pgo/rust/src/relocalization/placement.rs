@@ -542,6 +542,8 @@ mod tests {
             fit_noise: noise,
             likelihood_ratio: 5.0,
             confidence: 1.0 - (-5.0f64).exp(),
+            gaps: Vec::new(),
+            relative: None,
         };
         let planar = PlanarFit::new(&fit, (&source.0, &source.1), (&target.0, &target.1));
         (fit, planar)

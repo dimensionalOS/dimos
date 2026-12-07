@@ -331,6 +331,7 @@ fn walk_with_tags(premap_tags: &[u64]) -> GscPgo {
             time: 5000.0 + ((x + 28.0) / 0.5).round(),
             position: mat3::mat_vec(&back, &mat3::sub(&world_position, &placement_translation)),
             covariance: mat3::mat_mul(&mat3::mat_mul(&back, &covariance), &placement_rotation),
+            named: None,
         });
     }
     pgo.load_premap(with_tags);

@@ -27,6 +27,7 @@ use dimos_module::{run_with_transport, Input, Module, Output, Tf};
 use lcm_msgs::nav_msgs::Odometry;
 use lcm_msgs::sensor_msgs::PointCloud2;
 use lcm_msgs::std_msgs;
+use lcm_msgs::visualization_msgs::InteractiveMarkerUpdate;
 use tokio::sync::Notify;
 use tracing::{error, info, warn};
 
@@ -159,6 +160,10 @@ struct GscPgoModule {
     #[output(encode = PointCloud2::encode)]
     premap_keyframe_cloud: Output<PointCloud2>,
 
+    // the premap's named locations bent with the map (premap frame), at startup, per premap_request and when its poses change
+    #[output(encode = InteractiveMarkerUpdate::encode)]
+    named_locations: Output<InteractiveMarkerUpdate>,
+
     // the loop-overlap pressure when it changes; place recognition walks top_k / (1 - pressure) look-alikes deep
     #[output(encode = std_msgs::Float32::encode)]
     pressure: Output<std_msgs::Float32>,
@@ -206,6 +211,7 @@ impl GscPgoModule {
             keyframe_cloud: self.keyframe_cloud.clone(),
             premap_keyframe_count: self.premap_keyframe_count.clone(),
             premap_keyframe_cloud: self.premap_keyframe_cloud.clone(),
+            named_locations: self.named_locations.clone(),
             pressure: self.pressure.clone(),
             loop_closure_event: self.loop_closure_event.clone(),
             closure_edges: self.closure_edges.clone(),

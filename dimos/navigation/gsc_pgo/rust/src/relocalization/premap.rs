@@ -35,9 +35,12 @@ pub struct PremapKeyframe {
 #[derive(Clone, Debug)]
 pub struct PremapLandmark {
     pub id: u64,
+    /// When it was seen (NaN for a named location: it hangs on its nearest keyframe instead).
     pub time: f64,
     pub position: Vec3,
     pub covariance: Mat3,
+    /// A named location's name and heading (the Map Editor's named locations; tags have none).
+    pub named: Option<(String, Mat3)>,
 }
 
 /// The scan context settings the premap's descriptors were made with; a live run must use them for its own to compare.
@@ -63,6 +66,20 @@ pub struct Premap {
 }
 
 impl Premap {
+    /// The keyframe nearest premap point `position`.
+    pub fn keyframe_nearest(&self, position: &Vec3) -> Option<usize> {
+        (0..self.keyframes.len()).min_by(|&a, &b| {
+            let gap = |k: usize| mat3::norm(&mat3::sub(&self.keyframes[k].position, position));
+            gap(a).total_cmp(&gap(b))
+        })
+    }
+    /// The named location `name`'s position in the premap frame.
+    pub fn named_location(&self, name: &str) -> Option<Vec3> {
+        self.landmarks
+            .iter()
+            .find(|l| l.named.as_ref().is_some_and(|(n, _)| n == name))
+            .map(|l| l.position)
+    }
     /// The keyframe nearest data time `time`.
     pub fn keyframe_at(&self, time: f64) -> Option<usize> {
         let after = self.keyframes.partition_point(|k| k.time < time);
@@ -77,9 +94,14 @@ impl Premap {
             gap(a).total_cmp(&gap(b))
         })
     }
-    /// Landmark `landmark` as seen from its time-nearest keyframe: (keyframe, body-frame position, body-frame covariance).
+    /// Landmark `landmark` as seen from its time-nearest keyframe (a named location: its nearest keyframe):
+    /// (keyframe, body-frame position, body-frame covariance).
     pub fn landmark_in_keyframe(&self, landmark: &PremapLandmark) -> Option<(usize, Vec3, Mat3)> {
-        let k = self.keyframe_at(landmark.time)?;
+        let k = if landmark.named.is_some() {
+            self.keyframe_nearest(&landmark.position)?
+        } else {
+            self.keyframe_at(landmark.time)?
+        };
         let keyframe = &self.keyframes[k];
         let back = mat3::transpose(&keyframe.rotation);
         Some((
