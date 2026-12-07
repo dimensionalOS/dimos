@@ -16,21 +16,34 @@
 
 pub mod gsc_pgo;
 
-// the stages, in pipeline order
+// the stages (numbered in pipeline order)
+
+/// 2. the newest keyframe's place match (scan context, else position) becomes a proposal
 pub mod candidates;
+/// 3. a `ClosureSearch` checks one candidate off the scan thread (degeneracy, ICP, uninformative, evidence; `fast_match`)
 pub mod closure_check;
+/// 7. commits a passing closure into the graph
 pub mod closures;
 pub mod commonality;
+/// 6. a match inside the uncertainty range fits more source clouds round by round until it leaves it
 pub mod extension;
+/// 1. speed sample, scan box, dedup of re-sent points, keyframe trigger, aggregation, the keyframe
 pub mod keyframes;
+/// 9. the loop-overlap pressure
 pub mod loop_overlap;
+/// 9. the odometry error estimate (stated, from the lidar range, and learned)
 pub mod odometry_error_estimate;
+/// 8. the messages and dump files the drivers send / write
 #[cfg(feature = "native")]
 pub mod publish;
 pub mod relocalization;
+/// 10. every job holds for its estimated scans in deterministic mode
 pub mod schedule;
+/// 7. GNC + Huber over odometry and closures on a background thread, adopted as the map
 pub mod solve;
+/// 5. the evidence / bar band between a clear reject and a clear accept
 pub mod uncertainty_range;
+/// 4. the evidence a match needs grows with its yank and its look-alike places
 pub mod yank_gate;
 
 // what the stages share

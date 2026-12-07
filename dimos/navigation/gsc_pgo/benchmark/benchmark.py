@@ -23,7 +23,6 @@ then score every run against ground truth.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,6 +33,9 @@ from typing import Any
 from dimos.constants import CACHE_DIR
 from dimos.navigation.gsc_pgo.benchmark import overshoots, timing as timing_report
 from dimos.navigation.gsc_pgo.benchmark.score import score_run
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 HERE = Path(__file__).resolve().parent
 CRATE = HERE.parent / "rust"
@@ -50,16 +52,12 @@ FIXED_ARGS = ["--config", "config.json", "--output", "a.json", "--event-dump", "
 WORST_OVERSHOOTS = 5
 
 
-def log(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
-
-
 def cargo_build(crate: Path, name: str = "pgo-eval") -> Path:
     """Build the `name` binary in `crate` (cargo, else the crate's nix flake) and return it."""
     cargo = ["cargo", "build", "--release", "--features", "native", "--bin", name]
     if not shutil.which("cargo"):
         cargo = ["nix", "develop", "path:.", "--command", *cargo]
-    log(f"building {name} in {crate}")
+    logger.info(f"building {name} in {crate}")
     subprocess.run(cargo, cwd=crate, check=True)
     return target_dir(crate, cargo[: cargo.index("cargo")]) / "release" / name
 
@@ -108,13 +106,13 @@ def dataset(name: str, overrides: dict[str, Path], data_dir: Path) -> Path | Non
         return overrides[name]
     upload = RECORDINGS[name].get("cloud")
     if not upload:
-        log(f"{name}: skipped, {RECORDINGS[name]['note']}; pass --db {name}=PATH")
+        logger.info(f"{name}: skipped, {RECORDINGS[name]['note']}; pass --db {name}=PATH")
         return None
     out = data_dir / f"{upload}.db"
     if not out.is_file():
         from dimos.cloud.data import CloudData
 
-        log(f"{name}: pulling {upload} -> {out} (needs `dimos login`)")
+        logger.info(f"{name}: pulling {upload} -> {out} (needs `dimos login`)")
         CloudData().pull(upload, out)
     return out
 
@@ -164,12 +162,12 @@ def run_one(
     if nondeterministic:
         # a real robot as fast as possible: recorded scan times, real worker pools, no holds, a real-time stationary tail
         command.append("--live")
-    log(f"{out}: {' '.join(command)}")
+    logger.info(f"{out}: {' '.join(command)}")
     with open(out / "a.log", "w") as stdout, open(out / "run.log", "w") as stderr:
         result = subprocess.run(command, cwd=out, stdout=stdout, stderr=stderr)
     summary = {"recording": recording["name"], "timing": timing, "returncode": result.returncode}
     (out / "summary.json").write_text(json.dumps(summary | {"command": command}, indent=1) + "\n")
-    log(f"{out}: exit {result.returncode}")
+    logger.info(f"{out}: exit {result.returncode}")
 
 
 def takes_scan_context(pgo_eval: Path) -> bool:
@@ -251,14 +249,14 @@ def score(args: argparse.Namespace) -> None:
         )
         name = summary.get("recording") or run_dir.name.removesuffix("_jetson")
         if name not in RECORDINGS:
-            log(f"{run_dir}: not a known recording, skipped")
+            logger.info(f"{run_dir}: not a known recording, skipped")
             continue
         command = summary.get("command", [])
         db = overrides.get(name) or (
             Path(command[command.index("--db") + 1]) if "--db" in command else None
         )
         key = f"{run_dir.parent.name}/{run_dir.name}"
-        log(f"scoring {key}")
+        logger.info(f"scoring {key}")
         scores[key] = score_run(run_dir, RECORDINGS[name], db)
         records = overshoots.read(run_dir)
         if records is not None:
@@ -268,7 +266,7 @@ def score(args: argparse.Namespace) -> None:
     print_table(scores)
     print()
     overshoots.print_report(scores)
-    log(f"wrote {path}")
+    logger.info(f"wrote {path}")
 
 
 def print_table(scores: dict[str, Any]) -> None:
@@ -341,8 +339,8 @@ def main() -> None:
     r.add_argument(
         "--data-dir",
         type=Path,
-        default=Path(os.environ.get("GSC_BENCHMARK_DATA", CACHE_DIR / "gsc_benchmark")),
-        help="where cloud recordings are pulled to (default $GSC_BENCHMARK_DATA or the dimos cache)",
+        default=CACHE_DIR / "gsc_benchmark",
+        help="where cloud recordings are pulled to (default: the dimos cache)",
     )
     r.add_argument("--jobs", type=int, default=1, help="pgo-eval runs at once")
     r.add_argument(

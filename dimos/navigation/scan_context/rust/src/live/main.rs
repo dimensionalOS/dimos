@@ -12,13 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Native scan context module: each keyframe cloud GSC publishes is indexed and queried; its matches go out as closure candidates.
-//!
-//! A prior map (premap) comes from GSC too: at its startup and per `premap_request` it sends `premap_keyframe_count`, then
-//! that many `premap_keyframe_cloud`s. This module asks at its own startup, and again on each keyframe cloud while the
-//! premap has made no progress since the last ask (two modules starting together can each miss the other's first message;
-//! a keyframe cloud shows GSC is up and connected). Premap queries start once every premap cloud is in; live queries never
-//! wait for them.
+//! Native scan context module: indexes and queries each GSC keyframe cloud (matches out as closure candidates); it asks GSC for the premap clouds at startup and again on keyframes while none arrived, and premap queries start once all are in.
 
 use std::collections::BTreeMap;
 

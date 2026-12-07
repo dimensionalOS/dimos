@@ -12,19 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `scan-context-offline --keyframes <kf> [--config <json>] --output <candidates>`: the module's answers over a pgo-eval keyframe dump.
-//!
-//! `<kf>` is `pgo-eval --keyframe-clouds`'s file and `--config` defaults to the `<kf>.json` it writes beside it (`index::Config`'s
-//! GSC-side fields; the rest take the module's defaults). Every keyframe is added in order and queried as it arrives, as the
-//! module does, its look-alike walk as deep as the pressure GSC had then asks (`index::look_alike_cap`); the output is a
-//! candidate file (`closure_candidate::write_candidates`) whose `ts` is each query's keyframe time.
-//!
-//! `--stream --config <json>`: the module in lockstep with a pgo-eval run (`pgo-eval --scan-context`): keyframe records
-//! in on stdin, each one's candidates out on stdout as it arrives (a candidate file's records, then a zero length).
-//!
-//! `--premap-keyframes <kf>`: a prior map's keyframes (the same file format, body frame, as `pgo-eval --premap` writes them)
-//! indexed apart (`PremapIndex::from_keyframes`, whose ring range the live keyframes then share); each keyframe's best
-//! match there follows its own candidates as cross-map candidates (`match_map` = `PREMAP`).
+//! `scan-context-offline`: the module over a pgo-eval keyframe dump (`--keyframes`), in lockstep with pgo-eval (`--stream`), or with a premap index (`--premap-keyframes`); candidates out as `closure_candidate::write_candidates` records.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -85,10 +73,14 @@ fn run() -> Result<(), String> {
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
+            // a `pgo-eval --keyframe-clouds` file; each keyframe is added in order and queried as it arrives
             "--keyframes" => keyframes = Some(PathBuf::from(value()?)),
+            // `index::Config`'s GSC-side fields (default: the `<kf>.json` beside --keyframes)
             "--config" => config = Some(PathBuf::from(value()?)),
             "--output" => output = Some(PathBuf::from(value()?)),
+            // a premap's keyframes indexed apart; each keyframe's best match there follows as a cross-map candidate
             "--premap-keyframes" => premap_keyframes = Some(PathBuf::from(value()?)),
+            // lockstep with `pgo-eval --scan-context`: keyframe records on stdin, each one's candidates then a zero length on stdout
             "--stream" => stream = true,
             other => return Err(format!("unknown flag {other}")),
         }

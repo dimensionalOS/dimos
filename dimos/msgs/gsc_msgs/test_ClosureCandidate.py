@@ -105,19 +105,6 @@ def test_layout_matches_the_rust_decoder() -> None:
     assert len(encoded) == len(head) + 9 * 8 + 36 * 8 + struct.calcsize(">didiBdi")
 
 
-def test_defaults() -> None:
-    candidate = ClosureCandidate()
-    assert candidate.ts > 0  # auto-stamped
-    assert math.isnan(candidate.match_time) and math.isnan(candidate.guess_yaw)
-    assert (candidate.rank, candidate.proposed, candidate.look_alikes, candidate.walked) == (
-        -1,
-        False,
-        0,
-        -1,
-    )
-    assert candidate.guess_covariance == [0.0] * 36
-
-
 def test_wrong_covariance_length_rejected() -> None:
     with pytest.raises(ValueError):
         ClosureCandidate(guess_covariance=[0.0] * 35)

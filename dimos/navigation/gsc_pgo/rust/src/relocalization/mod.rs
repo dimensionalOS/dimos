@@ -12,18 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Relocalization against a prior map (premap). The live graph stays pinned at this run's start; the premap is its own
-//! frame, its keyframes solve variables held by its saved edges once placed.
-//!
-//! 1. Cross-map candidates (a `ClosureCandidate` whose `match_map` names the premap) are fitted by ICP (`fit`).
-//! 2. Unplaced: each fit implies a placement of the premap (map <- premap). The premap is placed once enough fits from
-//!    places farther apart than a scan reaches (or `relocalization_separation_m`) agree on one (chi-square on their own covariances plus the odometry
-//!    between them at `relocalization_accept_probability`; enough = the chance all of them are wrong, the product of
-//!    their own wrong chances, is at most 1 - that probability). Those fits anchor it, kept like odometry.
-//! 3. Placed: a later fit's yank against the joint graph sets its evidence bar (`yank_gate::place_cost`); a passing one is
-//!    a closure GNC judges with the rest.
-//! 4. The solve appends the premap's keyframes after the live ones (`dispatch_solve`); the premap's placement is the
-//!    yaw + translation fit of its solved keyframes onto its own poses (`world_positions::align_priors`).
+//! Relocalization against a premap: cross-map fits (`fit`) place it once enough far-apart ones agree (`placement`), later fits are closures gated by `yank_gate::place_cost`, and the solve carries its keyframes after the live ones.
 
 #[cfg(feature = "native")]
 pub mod load;

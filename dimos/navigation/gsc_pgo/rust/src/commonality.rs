@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Commonality (`closure_commonality`): a yank-rejected loop can still be right when the loops within one scan reach ask
-//! for the same rigid move: they are judged as one, its yank charged once and paid with their evidence plus agreement.
-//! Assumes the loops are independent, though loops in one scan reach share lidar scans (partly double-counted evidence).
+//! Commonality (`closure_commonality`): yank-rejected loops within one scan reach that ask for the same rigid move are judged as one (yank charged once, paid with their evidence plus agreement; shared scans make it partly double-counted).
 
 use std::collections::VecDeque;
 

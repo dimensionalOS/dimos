@@ -12,27 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! GSC: lidar keyframe loop closure and pose graph optimization. Keyframe ids are indices; `mat3` is row-major f64.
-//!
-//! A driver (the live module's worker, pgo-eval) feeds every scan to `add_key_pose`; on a keyframe it then calls
-//! `step_closure_search` and `update`, and publishes the corrected odometry (`rotation_offset` / `translation_offset`
-//! times the scan's odometry pose) and the graph (`publish`). Woken by `notify_when_solved` with no scan, it calls
-//! `step_finished_work`. At the end of data, `finish`. The stages, in order:
-//!
-//! 1. `keyframes`: speed sample, scan box, dedup of re-sent points, keyframe trigger, aggregation, the keyframe.
-//! 2. `candidates`: the newest keyframe's place match (scan context, else position) becomes a proposal.
-//! 3. `closure_check`: a `ClosureSearch` checks one candidate off the scan thread (degeneracy, ICP, uninformative,
-//!    evidence; `fast_match`).
-//! 4. `yank_gate`: the evidence the match needs grows with its yank and its look-alike places.
-//! 5. `uncertainty_range`: the evidence/bar band between a clear reject and a clear accept.
-//! 6. `extension`: a match inside the band fits more source clouds round by round until it leaves it.
-//! 7. `closures` (commit), then `solve`: GNC + Huber over odometry and closures on a background thread, adopted as
-//!    the map.
-//! 8. `publish`: the messages and dump files the drivers send/write.
-//! 9. `loop_overlap` (pressure) and `odometry_error_estimate` (stated, from the lidar range, and learned).
-//! 10. `schedule`: every job holds for its estimated scans in deterministic mode.
-//!
-//! `state` holds `GscPgo`'s fields, `config` its tunables, `diagnostics` what it records.
+//! GSC entrypoint: a driver feeds every scan to `add_key_pose`, on a keyframe calls `step_closure_search`, `update` and `publish`, on `notify_when_solved` `step_finished_work`, and at the end `finish`; the stages are in lib.rs.
 
 use crate::mat3;
 

@@ -105,11 +105,6 @@ def shared_scans(a: tuple[int, int], b: tuple[int, int], half: int) -> float:
     return float(both / np.sqrt(size(wa, a_alone) * size(wb, b_alone)))
 
 
-def odometry_variances(stated: list[list[float]], distance: float, turn: float) -> list[float]:
-    """solve::motion_variances: (xy, z, yaw, tilt) of one keyframe step."""
-    return [per_m * per_m * distance + per_rad * per_rad * turn for per_m, per_rad in stated]
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -144,7 +139,7 @@ def main() -> None:
     commit_ts = [lat["commit"][1] for lat in a["closure_latency"]]
     assert len(odometry) == len(kf) and len(closures) == len(commit_ts)
     width = args.kernel_width or float(
-        np.sqrt(chi2.ppf(config.get("closure_gnc_inlier_probability", 0.95), POSE_DOF))
+        np.sqrt(chi2.ppf(config["closure_gnc_inlier_probability"], POSE_DOF))
     )
     kernel = (
         gtsam.noiseModel.mEstimator.Huber
@@ -234,7 +229,10 @@ def main() -> None:
                 step = odometry[k - 1].between(odometry[k])
                 distance = float(np.linalg.norm(step.translation()))
                 turn = float(np.linalg.norm(gtsam.Rot3.Logmap(step.rotation())))
-                xy, z, yaw, tilt = odometry_variances(stated, distance, turn)
+                # solve::motion_variances: (xy, z, yaw, tilt) of one keyframe step
+                xy, z, yaw, tilt = (
+                    per_m * per_m * distance + per_rad * per_rad * turn for per_m, per_rad in stated
+                )
                 cov = to_gtsam_frame(
                     np.diag(np.maximum([tilt, tilt, yaw, xy, xy, z], MIN_VARIANCE)),
                     step.rotation().matrix(),
