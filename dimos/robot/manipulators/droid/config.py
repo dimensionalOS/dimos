@@ -55,6 +55,9 @@ DROID_GRIPPER_SWEEP_VOLUME = {
     "offset_half_open": (0.0, 0.0, 0.1301),
     "fingertip_depth": 0.1491,
 }
+# RoboLab's table top is at the robot base's height. The open pads end 19 mm past
+# grasp_frame, and the Robotiq's linkage carries them up to 14 mm further out as they close.
+DROID_GRASP_FLOOR = {"z": 0.0, "fingertip_reach": 0.033, "half_opening": 0.0425}
 # With panda_joint2 near zero the upper arm stands on the base's axis, and joints 1
 # and 3 turn about one line. In RoboLab joint 1 then does not hold its target: within
 # 0.05 rad of zero it ended over 0.05 rad off in 11 of 21 motions, against 9 of 331

@@ -23,7 +23,55 @@ from dimos.core.module import Module
 from dimos.manipulation.grasping.grasp_gen_spec import GraspGenSpec
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.manipulation_msgs.GraspCandidate import GraspCandidate
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.protocol.service.spec import BaseConfig
+
+# Least gap (metres) kept between the fingertips and the floor.
+_FLOOR_CLEARANCE = 0.005
+# A grasp whose approach points down less than this (the z of its unit vector) does
+# not come down onto the floor, and backing out of it would not lift the fingertips.
+_DOWNWARD = 0.3
+
+
+class GraspFloor(BaseConfig):
+    """The surface a robot stands on, and how far its gripper reaches towards it.
+
+    An object's cloud often shows only the object's top, so a grasp at the cloud's
+    mid-height can send the fingertips into the table. With this set, no grasp does.
+    """
+
+    # Height of the surface, metres, in the frame the grasps are proposed in.
+    z: float = 0.0
+    # How far past the tool tip the fingertips get while they close, metres.
+    fingertip_reach: float
+    # Half the gap between the open pads, metres: a tilted jaw puts one pad lower.
+    # The pads close along the tool tip's y axis.
+    half_opening: float = 0.0
+
+
+def _clear_of_floor(candidate: GraspCandidate, floor: GraspFloor) -> GraspCandidate:
+    """The grasp, moved back along its approach until its fingertips clear the floor.
+
+    A grasp that already clears it, or that does not come down onto it, is returned
+    as it is.
+    """
+    pose = candidate.pose
+    approach = pose.orientation.rotate_vector(Vector3(0.0, 0.0, 1.0))
+    if approach.z > -_DOWNWARD:
+        return candidate
+    jaw = pose.orientation.rotate_vector(Vector3(0.0, 1.0, 0.0))
+    lowest = pose.position.z + floor.fingertip_reach * approach.z - floor.half_opening * abs(jaw.z)
+    short = floor.z + _FLOOR_CLEARANCE - lowest
+    if short <= 0.0:
+        return candidate
+    back = short / -approach.z
+    position = Vector3(
+        pose.position.x - approach.x * back,
+        pose.position.y - approach.y * back,
+        pose.position.z - approach.z * back,
+    )
+    return GraspCandidate(Pose(position, pose.orientation), candidate.score)
 
 
 def _approach_angle(pose: Pose, approach: Vector3 | None) -> float:
@@ -45,8 +93,9 @@ class GraspGeneratorModule(Module, GraspGenSpec):
     """A grasp generator that also proposes grasps in a cone of approach directions.
 
     Subclasses implement ``propose_grasps`` and expose ``propose_grasps_for`` as
-    an RPC that calls ``_propose_for``. An agent calls ``propose_grasps_for`` on
-    each module directly, through the dimos Python API.
+    an RPC that calls ``_propose_for``. A subclass whose config has a ``floor``
+    (a ``GraspFloor``) gets its grasps kept clear of that floor. An agent calls
+    ``propose_grasps_for`` on each module directly, through the dimos Python API.
     """
 
     def _propose_for(
@@ -82,6 +131,9 @@ class GraspGeneratorModule(Module, GraspGenSpec):
         if len(cloud) == 0:
             raise ValueError("The object's cloud has no points")
         candidates = self.propose_grasps(cloud).candidates
+        floor: GraspFloor | None = getattr(self.config, "floor", None)
+        if floor is not None:
+            candidates = [_clear_of_floor(candidate, floor) for candidate in candidates]
         angles = [_approach_angle(c.pose, direction) for c in candidates]
         in_cone = [(c, a) for c, a in zip(candidates, angles, strict=True) if a <= max_angle_deg]
         best = sorted(in_cone, key=lambda pair: -pair[0].score)[:limit]

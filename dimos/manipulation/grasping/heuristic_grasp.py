@@ -24,7 +24,7 @@ from numpy.typing import NDArray
 
 from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
-from dimos.manipulation.grasping.grasp_generator_module import GraspGeneratorModule
+from dimos.manipulation.grasping.grasp_generator_module import GraspFloor, GraspGeneratorModule
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -47,6 +47,8 @@ class HeuristicGraspModuleConfig(ModuleConfig):
     fingertip_reach: float | None = None
     # The nearest part other than the fingers (the palm), behind the tool tip.
     palm_behind_tcp: float | None = None
+    # The surface the robot stands on; set, no grasp sends the fingertips into it.
+    floor: GraspFloor | None = None
 
 
 class HeuristicGraspModule(GraspGeneratorModule):
