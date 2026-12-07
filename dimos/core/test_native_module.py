@@ -39,7 +39,7 @@ from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
 from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
-from dimos.core.tf_module import TfModule, TfModuleConfig
+from dimos.core.tf_module import TfModule, TfModuleConfig, native_tf
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig
@@ -445,6 +445,7 @@ class StubTfConfig(NativeModuleConfig, TfModuleConfig):
     some_param: float = 1.5
 
 
+@native_tf
 class StubTfModule(NativeModule, TfModule):
     config: StubTfConfig
 
@@ -542,7 +543,11 @@ def Xform "camera" {
 
 def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
     pytest.importorskip("pxr")
-    from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
+    from dimos.hardware.hardware_module import (
+        HardwareModule,
+        HardwareModuleConfig,
+        native_hardware,
+    )
     from dimos.robot.assets.model import UsdModel
 
     class CameraConfig(NativeModuleConfig, HardwareModuleConfig):
@@ -550,9 +555,11 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
         usd: UsdModel = UsdModel.from_layer(_CAMERA_USD)
         some_param: float = 1.5
 
+    @native_hardware
     class Camera(NativeModule, HardwareModule):
         config: CameraConfig
 
+    @native_hardware
     class BackwardsCamera(HardwareModule, NativeModule):
         config: CameraConfig
 

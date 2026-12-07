@@ -17,11 +17,12 @@
 from collections import defaultdict
 from functools import cached_property
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, cast
 
 from pydantic import Field, model_validator
 
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.native_module import NativeModule, with_launch_section
 from dimos.core.stream import IO
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.tf.tf import TF
@@ -59,6 +60,24 @@ class TfModuleConfig(ModuleConfig):
                 f"tf_edges use undeclared tf roles {unknown} (declared: {sorted(roles)})"
             )
         return self
+
+
+_NativeTfClass = TypeVar("_NativeTfClass", bound=type[NativeModule])
+
+
+def native_tf(cls: _NativeTfClass) -> _NativeTfClass:
+    """A NativeModule that is a TfModule: its process gets its frames and edges in the launch line's tf section (Rust ``#[module(traits(tf))]``)."""
+    if not issubclass(cls, TfModule):
+        raise TypeError(f"@native_tf needs a TfModule, and {cls.__name__} is not one")
+    return with_launch_section(cls, "tf", _tf_section, TfModuleConfig.model_fields)
+
+
+def _tf_section(module: "TfModule") -> dict[str, Any]:
+    return {
+        "frames": module.tf_frames,
+        "edges": sorted(module.tf_edge_ids),
+        "skip_tf_checks": module.config.skip_tf_checks,
+    }
 
 
 class TfModule(Module):
