@@ -240,6 +240,7 @@ Every `GlobalConfig` field is a CLI flag: `--robot-ip`, `--simulation [mujoco|di
 | `dimos mcp list-tools / call / status / modules` | MCP tools (requires McpServer in blueprint) |
 | `dimos agent-send "<text>"` | Send text to the running agent via MCP (requires McpServer in blueprint) |
 | `dimos lcmspy / agentspy / humancli / top` | Debug/diagnostic tools |
+| `dimos profile [--seconds N] [--json FILE]` | Measure a `--dtop` run and suggest a `cpu_request` per module |
 | `dimos topic echo <topic> / send <topic> <expr>` | Topic pub/sub on the active transport |
 | `dimos rerun-bridge` | Launch Rerun visualization standalone |
 
