@@ -14,7 +14,7 @@
     dimos-local-planner.inputs.flake-utils.follows = "flake-utils";
     dimos-local-planner.inputs.crate2nix.follows = "crate2nix";
     # The dimos messages its messages! names, and what they include: one pin per file.
-    lcm-std_msgs-Bool = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/std_msgs/Bool.lcm"; flake = false; };
+    lcm-std_msgs-Bool = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/std_msgs/Bool.lcm"; flake = false; };
   };
 
   outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, dimos-local-planner, ... }@inputs:

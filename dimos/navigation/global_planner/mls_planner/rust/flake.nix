@@ -8,12 +8,12 @@
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
     # The dimos messages its messages! names, and what they include: one pin per file.
-    lcm-actionlib_msgs-GoalID = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/actionlib_msgs/GoalID.lcm"; flake = false; };
-    lcm-actionlib_msgs-GoalStatus = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/actionlib_msgs/GoalStatus.lcm"; flake = false; };
-    lcm-geometry_msgs-Point = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Point.lcm"; flake = false; };
-    lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/Pose.lcm"; flake = false; };
-    lcm-geometry_msgs-PoseStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/geometry_msgs/PoseStamped.lcm"; flake = false; };
-    lcm-nav_msgs-Path = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/nav_msgs/Path.lcm"; flake = false; };
+    lcm-actionlib_msgs-GoalID = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/actionlib_msgs/GoalID.lcm"; flake = false; };
+    lcm-actionlib_msgs-GoalStatus = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/actionlib_msgs/GoalStatus.lcm"; flake = false; };
+    lcm-geometry_msgs-Point = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/geometry_msgs/Point.lcm"; flake = false; };
+    lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/geometry_msgs/Pose.lcm"; flake = false; };
+    lcm-geometry_msgs-PoseStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/geometry_msgs/PoseStamped.lcm"; flake = false; };
+    lcm-nav_msgs-Path = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/nav_msgs/Path.lcm"; flake = false; };
   };
 
   outputs = { self, nix-filter, nixpkgs, flake-utils, crate2nix, ... }@inputs:
