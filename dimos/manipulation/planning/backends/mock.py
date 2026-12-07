@@ -44,7 +44,6 @@ from dimos.utils.transform_utils import pose_to_matrix
 # world origin.
 _ROBOT_RADIUS = 0.5
 _TRAJECTORY_STEPS = 10
-_MIN_DURATION = 0.01  # seconds
 
 
 class MockMotionBackend(MotionBackend):
@@ -152,17 +151,25 @@ class MockMotionBackend(MotionBackend):
         delta = space.delta(start_q, goal_q)
         # Constant speed: the slowest joint, at its scaled top speed, sets the duration.
         top_speeds = np.asarray(space.velocity_limits) * speed_scale
-        duration = max(float(np.max(np.abs(delta) / top_speeds)), _MIN_DURATION)
-        velocities = (delta / duration).tolist()
+        duration = float(np.max(np.abs(delta) / top_speeds))
         names = list(selection.joint_names)
-        points = [
-            TrajectoryPoint(
-                time_from_start=duration * step / _TRAJECTORY_STEPS,
-                positions=(start_q + delta * step / _TRAJECTORY_STEPS).tolist(),
-                velocities=velocities,
-            )
-            for step in range(_TRAJECTORY_STEPS + 1)
-        ]
+        if duration == 0.0:
+            # Already at the goal: one point, nothing moves.
+            points = [
+                TrajectoryPoint(
+                    time_from_start=0.0, positions=start_q.tolist(), velocities=[0.0] * len(names)
+                )
+            ]
+        else:
+            velocities = (delta / duration).tolist()
+            points = [
+                TrajectoryPoint(
+                    time_from_start=duration * step / _TRAJECTORY_STEPS,
+                    positions=(start_q + delta * step / _TRAJECTORY_STEPS).tolist(),
+                    velocities=velocities,
+                )
+                for step in range(_TRAJECTORY_STEPS + 1)
+            ]
         return GeneratedPlan(
             group_ids=selection.group_ids,
             trajectory=JointTrajectory(points=points, joint_names=names),
