@@ -21,16 +21,6 @@ that the dispatch removal had to preserve.
 
 import time
 
-from dimos_lcm.geometry_msgs import (
-    Point as LCMPoint,
-    Pose as LCMPose,
-    PoseWithCovariance as LCMPoseWithCovariance,
-    Quaternion as LCMQuaternion,
-    Twist as LCMTwist,
-    TwistWithCovariance as LCMTwistWithCovariance,
-    Vector3 as LCMVector3,
-)
-from dimos_lcm.sensor_msgs import JointState as LCMJointState, Joy as LCMJoy
 import numpy as np
 import pytest
 
@@ -48,6 +38,19 @@ from dimos.msgs.geometry_msgs.TwistWithCovarianceStamped import TwistWithCovaria
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.geometry_msgs.Point import Point as LCMPoint
+from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
+from dimos.msgs.raw.geometry_msgs.PoseWithCovariance import (
+    PoseWithCovariance as LCMPoseWithCovariance,
+)
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion as LCMQuaternion
+from dimos.msgs.raw.geometry_msgs.Twist import Twist as LCMTwist
+from dimos.msgs.raw.geometry_msgs.TwistWithCovariance import (
+    TwistWithCovariance as LCMTwistWithCovariance,
+)
+from dimos.msgs.raw.geometry_msgs.Vector3 import Vector3 as LCMVector3
+from dimos.msgs.raw.sensor_msgs.JointState import JointState as LCMJointState
+from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.Joy import Joy
 
