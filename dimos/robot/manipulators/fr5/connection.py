@@ -187,6 +187,7 @@ class FR5Connection(ConnectionModule):
         self._gripper_feedback = threading.Condition(self._hardware_lock)
         self._gripper_request: Float32 | None = None
         self._gripper_busy = False
+        self._gripper_estopped = False
         self._gripper_worker: threading.Thread | None = None
         # The opening last published, and when.
         self._jaw_sent: tuple[float, float] | None = None
@@ -245,8 +246,17 @@ class FR5Connection(ConnectionModule):
 
     def _on_tool_opening(self, opening: Float32) -> None:
         with self._gripper_feedback:
+            if self._gripper_estopped:
+                return
             self._gripper_request = opening
             self._gripper_feedback.notify_all()
+
+    @rpc
+    def set_gripper_estop(self, estopped: bool) -> None:
+        """Drop the gripper's work and take no more, or take commands again."""
+        with self._hardware_lock:
+            self._gripper_estopped = estopped
+            self._gripper_request = None
 
     def _gripper_loop(self) -> None:
         while not self._stop_reader.is_set():
@@ -270,6 +280,8 @@ class FR5Connection(ConnectionModule):
     def _check_gripper_ready(self) -> None:
         if not self._connected or self._stop_reader.is_set():
             raise RuntimeError("FR5 is stopped")
+        if self._gripper_estopped:
+            raise RuntimeError("emergency stop")
         if self._fault is not None:
             raise RuntimeError(self._fault)
         if time.monotonic() - self._measured_at > LINK_TIMEOUT_S:

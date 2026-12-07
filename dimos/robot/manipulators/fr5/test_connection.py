@@ -709,6 +709,38 @@ def test_safety_stop_during_activation_drops_the_pending_move(
     controller.assert_called_once_with(_IP, "ActGripper", 1, 0, read_timeout_s=15.0)
 
 
+def test_an_estop_during_activation_sends_the_gripper_nothing_more_until_it_is_cleared(
+    rig: Rig, mocker: MockerFixture
+) -> None:
+    rig.arm.config.gripper = True
+    rig.sdk.feedback.gripper_active = 0
+    reset_started, release = threading.Event(), threading.Event()
+
+    def rpc_stub(_ip: str, method: str, *args: object, **_kwargs: object) -> int:
+        if method == "ActGripper" and args == (1, 0):
+            reset_started.set()
+            assert release.wait(2)
+        return 0
+
+    controller = mocker.patch.object(connection, "_rpc", side_effect=rpc_stub)
+    rig.arm.start()
+    rig.openings.publish(Float32(data=1))
+    try:
+        assert reset_started.wait(1)
+        rig.arm.set_gripper_estop(True)
+        rig.openings.publish(Float32(data=0))
+    finally:
+        release.set()
+    wait_until(lambda: not rig.arm._gripper_busy, timeout=1)
+
+    controller.assert_called_once_with(_IP, "ActGripper", 1, 0, read_timeout_s=15.0)
+    assert "emergency stop" in (rig.arm.status().last_error or "")
+
+    rig.arm.set_gripper_estop(False)
+    rig.openings.publish(Float32(data=0))
+    wait_until(lambda: controller.call_count > 1, timeout=1)
+
+
 def test_a_latched_fault_holds_the_gripper_until_clear_errors(
     rig: Rig, mocker: MockerFixture
 ) -> None:

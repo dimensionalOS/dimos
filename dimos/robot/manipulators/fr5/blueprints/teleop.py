@@ -63,6 +63,10 @@ class FR5GripperMount(Spec, Protocol):
     def gripper_mount(self) -> tuple[str, float]: ...
 
 
+class FR5GripperStop(Spec, Protocol):
+    def set_gripper_estop(self, estopped: bool) -> None: ...
+
+
 class FR5TwistCoordinator(ArmTwistCoordinator):
     """End-effector twists in, from the keyboard; one FR5 named "arm" out,
     driven through ``FR5Connection`` by joint targets."""
@@ -71,6 +75,7 @@ class FR5TwistCoordinator(ArmTwistCoordinator):
     arm_joint_state: In[JointState]
     tool_opening: Out[Float32]
     _planner: FR5GripperMount | None = None
+    _gripper: FR5GripperStop | None = None
 
     @rpc
     def start(self) -> None:
@@ -94,6 +99,13 @@ class FR5TwistCoordinator(ArmTwistCoordinator):
             ]
         super().start()
         self.register_disposable(Disposable(self.gripper_command.subscribe(self._forward_gripper)))
+
+    @rpc
+    def set_estop(self, estopped: bool) -> bool:
+        stopped = super().set_estop(estopped)
+        if self._gripper is not None:
+            self._gripper.set_gripper_estop(estopped)
+        return stopped
 
     def _forward_gripper(self, opening: Float32) -> None:
         with self._hardware_lock:

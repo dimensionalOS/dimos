@@ -17,7 +17,7 @@ import math
 from pathlib import Path
 import sys
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -264,6 +264,7 @@ def test_keyboard_gripper_commands_are_forwarded_unless_estopped() -> None:
     coordinator.set_transport("gripper_command", Mock(subscribe=lambda cb, _: keys.subscribe(cb)))
     forwarded: list[Float32] = []
     coordinator.tool_opening.subscribe(forwarded.append)
+    coordinator._gripper = Mock()
     try:
         coordinator.start()
         keys.publish(Float32(data=1))
@@ -275,6 +276,10 @@ def test_keyboard_gripper_commands_are_forwarded_unless_estopped() -> None:
         coordinator.stop()
 
     assert [msg.data for msg in forwarded] == [1, 0]
+    assert coordinator._gripper.mock_calls == [
+        call.set_gripper_estop(True),
+        call.set_gripper_estop(False),
+    ]
 
 
 def test_without_a_gripper_the_arm_alone_is_driven_and_planned() -> None:
@@ -293,6 +298,7 @@ def test_the_coordinator_asks_the_planner_for_the_gripper() -> None:
     [coordinator] = [atom for atom in blueprint.blueprints if atom.module is FR5TwistCoordinator]
 
     assert resolve_module_refs(blueprint)[coordinator.name, "_planner"] == "fr5manipulationmodule"
+    assert resolve_module_refs(blueprint)[coordinator.name, "_gripper"] == "fr5connection"
 
 
 @pytest.mark.self_hosted
