@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dimos_module::nalgebra::{Matrix3, Matrix4, Point3, Rotation3, UnitQuaternion, Vector3};
+use dimos_module::nalgebra::{Matrix4, Quaternion, UnitQuaternion, Vector3};
 use dimos_usd::assets::{normpath, rename_assets, resolve_asset};
 use dimos_usd::layers::{self, FRAMES_API, FRAME_REL};
 use openusd::sdf::{self, Data};
@@ -465,13 +465,18 @@ pub(crate) fn matrix_of(matrix: &gf::Mat4d) -> Matrix4<f64> {
     Matrix4::from_row_slice(&matrix.0).transpose()
 }
 
-/// A transform's translation and rotation, its scale left out.
+/// A transform's translation and rotation, its scale and shear left out (USD's RemoveScaleShear).
 pub(crate) fn placement(transform: &Matrix4<f64>) -> (Vector3<f64>, UnitQuaternion<f64>) {
-    let linear: Matrix3<f64> = transform.fixed_view::<3, 3>(0, 0).into_owned();
-    let rotation = Rotation3::from_matrix(&linear);
-    // Where the origin lands is the translation.
-    let translation = transform.transform_point(&Point3::origin()).coords;
-    (translation, UnitQuaternion::from_rotation_matrix(&rotation))
+    // Column-major storage of a column-vector matrix is Gf's row-major row-vector layout.
+    let mut entries = [0.0; 16];
+    entries.copy_from_slice(transform.as_slice());
+    let rigid = gf::Mat4d(entries).remove_scale_shear();
+    let t = rigid.extract_translation();
+    let q = rigid.extract_rotation_quat();
+    (
+        Vector3::new(t.x, t.y, t.z),
+        UnitQuaternion::from_quaternion(Quaternion::new(q.w, q.x, q.y, q.z)),
+    )
 }
 
 /// An edge with its rotation as x, y, z, w, w >= 0 (else the first nonzero of x, y, z positive), as scipy's canonical quaternion.
@@ -618,4 +623,27 @@ fn frame_edges(
         edges.push((frame_path(&parent), frame_path(prim), local));
     }
     Ok(edges)
+}
+
+#[cfg(test)]
+mod tests {
+    use dimos_module::nalgebra::{Matrix4, UnitQuaternion, Vector3};
+
+    use super::placement;
+
+    #[test]
+    fn a_half_turn_with_scale_keeps_its_rotation_and_translation() {
+        for axis in [Vector3::x_axis(), Vector3::y_axis(), Vector3::z_axis()] {
+            let turn = UnitQuaternion::from_axis_angle(&axis, std::f64::consts::PI);
+            let translation = Vector3::new(1.0, -2.0, 3.0);
+            let scale = Matrix4::new_nonuniform_scaling(&Vector3::new(2.0, 3.0, 0.5));
+            let transform = Matrix4::new_translation(&translation) * turn.to_homogeneous() * scale;
+            let (got_translation, got_rotation) = placement(&transform);
+            assert!((got_translation - translation).norm() < 1e-12);
+            assert!(
+                got_rotation.angle_to(&turn) < 1e-9,
+                "{axis:?}: {got_rotation:?}"
+            );
+        }
+    }
 }

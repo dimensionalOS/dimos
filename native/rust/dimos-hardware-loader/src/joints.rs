@@ -17,11 +17,12 @@
 use std::collections::BTreeSet;
 
 use dimos_module::nalgebra::{Matrix4, Quaternion, UnitQuaternion, Vector3};
-use openusd::{gf, usd, vt};
+use openusd::{gf, sdf, usd};
 use openusd_schemas::geom::{XformOpKind, Xformable, XformableExt};
+use openusd_schemas::physics::{self, desc};
 
 use super::model::{frame_path, matrix_of, placement, prims, RIGID_BODY_API};
-use super::{error, failed, Result};
+use super::{failed, Result};
 
 /// Whether a joint has one position, and whether that is fixed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,32 +46,34 @@ pub(crate) struct Joint {
 
 /// Every joint of the stage, then a fixed joint for each nested body no joint holds.
 pub(crate) fn usd_joints(stage: &usd::Stage) -> Result<Vec<Joint>> {
-    let all = prims(stage)?;
     let mut links = Vec::new();
-    let mut joint_prims = Vec::new();
-    for prim in &all {
+    for prim in &prims(stage)? {
         if prim
             .has_api_schema(RIGID_BODY_API)
             .map_err(failed("reading a prim's schemas"))?
         {
             links.push(prim.clone());
         }
-        if prim
-            .is_a("PhysicsJoint")
-            .map_err(failed("reading a prim's type"))?
-        {
-            joint_prims.push(prim.clone());
-        }
     }
+    let options = physics::ParseOptions {
+        include: vec![sdf::Path::abs_root()],
+        ..Default::default()
+    };
+    let parsed = physics::parse(stage, &options).map_err(failed("reading the stage's joints"))?;
     let world = default_prim(stage)?;
     // Every name the layer already uses: a frame or joint this reader adds must not take one.
     let mut taken: BTreeSet<String> = links.iter().map(frame_path).collect();
-    for prim in &joint_prims {
-        taken.insert(frame_name(prim)?);
+    let mut joint_prims = Vec::new();
+    for joint in &parsed.joints {
+        let prim = stage
+            .prim(joint.path.clone())
+            .map_err(failed("reading a joint"))?;
+        taken.insert(frame_name(&prim)?);
+        joint_prims.push(prim);
     }
     let mut joints = Vec::new();
-    for prim in &joint_prims {
-        joints.extend(joints_of(prim, &mut taken, world.as_ref())?);
+    for (joint, prim) in parsed.joints.iter().zip(&joint_prims) {
+        joints.extend(joints_of(joint, prim, &mut taken, world.as_ref())?);
     }
     let nested = nested_fixed_joints(&links, &joints, &mut taken)?;
     joints.extend(nested);
@@ -117,42 +120,28 @@ fn unused_name(name: &str, taken: &mut BTreeSet<String>) -> String {
     chosen
 }
 
-/// The prim a joint's `relationship` (physics:body0 or physics:body1) names first, if it is there.
-fn joint_body(prim: &usd::Prim, relationship: &str) -> Result<Option<usd::Prim>> {
-    let targets = prim
-        .relationship(relationship)
-        .targets()
-        .map_err(failed("reading a joint's bodies"))?;
-    let Some(target) = targets.first() else {
-        return Ok(None);
-    };
-    let body = prim
-        .stage()
-        .prim(target.clone())
-        .map_err(failed("reading a joint's bodies"))?;
-    if !body
-        .is_valid()
-        .map_err(failed("reading a joint's bodies"))?
-    {
-        tracing::warn!(
-            "{} {relationship} points at {target}, which is absent",
-            prim.path()
-        );
-        return Ok(None);
-    }
-    Ok(Some(body))
+/// The prim a joint's body (body0 or body1, as UsdPhysics resolves its relationship) is, if any.
+fn joint_body(stage: &usd::Stage, body: Option<&sdf::Path>) -> Result<Option<usd::Prim>> {
+    body.map(|path| {
+        stage
+            .prim(path.clone())
+            .map_err(failed("reading a joint's bodies"))
+    })
+    .transpose()
 }
 
 /// One USD joint as joints whose frame is the child's: itself, plus a fixed joint off its anchor when a moving joint sits off the child's origin.
 fn joints_of(
+    joint: &desc::Joint,
     prim: &usd::Prim,
     taken: &mut BTreeSet<String>,
     world: Option<&usd::Prim>,
 ) -> Result<Vec<Joint>> {
     // UsdPhysics puts the joint at localPose0 in body0 and localPose1 in body1, so at rest child = parent_from_joint * inv(child_from_joint).
-    let named = joint_body(prim, "physics:body0")?;
+    let stage = prim.stage();
+    let named = joint_body(stage, joint.body0.as_ref())?;
     let parent = named.as_ref().or(world).map(frame_path);
-    let child_prim = joint_body(prim, "physics:body1")?;
+    let child_prim = joint_body(stage, joint.body1.as_ref())?;
     let (Some(parent), Some(child_prim)) = (parent, child_prim) else {
         tracing::warn!(
             "skipping joint {}: it does not name both bodies",
@@ -161,17 +150,16 @@ fn joints_of(
         return Ok(Vec::new());
     };
     let child = frame_path(&child_prim);
-    let type_name = prim.type_name().map_err(failed("reading a joint's type"))?;
-    // A plain PhysicsJoint is floating, or planar when locked out of its plane: neither has a single position.
-    let motion = match type_name.as_ref().map(|name| name.as_str()) {
-        Some("PhysicsRevoluteJoint" | "PhysicsPrismaticJoint") => Motion::Moving,
-        Some("PhysicsJoint") => Motion::Unposable,
+    // A plain PhysicsJoint (D6) is floating, or planar when locked out of its plane: neither has a single position.
+    let motion = match joint.kind {
+        desc::JointKind::Revolute { .. } | desc::JointKind::Prismatic { .. } => Motion::Moving,
+        desc::JointKind::D6 { .. } => Motion::Unposable,
         _ => Motion::Fixed,
     };
-    let rot0 = rotation_of(attribute(prim, "physics:localRot0")?, "physics:localRot0")?;
-    let rot1 = rotation_of(attribute(prim, "physics:localRot1")?, "physics:localRot1")?;
-    let pos0 = vector_of(attribute(prim, "physics:localPos0")?, "physics:localPos0")?;
-    let pos1 = vector_of(attribute(prim, "physics:localPos1")?, "physics:localPos1")?;
+    let rot0 = rotation_of(&joint.local_rot0);
+    let rot1 = rotation_of(&joint.local_rot1);
+    let pos0 = vector_of(&joint.local_pos0);
+    let pos1 = vector_of(&joint.local_pos1);
     let mut child_rotation = rot0 * rot1.inverse();
     let mut child_xyz = pos0 - child_rotation * pos1;
     if named.is_none() {
@@ -297,31 +285,12 @@ fn pose_in(prim: &usd::Prim, owner: Option<&usd::Prim>) -> Result<Matrix4<f64>> 
     Ok(matrix_of(&pose))
 }
 
-fn attribute(prim: &usd::Prim, name: &str) -> Result<Option<vt::Value>> {
-    prim.attribute(name)
-        .get::<vt::Value>()
-        .map_err(failed("reading a joint's pose"))
+fn rotation_of(q: &gf::Quatf) -> UnitQuaternion<f64> {
+    UnitQuaternion::from_quaternion(Quaternion::new(
+        q.w as f64, q.x as f64, q.y as f64, q.z as f64,
+    ))
 }
 
-// Unauthored is the identity, as in USD; any other type is an error, not a silent default.
-fn rotation_of(value: Option<vt::Value>, name: &str) -> Result<UnitQuaternion<f64>> {
-    let (w, x, y, z) = match value {
-        None => return Ok(UnitQuaternion::identity()),
-        Some(vt::Value::Quatf(q)) => (q.w as f64, q.x as f64, q.y as f64, q.z as f64),
-        Some(vt::Value::Quatd(q)) => (q.w, q.x, q.y, q.z),
-        Some(vt::Value::Quath(q)) => (q.w.to_f64(), q.x.to_f64(), q.y.to_f64(), q.z.to_f64()),
-        Some(other) => return Err(error(format!("{name} is {other:?}, not a quaternion"))),
-    };
-    Ok(UnitQuaternion::from_quaternion(Quaternion::new(w, x, y, z)))
-}
-
-// Unauthored is the origin, as in USD; any other type is an error, not a silent default.
-fn vector_of(value: Option<vt::Value>, name: &str) -> Result<Vector3<f64>> {
-    match value {
-        None => Ok(Vector3::zeros()),
-        Some(vt::Value::Vec3f(v)) => Ok(Vector3::new(v.x as f64, v.y as f64, v.z as f64)),
-        Some(vt::Value::Vec3d(v)) => Ok(Vector3::new(v.x, v.y, v.z)),
-        Some(vt::Value::Vec3h(v)) => Ok(Vector3::new(v.x.to_f64(), v.y.to_f64(), v.z.to_f64())),
-        Some(other) => Err(error(format!("{name} is {other:?}, not a 3-vector"))),
-    }
+fn vector_of(v: &gf::Vec3f) -> Vector3<f64> {
+    Vector3::new(v.x as f64, v.y as f64, v.z as f64)
 }
