@@ -184,8 +184,8 @@ provides:
     /active/launch:
       post:
         description: >-
-          Launch {blueprint} or {module} with all of its config {global, modules, secrets?} (the gateway saves none); 409 if
-          something runs
+          Launch {blueprint} or {module} with all of its config {global, modules, secrets?, choices?} (the gateway saves
+          none; choices: {<id>: <value>}, as `dimos run --choice <id>=<value>`); 409 if something runs
     /active/exec:
       post:
         summary: Run exactly `dimos run <args>` (args[0] is the blueprint or module)

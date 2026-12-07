@@ -367,14 +367,14 @@ def blueprint_modules(blueprint: Any, registry_names: dict[str, str]) -> list[di
     ]
 
 
-def solid_blueprint(blueprint: Any) -> Any:
+def solid_blueprint(blueprint: Any, picks: dict[str, str] | None = None) -> Any:
     """Resolve choices in the worker, where DimOS is installed."""
     # DimOS is optional in the gateway process.
     from dimos.core.coordination.blueprints import autoconnect
 
     composed = autoconnect(blueprint)
     # Before blueprint choices, autoconnect returned the concrete blueprint directly.
-    return composed.solidify() if hasattr(composed, "solidify") else composed
+    return composed.solidify(choices=picks or {}) if hasattr(composed, "solidify") else composed
 
 
 def blueprint_detail(name: str) -> dict[str, Any]:
@@ -544,15 +544,16 @@ def target_paths(schema: Any) -> dict[str, list[str]]:
     return paths
 
 
-def targets(name: str, global_values: dict[str, Any] | None = None) -> dict[str, Any]:
+def targets(name: str, request: dict[str, Any] | None = None) -> dict[str, Any]:
     from dimos.core.global_config import global_config
     from dimos.robot.get_all_blueprints import get_by_name
 
+    request = request or {}
     # Match pre-command CLI flags before imports choose simulation/replay modules.
     global_config.update(
-        **{key: value for key, value in (global_values or {}).items() if value is not None}
+        **{key: value for key, value in (request.get("global") or {}).items() if value is not None}
     )
-    return target_paths(parser_schema(solid_blueprint(get_by_name(name))))
+    return target_paths(parser_schema(solid_blueprint(get_by_name(name), request.get("choices"))))
 
 
 def module_args(module: Any, values: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:

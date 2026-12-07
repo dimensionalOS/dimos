@@ -411,9 +411,14 @@ class JobLog(JobStatus):
 
 
 LaunchConfigShown = TypedDict(
-    "LaunchConfigShown", {"global": dict[str, Any], "modules": dict[str, dict[str, Any]]}
+    "LaunchConfigShown",
+    {
+        "global": dict[str, Any],
+        "modules": dict[str, dict[str, Any]],
+        "choices": NotRequired[dict[str, str]],
+    },
 )
-"""A launch's config, with secret values shown as •••."""
+"""A launch's config, with secret values shown as •••, and its ChoiceAtom picks."""
 with_config(CONFIG)(LaunchConfigShown)
 
 
