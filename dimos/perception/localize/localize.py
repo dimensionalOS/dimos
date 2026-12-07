@@ -162,7 +162,9 @@ def _lift(
 ) -> list[Detection3DPC]:
     """Lift a frame's detections through its camera's geometry and gate them."""
     transform = rig.world_to_optical(detections.ts, detections.image.frame_id)
-    lifted = rig.lift(detections, transform) if transform is not None else None
+    lifted = (
+        rig.lift(detections, transform, params.mask_erode_max_px) if transform is not None else None
+    )
     if transform is None or lifted is None:
         return []
     camera = (-transform).translation.to_numpy()

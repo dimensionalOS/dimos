@@ -685,3 +685,47 @@ def test_thin_mask_depth_lift() -> None:
     lifted = Detection3DPC.from_depth(det_pliers, depth, info, Transform.identity())
     assert lifted is not None
     assert len(lifted.pointcloud) >= 300
+
+
+def test_the_cap_on_mask_erosion_keeps_a_large_masks_edge() -> None:
+    from dimos.msgs.geometry_msgs.Transform import Transform
+    from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+    from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+    from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
+    from dimos.perception.detection.type.detection3d.pointcloud import Detection3DPC
+
+    img = Image.from_numpy(
+        np.zeros((100, 100, 3), dtype=np.uint8), format=ImageFormat.RGB, frame_id="cam", ts=1.0
+    )
+    mask = np.zeros((100, 100), dtype=np.uint8)
+    mask[10:90, 10:90] = 255  # 80 px square: eroding by its size takes 4 px off each side
+    det = Detection2DSeg(
+        bbox=(10.0, 10.0, 90.0, 90.0),
+        track_id=1,
+        class_id=1,
+        confidence=0.4,
+        name="box",
+        ts=1.0,
+        image=img,
+        mask=mask,
+    )
+    depth = Image.from_numpy(
+        np.full((100, 100), 1000, dtype=np.uint16),
+        format=ImageFormat.DEPTH16,
+        frame_id="cam",
+        ts=1.0,
+    )
+    info = CameraInfo(height=100, width=100, K=[100.0, 0.0, 50.0, 0.0, 100.0, 50.0, 0.0, 0.0, 1.0])
+
+    def width(max_erode_px: float | None) -> float:
+        lifted = Detection3DPC.from_depth(
+            det, depth, info, Transform.identity(), filters=[], max_erode_px=max_erode_px
+        )
+        assert lifted is not None
+        x = np.asarray(lifted.pointcloud.pointcloud.points)[:, 0]
+        return float(x.max() - x.min())
+
+    # One pixel is 0.01 m at this range: capped, 1 px comes off each side; by the
+    # mask's size, 4 px.
+    assert width(1.0) == pytest.approx(0.77, abs=0.005)
+    assert width(None) == pytest.approx(0.71, abs=0.005)

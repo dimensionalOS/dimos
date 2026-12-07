@@ -36,6 +36,8 @@ from dimos.msgs.std_msgs.Header import Header
 # Least gap (metres) kept between the fingertips and what the object stands on,
 # and between the palm and the object's top.
 _CLEARANCE = 0.005
+# How far under an object's highest points still counts as its top, metres.
+_TOP_BAND = 0.01
 
 
 class HeuristicGraspModuleConfig(ModuleConfig):
@@ -78,12 +80,12 @@ class HeuristicGraspModule(GraspGeneratorModule):
         if not np.all(np.isfinite(points)):
             raise ValueError("object pointcloud XYZ values must be finite floats in metres")
 
-        xy = points[:, :2]
-        center_xy = np.median(xy, axis=0)
+        yaw = self._narrow_axis_yaw(points[:, :2])
+        center_xy, _ = self._footprint(points, yaw)
         low_z, high_z = np.quantile(points[:, 2], [0.05, 0.95])
         pose = Pose(
             Vector3(float(center_xy[0]), float(center_xy[1]), self._tip_height(low_z, high_z)),
-            Quaternion.from_euler(Vector3(-math.pi, 0.0, self._narrow_axis_yaw(xy))),
+            Quaternion.from_euler(Vector3(-math.pi, 0.0, yaw)),
         )
         return GraspCandidateArray(
             Header(float(object_pointcloud.ts), object_pointcloud.frame_id),
@@ -120,7 +122,8 @@ class HeuristicGraspModule(GraspGeneratorModule):
         the pads close on. A ``warning`` says when that is too wide for the gripper.
         """
         proposed = self._propose_for(cloud, approach, max_angle_deg, limit)
-        width = self._width_between_pads(cloud.points_f32()[:, :2])
+        points = cloud.points_f32()
+        _, width = self._footprint(points, self._narrow_axis_yaw(points[:, :2]))
         proposed["object_width"] = round(width, 3)
         opening = self.config.max_opening
         if opening is not None and width > opening - _CLEARANCE:
@@ -132,12 +135,35 @@ class HeuristicGraspModule(GraspGeneratorModule):
             )
         return proposed
 
-    def _width_between_pads(self, xy: NDArray[np.float32]) -> float:
-        """How far the points reach along the line the pads close on, metres."""
-        closing = self._narrow_axis_yaw(xy) + math.pi / 2.0
-        along = (xy - np.median(xy, axis=0)) @ np.asarray([math.cos(closing), math.sin(closing)])
-        low, high = np.quantile(along, [0.02, 0.98])
-        return float(high - low)
+    @staticmethod
+    def _footprint(points: NDArray[np.float32], yaw: float) -> tuple[NDArray[np.float64], float]:
+        """Where a straight-down grasp at this yaw goes: its centre (x, y), and how
+        far the object reaches along the line the pads close on, metres.
+
+        A camera sees the side of an object that faces it and, from above, its
+        top. The side's points all lie on one face, in front of the object's
+        middle, so their middle is not the object's. The pads come down either
+        side of the top, so along the line they close on the centre is the middle
+        of the top; along the other it is the middle of everything seen. The reach
+        is the wider of the top's and the whole cloud's.
+
+        Args:
+            points: The object's points (x, y, z), z up, metres.
+            yaw: The grasp's yaw, rad: the pads close along the line at yaw + pi/2.
+        """
+        closing = np.asarray([-math.sin(yaw), math.cos(yaw)])
+        lengthwise = np.asarray([math.cos(yaw), math.sin(yaw)])
+
+        def span(xy: NDArray[np.float32], axis: NDArray[np.float64]) -> tuple[float, float]:
+            low, high = np.quantile(xy @ axis, [0.02, 0.98])
+            return float(low), float(high)
+
+        xy = points[:, :2]
+        heights = points[:, 2]
+        top = xy[heights >= float(np.quantile(heights, 0.98)) - _TOP_BAND]
+        across, whole, along = span(top, closing), span(xy, closing), span(xy, lengthwise)
+        center = sum(across) / 2.0 * closing + sum(along) / 2.0 * lengthwise
+        return center, max(across[1] - across[0], whole[1] - whole[0])
 
     def _tip_height(self, low_z: float, high_z: float) -> float:
         """Tool tip height (metres) that puts the closed pads at the object's mid-height.

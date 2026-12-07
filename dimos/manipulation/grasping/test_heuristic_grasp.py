@@ -60,8 +60,8 @@ def test_heuristic_grasp_proposes_centered_top_down_pose(module: HeuristicGraspM
     assert proposals.header.frame_id == "world"
     assert proposals.header.timestamp == pytest.approx(1.0)
     pose = proposals.candidates[0].pose
-    assert pose.position.x == pytest.approx(0.0)
-    assert pose.position.y == pytest.approx(0.0)
+    assert pose.position.x == pytest.approx(0.0, abs=1e-6)
+    assert pose.position.y == pytest.approx(0.0, abs=1e-6)
     assert pose.position.z == pytest.approx(0.15)
     approach = pose.orientation.rotate_vector(Vector3(0.0, 0.0, 1.0))
     assert approach.z == pytest.approx(-1.0)
@@ -200,3 +200,46 @@ def test_a_grasp_says_how_wide_the_object_is_between_the_pads() -> None:
     assert "0.085 m" in too_wide["warning"]
     # The grasp is still given: the cloud may show more than the object.
     assert len(too_wide["grasps"]) == 1
+
+
+def _box_seen_from_one_side(thickness: float = 0.06) -> np.ndarray:
+    """A standing box 0.16 m long, ``thickness`` deep and 0.20 m tall, as a camera in
+    front of it and above sees it: the face at y = 0 and the top, which reaches back
+    to y = -thickness."""
+    xs = np.linspace(-0.08, 0.08, 33)
+    face = np.asarray([[x, 0.0, z] for x in xs for z in np.linspace(0.0, 0.20, 41)])
+    top = np.asarray([[x, y, 0.20] for x in xs for y in np.linspace(-thickness, 0.0, 7)])
+    return np.vstack([face, top])
+
+
+def test_a_grasp_on_a_box_seen_from_one_side_is_centred_on_its_top(
+    module: HeuristicGraspModule,
+) -> None:
+    points = _box_seen_from_one_side()
+
+    pose = module.propose_grasps(_cloud(points)).candidates[0].pose
+    proposed = module.propose_grasps_for(_cloud(points))
+
+    # Most points are on the face at y = 0; the box's middle is 0.03 m behind it.
+    assert pose.position.y == pytest.approx(-0.03, abs=0.003)
+    assert pose.position.x == pytest.approx(0.0, abs=0.003)
+    assert proposed["object_width"] == pytest.approx(0.06, abs=0.005)
+
+
+def test_a_top_that_slopes_does_not_move_the_grasp_along_the_object(
+    module: HeuristicGraspModule,
+) -> None:
+    # A ridge 0.20 m long and 0.04 m wide that rises from 0.05 m to 0.15 m along x:
+    # only its high end is within reach of the top.
+    points = np.asarray(
+        [
+            [x, y, 0.10 + 0.5 * x]
+            for x in np.linspace(-0.10, 0.10, 41)
+            for y in np.linspace(-0.02, 0.02, 9)
+        ]
+    )
+
+    pose = module.propose_grasps(_cloud(points)).candidates[0].pose
+
+    assert pose.position.x == pytest.approx(0.0, abs=0.003)
+    assert pose.position.y == pytest.approx(0.0, abs=0.003)

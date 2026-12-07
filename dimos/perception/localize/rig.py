@@ -300,16 +300,25 @@ class Rig:
         return merged
 
     def lift(
-        self, detections: ImageDetections2D[Any], transform: Transform
+        self,
+        detections: ImageDetections2D[Any],
+        transform: Transform,
+        max_erode_px: float | None = None,
     ) -> ImageDetections3DPC | None:
-        """A frame's detections as world clouds, through its camera's depth or the lidar."""
+        """A frame's detections as world clouds, through its camera's depth or the lidar.
+
+        ``max_erode_px`` caps how far a mask is eroded before its depth pixels are
+        lifted; the lidar path does not erode.
+        """
         frame = detections.image.frame_id
         camera = self.cameras[frame]
         if camera.depth is not None:
             depth = self.depth_at(detections.ts, frame)
             if depth is None:
                 return None
-            return ImageDetections3DPC.from_depth(detections, depth, camera.info, transform)
+            return ImageDetections3DPC.from_depth(
+                detections, depth, camera.info, transform, max_erode_px=max_erode_px
+            )
         cloud = self.lidar_map()
         if cloud is None:
             return None

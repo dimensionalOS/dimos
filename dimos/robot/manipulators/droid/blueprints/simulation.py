@@ -55,6 +55,11 @@ from dimos.simulation.robolab.robolab_connection import RoboLabConnection
 from dimos.simulation.robolab.robolab_sim_module import RoboLabSimModule
 from dimos.visualization.rerun.bridge import RerunBridgeModule
 
+# RoboLab's camera looks down at about 25 degrees from a metre away, so the top of a
+# tall object is some 20 pixels deep: eroding its mask by more than this cuts the
+# far half of the top away, and a grasp is then placed on the side facing the camera.
+_MASK_ERODE_MAX_PX = 3.0
+
 
 class DroidCoordinator(ControlCoordinator):
     """Joint targets out to RoboLab's DROID robot named "arm", and its joints in,
@@ -130,7 +135,10 @@ droid_robolab_sim = autoconnect(
     ),
     RoboLabSimModule.blueprint(),
     # RoboLab's camera is fixed, so every sighting comes from one view.
-    ManipulationLocalize.blueprint(world_frame="world", params=LocalizeParams(min_views=1)),
+    ManipulationLocalize.blueprint(
+        world_frame="world",
+        params=LocalizeParams(min_views=1, mask_erode_max_px=_MASK_ERODE_MAX_PX),
+    ),
     droid_coordinator(),
     RerunBridgeModule.blueprint(),
 )
