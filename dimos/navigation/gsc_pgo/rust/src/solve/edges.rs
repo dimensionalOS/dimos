@@ -89,31 +89,6 @@ impl Edge {
         });
         e
     }
-    /// This edge with its rotation covariance times `rotation` and translation times `translation` (S C S, S = diag of sqrts).
-    pub fn with_covariance_blocks_scaled(&self, rotation: f64, translation: f64) -> Edge {
-        let s: [f64; 6] = std::array::from_fn(|k| {
-            if k < 3 {
-                rotation.sqrt()
-            } else {
-                translation.sqrt()
-            }
-        });
-        let mut e = *self;
-        e.variances = std::array::from_fn(|k| self.variances[k] * s[k] * s[k]);
-        e.noise = self.noise.map(|noise| {
-            let covariance = std::array::from_fn(|i| {
-                std::array::from_fn(|j| noise.covariance[i][j] * s[i] * s[j])
-            });
-            // S C S = (S^-1 U^T U S^-1)^-1: the whitening's columns divided by S
-            Noise {
-                covariance,
-                whitening: std::array::from_fn(|i| {
-                    std::array::from_fn(|j| noise.whitening[i][j] / s[j])
-                }),
-            }
-        });
-        e
-    }
     /// Its whitened squared residual r.
     pub(crate) fn whitened_square(&self, r: &[f64; 6]) -> f64 {
         match &self.noise {
