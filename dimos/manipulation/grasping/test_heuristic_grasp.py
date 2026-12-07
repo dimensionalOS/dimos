@@ -88,19 +88,52 @@ def test_heuristic_grasp_aligns_jaw_axis_with_narrow_axis(module: HeuristicGrasp
     assert jaw_axis.z == pytest.approx(0.0, abs=1e-6)
 
 
-def test_heuristic_grasp_canonicalizes_pca_eigenvector_sign(
-    module: HeuristicGraspModule, monkeypatch: pytest.MonkeyPatch
+def _box_seen_corner_on(length: float, depth: float, height: float, yaw: float) -> np.ndarray:
+    """A standing box turned ``yaw`` about z, as a camera above one of its corners
+    sees it: two side faces and the top. The side faces hold most of the points."""
+    xs = np.linspace(-length / 2, length / 2, 41)
+    ys = np.linspace(-depth / 2, depth / 2, 29)
+    zs = np.linspace(0.0, height, 41)
+    long_face = [[x, -depth / 2, z] for x in xs for z in zs]
+    short_face = [[-length / 2, y, z] for y in ys for z in zs]
+    top = [[x, y, height] for x in xs[::3] for y in ys[::3]]
+    points = np.asarray(long_face + short_face + top)
+    turn = np.asarray([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
+    points[:, :2] = points[:, :2] @ turn.T
+    return points
+
+
+@pytest.mark.parametrize("yaw_deg", [0.0, 30.0, 75.0, 140.0])
+@pytest.mark.parametrize("size", [(0.16, 0.06, 0.21), (0.10, 0.07, 0.15)])
+def test_the_pads_close_across_the_narrow_side_of_a_box_seen_corner_on(
+    module: HeuristicGraspModule, size: tuple[float, float, float], yaw_deg: float
 ) -> None:
-    values = np.asarray([1.0, 4.0])
-    same_axis = np.asarray([[1.0, 0.0], [0.0, 1.0]])
-    opposite_axis = np.asarray([[-1.0, 0.0], [0.0, 1.0]])
+    yaw = math.radians(yaw_deg)
+    points = _box_seen_corner_on(*size, yaw)
 
-    monkeypatch.setattr(np.linalg, "eigh", lambda _: (values, same_axis))
-    positive_yaw = module._narrow_axis_yaw(np.zeros((3, 2), dtype=np.float32))
-    monkeypatch.setattr(np.linalg, "eigh", lambda _: (values, opposite_axis))
-    negative_yaw = module._narrow_axis_yaw(np.zeros((3, 2), dtype=np.float32))
+    pose = module.propose_grasps(_cloud(points)).candidates[0].pose
+    proposed = module.propose_grasps_for(_cloud(points))
 
-    assert negative_yaw == pytest.approx(positive_yaw)
+    jaw = pose.orientation.rotate_vector(Vector3(0.0, 1.0, 0.0))
+    narrow_side = (-math.sin(yaw), math.cos(yaw))
+    off_line = math.degrees(
+        math.acos(min(1.0, abs(jaw.x * narrow_side[0] + jaw.y * narrow_side[1])))
+    )
+    assert off_line < 3.0
+    assert proposed["object_width"] == pytest.approx(size[1], abs=0.006)
+    assert pose.position.x == pytest.approx(0.0, abs=0.004)
+    assert pose.position.y == pytest.approx(0.0, abs=0.004)
+
+
+def test_a_round_object_keeps_yaw_zero(module: HeuristicGraspModule) -> None:
+    angles = np.linspace(0.0, 2.0 * math.pi, 200, endpoint=False)
+    rim = [[0.03 * math.cos(a), 0.03 * math.sin(a), z] for a in angles for z in (0.0, 0.05, 0.10)]
+    top = [[r * math.cos(a), r * math.sin(a), 0.10] for a in angles[::4] for r in (0.01, 0.02)]
+
+    pose = module.propose_grasps(_cloud(np.asarray(rim + top))).candidates[0].pose
+
+    jaw = pose.orientation.rotate_vector(Vector3(0.0, 1.0, 0.0))
+    assert abs(jaw.y) == pytest.approx(1.0, abs=1e-6)
 
 
 @pytest.mark.parametrize(

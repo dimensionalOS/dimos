@@ -38,6 +38,10 @@ from dimos.msgs.std_msgs.Header import Header
 _CLEARANCE = 0.005
 # How far under an object's highest points still counts as its top, metres.
 _TOP_BAND = 0.01
+# The cell of the floor patch an object covers, metres.
+_FOOTPRINT_CELL = 0.004
+# One length is clearly less than another under this share of it.
+_CLEARLY = 0.95
 
 
 class HeuristicGraspModuleConfig(ModuleConfig):
@@ -189,12 +193,27 @@ class HeuristicGraspModule(GraspGeneratorModule):
 
     @staticmethod
     def _narrow_axis_yaw(xy: NDArray[np.float32]) -> float:
-        centered = xy - np.mean(xy, axis=0)
-        covariance = centered.T @ centered
-        values, vectors = np.linalg.eigh(covariance)
-        if values[1] <= 0.0 or np.isclose(values[0], values[1], rtol=0.05):
-            return 0.0
-        narrow_axis = vectors[:, 0]
-        yaw = math.atan2(float(narrow_axis[1]), float(narrow_axis[0])) - math.pi / 2.0
+        """The yaw (rad) at which the pads close across the object's narrower side.
+
+        Seen from above, the object covers a patch of the floor. The patch's sides
+        are those of the smallest rectangle that holds it, and the pads close along
+        the shorter one. Each cell of the patch counts once, however many points
+        fall in it: a side face of a tall object puts most of the cloud's points on
+        one edge of the patch, and would otherwise pull the rectangle round.
+        """
+        cells = np.unique(np.floor(xy / _FOOTPRINT_CELL).astype(np.int64), axis=0) * _FOOTPRINT_CELL
+        best_area, best_yaw = math.inf, 0.0
+        for degrees in range(90):
+            turn = math.radians(degrees)
+            along = cells @ np.asarray([math.cos(turn), math.sin(turn)])
+            across = cells @ np.asarray([-math.sin(turn), math.cos(turn)])
+            length = float(np.subtract(*np.quantile(along, [0.99, 0.01])))
+            width = float(np.subtract(*np.quantile(across, [0.99, 0.01])))
+            # A rectangle must be clearly smaller to replace one found at a smaller
+            # turn, and clearly longer across than along to turn the pads a quarter
+            # more: a round object keeps yaw 0.
+            if length * width < _CLEARLY * best_area:
+                best_area = length * width
+                best_yaw = turn + math.pi / 2.0 if length < _CLEARLY * width else turn
         # A parallel-jaw grasp is unchanged by a 180-degree wrist rotation.
-        return (yaw + math.pi / 2.0) % math.pi - math.pi / 2.0
+        return (best_yaw + math.pi / 2.0) % math.pi - math.pi / 2.0
