@@ -269,26 +269,8 @@ def test_the_catalog_lists_choices_and_every_options_modules(tree: dict[str, Any
     ]
 
 
-def test_the_go2_example_matches_its_labelled_tree_and_files() -> None:
-    found = choices.labelled_tree("go2-dds-choices")
-    jsonschema.validate(found, SCHEMA)
-    navigation = found["choices"][0]
-    assert (navigation["label"], navigation["display"], navigation["default"]) == (
-        "Include navigate-to-location",
-        "checkbox",
-        "on",
-    )
-    assert [choice["id"] for choice in choices.every_choice(found["choices"])] == [
-        "navigation",
-        "odometry",
-    ]
-    regenerate = "python -m experimental.gateway.choices go2-dds-choices experimental/gateway/choice_atoms_example.json (and .yaml)"
-    assert json.loads((GATEWAY / "choice_atoms_example.json").read_text()) == found, regenerate
-    assert (GATEWAY / "choice_atoms_example.yaml").read_text() == choices.to_yaml(found), regenerate
-
-
 def fake_introspection(state: State, monkeypatch: pytest.MonkeyPatch, asked: list[Any]) -> None:
-    tree = choices.describe("go2-dds-choices", ROBOT)
+    tree = choices.describe("robot", ROBOT)
 
     async def introspected(args: list[str], stdin: Any = None, source: Any = None) -> Any:
         asked.append((args, stdin))
@@ -301,7 +283,7 @@ def fake_introspection(state: State, monkeypatch: pytest.MonkeyPatch, asked: lis
         except choices.ChoicesError as error:
             return {"refused": str(error)}
 
-    state.listed = [{"name": "go2-dds-choices", "kind": "builtin"}]
+    state.listed = [{"name": "robot", "kind": "builtin"}]
     monkeypatch.setattr(state, "introspected", introspected)
 
 
@@ -309,13 +291,13 @@ def test_the_choices_endpoint_serves_the_labelled_tree_as_json_or_yaml(
     client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_introspection(state, monkeypatch, [])
-    found = client.get("/catalog/blueprints/go2-dds-choices/choices")
+    found = client.get("/catalog/blueprints/robot/choices")
     assert found.status_code == 200, found.text
-    assert found.json()["choices"][0]["label"] == "Include navigate-to-location"
-    written = client.get("/catalog/blueprints/go2-dds-choices/choices?format=yaml")
+    assert found.json()["choices"][0]["id"] == "navigation"
+    written = client.get("/catalog/blueprints/robot/choices?format=yaml")
     assert written.headers["content-type"].startswith("application/yaml")
     assert yaml.safe_load(written.text) == found.json()
-    assert client.get("/catalog/blueprints/go2-dds-choices/choices?format=xml").status_code == 400
+    assert client.get("/catalog/blueprints/robot/choices?format=xml").status_code == 400
 
 
 def test_the_graph_endpoint_resolves_picks_or_shows_every_option(
@@ -323,14 +305,14 @@ def test_the_graph_endpoint_resolves_picks_or_shows_every_option(
 ) -> None:
     asked: list[Any] = []
     fake_introspection(state, monkeypatch, asked)
-    url = "/catalog/blueprints/go2-dds-choices/graph"
+    url = "/catalog/blueprints/robot/graph"
     default = client.get(url).json()
     assert default["picks"] == {"navigation": "on", "odometry": "lio"}
     off = client.get(f"{url}?choice=navigation=off")
     assert off.status_code == 200, off.text
     assert names(off.json()) == ["driver", "keyboard"]
     assert asked[-1] == (
-        ["graph", "go2-dds-choices"],
+        ["graph", "robot"],
         {"picks": {"navigation": "off"}, "all": False},
     )
     everything = client.get(f"{url}?all=true").json()

@@ -77,7 +77,6 @@ all_blueprints = {
     "dual-openyam-quest-collection": "dimos.robot.manipulators.dual_openyam.blueprints.learning_collection:dual_openyam_quest_collection",
     "dual-xarm6-planner-coordinator": "dimos.robot.manipulators.xarm.blueprints.basic:dual_xarm6_planner_coordinator",
     "go2-dds": "dimos.robot.unitree.go2.dds.blueprints:go2_dds",
-    "go2-dds-choices": "dimos.robot.unitree.go2.dds.choices_blueprints:go2_dds_choices",
     "go2-dds-mid360": "dimos.robot.unitree.go2.dds.blueprints:go2_dds_mid360",
     "go2-localize": "dimos.robot.unitree.go2.blueprints.smart.go2_localize:go2_localize",
     "go2-nav": "dimos.robot.unitree.go2.dds.blueprints:go2_nav",
