@@ -232,6 +232,28 @@ def test_an_arm_stopped_close_to_the_trajectory_end_has_arrived(module_factory) 
     assert module._wait_for_arrival(done) == done
 
 
+def test_set_gripper_position_waits_for_the_gripper_and_says_where_it_stopped(
+    module_factory,
+) -> None:
+    module = module_factory()
+    _set_groups(module, _model())
+    module.config.gripper_tasks = {"tool": "arm_gripper"}
+    module.config.gripper_settle_timeout = 2.0
+    module.config.gripper_settle_poll = 0.01
+    # The fingers close from open and stop on an object, 23% open.
+    readings = iter([1.0, 0.8, 0.5, 0.3])
+
+    def invoke(task: str, method: str, args: dict[str, object]) -> object:
+        return True if method == "set_normalized" else [next(readings, 0.23)]
+
+    module._control_coordinator.task_invoke.side_effect = invoke
+
+    result = module.set_gripper_position(0.0, "tool")
+
+    assert result.succeeded
+    assert result.message == "Gripper set to 0% open; it stopped 23% open"
+
+
 def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factory) -> None:
     module = module_factory()
     model = make_openyam_model_config()

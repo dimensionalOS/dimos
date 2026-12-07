@@ -113,6 +113,10 @@ droid_robolab_sim = autoconnect(
         # An arm stopped short of its target is held there (RoboLabConnection), and
         # RoboLab then sends the same reading again and again.
         arrival_stall_s=5.0,
+        # The gripper takes about half a second of sim time to close, and Isaac can take
+        # a few hundred ms of wall time for a step: read it slower than Isaac steps.
+        gripper_settle_timeout=15.0,
+        gripper_settle_poll=0.4,
     ),
     # Grasps from an object's point cloud, e.g. ManipulationLocalize.get_pointcloud.
     HeuristicGraspModule.blueprint(palm_behind_tcp=DROID_PALM_BEHIND_TCP),
