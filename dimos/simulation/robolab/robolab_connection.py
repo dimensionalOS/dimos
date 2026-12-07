@@ -22,12 +22,13 @@ joints are RoboLab's seven Panda joints, then the Robotiq ``finger_joint`` in ra
 
 from __future__ import annotations
 
+from collections import deque
 import threading
 import time
 from typing import Any
 
 import numpy as np
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from reactivex.disposable import Disposable
 from typing_extensions import Self
 import zenoh
@@ -64,6 +65,14 @@ logger = setup_logger()
 
 # RoboLab starts Isaac and loads the task before its first state: minutes on a cold cache.
 _FIRST_STATE_TIMEOUT_S = 600.0
+# RoboLab steps at 15 Hz; used until two states give the step it really takes.
+_SIM_STEP_S = 1.0 / 15.0
+# A target sent on one state drives the step after next: RoboLab has by then taken its
+# target for the step it is about to run.
+_LOOKAHEAD_STEPS = 2
+# Targets further apart than this on the wall clock were not one motion: the pause
+# between them is not played back.
+_MAX_TARGET_GAP_S = 0.1
 
 
 class RoboLabConnectionConfig(ConnectionConfig):
@@ -76,6 +85,10 @@ class RoboLabConnectionConfig(ConnectionConfig):
             gives "arm/panda_joint1".
         deadman_timeout_s: Longer than a real arm's: Isaac can hold the machine
             for a while, and a halt here only aims the arm at where it is.
+        playback_speed: How fast targets play back on RoboLab's clock: 1.0 moves
+            the arm as fast in sim time as the targets came in on the wall clock.
+            None sends each target at once, so a sim slower than the wall clock
+            squeezes a motion into fewer steps and the arm moves faster than planned.
     """
 
     address: str = DEFAULT_ENDPOINT
@@ -83,6 +96,7 @@ class RoboLabConnectionConfig(ConnectionConfig):
     source: str = "arm"
     joint_commands: dict[str, tuple[Interface, ...]] = {}
     deadman_timeout_s: float = 1.0
+    playback_speed: float | None = Field(default=1.0, gt=0.0)
 
     @model_validator(mode="after")
     def _droid_joints(self) -> Self:
@@ -101,8 +115,11 @@ class RoboLabConnection(ConnectionModule):
 
     Joint targets come in on ``position_command``: the seven Panda joints in rad
     and ``finger_joint`` in rad, 0 open and pi/4 closed. A joint left out keeps
-    its last target, and a target RoboLab already has is not sent again: it steps
-    toward the latest one at 15 Hz. ``joint_state`` goes out once for each state
+    its last target, and a target RoboLab already has is not sent again. RoboLab
+    steps toward the latest target it has at 15 Hz of its own clock, which runs
+    slower than the wall clock; so the targets of one motion wait here and go out
+    on RoboLab's clock (``config.playback_speed``), and the arm follows the motion
+    at the speed it was planned at. ``joint_state`` goes out once for each state
     the runner sends: every sim step, and every 0.2 s while it waits for a new
     target; then once more, at rest, when the episode ends. A halt holds the arm
     where it is measured.
@@ -128,6 +145,18 @@ class RoboLabConnection(ConnectionModule):
         self._seq = 0
         # The targets RoboLab was last sent: the arm's, then finger_joint's, in rad.
         self._sent: list[float] | None = None
+        # Targets go out from the command thread and from the state thread.
+        self._send_lock = threading.Lock()
+        # Guards the playback: targets still to send, each with its time in the motion (s).
+        self._playback_lock = threading.Lock()
+        self._pending: deque[tuple[float, list[float]]] = deque()
+        # The newest target asked for, sent or still pending.
+        self._asked: list[float] | None = None
+        self._asked_wall = 0.0
+        self._asked_motion_s = 0.0
+        # RoboLab's time (s) at which the motion's time 0 plays, and its step (s).
+        self._motion_sim_start = 0.0
+        self._sim_step = _SIM_STEP_S
 
     @rpc
     def start(self) -> None:
@@ -161,21 +190,74 @@ class RoboLabConnection(ConnectionModule):
 
     def write(self, values: Values) -> None:
         # A joint left out keeps its last target; before the first, where it is measured.
-        last = self._sent if self._sent is not None else self._measured()
-        self._send(
-            [
+        with self._playback_lock:
+            asked = self._asked
+        last = asked if asked is not None else self._measured()
+        target = [
+            *(
                 values.get(f"{joint}/{Interface.POSITION}", old)
                 for joint, old in zip(self._arm, last[:ARM_DOF], strict=True)
-            ],
+            ),
             values.get(f"{self._gripper}/{Interface.POSITION}", last[ARM_DOF]),
-        )
+        ]
+        if self._cmd_pub is None:
+            raise ConnectionError("not connected to RoboLab's runner")
+        if self.config.playback_speed is None:
+            with self._playback_lock:
+                self._asked = target
+            self._send(target)
+            return
+        now = time.monotonic()
+        with self._playback_lock:
+            if asked is not None and np.allclose(target, asked, atol=1e-6):
+                return
+            self._asked = target
+            gap = now - self._asked_wall
+            self._asked_wall = now
+            starts_motion = not self._pending and gap > _MAX_TARGET_GAP_S
+            with self._state_lock:
+                state = self._state
+            if starts_motion:
+                self._motion_sim_start = state.sim_time if state is not None else 0.0
+                self._asked_motion_s = 0.0
+            else:
+                # One more target of the motion under way: it waits for its time.
+                self._asked_motion_s += min(gap, _MAX_TARGET_GAP_S)
+                self._pending.append((self._asked_motion_s, target))
+        if starts_motion:
+            self._send(target)
 
     def halt(self) -> None:
         if self._cmd_pub is None:
             return
-        # The gripper keeps its last target, so it does not let go of what it holds.
-        gripper = self._sent[ARM_DOF] if self._sent is not None else 0.0
-        self._send(self._measured()[:ARM_DOF], gripper)
+        with self._playback_lock:
+            # The gripper keeps its last target, so it does not let go of what it holds.
+            gripper = self._asked[ARM_DOF] if self._asked is not None else 0.0
+            target = [*self._measured()[:ARM_DOF], gripper]
+            self._pending.clear()
+            self._asked = target
+        self._send(target)
+
+    def _play(self, state: RobotState) -> None:
+        """Send the pending target whose time has come on RoboLab's clock, if any."""
+        speed = self.config.playback_speed
+        if speed is None:
+            return
+        lookahead = _LOOKAHEAD_STEPS * self._sim_step
+        target: list[float] | None = None
+        with self._playback_lock:
+            if not self._pending:
+                return
+            if state.paused:
+                # RoboLab is at the last target it got and waits: go on with the next.
+                motion_s, target = self._pending.popleft()
+                self._motion_sim_start = state.sim_time + lookahead - motion_s / speed
+            else:
+                played = speed * (state.sim_time - self._motion_sim_start + lookahead)
+                while self._pending and self._pending[0][0] <= played:
+                    _, target = self._pending.popleft()
+        if target is not None:
+            self._send(target)
 
     def _measured(self) -> list[float]:
         """Where the arm is measured (rad), then finger_joint open."""
@@ -185,18 +267,19 @@ class RoboLabConnection(ConnectionModule):
             raise ConnectionError("RoboLab has sent no state yet")
         return [*state.q.tolist(), 0.0]
 
-    def _send(self, arm: list[float], gripper: float) -> None:
-        """Send RoboLab the arm's targets and finger_joint's (rad), unless it has them."""
-        if self._cmd_pub is None:
-            raise ConnectionError("not connected to RoboLab's runner")
-        target = [*arm, gripper]
-        if self._sent is not None and np.allclose(target, self._sent, atol=1e-6):
+    def _send(self, target: list[float]) -> None:
+        """Send RoboLab the arm's targets, then finger_joint's (rad), unless it has them."""
+        publisher = self._cmd_pub
+        if publisher is None:
             return
-        self._seq += 1
-        # RoboLab takes the gripper as 0 open .. 1 closed.
-        closed = min(1.0, max(0.0, gripper / GRIPPER_CLOSED_RAD))
-        self._cmd_pub.put(pack_command(self._seq, arm, closed))
-        self._sent = target
+        with self._send_lock:
+            if self._sent is not None and np.allclose(target, self._sent, atol=1e-6):
+                return
+            self._seq += 1
+            # RoboLab takes the gripper as 0 open .. 1 closed.
+            closed = min(1.0, max(0.0, target[ARM_DOF] / GRIPPER_CLOSED_RAD))
+            publisher.put(pack_command(self._seq, target[:ARM_DOF], closed))
+            self._sent = target
 
     def _on_state(self, sample: zenoh.Sample) -> None:
         try:
@@ -204,12 +287,16 @@ class RoboLabConnection(ConnectionModule):
             with self._state_lock:
                 previous = self._state
                 if previous is not None and state.sim_time > previous.sim_time:
-                    self._velocity = (state.q - previous.q) / (state.sim_time - previous.sim_time)
+                    elapsed = state.sim_time - previous.sim_time
+                    self._velocity = (state.q - previous.q) / elapsed
+                    # A lost state would look like one long step.
+                    self._sim_step = min(elapsed, 2 * _SIM_STEP_S)
                 elif previous is not None and state.paused:
                     self._velocity = np.zeros(ARM_DOF)
                 self._state = state
                 velocity = self._velocity.tolist()
             self._first_state.set()
+            self._play(state)
             self._publish(state, velocity)
         except Exception as error:
             self._report(f"reading failed: {type(error).__name__}: {error}")

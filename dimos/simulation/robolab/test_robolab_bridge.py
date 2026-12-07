@@ -59,6 +59,11 @@ class FakeRunner:
         config.insert_json5("listen/endpoints", json.dumps([endpoint]))
         self.session = zenoh.open(config)
         self.commands: list[dict[str, Any]] = []
+        # The step the runner was at when each command came in.
+        self.command_steps: list[int] = []
+        self.step = 0
+        # Wall seconds between states: above 1/15, the sim is slower than the wall clock.
+        self.period_s = 0.05
         self.session.declare_subscriber("robolab/cmd", self._on_cmd)
         self._state = self.session.declare_publisher("robolab/state")
         self._status = self.session.declare_publisher("robolab/status")
@@ -69,11 +74,12 @@ class FakeRunner:
         self._thread.start()
 
     def _on_cmd(self, sample: zenoh.Sample) -> None:
+        self.command_steps.append(self.step)
         self.commands.append(msgpack.unpackb(sample.payload.to_bytes()))
 
     def _send_state(self) -> None:
-        step = 0
         while not self._stop.is_set():
+            step = self.step
             self._state.put(
                 msgpack.packb(
                     {
@@ -88,8 +94,8 @@ class FakeRunner:
                     }
                 )
             )
-            step += 1
-            time.sleep(0.05)
+            self.step = step + 1
+            time.sleep(self.period_s)
 
     def end_episode(self) -> None:
         """Stop the sim mid-motion: no more state, then the episode's end on ``status``."""
@@ -236,6 +242,62 @@ def test_a_joint_left_out_keeps_its_last_target(rig: Callable[..., Rig]) -> None
     assert first["gripper"] == pytest.approx(0.0)
     assert second["q"] == pytest.approx([*HOME[:6], 0.3])
     assert second["gripper"] == pytest.approx(1.0)
+
+
+def test_a_motion_plays_back_on_the_sims_clock(rig: Callable[..., Rig]) -> None:
+    r = rig()
+    assert r.runner is not None
+    # Three wall seconds for each second of sim.
+    r.runner.period_s = 0.2
+    wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
+
+    # A motion of 0.6 s: joint 7 turns 1 rad/s, so its target in rad is the time in s.
+    for i in range(1, 61):
+        r.move(panda_joint7=i * 0.01)
+        time.sleep(0.01)
+    sent_so_far = len(r.commands())
+    wait_until(lambda: r.commands()[-1]["q"][6] == pytest.approx(0.6), timeout=10.0)
+
+    # Most of the motion was still to play when its last target came in.
+    assert sent_so_far <= 5
+    targets = [command["q"][6] for command in r.commands()]
+    steps = r.runner.command_steps
+    assert targets == sorted(targets)
+    # One target for a sim step, never further into the motion than the sim's clock
+    # (and the two steps a target is sent ahead).
+    assert len(targets) <= 12
+    for target, step in zip(targets, steps, strict=True):
+        assert target <= (step - steps[0] + 3) / 15 + 0.011
+
+
+def test_without_playback_every_target_goes_out_at_once(rig: Callable[..., Rig]) -> None:
+    r = rig(playback_speed=None)
+    assert r.runner is not None
+    r.runner.period_s = 0.2
+
+    for i in range(1, 21):
+        r.move(panda_joint7=i * 0.01)
+        time.sleep(0.01)
+    wait_until(lambda: len(r.commands()) >= 20, timeout=5.0)
+
+    assert r.commands()[-1]["q"][6] == pytest.approx(0.2)
+
+
+def test_a_halt_drops_the_rest_of_the_motion(rig: Callable[..., Rig]) -> None:
+    r = rig(deadman_timeout_s=0.3)
+    assert r.runner is not None
+    r.runner.period_s = 0.2
+    wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
+
+    for i in range(1, 61):
+        r.move(panda_joint7=i * 0.01)
+        time.sleep(0.01)
+    wait_until(lambda: r.module.status().deadman_fired, timeout=5.0)
+    time.sleep(1.0)
+
+    # The arm is held where it is measured: the motion's end never goes out.
+    assert r.commands()[-1]["q"] == pytest.approx(HOME)
+    assert max(command["q"][6] for command in r.commands()) < 0.6
 
 
 def test_a_speed_is_refused(rig: Callable[..., Rig]) -> None:
