@@ -478,7 +478,7 @@ dependencies = [
 [[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=1212a9bf8c2c16454e54f8be27d6e0b212361e5a#1212a9bf8c2c16454e54f8be27d6e0b212361e5a"
+source = "git+https://github.com/dimensionalOS/dimos?rev=0121f4472f6b723c04ec4399327d107fc5383293#0121f4472f6b723c04ec4399327d107fc5383293"
 dependencies = [
  "async-channel",
  "dimos-lcm",
@@ -499,12 +499,11 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=1212a9bf8c2c16454e54f8be27d6e0b212361e5a#1212a9bf8c2c16454e54f8be27d6e0b212361e5a"
+source = "git+https://github.com/dimensionalOS/dimos?rev=0121f4472f6b723c04ec4399327d107fc5383293#0121f4472f6b723c04ec4399327d107fc5383293"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
- "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -2664,21 +2663,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "toml"
-version = "1.2.3+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
-dependencies = [
- "indexmap 2.14.2",
- "serde_core",
- "serde_spanned",
- "toml_datetime 1.1.3+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 1.0.5",
-]
-
-[[package]]
 name = "toml_datetime"
 version = "0.7.5+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3382,7 +3366,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "serde_yaml",
- "toml 0.9.12+spec-1.1.0",
+ "toml",
  "tracing",
  "uhlc",
  "validated_struct",
