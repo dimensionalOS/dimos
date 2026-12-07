@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 import pytest
+import yaml
 
 from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.module import Module
@@ -264,24 +265,29 @@ def test_every_registered_blueprint_serializes_and_resolves(name: str) -> None:
     assert isinstance(resolved["modules"], list)
 
 
-def test_annotations_yaml_labels_a_shared_choice_for_every_blueprint_that_has_it() -> None:
-    arm = autoconnect(
-        ChoiceAtom(
-            name="arm",
-            default="real",
-            choices={"real": Driver.blueprint(), "mock": Driver.blueprint()},
-        )
-    )
-    record = {
-        "name": "any-arm",
-        "importable": True,
-        "modules": [],
-        "choices": choices.describe("any-arm", arm)["choices"],
-    }
-    notes = annotation_file.load()
-    labelled = catalog.labelled_choices(record, {}, notes)[0]
-    assert labelled["label"] == "Arm"
-    assert [option["label"] for option in labelled["options"]] == ["Real arm", "Mock"]
-    # a blueprint's own label wins over the shared one
-    own = catalog.labelled_choices(record, {"choices": {"arm": {"label": "Which arm"}}}, notes)[0]
-    assert own["label"] == "Which arm"
+def test_choice_notes_go_under_each_blueprint_written_once_and_keep_hand_labels(
+    tree: dict[str, Any],
+) -> None:
+    text = "robots:\n  r:\n    blueprints:\n        a:\n          title: A\n        b:\n          title: B\n        c:\n          title: C\n"
+    note = choices.note_for(tree, {"navigation": {"label": "Nav"}})
+    assert note["navigation"]["label"] == "Nav"
+    assert note["odometry"]["options"]["wheels"] == {"label": "wheels"}
+    written = choices.with_choice_notes(text, {"a": note, "b": note})
+    assert written.count("&choices_navigation_odometry") == 1
+    assert written.count("*choices_navigation_odometry") == 1
+    loaded = yaml.safe_load(written)["robots"]["r"]["blueprints"]
+    assert loaded["a"]["choices"] == loaded["b"]["choices"] == note
+    assert loaded["c"] == {"title": "C"}
+    # writing again changes nothing
+    assert choices.with_choice_notes(written, {"a": note, "b": note}) == written
+
+
+@pytest.mark.self_hosted
+def test_annotations_yaml_has_every_blueprints_choices() -> None:
+    path = annotation_file.SOURCE_FILE
+    before = path.read_text()
+    try:
+        assert choices.write_choice_notes() == []
+        assert path.read_text() == before, "run python -m experimental.gateway.choices"
+    finally:
+        path.write_text(before)

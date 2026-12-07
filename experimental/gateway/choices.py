@@ -189,3 +189,90 @@ def graph(
     """The graph `picks` resolve to, with every active choice's option said."""
     active = active_picks(tree, picks)
     return {"name": tree["name"], "picks": active, **resolve(blueprint, active)}
+
+
+def note_for(tree: dict[str, Any], written: Mapping[str, Any] | None) -> dict[str, Any]:
+    """A blueprint's annotations.yaml `choices:`: every choice and option it has, keeping what's already written."""
+    notes: dict[str, Any] = {}
+    for choice in every_choice(tree["choices"]):
+        old = (written or {}).get(choice["id"]) or {}
+        note = {"label": choice["id"]} | {
+            key: old[key] for key in ("label", "description", "display") if key in old
+        }
+        note["options"] = {}
+        for option in choice["options"]:
+            old_option = (old.get("options") or {}).get(option["value"]) or {}
+            note["options"][option["value"]] = {"label": option["value"]} | old_option
+        notes[choice["id"]] = note
+    return notes
+
+
+def with_choice_notes(text: str, notes: Mapping[str, dict[str, Any]]) -> str:
+    """annotations.yaml's text with each named blueprint's `choices:` replaced; identical ones written once (an anchor, then aliases)."""
+    import yaml
+
+    lines = text.split("\n")
+    anchors: dict[str, str] = {}
+    # in file order, so an anchor comes before its aliases
+    for name in sorted(notes, key=lambda name: lines.index(f"        {name}:")):
+        start = lines.index(f"        {name}:")
+        end = start + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end].startswith(" " * 10)):
+            end += 1
+        while not lines[end - 1].strip():
+            end -= 1
+        body = [line for line in lines[start + 1 : end]]
+        at = next((i for i, line in enumerate(body) if line.startswith("          choices:")), None)
+        if at is not None:
+            after = at + 1
+            while after < len(body) and body[after].startswith(" " * 12):
+                after += 1
+            body = body[:at] + body[after:]
+        dumped = yaml.safe_dump(notes[name], sort_keys=False, default_flow_style=None, width=1000)
+        if dumped in anchors:
+            block = [f"          choices: *{anchors[dumped]}"]
+        else:
+            anchor = "choices_" + "_".join(notes[name])
+            if anchor in anchors.values():
+                anchor += str(len(anchors))
+            anchors[dumped] = anchor
+            block = [f"          choices: &{anchor}"]
+            block += ["            " + line for line in dumped.rstrip("\n").split("\n")]
+        lines[start + 1 : end] = body + block
+    return "\n".join(lines)
+
+
+def write_choice_notes() -> list[str]:
+    """Write every registered blueprint's choices into annotations.yaml; the ones it has no entry for come back by name."""
+    from dimos.robot.all_blueprints import all_blueprints
+    from dimos.robot.get_all_blueprints import get_by_name
+    from experimental.gateway import annotations as annotation_file
+
+    entries = {
+        name: blueprint
+        for robot in annotation_file.load()["robots"].values()
+        for name, blueprint in robot["blueprints"].items()
+    }
+    notes, missing = {}, []
+    for name in sorted(all_blueprints):
+        try:
+            tree = describe(name, get_by_name(name))
+        except ImportError:
+            continue
+        if not tree["choices"]:
+            continue
+        if name not in entries:
+            missing.append(name)
+            continue
+        notes[name] = note_for(tree, entries[name].get("choices"))
+    path = annotation_file.SOURCE_FILE
+    path.write_text(with_choice_notes(path.read_text(), notes))
+    return missing
+
+
+if __name__ == "__main__":
+    # python -m experimental.gateway.choices: write every blueprint's choices into annotations.yaml
+    for name in write_choice_notes():
+        print(
+            f"{name} has choices but no annotations.yaml entry: add one under its robot, then rerun"
+        )

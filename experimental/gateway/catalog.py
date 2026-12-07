@@ -46,16 +46,13 @@ def abilities_of(modules: list[str], notes: dict[str, Any]) -> list[str]:
     return [ability for ability in notes.get("abilities", {}) if ability in have]
 
 
-def labelled_choices(
-    record: dict[str, Any], note: dict[str, Any], notes: dict[str, Any]
-) -> list[dict[str, Any]]:
-    """The blueprint's choice tree with annotations.yaml's labels: the shared `choices:`, then the blueprint's own."""
+def labelled_choices(record: dict[str, Any], note: dict[str, Any]) -> list[dict[str, Any]]:
+    """The blueprint's choice tree with its annotations.yaml labels."""
     tree = {
         "name": record.get("name"),
         "modules": [],
         "choices": copy.deepcopy(record.get("choices") or []),
     }
-    choices.annotate(tree, notes.get("choices"))
     choices.annotate(tree, note.get("choices"))
     return tree["choices"]
 
@@ -92,7 +89,7 @@ def blueprints(
                 "abilities": abilities_of(
                     [module["module"] for module in record.get("modules") or []], notes
                 ),
-                "choices": labelled_choices(record, note, notes),
+                "choices": labelled_choices(record, note),
                 "importable": record.get("importable"),
                 "import_error": record.get("import_error"),
                 "missing_module": record.get("missing_module"),
