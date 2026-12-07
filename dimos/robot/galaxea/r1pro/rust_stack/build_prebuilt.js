@@ -149,11 +149,11 @@ command
         const sha = await dimosSha(chosen.map((binary) => binary.crate))
         const bin = $.path(`${out}/${sha}/bin`)
         bin.mkdirSync({ recursive: true })
+        const target = targetFor(out)
         const manifestPath = bin.parentOrThrow().join("manifest.json")
         const manifest = manifestPath.existsSync()
             ? manifestPath.readJsonSync()
             : { dimos_sha: sha, target, binaries: {} }
-        const target = targetFor(out)
         // Where things live on the build machine.
         const root = builder ? "$HOME/.cache/r1pro_rust_stack" : out
         const src = builder ? `${root}/src/${sha}` : repo

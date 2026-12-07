@@ -37,6 +37,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.coordination.blueprints import (
     Blueprint,
     ChoiceAtom,
@@ -82,7 +83,7 @@ from dimos.visualization.rerun.bridge import RerunBridgeModule
 from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
 
 # build_prebuilt.js stages <stage>/bin next to <stage>/dimos, the checkout this file is in.
-_STAGED_BIN = Path(__file__).resolve().parents[6] / "bin"
+_STAGED_BIN = DIMOS_PROJECT_ROOT.parent / "bin"
 
 
 def native(bin_dir: Path | None, executable: str, **config: Any) -> dict[str, Any]:
