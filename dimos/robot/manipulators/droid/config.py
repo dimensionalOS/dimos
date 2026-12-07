@@ -40,6 +40,9 @@ DROID_HOME_JOINTS = [0.0, -math.pi / 5, 0.0, -4 * math.pi / 5, 0.0, 3 * math.pi 
 # RoboLab's USD (see its SOURCE.md). The fingers are fixed open; grasp_frame is midway
 # between the open pads, z along the approach and y along which the pads close.
 DROID_MODEL_PATH = LfsPath("robolab_droid") / "droid.urdf"
+# rad/s^2, the lowest of the Panda's seven joint acceleration limits (joint 2). RoboLab
+# ends an episode after a fixed sim time, so a slow plan costs a task its attempts.
+DROID_JOINT_ACCELERATION = 7.5
 DROID_GRIPPER_TASK = "arm_gripper"
 
 # The Robotiq's pads in GraspGenX's convention (approach +Z, jaws closing along X), the
@@ -108,7 +111,9 @@ def make_droid_model_config(robot: str | None = None) -> RobotModelConfig:
             "arm/panda_joint1", as a coordinator driving ``RoboLabConnection`` names them.
     """
     config = RobotModelConfig(
-        model=RobotModel.from_file(DROID_MODEL_PATH).with_default_joint_acceleration_limit(2.0),
+        model=RobotModel.from_file(DROID_MODEL_PATH).with_default_joint_acceleration_limit(
+            DROID_JOINT_ACCELERATION
+        ),
         base_pose=PoseStamped(frame_id="world", position=Vector3(0.0, 0.0, 0.0)),
         joint_names=list(DROID_ARM_JOINTS),
         base_link="panda_link0",
