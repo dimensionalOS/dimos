@@ -94,7 +94,7 @@ LIDAR_TOLERANCE = 0.2  # s - an embedded frame to its lidar scan
 
 # A GPU shared with other processes can be full for a moment. The detector is tried
 # again this many times, each after a longer wait, before the error goes to the caller.
-GPU_RETRIES = 3
+GPU_RETRIES = 6
 GPU_RETRY_WAIT_S = 3.0
 
 
