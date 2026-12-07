@@ -12,25 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Generates each dimos.msgs.raw.<package>.<Type> on import from dimos/messages; stdlib only and py3.9, since habitat loads it without dimos."""
+
+"""Writes dimos/msgs/raw/<package>/<Type>.py for each dimos/messages/<package>/<Type>.lcm, as the dimensionalOS lcm-gen fork would; setup.py runs it, so it is stdlib only."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import ctypes
-import hashlib
-import importlib.abc
-import importlib.machinery
-import importlib.util
-import os
 from pathlib import Path
 import re
+import shutil
 import sys
-import tempfile
-import types
 from typing import NamedTuple
 
-MESSAGES_DIR = Path(__file__).resolve().parents[2] / "messages"
+MESSAGES_DIR = Path(__file__).resolve().parent
 
 PRIMITIVES = {
     "int8_t",
@@ -436,83 +430,17 @@ def emit(struct: Struct) -> str:
     return "\n".join(lines)
 
 
-def _cache_dir() -> Path:
-    # dimos.constants.CACHE_DIR, which the habitat server (python 3.9, no dimos) can't import.
-    base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
-    return Path(base) / "dimos" / "lcm_msgs"
+def generate(out_dir: Path, messages_dir: Path = MESSAGES_DIR) -> None:
+    """Replace out_dir with one module per .lcm, so a deleted .lcm leaves no module behind."""
+    shutil.rmtree(out_dir, ignore_errors=True)
+    for lcm_file in sorted(messages_dir.glob("*/*.lcm")):
+        struct = parse(lcm_file.read_text())
+        if struct.name != lcm_file.stem or struct.package != lcm_file.parent.name:
+            raise ValueError(f"{lcm_file} defines {struct.package}.{struct.name}")
+        target = out_dir / struct.package / f"{struct.name}.py"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(emit(struct) + "\n")
 
 
-_GENERATOR_HASH = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-
-
-def generated_source(lcm_file: Path) -> tuple[str, Path]:
-    """The module source for lcm_file, and where it is cached (named by the .lcm and this generator)."""
-    text = lcm_file.read_text()
-    key = hashlib.sha256((_GENERATOR_HASH + text).encode()).hexdigest()[:16]
-    cached = _cache_dir() / lcm_file.parent.name / f"{lcm_file.stem}_{key}.py"
-    if cached.is_file():
-        return cached.read_text(), cached
-    struct = parse(text)
-    if struct.name != lcm_file.stem or struct.package != lcm_file.parent.name:
-        raise ImportError(f"{lcm_file} defines {struct.package}.{struct.name}")
-    return emit(struct), cached
-
-
-class _Package(importlib.abc.Loader):
-    """A dimos/messages/<package> folder, as an empty package its types import under."""
-
-    def exec_module(self, module: types.ModuleType) -> None:
-        module.__path__ = []
-
-
-class MessageFinder(importlib.abc.MetaPathFinder):
-    """Imports <root>.<package>.<Type> from dimos/messages/<package>/<Type>.lcm."""
-
-    def __init__(self, root: str) -> None:
-        self.root = root
-
-    def find_spec(
-        self,
-        fullname: str,
-        path: Sequence[str] | None = None,
-        target: types.ModuleType | None = None,
-    ) -> importlib.machinery.ModuleSpec | None:
-        parts = fullname.split(".")
-        root = self.root.split(".")
-        if parts[: len(root)] != root or len(parts) not in (len(root) + 1, len(root) + 2):
-            return None
-        relative = parts[len(root) :]
-        if len(relative) == 1:
-            if not (MESSAGES_DIR / relative[0]).is_dir():
-                return None
-            return importlib.machinery.ModuleSpec(fullname, _Package(), is_package=True)
-        lcm_file = MESSAGES_DIR / relative[0] / f"{relative[1]}.lcm"
-        if not lcm_file.is_file():
-            return None
-        source, cached = generated_source(lcm_file)
-        try:
-            if not cached.is_file():
-                cached.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.NamedTemporaryFile(
-                    "w", dir=cached.parent, suffix=".tmp", delete=False
-                ) as f:
-                    f.write(source)
-                os.replace(f.name, cached)
-        except OSError:
-            # A read-only cache: compile in memory instead, every time.
-            return importlib.util.spec_from_loader(fullname, _Source(source, str(lcm_file)))
-        return importlib.util.spec_from_file_location(fullname, cached)
-
-
-class _Source(importlib.abc.Loader):
-    def __init__(self, source: str, origin: str) -> None:
-        self.source, self.origin = source, origin
-
-    def exec_module(self, module: types.ModuleType) -> None:
-        exec(compile(self.source, self.origin, "exec"), module.__dict__)
-
-
-# Every submodule comes from MessageFinder, never from the folder.
-__path__.clear()
-if not any(isinstance(f, MessageFinder) and f.root == __name__ for f in sys.meta_path):
-    sys.meta_path.insert(0, MessageFinder(__name__))
+if __name__ == "__main__":
+    generate(Path(sys.argv[1]))

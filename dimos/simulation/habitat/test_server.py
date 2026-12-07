@@ -22,10 +22,8 @@ import ast
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from dimos.msgs.nav_msgs.Odometry import Odometry
-import dimos.msgs.raw as raw
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -34,7 +32,6 @@ from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.simulation.habitat import server
 
 SERVER_PY = Path(server.__file__)
-MESSAGES_PY = Path(raw.__file__)
 
 
 def test_color_image_round_trip():
@@ -227,21 +224,25 @@ def test_unproject_drops_invalid_depth():
 
 
 def test_server_is_standalone():
-    """server.py runs under python 3.9 in the conda env: no dimos imports allowed."""
+    """server.py runs under python 3.9 in the conda env: no dimos imports allowed, except the lcm-gen messages."""
     tree = ast.parse(SERVER_PY.read_text())
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
+            imported.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            imported.add(node.module.split(".")[0])
-    assert "dimos" not in imported, f"server.py must not import dimos, got {sorted(imported)}"
+            imported.add(node.module)
+    dimos_imports = sorted(
+        name
+        for name in imported
+        if name.split(".")[0] == "dimos" and not name.startswith("dimos.msgs.raw.")
+    )
+    assert not dimos_imports, f"server.py must not import dimos, got {dimos_imports}"
 
 
-@pytest.mark.parametrize("path", [SERVER_PY, MESSAGES_PY], ids=lambda p: p.name)
-def test_server_is_py39_compatible(path: Path) -> None:
-    """No 3.10+ syntax in the server or the message generator it loads: the habitat env has no newer interpreter."""
-    src = path.read_text()
+def test_server_is_py39_compatible() -> None:
+    """No 3.10+ syntax in the server: the habitat env has no newer interpreter."""
+    src = SERVER_PY.read_text()
     tree = ast.parse(src)
     for node in ast.walk(tree):
         assert not isinstance(node, ast.Match), "match statement is not valid on python 3.9"

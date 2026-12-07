@@ -16,7 +16,7 @@
 """Habitat-sim native: drives a scene from Twist, publishes dimos messages on zenoh.
 
 Runs under python 3.9 in its own env, so: no dimos imports, no 3.10+ syntax
-(``test_server.py`` enforces both). The generated dimos/msgs/raw provides the encoders.
+(``test_server.py`` enforces both). setup.py's generated dimos/msgs/raw provides the encoders.
 
 Reads one JSON line on stdin: ``topics`` (port -> zenoh key), ``config``, ``session``.
 """
@@ -31,41 +31,39 @@ import math
 from pathlib import Path
 import sys
 import time
+import types
 from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
 import zenoh
 
-# dimos/msgs/raw's generator under its own name, since importing dimos needs python 3.10+.
-_messages_spec = importlib.util.spec_from_file_location(
-    "lcm_msgs",
-    Path(__file__).resolve().parents[2] / "msgs" / "raw" / "__init__.py",
-    submodule_search_locations=[],
-)
-assert _messages_spec is not None and _messages_spec.loader is not None
-_messages = importlib.util.module_from_spec(_messages_spec)
-sys.modules["lcm_msgs"] = _messages
-_messages_spec.loader.exec_module(_messages)
+# setup.py's generated dimos/msgs/raw, without running dimos/__init__.py (it needs python 3.10+).
+_DIMOS_DIR = Path(__file__).resolve().parents[2]
+if "dimos" not in sys.modules:
+    for _name, _path in (("dimos", _DIMOS_DIR), ("dimos.msgs", _DIMOS_DIR / "msgs")):
+        sys.modules[_name] = types.ModuleType(_name)
+        sys.modules[_name].__path__ = [str(_path)]
+    sys.modules["dimos"].msgs = sys.modules["dimos.msgs"]  # type: ignore[attr-defined]
 
-from lcm_msgs.geometry_msgs.Pose import Pose as LCMPose
-from lcm_msgs.geometry_msgs.Quaternion import Quaternion
-from lcm_msgs.geometry_msgs.Transform import Transform
-from lcm_msgs.geometry_msgs.TransformStamped import TransformStamped
-from lcm_msgs.geometry_msgs.Twist import Twist as LCMTwist
-from lcm_msgs.geometry_msgs.Vector3 import Vector3
-from lcm_msgs.nav_msgs.Odometry import Odometry as LCMOdometry
-from lcm_msgs.sensor_msgs.CameraInfo import CameraInfo as LCMCameraInfo
-from lcm_msgs.sensor_msgs.Image import Image as LCMImage
-from lcm_msgs.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
-from lcm_msgs.sensor_msgs.PointField import PointField
-from lcm_msgs.std_msgs.Header import Header
-from lcm_msgs.tf2_msgs.TFMessage import TFMessage as LCMTFMessage
-from lcm_msgs.vision_msgs.BoundingBox3D import BoundingBox3D
-from lcm_msgs.vision_msgs.Detection3D import Detection3D
-from lcm_msgs.vision_msgs.Detection3DArray import Detection3DArray as LCMDetection3DArray
-from lcm_msgs.vision_msgs.ObjectHypothesis import ObjectHypothesis
-from lcm_msgs.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
+from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.raw.geometry_msgs.Transform import Transform
+from dimos.msgs.raw.geometry_msgs.TransformStamped import TransformStamped
+from dimos.msgs.raw.geometry_msgs.Twist import Twist as LCMTwist
+from dimos.msgs.raw.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.nav_msgs.Odometry import Odometry as LCMOdometry
+from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo as LCMCameraInfo
+from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+from dimos.msgs.raw.sensor_msgs.PointField import PointField
+from dimos.msgs.raw.std_msgs.Header import Header
+from dimos.msgs.raw.tf2_msgs.TFMessage import TFMessage as LCMTFMessage
+from dimos.msgs.raw.vision_msgs.BoundingBox3D import BoundingBox3D
+from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D
+from dimos.msgs.raw.vision_msgs.Detection3DArray import Detection3DArray as LCMDetection3DArray
+from dimos.msgs.raw.vision_msgs.ObjectHypothesis import ObjectHypothesis
+from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
 
 _spec = importlib.util.spec_from_file_location(
     "_habitat_frames", Path(__file__).parent / "frames.py"
