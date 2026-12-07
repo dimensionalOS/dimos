@@ -65,20 +65,23 @@ impl Scale {
     }
     /// The log weight of a hypothesis whose samples sit `gaps` from the target.
     pub fn log_weight(&self, gaps: &[f32]) -> f64 {
-        if gaps.is_empty() {
-            return self.log_null();
-        }
-        self.weight
-            * gaps
-                .iter()
-                .map(|&g| self.cost_squared(g as f64 * g as f64))
-                .sum::<f64>()
-            / gaps.len() as f64
+        self.weight * mean_cost(gaps, self.sigma, self.cap)
     }
     /// The all-outlier hypothesis: every sample at the cap.
     pub fn log_null(&self) -> f64 {
         self.weight * self.cap
     }
+}
+
+/// The mean over `gaps` (m) of the TLS cost min(gap²/σ², cap); the cap without gaps.
+pub fn mean_cost(gaps: &[f32], sigma: f64, cap: f64) -> f64 {
+    if gaps.is_empty() {
+        return cap;
+    }
+    gaps.iter()
+        .map(|&g| (g as f64 * g as f64 / (sigma * sigma)).min(cap))
+        .sum::<f64>()
+        / gaps.len() as f64
 }
 
 /// About `count` of `cloud`'s points, evenly strided (the same samples for every hypothesis of one scan).

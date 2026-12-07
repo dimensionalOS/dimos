@@ -63,6 +63,8 @@ pub struct Premap {
     pub loop_edges: Vec<Edge>,
     pub landmarks: Vec<PremapLandmark>,
     pub scan_context: Option<PremapScanContext>,
+    /// Its own fits' ranked costs (`calibration`), which relocalization's confidence needs.
+    pub calibration: Option<crate::relocalization::calibration::Calibration>,
 }
 
 impl Premap {

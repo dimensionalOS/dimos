@@ -15,12 +15,10 @@
 //! The instant path's parts of relocalization: the start location (its check, its candidates, the named locations bent
 //! with the map) and the two maps' own between-cloud gap scales the correlative score weighs fits at.
 
-use rayon::prelude::*;
-
-use crate::config::Config;
 use crate::mat3::Mat3;
 use crate::mat3::Vec3;
-use crate::pointcloud::{transform_cloud, voxel_downsample, KdTree, PointCloud};
+use crate::pointcloud::{transform_cloud, voxel_downsample, PointCloud};
+use crate::relocalization::calibration::median_gap;
 use crate::relocalization::{compose, correlative, invert, yaw_of, CrossMapCandidate};
 use crate::state::GscPgo;
 
@@ -76,46 +74,6 @@ impl GscPgo {
             .collect()
     }
 
-    /// The premap's between-cloud scale: 1.4826 · the median over its keyframes of each one's median gap to its
-    /// neighbours' submap (the target a cross fit uses, less itself) at their saved poses. Measured once.
-    pub(crate) fn premap_sigma(&self) -> Option<f64> {
-        let relocalization = self.relocalization.as_ref()?;
-        let config = &self.config;
-        *relocalization.premap_sigma.get_or_init(|| {
-            let premap = &relocalization.premap;
-            let resolution = self.config.submap_resolution;
-            let half_range = self.config.target_half_range(1);
-            let medians: Vec<f32> = (0..premap.keyframes.len())
-                .into_par_iter()
-                .filter_map(|k| {
-                    let keyframe = &premap.keyframes[k];
-                    let cloud = relocalization.clouds.get(k, keyframe.cloud.as_ref()?);
-                    let to_k = invert((&keyframe.rotation, &keyframe.position));
-                    let handles: Vec<_> = (k.saturating_sub(half_range)
-                        ..=(k + half_range).min(premap.keyframes.len() - 1))
-                        .filter(|&n| n != k)
-                        .filter_map(|n| {
-                            let other = &premap.keyframes[n];
-                            let (rotation, translation) =
-                                compose((&to_k.0, &to_k.1), (&other.rotation, &other.position));
-                            Some((
-                                relocalization.clouds.get(n, other.cloud.as_ref()?),
-                                rotation,
-                                translation,
-                            ))
-                        })
-                        .collect();
-                    let neighbours: Vec<(&PointCloud, Mat3, Vec3)> = handles
-                        .iter()
-                        .map(|(points, r, t)| (points.voxelized(resolution), *r, *t))
-                        .collect();
-                    median_gap(config, cloud.voxelized(resolution), &neighbours).map(|g| g as f32)
-                })
-                .collect();
-            correlative::mad_scale(&medians)
-        })
-    }
-
     /// Each new live keyframe's median gap to the recent live keyframes before it, at their live poses.
     pub(crate) fn measure_live_gaps(&mut self) {
         let Some(relocalization) = self.relocalization.as_ref() else {
@@ -130,23 +88,26 @@ impl GscPgo {
                 continue;
             };
             let to_k = invert((&self.key_poses.rotation(k), &self.key_poses.position(k)));
-            let clouds: Vec<(PointCloud, Mat3, Vec3)> = (k.saturating_sub(half_range)..k)
-                .filter_map(|n| {
-                    let points = self.key_poses.body_cloud(n)?;
-                    let (rotation, translation) = compose(
-                        (&to_k.0, &to_k.1),
-                        (&self.key_poses.rotation(n), &self.key_poses.position(n)),
-                    );
-                    Some((voxel_downsample(&points, resolution), rotation, translation))
-                })
-                .collect();
-            let neighbours: Vec<(&PointCloud, Mat3, Vec3)> =
-                clouds.iter().map(|(c, r, t)| (c, *r, *t)).collect();
+            let mut submap = PointCloud::new();
+            for n in k.saturating_sub(half_range)..k {
+                let Some(points) = self.key_poses.body_cloud(n) else {
+                    continue;
+                };
+                let (rotation, translation) = compose(
+                    (&to_k.0, &to_k.1),
+                    (&self.key_poses.rotation(n), &self.key_poses.position(n)),
+                );
+                submap.extend(transform_cloud(
+                    &voxel_downsample(&points, resolution),
+                    &rotation,
+                    &translation,
+                ));
+            }
             found.push(
                 median_gap(
                     &self.config,
                     &voxel_downsample(&body, resolution),
-                    &neighbours,
+                    &voxel_downsample(&submap, resolution),
                 )
                 .unwrap_or(f64::NAN),
             );
@@ -211,27 +172,4 @@ impl GscPgo {
         }
         relocalization.start_proposed = keyframes;
     }
-}
-
-/// Median gap (m) of `cloud`'s sampled points to `neighbours` (clouds with their pose in `cloud`'s frame), on the
-/// submap grid; None without neighbours.
-fn median_gap(
-    config: &Config,
-    cloud: &PointCloud,
-    neighbours: &[(&PointCloud, Mat3, Vec3)],
-) -> Option<f64> {
-    let mut submap = PointCloud::new();
-    for (points, rotation, translation) in neighbours {
-        submap.extend(transform_cloud(points, rotation, translation));
-    }
-    let submap = voxel_downsample(&submap, config.submap_resolution);
-    if submap.len() < 3 {
-        return None;
-    }
-    let tree = KdTree::build(&submap, config.kd_tree_leaf_points);
-    let points = correlative::samples(cloud, config.closure_likelihood_width_samples);
-    let mut gaps = correlative::gaps(&points, &tree);
-    gaps.retain(|g| g.is_finite());
-    gaps.sort_by(f32::total_cmp);
-    gaps.get(gaps.len() / 2).map(|&g| g as f64)
 }

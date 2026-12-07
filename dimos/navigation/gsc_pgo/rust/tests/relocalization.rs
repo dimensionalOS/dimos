@@ -19,6 +19,7 @@ use std::sync::Arc;
 use dimos_gsc_pgo::closure_candidate::ClosureCandidate;
 use dimos_gsc_pgo::gsc_pgo::{CloudWithPose, Config, GscPgo, Mode, PoseWithTime, PremapTfMode};
 use dimos_gsc_pgo::mat3::{self, Mat3, Vec3};
+use dimos_gsc_pgo::relocalization::calibration;
 use dimos_gsc_pgo::relocalization::premap::{Premap, PremapKeyframe, PremapLandmark};
 use dimos_gsc_pgo::solve::{Edge, Noise};
 
@@ -120,12 +121,14 @@ fn premap(world: &[Vec3]) -> Premap {
             )
         })
         .collect();
-    Premap {
+    let mut premap = Premap {
         name: "v1".into(),
         keyframes,
         odometry_edges,
         ..Premap::default()
-    }
+    };
+    premap.calibration = calibration::compute(&premap, &Config::default());
+    premap
 }
 
 /// A cross-map candidate: the live keyframe at `query_time` looks like premap keyframe `target`.
@@ -160,7 +163,7 @@ fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
     };
     let mut pgo = GscPgo::new(config);
     pgo.set_wait_for_due_jobs(true);
-    pgo.load_premap(premap(&world));
+    pgo.load_premap(premap(&world)).unwrap();
     let mut sent = vec![false; candidates.len()];
     for i in 0..=560 {
         let x = -28.0 + 0.1 * i as f64;
@@ -334,7 +337,7 @@ fn walk_with_tags(premap_tags: &[u64]) -> GscPgo {
             named: None,
         });
     }
-    pgo.load_premap(with_tags);
+    pgo.load_premap(with_tags).unwrap();
     let mut information = [[0.0; 6]; 6];
     for i in 0..3 {
         information[3 + i][3 + i] = 1.0 / variance;
@@ -410,7 +413,7 @@ fn with_a_premap_place_recognition_sees_the_keyframes_before() {
             ..Config::default()
         });
         if with_premap {
-            pgo.load_premap(premap(&world));
+            pgo.load_premap(premap(&world)).unwrap();
         }
         let mut sizes = Vec::new();
         for i in 0..60 {

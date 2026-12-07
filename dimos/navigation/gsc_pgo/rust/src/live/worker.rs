@@ -126,8 +126,9 @@ impl Worker {
                         map = %premap.name,
                         "premap loaded; relocalizing against it"
                     );
-                    pgo.load_premap(premap);
-                    if let Err(e) = pgo.check_start_location() {
+                    if let Err(e) = pgo.load_premap(premap) {
+                        error!(error = %e, "premap not loaded; running without it");
+                    } else if let Err(e) = pgo.check_start_location() {
                         error!(error = %e, "premap's start location missing: instant placement is off");
                     }
                 }

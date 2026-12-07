@@ -199,7 +199,7 @@ fn run() -> Result<(), String> {
     // the premap's place-recognition clouds for `scan-context-offline --premap-keyframes`
     let mut premap_keyframes = Vec::new();
     if let Some(premap) = premap {
-        pgo.load_premap(premap);
+        pgo.load_premap(premap)?;
         pgo.check_start_location()?;
         let clouds = pgo.premap_place_recognition_clouds();
         let beside_output = args.output.with_file_name("scan_context.premap");

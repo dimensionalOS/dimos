@@ -25,6 +25,7 @@
 //! 4. The solve appends the premap's keyframes after the live ones (`dispatch_solve`); the premap's placement is the
 //!    yaw + translation fit of its solved keyframes onto its own poses (`world_positions::align_priors`).
 
+pub mod calibration;
 pub mod correlative;
 mod instant;
 #[cfg(feature = "native")]
@@ -40,7 +41,7 @@ use crate::closure_check::clouds::KeyframeClouds;
 use crate::closure_check::connection_fit::{self, IcpParams};
 use crate::config::{Config, PremapTfMode};
 use crate::mat3::{self, Mat3, Vec3};
-use crate::pointcloud::{transform_cloud, voxel_downsample, KdTree, PointCloud};
+use crate::pointcloud::{KdTree, PointCloud};
 use crate::relocalization::placement::{
     implied_placement, mahalanobis_squared, xy_block, Hypothesis, PlanarFit, TagMatch,
 };
@@ -77,8 +78,9 @@ pub struct CrossMapFit {
     pub confidence: f64,
     /// Its sampled scan points' gaps (m) at the fit, as `correlative` weighs it under another fit's scale.
     pub gaps: Vec<f32>,
-    /// A judged fit's scale and its baseline (ln weight of its window's far poses and of none of these).
-    pub relative: Option<(correlative::Scale, f64)>,
+    /// The instant path's judged fit: its window's scale, its baseline (ln weight of the window's far poses and of
+    /// none of these) and none's ln weight.
+    pub relative: Option<(correlative::Scale, f64, f64)>,
 }
 
 /// What happened to one cross-map candidate (for logs and the replay).
@@ -134,8 +136,6 @@ pub struct Relocalization {
     pub(crate) sightings_considered: usize,
     /// Live keyframes already proposed at the start location (`relocalization_start_location`).
     pub(crate) start_proposed: usize,
-    /// The premap's between-cloud gap scale (m), once measured (`correlative`).
-    pub(crate) premap_sigma: std::sync::OnceLock<Option<f64>>,
     /// Each live keyframe's median gap to its recent live submap (m), in order, for the live side's scale.
     pub(crate) live_gaps: Vec<f64>,
     /// Anchors and closures handed to the newest solve.
@@ -161,7 +161,6 @@ impl Relocalization {
             tag_anchors: Vec::new(),
             sightings_considered: 0,
             start_proposed: 0,
-            premap_sigma: std::sync::OnceLock::new(),
             live_gaps: Vec::new(),
             dispatched: (0, 0),
             solved: None,
@@ -205,11 +204,25 @@ pub(crate) fn yaw_of(rotation: &Mat3) -> f64 {
 
 impl GscPgo {
     /// Relocalize against `premap` (before the first scan); its scan context grid becomes this run's, as the module's must.
-    pub fn load_premap(&mut self, premap: Premap) {
+    /// Refused without a calibration measured at this run's settings.
+    pub fn load_premap(&mut self, premap: Premap) -> Result<(), String> {
+        let calibration = premap.calibration.as_ref().ok_or_else(|| {
+            format!(
+                "premap {:?} has no calibration: regenerate it with the Map Editor's GSC premap step (v0.3.16 or newer)",
+                premap.name
+            )
+        })?;
+        if let Some(mismatch) = calibration.mismatch(&self.config) {
+            return Err(format!(
+                "premap {:?}: {mismatch}; regenerate it with the Map Editor's GSC premap step at these settings",
+                premap.name
+            ));
+        }
         if let Some(settings) = premap.scan_context {
             self.config.adopt_premap_scan_context(&settings);
         }
         self.relocalization = Some(Relocalization::new(premap));
+        Ok(())
     }
     /// Each premap keyframe's data time and place-recognition cloud (body frame, aggregated), for the scan_context module.
     pub fn premap_place_recognition_clouds(&self) -> Vec<(f64, Option<Arc<PointCloud>>)> {
@@ -386,22 +399,10 @@ impl GscPgo {
             let look_alikes = self.look_alike_terms(&candidate, &fit);
             if !placed {
                 // unplaced, no place has a prior cost: the chance it is right against its look-alikes and none
-                let fit = if self.config.relocalization_instant {
-                    let odds =
-                        crate::extension::log_posterior_odds(fit.likelihood_ratio, &look_alikes);
-                    CrossMapFit {
-                        confidence: logistic(odds),
-                        ..fit
-                    }
-                } else {
-                    let odds = crate::extension::log_posterior_odds(
-                        fit.likelihood_ratio.max(0.0),
-                        &look_alikes,
-                    );
-                    CrossMapFit {
-                        confidence: 1.0 - (-odds.max(0.0)).exp(),
-                        ..fit
-                    }
+                let odds = crate::extension::log_posterior_odds(fit.likelihood_ratio, &look_alikes);
+                let fit = CrossMapFit {
+                    confidence: logistic(odds),
+                    ..fit
                 };
                 self.hypothesize(fit, time);
             } else {
@@ -903,21 +904,12 @@ impl GscPgo {
         let required =
             crate::yank_gate::place_cost(&self.config, yank_stdevs, self.cross_map_keep_rate());
         // as the live gate with look-alikes: the target's log posterior odds against them and none (= evidence - bar alone)
-        let instant = self.config.relocalization_instant;
-        let evidence = if instant {
-            fit.likelihood_ratio
-        } else {
-            fit.likelihood_ratio.max(0.0)
-        };
-        let odds = crate::extension::log_posterior_odds(evidence - required, look_alikes);
+        let odds =
+            crate::extension::log_posterior_odds(fit.likelihood_ratio - required, look_alikes);
         let passed = odds >= 0.0;
         // logged and kept: the confidence after its look-alikes and its yank (the posterior odds), not the bare fit's
         let fit = CrossMapFit {
-            confidence: if instant {
-                logistic(odds)
-            } else {
-                1.0 - (-odds.max(0.0)).exp()
-            },
+            confidence: logistic(odds),
             ..fit
         };
         let record = self.fit_record(&fit);
@@ -970,10 +962,9 @@ impl GscPgo {
                 let fitted =
                     self.fit_premap_place(candidate.query, keyframe, yaw, &[0.0; 3], false);
                 let evidence = match (relative, &fitted) {
-                    // a place whose fit misses the fit gate holds no more than none of these does
-                    (Some((scale, baseline)), Err(_)) => scale.log_null() - baseline,
-                    (Some((scale, baseline)), Ok(fit)) => scale.log_weight(&fit.gaps) - baseline,
-                    // the thickness likelihood: a fit that misses the gate adds nothing (the live extension's NaN -> 0)
+                    (Some((_, baseline, none)), Err(_)) => none - baseline,
+                    (Some((scale, baseline, _)), Ok(fit)) => scale.log_weight(&fit.gaps) - baseline,
+                    // its calibrated log odds, never below none's
                     (None, Err(_)) => return 0.0,
                     (None, Ok(fit)) => fit.likelihood_ratio.max(0.0),
                 };
@@ -1053,84 +1044,32 @@ impl GscPgo {
         offset: &Vec3,
         judged: bool,
     ) -> Result<CrossMapFit, &'static str> {
-        let candidate = CrossMapCandidate {
-            query,
-            target,
-            yaw,
-            offset: *offset,
-            score: f64::NAN,
-            look_alikes: Vec::new(),
-        };
-        let candidate = &candidate;
         let relocalization = self.relocalization.as_ref().expect("premap");
         let premap = &relocalization.premap;
+        let calibration = premap.calibration.as_ref().ok_or("no_calibration")?;
         let config = &self.config;
         let resolution = config.submap_resolution;
-        // the target submap: the premap keyframes around the target, in the target's frame
-        let half_range = config.target_half_range(1);
-        let target_pose = &premap.keyframes[candidate.target];
-        let to_target = invert((&target_pose.rotation, &target_pose.position));
-        let mut target_cloud = PointCloud::new();
-        for k in candidate.target.saturating_sub(half_range)
-            ..=(candidate.target + half_range).min(premap.keyframes.len() - 1)
-        {
-            let keyframe = &premap.keyframes[k];
-            let Some(cloud) = &keyframe.cloud else {
-                continue;
-            };
-            let (rotation, translation) = compose(
-                (&to_target.0, &to_target.1),
-                (&keyframe.rotation, &keyframe.position),
-            );
-            target_cloud.extend(transform_cloud(
-                relocalization.clouds.get(k, cloud).voxelized(resolution),
-                &rotation,
-                &translation,
-            ));
-        }
-        let target_cloud = voxel_downsample(&target_cloud, resolution);
+        let target_cloud =
+            calibration::premap_submap(premap, &relocalization.clouds, config, target, None);
         if source.len() < 3 || target_cloud.len() < 3 {
             return Err("icp_reject");
         }
         let target_tree = KdTree::build(&target_cloud, config.kd_tree_leaf_points);
-        let source_tree = KdTree::build(&source, config.kd_tree_leaf_points);
-        let samples = config.closure_likelihood_width_samples;
-        let thickness = [
-            connection_fit::noise_and_spacing(&source, &source_tree, samples).0,
-            connection_fit::noise_and_spacing(&target_cloud, &target_tree, samples).0,
-        ];
-        // as the live search's single fit (`ClosureSearch::point_variance`, `fitness_gate`, `seed_correspondence_distance`)
-        let target_grid = config.closure_icp_target_resolution_m.max(resolution);
-        let floor = connection_fit::quantization_floor(target_grid, resolution, 0.0)[3];
-        let point_variance = floor + thickness[0].powi(2) + thickness[1].powi(2);
-        let inliers =
-            crate::solve::landmarks::chi2_inverse(config.closure_gnc_inlier_probability, 3)
-                * point_variance;
-        let gate = connection_fit::FitnessGate {
-            variance: point_variance,
-            probability: config.closure_gnc_inlier_probability,
-        };
         let reach = self.mean_reach();
-        let half_sector = (std::f64::consts::PI / config.scan_context_num_sectors.max(1) as f64)
-            .min(std::f64::consts::FRAC_PI_2);
-        let max_correspondence_distance =
-            config.closure_search_radius + 2.0 * reach * half_sector.sin();
-        let icp = connection_fit::icp_thinned(
+        let PremapIcp {
+            icp,
+            gate,
+            target_grid,
+            max_correspondence_distance,
+            half_sector,
+        } = premap_icp(
             &source,
             &target_cloud,
             &target_tree,
-            &mat3::rot_z(candidate.yaw),
-            &candidate.offset,
-            &IcpParams {
-                max_iterations: config.closure_icp_max_iterations as usize,
-                max_correspondence_distance,
-                inlier_squared_distance: inliers,
-                point_to_plane: config.closure_icp_point_to_plane,
-                settled_motion: floor.sqrt(),
-            },
-            config.closure_icp_early_stop.then_some(&gate),
-            config.closure_icp_target_resolution_m,
-            config.kd_tree_leaf_points,
+            (&mat3::rot_z(yaw), offset),
+            config,
+            reach,
+            config.closure_icp_early_stop,
         );
         if !icp.converged || !gate.passes(&icp) {
             return Err("icp_reject");
@@ -1160,40 +1099,20 @@ impl GscPgo {
         }
         // the same sampled points for every place this scan is weighed at
         let fitted = correlative::moved(
-            &correlative::samples(&source, samples),
+            &correlative::samples(&source, config.closure_likelihood_width_samples),
             &icp.rotation,
             &icp.translation,
         );
         let gaps = correlative::gaps(&fitted, &target_tree);
-        if !config.relocalization_instant {
-            // the default separated rule keeps the thickness likelihood (the correlative score is the instant path's)
-            let moved = transform_cloud(&source, &icp.rotation, &icp.translation);
-            let scale = connection_fit::LikelihoodScale {
-                reach,
-                inlier_squared_distance: inliers,
-                samples,
-                leaf_points: config.kd_tree_leaf_points,
-            };
-            let (likelihood_ratio, _, _) =
-                connection_fit::likelihood_ratio(&moved, &target_cloud, &target_tree, &scale, None);
-            return Ok(CrossMapFit {
-                source: candidate.query,
-                target: candidate.target,
-                rotation,
-                translation,
-                noise,
-                fit_noise,
-                likelihood_ratio,
-                confidence: 1.0 - (-likelihood_ratio.max(0.0)).exp(),
-                gaps: Vec::new(),
-                relative: None,
-            });
-        }
-        let (likelihood_ratio, relative) = if judged {
+        // its log odds of being right: its cost ranked against the premap's own right and wrong fits
+        let cost = calibration.cost(&gaps);
+        let calibrated = calibration.log_odds(cost);
+        let (likelihood_ratio, relative) = if config.relocalization_instant && judged {
             // both maps' own between-cloud scales; until the live side has two keyframes the premap's stands in for it
-            let premap_sigma = self.premap_sigma().ok_or("icp_reject")?;
             let live_sigma = self.live_sigma();
-            let sigma = premap_sigma.hypot(live_sigma.unwrap_or(premap_sigma));
+            let sigma = calibration
+                .sigma
+                .hypot(live_sigma.unwrap_or(calibration.sigma));
             let scale = correlative::Scale::new(
                 sigma,
                 icp.independent,
@@ -1214,28 +1133,27 @@ impl GscPgo {
                 resolution,
                 config.closure_search_radius,
             );
-            // none of these: every sample an outlier (the all-outlier hypothesis)
-            let none = scale.log_null();
+            // none of these (the fit is wrong): the near weight at the calibrated odds against it
+            let none = window.log_near - calibrated;
             let baseline = correlative::log_add(window.log_far, none);
             eprintln!(
-                "gsc_pgo: premap fit of keyframe {query} at premap keyframe {target}: sigma {:.3} m (premap {:.3}, live {}; the fit's own gaps {:.3}) over {} independent points; ln weights near {:.1}, far {:.1}, none {:.1} ({:.2} s)",
+                "gsc_pgo: premap fit of keyframe {query} at premap keyframe {target}: cost {cost:.3} (log odds {calibrated:.2}), window sigma {:.3} m (premap {:.3}, live {}) over {} independent points; ln weights near {:.1}, far {:.1}, none {:.1} ({:.2} s)",
                 scale.sigma,
-                premap_sigma,
+                calibration.sigma,
                 live_sigma.map_or("not yet measured, the premap's stands in".to_string(), |s| format!("{s:.3}")),
-                correlative::mad_scale(&gaps).unwrap_or(f64::NAN),
                 icp.independent,
                 window.log_near,
                 window.log_far,
                 none,
                 started.elapsed().as_secs_f64()
             );
-            (window.log_near - baseline, Some((scale, baseline)))
+            (window.log_near - baseline, Some((scale, baseline, none)))
         } else {
-            (f64::NAN, None)
+            (calibrated, None)
         };
         Ok(CrossMapFit {
-            source: candidate.query,
-            target: candidate.target,
+            source: query,
+            target,
             rotation,
             translation,
             noise,
@@ -1471,6 +1389,72 @@ fn live_drift_of(
 
 /// x, y, z, yaw of a placement.
 /// The chance log odds `odds` stand for.
+/// A premap ICP and the gate and bounds it ran under.
+pub(crate) struct PremapIcp {
+    pub icp: connection_fit::IcpResult,
+    pub gate: connection_fit::FitnessGate,
+    pub target_grid: f64,
+    pub max_correspondence_distance: f64,
+    pub half_sector: f64,
+}
+
+/// ICP of `source` onto a premap submap `target` from `seed`, as the live search's single fit
+/// (`ClosureSearch::point_variance`, `fitness_gate`, `seed_correspondence_distance`); `early_stop`: stop once it can't pass.
+pub(crate) fn premap_icp(
+    source: &PointCloud,
+    target: &PointCloud,
+    target_tree: &KdTree,
+    seed: (&Mat3, &Vec3),
+    config: &Config,
+    reach: f64,
+    early_stop: bool,
+) -> PremapIcp {
+    let resolution = config.submap_resolution;
+    let samples = config.closure_likelihood_width_samples;
+    let source_tree = KdTree::build(source, config.kd_tree_leaf_points);
+    let thickness = [
+        connection_fit::noise_and_spacing(source, &source_tree, samples).0,
+        connection_fit::noise_and_spacing(target, target_tree, samples).0,
+    ];
+    let target_grid = config.closure_icp_target_resolution_m.max(resolution);
+    let floor = connection_fit::quantization_floor(target_grid, resolution, 0.0)[3];
+    let point_variance = floor + thickness[0].powi(2) + thickness[1].powi(2);
+    let inliers = crate::solve::landmarks::chi2_inverse(config.closure_gnc_inlier_probability, 3)
+        * point_variance;
+    let gate = connection_fit::FitnessGate {
+        variance: point_variance,
+        probability: config.closure_gnc_inlier_probability,
+    };
+    let half_sector = (std::f64::consts::PI / config.scan_context_num_sectors.max(1) as f64)
+        .min(std::f64::consts::FRAC_PI_2);
+    let max_correspondence_distance =
+        config.closure_search_radius + 2.0 * reach * half_sector.sin();
+    let icp = connection_fit::icp_thinned(
+        source,
+        target,
+        target_tree,
+        seed.0,
+        seed.1,
+        &IcpParams {
+            max_iterations: config.closure_icp_max_iterations as usize,
+            max_correspondence_distance,
+            inlier_squared_distance: inliers,
+            point_to_plane: config.closure_icp_point_to_plane,
+            settled_motion: floor.sqrt(),
+        },
+        early_stop.then_some(&gate),
+        config.closure_icp_target_resolution_m,
+        config.kd_tree_leaf_points,
+    );
+    PremapIcp {
+        icp,
+        gate,
+        target_grid,
+        max_correspondence_distance,
+        half_sector,
+    }
+}
+
 fn logistic(odds: f64) -> f64 {
     if odds.is_nan() {
         return 0.0;
@@ -1522,10 +1506,21 @@ mod tests {
             premap_tf_mode: mode,
             ..Config::default()
         });
+        let config = Config::default();
         pgo.load_premap(Premap {
             name: "v1".into(),
+            calibration: Some(calibration::Calibration {
+                sigma: 0.05,
+                right: Vec::new(),
+                wrong: Vec::new(),
+                submap_resolution: config.submap_resolution,
+                samples: config.closure_likelihood_width_samples,
+                half_range: config.target_half_range(1),
+                inlier_probability: config.closure_gnc_inlier_probability,
+            }),
             ..Premap::default()
-        });
+        })
+        .unwrap();
         pgo
     }
 

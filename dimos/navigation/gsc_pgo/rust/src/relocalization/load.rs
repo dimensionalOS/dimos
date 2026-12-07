@@ -25,6 +25,7 @@ use crate::location_constraint::LocationConstraint;
 use crate::mat3::{self, Mat3};
 use crate::offline::memory2::{odometry_row, Rigid};
 use crate::pointcloud::transform_cloud;
+use crate::relocalization::calibration::Calibration;
 use crate::relocalization::premap::{Premap, PremapKeyframe, PremapLandmark, PremapScanContext};
 use crate::relocalization::premap_file::PremapFile;
 use crate::solve::{Edge, Noise};
@@ -194,6 +195,20 @@ pub fn load_premap(
     if keyframes.is_empty() {
         return Err(format!("{path:?} has no premap {name:?} keyframes"));
     }
+    // the premap's ranked fit costs (relocalization's confidence); a run never measures them itself
+    let calibration = file
+        .read(&stream("calibration"), |_, data| {
+            let message = lcm_msgs::std_msgs::String::decode(data).ok()?;
+            calibration_from_json(&message.data)
+        })
+        .ok()
+        .and_then(|found| found.into_iter().last())
+        .ok_or_else(|| {
+            format!(
+                "{path:?}'s premap {name:?} has no calibration ({}): regenerate it with the Map Editor's GSC premap step (v0.3.16 or newer), which ranks the premap's own right and wrong fits for relocalization's confidence",
+                stream("calibration")
+            )
+        })?;
     Ok(Premap {
         name: name.to_string(),
         keyframes,
@@ -201,6 +216,24 @@ pub fn load_premap(
         loop_edges,
         landmarks,
         scan_context,
+        calibration: Some(calibration),
+    })
+}
+
+/// The `calibration` stream's JSON (`Calibration::to_json`).
+pub fn calibration_from_json(text: &str) -> Option<Calibration> {
+    let json: serde_json::Value = serde_json::from_str(text).ok()?;
+    let list = |key: &str| -> Option<Vec<f64>> {
+        json[key].as_array()?.iter().map(|v| v.as_f64()).collect()
+    };
+    Some(Calibration {
+        sigma: json["sigma"].as_f64()?,
+        right: list("right")?,
+        wrong: list("wrong")?,
+        submap_resolution: json["submap_resolution"].as_f64()?,
+        samples: json["samples"].as_u64()? as usize,
+        half_range: json["half_range"].as_u64()? as usize,
+        inlier_probability: json["inlier_probability"].as_f64()?,
     })
 }
 
@@ -322,6 +355,19 @@ mod tests {
                 rows.push(("odometry_edges", ts, edge.encode()));
             }
         }
+        let calibration = Calibration {
+            sigma: 0.05,
+            right: vec![0.5, 1.0],
+            wrong: vec![3.0],
+            submap_resolution: 0.1,
+            samples: 500,
+            half_range: 5,
+            inlier_probability: 0.95,
+        };
+        let text = lcm_msgs::std_msgs::String {
+            data: calibration.to_json(),
+        };
+        rows.push(("calibration", 10.0, text.encode()));
         rows
     }
 
