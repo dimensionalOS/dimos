@@ -130,12 +130,20 @@ def test_joint_plan_runs_from_start_to_goal_in_selection_order(
     assert all(later > earlier for earlier, later in pairwise(times))
 
 
+# The mock has no kinematics: every link sits at the origin and IK answers with the seed.
+BACKENDS_WITH_KINEMATICS = [param for param in BACKENDS if param.id != "mock"]
+
+
+@pytest.mark.parametrize("backend", BACKENDS_WITH_KINEMATICS, indirect=True)
 def test_ik_answer_puts_the_tip_on_the_target(
     backend: MotionBackend, selection: PlanningGroupSelection
 ) -> None:
+    seed = _state(0.0, 0.1)
     target = backend.get_link_pose(_TIP, _state(0.4, 0.6))
+    # A backend that answered with the seed must not pass.
+    assert backend.get_link_pose(_TIP, seed).position.distance(target.position) > 0.1
 
-    ik = backend.solve_ik(selection, _state(0.0, 0.1), {"arm": target})
+    ik = backend.solve_ik(selection, seed, {"arm": target})
 
     assert ik.is_success()
     assert ik.joint_state is not None
