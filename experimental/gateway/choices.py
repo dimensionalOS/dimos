@@ -19,7 +19,10 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from dimos.utils.logging_config import setup_logger
 from experimental.gateway import constants
+
+logger = setup_logger()
 
 # options that read as a yes/no switch
 SWITCHES = ({"off", "on"}, {"false", "true"})
@@ -77,7 +80,8 @@ def _parts(
 
 def display_for(values: list[str]) -> str:
     """checkbox for exactly off/on (or false/true), buttons for a few options, a dropdown for more."""
-    if {value.lower() for value in values} in SWITCHES and len(values) == 2:
+    lowered = {value.lower() for value in values}
+    if any(lowered == pair and len(values) == len(pair) for pair in SWITCHES):
         return "checkbox"
     return "buttons" if len(values) <= constants.MOST_BUTTONS else "dropdown"
 
@@ -213,31 +217,48 @@ def with_choice_notes(text: str, notes: Mapping[str, dict[str, Any]]) -> str:
 
     lines = text.split("\n")
     anchors: dict[str, str] = {}
+
+    def indent(line: str) -> int:
+        return len(line) - len(line.lstrip())
+
+    def entry_line(name: str) -> int:
+        return next(i for i, line in enumerate(lines) if line.strip() == f"{name}:")
+
     # in file order, so an anchor comes before its aliases
-    for name in sorted(notes, key=lambda name: lines.index(f"        {name}:")):
-        start = lines.index(f"        {name}:")
+    for name in sorted(notes, key=entry_line):
+        start = entry_line(name)
+        # the file's own indents: the entry's, its keys' one step in, a key's contents one more
+        key_indent = indent(next(line for line in lines[start + 1 :] if line.strip()))
+        step = key_indent - indent(lines[start])
         end = start + 1
-        while end < len(lines) and (not lines[end].strip() or lines[end].startswith(" " * 10)):
+        while end < len(lines) and (not lines[end].strip() or indent(lines[end]) >= key_indent):
             end += 1
         while not lines[end - 1].strip():
             end -= 1
-        body = [line for line in lines[start + 1 : end]]
-        at = next((i for i, line in enumerate(body) if line.startswith("          choices:")), None)
+        body = lines[start + 1 : end]
+        at = next(
+            (
+                i
+                for i, line in enumerate(body)
+                if indent(line) == key_indent and line.strip().startswith("choices:")
+            ),
+            None,
+        )
         if at is not None:
             after = at + 1
-            while after < len(body) and body[after].startswith(" " * 12):
+            while after < len(body) and indent(body[after]) > key_indent:
                 after += 1
             body = body[:at] + body[after:]
         dumped = yaml.safe_dump(notes[name], sort_keys=False, default_flow_style=None, width=1000)
         if dumped in anchors:
-            block = [f"          choices: *{anchors[dumped]}"]
+            block = [" " * key_indent + f"choices: *{anchors[dumped]}"]
         else:
             anchor = "choices_" + "_".join(notes[name])
             if anchor in anchors.values():
                 anchor += str(len(anchors))
             anchors[dumped] = anchor
-            block = [f"          choices: &{anchor}"]
-            block += ["            " + line for line in dumped.rstrip("\n").split("\n")]
+            block = [" " * key_indent + f"choices: &{anchor}"]
+            block += [" " * (key_indent + step) + line for line in dumped.rstrip("\n").split("\n")]
         lines[start + 1 : end] = body + block
     return "\n".join(lines)
 
@@ -273,6 +294,6 @@ def write_choice_notes() -> list[str]:
 if __name__ == "__main__":
     # python -m experimental.gateway.choices: write every blueprint's choices into annotations.yaml
     for name in write_choice_notes():
-        print(
+        logger.warning(
             f"{name} has choices but no annotations.yaml entry: add one under its robot, then rerun"
         )
