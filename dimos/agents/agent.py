@@ -100,6 +100,7 @@ class AgentConfig(ModuleConfig):
 
 class Agent(BaseAgent[HumanMessage, AIMessage]):
     config: AgentConfig
+    cpu_request = 0.05
 
     # Injected when the blueprint has an McpServer.
     _mcp_server: McpServerSpec | None = None

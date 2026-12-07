@@ -21,6 +21,8 @@ from dimos.msgs.sensor_msgs.Image import Image
 class ObserveSkill(Module):
     """Gives any robot agent the ability to observe the current camera image."""
 
+    cpu_request = 0.05
+
     color_image: In[Image]
 
     _frame_timeout: float = 5.0

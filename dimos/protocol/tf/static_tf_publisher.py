@@ -73,6 +73,7 @@ class StaticTfPublisherConfig(ModuleConfig):
 
 class StaticTfPublisher(Module):
     config: StaticTfPublisherConfig
+    cpu_request = 0.05
 
     tf: Out[TFMessage]
 

@@ -217,6 +217,8 @@ def _pose_text(pose: PoseStamped) -> str:
 class UnitreeSkillContainer(Module):
     """Container for Unitree Go2 robot skills using the new framework."""
 
+    cpu_request = 0.05
+
     _navigation: NavigationInterfaceSpec
     _connection: GO2ConnectionSpec
 
