@@ -16,10 +16,11 @@
 //! step, and stored beside the premap as `map/<name>/calibration`).
 //!
 //! A fit's cost is its sampled scan points' mean TLS cost min(d²/σ², χ²₃(p)) at the fit (`correlative`), σ the premap's
-//! between-cloud gap scale. Right samples: each premap keyframe ICP'd from its saved pose onto its neighbours' submap.
+//! between-cloud gap scale. Right samples: each premap keyframe ICP'd from its saved pose onto its revisits' submaps
+//! (one keyframe of each other pass within the search radius): the premap's own loop closures.
 //! Wrong samples: each premap keyframe ICP'd, ungated, onto places (one keyframe per submap span) farther than both
-//! clouds reach, about 1 / (1 - p)² in all (p the relocalization accept probability). A fit of cost c is right with
-//! chance R / (R + W), R = P_right(cost ≥ c), W = P_wrong(cost ≤ c), each Laplace-smoothed ((count + 1) / (n + 2)).
+//! clouds' RMS range, about 1 / (1 - p)² in all (p the relocalization accept probability). A fit of cost c is right
+//! with chance R / (R + W), R = P_right(cost ≥ c), W = P_wrong(cost ≤ c), each Laplace-smoothed ((count + 1) / (n + 2)).
 
 use rayon::prelude::*;
 
@@ -62,11 +63,28 @@ impl Calibration {
             crate::solve::landmarks::chi2_inverse(self.inlier_probability, 3),
         )
     }
-    /// The highest confidence any fit can reach (a cost below every wrong sample, above every right one).
+    /// The highest confidence any fit can reach (a cost below every wrong sample and every right one).
     pub fn max_confidence(&self) -> f64 {
-        let right = 1.0;
+        let right = (self.right.len() as f64 + 1.0) / (self.right.len() as f64 + 2.0);
         let wrong = 1.0 / (self.wrong.len() as f64 + 2.0);
         right / (right + wrong)
+    }
+    /// A one-line account: σ, the sample counts and the highest confidence they allow, against the accept bar `bar`.
+    pub fn describe(&self, bar: f64) -> String {
+        let best = self.max_confidence();
+        let loud = if best < bar {
+            format!(
+                "; PREMAP HAS TOO FEW REVISITS/PLACES TO RELOCALIZE CONFIDENTLY (best {best:.4} < accept bar {bar}): record a loop (pass the same places again) and rebuild it"
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "calibration sigma {:.3} m, {} right (revisit) and {} wrong fits, best confidence {best:.4}{loud}",
+            self.sigma,
+            self.right.len(),
+            self.wrong.len()
+        )
     }
     /// Why `config` can't use these costs, if it can't.
     pub fn mismatch(&self, config: &Config) -> Option<String> {
@@ -195,6 +213,18 @@ pub fn compute(premap: &Premap, config: &Config) -> Option<Calibration> {
     } else {
         with_reach.iter().sum::<f64>() / with_reach.len() as f64
     };
+    // each cloud's RMS horizontal range: two places farther apart than both see little of each other
+    let rms: Vec<f64> = (0..count)
+        .map(|k| {
+            source(k).map_or(0.0, |c| {
+                let squares: f64 = c
+                    .iter()
+                    .map(|p| (p[0] as f64).powi(2) + (p[1] as f64).powi(2))
+                    .sum();
+                (squares / c.len().max(1) as f64).sqrt()
+            })
+        })
+        .collect();
     let calibration = Calibration {
         sigma,
         right: Vec::new(),
@@ -218,21 +248,51 @@ pub fn compute(premap: &Premap, config: &Config) -> Option<Calibration> {
             );
             Some(calibration.cost(&correlative::gaps(&moved, &tree)))
         };
-    // right: each keyframe from its saved pose onto its neighbours (the submap is in its own frame)
-    let right: Vec<f64> = (0..count)
-        .into_par_iter()
-        .filter_map(|k| {
+    // right: each keyframe onto each revisit (another pass within the search radius, more than a submap span away),
+    // from their saved relative pose: the premap's own loop closures, as a live revisit fits. One keyframe per pass,
+    // a different one of the pass for each keyframe, so the offsets span the search radius.
+    let span = 2 * config.target_half_range(1) + 1;
+    let revisits: Vec<(usize, usize)> = (0..count)
+        .flat_map(|k| {
+            let here = premap.keyframes[k].position;
+            let near: Vec<usize> = (0..count)
+                .filter(|&j| j.abs_diff(k) > span && premap.keyframes[j].cloud.is_some())
+                .filter(|&j| {
+                    mat3::norm(&mat3::sub(&premap.keyframes[j].position, &here))
+                        <= config.closure_search_radius
+                })
+                .collect();
+            // passes: runs of nearby keyframes, a new one after a gap of more than a span
+            let mut passes: Vec<Vec<usize>> = Vec::new();
+            for j in near {
+                match passes.last_mut() {
+                    Some(pass) if j - pass[pass.len() - 1] <= span => pass.push(j),
+                    _ => passes.push(vec![j]),
+                }
+            }
+            passes
+                .into_iter()
+                .map(move |pass| (k, pass[k % pass.len()]))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let right: Vec<f64> = revisits
+        .par_iter()
+        .filter_map(|&(k, j)| {
+            let (here, there) = (&premap.keyframes[k], &premap.keyframes[j]);
+            let back = invert((&there.rotation, &there.position));
+            let (rotation, translation) =
+                compose((&back.0, &back.1), (&here.rotation, &here.position));
             fitted_cost(
                 &source(k)?,
-                neighbours[k].as_ref()?,
-                (&mat3::identity(), &[0.0; 3]),
+                &premap_submap(premap, &clouds, config, j, None),
+                (&rotation, &translation),
             )
         })
         .collect();
-    // wrong: each keyframe onto places (one keyframe per submap span) beyond both clouds' reach, on that place with
+    // wrong: each keyframe onto places (one keyframe per submap span) beyond both clouds' RMS range, on that place with
     // its own heading; enough in all that a fit below every wrong one is wrong with chance (1 - p)² at most, p the
     // relocalization accept probability (two fits at that bound pass together), spread evenly over the keyframes
-    let span = 2 * config.target_half_range(1) + 1;
     let places: Vec<usize> = (0..count)
         .step_by(span)
         .filter(|&p| premap.keyframes[p].cloud.is_some())
@@ -244,22 +304,27 @@ pub fn compute(premap: &Premap, config: &Config) -> Option<Calibration> {
     let wanted = (1.0 - config.relocalization_accept_probability())
         .powi(-2)
         .ceil();
-    let per_keyframe = (wanted / count.max(1) as f64).ceil() as usize;
-    let pairs: Vec<(usize, usize)> = (0..count)
-        .flat_map(|k| {
-            let far: Vec<usize> = (0..places.len())
+    let far: Vec<Vec<usize>> = (0..count)
+        .map(|k| {
+            (0..places.len())
                 .filter(|&i| {
                     let (a, b) = (&premap.keyframes[k], &premap.keyframes[places[i]]);
-                    reaches[k] > 0.0
+                    rms[k] > 0.0
                         && mat3::norm(&mat3::sub(&a.position, &b.position))
-                            > reaches[k] + reaches[places[i]]
+                            > rms[k] + rms[places[i]]
                 })
-                .collect();
-            // evenly strided, starting at a different place for each keyframe
+                .collect()
+        })
+        .collect();
+    let with_far = far.iter().filter(|f| !f.is_empty()).count();
+    let per_keyframe = (wanted / with_far.max(1) as f64).ceil() as usize;
+    // evenly strided over each keyframe's far places, starting at a different one for each keyframe
+    let pairs: Vec<(usize, usize)> = far
+        .iter()
+        .enumerate()
+        .flat_map(|(k, far)| {
             let taken = per_keyframe.min(far.len());
-            (0..taken)
-                .map(|j| (k, far[(k + j * far.len() / taken.max(1)) % far.len()]))
-                .collect::<Vec<_>>()
+            (0..taken).map(move |j| (k, far[(k + j * far.len() / taken) % far.len()]))
         })
         .collect();
     let wrong: Vec<f64> = pairs
@@ -300,7 +365,9 @@ mod tests {
         assert!((calibration.log_odds(1.2) - 3f64.ln()).abs() < 1e-12);
         // above every wrong sample: R = 1/6, W = 5/6
         assert!(calibration.log_odds(7.0) < 0.0);
-        assert!((calibration.max_confidence() - 6.0 / 7.0).abs() < 1e-12);
+        assert!(
+            (calibration.max_confidence() - (5.0 / 6.0) / (5.0 / 6.0 + 1.0 / 6.0)).abs() < 1e-12
+        );
         assert!(calibration.to_json().starts_with("{\"sigma\":0.05,"));
     }
 }

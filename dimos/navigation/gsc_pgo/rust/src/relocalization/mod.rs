@@ -218,6 +218,11 @@ impl GscPgo {
                 premap.name
             ));
         }
+        eprintln!(
+            "gsc_pgo: premap {:?}: {}",
+            premap.name,
+            calibration.describe(self.config.relocalization_accept_probability())
+        );
         if let Some(settings) = premap.scan_context {
             self.config.adopt_premap_scan_context(&settings);
         }
