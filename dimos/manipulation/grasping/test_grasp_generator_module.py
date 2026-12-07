@@ -24,6 +24,7 @@ from dimos.manipulation.grasping.grasp_generator_module import (
     GraspGeneratorModule,
     _approach_angle,
     _clear_of_floor,
+    _nearer_half_turn,
 )
 from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -237,3 +238,39 @@ def test_a_generator_with_a_floor_proposes_grasps_clear_of_it() -> None:
 
     assert at_mid_height[2] == pytest.approx(0.022, abs=0.002)
     assert clear == pytest.approx([at_mid_height[0], at_mid_height[1], 0.035])
+
+
+def test_a_grasp_is_given_the_way_round_nearer_the_preferred_orientation() -> None:
+    # Straight down, the tool's x along the world's -x.
+    preferred = Quaternion(0.0, 1.0, 0.0, 0.0)
+    # Straight down with the tool's x along the world's +x: half a turn away.
+    far = GraspCandidate(
+        Pose(Vector3(0.4, 0.1, 0.2), Quaternion.from_euler(Vector3(-math.pi, 0.0, 0.2))), 0.6
+    )
+
+    near = _nearer_half_turn(far, preferred)
+
+    assert far.pose.orientation.angle_to(preferred) == pytest.approx(math.pi - 0.2)
+    assert near.pose.orientation.angle_to(preferred) == pytest.approx(0.2)
+    assert near.pose.position.to_tuple() == far.pose.position.to_tuple()
+    assert near.score == 0.6
+    # The same grasp: the approach is unchanged, and the pads close along the same line.
+    for axis, sign in ((Vector3(0.0, 0.0, 1.0), 1.0), (Vector3(0.0, 1.0, 0.0), -1.0)):
+        before = far.pose.orientation.rotate_vector(axis)
+        after = near.pose.orientation.rotate_vector(axis)
+        assert (after.x, after.y, after.z) == pytest.approx(
+            (sign * before.x, sign * before.y, sign * before.z), abs=1e-9
+        )
+    assert _nearer_half_turn(near, preferred) is near
+
+
+def test_a_generator_with_a_preferred_orientation_turns_its_grasps() -> None:
+    cup = _cloud([[0.08, -0.02, 0.18], [0.12, 0.02, 0.22], [0.1, 0.0, 0.2]])
+    turned = HeuristicGraspModule(preferred_orientation=(0.0, 1.0, 0.0, 0.0))
+    try:
+        grasp = turned._propose_for(cup, [0.0, 0.0, -1.0], 30.0, 1)["grasps"][0]
+    finally:
+        turned.stop()
+
+    assert Quaternion(*grasp["orientation"]).angle_to(Quaternion(0.0, 1.0, 0.0, 0.0)) <= math.pi / 2
+    assert grasp["angle_deg"] == pytest.approx(0.0, abs=1e-6)

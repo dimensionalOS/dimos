@@ -44,6 +44,7 @@ from dimos.robot.manipulators.droid.config import (
     DROID_GRIPPER_OPENING,
     DROID_GRIPPER_SWEEP_VOLUME,
     DROID_GRIPPER_TASK,
+    DROID_HOME_TOOL_ORIENTATION,
     DROID_JOINTS,
     DROID_PALM_BEHIND_TCP,
     DROID_SHOULDER_KEEP_OUT,
@@ -125,6 +126,7 @@ droid_robolab_sim = autoconnect(
         floor=DROID_GRASP_FLOOR,
         palm_behind_tcp=DROID_PALM_BEHIND_TCP,
         max_opening=DROID_GRIPPER_OPENING,
+        preferred_orientation=DROID_HOME_TOOL_ORIENTATION,
     ),
     RoboLabSimModule.blueprint(),
     # RoboLab's camera is fixed, so every sighting comes from one view.
@@ -138,6 +140,7 @@ droid_robolab_graspgenx = GraspGenXModule.blueprint(
     gripper=DROID_GRIPPER_SWEEP_VOLUME,
     grasp_frame_to_tcp=DROID_GRASP_FRAME_TO_TCP,
     floor=DROID_GRASP_FLOOR,
+    preferred_orientation=DROID_HOME_TOOL_ORIENTATION,
     # Return every sample: the best-scored ones often all come in from one side.
     max_candidates=500,
 )

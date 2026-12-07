@@ -74,6 +74,10 @@ class GraspGenXConfig(IsolatedPythonModuleConfig):
     max_candidates: PositiveCount = 100
     # The surface the robot stands on; set, no grasp sends the fingertips into it.
     floor: GraspFloor | None = None
+    # The tool tip's orientation (x, y, z, w) the arm is most at ease in, e.g. at its
+    # home pose. A parallel gripper holds a grasp either way round; set, each grasp
+    # comes the way round that is nearer this.
+    preferred_orientation: tuple[float, float, float, float] | None = None
 
     # Relational matrix properties cannot be expressed through scalar Field constraints.
     @field_validator("grasp_frame_to_tcp")

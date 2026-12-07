@@ -52,6 +52,10 @@ class HeuristicGraspModuleConfig(ModuleConfig):
     # The gap between the open pads, metres. Set, a grasp on an object too wide to
     # fit between them comes with a warning.
     max_opening: float | None = None
+    # The tool tip's orientation (x, y, z, w) the arm is most at ease in, e.g. at its
+    # home pose. A parallel gripper holds a grasp either way round; set, each grasp
+    # comes the way round that is nearer this.
+    preferred_orientation: tuple[float, float, float, float] | None = None
 
 
 class HeuristicGraspModule(GraspGeneratorModule):

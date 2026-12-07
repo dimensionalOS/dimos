@@ -22,6 +22,7 @@ from typing import Any
 from dimos.core.module import Module
 from dimos.manipulation.grasping.grasp_gen_spec import GraspGenSpec
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.manipulation_msgs.GraspCandidate import GraspCandidate
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -48,6 +49,23 @@ class GraspFloor(BaseConfig):
     # Half the gap between the open pads, metres: a tilted jaw puts one pad lower.
     # The pads close along the tool tip's y axis.
     half_opening: float = 0.0
+
+
+# Half a turn about the tool tip's own approach axis.
+_HALF_TURN = Quaternion(0.0, 0.0, 1.0, 0.0)
+
+
+def _nearer_half_turn(candidate: GraspCandidate, preferred: Quaternion) -> GraspCandidate:
+    """The grasp, turned half a turn about its approach when that is nearer ``preferred``.
+
+    A parallel-jaw gripper holds the same grasp either way round, so the turn costs
+    nothing; the arm gets there with less wrist travel, farther from its joint limits.
+    """
+    pose = candidate.pose
+    turned = pose.orientation * _HALF_TURN
+    if turned.angle_to(preferred) < pose.orientation.angle_to(preferred):
+        return GraspCandidate(Pose(pose.position, turned), candidate.score)
+    return candidate
 
 
 def _clear_of_floor(candidate: GraspCandidate, floor: GraspFloor) -> GraspCandidate:
@@ -94,8 +112,10 @@ class GraspGeneratorModule(Module, GraspGenSpec):
 
     Subclasses implement ``propose_grasps`` and expose ``propose_grasps_for`` as
     an RPC that calls ``_propose_for``. A subclass whose config has a ``floor``
-    (a ``GraspFloor``) gets its grasps kept clear of that floor. An agent calls
-    ``propose_grasps_for`` on each module directly, through the dimos Python API.
+    (a ``GraspFloor``) gets its grasps kept clear of that floor, and one whose config
+    has a ``preferred_orientation`` (x, y, z, w) gets each grasp the way round that is
+    nearer to it. An agent calls ``propose_grasps_for`` on each module directly, through
+    the dimos Python API.
     """
 
     def _propose_for(
@@ -134,6 +154,10 @@ class GraspGeneratorModule(Module, GraspGenSpec):
         floor: GraspFloor | None = getattr(self.config, "floor", None)
         if floor is not None:
             candidates = [_clear_of_floor(candidate, floor) for candidate in candidates]
+        preferred = getattr(self.config, "preferred_orientation", None)
+        if preferred is not None:
+            wanted = Quaternion(*preferred)
+            candidates = [_nearer_half_turn(candidate, wanted) for candidate in candidates]
         angles = [_approach_angle(c.pose, direction) for c in candidates]
         in_cone = [(c, a) for c, a in zip(candidates, angles, strict=True) if a <= max_angle_deg]
         best = sorted(in_cone, key=lambda pair: -pair[0].score)[:limit]

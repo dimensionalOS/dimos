@@ -20,10 +20,12 @@ import pytest
 from dimos.control.contract.limits import limits
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.manipulation.planning.world import roboplan_world as roboplan_world_module
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.droid.config import (
     DROID_ARM_JOINTS,
     DROID_HOME_JOINTS,
+    DROID_HOME_TOOL_ORIENTATION,
     droid_coordinator_connection,
     make_droid_model_config,
 )
@@ -70,6 +72,18 @@ def test_grasp_frame_matches_isaac(
     expected = np.asarray(orientation) / np.linalg.norm(orientation)
     angle = 2 * np.arccos(min(1.0, abs(float(np.dot(q / np.linalg.norm(q), expected)))))
     assert angle < 1e-5
+
+
+def test_the_home_tool_orientation_is_the_grasp_frame_at_the_start_pose(
+    world: roboplan_world_module.RoboPlanWorld,
+) -> None:
+    with world.scratch_context() as ctx:
+        world.set_joint_state(
+            ctx, JointState(name=list(DROID_ARM_JOINTS), position=DROID_HOME_JOINTS)
+        )
+        pose = world.get_ee_pose(ctx)
+
+    assert pose.orientation.angle_to(Quaternion(*DROID_HOME_TOOL_ORIENTATION)) < 1e-3
 
 
 def test_home_pose_is_collision_free(world: roboplan_world_module.RoboPlanWorld) -> None:
