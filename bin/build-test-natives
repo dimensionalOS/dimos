@@ -2,9 +2,6 @@
 
 set -euo pipefail
 
-# Build the native artifacts the test suite exercises, so pytest-slow and
-# pytest-coverage run those tests instead of silently skipping them.
-
 . .venv/bin/activate
 
 python setup.py build_ext --inplace

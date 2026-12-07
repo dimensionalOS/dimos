@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { ChatInput, PromptEditor } from "#dimos/agents/frontends/tui/conversation/input.ts";
 import { ProcessTerminal, TuiMainScreen } from "@earendil-works/pi-tui";
 import { initTheme } from "@earendil-works/pi-coding-agent";
+import { slashCommands } from "#dimos/agents/frontends/tui/commands.ts";
 import { test } from "node:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -112,7 +113,7 @@ test("@ selection inserts ordinary paths and follows the conversation workspace"
     await complete();
     assert.equal(editor.getValue(), literal);
   }
-  editor.setWorkspace(join(root, "other"));
+  editor.setCompletions(join(root, "other"), ["help"]);
   editor.setValue("@an");
   await complete();
   assert.equal(editor.getValue(), "another.txt ");
@@ -183,7 +184,7 @@ test("@ offers files before live streams and keeps the catalog callback across w
     await complete(query);
     assert.equal(editor.getValue(), "stream://new_channel ");
   }
-  editor.setWorkspace(join(root, "other"));
+  editor.setCompletions(join(root, "other"), ["help"]);
   await complete("@new");
   assert.equal(editor.getValue(), "stream://new_channel ");
   await complete("@other");
@@ -261,4 +262,35 @@ test("stream selections preserve exact channel IDs as passive ordinary text", as
     if (editor.isShowingAutocomplete()) editor.handleInput("\t");
     assert.equal(editor.getValue(), expected);
   }
+});
+
+test("skill completion and terminal commands share the real editor without changing submitted requests", async () => {
+  initTheme("dark", false);
+  const commands = slashCommands();
+  const names = commands.map((command) => command.name);
+  const editor = new PromptEditor(new TuiMainScreen(new ProcessTerminal()), names, process.cwd());
+  editor.setCompletions(process.cwd(), [...names, "skill:help", "skill:dimensional"]);
+  let submitted = "";
+  editor.onSubmit = (value) => {
+    submitted = value;
+  };
+  for (const [prefix, expected] of [
+    ["/skill:dim", "/skill:dimensional"],
+    ["/dimensional", "/skill:dimensional"],
+    ["/help", "/help"],
+  ] as const) {
+    editor.setValue(prefix);
+    editor.handleInput("\t");
+    await new Promise((resolve) => setImmediate(resolve));
+    if (editor.isShowingAutocomplete()) editor.handleInput("\t");
+    assert.equal(editor.getValue().trimEnd(), expected);
+    editor.handleInput("\x1b");
+  }
+  const request = "/skill:help  explain this\nwith details";
+  editor.setValue(request);
+  editor.handleInput("\r");
+  assert.equal(submitted, request);
+  assert.ok(commands.some((command) => command.name === "help"));
+  assert.ok(commands.some((command) => command.name === "image"));
+  assert.ok(commands.some((command) => command.name === "follow"));
 });

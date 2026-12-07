@@ -96,9 +96,8 @@ def test_sharpness_barrier() -> None:
     assert emitted[1].sharpness == 0.3665  # Only item in the second window
 
 
-@pytest.mark.skipif_no_turbojpeg
 def test_jpeg_bytes_do_not_depend_on_the_pixel_layout(img: Image) -> None:
-    # BGR and RGB go to TurboJPEG as they are (no to_rgb() copy per frame),
+    # BGR and RGB go to libjpeg-turbo as they are (no to_rgb() copy per frame),
     # so the same picture must still encode to the same bytes either way.
     assert img.to_jpeg_bytes(quality=80) == img.to_rgb().to_jpeg_bytes(quality=80)
     gray = Image(data=img.to_opencv()[:, :, 0].copy(), format=ImageFormat.GRAY)
