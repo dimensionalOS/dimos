@@ -12,9 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Iterator
+"""Tests for the RoboLab bridge: ``RoboLabConnection`` against a fake runner, and the
+wire format. The runner is a zenoh session on a free local port, every module port gets
+an in-process transport, and the robot model is a small URDF written here."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
 import json
 import math
+from pathlib import Path
 import socket
 import threading
 import time
@@ -25,11 +32,16 @@ import numpy as np
 import pytest
 import zenoh
 
-from dimos.hardware.manipulators.robolab.adapter import RoboLabAdapter
-from dimos.hardware.manipulators.spec import ControlMode
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.robot.assets.model import RobotModel
 from dimos.simulation.robolab.protocol import CameraFrame, RobotState
+from dimos.simulation.robolab.robolab_connection import RoboLabConnection
+from dimos.utils.testing.waiting import wait_until
 
 HOME = [0.0, -0.628, 0.0, -2.513, 0.0, 1.885, 0.0]
+ARM = [f"arm/panda_joint{i}" for i in range(1, 8)]
+# Long enough that the deadman never halts mid-test, except where a test sets its own.
+DEADMAN_S = 5.0
 
 
 def _free_endpoint() -> str:
@@ -82,60 +94,163 @@ class FakeRunner:
         self.session.close()
 
 
+class LocalTransport:
+    """An in-process transport: publishing calls every subscriber at once."""
+
+    def __init__(self) -> None:
+        self.sent: list[Any] = []
+        self.subscribers: list[Callable[[Any], Any]] = []
+
+    def broadcast(self, selfstream: Any, value: Any) -> None:
+        self.sent.append(value)
+        for cb in list(self.subscribers):
+            cb(value)
+
+    def publish(self, value: Any) -> None:
+        self.broadcast(None, value)
+
+    def subscribe(self, cb: Callable[[Any], Any], selfstream: Any = None) -> Callable[[], None]:
+        self.subscribers.append(cb)
+        return lambda: self.subscribers.remove(cb)
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
+def droid_like_model(tmp_path: Path) -> RobotModel:
+    """A stand-in for the DROID URDF: panda_joint1 to panda_joint7, each within 4 rad
+    of 0, and finger_joint from 0 to pi/4."""
+    limit = '<limit lower="-4" upper="4" velocity="2" effort="80"/>'
+    joints = [
+        f'<joint name="panda_joint{i}" type="revolute"><parent link="link{i - 1}"/>'
+        f'<child link="link{i}"/>{limit}</joint>'
+        for i in range(1, 8)
+    ]
+    joints.append(
+        '<joint name="finger_joint" type="revolute"><parent link="link7"/><child link="finger"/>'
+        f'<limit lower="0" upper="{math.pi / 4}" velocity="1" effort="50"/></joint>'
+    )
+    links = [f'<link name="link{i}"/>' for i in range(8)] + ['<link name="finger"/>']
+    path = tmp_path / "droid.urdf"
+    path.write_text(f'<robot name="droid">{"".join(links)}{"".join(joints)}</robot>')
+    return RobotModel.from_file(path)
+
+
+class Rig:
+    """One ``RoboLabConnection`` on a fake runner, with an in-process transport on every port."""
+
+    def __init__(self, module: RoboLabConnection, runner: FakeRunner | None) -> None:
+        self.module = module
+        self.runner = runner
+        self.ports = {name: LocalTransport() for name in {**module.inputs, **module.outputs}}
+        for name, transport in self.ports.items():
+            module.set_transport(name, transport)  # type: ignore[arg-type]
+
+    def move(self, **positions: float) -> None:
+        """Send targets in rad on ``position_command``, e.g. ``move(panda_joint7=0.3)``."""
+        names = [f"arm/{joint}" for joint in positions]
+        self.ports["position_command"].publish(
+            JointState(name=names, position=list(positions.values()))
+        )
+
+    def readings(self) -> list[JointState]:
+        return list(self.ports["joint_state"].sent)
+
+    def commands(self) -> list[dict[str, Any]]:
+        assert self.runner is not None
+        return list(self.runner.commands)
+
+
 @pytest.fixture
-def bridge() -> Iterator[tuple[FakeRunner, RoboLabAdapter]]:
-    endpoint = _free_endpoint()
-    runner = FakeRunner(endpoint)
-    adapter = RoboLabAdapter(address=endpoint)
-    assert adapter.connect()
-    try:
-        yield runner, adapter
-    finally:
-        adapter.disconnect()
-        runner.close()
+def rig(tmp_path: Path) -> Iterator[Callable[..., Rig]]:
+    """Build a ``RoboLabConnection`` on a fake runner and start it; stop both at the
+    end of the test. ``runner=False`` builds it with no runner and does not start it."""
+    made: list[Rig] = []
+
+    def build(runner: bool = True, **config: Any) -> Rig:
+        endpoint = _free_endpoint()
+        config.setdefault("deadman_timeout_s", DEADMAN_S)
+        module = RoboLabConnection(address=endpoint, model=droid_like_model(tmp_path), **config)
+        made.append(Rig(module, FakeRunner(endpoint) if runner else None))
+        if runner:
+            module.start()
+        return made[-1]
+
+    yield build
+    for each in made:
+        each.module.stop()
+        if each.runner is not None:
+            each.runner.close()
 
 
-def _wait_for(predicate: Any, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.02)
+def test_joint_state_names_the_arm_then_finger_joint_in_radians(rig: Callable[..., Rig]) -> None:
+    r = rig()
 
+    wait_until(lambda: len(r.readings()) >= 2, timeout=5.0)
+    msg = r.readings()[-1]
 
-def test_adapter_reads_arm_then_finger_joint_in_radians(
-    bridge: tuple[FakeRunner, RoboLabAdapter],
-) -> None:
-    _, adapter = bridge
-
-    positions = adapter.read_joint_positions()
-
-    assert positions[:7] == pytest.approx(HOME)
+    assert msg.name == [*ARM, "arm/finger_joint"]
     # RoboLab measures the gripper 0 open .. 1 closed; finger_joint closes at pi/4.
-    assert positions[7] == pytest.approx(0.5 * math.pi / 4)
-    assert adapter.get_limits().position_upper[7] == pytest.approx(math.pi / 4)
+    assert msg.position == pytest.approx([*HOME, 0.5 * math.pi / 4])
+    assert msg.velocity == pytest.approx([0.0] * 8)
+    assert r.module.limits["arm/finger_joint/position"].hi == pytest.approx(math.pi / 4)
 
 
-def test_adapter_sends_changed_targets_once(bridge: tuple[FakeRunner, RoboLabAdapter]) -> None:
-    runner, adapter = bridge
-    assert adapter.set_control_mode(ControlMode.SERVO_POSITION)
-    target = [*HOME[:6], 0.3, math.pi / 4]
+def test_a_changed_target_is_sent_once(rig: Callable[..., Rig]) -> None:
+    r = rig()
+    target = dict(zip([f"panda_joint{i}" for i in range(1, 8)], [*HOME[:6], 0.3], strict=True))
 
-    assert adapter.write_joint_positions(target)
-    assert adapter.write_joint_positions(target)
-    _wait_for(lambda: len(runner.commands) >= 1)
+    r.move(**target, finger_joint=math.pi / 4)
+    r.move(**target, finger_joint=math.pi / 4)
+    wait_until(lambda: len(r.commands()) >= 1, timeout=5.0)
     time.sleep(0.2)
 
-    assert len(runner.commands) == 1
-    assert runner.commands[0]["seq"] == 1
-    assert runner.commands[0]["q"] == pytest.approx(target[:7])
-    assert runner.commands[0]["gripper"] == pytest.approx(1.0)
+    assert len(r.commands()) == 1
+    assert r.commands()[0]["seq"] == 1
+    assert r.commands()[0]["q"] == pytest.approx([*HOME[:6], 0.3])
+    assert r.commands()[0]["gripper"] == pytest.approx(1.0)
 
 
-def test_adapter_refuses_velocity_and_torque_modes() -> None:
-    adapter = RoboLabAdapter()
+def test_a_joint_left_out_keeps_its_last_target(rig: Callable[..., Rig]) -> None:
+    r = rig()
 
-    assert not adapter.set_control_mode(ControlMode.VELOCITY)
-    assert not adapter.set_control_mode(ControlMode.TORQUE)
+    # Before the first target, the arm's is where it is measured and the gripper's is open.
+    r.move(panda_joint7=0.3)
+    r.move(finger_joint=math.pi / 4)
+    wait_until(lambda: len(r.commands()) >= 2, timeout=5.0)
+
+    first, second = r.commands()
+    assert first["q"] == pytest.approx([*HOME[:6], 0.3])
+    assert first["gripper"] == pytest.approx(0.0)
+    assert second["q"] == pytest.approx([*HOME[:6], 0.3])
+    assert second["gripper"] == pytest.approx(1.0)
+
+
+def test_a_speed_is_refused(rig: Callable[..., Rig]) -> None:
+    r = rig()
+
+    r.module.command({"arm/panda_joint1/velocity": 0.1})
+    time.sleep(0.2)
+
+    assert r.commands() == []
+    assert r.module.status().last_rejection is not None
+
+
+def test_no_command_within_the_deadman_holds_the_arm_and_keeps_the_grip(
+    rig: Callable[..., Rig],
+) -> None:
+    r = rig(deadman_timeout_s=0.2)
+
+    r.move(panda_joint7=0.3, finger_joint=math.pi / 4)
+    wait_until(lambda: len(r.commands()) >= 2, timeout=5.0)
+
+    held = r.commands()[-1]
+    assert held["q"] == pytest.approx(HOME)
+    assert held["gripper"] == pytest.approx(1.0)
+    assert r.module.status().deadman_fired
 
 
 def test_state_and_camera_frame_decode() -> None:
@@ -165,18 +280,22 @@ def test_state_and_camera_frame_decode() -> None:
     assert frame.quat_xyzw.tolist() == [-0.393, -0.195, 0.399, 0.805]
 
 
-def test_adapter_waits_for_a_runner_that_starts_later() -> None:
-    endpoint = _free_endpoint()
-    adapter = RoboLabAdapter(address=endpoint)
-    connected: list[bool] = []
-    thread = threading.Thread(target=lambda: connected.append(adapter.connect()))
+def test_start_waits_for_a_runner_that_starts_later(rig: Callable[..., Rig]) -> None:
+    r = rig(runner=False)
+    failures: list[BaseException] = []
+
+    def start() -> None:
+        try:
+            r.module.start()
+        except BaseException as error:
+            failures.append(error)
+
+    thread = threading.Thread(target=start)
     thread.start()
     time.sleep(3.0)
-    runner = FakeRunner(endpoint)
-    try:
-        thread.join(timeout=15.0)
-        assert connected == [True]
-        assert adapter.read_joint_positions()[:7] == pytest.approx(HOME)
-    finally:
-        adapter.disconnect()
-        runner.close()
+    r.runner = FakeRunner(r.module.config.address)
+    thread.join(timeout=15.0)
+
+    assert not thread.is_alive() and failures == []
+    wait_until(lambda: len(r.readings()) >= 1, timeout=5.0)
+    assert r.readings()[-1].position[:7] == pytest.approx(HOME)

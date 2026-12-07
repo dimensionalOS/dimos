@@ -18,12 +18,16 @@ from __future__ import annotations
 
 import math
 
-from dimos.control.components import HardwareComponent, HardwareType
+from dimos.control.connection.connection_module import ConnectionConfig
+from dimos.control.contract.keys import Interface
+from dimos.control.contract.limits import movable_joints
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.robot.assets.model import RobotModel
+from dimos.robot.assets.model import JointDescription, RobotModel
+from dimos.robot.manipulators._modeling import named_for_robot
+from dimos.simulation.robolab.protocol import GRIPPER_CLOSED_RAD
 from dimos.utils.data import LfsPath
 
 DROID_ARM_JOINTS = [f"panda_joint{i}" for i in range(1, 8)]
@@ -36,7 +40,6 @@ DROID_HOME_JOINTS = [0.0, -math.pi / 5, 0.0, -4 * math.pi / 5, 0.0, 3 * math.pi 
 # RoboLab's USD (see its SOURCE.md). The fingers are fixed open; grasp_frame is midway
 # between the open pads, z along the approach and y along which the pads close.
 DROID_MODEL_PATH = LfsPath("robolab_droid") / "droid.urdf"
-DROID_HARDWARE_ID = "arm"
 DROID_GRIPPER_TASK = "arm_gripper"
 
 # The Robotiq's pads in GraspGenX's convention (approach +Z, jaws closing along X), the
@@ -59,9 +62,52 @@ DROID_GRASP_FRAME_TO_TCP = (
 )
 
 
-def make_droid_model_config() -> RobotModelConfig:
-    """Planning model for the DROID robot, its base at the RoboLab world's origin."""
-    return RobotModelConfig(
+def droid_model(*, robot: str | None = None) -> RobotModel:
+    """The DROID robot's URDF, as its connection module and coordinator drive it.
+
+    The URDF's fingers are fixed open, so the gripper is added as the joint
+    ``finger_joint``: 0 rad open, pi/4 closed, as RoboLab drives it.
+
+    Args:
+        robot: Name the moving joints under this robot, as the coordinator wants
+            them, e.g. "arm" gives "arm/panda_joint1". Links keep their names.
+    """
+    model = RobotModel.from_file(DROID_MODEL_PATH).with_added_joints(
+        JointDescription(
+            name=DROID_GRIPPER_JOINT,
+            type="revolute",
+            parent_link="robotiq_85_base_link",
+            child_link="finger_joint_target",
+            lower=0.0,
+            upper=GRIPPER_CLOSED_RAD,
+            velocity=0.0,
+            effort=0.0,
+        )
+    )
+    if not robot:
+        return model
+    return model.with_renamed_joints({joint: f"{robot}/{joint}" for joint in DROID_JOINTS})
+
+
+def droid_coordinator_connection(source: str = "arm") -> ConnectionConfig:
+    """What a coordinator needs to know about the DROID connection named ``source``:
+    its model, with every joint (finger_joint too) taking positions."""
+    model = droid_model(robot=source)
+    return ConnectionConfig(
+        source=source,
+        model=model,
+        joint_commands={joint.name: (Interface.POSITION,) for joint in movable_joints(model)},
+    )
+
+
+def make_droid_model_config(robot: str | None = None) -> RobotModelConfig:
+    """Planning model for the DROID robot, its base at the RoboLab world's origin.
+
+    Args:
+        robot: Name the arm joints under this robot, e.g. "arm" gives
+            "arm/panda_joint1", as a coordinator driving ``RoboLabConnection`` names them.
+    """
+    config = RobotModelConfig(
         model=RobotModel.from_file(DROID_MODEL_PATH).with_default_joint_acceleration_limit(2.0),
         base_pose=PoseStamped(frame_id="world", position=Vector3(0.0, 0.0, 0.0)),
         joint_names=list(DROID_ARM_JOINTS),
@@ -78,14 +124,4 @@ def make_droid_model_config() -> RobotModelConfig:
         home_joints=list(DROID_HOME_JOINTS),
         pre_grasp_offset=0.05,
     )
-
-
-def droid_robolab_hardware() -> HardwareComponent:
-    """The DROID robot RoboLab simulates; its runner is reached at the sim_robolab default."""
-    return HardwareComponent(
-        hardware_id=DROID_HARDWARE_ID,
-        hardware_type=HardwareType.MANIPULATOR,
-        joints=list(DROID_JOINTS),
-        adapter_type="sim_robolab",
-        auto_enable=True,
-    )
+    return named_for_robot(config, robot)

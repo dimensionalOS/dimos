@@ -12,15 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
+
 import numpy as np
 import pytest
 
+from dimos.control.contract.limits import limits
 from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.manipulation.planning.world import roboplan_world as roboplan_world_module
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.manipulators.droid.config import (
     DROID_ARM_JOINTS,
     DROID_HOME_JOINTS,
+    droid_coordinator_connection,
     make_droid_model_config,
 )
 
@@ -72,3 +76,22 @@ def test_home_pose_is_collision_free(world: roboplan_world_module.RoboPlanWorld)
     home = JointState(name=list(DROID_ARM_JOINTS), position=DROID_HOME_JOINTS)
 
     assert world.check_config_collision_free(home)
+
+
+def test_coordinator_drives_the_arm_and_finger_joint_by_position() -> None:
+    table = limits(droid_coordinator_connection())
+
+    assert list(table) == [
+        *(f"arm/{joint}/position" for joint in DROID_ARM_JOINTS),
+        "arm/finger_joint/position",
+    ]
+    # finger_joint is 0 open, pi/4 closed.
+    finger = table["arm/finger_joint/position"]
+    assert (finger.lo, finger.hi) == pytest.approx((0.0, math.pi / 4))
+
+
+def test_planning_joints_take_the_robots_name() -> None:
+    config = make_droid_model_config(robot="arm")
+
+    assert config.joint_names == [f"arm/{joint}" for joint in DROID_ARM_JOINTS]
+    assert config.planning_groups[0].joint_names == tuple(config.joint_names)

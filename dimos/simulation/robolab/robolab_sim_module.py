@@ -18,7 +18,7 @@ RoboLab runs the scene and the DROID robot in Isaac Sim; its runner sends one RG
 camera frame each sim step (see dimos.simulation.robolab.protocol). This module
 publishes it as ``color_image``, ``depth_image``, ``camera_info`` and the camera's
 ``tf`` in the world, like MujocoSimModule does for MuJoCo. The arm itself is driven by
-the ``sim_robolab`` adapter.
+``RoboLabConnection``.
 """
 
 from __future__ import annotations
