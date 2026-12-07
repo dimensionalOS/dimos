@@ -109,24 +109,22 @@ def summarize(
 
 
 def is_off(row: Row, scale: float) -> bool:
-    """The module's request and what it measured differ by more than 2x."""
+    """The module's request is more than 2x off the one its measurement suggests."""
     if row["dedicated"] or len(row["modules"]) != 1:
         return False
-    if suggest_request(row["gil_peak"], row["wakeup_p99_ms"], scale) is None:
-        return True
-    # A module is never asked to declare less than the smallest step.
-    need = max(row["gil_peak"] * scale, _REQUEST_STEPS[0])
-    return not 0.5 <= need / row["cpu_request"] <= 2
+    suggested = suggest_request(row["gil_peak"], row["wakeup_p99_ms"], scale)
+    return suggested is None or not 0.5 <= suggested / row["cpu_request"] <= 2
 
 
-def _declared_request(module: str) -> float | None:
-    """The cpu_request of a registered module class in this checkout."""
+def _declared(row: Row) -> Row:
+    """The row with what its module's class declares in this checkout."""
     for path in all_modules.values():
         module_path, _, name = path.rpartition(".")
-        if name == module:
-            request: float = getattr(importlib.import_module(module_path), name).cpu_request
-            return request
-    return None
+        if [name] == row["modules"]:
+            cls = getattr(importlib.import_module(module_path), name)
+            return {**row, "cpu_request": cls.cpu_request, "dedicated": cls.dedicated_worker}
+    # A module that is not registered here keeps what it ran with.
+    return row
 
 
 def _print(rows: list[Row], scale: float) -> None:
@@ -217,17 +215,13 @@ def profile(
         None,
         "--compare",
         help="Measure nothing. Read a report written with --json and list the modules whose "
-        "request in this checkout is more than 2x off what the report measured.",
+        "request in this checkout is more than 2x off the one the report suggests.",
     ),
 ) -> None:
     """Measure a stack started with --dtop and suggest a cpu_request for each module."""
     if compare is not None:
         report = json.loads(compare.read_text())
-        rows = report["workers"]
-        for row in rows:
-            if len(row["modules"]) == 1:
-                # A module that is not registered here keeps the request it ran with.
-                row["cpu_request"] = _declared_request(row["modules"][0]) or row["cpu_request"]
+        rows = [_declared(row) for row in report["workers"]]
         _print([row for row in rows if is_off(row, report["scale"])], report["scale"])
         return
 

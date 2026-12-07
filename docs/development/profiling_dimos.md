@@ -51,7 +51,7 @@ py-spy needs permission to read the workers. If it reports `Permission Denied`, 
 
 ### Checking the declared requests
 
-`--compare` measures nothing. It reads a report saved with `--json` and lists the modules whose `cpu_request` in the checkout is more than 2x off what the report measured:
+`--compare` measures nothing. It reads a report saved with `--json` and lists the modules whose `cpu_request` in the checkout is more than 2x off the one the report suggests:
 
 ```bash
 dimos profile --compare go2-replay.json

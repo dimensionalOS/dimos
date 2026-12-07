@@ -122,6 +122,7 @@ def test_summarize_makes_a_row_per_worker_with_the_busiest_first() -> None:
     ("fields", "expected"),
     [
         pytest.param({"gil_peak": 0.03}, False, id="within-2x"),
+        pytest.param({"gil_peak": 0.04, "cpu_request": 0.25}, False, id="rounded-up-to-it"),
         pytest.param({"gil_peak": 0.0}, False, id="light-module-on-the-default"),
         pytest.param({"gil_peak": 0.0, "cpu_request": 0.25}, True, id="asks-too-much"),
         pytest.param({"gil_peak": 0.08}, True, id="asks-too-little"),
@@ -186,14 +187,14 @@ def test_profile_without_a_dtop_run_says_how_to_start_one(mocker) -> None:
 
 
 def test_compare_lists_modules_whose_current_request_is_off(mocker, tmp_path: Path) -> None:
-    # GilBurner declares the default request of 0.1.
+    # GilBurner declares the default request of 0.1, and it is not dedicated.
     mocker.patch.dict(
         profile.all_modules, {"gil-burner": "dimos.core.demos.gil_burner.GilBurner"}, clear=True
     )
     report = tmp_path / "report.json"
     rows = [
-        # Ran with 0.5, which fit what it measured. The checkout now declares 0.1.
-        _row(modules=["GilBurner"], gil_peak=0.1, cpu_request=0.5),
+        # Ran dedicated, when its request did not matter. The checkout now shares it on 0.1.
+        _row(modules=["GilBurner"], gil_peak=0.1, cpu_request=0.5, dedicated=True),
         _row(modules=["NotRegistered"], gil_peak=0.03),
     ]
     report.write_text(json.dumps({"seconds": 60, "scale": 3.0, "workers": rows}))
