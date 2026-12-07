@@ -35,12 +35,13 @@ package covers windows, watching labels, narrowing a position and params.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
+import gc
 import json
 import threading
 import time
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from reactivex.disposable import CompositeDisposable, Disposable
 
@@ -82,11 +83,53 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
+_T = TypeVar("_T")
+
 INDEX_STREAM = "color_image_embedded"
 GEOMETRY_STREAM = "geometry_memory"
 COLOR_CODEC = "jpeg"
 GEOMETRY_CODEC = "lz4+lcm"
 LIDAR_TOLERANCE = 0.2  # s - an embedded frame to its lidar scan
+
+
+# A GPU shared with other processes can be full for a moment. The detector is tried
+# again this many times, each after a longer wait, before the error goes to the caller.
+GPU_RETRIES = 3
+GPU_RETRY_WAIT_S = 3.0
+
+
+def _free_gpu_cache() -> None:
+    """Give back the GPU memory this process holds but does not use."""
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        gc.collect()
+        torch.cuda.empty_cache()
+
+
+def _on_shared_gpu(call: Callable[[], _T], wait_s: float = GPU_RETRY_WAIT_S) -> _T:
+    """Run a GPU call; when the GPU is out of memory, free the cache, wait and try
+    again. The cache is also freed after the call, so the memory an inference needs
+    for a moment is not kept from the GPU's other users for good."""
+    try:
+        import torch
+
+        out_of_memory: type[BaseException] = torch.cuda.OutOfMemoryError
+    except ImportError:
+        return call()
+    try:
+        for attempt in range(GPU_RETRIES):
+            try:
+                return call()
+            except out_of_memory:
+                logger.warning("GPU out of memory, trying again", attempt=attempt + 1)
+                _free_gpu_cache()
+                time.sleep(wait_s * (attempt + 1))
+        return call()
+    finally:
+        _free_gpu_cache()
 
 
 class PerceptionLocalizeConfig(ModuleConfig):
@@ -358,15 +401,17 @@ class PerceptionLocalize(Module):
         rig = self.rig
         if rig.lidar is not None:
             rig = replace(rig, lidar=rig.lidar.time_range(lo, hi))
-        results = self.detector.localize(
-            queries,
-            index=index,
-            window=(lo, hi),
-            head=head,
-            rig=rig,
-            params=self.config.params,
-            fields=overrides,
-            memento=self._memento,
+        results = _on_shared_gpu(
+            lambda: self.detector.localize(
+                queries,
+                index=index,
+                window=(lo, hi),
+                head=head,
+                rig=rig,
+                params=self.config.params,
+                fields=overrides,
+                memento=self._memento,
+            )
         )
         self.detections.publish(as_detection_array(queries, results, rig.world_frame))
         return results, (lo, hi, first, head, index.count())
