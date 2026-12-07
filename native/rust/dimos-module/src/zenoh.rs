@@ -28,9 +28,6 @@ use tokio::sync::Mutex;
 use crate::rpc::RpcCall;
 use crate::transport::{Dispatch, Transport};
 
-/// `EXCEPTION_ENCODING` in `dimos/protocol/rpc/zenohrpc.py`.
-const RPC_EXCEPTION_ENCODING: &str = "dimos/rpc-exception";
-
 const SESSION_KEY: &str = "session";
 
 /// Poll interval while waiting for the dialed endpoints to link.
@@ -354,7 +351,11 @@ impl Transport for ZenohTransport {
         method: String,
         inbox: tokio::sync::mpsc::UnboundedSender<RpcCall>,
     ) -> io::Result<()> {
-        let crate::rpc::RpcWire::Query { key } = address.wire else {
+        let crate::rpc::RpcWire::Query {
+            key,
+            error_encoding,
+        } = address.wire
+        else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("rpc {} has no zenoh key to serve on", address.name),
@@ -379,8 +380,9 @@ impl Transport for ZenohTransport {
                     return;
                 }
                 let pending = crate::rpc::PendingReply::new();
+                let error_encoding = error_encoding.clone();
                 runtime.spawn(async move {
-                    answer_query(query, admitted).await;
+                    answer_query(query, admitted, &error_encoding).await;
                     drop(pending);
                 });
             })
@@ -396,6 +398,7 @@ async fn answer_query(
         Option<tokio::sync::oneshot::Receiver<crate::rpc::RpcReply>>,
         crate::rpc::RpcError,
     >,
+    error_encoding: &str,
 ) {
     let reply = match admitted {
         Ok(answer) => match answer.expect("a waiting query has an answer").await {
@@ -410,7 +413,7 @@ async fn answer_query(
         Err(e) => {
             query
                 .reply_err(e.encode())
-                .encoding(Encoding::from(RPC_EXCEPTION_ENCODING))
+                .encoding(Encoding::from(error_encoding.to_string()))
                 .await
         }
     };

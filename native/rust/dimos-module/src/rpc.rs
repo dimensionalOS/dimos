@@ -273,8 +273,8 @@ pub struct RpcAddress {
 pub enum RpcWire {
     /// Requests on one topic, replies on another.
     PubSub { request: String, response: String },
-    /// One key that answers queries.
-    Query { key: String },
+    /// One key that answers queries, and the encoding that marks a reply as an error.
+    Query { key: String, error_encoding: String },
 }
 
 /// The launch line's `rpc` section: where to serve each rpc, and the module's start and stop.
@@ -708,8 +708,7 @@ mod tests {
 
     #[test]
     fn served_rpcs_need_both_start_and_stop() {
-        let zenoh =
-            |name: &str| serde_json::json!({"name": name, "key": format!("dimos/rpc/{name}")});
+        let zenoh = |name: &str| serde_json::json!({"name": name, "key": format!("dimos/rpc/{name}"), "error_encoding": "dimos/rpc-exception"});
         let launch = serde_json::json!({"rpc": {"start": zenoh("gain/start"), "stop": zenoh("gain/stop"), "register": {"channel": "r", "kind": "module", "name": "gain"}}});
         let (start, _) = rpc_wiring_from_launch(&launch, &[])
             .unwrap()
@@ -718,7 +717,8 @@ mod tests {
         assert_eq!(
             start.wire,
             RpcWire::Query {
-                key: "dimos/rpc/gain/start".into()
+                key: "dimos/rpc/gain/start".into(),
+                error_encoding: "dimos/rpc-exception".into()
             }
         );
         let half = serde_json::json!({"rpc": {"start": zenoh("gain/start"), "register": {"channel": "r", "kind": "module", "name": "gain"}}});

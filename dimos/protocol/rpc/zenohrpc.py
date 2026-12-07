@@ -147,7 +147,8 @@ class ZenohRPC(RPCSpec, ZenohService):
         )
 
     def call_address(self, name: str) -> dict[str, str]:
-        return {"key": f"dimos/rpc/{name}"}
+        # error_encoding marks a reply as a raised exception, for a process that answers without this class.
+        return {"key": f"dimos/rpc/{name}", "error_encoding": str(EXCEPTION_ENCODING)}
 
     def serve_rpc(self, f: Callable[..., Any], name: str | None = None):  # type: ignore[no-untyped-def, override]
         rpc_name = name or f.__name__

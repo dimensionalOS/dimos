@@ -455,7 +455,11 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
 
 def test_zenoh_rpcs_are_served_at_a_key(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "zenoh", StubRpcModule, instance_name="gain")["rpc"]
-    assert rpc["calls"]["set_gain"] == {"name": "gain/set_gain", "key": "dimos/rpc/gain/set_gain"}
+    assert rpc["calls"]["set_gain"] == {
+        "name": "gain/set_gain",
+        "key": "dimos/rpc/gain/set_gain",
+        "error_encoding": "dimos/rpc-exception",
+    }
 
 
 class StubLifecycleModule(NativeModule):

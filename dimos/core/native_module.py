@@ -278,6 +278,10 @@ class NativeModuleConfig(ModuleConfig):
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
 
 
+# The forwarding stubs @native_rpc made, so a module can tell which of its rpcs its process serves.
+_native_rpc_stubs: set[Callable[..., Any]] = set()
+
+
 def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
     """An RPC the native process serves; the stub's signature is its spec and calling it forwards to the process."""
 
@@ -286,7 +290,7 @@ def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
         result, _ = self.rpc.call_sync(f"{self._rpc_address}/{fn.__name__}", (args, kwargs))
         return result
 
-    forward.__native_rpc__ = True  # type: ignore[attr-defined]
+    _native_rpc_stubs.add(forward)
     return rpc(cast("Callable[P, R]", forward))
 
 
@@ -311,7 +315,7 @@ class NativeModule(Module):
     With ``@native_rpc`` methods or ``native_lifecycle`` (Rust SDK only), the process
     serves this module's ``start`` and ``stop`` rpcs itself, which run its start and
     stop hooks. ``build()`` launches it and waits until it registers on
-    ``_module_register/<instance name>``, saying which rpcs it serves.
+    ``REGISTER_CHANNEL``, saying which rpcs it serves.
     """
 
     config: NativeModuleConfig
@@ -351,7 +355,7 @@ class NativeModule(Module):
     @classmethod
     def native_rpc_names(cls) -> list[str]:
         """The ``@native_rpc`` methods, which the native process serves."""
-        return sorted(name for name, fn in cls.rpcs.items() if getattr(fn, "__native_rpc__", False))
+        return sorted(name for name, fn in cls.rpcs.items() if fn in _native_rpc_stubs)
 
     @property
     def _serves_rpcs(self) -> bool:
