@@ -249,6 +249,14 @@ mod tests {
     }
 
     #[test]
+    fn pythons_default_config_parses() {
+        let config: Config =
+            serde_json::from_str(include_str!("../tests/fixtures/high_level_config.json"))
+                .expect("python's config dump parses");
+        assert_eq!(config.motion_mode, "ai");
+    }
+
+    #[test]
     fn fsm_names_are_unitrees_ids() {
         assert_eq!(fsm_id("damp"), Some(1));
         assert_eq!(fsm_id("squat_stand_toggle"), Some(706));

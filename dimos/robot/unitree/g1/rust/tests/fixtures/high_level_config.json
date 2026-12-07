@@ -1,0 +1,7 @@
+{
+  "domain_id": 0,
+  "switch_recheck_s": 5.0,
+  "imu_frame_id": "G1/pelvis",
+  "motion_mode": "ai",
+  "command_timeout_s": 1.0
+}

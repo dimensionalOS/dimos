@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The python configs and the rust structs agree field for field."""
+"""The Rust tests parse these dumps of the Python configs (rust/tests/fixtures); regenerate them when a default changes."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -21,23 +22,13 @@ import pytest
 from dimos.core.native_module import NativeModuleConfig
 from dimos.robot.unitree.g1.modules import G1HighLevelConfig, G1JointsConfig
 
-_SRC = Path(__file__).parent / "rust" / "src"
-
-
-def _rust_fields(source: Path) -> set[str]:
-    struct = source.read_text().split("pub struct Config {", 1)[1].split("\n}", 1)[0]
-    return {
-        line.split(":")[0].strip().removeprefix("pub ")
-        for line in struct.splitlines()
-        if ": " in line and not line.strip().startswith(("//", "#"))
-    }
+_FIXTURES = Path(__file__).parent / "rust" / "tests" / "fixtures"
 
 
 @pytest.mark.parametrize(
-    ("config", "source"),
-    [(G1HighLevelConfig, "high_level.rs"), (G1JointsConfig, "joints.rs")],
+    ("config", "fixture"),
+    [(G1HighLevelConfig, "high_level_config.json"), (G1JointsConfig, "joints_config.json")],
 )
-def test_the_wire_config_has_every_rust_field(
-    config: type[NativeModuleConfig], source: str
-) -> None:
-    assert set(config().to_config_dict()) == _rust_fields(_SRC / source)
+def test_rust_fixture_is_the_default_config(config: type[NativeModuleConfig], fixture: str) -> None:
+    dump = json.loads(json.dumps(config().to_config_dict()))
+    assert json.loads((_FIXTURES / fixture).read_text()) == dump

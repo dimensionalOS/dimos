@@ -313,6 +313,14 @@ mod tests {
     }
 
     #[test]
+    fn pythons_default_config_parses_and_has_every_gain() {
+        let config: Config =
+            serde_json::from_str(include_str!("../tests/fixtures/joints_config.json"))
+                .expect("python's config dump parses");
+        assert!(validate_gains(&config).is_ok());
+    }
+
+    #[test]
     fn gains_must_cover_every_joint() {
         let mut short = config();
         short.kp.pop();
