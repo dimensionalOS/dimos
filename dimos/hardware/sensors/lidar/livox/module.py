@@ -36,7 +36,7 @@ from pydantic import Field, field_validator
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import Out
-from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, native_hardware
 from dimos.hardware.sensors.lidar.livox.net import resolve_host_ip
 from dimos.hardware.sensors.lidar.livox.ports import (
     SDK_CMD_DATA_PORT,
@@ -140,6 +140,7 @@ def _resolved_host_ip(config: Mid360Config) -> str | None:
     return resolve_host_ip(config.lidar_ip, config.host_ip, label="Mid360")
 
 
+@native_hardware
 class Mid360(NativeModule, HardwareModule, perception.Lidar, perception.IMU):
     config: Mid360Config
 
