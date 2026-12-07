@@ -106,7 +106,7 @@ droid_robolab_sim = autoconnect(
         visualization={"backend": "viser"},
         # Isaac runs slower than the wall clock: execute returns once the arm is there.
         arrival_tolerance=0.01,
-        arrival_timeout=60.0,
+        arrival_timeout=30.0,
         # An arm stopped short of its target is held there (RoboLabConnection), and
         # RoboLab then sends the same reading again and again.
         arrival_stall_s=5.0,
