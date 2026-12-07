@@ -57,6 +57,7 @@ all_blueprints = {
     "demo-capabilities": "dimos.agents.demos.demo_capabilities:demo_capabilities",
     "demo-dim-slam-realsense": "dimos.mapping.dim_slam.demo_dim_slam_realsense:demo_dim_slam_realsense",
     "demo-error-on-name-conflicts": "dimos.robot.unitree.demo_error_on_name_conflicts:demo_error_on_name_conflicts",
+    "demo-esp32-gesture": "dimos.hardware.controllers.esp32_gesture.blueprints:demo_esp32_gesture",
     "demo-google-maps-skill": "dimos.agents.skills.demo_google_maps_skill:demo_google_maps_skill",
     "demo-gps-nav": "dimos.agents.skills.demo_gps_nav:demo_gps_nav",
     "demo-mcp-stress-test": "dimos.core.demos.stress_test_blueprint:demo_mcp_stress_test",
