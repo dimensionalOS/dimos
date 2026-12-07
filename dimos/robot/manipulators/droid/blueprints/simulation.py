@@ -55,10 +55,11 @@ from dimos.simulation.robolab.robolab_connection import RoboLabConnection
 from dimos.simulation.robolab.robolab_sim_module import RoboLabSimModule
 from dimos.visualization.rerun.bridge import RerunBridgeModule
 
-# RoboLab's camera looks down at about 25 degrees from a metre away, so the top of a
-# tall object is some 20 pixels deep: eroding its mask by more than this cuts the
-# far half of the top away, and a grasp is then placed on the side facing the camera.
-_MASK_ERODE_MAX_PX = 3.0
+# RoboLab's camera (fx = 500 px) looks down at about 25 degrees from a metre away. One
+# pixel is then 6 mm of an object's top, front to back, and the far edge of the top is
+# all that shows where the object ends: each pixel eroded there moves a grasp 3 mm
+# toward the camera. The depth is exact, so the least erosion is enough.
+_MASK_ERODE_MAX_PX = 1.0
 
 
 class DroidCoordinator(ControlCoordinator):
