@@ -443,7 +443,7 @@ initial = "SitDown"
 outcomes = ["done"]
 
 [[node.transition]]
-if = "power != DISCHARGING"
+if = "power == CHARGING || power == NOT_CHARGING"
 goto = "Mission"
 set = { "dock.tries" = "0", "dock.wait" = "0", "dock.hold" = "0" }
 
