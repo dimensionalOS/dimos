@@ -12,20 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A blueprint's ChoiceAtoms as a uniform tree (JSON or YAML, choices.schema.json), and the graph some picks resolve to."""
+"""A blueprint's ChoiceAtoms as a uniform tree (responses.Choice), and the graph some picks resolve to."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-import json
-from pathlib import Path
-import sys
 from typing import Any
 
 from experimental.gateway import constants
 
-# how a choice shows: inferred from its options (display_for), annotations.yaml may say another
-DISPLAYS = ("checkbox", "buttons", "dropdown")
 # options that read as a yes/no switch
 SWITCHES = ({"off", "on"}, {"false", "true"})
 
@@ -132,44 +127,22 @@ def every_choice(choices: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
             yield from every_choice(option["choices"])
 
 
-def annotate(tree: dict[str, Any], notes: Mapping[str, Any] | None) -> list[str]:
-    """Put annotations.yaml's labels, descriptions and display on the tree's choices; what names nothing is an error."""
-    notes = notes or {}
-    found = {choice["id"]: choice for choice in every_choice(tree["choices"])}
-    errors = [
-        f"{tree['name']}: annotations.yaml describes choice {choice_id!r}, which it doesn't have"
-        for choice_id in notes
-        if choice_id not in found
-    ]
-    for choice_id, note in notes.items():
-        for choice in every_choice(tree["choices"]):
-            if choice["id"] != choice_id:
-                continue
-            choice.update(
-                {key: note[key] for key in ("label", "description", "display") if key in note}
+def annotate(tree: dict[str, Any], notes: Mapping[str, Any] | None) -> None:
+    """Put annotations.yaml's labels, descriptions and display on the tree's choices; a note naming nothing is ignored."""
+    for choice in every_choice(tree["choices"]):
+        note = (notes or {}).get(choice["id"]) or {}
+        choice.update(
+            {key: note[key] for key in ("label", "description", "display") if key in note}
+        )
+        for option in choice["options"]:
+            option_note = (note.get("options") or {}).get(option["value"]) or {}
+            option.update(
+                {key: option_note[key] for key in ("label", "description") if key in option_note}
             )
-            options = {option["value"]: option for option in choice["options"]}
-            for value, option_note in (note.get("options") or {}).items():
-                if value not in options:
-                    errors.append(
-                        f"{tree['name']}: annotations.yaml describes option {value!r} of choice"
-                        f" {choice_id!r}, which has only {', '.join(options)}"
-                    )
-                    continue
-                options[value].update(
-                    {
-                        key: option_note[key]
-                        for key in ("label", "description")
-                        if key in option_note
-                    }
-                )
-    return sorted(set(errors))
 
 
-def active_picks(
-    tree: dict[str, Any], picks: Mapping[str, str] | None = None, required: str = "error"
-) -> dict[str, str]:
-    """Each active choice's option under `picks` (else its default; a required one errors, or with required="first" takes its first)."""
+def active_picks(tree: dict[str, Any], picks: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Each active choice's option under `picks`, else its default; a choice with no default must be picked."""
     picks = dict(picks or {})
     active: dict[str, str] = {}
 
@@ -177,8 +150,6 @@ def active_picks(
         for choice in choices:
             values = [option["value"] for option in choice["options"]]
             value = picks.get(choice["id"], choice["default"])
-            if value is None and required == "first":
-                value = values[0]
             if value is None:
                 raise ChoicesError(
                     f"choice {choice['id']!r} is required: pick one of {', '.join(values)}"
@@ -212,103 +183,9 @@ def resolve(blueprint: Any, picks: Mapping[str, str] | None = None) -> dict[str,
     return {"modules": blueprint_modules(solid, _registry_names())}
 
 
-def _paths(choices: list[dict[str, Any]], above: dict[str, str]) -> Iterator[dict[str, str]]:
-    """For each option in the tree, the picks that make it active (its choice and every choice above it)."""
-    for choice in choices:
-        for option in choice["options"]:
-            picks = {**above, choice["id"]: option["value"]}
-            yield picks
-            yield from _paths(option["choices"], picks)
-
-
-def adders(tree: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
-    """Each module instance's name, and the choice options that add it (none: the blueprint always runs it)."""
-    found: dict[str, list[dict[str, str]]] = {module["name"]: [] for module in tree["modules"]}
-    for choice in every_choice(tree["choices"]):
-        for option in choice["options"]:
-            for module in option["modules"]:
-                found.setdefault(module["name"], []).append(
-                    {"choice": choice["id"], "option": option["value"]}
-                )
-    return found
-
-
-def super_graph(blueprint: Any, tree: dict[str, Any]) -> dict[str, Any]:
-    """Every option's modules at once (renderable, not launchable), each with the options that add it."""
-    always = {module["name"] for module in tree["modules"]}
-    added_by = adders(tree)
-    union: dict[str, dict[str, Any]] = {}
-    # the defaults first, so a module several options configure shows as the defaults run it
-    for picks in [{}, *_paths(tree["choices"], {})]:
-        resolved = resolve(blueprint, active_picks(tree, picks, required="first"))
-        for module in resolved["modules"]:
-            union.setdefault(module["name"], module)
-    modules = [
-        {**module, "always": name in always, "added_by": added_by.get(name, [])}
-        for name, module in union.items()
-    ]
-    return {"name": tree["name"], "all": True, "picks": None, "modules": modules}
-
-
 def graph(
     blueprint: Any, tree: dict[str, Any], picks: Mapping[str, str] | None = None
 ) -> dict[str, Any]:
     """The graph `picks` resolve to, with every active choice's option said."""
     active = active_picks(tree, picks)
-    return {"name": tree["name"], "all": False, "picks": active, **resolve(blueprint, active)}
-
-
-def to_yaml(tree: dict[str, Any]) -> str:
-    """The same tree as YAML, each repeated dict or list written once (an anchor, then aliases)."""
-    import yaml
-
-    seen: dict[str, Any] = {}
-
-    def shared(value: Any) -> Any:
-        if isinstance(value, dict):
-            value = {key: shared(item) for key, item in value.items()}
-        elif isinstance(value, list):
-            value = [shared(item) for item in value]
-        else:
-            return value
-        # empty ones stay inline: an alias would be longer than `[]`
-        return seen.setdefault(json.dumps(value, sort_keys=True), value) if value else value
-
-    class Dumper(yaml.SafeDumper):
-        used: set[str] = set()
-
-        def generate_anchor(self, node: Any) -> str:
-            # anchors named after the module or option they stand for
-            pairs = node.value if isinstance(node, yaml.MappingNode) else []
-            names = [value.value for key, value in pairs if key.value in ("name", "value", "id")]
-            names = names or ["shared"]
-            anchor, number = str(names[0]), 1
-            while anchor in self.used:
-                number += 1
-                anchor = f"{names[0]}{number}"
-            self.used.add(anchor)
-            return anchor
-
-    return str(yaml.dump(shared(tree), Dumper=Dumper, sort_keys=False))
-
-
-def labelled_tree(name: str) -> dict[str, Any]:
-    """The tree GET /catalog/blueprints/{name}/choices serves, from this checkout."""
-    from dimos.robot.get_all_blueprints import get_by_name
-    from experimental.gateway import catalog
-
-    tree = describe(name, get_by_name(name))
-    tree, errors = catalog.labelled(tree, {}, catalog.choice_notes(Path.cwd(), name))
-    if errors:
-        raise ChoicesError("; ".join(errors))
-    for choice in every_choice(tree["choices"]):
-        for option in choice["options"]:
-            del option["abilities"]
-    return tree
-
-
-if __name__ == "__main__":
-    # python -m experimental.gateway.choices <blueprint> <out.json|out.yaml>: what .../choices serves
-    found = labelled_tree(sys.argv[1])
-    out = Path(sys.argv[2])
-    out.write_text(to_yaml(found) if out.suffix == ".yaml" else json.dumps(found, indent=2) + "\n")
+    return {"name": tree["name"], "picks": active, **resolve(blueprint, active)}

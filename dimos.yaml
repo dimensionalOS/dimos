@@ -67,29 +67,11 @@ provides:
             required: true
             schema:
               type: string
-    /catalog/blueprints/{name}/choices:
-      get:
-        description: >-
-          The blueprint's choices (its ChoiceAtoms, dimos run --choice <id>=<value>) as a tree, labelled by annotations.yaml:
-          {name, modules, choices}, a choice {id, label, description, display, default, options}, an option {value, label,
-          description, modules, choices}. ?format=yaml writes each repeated thing once. Schema: experimental/gateway/choices.schema.json. (slow: imports python)
-        parameters:
-          - name: name
-            in: path
-            required: true
-            schema:
-              type: string
-          - name: format
-            in: query
-            schema:
-              type: string
-              enum: [json, yaml]
     /catalog/blueprints/{name}/graph:
       get:
         description: >-
           The modules and streams the blueprint resolves to: ?choice=<id>=<value> (repeatable) picks, every other choice at its
-          default, `picks` says each active choice's option; ?all=true is every option's modules at once, each with `always`
-          and `added_by` (renderable, not launchable). A pick it doesn't have is a 400. (slow: imports python)
+          default, `picks` says each active choice's option. A pick it doesn't have is a 400. (slow: imports python)
         parameters:
           - name: name
             in: path
@@ -102,10 +84,6 @@ provides:
               type: array
               items:
                 type: string
-          - name: all
-            in: query
-            schema:
-              type: boolean
     /catalog/modules:
       get:
         description: >-

@@ -129,8 +129,6 @@ class ChoiceOption(Body):
     description: str | None
     modules: list[ChoiceModule]
     choices: list[Choice]
-    # the catalog's only: annotations.yaml abilities its modules give
-    abilities: NotRequired[list[str]]
 
 
 class Choice(Body):
@@ -144,14 +142,6 @@ class Choice(Body):
     options: list[ChoiceOption]
 
 
-class ChoiceTree(Body):
-    """A blueprint as an option with no parent: the modules it always runs, and its choices."""
-
-    name: str
-    modules: list[ChoiceModule]
-    choices: list[Choice]
-
-
 GraphModule = TypedDict(
     "GraphModule",
     {
@@ -159,20 +149,17 @@ GraphModule = TypedDict(
         "class": str,
         "module": str,
         "streams": list[Stream],
-        "always": NotRequired[bool],
-        "added_by": NotRequired[list[dict[str, str]]],
     },
 )
-"""A module of a resolved graph; in the every-option graph, whether it always runs and the options that add it."""
+"""A module of a resolved graph."""
 with_config(CONFIG)(GraphModule)
 
 
 class BlueprintGraph(Body):
-    """The modules some picks resolve to (picks: every active choice's option), or with all, every option's at once."""
+    """The modules some picks resolve to (picks: every active choice's option)."""
 
     name: str
-    all: bool
-    picks: dict[str, str] | None
+    picks: dict[str, str]
     modules: list[GraphModule]
 
 
@@ -253,7 +240,7 @@ class BlueprintFields(Body, total=False):
     scanned_at: str | None
     # annotations.yaml abilities it has: its modules'
     abilities: list[str]
-    # its ChoiceAtoms, labelled by annotations.yaml (GET .../choices has the whole tree)
+    # its ChoiceAtoms, labelled by annotations.yaml
     choices: list[Choice]
 
 

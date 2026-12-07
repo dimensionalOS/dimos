@@ -617,24 +617,14 @@ def module_class(name: str) -> tuple[str, Any]:
     ), cls
 
 
-def blueprint_choices(name: str) -> dict[str, Any]:
-    """The blueprint's choice tree (choices.py)."""
-    from dimos.robot.get_all_blueprints import get_by_name
-    from experimental.gateway import choices
-
-    return choices.describe(name, get_by_name(name))
-
-
 def blueprint_graph(name: str, request: Any) -> dict[str, Any]:
-    """The modules `request`'s picks resolve to (defaults for the rest), or with all: every option's at once."""
+    """The modules `request`'s picks resolve to (defaults for the rest)."""
     from dimos.robot.get_all_blueprints import get_by_name
     from experimental.gateway import choices
 
     request = request if isinstance(request, dict) else {}
     composed = get_by_name(name)
     tree = choices.describe(name, composed)
-    if request.get("all"):
-        return choices.super_graph(composed, tree)
     try:
         return choices.graph(composed, tree, request.get("picks"))
     except choices.ChoicesError as error:
@@ -841,7 +831,6 @@ def main(argv: list[str]) -> None:
     request = json.loads(sys.stdin.read() or "null")
     commands: dict[str, Callable[..., dict[str, Any]]] = {
         "blueprint": blueprint_detail,
-        "choices": blueprint_choices,
         "graph": blueprint_graph,
         "source": lambda name: {"name": name, **blueprint_source(name)},
         "config": config,

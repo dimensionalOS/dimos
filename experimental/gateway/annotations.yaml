@@ -3,8 +3,8 @@
 # A blueprint's `choices:` describe its ChoiceAtoms (dimos run --choice <id>=<option>), whose structure lives in its code:
 # by choice id, an optional label, description, display and `options:` {<value>: {label, description}}. display defaults to
 # checkbox for options exactly off/on (or false/true), buttons for 2-4 options, dropdown for 5+; `display:` overrides it;
-# quote 'on'/'off'/'yes'/'no' values, which YAML reads as booleans. GET /catalog/blueprints/<name>/choices serves the tree
-# (choices.py, choices.schema.json), .../graph the modules some picks resolve to (?all=true: every option's at once).
+# quote 'on'/'off'/'yes'/'no' values, which YAML reads as booleans. GET /catalog has each blueprint's labelled choices,
+# GET /catalog/blueprints/<name>/graph?choice=<id>=<option> the modules some picks resolve to.
 # A blueprint's recommended_config overrides its robot's defaults. Blueprints named coordinator-*, *test*, *benchmark* are hidden.
 
 # What robots can do (relocalization, loop closure, arm control, …): a module has the abilities `modules:` gives it, and
@@ -210,6 +210,16 @@ modules:
   web-xr-teleop-module: {abilities: [vr-teleop]}
   world-belief-module: {abilities: [spatial-memory]}
   world-belief-recorder: {abilities: [recording]}
+
+# Labels for a blueprint's choices (its ChoiceAtoms), by choice id, shared by every blueprint with that choice;
+# a blueprint's own `choices:` overrides them.
+choices:
+  arm:
+    label: Arm
+    description: The real arm, or a mock that needs no hardware.
+    options:
+      real: {label: Real arm}
+      mock: {label: Mock, description: 'No hardware: each command comes back as the joint reading.'}
 
 robots:
   # Robot types in launcher order; a robot's `type` is one of these, or null (listed under Other).

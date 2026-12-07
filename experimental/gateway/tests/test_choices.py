@@ -13,13 +13,10 @@
 # limitations under the License.
 
 import json
-from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
-import jsonschema
 import pytest
-import yaml
 
 from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.module import Module
@@ -27,9 +24,6 @@ from dimos.core.stream import In, Out
 from dimos.robot.all_blueprints import all_blueprints
 from experimental.gateway import annotations as annotation_file, catalog, choices
 from experimental.gateway.state import State
-
-GATEWAY = Path(choices.__file__).parent
-SCHEMA = json.loads((GATEWAY / "choices.schema.json").read_text())
 
 
 class Driver(Module):
@@ -90,7 +84,6 @@ def tree() -> dict[str, Any]:
 
 
 def test_the_tree_is_uniform_a_blueprint_is_an_option_with_no_parent(tree: dict[str, Any]) -> None:
-    jsonschema.validate(tree, SCHEMA)
     assert set(tree) == {"name", "modules", "choices"}
     assert names(tree) == ["driver", "keyboard"]
     navigation = tree["choices"][0]
@@ -138,9 +131,8 @@ def test_the_tree_says_each_choices_display_and_annotations_override_it(
 ) -> None:
     navigation, odometry = choices.every_choice(tree["choices"])
     assert (navigation["display"], odometry["display"]) == ("checkbox", "buttons")
-    labelled, errors = catalog.labelled(tree, {}, {"odometry": {"display": "dropdown"}})
-    assert not errors
-    assert [choice["display"] for choice in choices.every_choice(labelled["choices"])] == [
+    choices.annotate(tree, {"odometry": {"display": "dropdown"}})
+    assert [choice["display"] for choice in choices.every_choice(tree["choices"])] == [
         "checkbox",
         "dropdown",
     ]
@@ -152,7 +144,7 @@ def test_a_choice_without_a_default_must_be_picked() -> None:
     )
     with pytest.raises(choices.ChoicesError, match="choice 'arm' is required: pick one of real"):
         choices.active_picks(required)
-    assert choices.active_picks(required, required="first") == {"arm": "real"}
+    assert choices.active_picks(required, {"arm": "real"}) == {"arm": "real"}
 
 
 def test_picks_resolve_to_the_modules_and_wires_they_run(tree: dict[str, Any]) -> None:
@@ -166,33 +158,7 @@ def test_picks_resolve_to_the_modules_and_wires_they_run(tree: dict[str, Any]) -
     assert sorted(names(wheels)) == ["driver", "keyboard", "planner"]
 
 
-def test_the_every_option_graph_tags_what_adds_each_module(tree: dict[str, Any]) -> None:
-    everything = choices.super_graph(ROBOT, tree)
-    assert everything["all"] and everything["picks"] is None
-    tagged = {
-        module["name"]: (module["always"], [added["option"] for added in module["added_by"]])
-        for module in everything["modules"]
-    }
-    assert tagged == {
-        "driver": (True, ["wheels"]),
-        "keyboard": (True, []),
-        "planner": (False, ["on"]),
-        "lidar": (False, ["lio"]),
-        "lio": (False, ["lio"]),
-    }
-
-
-def test_yaml_and_json_load_the_same_and_yaml_writes_repeats_once(tree: dict[str, Any]) -> None:
-    written = choices.to_yaml(tree)
-    assert yaml.safe_load(written) == json.loads(json.dumps(tree)) == tree
-    # the driver: the blueprint runs it, and the wheels option sets it up again
-    assert written.count("class: ") == len(
-        {module["name"] for module in choices.super_graph(ROBOT, tree)["modules"]}
-    )
-    assert "&driver" in written and "*driver" in written
-
-
-def test_annotations_label_choices_and_say_what_names_nothing(tree: dict[str, Any]) -> None:
+def test_annotations_label_choices_and_ignore_what_names_nothing(tree: dict[str, Any]) -> None:
     notes = {
         "navigation": {
             "label": "Include navigate-to-location",
@@ -201,41 +167,13 @@ def test_annotations_label_choices_and_say_what_names_nothing(tree: dict[str, An
         },
         "gps": {"label": "GPS"},
     }
-    labelled, errors = catalog.labelled(tree, {}, notes)
-    navigation = labelled["choices"][0]
+    choices.annotate(tree, notes)
+    navigation = tree["choices"][0]
     assert (navigation["label"], navigation["display"]) == (
         "Include navigate-to-location",
         "buttons",
     )
     assert [option["label"] for option in navigation["options"]] == ["off", "On"]
-    assert errors == [
-        "robot: annotations.yaml describes choice 'gps', which it doesn't have",
-        "robot: annotations.yaml describes option 'maybe' of choice 'navigation', which has only off, on",
-    ]
-    # the tree it was given is left as it was
-    assert tree["choices"][0]["label"] == "navigation"
-
-
-def test_malformed_choice_annotations_are_explained() -> None:
-    errors = annotation_file.choice_note_errors(
-        "robot",
-        {
-            "navigation": {"display": "slider", "options": {True: {"label": "On"}}},
-            "odometry": {"labels": "x"},
-        },
-    )
-    assert errors == [
-        "robot: choice 'navigation' has display 'slider', not one of checkbox, buttons, dropdown",
-        "robot: choice 'navigation' option True isn't a string: quote it ('on', 'off')",
-        "robot: choice 'odometry' has unknown key 'labels'",
-    ]
-
-
-def test_annotations_yaml_choices_are_well_formed() -> None:
-    source = annotation_file.load()
-    for robot in source["robots"].values():
-        for name, blueprint in robot["blueprints"].items():
-            assert not annotation_file.choice_note_errors(name, blueprint.get("choices") or {})
 
 
 def test_the_catalog_lists_choices_and_every_options_modules(tree: dict[str, Any]) -> None:
@@ -249,23 +187,18 @@ def test_the_catalog_lists_choices_and_every_options_modules(tree: dict[str, Any
         "results": {"robot": record},
         "modules": {
             module["class"]: {"name": module["module"], "class": module["class"], "rpcs": []}
-            for module in choices.super_graph(ROBOT, tree)["modules"]
+            for picks in ({}, {"odometry": "wheels"})
+            for module in choices.graph(ROBOT, tree, picks)["modules"]
         },
     }
     notes = {
-        "robots": {"r": {"blueprints": {"robot": {"choices": {"gps": {}}}}}},
-        "abilities": {"navigation": {}},
-        "module_abilities": {"Planner": ["navigation"]},
+        "robots": {"r": {"blueprints": {"robot": {"choices": {"navigation": {"label": "Nav"}}}}}},
     }
     entry = catalog.blueprints([{"name": "robot"}], cache, notes)[0]
-    on = entry["choices"][0]["options"][1]
-    assert on["abilities"] == ["navigation"]
+    assert entry["choices"][0]["label"] == "Nav"
     # a module only a non-default option runs still lists the blueprint
     assert {module["name"]: module["blueprints"] for module in catalog.modules(cache)}["Lidar"] == [
         "robot"
-    ]
-    assert catalog.errors(cache, notes) == [
-        "robot: annotations.yaml describes choice 'gps', which it doesn't have"
     ]
 
 
@@ -274,11 +207,7 @@ def fake_introspection(state: State, monkeypatch: pytest.MonkeyPatch, asked: lis
 
     async def introspected(args: list[str], stdin: Any = None, source: Any = None) -> Any:
         asked.append((args, stdin))
-        if args[0] == "choices":
-            return tree
         try:
-            if stdin["all"]:
-                return choices.super_graph(ROBOT, tree)
             return choices.graph(ROBOT, tree, stdin["picks"])
         except choices.ChoicesError as error:
             return {"refused": str(error)}
@@ -287,20 +216,7 @@ def fake_introspection(state: State, monkeypatch: pytest.MonkeyPatch, asked: lis
     monkeypatch.setattr(state, "introspected", introspected)
 
 
-def test_the_choices_endpoint_serves_the_labelled_tree_as_json_or_yaml(
-    client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake_introspection(state, monkeypatch, [])
-    found = client.get("/catalog/blueprints/robot/choices")
-    assert found.status_code == 200, found.text
-    assert found.json()["choices"][0]["id"] == "navigation"
-    written = client.get("/catalog/blueprints/robot/choices?format=yaml")
-    assert written.headers["content-type"].startswith("application/yaml")
-    assert yaml.safe_load(written.text) == found.json()
-    assert client.get("/catalog/blueprints/robot/choices?format=xml").status_code == 400
-
-
-def test_the_graph_endpoint_resolves_picks_or_shows_every_option(
+def test_the_graph_endpoint_resolves_picks(
     client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked: list[Any] = []
@@ -313,17 +229,14 @@ def test_the_graph_endpoint_resolves_picks_or_shows_every_option(
     assert names(off.json()) == ["driver", "keyboard"]
     assert asked[-1] == (
         ["graph", "robot"],
-        {"picks": {"navigation": "off"}, "all": False},
+        {"picks": {"navigation": "off"}},
     )
-    everything = client.get(f"{url}?all=true").json()
-    assert {module["name"] for module in everything["modules"]} >= {"lidar", "lio", "planner"}
     refused = client.get(f"{url}?choice=navigation=off&choice=odometry=wheels")
     assert (refused.status_code, refused.json()["error"]) == (
         400,
         "no active choice named odometry",
     )
     assert client.get(f"{url}?choice=navigation").status_code == 400
-    assert client.get(f"{url}?all=true&choice=navigation=off").status_code == 400
     assert client.get("/catalog/blueprints/nope/graph").status_code == 404
 
 
@@ -340,8 +253,35 @@ def test_every_registered_blueprint_serializes_and_resolves(name: str) -> None:
     if blueprint is None:
         pytest.skip("an optional dependency is missing; the catalog reports it as an import error")
     tree = choices.describe(name, blueprint)
-    jsonschema.validate(tree, SCHEMA)
-    assert yaml.safe_load(choices.to_yaml(tree)) == json.loads(json.dumps(tree)) == tree
+    assert json.loads(json.dumps(tree)) == tree
     # modules picked by environment variables (unitree-go2-multi without ROBOT_IPS) may resolve to none
-    resolved = choices.resolve(blueprint, choices.active_picks(tree, required="first"))
+    first = {
+        choice["id"]: choice["options"][0]["value"]
+        for choice in choices.every_choice(tree["choices"])
+        if choice["default"] is None
+    }
+    resolved = choices.resolve(blueprint, choices.active_picks(tree, first))
     assert isinstance(resolved["modules"], list)
+
+
+def test_annotations_yaml_labels_a_shared_choice_for_every_blueprint_that_has_it() -> None:
+    arm = autoconnect(
+        ChoiceAtom(
+            name="arm",
+            default="real",
+            choices={"real": Driver.blueprint(), "mock": Driver.blueprint()},
+        )
+    )
+    record = {
+        "name": "any-arm",
+        "importable": True,
+        "modules": [],
+        "choices": choices.describe("any-arm", arm)["choices"],
+    }
+    notes = annotation_file.load()
+    labelled = catalog.labelled_choices(record, {}, notes)[0]
+    assert labelled["label"] == "Arm"
+    assert [option["label"] for option in labelled["options"]] == ["Real arm", "Mock"]
+    # a blueprint's own label wins over the shared one
+    own = catalog.labelled_choices(record, {"choices": {"arm": {"label": "Which arm"}}}, notes)[0]
+    assert own["label"] == "Which arm"
