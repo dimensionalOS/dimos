@@ -1256,6 +1256,10 @@ robots:
         demo-mcp-stress-test:
           title: MCP stress test
           description: Stresses the MCP server with a test module.
+        demo-gil-burner:
+          title: GIL burner
+          description: Holds the GIL of its worker, to test how a module copes with a busy neighbor.
+          hidden: true
         demo-error-on-name-conflicts:
           title: Name conflict error demo
           description: Shows the error dimos gives when two modules' streams collide.
