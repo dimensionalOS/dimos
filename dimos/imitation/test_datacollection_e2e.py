@@ -62,7 +62,6 @@ pytestmark = [
     pytest.mark.native_e2e,
     pytest.mark.skipif_macos,
     pytest.mark.skipif_aarch64,
-    pytest.mark.skipif_no_turbojpeg,
 ]
 
 

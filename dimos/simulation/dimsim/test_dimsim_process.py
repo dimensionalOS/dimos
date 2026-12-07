@@ -13,18 +13,21 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
-import os
+import json
 import subprocess
 import sys
 import threading
-import time
 
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.protocol.service.zenoh_wire import make_zenoh_config
+from dimos.protocol.service.zenohservice import ZenohConfig
 from dimos.simulation.dimsim import dimsim_process
 from dimos.simulation.dimsim.config import DimSimConfig
 from dimos.simulation.dimsim.dimsim_process import DimSimProcess
+
+_KEY = "dimos/dimsim/test"
 
 
 @pytest.fixture
@@ -33,9 +36,11 @@ def fake_dimsim() -> Iterator[Callable[[str], DimSimProcess]]:
     started: list[DimSimProcess] = []
 
     def make(script: str) -> DimSimProcess:
-        proc = DimSimProcess(DimSimConfig())
+        proc = DimSimProcess(DimSimConfig(), zenoh_key=_KEY)
         proc.process = subprocess.Popen(
             [sys.executable, "-u", "-c", script],
+            # The child blocks on stdin to stay alive with no clock; nothing ever writes to it.
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -50,41 +55,39 @@ def fake_dimsim() -> Iterator[Callable[[str], DimSimProcess]]:
 
 def test_ready_line_unblocks(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
     proc = fake_dimsim(
-        "import time\n"
-        "print('[bridge] :8090 (LCM bridge)')\n"
+        "import sys\n"
+        "print('[bridge] :8090 (zenoh bridge)')\n"
         "print('[bridge:default] ready')\n"
-        "time.sleep(30)\n"
+        "sys.stdin.read()\n"
     )
-    proc.wait_until_ready(timeout=10.0)
+    proc.wait_until_ready()
 
 
 def test_exit_before_ready_fails_fast(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
     proc = fake_dimsim("import sys\nprint('[dimsim] vite build failed (exit 1).')\nsys.exit(3)\n")
     with pytest.raises(RuntimeError, match="code 3"):
-        proc.wait_until_ready(timeout=10.0)
+        proc.wait_until_ready()
 
 
 def test_silent_process_times_out(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
-    proc = fake_dimsim("import time\nprint('[headless] Launching: render=cpu')\ntime.sleep(30)\n")
+    proc = fake_dimsim("import sys\nprint('[headless] Launching: render=cpu')\nsys.stdin.read()\n")
     with pytest.raises(TimeoutError, match="did not report ready"):
-        proc.wait_until_ready(timeout=0.6)
+        proc.wait_until_ready(timeout=0)
 
 
-def test_lcm_url_reaches_only_the_child(
-    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("LCM_DEFAULT_URL", "udpm://239.255.76.67:7667?ttl=0")
+def test_the_simulator_gets_the_stacks_zenoh_settings(mocker: MockerFixture) -> None:
     mocker.patch.object(dimsim_process, "_check_lfs_stubs")
     mocker.patch.object(dimsim_process, "ensure_deno", return_value="deno")
     launch = mocker.patch("subprocess.Popen")
     mocker.patch.object(DimSimProcess, "_start_log_reader")
-    wire_url = "udpm://239.200.1.2:8090?ttl=0"
-    proc = DimSimProcess(DimSimConfig(headless=False), lcm_url=wire_url)
+    proc = DimSimProcess(DimSimConfig(headless=False), zenoh_key=_KEY)
 
     proc.start()
 
-    assert launch.call_args.kwargs["env"]["LCM_DEFAULT_URL"] == wire_url
-    assert os.environ["LCM_DEFAULT_URL"] == "udpm://239.255.76.67:7667?ttl=0"
+    cmd = launch.call_args.args[0]
+    assert cmd[cmd.index("--zenoh-key") + 1] == _KEY
+    expected = make_zenoh_config(ZenohConfig().to_wire())
+    assert json.loads(cmd[cmd.index("--zenoh-config") + 1]) == json.loads(str(expected))
 
 
 def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:
@@ -95,29 +98,25 @@ def test_a_set_cancel_launches_nothing(mocker: MockerFixture) -> None:
     cancel = threading.Event()
     cancel.set()
 
-    DimSimProcess(DimSimConfig()).start(cancel)
+    DimSimProcess(DimSimConfig(), zenoh_key=_KEY).start(cancel)
 
     launch.assert_not_called()
 
 
 def test_cancel_ends_the_ready_wait(fake_dimsim: Callable[[str], DimSimProcess]) -> None:
-    proc = fake_dimsim("import time\ntime.sleep(30)\n")
+    proc = fake_dimsim("import sys\nsys.stdin.read()\n")
     cancel = threading.Event()
-    timer = threading.Timer(0.2, cancel.set)
-    timer.start()
-    began = time.monotonic()
-    try:
-        proc.wait_until_ready(timeout=10.0, cancel=cancel)
-    finally:
-        timer.join()
-
-    assert time.monotonic() - began < 2
+    # A cancelled start's caller sets cancel, then kills the child; the wait then returns instead of raising.
+    cancel.set()
+    assert proc.process is not None
+    proc.process.kill()
+    proc.wait_until_ready(cancel=cancel)
 
 
 def test_two_stops_at_once_stop_the_child_once(
     fake_dimsim: Callable[[str], DimSimProcess],
 ) -> None:
-    proc = fake_dimsim("import time\ntime.sleep(30)\n")
+    proc = fake_dimsim("import sys\nsys.stdin.read()\n")
     errors: list[BaseException] = []
 
     def stop() -> None:
@@ -130,7 +129,7 @@ def test_two_stops_at_once_stop_the_child_once(
     for thread in stops:
         thread.start()
     for thread in stops:
-        thread.join(10)
+        thread.join()
 
     assert not any(thread.is_alive() for thread in stops)
     assert errors == []

@@ -155,6 +155,8 @@ def test_jaw_never_renews_policy_and_partial_arm_is_not_accepted(connection):
 
 def test_blocked_actor_cannot_write_after_ee_takeover(connection, mocker):
     clock = _controlled_ingress_clock(mocker, connection)
+    # The fixture stamps feedback on the real clock; restamp it on the controlled one.
+    connection._sample = ArmSample(clock.mono, (0.0,) * 6, (0.0,) * 6)
     entered, proceed, finished = Event(), Event(), Event()
     inputs = []
 
@@ -198,18 +200,24 @@ def test_blocked_actor_cannot_write_after_ee_takeover(connection, mocker):
         proceed.set()
 
 
-def test_policy_hold_uses_only_last_submitted_goal_and_cannot_extend_watchdog(connection):
+def test_policy_hold_uses_only_last_submitted_goal_and_cannot_extend_watchdog(connection, mocker):
+    clock = _controlled_ingress_clock(mocker, connection)
+    # The fixture stamps feedback on the real clock; restamp it on the controlled one.
+    connection._sample = ArmSample(clock.mono, (0.0,) * 6, (0.0,) * 6)
     connection.write(_joints(0.1))
     first, sample = connection._selected, connection._sample
     assert connection._submit_policy(first, sample, (0.0,) * 6)
     cutoff = connection._policy_write_until
     connection.write(_joints(0.2))
     last = connection._selected
-    connection._select_policy_locked(last.deadline)
+    clock.mono = last.deadline
+    connection._select_policy_locked(clock.mono)
     held = connection._selected
     assert held.session == first.session
     assert held.target == first.target
     assert held.deadline == cutoff
+    # Feedback keeps arriving during the hold; an idle write must not renew the cutoff.
+    sample = connection._sample = ArmSample(clock.mono, (0.0,) * 6, (0.0,) * 6)
     assert connection._submit_policy(held, sample, (0.0,) * 6)
     assert connection._policy_write_until == cutoff
     connection._select_policy_locked(cutoff)

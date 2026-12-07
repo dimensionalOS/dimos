@@ -17,10 +17,11 @@ from pathlib import Path
 import re
 import subprocess
 import threading
-import time
 from typing import IO
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.protocol.service.zenoh_wire import make_zenoh_config
+from dimos.protocol.service.zenohservice import ZenohConfig
 from dimos.simulation.dimsim.config import DIMSIM_DIR, DimSimConfig
 from dimos.simulation.dimsim.deno_utils import ensure_playwright_chromium
 from dimos.utils.deno import ensure_deno
@@ -37,12 +38,14 @@ _READY_LINE = re.compile(r"^\[bridge:[^\]]*\] ready$")
 
 
 class DimSimProcess:
-    def __init__(self, config: DimSimConfig, *, lcm_url: str | None = None) -> None:
+    def __init__(self, config: DimSimConfig, *, zenoh_key: str) -> None:
         self.config = config
-        # The simulator's own LCM bus; None for the default one.
-        self.lcm_url = lcm_url
+        # The zenoh key the simulator publishes under.
+        self.zenoh_key = zenoh_key
         self.process: subprocess.Popen[bytes] | None = None
         self._ready = threading.Event()
+        # Set by the ready line, or by the child's stdout closing as it exits.
+        self._woken = threading.Event()
         # A stop and a cancelled start's cleanup may stop it at once.
         self._stop_lock = threading.Lock()
 
@@ -83,6 +86,11 @@ class DimSimProcess:
             str(_VIDEO_RATE),
             "--lidar-rate",
             str(_LIDAR_RATE),
+            # The simulator joins the stack's zenoh network with the stack's own settings.
+            "--zenoh-config",
+            str(make_zenoh_config(ZenohConfig().to_wire())),
+            "--zenoh-key",
+            self.zenoh_key,
         ]
 
         if not headless:
@@ -94,12 +102,8 @@ class DimSimProcess:
         if cancel is not None and cancel.is_set():
             return
         self._ready.clear()
-        env = os.environ.copy()
-        if self.lcm_url is not None:
-            env["LCM_DEFAULT_URL"] = self.lcm_url
-        self.process = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
-        )
+        self._woken.clear()
+        self.process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
         self._start_log_reader()
 
@@ -112,7 +116,9 @@ class DimSimProcess:
                 self.stop()
                 raise
 
-    def wait_until_ready(self, timeout: float, cancel: threading.Event | None = None) -> None:
+    def wait_until_ready(
+        self, timeout: float | None = None, cancel: threading.Event | None = None
+    ) -> None:
         """Block until the bridge reports server physics live, or fail fast.
 
         Anything started after this can reach the sim: teleports land, scene
@@ -123,22 +129,19 @@ class DimSimProcess:
         # stop() from another thread clears self.process.
         process = self.process
         assert process is not None
-        deadline = time.monotonic() + timeout
-        while not self._ready.wait(0.5):
-            if cancel is not None and cancel.is_set():
-                return
-            code = process.poll()
-            if code is not None:
-                raise RuntimeError(
-                    f"DimSim exited with code {code} before reporting ready; "
-                    "see the '[dimsim err]' log lines above."
-                )
-            if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    f"DimSim did not report ready within {timeout:.0f} s. A cold start builds "
-                    "the frontend and launches Chromium inside this window; run "
-                    "bin/dimsim-prepare first or raise --go2connection.dimsim.ready-timeout."
-                )
+        if not self._woken.wait(timeout):
+            raise TimeoutError(
+                f"DimSim did not report ready within {timeout} s. A cold start builds "
+                "the frontend and launches Chromium inside this window; run "
+                "bin/dimsim-prepare first or raise --go2connection.dimsim.ready-timeout."
+            )
+        # A cancelled start's stop() kills the child, which also wakes the wait.
+        if self._ready.is_set() or (cancel is not None and cancel.is_set()):
+            return
+        raise RuntimeError(
+            f"DimSim exited with code {process.wait()} before reporting ready; "
+            "see the '[dimsim err]' log lines above."
+        )
 
     def stop(self) -> None:
         with self._stop_lock:
@@ -174,9 +177,12 @@ class DimSimProcess:
                         logger.info(f"[dimsim {label}] {line}")
                         if _READY_LINE.match(line):
                             self._ready.set()
+                            self._woken.set()
             except ValueError:
                 # stop() closes the pipe from another thread.
                 pass
+            if label == "out":
+                self._woken.set()
 
         for stream, label in [
             (self.process.stdout, "out"),
@@ -200,7 +206,7 @@ def prepare() -> None:
 
 def _deno_cmd(deno_path: str, repo_dir: Path) -> list[str]:
     cli_ts = repo_dir / "cli" / "cli.ts"
-    return [deno_path, "run", "--allow-all", "--unstable-net", str(cli_ts)]
+    return [deno_path, "run", "--allow-all", str(cli_ts)]
 
 
 _LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
