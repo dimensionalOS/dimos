@@ -235,9 +235,9 @@ class NativeModuleConfig(ModuleConfig):
     def _ignore_fields(self, exclude: Collection[str] = ()) -> set[str]:
         return (set(NativeModuleConfig.model_fields) | set(exclude)) - self.base_fields
 
-    def to_config_dict(self, exclude: Collection[str] = ()) -> dict[str, Any]:
-        """Module-specific config fields as a plain dict, for the stdin JSON; ``exclude`` names fields sent elsewhere."""
-        ignore_fields = self._ignore_fields(exclude)
+    def to_config_dict(self) -> dict[str, Any]:
+        """Module-specific config fields as a plain dict, for the stdin JSON."""
+        ignore_fields = self._ignore_fields()
         # An opted-in base field is sent even when None, so the native struct
         # reports a null it can name rather than a field that looks unset.
         return {
@@ -384,7 +384,12 @@ class NativeModule(Module):
 
     def _stdin_blob(self, topics: dict[str, str]) -> bytes:
         """The JSON line the native process reads its launch from."""
-        config_dict = self.config.to_config_dict(self.launch_section_fields)
+        # Fields a launch section carries stay out of the config.
+        config_dict = {
+            k: v
+            for k, v in self.config.to_config_dict().items()
+            if k not in self.launch_section_fields
+        }
         if "frame_id_prefix" in self.config.base_fields:
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
