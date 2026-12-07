@@ -26,11 +26,11 @@ from typing import Any
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCRtpReceiver
 from aiortc.mediastreams import MediaStreamError
 import av
-from dimos_lcm.sensor_msgs import Image
 import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.msgs.raw.sensor_msgs.Image import Image
 from dimos.utils.asyncio_timeout import timeout
 from dimos.web.relay_bridge import topic_video
 from dimos.web.relay_bridge.topic_profiles import normalize_settings
@@ -228,6 +228,8 @@ def test_fit_box_keeps_even_sides_and_never_upscales() -> None:
 async def test_one_encode_feeds_every_peer_and_a_joiner_starts_from_an_idr(
     harness: Harness, mocker: MockerFixture
 ) -> None:
+    clock = mocker.patch.object(topic_video, "time", wraps=time)
+    clock.monotonic.return_value = 100.0
     encode = mocker.spy(SharedEncoder, "encode")
     first = await harness.offer("r1")
     second = await harness.offer("r2")
@@ -261,6 +263,8 @@ async def test_one_encode_feeds_every_peer_and_a_joiner_starts_from_an_idr(
 async def test_pli_from_one_viewer_forces_the_shared_encoder_within_the_force_window(
     harness: Harness, mocker: MockerFixture
 ) -> None:
+    clock = mocker.patch.object(topic_video, "time", wraps=time)
+    clock.monotonic.return_value = 100.0
     pc = await harness.offer("r1")
     pc.connect()
     track = pc.transceivers[0].track
@@ -280,6 +284,8 @@ async def test_pli_from_one_viewer_forces_the_shared_encoder_within_the_force_wi
 async def test_overflowing_peer_drops_its_queue_and_waits_for_the_next_idr(
     harness: Harness, mocker: MockerFixture
 ) -> None:
+    clock = mocker.patch.object(topic_video, "time", wraps=time)
+    clock.monotonic.return_value = 100.0
     mocker.patch.object(topic_video, "KEYFRAME_FORCE_S", 0.0)
     pc = await harness.offer("r1")
     pc.connect()
@@ -549,7 +555,9 @@ async def test_the_target_bitrate_follows_the_encoded_size_under_the_request(har
         assert encoder._codec.bit_rate == bitrate
 
 
-async def test_reconfigure_keeps_the_peer_and_emits_an_idr_with_monotonic_pts(harness):
+async def test_reconfigure_keeps_the_peer_and_emits_an_idr_with_monotonic_pts(harness, mocker):
+    clock = mocker.patch.object(topic_video, "time", wraps=time)
+    clock.monotonic.return_value = 100.0
     pc = await harness.offer("r1")
     pc.connect()
     route = harness.video._routes["@t:p1"]
@@ -586,6 +594,8 @@ async def test_reconfigure_keeps_the_peer_and_emits_an_idr_with_monotonic_pts(ha
 async def test_a_reconfigure_the_queued_worker_applies_keeps_that_idr(
     harness: Harness, mocker: MockerFixture
 ) -> None:
+    clock = mocker.patch.object(topic_video, "time", wraps=time)
+    clock.monotonic.return_value = 100.0
     pc = await harness.offer("r1")
     pc.connect()
     route = harness.video._routes["@t:p1"]

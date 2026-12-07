@@ -55,6 +55,9 @@ docker/evals/eval-runs/dimos/recordings/<run-id>/      one per dimos boot, i.e. 
     rerun.rrd                                          the whole Rerun stream of that case (see below)
 ```
 
+With a custom `COMPOSE_FILE`, relative `EVAL_RUNS_DIR` paths start in the
+directory containing the first Compose file.
+
 Each case's result names its recording folder, so its `memory.db` and
 `rerun.rrd` are one lookup away. Open a case's visualization with
 `rerun docker/evals/eval-runs/dimos/recordings/<run-id>/rerun.rrd`.
@@ -158,7 +161,7 @@ skip what you have.
    from (a few packages build from source, hence the compilers):
 
    ```bash
-   sudo apt-get install -y build-essential pkg-config portaudio19-dev libturbojpeg0-dev libgl1
+   sudo apt-get install -y build-essential pkg-config portaudio19-dev libgl1
    curl -LsSf https://astral.sh/uv/install.sh | sh && source ~/.bashrc
    git clone -b <branch> https://github.com/dimensionalOS/dimos.git ~/dimos && cd ~/dimos && git lfs pull --include="misc/DimSim/**" && uv sync
    ```
