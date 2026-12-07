@@ -263,9 +263,6 @@ async def test_one_encode_feeds_every_peer_and_a_joiner_starts_from_an_idr(
 async def test_pli_from_one_viewer_forces_the_shared_encoder_within_the_force_window(
     harness: Harness, mocker: MockerFixture
 ) -> None:
-    # Freeze only the video clock, leaving asyncio's real. Under CI load an
-    # encode can overrun the 0.5 s deadline and be dropped as stale; nothing
-    # encodes again, so the recv that expects that frame waits forever.
     clock = mocker.patch.object(topic_video, "time", wraps=time)
     clock.monotonic.return_value = 100.0
     pc = await harness.offer("r1")
