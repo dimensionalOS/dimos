@@ -22,7 +22,7 @@ import pytest
 
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.hardware_module import HardwareModuleConfig
-from dimos.hardware.sensors.lidar.livox.module import Mid360Config, _resolved_host_ip
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config, _resolved_host_ip
 
 _RUST_SRC = Path(__file__).parent / "rust" / "src"
 
@@ -38,7 +38,10 @@ def _wire_fields() -> set[str]:
 
 def test_config_dict_is_the_wire_config() -> None:
     config = Mid360Config(host_ip=None, pcap=None, replay_rate=None, multicast_ip=None)
-    wire = config.to_config_dict()
+    # The launch line leaves out what the tf and hardware sections carry.
+    wire = {
+        k: v for k, v in config.to_config_dict().items() if k not in Mid360.launch_section_fields
+    }
     assert set(wire) == _wire_fields()
     # Nones cross as nulls, never as missing keys.
     assert wire["host_ip"] is None
