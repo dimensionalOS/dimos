@@ -50,7 +50,8 @@ def _row(**fields: Any) -> dict[str, Any]:
         "modules": ["Planner"],
         "dedicated": False,
         "cpu_request": 0.1,
-        "gil_share": 0.03,
+        "gil_share": 0.02,
+        "gil_peak": 0.03,
         "wakeup_p99_ms": 1.0,
         "cpu_percent_mean": 4.0,
         "cpu_percent_p95": 9.0,
@@ -61,7 +62,7 @@ def _row(**fields: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("gil_share", "wakeup_p99_ms", "expected"),
+    ("gil_peak", "wakeup_p99_ms", "expected"),
     [
         pytest.param(0.0, 0.0, 0.05, id="idle-gets-the-smallest-step"),
         pytest.param(0.02, 5.0, 0.1, id="scaled-then-rounded-up"),
@@ -71,8 +72,8 @@ def _row(**fields: Any) -> dict[str, Any]:
         pytest.param(0.01, 25.0, None, id="long-holds"),
     ],
 )
-def test_suggest_request(gil_share: float, wakeup_p99_ms: float, expected: float | None) -> None:
-    assert suggest_request(gil_share, wakeup_p99_ms, scale=3.0) == expected
+def test_suggest_request(gil_peak: float, wakeup_p99_ms: float, expected: float | None) -> None:
+    assert suggest_request(gil_peak, wakeup_p99_ms, scale=3.0) == expected
 
 
 def test_count_gil_samples_counts_a_stack_for_the_innermost_process() -> None:
@@ -100,18 +101,18 @@ def test_summarize_makes_a_row_per_worker_with_the_busiest_first() -> None:
         for cpu, p99 in [(2.0, 1.0), (4.0, 6.0), (30.0, 3.0)]
     ]
 
-    mapper, planner = summarize(messages, count_gil_samples('process 21:"x";f 300\n'), 1000)
+    chunks = [count_gil_samples(f'process 21:"x";f {count}\n') for count in (100, 500)]
 
-    assert (mapper["modules"], mapper["gil_share"], mapper["cpu_request"]) == (
-        ["Mapper", "Costs"],
-        0.3,
-        0.2,
-    )
+    mapper, planner = summarize(messages, chunks, 1000)
+
+    assert (mapper["modules"], mapper["cpu_request"]) == (["Mapper", "Costs"], 0.2)
+    assert (mapper["gil_share"], mapper["gil_peak"]) == (0.3, 0.5)
     assert (mapper["wakeup_p99_ms"], mapper["wakeup_max_ms"]) == (0.0, 0.0)
     assert planner["gil_share"] == 0.0
     assert (planner["cpu_percent_mean"], planner["cpu_percent_p95"]) == (12.0, 4.0)
+    # One report with a long wait moves the max and not the p99.
     assert (planner["wakeup_p99_ms"], planner["wakeup_max_ms"], planner["pss_mb"]) == (
-        6.0,
+        3.0,
         12.0,
         50.0,
     )
@@ -120,13 +121,13 @@ def test_summarize_makes_a_row_per_worker_with_the_busiest_first() -> None:
 @pytest.mark.parametrize(
     ("fields", "expected"),
     [
-        pytest.param({"gil_share": 0.03}, False, id="within-2x"),
-        pytest.param({"gil_share": 0.0}, False, id="light-module-on-the-default"),
-        pytest.param({"gil_share": 0.0, "cpu_request": 0.25}, True, id="asks-too-much"),
-        pytest.param({"gil_share": 0.08}, True, id="asks-too-little"),
+        pytest.param({"gil_peak": 0.03}, False, id="within-2x"),
+        pytest.param({"gil_peak": 0.0}, False, id="light-module-on-the-default"),
+        pytest.param({"gil_peak": 0.0, "cpu_request": 0.25}, True, id="asks-too-much"),
+        pytest.param({"gil_peak": 0.08}, True, id="asks-too-little"),
         pytest.param({"wakeup_p99_ms": 30.0}, True, id="should-be-dedicated"),
-        pytest.param({"gil_share": 0.4, "dedicated": True}, False, id="already-dedicated"),
-        pytest.param({"gil_share": 0.4, "modules": ["A", "B"]}, False, id="shared-worker"),
+        pytest.param({"gil_peak": 0.4, "dedicated": True}, False, id="already-dedicated"),
+        pytest.param({"gil_peak": 0.4, "modules": ["A", "B"]}, False, id="shared-worker"),
     ],
 )
 def test_is_off(fields: dict[str, Any], expected: bool) -> None:
@@ -141,14 +142,16 @@ def test_profile_measures_the_running_stack(mocker, tmp_path: Path) -> None:
     startup = {"coordinator": {"pid": 10}, "workers": [_worker(20, ["Planner"], 99.0)]}
 
     def py_spy(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
-        assert "--pid=10" in command and "--duration=2" in command
+        assert "--pid=10" in command and "--duration=10" in command
         # The stats of the measured window arrive while py-spy records.
-        on_stats = transport.subscribe.call_args.args[0]
-        on_stats(message)
-        on_stats(message)
+        transport.subscribe.call_args.args[0](message)
         output = next(arg for arg in command if arg.startswith("--output="))
-        Path(output.removeprefix("--output=")).write_text('process 21:"x";f 80\n')
+        raw = b'process 21:"not utf-8: \xff";f %d\n' % next(counts)
+        Path(output.removeprefix("--output=")).write_bytes(raw)
         return subprocess.CompletedProcess(command, 0, "", "")
+
+    # The recording is made in two chunks, and the second one is the busy one.
+    counts = iter([200, 600])
 
     transport = mocker.patch.object(profile, "make_transport").return_value
     transport.subscribe.side_effect = lambda on_stats: on_stats(startup)
@@ -156,15 +159,17 @@ def test_profile_measures_the_running_stack(mocker, tmp_path: Path) -> None:
     mocker.patch.object(profile.subprocess, "run", side_effect=py_spy)
     report = tmp_path / "report.json"
 
-    result = CliRunner().invoke(main, ["profile", "--seconds", "2", "--json", str(report)])
+    result = CliRunner().invoke(main, ["profile", "--seconds", "20", "--json", str(report)])
 
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
-    assert lines[1].split() == "Mapper 0.400 60% 60% 50 MB 1.0 ms 2.0 ms 0.10 dedicated".split()
-    assert lines[2].split() == "Planner 0.000 4% 4% 50 MB 1.0 ms 2.0 ms 0.10 0.05".split()
+    assert (
+        lines[1].split() == "Mapper 0.400 0.600 60% 60% 50 MB 1.0 ms 2.0 ms 0.10 dedicated".split()
+    )
+    assert lines[2].split() == "Planner 0.000 0.000 4% 4% 50 MB 1.0 ms 2.0 ms 0.10 0.05".split()
     assert lines[3].startswith("2 workers (0 dedicated), 100 MB PSS in total.")
     saved = json.loads(report.read_text())
-    assert (saved["seconds"], saved["scale"]) == (2, 3.0)
+    assert (saved["seconds"], saved["scale"]) == (20, 3.0)
     assert [row["modules"] for row in saved["workers"]] == [["Mapper"], ["Planner"]]
     transport.stop.assert_called_once()
 
@@ -188,8 +193,8 @@ def test_compare_lists_modules_whose_current_request_is_off(mocker, tmp_path: Pa
     report = tmp_path / "report.json"
     rows = [
         # Ran with 0.5, which fit what it measured. The checkout now declares 0.1.
-        _row(modules=["GilBurner"], gil_share=0.1, cpu_request=0.5),
-        _row(modules=["NotRegistered"], gil_share=0.03),
+        _row(modules=["GilBurner"], gil_peak=0.1, cpu_request=0.5),
+        _row(modules=["NotRegistered"], gil_peak=0.03),
     ]
     report.write_text(json.dumps({"seconds": 60, "scale": 3.0, "workers": rows}))
 

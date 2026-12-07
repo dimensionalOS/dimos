@@ -35,14 +35,14 @@ CostMapper                  0.007        1%       3%  439 MB       1.2 ms  1.2 m
 
 | Column | Meaning |
 |--------|---------|
-| `GIL` | Share of the time a thread of the worker held the GIL. py-spy samples it 100 times a second, from outside the process. |
+| `GIL`, `GIL peak` | Share of the time a thread of the worker held the GIL: over the whole measurement, and in its busiest 10 seconds. py-spy samples it 100 times a second, from outside the process. |
 | `CPU mean`, `CPU p95` | CPU percent of the worker and its child processes, from one-second samples. |
 | `PSS` | Highest memory use. |
-| `Wake-up p99`, `max` | The worst wake-up delays the worker reported (the same numbers as in [dtop](/docs/usage/cli.md#dtop)). They are long when something holds the GIL for long stretches. |
+| `Wake-up p99`, `max` | Wake-up delays the worker reported (see [dtop](/docs/usage/cli.md#dtop)): its typical p99, and the longest delay. They are long when something holds the GIL for long stretches. |
 | `Request` | Sum of the `cpu_request` of the worker's modules. |
 | `Suggested` | The request this measurement supports. Empty for a worker with several modules, because its share cannot be split between them. |
 
-The suggestion is the GIL share times `--scale`, rounded up to 0.05, 0.1, 0.25 or 0.5. It is `dedicated` when the result is above 0.5, or when the wake-up p99 is above 20 ms.
+The suggestion is the GIL peak times `--scale`, rounded up to 0.05, 0.1, 0.25 or 0.5. It is `dedicated` when the result is above 0.5, or when the wake-up p99 is above 20 ms.
 
 `--scale` is how much slower the slowest supported machine is than the one that measures. Declared requests are for a Jetson, and the default of 3 is for a dev desktop. Use `--scale 1` on a Jetson.
 

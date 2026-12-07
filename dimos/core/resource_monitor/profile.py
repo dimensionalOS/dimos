@@ -45,6 +45,8 @@ _REQUEST_STEPS = (0.05, 0.1, 0.25, 0.5)
 # A module that makes a neighbor wait this long for the GIL needs a worker of its own.
 _DEDICATED_WAKEUP_P99_MS = 20.0
 _SAMPLE_RATE = 100
+# The recording is cut into chunks of about this long, to find the busiest one.
+_CHUNK_SECONDS = 10
 _STATS_TIMEOUT = 5.0
 # py-spy puts the process, after its ancestors, in front of every stack.
 _PROCESS_FRAME = re.compile(r'(?:^|;)process (\d+):"')
@@ -52,9 +54,9 @@ _PROCESS_FRAME = re.compile(r'(?:^|;)process (\d+):"')
 Row = dict[str, Any]
 
 
-def suggest_request(gil_share: float, wakeup_p99_ms: float, scale: float) -> float | None:
+def suggest_request(gil_peak: float, wakeup_p99_ms: float, scale: float) -> float | None:
     """The cpu_request for a measured module, or None when it needs a dedicated worker."""
-    scaled = gil_share * scale
+    scaled = gil_peak * scale
     if scaled > _REQUEST_STEPS[-1] or wakeup_p99_ms > _DEDICATED_WAKEUP_P99_MS:
         return None
     return next(step for step in _REQUEST_STEPS if scaled <= step)
@@ -70,9 +72,12 @@ def count_gil_samples(raw: str) -> Counter[int]:
 
 
 def summarize(
-    messages: list[dict[str, Any]], gil_samples: Counter[int], n_samples: int
+    messages: list[dict[str, Any]], gil_chunks: list[Counter[int]], n_samples: int
 ) -> list[Row]:
-    """One row per worker, from the stats messages and the GIL samples of one recording."""
+    """One row per worker, from the stats messages and the GIL samples of one recording.
+
+    ``gil_chunks`` are the samples of each chunk of the recording, ``n_samples`` long.
+    """
     by_pid: dict[int, list[dict[str, Any]]] = {}
     for message in messages:
         for worker in message["workers"]:
@@ -81,31 +86,36 @@ def summarize(
     rows = []
     for pid, stats in by_pid.items():
         cpu = sorted(s["cpu_percent"] for s in stats)
+        wakeup_p99 = sorted(s["wakeup_p99_ms"] or 0.0 for s in stats)
+        gil = [chunk[pid] / n_samples for chunk in gil_chunks]
         rows.append(
             {
                 "modules": stats[-1]["modules"],
                 "dedicated": stats[-1]["dedicated"],
                 "cpu_request": stats[-1]["cpu_requested"],
-                "gil_share": gil_samples[pid] / n_samples,
+                "gil_share": sum(gil) / len(gil),
+                # The busiest chunk. A request has to cover the module while it works.
+                "gil_peak": max(gil),
                 "cpu_percent_mean": sum(cpu) / len(cpu),
                 "cpu_percent_p95": cpu[int(0.95 * (len(cpu) - 1))],
                 "pss_mb": max(s["pss"] for s in stats) / 1048576,
-                # The probe reports over five seconds. These are its worst reports.
-                "wakeup_p99_ms": max(s["wakeup_p99_ms"] or 0.0 for s in stats),
+                # The probe reports its p99 over five seconds. The median report is not
+                # moved by one long wait, which the max shows.
+                "wakeup_p99_ms": wakeup_p99[len(wakeup_p99) // 2],
                 "wakeup_max_ms": max(s["wakeup_max_ms"] or 0.0 for s in stats),
             }
         )
-    return sorted(rows, key=lambda row: -row["gil_share"])
+    return sorted(rows, key=lambda row: -row["gil_peak"])
 
 
 def is_off(row: Row, scale: float) -> bool:
     """The module's request and what it measured differ by more than 2x."""
     if row["dedicated"] or len(row["modules"]) != 1:
         return False
-    if suggest_request(row["gil_share"], row["wakeup_p99_ms"], scale) is None:
+    if suggest_request(row["gil_peak"], row["wakeup_p99_ms"], scale) is None:
         return True
     # A module is never asked to declare less than the smallest step.
-    need = max(row["gil_share"] * scale, _REQUEST_STEPS[0])
+    need = max(row["gil_peak"] * scale, _REQUEST_STEPS[0])
     return not 0.5 <= need / row["cpu_request"] <= 2
 
 
@@ -124,6 +134,7 @@ def _print(rows: list[Row], scale: float) -> None:
         (
             "Modules",
             "GIL",
+            "GIL peak",
             "CPU mean",
             "CPU p95",
             "PSS",
@@ -134,11 +145,12 @@ def _print(rows: list[Row], scale: float) -> None:
         )
     ]
     for row in rows:
-        suggested = suggest_request(row["gil_share"], row["wakeup_p99_ms"], scale)
+        suggested = suggest_request(row["gil_peak"], row["wakeup_p99_ms"], scale)
         lines.append(
             (
                 ", ".join(row["modules"]) + (" (dedicated)" if row["dedicated"] else ""),
                 f"{row['gil_share']:.3f}",
+                f"{row['gil_peak']:.3f}",
                 f"{row['cpu_percent_mean']:.0f}%",
                 f"{row['cpu_percent_p95']:.0f}%",
                 f"{row['pss_mb']:.0f} MB",
@@ -189,7 +201,8 @@ def _record_gil(pid: int, seconds: int) -> Counter[int]:
         if result.returncode != 0:
             typer.echo(result.stderr, err=True)
             raise typer.Exit(1)
-        return count_gil_samples(output.read_text())
+        # A command line or a file name in a stack can hold any bytes.
+        return count_gil_samples(output.read_text(errors="replace"))
 
 
 def profile(
@@ -235,8 +248,11 @@ def profile(
             raise typer.Exit(1)
         time.sleep(skip)
         first = len(messages)
-        gil_samples = _record_gil(messages[-1]["coordinator"]["pid"], seconds)
-        rows = summarize(messages[first:], gil_samples, seconds * _SAMPLE_RATE)
+        pid = messages[-1]["coordinator"]["pid"]
+        n_chunks = max(1, seconds // _CHUNK_SECONDS)
+        chunk_seconds = seconds // n_chunks
+        gil_chunks = [_record_gil(pid, chunk_seconds) for _ in range(n_chunks)]
+        rows = summarize(messages[first:], gil_chunks, chunk_seconds * _SAMPLE_RATE)
     finally:
         transport.stop()
 
@@ -246,7 +262,7 @@ def profile(
         f"{len(rows)} workers ({len(rows) - len(shared)} dedicated), "
         f"{sum(row['pss_mb'] for row in rows):.0f} MB PSS in total. "
         f"Highest among shared workers: "
-        f"GIL {max((row['gil_share'] for row in shared), default=0.0):.3f}, "
+        f"GIL peak {max((row['gil_peak'] for row in shared), default=0.0):.3f}, "
         f"wake-up p99 {max((row['wakeup_p99_ms'] for row in shared), default=0.0):.1f} ms."
     )
     if json_path is not None:
