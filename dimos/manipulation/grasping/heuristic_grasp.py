@@ -49,6 +49,9 @@ class HeuristicGraspModuleConfig(ModuleConfig):
     palm_behind_tcp: float | None = None
     # The surface the robot stands on; set, no grasp sends the fingertips into it.
     floor: GraspFloor | None = None
+    # The gap between the open pads, metres. Set, a grasp on an object too wide to
+    # fit between them comes with a warning.
+    max_opening: float | None = None
 
 
 class HeuristicGraspModule(GraspGeneratorModule):
@@ -108,9 +111,29 @@ class HeuristicGraspModule(GraspGeneratorModule):
 
         Returns ``grasps`` (each with position, orientation, score and angle_deg),
         ``considered`` and ``nearest_angle_deg``, the angle of the closest grasp
-        made, which says how far off approach is when ``grasps`` is empty.
+        made, which says how far off approach is when ``grasps`` is empty; and
+        ``object_width``, how far (metres) the object's points reach along the line
+        the pads close on. A ``warning`` says when that is too wide for the gripper.
         """
-        return self._propose_for(cloud, approach, max_angle_deg, limit)
+        proposed = self._propose_for(cloud, approach, max_angle_deg, limit)
+        width = self._width_between_pads(cloud.points_f32()[:, :2])
+        proposed["object_width"] = round(width, 3)
+        opening = self.config.max_opening
+        if opening is not None and width > opening - _CLEARANCE:
+            proposed["warning"] = (
+                f"The object is {width:.3f} m across where the pads would close and the "
+                f"gripper opens {opening:.3f} m, so this grasp cannot hold it. Grasp a "
+                "narrower part of it (a handle, a stem, a rim, an edge), come from "
+                "another side, or move it another way."
+            )
+        return proposed
+
+    def _width_between_pads(self, xy: NDArray[np.float32]) -> float:
+        """How far the points reach along the line the pads close on, metres."""
+        closing = self._narrow_axis_yaw(xy) + math.pi / 2.0
+        along = (xy - np.median(xy, axis=0)) @ np.asarray([math.cos(closing), math.sin(closing)])
+        low, high = np.quantile(along, [0.02, 0.98])
+        return float(high - low)
 
     def _tip_height(self, low_z: float, high_z: float) -> float:
         """Tool tip height (metres) that puts the closed pads at the object's mid-height.

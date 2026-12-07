@@ -41,6 +41,7 @@ from dimos.perception.localize.types import LocalizeParams
 from dimos.robot.manipulators.droid.config import (
     DROID_GRASP_FLOOR,
     DROID_GRASP_FRAME_TO_TCP,
+    DROID_GRIPPER_OPENING,
     DROID_GRIPPER_SWEEP_VOLUME,
     DROID_GRIPPER_TASK,
     DROID_JOINTS,
@@ -120,7 +121,11 @@ droid_robolab_sim = autoconnect(
         gripper_settle_poll=0.4,
     ),
     # Grasps from an object's point cloud, e.g. ManipulationLocalize.get_pointcloud.
-    HeuristicGraspModule.blueprint(floor=DROID_GRASP_FLOOR, palm_behind_tcp=DROID_PALM_BEHIND_TCP),
+    HeuristicGraspModule.blueprint(
+        floor=DROID_GRASP_FLOOR,
+        palm_behind_tcp=DROID_PALM_BEHIND_TCP,
+        max_opening=DROID_GRIPPER_OPENING,
+    ),
     RoboLabSimModule.blueprint(),
     # RoboLab's camera is fixed, so every sighting comes from one view.
     ManipulationLocalize.blueprint(world_frame="world", params=LocalizeParams(min_views=1)),

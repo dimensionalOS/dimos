@@ -48,8 +48,10 @@ DROID_GRIPPER_TASK = "arm_gripper"
 # The Robotiq's pads in GraspGenX's convention (approach +Z, jaws closing along X), the
 # origin at RoboLab's gripper base_link: pads 0.1111-0.1491 m out, 85 mm apart open,
 # 22 mm wide, 38 mm deep.
+# The gap between the open pads, metres.
+DROID_GRIPPER_OPENING = 0.085
 DROID_GRIPPER_SWEEP_VOLUME = {
-    "extents_open": (0.085, 0.022, 0.038),
+    "extents_open": (DROID_GRIPPER_OPENING, 0.022, 0.038),
     "offset_open": (0.0, 0.0, 0.1301),
     "extents_half_open": (0.0425, 0.022, 0.038),
     "offset_half_open": (0.0, 0.0, 0.1301),

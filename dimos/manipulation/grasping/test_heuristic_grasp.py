@@ -175,3 +175,28 @@ def test_top_face_cloud_gets_a_grasp_with_pads_on_the_visible_surface(
     assert [candidate.pose.position.z for candidate in proposals.candidates] == pytest.approx(
         [0.1433 - spread / 2.0]
     )
+
+
+def _box(x_size: float, y_size: float) -> PointCloud2:
+    """The top of a box centred at (0.4, 0), 5 cm up."""
+    xs, ys = np.meshgrid(
+        np.linspace(-x_size / 2, x_size / 2, 15), np.linspace(-y_size / 2, y_size / 2, 15)
+    )
+    points = np.stack([0.4 + xs.ravel(), ys.ravel(), np.full(xs.size, 0.05)], axis=1)
+    return PointCloud2.from_numpy(points.astype(np.float32), frame_id="world", timestamp=1.0)
+
+
+def test_a_grasp_says_how_wide_the_object_is_between_the_pads() -> None:
+    gripper = HeuristicGraspModule(max_opening=0.085)
+    try:
+        fits = gripper.propose_grasps_for(_box(0.2, 0.06))
+        too_wide = gripper.propose_grasps_for(_box(0.2, 0.15))
+    finally:
+        gripper.stop()
+
+    assert fits["object_width"] == pytest.approx(0.06, abs=0.005)
+    assert "warning" not in fits
+    assert too_wide["object_width"] == pytest.approx(0.15, abs=0.01)
+    assert "0.085 m" in too_wide["warning"]
+    # The grasp is still given: the cloud may show more than the object.
+    assert len(too_wide["grasps"]) == 1
