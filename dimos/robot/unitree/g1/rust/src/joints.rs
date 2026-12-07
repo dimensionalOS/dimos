@@ -17,7 +17,6 @@
 use std::time::Duration;
 
 use futures::StreamExt;
-use lcm_msgs::sensor_msgs::{Imu, JointState};
 use rustdds::dds::statusevents::StatusEvented;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
@@ -28,6 +27,7 @@ use dimos_module::{native_config, Input, Module, Output};
 
 use crate::crc;
 use crate::dds::Dds;
+use crate::lcm_msgs::sensor_msgs::{Imu, JointState};
 use crate::motion_switcher::{self, MotionSwitcher};
 use crate::state::{self, StateOutputs, JOINT_NAMES};
 use crate::wire::{LowCmd, LowState, MotorCmd, LOW_CMD_TYPE, LOW_STATE_TYPE};

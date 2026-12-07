@@ -16,6 +16,19 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+dimos_module::messages!(
+    dir = "../../../../messages",
+    geometry_msgs::Quaternion,
+    geometry_msgs::Twist,
+    geometry_msgs::Vector3,
+    sensor_msgs::Imu,
+    sensor_msgs::JointState,
+    std_msgs::Header,
+    std_msgs::Int32,
+    std_msgs::String,
+    std_msgs::Time
+);
+
 pub mod crc;
 pub mod dds;
 pub mod high_level;

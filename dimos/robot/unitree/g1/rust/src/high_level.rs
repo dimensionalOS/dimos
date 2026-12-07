@@ -15,9 +15,6 @@
 //! Unitree's walking controller via its sport service: cmd_vel, fsm_command and fsm_id, plus rt/lowstate out.
 
 use futures::StreamExt;
-use lcm_msgs::geometry_msgs::Twist;
-use lcm_msgs::sensor_msgs::{Imu, JointState};
-use lcm_msgs::std_msgs::{Int32, String as StringMsg};
 use rustdds::dds::statusevents::StatusEvented;
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
@@ -26,6 +23,9 @@ use tracing::{info, warn};
 use dimos_module::{native_config, Input, Module, Output};
 
 use crate::dds::Dds;
+use crate::lcm_msgs::geometry_msgs::Twist;
+use crate::lcm_msgs::sensor_msgs::{Imu, JointState};
+use crate::lcm_msgs::std_msgs::{Int32, String as StringMsg};
 use crate::motion_switcher::{self, MotionSwitcher};
 use crate::rpc::{Reply, ServiceClient};
 use crate::state::StateOutputs;

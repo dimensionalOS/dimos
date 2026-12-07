@@ -14,13 +14,12 @@
 
 //! The G1 29-DoF's joints in motor order, and rt/lowstate as dimos JointState and Imu.
 
-use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
-use lcm_msgs::sensor_msgs::{Imu, JointState};
-use lcm_msgs::std_msgs::Header;
-
 use dimos_module::Output;
 use tracing::warn;
 
+use crate::lcm_msgs::geometry_msgs::{Quaternion, Vector3};
+use crate::lcm_msgs::sensor_msgs::{Imu, JointState};
+use crate::lcm_msgs::std_msgs::Header;
 use crate::wire::LowState;
 
 /// Motor index -> joint name, as Unitree's G1 MJCF names the joints.

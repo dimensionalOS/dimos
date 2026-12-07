@@ -572,28 +572,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimos-lcm"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
- "socket2 0.5.10",
- "tokio",
-]
-
-[[package]]
 name = "dimos-module"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=7c838b4355e8dd788d5d6205c5069ed9de5ff160#7c838b4355e8dd788d5d6205c5069ed9de5ff160"
+source = "git+https://github.com/dimensionalOS/dimos?rev=64d4d3364bea1f61e1a24f92fcb44b17c8e22b06#64d4d3364bea1f61e1a24f92fcb44b17c8e22b06"
 dependencies = [
  "async-channel",
- "dimos-lcm",
+ "byteorder",
  "dimos-module-macros",
- "lcm-msgs",
  "nalgebra",
  "rayon",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -605,7 +595,7 @@ dependencies = [
 [[package]]
 name = "dimos-module-macros"
 version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos?rev=7c838b4355e8dd788d5d6205c5069ed9de5ff160#7c838b4355e8dd788d5d6205c5069ed9de5ff160"
+source = "git+https://github.com/dimensionalOS/dimos?rev=64d4d3364bea1f61e1a24f92fcb44b17c8e22b06#64d4d3364bea1f61e1a24f92fcb44b17c8e22b06"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -619,7 +609,6 @@ dependencies = [
  "byteorder",
  "dimos-module",
  "futures",
- "lcm-msgs",
  "rustdds",
  "serde",
  "serde-big-array",
@@ -1485,14 +1474,6 @@ name = "lazycell"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "830d08ce1d1d941e6b30645f1a0eb5643013d835ce3779a5fc208261dbe10f55"
-
-[[package]]
-name = "lcm-msgs"
-version = "0.1.0"
-source = "git+https://github.com/dimensionalOS/dimos-lcm.git?branch=rust-codegen#04d78e8622500244123ba9cefa4c51b4cb454549"
-dependencies = [
- "byteorder",
-]
 
 [[package]]
 name = "libc"
@@ -3355,7 +3336,7 @@ version = "1.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "97fee6b57c6a41524a810daee9286c02d7752c4253064d0b05472833a438f675"
 dependencies = [
- "cfg-if 0.1.10",
+ "cfg-if 1.0.5",
  "static_assertions",
 ]
 

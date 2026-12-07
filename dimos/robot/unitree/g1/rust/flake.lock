@@ -199,6 +199,66 @@
         "type": "github"
       }
     },
+    "lcm-geometry_msgs-Twist": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-QZdQPMpKoMtyOK99qej/gLtOmTbnP3bZUaKNlVfznHw=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/geometry_msgs/Twist.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/geometry_msgs/Twist.lcm"
+      }
+    },
+    "lcm-sensor_msgs-Imu": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-NHjqbQnOo+ArgvATWhN+z+zXtkhm0FWnp+2S1eoR/c8=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/sensor_msgs/Imu.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/sensor_msgs/Imu.lcm"
+      }
+    },
+    "lcm-sensor_msgs-JointState": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-XbliHxBP/wx4WEbnO5E103jx1ydGQKzA9IajWgA5RAc=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/sensor_msgs/JointState.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/sensor_msgs/JointState.lcm"
+      }
+    },
+    "lcm-std_msgs-Int32": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-0Qc6IRlhq8alEvkWB4D+laVAboA3P216/kk5xmJy8jc=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/std_msgs/Int32.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/std_msgs/Int32.lcm"
+      }
+    },
+    "lcm-std_msgs-String": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-0A3jClF9oaanpiq3y5G4ahMpj0JcigXhtiUS99bmRbE=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/std_msgs/String.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/5d91102e703ccbd0af5c8baeff61edc24a8ed39f/dimos/messages/std_msgs/String.lcm"
+      }
+    },
     "nix-filter": {
       "locked": {
         "lastModified": 1757882181,
@@ -292,6 +352,11 @@
       "inputs": {
         "crate2nix": "crate2nix",
         "flake-utils": "flake-utils",
+        "lcm-geometry_msgs-Twist": "lcm-geometry_msgs-Twist",
+        "lcm-sensor_msgs-Imu": "lcm-sensor_msgs-Imu",
+        "lcm-sensor_msgs-JointState": "lcm-sensor_msgs-JointState",
+        "lcm-std_msgs-Int32": "lcm-std_msgs-Int32",
+        "lcm-std_msgs-String": "lcm-std_msgs-String",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }

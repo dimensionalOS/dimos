@@ -42,8 +42,7 @@ joint_state = "sensor_msgs.JointState"
 pelvis_imu = "sensor_msgs.Imu"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "7c838b4355e8dd788d5d6205c5069ed9de5ff160" }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "64d4d3364bea1f61e1a24f92fcb44b17c8e22b06" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "signal", "sync", "time"] }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
