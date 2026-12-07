@@ -238,6 +238,9 @@ agents = [
 ]
 
 web = [
+    "aiohttp>=3.14",
+    "aiohttp-mcp-server>=0.3; python_version >= '3.11'",
+    "aiohttp-sse>=3; python_version >= '3.11'",  # McpServer's event stream
     "fastapi>=0.115.6",
     "python-socketio>=5.16.1",  # WebsocketVisModule, also imported by Quest visualization
     "starlette>=0.52",  # McpServer request/response types
