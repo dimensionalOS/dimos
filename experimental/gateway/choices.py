@@ -24,9 +24,6 @@ from experimental.gateway import constants
 
 logger = setup_logger()
 
-# options that read as a yes/no switch
-SWITCHES = ({"off", "on"}, {"false", "true"})
-
 
 class ChoicesError(ValueError):
     """A pick names no active choice, or an option the choice doesn't have, or a required choice is left out."""
@@ -81,7 +78,7 @@ def _parts(
 def display_for(values: list[str]) -> str:
     """checkbox for exactly off/on (or false/true), buttons for a few options, a dropdown for more."""
     lowered = {value.lower() for value in values}
-    if any(lowered == pair and len(values) == len(pair) for pair in SWITCHES):
+    if any(lowered == pair and len(values) == len(pair) for pair in constants.SWITCHES):
         return "checkbox"
     return "buttons" if len(values) <= constants.MOST_BUTTONS else "dropdown"
 
@@ -221,13 +218,12 @@ def with_choice_notes(text: str, notes: Mapping[str, dict[str, Any]]) -> str:
     def indent(line: str) -> int:
         return len(line) - len(line.lstrip())
 
-    entry_lines = {
-        name: next(i for i, line in enumerate(lines) if line.strip() == f"{name}:")
-        for name in notes
-    }
+    def entry_line(name: str) -> int:
+        return next(i for i, line in enumerate(lines) if line.strip() == f"{name}:")
+
     # in file order, so an anchor comes before its aliases
-    for name in sorted(notes, key=entry_lines.__getitem__):
-        start = entry_lines[name]
+    for name in sorted(notes, key=entry_line):
+        start = entry_line(name)
         # the file's own indents: the entry's, its keys' one step in, a key's contents one more
         key_indent = indent(next(line for line in lines[start + 1 :] if line.strip()))
         step = key_indent - indent(lines[start])

@@ -91,3 +91,6 @@ MOST_BUTTONS = 4
 
 # a saved scan in an older format reads as never scanned (2: modules carry rpcs, not skills; 3: blueprints carry choices)
 SCAN_FORMAT = 3
+
+# choices: options that read as a yes/no switch show as a checkbox
+SWITCHES = ({"off", "on"}, {"false", "true"})
