@@ -241,7 +241,8 @@ class RoboLabConnection(ConnectionModule):
                 # One more target of the motion under way: it waits for its time.
                 self._asked_motion_s += min(gap, _MAX_TARGET_GAP_S)
                 self._pending.append((self._asked_motion_s, target))
-        if starts_motion:
+                return
+            # Sent with the lock held: targets reach RoboLab in the order they were asked.
             self._send(target)
 
     def halt(self) -> None:
@@ -254,7 +255,7 @@ class RoboLabConnection(ConnectionModule):
             self._pending.clear()
             self._hold = None
             self._asked = target
-        self._send(target)
+            self._send(target)
 
     def _hold_if_stalled(self, state: RobotState) -> None:
         """Hold the arm where it is once it has stopped short of its target."""
@@ -280,10 +281,10 @@ class RoboLabConnection(ConnectionModule):
             target = [*held, asked[ARM_DOF]]
             self._asked = target
             self._recent.clear()
+            self._send(target)
         logger.info(
             "RoboLabConnection: the arm stopped short of its target, holding it", short=short
         )
-        self._send(target)
 
     def _play(self, state: RobotState) -> None:
         """Send the pending target whose time has come on RoboLab's clock, if any."""
@@ -303,8 +304,8 @@ class RoboLabConnection(ConnectionModule):
                 played = speed * (state.sim_time - self._motion_sim_start + lookahead)
                 while self._pending and self._pending[0][0] <= played:
                     _, target = self._pending.popleft()
-        if target is not None:
-            self._send(target)
+            if target is not None:
+                self._send(target)
 
     def _measured(self) -> list[float]:
         """Where the arm is measured (rad), then finger_joint open."""

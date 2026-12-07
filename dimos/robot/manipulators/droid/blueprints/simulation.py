@@ -109,7 +109,7 @@ droid_robolab_sim = autoconnect(
         arrival_timeout=60.0,
         # An arm stopped short of its target is held there (RoboLabConnection), and
         # RoboLab then sends the same reading again and again.
-        arrival_stall_s=4.0,
+        arrival_stall_s=5.0,
     ),
     ManipulationSkills.blueprint(),
     # Grasps from an object's point cloud, e.g. ManipulationLocalize.get_pointcloud.
