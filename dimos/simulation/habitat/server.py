@@ -41,10 +41,9 @@ import zenoh
 # setup.py's generated dimos/msgs/raw, without running dimos/__init__.py (it needs python 3.10+).
 _DIMOS_DIR = Path(__file__).resolve().parents[2]
 if "dimos" not in sys.modules:
-    for _name, _path in (("dimos", _DIMOS_DIR), ("dimos.msgs", _DIMOS_DIR / "msgs")):
-        sys.modules[_name] = types.ModuleType(_name)
-        sys.modules[_name].__path__ = [str(_path)]
-    sys.modules["dimos"].msgs = sys.modules["dimos.msgs"]  # type: ignore[attr-defined]
+    # An empty dimos package; dimos.msgs and dimos.msgs.raw below it import as plain folders.
+    sys.modules["dimos"] = types.ModuleType("dimos")
+    sys.modules["dimos"].__path__ = [str(_DIMOS_DIR)]
 
 from dimos.msgs.raw.geometry_msgs.Pose import Pose as LCMPose
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
