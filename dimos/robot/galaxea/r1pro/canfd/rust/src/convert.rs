@@ -26,7 +26,8 @@ use r1_canfd::status::{ArmStatus, Board, ErrorReport, ErrorSource, MotorError, V
 use r1_canfd::torso::TorsoFeedback;
 use r1_canfd::{decode, Decoded, Frame};
 
-const MM_PER_M: f64 = 1000.0;
+/// The vendor gripper takes mm (0 closed .. 100 open); dimos sends metres.
+pub(crate) const MM_PER_M: f64 = 1000.0;
 
 /// Names and frames the messages carry; everything else comes from the frame.
 #[derive(Clone, Debug)]

@@ -24,8 +24,7 @@ use r1_canfd::joint_tracker::{ArmTracker, TorsoTracker, TrackerSettings};
 use r1_canfd::odometry::Pose2d;
 use r1_canfd::swerve::Twist;
 
-/// The vendor gripper takes mm (0 closed .. 100 open); dimos sends metres.
-const MM_PER_M: f64 = 1000.0;
+use crate::convert::MM_PER_M;
 
 /// One command input, by the CAN frame it ends up on (PROTOCOL.md).
 pub enum Command {
