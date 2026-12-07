@@ -27,10 +27,11 @@ dimos profile --seconds 60 --json go2-replay.json
 ```
 
 ```
-Modules                       GIL  CPU mean  CPU p95     PSS  Wake-up p99     max  Request  Suggested
-Go2Replay                   0.016        5%       8%  493 MB       1.5 ms  2.0 ms     0.10       0.05
-PGOVoxelMapper (dedicated)  0.016       14%      25%  439 MB       1.5 ms  3.9 ms     0.10       0.05
-CostMapper                  0.007        1%       3%  439 MB       1.2 ms  1.2 ms     0.10       0.05
+Modules                       GIL  GIL peak  CPU mean  CPU p95     PSS  Wake-up p99     max  Request  Suggested
+Go2Replay                   0.033     0.045        7%       8%  487 MB       1.1 ms  1.8 ms     0.10       0.25
+PGOVoxelMapper (dedicated)  0.025     0.037       19%      31%  508 MB       2.6 ms  8.2 ms     0.10       0.25
+ReplanningAStarPlanner      0.006     0.013        1%       2%   79 MB       0.1 ms  2.6 ms     0.10       0.05
+CostMapper                  0.008     0.011        2%       3%  447 MB       0.1 ms  1.6 ms     0.10       0.05
 ```
 
 | Column | Meaning |
@@ -40,7 +41,7 @@ CostMapper                  0.007        1%       3%  439 MB       1.2 ms  1.2 m
 | `PSS` | Highest memory use. |
 | `Wake-up p99`, `max` | Wake-up delays the worker reported (see [dtop](/docs/usage/cli.md#dtop)): its typical p99, and the longest delay. They are long when something holds the GIL for long stretches. |
 | `Request` | Sum of the `cpu_request` of the worker's modules. |
-| `Suggested` | The request this measurement supports. Empty for a worker with several modules, because its share cannot be split between them. |
+| `Suggested` | The request this measurement supports. A worker with several modules gets none, because its share cannot be split between them. |
 
 The suggestion is the GIL peak times `--scale`, rounded up to 0.05, 0.1, 0.25 or 0.5. It is `dedicated` when the result is above 0.5, or when the wake-up p99 is above 20 ms.
 
