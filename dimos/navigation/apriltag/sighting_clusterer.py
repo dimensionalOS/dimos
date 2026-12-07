@@ -120,10 +120,9 @@ class SightingClustering:
 
 @dataclass(frozen=True)
 class SightingUpdate:
-    """A sighting to (re)publish at `publish_ts`: its medoid detection; a later update with the same id supersedes it."""
+    """A sighting to (re)publish: its medoid detection; a later update with the same id supersedes it."""
 
     sighting_id: int
-    publish_ts: float
     medoid: Detection
     inliers: int
     detections: int
@@ -217,7 +216,6 @@ class SightingClusterer:
         sighting.published_pose = list(pose)
         return SightingUpdate(
             sighting_id=sighting.sighting_id,
-            publish_ts=float(detection["ts"]),
             medoid=medoid,
             inliers=len(inliers),
             detections=len(sighting.detections),
