@@ -48,13 +48,9 @@ def abilities_of(modules: list[str], notes: dict[str, Any]) -> list[str]:
 
 def labelled_choices(record: dict[str, Any], note: dict[str, Any]) -> list[dict[str, Any]]:
     """The blueprint's choice tree with its annotations.yaml labels."""
-    tree: dict[str, Any] = {
-        "name": record.get("name"),
-        "modules": [],
-        "choices": copy.deepcopy(record.get("choices") or []),
-    }
-    choices.annotate(tree, note.get("choices"))
-    return tree["choices"]
+    labelled: list[dict[str, Any]] = copy.deepcopy(record.get("choices") or [])
+    choices.annotate({"choices": labelled}, note.get("choices"))
+    return labelled
 
 
 def blueprints(
