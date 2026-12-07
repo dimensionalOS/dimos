@@ -553,14 +553,17 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
     class Camera(NativeModule, HardwareModule):
         config: CameraConfig
 
-    with pytest.raises(TypeError, match="before HardwareModule"):
-
-        class _Backwards(HardwareModule, NativeModule):
-            config: CameraConfig
+    class BackwardsCamera(HardwareModule, NativeModule):
+        config: CameraConfig
 
     # Any rate but the default proves the module's own rate reaches the launch line.
     rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
     launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=rate)
+    # The bases may come in either order.
+    backwards = _launch(
+        monkeypatch, "lcm", BackwardsCamera, instance_name="go2/camera", static_tf_rate_hz=rate
+    )
+    assert backwards == launch
     assert launch["traits"] == ["tf", "hardware"]
     assert launch["config"] == {"some_param": 1.5}
     hardware = launch["hardware"]
@@ -572,14 +575,14 @@ def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
     assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
 
     # The process publishes tf_static and answers file requests, so the Python wrapper does neither.
+    mocker.patch.object(Module, "start")
     camera = Camera(executable=_ECHO, instance_name="go2/camera")
     try:
-        tf_static = mocker.patch.object(camera.tf_static, "publish")
-        requests = mocker.patch.object(camera.hardware_file_request, "subscribe")
-        camera.publish_static_tf()
-        camera.provide_hardware_files()
-        tf_static.assert_not_called()
-        requests.assert_not_called()
+        publish = mocker.patch.object(camera, "publish_static_tf")
+        provide = mocker.patch.object(camera, "provide_hardware_files")
+        HardwareModule.start(camera)
+        publish.assert_not_called()
+        provide.assert_not_called()
     finally:
         camera.stop()
 

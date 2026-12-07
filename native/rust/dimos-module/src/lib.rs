@@ -34,7 +34,7 @@ pub use module::{
     Output, TfModule, TraitRuntime, TraitStart,
 };
 pub use tf::{Frames, Lookup, Tf, Transform};
-pub use transport::{ModuleTransport, Transport};
+pub use transport::Transport;
 pub use workers::worker_pool;
 pub use zenoh::ZenohTransport;
 

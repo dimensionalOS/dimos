@@ -20,4 +20,4 @@ pub mod assets;
 pub mod compose;
 pub mod layers;
 
-pub use compose::{compose, compose_parsed, is_strictly_under, ComposeError, Composition, Mounted};
+pub use compose::{compose_parsed, is_strictly_under, ComposeError, Composition, Mounted};
