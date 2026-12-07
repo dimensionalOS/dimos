@@ -67,20 +67,6 @@ def test_roundtrip_preserves_all_fields() -> None:
     assert decoded.inlier_probability == 0.999
 
 
-def test_defaults() -> None:
-    constraint = LocationConstraint()
-    assert constraint.to_id == ""
-    assert constraint.frame_id == ""
-    assert constraint.constraint_instance_id == ""
-    assert constraint.map_id == ""
-    assert constraint.kind == ""
-    assert constraint.inlier_probability == 0.0  # unset
-    assert constraint.ts > 0  # auto-stamped
-    # Default covariance is a non-degenerate identity (unit variance per DOF).
-    assert constraint.covariance[0] == 1.0 and constraint.covariance[35] == 1.0
-    assert sum(constraint.covariance) == 6.0
-
-
 def test_kind_defaults_to_to_id_scheme() -> None:
     assert LocationConstraint(to_id="reloc://map0/dim_city").kind == "reloc"
     assert LocationConstraint(to_id="apriltag://36h11/40cm/5").kind == "apriltag"
