@@ -36,6 +36,7 @@ from typing import Any
 import numpy as np
 from scipy.stats import mannwhitneyu, norm
 
+# significance level of the cand-vs-base "slower" and "scales worse" tests
 FALSE_FLAG_RATE = 0.05
 
 

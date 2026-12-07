@@ -56,7 +56,7 @@ deterministic mode off.
 ## Data
 
 `--db NAME=PATH` uses a local db. Otherwise the recording's `cloud` upload is pulled once into `--data-dir`
-(default `$GSC_BENCHMARK_DATA`, else the dimos cache dir) with `CloudData().pull`, after a one-time `dimos login`.
+(default: the dimos cache dir) with `CloudData().pull`, after a one-time `dimos login`.
 `hotel` and `huge_realsense` (whose GT stream is not in its cloud copy) run only with `--db`.
 
 GT is each recording's first `gt` spec that resolves (see `score.py`); Point-LIO corrected where the recording has it.
