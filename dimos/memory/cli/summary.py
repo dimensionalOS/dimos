@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Print ``Store.summary()`` for a memory sqlite recording.
+"""Print a per-stream summary table for a recorded dataset.
 
 Usage:
-    uv run dimos mem summary mid360
+    uv run dimos mem summary <dataset>
 """
 
 from __future__ import annotations
@@ -72,11 +72,10 @@ def main(
     from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
     from dimos.memory.registry import InvalidRecordingError
     from dimos.memory.store.mcap import InvalidMcapError
-    from dimos.memory.store.sqlite import SqliteStore
 
     try:
-        db_path = resolve_dataset(dataset)
-        store = open_store(db_path, read_only=True)
+        path = resolve_dataset(dataset)
+        store = open_store(path, read_only=True)
     except (
         FileNotFoundError,
         AmbiguousDatasetError,
@@ -84,33 +83,30 @@ def main(
         InvalidMcapError,
     ) as exc:
         raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
-    if not isinstance(store, SqliteStore):
-        # mcap stores don't speak the sqlite _streams table; print the store's own
-        # summary. Codecless channels appear as Stream[bytes], flagged [raw bytes: …].
-        with store:
-            typer.echo(store.summary())
-        return
 
     from rich.console import Console
     from rich.progress import Progress
     from rich.table import Table
 
-    rows: list[tuple[str, int, float | None, float | None, int, str, int]] = []
+    rows: list[tuple[str, int, float | None, float | None, int | None, str, int]] = []
     with store, Progress(transient=True) as prog:
         names = store.list_streams()
         poses = store.pose_counts()
+        raw = store.raw_schemas()
         task = prog.add_task("scanning", total=len(names))
         for name in names:
             prog.update(task, description=name)
             stream: Stream[Any] = store.stream(name)
             n = stream.count()
             t0, t1 = stream.get_time_range() if n else (None, None)
-            size, type_name = stream.size_bytes() or 0, _type_name(stream.data_type)
-            rows.append((name, n, t0, t1, size, type_name, poses[name]))
+            type_name = (
+                f"bytes (raw: {raw[name] or '?'})" if name in raw else _type_name(stream.data_type)
+            )
+            rows.append((name, n, t0, t1, stream.size_bytes(), type_name, poses[name]))
             prog.advance(task)
-    rows.sort(key=lambda r: r[4], reverse=True)
+    rows.sort(key=lambda r: (r[4] or 0, r[1]), reverse=True)
 
-    table = Table(title=db_path.name)
+    table = Table(title=path.name)
     table.add_column("Stream", style="cyan")
     table.add_column("Type", style="magenta")
     table.add_column("Items", justify="right")
@@ -125,7 +121,8 @@ def main(
 
     items_col = [float(r[1]) for r in rows]
     hz_col = [hz(r[1], r[2], r[3]) for r in rows]
-    size_col = [float(r[4]) for r in rows]
+    sizes = [r[4] for r in rows if r[4] is not None]
+    size_col = [float(s) for s in sizes]
 
     for name, n, t0, t1, size, type_name, posed in rows:
         dur = t1 - t0 if t0 is not None and t1 is not None else None
@@ -140,7 +137,7 @@ def main(
             if t0 is not None
             else "—",
             f"{dur:.1f}s" if dur is not None else "—",
-            _heat(human_bytes(size), size, size_col),
+            _heat(human_bytes(size), size, size_col) if size is not None else "—",
         )
     table.add_section()
     table.add_row(
@@ -151,7 +148,7 @@ def main(
         "",
         "",
         "",
-        human_bytes(sum(r[4] for r in rows)),
+        human_bytes(sum(sizes)) if sizes else "—",
     )
 
     console = Console()

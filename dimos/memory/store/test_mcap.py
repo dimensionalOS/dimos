@@ -669,3 +669,20 @@ def test_lcm_channel_typed_by_its_schema_name(tmp_path: Path) -> None:
         assert isinstance(image, Image) and image.shape[:2] == (8, 8)
         assert store.stream("imu").first().data.lcm_encode() == imu.lcm_encode()
         assert store.stream("custom").first().data == b"\x00"
+
+
+def test_size_leaves_out_a_channel_record_between_messages(tmp_path: Path) -> None:
+    path = tmp_path / "interleaved.mcap"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output)
+        writer.start(profile="dimos")
+        for topic in ("first", "second"):
+            channel_id = writer.register_channel(
+                topic=topic, message_encoding="pickle", schema_id=0, metadata={}
+            )
+            writer.add_message(channel_id=channel_id, log_time=1, publish_time=1, data=b"xyz")
+        writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        assert store.stream("first").size_bytes() == 3
+        assert store.stream("second").size_bytes() == 3
