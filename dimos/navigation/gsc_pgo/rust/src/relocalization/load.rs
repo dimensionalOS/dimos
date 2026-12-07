@@ -195,20 +195,15 @@ pub fn load_premap(
     if keyframes.is_empty() {
         return Err(format!("{path:?} has no premap {name:?} keyframes"));
     }
-    // the premap's ranked fit costs (relocalization's confidence); a run never measures them itself
+    // the premap's ranked fit costs (relocalization's confidence); a run never measures them itself, and refuses a
+    // premap without them (`GscPgo::load_premap`)
     let calibration = file
         .read(&stream("calibration"), |_, data| {
             let message = lcm_msgs::std_msgs::String::decode(data).ok()?;
             calibration_from_json(&message.data)
         })
         .ok()
-        .and_then(|found| found.into_iter().last())
-        .ok_or_else(|| {
-            format!(
-                "{path:?}'s premap {name:?} has no calibration ({}): regenerate it with the Map Editor's GSC premap step (v0.3.16 or newer), which ranks the premap's own right and wrong fits for relocalization's confidence",
-                stream("calibration")
-            )
-        })?;
+        .and_then(|found| found.into_iter().last());
     Ok(Premap {
         name: name.to_string(),
         keyframes,
@@ -216,7 +211,7 @@ pub fn load_premap(
         loop_edges,
         landmarks,
         scan_context,
-        calibration: Some(calibration),
+        calibration,
     })
 }
 

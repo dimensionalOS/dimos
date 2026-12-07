@@ -1154,6 +1154,11 @@ impl GscPgo {
             );
             (window.log_near - baseline, Some((scale, baseline, none)))
         } else {
+            if judged {
+                eprintln!(
+                    "gsc_pgo: premap fit of keyframe {query} at premap keyframe {target}: cost {cost:.3} (log odds {calibrated:.2})"
+                );
+            }
             (calibrated, None)
         };
         Ok(CrossMapFit {

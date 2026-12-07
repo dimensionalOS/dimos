@@ -16,11 +16,10 @@
 //! step, and stored beside the premap as `map/<name>/calibration`).
 //!
 //! A fit's cost is its sampled scan points' mean TLS cost min(d²/σ², χ²₃(p)) at the fit (`correlative`), σ the premap's
-//! between-cloud gap scale. Right samples: each premap keyframe ICP'd from its saved pose onto its revisits' submaps
-//! (one keyframe of each other pass within the search radius): the premap's own loop closures.
-//! Wrong samples: each premap keyframe ICP'd, ungated, onto places (one keyframe per submap span) farther than both
-//! clouds' RMS range, about 1 / (1 - p)² in all (p the relocalization accept probability). A fit of cost c is right
-//! with chance R / (R + W), R = P_right(cost ≥ c), W = P_wrong(cost ≤ c), each Laplace-smoothed ((count + 1) / (n + 2)).
+//! between-cloud gap scale. The samples are the premap's own keyframes run through the live candidate pipeline (scan
+//! context's matches, the live ICP and gate), labelled right or wrong by the premap's saved poses (`compute`). A fit of
+//! cost c is right with chance R / (R + W), R = P_right(cost ≥ c), W = P_wrong(cost ≤ c), each Laplace-smoothed
+//! ((count + 1) / (n + 2)).
 
 use rayon::prelude::*;
 
@@ -165,6 +164,50 @@ pub(crate) fn premap_submap(
     voxel_downsample(&submap, resolution)
 }
 
+/// One premap fit as GSC makes it live: `source` (body frame, on the submap grid) ICP'd onto `target`'s submap from
+/// `seed`, its gate's verdict, and its mean TLS cost under `sigma`.
+pub struct PremapFit {
+    pub rotation: Mat3,
+    pub translation: Vec3,
+    pub converged: bool,
+    pub passes: bool,
+    pub cost: f64,
+}
+
+/// `source` ICP'd onto premap keyframe `target`'s submap from `seed` (with the live fit's early stop when `early_stop`).
+#[allow(clippy::too_many_arguments)]
+pub fn premap_fit(
+    premap: &Premap,
+    clouds: &KeyframeClouds,
+    config: &Config,
+    source: &PointCloud,
+    target: usize,
+    seed: (&Mat3, &Vec3),
+    reach: f64,
+    sigma: f64,
+    early_stop: bool,
+) -> Option<PremapFit> {
+    let submap = premap_submap(premap, clouds, config, target, None);
+    if source.len() < 3 || submap.len() < 3 {
+        return None;
+    }
+    let tree = KdTree::build(&submap, config.kd_tree_leaf_points);
+    let fit = super::premap_icp(source, &submap, &tree, seed, config, reach, early_stop);
+    let moved = correlative::moved(
+        &correlative::samples(source, config.closure_likelihood_width_samples),
+        &fit.icp.rotation,
+        &fit.icp.translation,
+    );
+    let cap = crate::solve::landmarks::chi2_inverse(config.closure_gnc_inlier_probability, 3);
+    Some(PremapFit {
+        rotation: fit.icp.rotation,
+        translation: fit.icp.translation,
+        converged: fit.icp.converged,
+        passes: fit.icp.converged && fit.gate.passes(&fit.icp),
+        cost: correlative::mean_cost(&correlative::gaps(&moved, &tree), sigma, cap),
+    })
+}
+
 /// Median gap (m) of `cloud`'s sampled points to `submap`; None if either is too small.
 pub(crate) fn median_gap(config: &Config, cloud: &PointCloud, submap: &PointCloud) -> Option<f64> {
     if submap.len() < 3 {
@@ -178,171 +221,171 @@ pub(crate) fn median_gap(config: &Config, cloud: &PointCloud, submap: &PointClou
     gaps.get(gaps.len() / 2).map(|&g| g as f64)
 }
 
+/// The premap's σ (1.4826 · the median over keyframes of each one's median gap to its neighbours' submap at their saved
+/// poses) and its keyframes' mean scan reach (`closure_search_radius` before any); None without clouds.
+pub fn scales(premap: &Premap, clouds: &KeyframeClouds, config: &Config) -> Option<(f64, f64)> {
+    let resolution = config.submap_resolution;
+    let measured: Vec<(Option<f32>, f64)> = (0..premap.keyframes.len())
+        .into_par_iter()
+        .filter_map(|k| {
+            let cloud = clouds
+                .get(k, premap.keyframes[k].cloud.as_ref()?)
+                .voxelized(resolution)
+                .clone();
+            let neighbours = premap_submap(premap, clouds, config, k, Some(k));
+            Some((
+                median_gap(config, &cloud, &neighbours).map(|g| g as f32),
+                crate::pointcloud::reach(&cloud, config.scan_reach_share),
+            ))
+        })
+        .collect();
+    let medians: Vec<f32> = measured.iter().filter_map(|m| m.0).collect();
+    let reaches: Vec<f64> = measured.iter().map(|m| m.1).filter(|&r| r > 0.0).collect();
+    let mean_reach = if reaches.is_empty() {
+        config.closure_search_radius
+    } else {
+        reaches.iter().sum::<f64>() / reaches.len() as f64
+    };
+    Some((correlative::mad_scale(&medians)?, mean_reach))
+}
+
+/// A scan context ranking for `compute`: premap keyframe `k`'s place-recognition matches among the premap's other
+/// keyframes outside its own submap span, under the match threshold (keyframe, yaw seed), as the live module proposes.
+pub type Ranking<'a> = dyn Fn(usize) -> Vec<(usize, f64)> + Sync + 'a;
+
+/// One calibration sample: its cost and whether it lands right.
+struct Sample {
+    cost: f64,
+    right: bool,
+}
+
 /// The premap's calibration (the Map Editor's premap step runs this; a run only reads it). None without clouds.
-pub fn compute(premap: &Premap, config: &Config) -> Option<Calibration> {
+///
+/// Every sample is made as GSC makes a live premap fit: a keyframe's scan context matches (`rank`) fitted from scan
+/// context's yaw with the live ICP and its early stop, kept when it passes the fitness gate. Each is labelled by the
+/// premap's own saved poses: right when it moves the scan's points (at the mean scan reach) less than the search radius
+/// from where they truly are. Keyframes run coarse to fine until both sides hold ⌈1 / (1 - p)²⌉ samples (p the
+/// relocalization accept probability); short of right ones, the keyframes' revisits (one keyframe of each other pass
+/// within the search radius, fitted from their saved relative pose) add to them.
+pub fn compute(premap: &Premap, config: &Config, rank: &Ranking) -> Option<Calibration> {
     let resolution = config.submap_resolution;
     let clouds = KeyframeClouds::default();
     let count = premap.keyframes.len();
-    let source = |k: usize| -> Option<PointCloud> {
-        let cloud = premap.keyframes[k].cloud.as_ref()?;
-        Some(clouds.get(k, cloud).voxelized(resolution).clone())
+    let (sigma, mean_reach) = scales(premap, &clouds, config)?;
+    let wanted = (1.0 - config.relocalization_accept_probability())
+        .powi(-2)
+        .ceil() as usize;
+    let span = 2 * config.target_half_range(1) + 1;
+    // k fitted onto j from `seed` (k's pose in j's frame), labelled by the saved poses
+    let sample = |k: usize, j: usize, seed: (&Mat3, &Vec3)| -> Option<Sample> {
+        let source = clouds
+            .get(k, premap.keyframes[k].cloud.as_ref()?)
+            .voxelized(resolution)
+            .clone();
+        let fit = premap_fit(
+            premap,
+            &clouds,
+            config,
+            &source,
+            j,
+            seed,
+            mean_reach,
+            sigma,
+            config.closure_icp_early_stop,
+        )?;
+        if !fit.passes {
+            return None;
+        }
+        let (here, there) = (&premap.keyframes[k], &premap.keyframes[j]);
+        let back = invert((&there.rotation, &there.position));
+        let truth = compose((&back.0, &back.1), (&here.rotation, &here.position));
+        let shift = mat3::norm(&mat3::sub(&fit.translation, &truth.1));
+        let turn = (yaw_of(&fit.rotation) - yaw_of(&truth.0) + std::f64::consts::PI)
+            .rem_euclid(2.0 * std::f64::consts::PI)
+            - std::f64::consts::PI;
+        Some(Sample {
+            cost: fit.cost,
+            right: shift + mean_reach * turn.abs() <= config.closure_search_radius,
+        })
     };
-    let neighbours: Vec<Option<PointCloud>> = (0..count)
-        .into_par_iter()
-        .map(|k| {
-            premap.keyframes[k].cloud.as_ref()?;
-            Some(premap_submap(premap, &clouds, config, k, Some(k)))
-        })
+    // coarse to fine (van der Corput order), so any prefix spreads over the whole premap
+    let bits = usize::BITS - count.max(1).leading_zeros();
+    let order: Vec<usize> = (0..1usize << bits)
+        .map(|i| i.reverse_bits() >> (usize::BITS - bits))
+        .filter(|&k| k < count)
         .collect();
-    // σ: each keyframe's median gap to its neighbours at their saved poses
-    let medians: Vec<f32> = (0..count)
-        .into_par_iter()
-        .filter_map(|k| median_gap(config, &source(k)?, neighbours[k].as_ref()?).map(|g| g as f32))
-        .collect();
-    let sigma = correlative::mad_scale(&medians)?;
-    let reaches: Vec<f64> = (0..count)
-        .map(|k| {
-            source(k).map_or(0.0, |c| {
-                crate::pointcloud::reach(&c, config.scan_reach_share)
+    let (mut right, mut wrong) = (Vec::new(), Vec::new());
+    let batch = rayon::current_num_threads().max(1);
+    let mut used = 0;
+    for chunk in order.chunks(batch) {
+        if right.len() >= wanted && wrong.len() >= wanted {
+            break;
+        }
+        used += chunk.len();
+        let found: Vec<Sample> = chunk
+            .par_iter()
+            .flat_map_iter(|&k| {
+                rank(k)
+                    .into_iter()
+                    .filter_map(move |(j, yaw)| sample(k, j, (&mat3::rot_z(yaw), &[0.0; 3])))
             })
-        })
-        .collect();
-    let with_reach: Vec<f64> = reaches.iter().copied().filter(|&r| r > 0.0).collect();
-    let mean_reach = if with_reach.is_empty() {
-        config.closure_search_radius
-    } else {
-        with_reach.iter().sum::<f64>() / with_reach.len() as f64
-    };
-    // each cloud's RMS horizontal range: two places farther apart than both see little of each other
-    let rms: Vec<f64> = (0..count)
-        .map(|k| {
-            source(k).map_or(0.0, |c| {
-                let squares: f64 = c
-                    .iter()
-                    .map(|p| (p[0] as f64).powi(2) + (p[1] as f64).powi(2))
-                    .sum();
-                (squares / c.len().max(1) as f64).sqrt()
+            .collect();
+        for s in found {
+            if s.right {
+                right.push(s.cost);
+            } else {
+                wrong.push(s.cost);
+            }
+        }
+    }
+    // short of right samples: the revisits of the keyframes used, one keyframe of each other pass
+    if right.len() < wanted {
+        let revisits: Vec<(usize, usize)> = order[..used]
+            .iter()
+            .flat_map(|&k| {
+                let here = premap.keyframes[k].position;
+                let mut passes: Vec<Vec<usize>> = Vec::new();
+                for j in (0..count).filter(|&j| {
+                    j.abs_diff(k) > span
+                        && mat3::norm(&mat3::sub(&premap.keyframes[j].position, &here))
+                            <= config.closure_search_radius
+                }) {
+                    match passes.last_mut() {
+                        Some(pass) if j - pass[pass.len() - 1] <= span => pass.push(j),
+                        _ => passes.push(vec![j]),
+                    }
+                }
+                passes
+                    .into_iter()
+                    .map(move |pass| (k, pass[k % pass.len()]))
+                    .collect::<Vec<_>>()
             })
-        })
-        .collect();
-    let calibration = Calibration {
+            .collect();
+        let found: Vec<Sample> = revisits
+            .par_iter()
+            .filter_map(|&(k, j)| {
+                let (here, there) = (&premap.keyframes[k], &premap.keyframes[j]);
+                let back = invert((&there.rotation, &there.position));
+                let seed = compose((&back.0, &back.1), (&here.rotation, &here.position));
+                sample(k, j, (&seed.0, &seed.1))
+            })
+            .collect();
+        eprintln!(
+            "gsc_pgo calibration: {} right samples from scan context, short of {wanted}: {} revisits add {} more",
+            right.len(),
+            revisits.len(),
+            found.iter().filter(|s| s.right).count()
+        );
+        right.extend(found.iter().filter(|s| s.right).map(|s| s.cost));
+    }
+    Some(Calibration {
         sigma,
-        right: Vec::new(),
-        wrong: Vec::new(),
+        right,
+        wrong,
         submap_resolution: resolution,
         samples: config.closure_likelihood_width_samples,
         half_range: config.target_half_range(1),
         inlier_probability: config.closure_gnc_inlier_probability,
-    };
-    let fitted_cost =
-        |source: &PointCloud, target: &PointCloud, seed: (&Mat3, &Vec3)| -> Option<f64> {
-            if source.len() < 3 || target.len() < 3 {
-                return None;
-            }
-            let tree = KdTree::build(target, config.kd_tree_leaf_points);
-            let fit = super::premap_icp(source, target, &tree, seed, config, mean_reach, false);
-            let moved = correlative::moved(
-                &correlative::samples(source, config.closure_likelihood_width_samples),
-                &fit.icp.rotation,
-                &fit.icp.translation,
-            );
-            Some(calibration.cost(&correlative::gaps(&moved, &tree)))
-        };
-    // right: each keyframe onto each revisit (another pass within the search radius, more than a submap span away),
-    // from their saved relative pose: the premap's own loop closures, as a live revisit fits. One keyframe per pass,
-    // a different one of the pass for each keyframe, so the offsets span the search radius.
-    let span = 2 * config.target_half_range(1) + 1;
-    let revisits: Vec<(usize, usize)> = (0..count)
-        .flat_map(|k| {
-            let here = premap.keyframes[k].position;
-            let near: Vec<usize> = (0..count)
-                .filter(|&j| j.abs_diff(k) > span && premap.keyframes[j].cloud.is_some())
-                .filter(|&j| {
-                    mat3::norm(&mat3::sub(&premap.keyframes[j].position, &here))
-                        <= config.closure_search_radius
-                })
-                .collect();
-            // passes: runs of nearby keyframes, a new one after a gap of more than a span
-            let mut passes: Vec<Vec<usize>> = Vec::new();
-            for j in near {
-                match passes.last_mut() {
-                    Some(pass) if j - pass[pass.len() - 1] <= span => pass.push(j),
-                    _ => passes.push(vec![j]),
-                }
-            }
-            passes
-                .into_iter()
-                .map(move |pass| (k, pass[k % pass.len()]))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let right: Vec<f64> = revisits
-        .par_iter()
-        .filter_map(|&(k, j)| {
-            let (here, there) = (&premap.keyframes[k], &premap.keyframes[j]);
-            let back = invert((&there.rotation, &there.position));
-            let (rotation, translation) =
-                compose((&back.0, &back.1), (&here.rotation, &here.position));
-            fitted_cost(
-                &source(k)?,
-                &premap_submap(premap, &clouds, config, j, None),
-                (&rotation, &translation),
-            )
-        })
-        .collect();
-    // wrong: each keyframe onto places (one keyframe per submap span) beyond both clouds' RMS range, on that place with
-    // its own heading; enough in all that a fit below every wrong one is wrong with chance (1 - p)² at most, p the
-    // relocalization accept probability (two fits at that bound pass together), spread evenly over the keyframes
-    let places: Vec<usize> = (0..count)
-        .step_by(span)
-        .filter(|&p| premap.keyframes[p].cloud.is_some())
-        .collect();
-    let place_clouds: Vec<PointCloud> = places
-        .par_iter()
-        .map(|&p| premap_submap(premap, &clouds, config, p, None))
-        .collect();
-    let wanted = (1.0 - config.relocalization_accept_probability())
-        .powi(-2)
-        .ceil();
-    let far: Vec<Vec<usize>> = (0..count)
-        .map(|k| {
-            (0..places.len())
-                .filter(|&i| {
-                    let (a, b) = (&premap.keyframes[k], &premap.keyframes[places[i]]);
-                    rms[k] > 0.0
-                        && mat3::norm(&mat3::sub(&a.position, &b.position))
-                            > rms[k] + rms[places[i]]
-                })
-                .collect()
-        })
-        .collect();
-    let with_far = far.iter().filter(|f| !f.is_empty()).count();
-    let per_keyframe = (wanted / with_far.max(1) as f64).ceil() as usize;
-    // evenly strided over each keyframe's far places, starting at a different one for each keyframe
-    let pairs: Vec<(usize, usize)> = far
-        .iter()
-        .enumerate()
-        .flat_map(|(k, far)| {
-            let taken = per_keyframe.min(far.len());
-            (0..taken).map(move |j| (k, far[(k + j * far.len() / taken) % far.len()]))
-        })
-        .collect();
-    let wrong: Vec<f64> = pairs
-        .par_iter()
-        .filter_map(|&(k, i)| {
-            let yaw = yaw_of(&premap.keyframes[k].rotation)
-                - yaw_of(&premap.keyframes[places[i]].rotation);
-            fitted_cost(
-                &source(k)?,
-                &place_clouds[i],
-                (&mat3::rot_z(yaw), &[0.0; 3]),
-            )
-        })
-        .collect();
-    Some(Calibration {
-        right,
-        wrong,
-        ..calibration
     })
 }
 

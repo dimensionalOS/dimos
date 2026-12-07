@@ -127,7 +127,25 @@ fn premap(world: &[Vec3]) -> Premap {
         odometry_edges,
         ..Premap::default()
     };
-    premap.calibration = calibration::compute(&premap, &Config::default());
+    // measured once for every test (the Map Editor's job): each keyframe's candidates are the keyframes a submap span
+    // apart outside its own span, from its own heading (the hall has no scan context here)
+    static CALIBRATION: std::sync::OnceLock<Option<calibration::Calibration>> =
+        std::sync::OnceLock::new();
+    let config = Config::default();
+    let span = 2 * config.target_half_range(1) + 1;
+    let count = premap.keyframes.len();
+    premap.calibration = CALIBRATION
+        .get_or_init(|| {
+            let rank = |k: usize| -> Vec<(usize, f64)> {
+                (0..count)
+                    .step_by(span)
+                    .filter(|&j| j.abs_diff(k) > span)
+                    .map(|j| (j, 0.0))
+                    .collect()
+            };
+            calibration::compute(&premap, &config, &rank)
+        })
+        .clone();
     premap
 }
 
