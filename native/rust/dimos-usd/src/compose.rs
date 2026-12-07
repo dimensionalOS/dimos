@@ -149,7 +149,7 @@ fn pick_root<'a>(
     }
 }
 
-/// Every part (namespace -> its parsed layer) composed over the one unmounted part; None until that part is here.
+/// Every part (namespace -> its parsed layer) composed as sim2 does: over exactly one unmounted root (`root`, or the one part no other part's namespace is above), each other part moved under the prim of its mount's tf frame (its namespace), parents first; None until the root is here. A part whose mount is not found yet is left in `unplaced`.
 pub fn compose_parsed(
     parts: &BTreeMap<String, Data>,
     root: Option<&str>,
@@ -201,18 +201,6 @@ pub fn compose_parsed(
         mounted,
         unplaced: waiting.into_iter().cloned().collect(),
     }))
-}
-
-/// Compose served hardware USDs (`(namespace, usda or usdc bytes)`), as sim2 does: exactly one unmounted root (`root`, or the one part no other part's namespace is above), and each other part moved under the prim of its mount's tf frame (its namespace), parents first. A part whose mount is not found yet is left in `unplaced`.
-pub fn compose(
-    parts: &[(&str, &[u8])],
-    root: Option<&str>,
-) -> Result<Option<Composition>, ComposeError> {
-    let mut parsed = BTreeMap::new();
-    for (namespace, bytes) in parts {
-        parsed.insert(namespace.to_string(), layers::parse(bytes, namespace)?);
-    }
-    compose_parsed(&parsed, root)
 }
 
 #[cfg(test)]

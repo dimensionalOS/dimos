@@ -28,7 +28,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use crate::transport::{Deliver, Dispatch, ModuleTransport, Transport};
+use crate::transport::{Deliver, Dispatch, Transport};
 
 /// Marker trait for a config checked by `#[native_config]`: every field required,
 /// no Rust-side defaults, no unknown fields. Implemented only by the macro.
@@ -385,8 +385,6 @@ pub struct Builder {
     tf: Option<crate::tf::Tf>,
     // Only a tf or hardware module gets one.
     tf_decl: Option<crate::tf::TfDecl>,
-    // Connected to the module's own transport once it runs, so helpers built here share its session.
-    transport: ModuleTransport,
 }
 
 impl Builder {
@@ -398,13 +396,7 @@ impl Builder {
             outputs: Vec::new(),
             tf: None,
             tf_decl: None,
-            transport: ModuleTransport::default(),
         }
-    }
-
-    /// A handle to the transport this module runs on, usable from `setup` on.
-    pub fn transport(&self) -> ModuleTransport {
-        self.transport.clone()
     }
 
     /// The module's frame ids by role. `#[frames]` calls this.
@@ -653,7 +645,6 @@ where
     let mut builder = Builder::new(topics);
     builder.tf_decl = tf_decl;
     let mut module = M::build(&mut builder, config);
-    builder.transport.connect(Arc::clone(&transport));
     let trait_starts: Vec<TraitStart> = runtimes
         .into_iter()
         .map(|runtime| runtime.claim(&mut builder))

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A hardware module run end to end on an in-memory transport: tf_static, the republisher, the files, and a fetcher on a module's own transport.
+//! A hardware module run end to end on an in-memory transport: tf_static, the republisher, the files, and a fetcher started before or after it.
 
 use std::collections::HashMap;
 use std::io;
@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use dimos_hardware_loader::{wire, HardwareFileChannels, HardwareUsds, Options};
 use dimos_module::transport::Dispatch;
-use dimos_module::{run_until, Builder, Module, ModuleTransport, NoConfig, Output, Transport};
+use dimos_module::{run_until, Module, Transport};
 use tokio::sync::{mpsc, watch};
 
 const CAMERA_USD: &str = r#"#usda 1.0
@@ -212,73 +212,14 @@ impl Transport for Loopback {
     }
 }
 
-/// Fetches the wrist camera's USD on its own transport and publishes the composition once.
-struct Watcher {
-    usds: HardwareUsds<ModuleTransport>,
-    composed: Output<String>,
-}
-
-impl Module for Watcher {
-    type Config = NoConfig;
-
-    fn build(builder: &mut Builder, _: NoConfig) -> Self {
-        Watcher {
-            usds: HardwareUsds::for_module(
-                builder,
-                HardwareFileChannels::lcm(),
-                "wrist",
-                Options::default(),
-            )
-            .expect("a fetcher"),
-            composed: builder.output("composed", |usda: &String| usda.as_bytes().to_vec()),
-        }
-    }
-
-    async fn setup(&mut self) {
-        self.usds
-            .add_namespace("wrist")
-            .await
-            .expect("subscribes on the module's transport");
-    }
-
-    async fn handle(&mut self) {
-        let mut changes = self.usds.changes();
-        let composed = loop {
-            if let Some(composed) = self.usds.composed() {
-                break composed;
-            }
-            changes
-                .changed()
-                .await
-                .expect("the fetcher lives as long as the module");
-        };
-        self.composed
-            .publish(&composed.usda.to_string())
-            .await
-            .expect("published");
-        std::future::pending::<()>().await;
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_modules_usd_fetcher_runs_on_the_modules_own_transport() {
-    let transport = Arc::new(Loopback::default());
-    let (composed_tx, mut composed_rx) = mpsc::unbounded_channel();
-    transport
-        .subscribe(
-            "/composed",
-            Arc::new(move |bytes: &[u8]| {
-                composed_tx
-                    .send(String::from_utf8_lossy(bytes).into_owned())
-                    .expect("the test listens until the watcher publishes");
-            }),
-        )
-        .await
-        .unwrap();
-    let channels = HardwareFileChannels::lcm();
-    let (stop, shutdown) = watch::channel(false);
-    let camera = tokio::spawn(run_until::<Camera, Loopback>(
-        Arc::clone(&transport),
+/// The wrist camera, started on `transport` until `shutdown` flips.
+fn spawn_camera(
+    transport: &Arc<Loopback>,
+    channels: &HardwareFileChannels,
+    shutdown: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<io::Result<()>> {
+    tokio::spawn(run_until::<Camera, Loopback>(
+        Arc::clone(transport),
         launch(&[
             ("tf", "/tf"),
             ("tf_static", "/tf_static"),
@@ -288,24 +229,78 @@ async fn a_modules_usd_fetcher_runs_on_the_modules_own_transport() {
                 &channels.response_channel("wrist"),
             ),
         ]),
-        shutdown.clone(),
-    ));
-    let watcher = tokio::spawn(run_until::<Watcher, Loopback>(
-        Arc::clone(&transport),
-        serde_json::json!({"topics": {"composed": "/composed"}, "config": null}),
         shutdown,
-    ));
-    let (mut camera, mut watcher) = (camera, watcher);
-    let usda = tokio::select! {
-        usda = composed_rx.recv() => usda.expect("a composition"),
-        stopped = &mut camera => panic!("the camera stopped: {stopped:?}"),
-        stopped = &mut watcher => panic!("the watcher stopped: {stopped:?}"),
+    ))
+}
+
+/// A fetcher of the wrist that never re-asks, so only its one ask or the camera's announcement can answer it.
+fn ask_once(transport: &Arc<Loopback>, channels: HardwareFileChannels) -> HardwareUsds<Loopback> {
+    let options = Options {
+        reask_interval: None,
+        ..Options::default()
     };
+    HardwareUsds::new(Arc::clone(transport), channels, "wrist", options).expect("a fetcher")
+}
+
+/// The fetcher's composition once it has one, failing as soon as the camera stops instead.
+async fn composed_usda(
+    usds: &HardwareUsds<Loopback>,
+    camera: &mut tokio::task::JoinHandle<io::Result<()>>,
+) -> String {
+    let mut changes = usds.changes();
+    loop {
+        if let Some(composed) = usds.composed() {
+            return composed.usda.to_string();
+        }
+        tokio::select! {
+            changed = changes.changed() => changed.expect("the fetcher lives as long as the test"),
+            stopped = &mut *camera => panic!("the camera stopped: {stopped:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fetcher_started_first_gets_the_cameras_announcement() {
+    let transport = Arc::new(Loopback::default());
+    let channels = HardwareFileChannels::lcm();
+    let usds = ask_once(&transport, channels.clone());
+    // Nothing answers this ask yet.
+    usds.add_namespace("wrist").await.expect("subscribed");
+    let (stop, shutdown) = watch::channel(false);
+    let mut camera = spawn_camera(&transport, &channels, shutdown);
+    let usda = composed_usda(&usds, &mut camera).await;
     assert!(usda.contains("dimos:namespace = \"wrist\""), "{usda}");
     stop.send(true).unwrap();
-    for module in [camera, watcher] {
-        module.await.unwrap().expect("a clean stop");
+    camera.await.unwrap().expect("a clean stop");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fetcher_started_later_is_answered_its_one_ask() {
+    let transport = Arc::new(Loopback::default());
+    let channels = HardwareFileChannels::lcm();
+    let (announced_tx, mut announced) = mpsc::unbounded_channel();
+    transport
+        .subscribe(
+            &channels.response_channel("wrist"),
+            Arc::new(move |_: &[u8]| {
+                let _ = announced_tx.send(());
+            }),
+        )
+        .await
+        .unwrap();
+    let (stop, shutdown) = watch::channel(false);
+    let mut camera = spawn_camera(&transport, &channels, shutdown);
+    // Its announcement went out before the fetcher existed.
+    tokio::select! {
+        _ = announced.recv() => {}
+        stopped = &mut camera => panic!("the camera stopped: {stopped:?}"),
     }
+    let usds = ask_once(&transport, channels);
+    usds.add_namespace("wrist").await.expect("subscribed");
+    let usda = composed_usda(&usds, &mut camera).await;
+    assert!(usda.contains("dimos:namespace = \"wrist\""), "{usda}");
+    stop.send(true).unwrap();
+    camera.await.unwrap().expect("a clean stop");
 }
 
 #[test]

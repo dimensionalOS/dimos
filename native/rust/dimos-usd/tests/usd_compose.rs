@@ -19,9 +19,10 @@ mod common;
 #[path = "common/fixtures.rs"]
 mod fixtures;
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use dimos_usd::{compose, layers, ComposeError};
+use dimos_usd::{compose_parsed, layers, ComposeError, Composition};
 use openusd::sdf::{AbstractData, Data, Path, SpecType};
 use openusd::vt;
 
@@ -33,6 +34,18 @@ static M20: LazyLock<Vec<u8>> = LazyLock::new(|| fixture("usd/m20.usda"));
 
 fn fixture(path: &str) -> Vec<u8> {
     std::fs::read(fixtures::fixtures().join(path)).expect("the fixture reads")
+}
+
+/// Parse each served part (namespace, its bytes) as the fetcher does, then compose them.
+fn compose(
+    parts: &[(&str, &[u8])],
+    root: Option<&str>,
+) -> Result<Option<Composition>, ComposeError> {
+    let mut parsed = BTreeMap::new();
+    for (namespace, bytes) in parts {
+        parsed.insert(namespace.to_string(), layers::parse(bytes, namespace)?);
+    }
+    compose_parsed(&parsed, root)
 }
 
 /// Each part as its HardwareModule would serve it, at its namespace.

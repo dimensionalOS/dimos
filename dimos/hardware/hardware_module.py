@@ -28,6 +28,7 @@ from pydantic import model_validator
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
+from dimos.core.native_module import NativeModule
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.hardware.hardware_files import HardwareFiles
@@ -111,6 +112,10 @@ class HardwareModuleConfig(TfModuleConfig):
         # The parent's validator is a plain function at runtime; mypy sees pydantic's decorator proxy.
         cast("Callable[[TfModuleConfig], TfModuleConfig]", TfModuleConfig._check_roles)(self)
         return self
+
+    def _launch_section_fields(self) -> set[str]:
+        """A native hardware module sends these in its launch line's hardware section, not its config."""
+        return set(HardwareModuleConfig.model_fields)
 
 
 def check_declared_tf_against_usd(
@@ -329,8 +334,29 @@ class HardwareModule(TfModule):
     @rpc
     def start(self) -> None:
         super().start()
+        # A native process serves its files and publishes its static tf itself.
+        if isinstance(self, NativeModule):
+            return
         self.provide_hardware_files()
         self.publish_static_tf()
+
+    def _launch_section(self) -> dict[str, Any]:
+        """A native hardware process's launch-line section: what it reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
+        usd = self.config.usd
+        return {
+            "hardware": {
+                "usd": usd.usd,
+                "asset_root": None if usd.asset_root is None else str(usd.asset_root.absolute()),
+                "usd_hashes": self.config.usd_hashes,
+                "check_usd_skeleton": self.config.check_usd_skeleton,
+                "static_tf_rate_hz": self.config.static_tf_rate_hz,
+                "namespace": self.namespace,
+                "attached_to": self.config.attached_to,
+                # In declaration order: the first role or mount naming a frame is its name on tf.
+                "tf_frames_local": list(self.config.tf_frames_local.items()),
+                "mounts": list(self.mounts.roles().items()),
+            }
+        }
 
     def publish_static_tf(self) -> None:
         """Publish the edges that never move once on tf_static, then on tf at static_tf_rate_hz; start() does this."""
