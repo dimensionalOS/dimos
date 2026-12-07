@@ -21,9 +21,8 @@ trap 'exit 143' TERM
 INSTALLER_VERSION="0.3.0"
 
 # ─── package lists (edit these when dependencies change) ──────────────────────
-# libturbojpeg0-dev depends on the runtime package under its Debian/Ubuntu release-specific name.
-UBUNTU_PACKAGES="ca-certificates curl git g++ portaudio19-dev git-lfs libturbojpeg0-dev pre-commit libgl1 libegl1 libglib2.0-0 libsndfile1 libusb-1.0-0 libgfortran5 pkg-config graphviz"
-MACOS_PACKAGES="gnu-sed gcc portaudio git-lfs libjpeg-turbo pre-commit libsndfile pkg-config graphviz"
+UBUNTU_PACKAGES="ca-certificates curl git g++ portaudio19-dev git-lfs pre-commit libgl1 libegl1 libglib2.0-0 libsndfile1 libusb-1.0-0 libgfortran5 pkg-config graphviz"
+MACOS_PACKAGES="gnu-sed gcc portaudio git-lfs pre-commit libsndfile pkg-config graphviz"
 
 INSTALL_MODE="${DIMOS_INSTALL_MODE:-}"
 EXTRAS="${DIMOS_EXTRAS:-}"
@@ -944,7 +943,7 @@ verify_install() {
     info "verifying installation..."
     run_bounded 60 .venv/bin/dimos --help
     run_bounded 60 .venv/bin/dimos list
-    run_bounded 60 .venv/bin/python -c 'import sqlite3, cv2, open3d; from turbojpeg import TurboJPEG; TurboJPEG()'
+    run_bounded 60 .venv/bin/python -c 'import sqlite3, cv2, open3d, simplejpeg'
     if [[ ",$EXTRAS," == *,cuda,* ]]; then
         run_bounded 60 .venv/bin/python -c 'import torch; assert torch.cuda.is_available(); assert (torch.ones(1, device="cuda") + 1).item() == 2'
     elif [[ "$NO_CUDA" == 1 ]] && project_cmd .venv/bin/python -c 'import importlib.util; raise SystemExit(importlib.util.find_spec("torch") is None)'; then

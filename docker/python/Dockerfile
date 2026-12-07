@@ -36,7 +36,6 @@ RUN apt-get update && apt-get install -y \
     # for LCM networking system config
     iproute2 \
     liblcm-dev \
-    libturbojpeg0-dev \
     # For unitree-sdk2py
     cyclonedds-dev
 

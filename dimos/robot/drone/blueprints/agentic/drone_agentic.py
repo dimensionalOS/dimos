@@ -25,7 +25,6 @@ from dimos.agents.mcp.mcp_server import McpServer
 from dimos.agents.skills.google_maps_skill_container import GoogleMapsSkillContainer
 from dimos.agents.skills.observe_skill import ObserveSkill
 from dimos.agents.skills.osm import OsmSkill
-from dimos.agents.web_human_input import WebInput
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.robot.drone.blueprints.basic.drone_basic import drone_basic
 from dimos.robot.drone.drone_tracking_module import DroneTrackingModule
@@ -49,7 +48,6 @@ drone_agentic = autoconnect(
     OsmSkill.blueprint(),
     McpServer.blueprint(),
     Agent.blueprint(system_prompt=DRONE_SYSTEM_PROMPT, model="gpt-4o"),
-    WebInput.blueprint(),
 ).remappings(
     [
         (DroneTrackingModule, "video_input", "video"),

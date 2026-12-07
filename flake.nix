@@ -15,12 +15,203 @@
     lcm-extended.url = "github:jeff-hykin/lcm_extended";
     lcm-extended.inputs.nixpkgs.follows = "nixpkgs";
     lcm-extended.inputs.flake-utils.follows = "flake-utils";
+    # Python and its packages come from uv.lock, built by nix
+    pyproject-nix.url = "github:pyproject-nix/pyproject.nix";
+    pyproject-nix.inputs.nixpkgs.follows = "nixpkgs";
+    uv2nix.url = "github:pyproject-nix/uv2nix";
+    uv2nix.inputs.pyproject-nix.follows = "pyproject-nix";
+    uv2nix.inputs.nixpkgs.follows = "nixpkgs";
+    pyproject-build-systems.url = "github:pyproject-nix/build-system-pkgs";
+    pyproject-build-systems.inputs.pyproject-nix.follows = "pyproject-nix";
+    pyproject-build-systems.inputs.uv2nix.follows = "uv2nix";
+    pyproject-build-systems.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, flake-utils, lib, xome, diagon, lcm-extended, ... }:
+  outputs = { self, nixpkgs, flake-utils, lib, xome, diagon, lcm-extended, pyproject-nix, uv2nix, pyproject-build-systems, ... }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
+        # Python + every dependency, built by nix from uv.lock (uv2nix)
+        py = let
+          lib = pkgs.lib;
+          workspaceRoot = ./.;
+          # the version in .python-version, the one uv uses
+          python = pkgs."python${lib.replaceStrings [ "." ] [ "" ] (lib.trim (builtins.readFile (workspaceRoot + "/.python-version")))}";
+
+          workspace = uv2nix.lib.workspace.loadWorkspace { inherit workspaceRoot; };
+
+          # prefer the published wheels, same as `uv sync` does
+          lockOverlay = workspace.mkPyprojectOverlay { sourcePreference = "wheel"; };
+
+          # the lock doesn't record sdists' build systems: setuptools for any built from an sdist
+          withSdist = map (p: p.name) (builtins.filter (p: p ? sdist) lockPackages);
+          buildSystems = lib.genAttrs (builtins.filter (name: name != "dimos") withSdist) (_: { setuptools = [ ]; wheel = [ ]; }) // {
+            dimos = lib.genAttrs (map (req: builtins.head (builtins.match "([A-Za-z0-9_.-]+).*" req)) dimosPyproject.build-system.requires) (_: [ ]);
+          };
+          # every python dependency of a package, transitively
+          pythonDepsOf = final: name:
+            let
+              direct = builtins.attrNames (final.${name}.passthru.dependencies or { });
+            in
+            lib.unique (direct ++ lib.concatMap (pythonDepsOf final) direct);
+
+          dimosPyproject = builtins.fromTOML (builtins.readFile (workspaceRoot + "/pyproject.toml"));
+          lockPackages = (builtins.fromTOML (builtins.readFile (workspaceRoot + "/uv.lock"))).package;
+          lockNames = map (p: p.name) lockPackages;
+          lockPackage = name: lib.findFirst (p: p.name == name) { } lockPackages;
+
+          # wheels link libraries their python deps ship (e.g. torchvision -> torch/lib), outside nix's lib/
+          depLibs = final: name: old: lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            # only packages with native code get autoPatchelfHook, so only they have the function
+            preFixup = (old.preFixup or "") + "if declare -F addAutoPatchelfSearchPath >/dev/null; then\n" + lib.concatMapStrings (dep: ''
+              for dir in ${final.${dep}}/${python.sitePackages}/*/lib ${final.${dep}}/${python.sitePackages}/*/*/lib ${final.${dep}}/${python.sitePackages}/*.libs; do
+                if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
+              done
+            '') (pythonDepsOf final name) + ''
+              for dir in $out/${python.sitePackages}/*/lib; do
+                if [ -d "$dir" ]; then addAutoPatchelfSearchPath "$dir"; fi
+              done
+            fi
+            '';
+          } // lib.optionalAttrs (pkgs.stdenv.hostPlatform.isDarwin && lib.any (dep: lib.hasPrefix "cmeel" dep.name) (lockPackage name).dependencies or [ ]) {
+            # cmeel wheels (pin, eigenpy, coal) find each other's dylibs in one shared cmeel.prefix/lib, which nix splits per package
+            postFixup = (old.postFixup or "") + ''
+              find $out \( -name '*.so' -o -name '*.dylib' \) -type f | while read -r file; do
+                changed=""
+                for dir in ${lib.concatMapStringsSep " " (dep: "${final.${dep}}/${python.sitePackages}/cmeel.prefix/lib") (pythonDepsOf final name)}; do
+                  # fails (and is skipped) for files that aren't Mach-O
+                  if [ -d "$dir" ] && install_name_tool -add_rpath "$dir" "$file" 2>/dev/null; then changed=1; fi
+                done
+                if [ -n "$changed" ]; then ${pkgs.darwin.sigtool}/bin/codesign -f -s - "$file"; fi
+              done
+            '';
+          };
+          # this platform's wheel of a package, from the lock
+          platformPattern = {
+            "aarch64-linux" = ".*-manylinux[^-]*_aarch64[.]whl"; "x86_64-linux" = ".*-manylinux[^-]*_x86_64[.]whl";
+            "aarch64-darwin" = ".*-macosx_[^-]*_arm64[.]whl"; "x86_64-darwin" = ".*-macosx_[^-]*_x86_64[.]whl";
+          }.${pkgs.stdenv.hostPlatform.system};
+          platformWheel = name:
+            let
+              wheels = (lib.findFirst (p: p.name == name) null lockPackages).wheels;
+              wheel = lib.findFirst (w: builtins.match platformPattern w.url != null) null wheels;
+            in
+            if wheel == null then throw "uv.lock has no ${pkgs.stdenv.hostPlatform.system} wheel for ${name}"
+            else pkgs.fetchurl { inherit (wheel) url; hash = wheel.hash; name = baseNameOf wheel.url; };
+          # what the aggregator's entries for a python package (its `forPython`) add to its build
+          pythonFixes = name: old:
+            let
+              entries = aggregation.getAll { filterIn = (each: builtins.elem name (each.vals.forPython or [ ])); attrPath = [ ]; };
+              all = key: lib.concatMap (vals: lib.toList (vals.${key} or [ ])) entries;
+            in
+            lib.optionalAttrs (all "pythonLib" != [ ]) { buildInputs = (old.buildInputs or [ ]) ++ all "pythonLib"; }
+            // lib.optionalAttrs (all "ignoreMissingLibs" != [ ]) { autoPatchelfIgnoreMissingDeps = all "ignoreMissingLibs"; }
+            // lib.optionalAttrs (all "postInstall" != [ ]) { postInstall = (old.postInstall or "") + lib.concatStrings (all "postInstall"); }
+            // lib.optionalAttrs (lib.any (vals: vals.platformWheel or false) entries) { src = platformWheel name; }
+            // lib.optionalAttrs (all "buildEnv" != [ ]) { env = (old.env or { }) // lib.foldl' (a: b: a // b) { } (all "buildEnv"); };
+
+          # every lock package with its fixes (names come from the lock: an overlay can't read the set it builds)
+          fixups = final: prev:
+            lib.genAttrs (builtins.filter (name: prev ? ${name}) lockNames) (name:
+              prev.${name}.overrideAttrs (old:
+                depLibs final name old
+                // lib.optionalAttrs (buildSystems ? ${name} && !(lib.hasSuffix ".whl" (old.src.name or ""))) {
+                  nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ final.resolveBuildSystem buildSystems.${name};
+                }
+                // pythonFixes name old));
+
+          pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope (
+            lib.composeManyExtensions [
+              pyproject-build-systems.overlays.wheel
+              lockOverlay
+              fixups
+            ]
+          );
+
+          # DIMOS_-prefixed so the checkout path survives dimos's env scrubbing in child processes
+          editableOverlay = workspace.mkEditablePyprojectOverlay { root = "$DIMOS_REPO_ROOT"; };
+          editableSet = pythonSet.overrideScope editableOverlay;
+        in
+        {
+          inherit python pythonSet workspace;
+
+          # dimos installed into a nix-built environment; mainProgram lets `nix run .#dimos` find bin/dimos
+          env = (pythonSet.mkVirtualEnv "dimos-env" { dimos = [ "sim" "cpu" ]; }).overrideAttrs (old: {
+            meta = (old.meta or { }) // { mainProgram = "dimos"; };
+          });
+
+          # a `nix develop` env from a spec ({ dimos = [ extras/groups ]; other-package = [ ]; }); dimos is imported from the checkout so edits apply without a rebuild
+          devEnv = name: spec: editableSet.mkVirtualEnv "dimos-${name}-env" spec;
+        };
+        # python envs for the dev shells: `nix develop` gets `all` (on CPU) + sim + tests
+        devEnvs = {
+          default = py.devEnv "dev" { dimos = [ "apriltag" "drone" "manipulation" "misc" "scene" "unitree" "webrtc" "cpu" "sim" "tests" ]; };
+          core = py.devEnv "core" { dimos = [ ]; };
+          sim = py.devEnv "sim" { dimos = [ "sim" "cpu" ]; };
+          go2 = py.devEnv "go2" go2Spec;
+        };
+        # the `unitree` extra minus its `base` (agents, perception, rerun), small enough for the browser
+        go2Spec = { dimos = [ "sim" "cpu" "mapping" ]; unitree-webrtc-connect = [ ]; };
+
+        # `dimos-sim <blueprint> [args]`: a MuJoCo sim from a nix-built env; each LFS archive is its own store path
+        simApp = { env, dataNames }: let
+          python = py.python;
+          src = ./.;
+          # pinned by the pointer's sha256; the LFS batch API hands out the presigned download URL
+          lfsUrl = builtins.head (builtins.match ".*url = ([^\n]+).*" (builtins.readFile (src + "/.lfsconfig")));
+          lfsArchive = name:
+            let
+              pointer = builtins.readFile (src + "/data/.lfs/${name}.tar.gz");
+              oid = builtins.head (builtins.match ".*oid sha256:([0-9a-f]+).*" pointer);
+              size = builtins.head (builtins.match ".*size ([0-9]+).*" pointer);
+            in
+            pkgs.runCommand "${name}.tar.gz" {
+              nativeBuildInputs = [ pkgs.curl pkgs.jq ];
+              SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+              outputHashAlgo = "sha256";
+              outputHash = oid;
+              outputHashMode = "flat";
+            } ''
+              href=$(curl -sSf -X POST ${lfsUrl}/objects/batch \
+                -H 'Accept: application/vnd.git-lfs+json' -H 'Content-Type: application/vnd.git-lfs+json' \
+                -d '{"operation":"download","transfers":["basic"],"objects":[{"oid":"${oid}","size":${size}}]}' \
+                | jq -r '.objects[0].actions.download.href')
+              curl -sSfL "$href" -o $out
+            '';
+
+          lfsData = name: pkgs.runCommand "dimos-data-${name}" { } ''
+            mkdir -p $out
+            tar -xzf ${lfsArchive name} -C $out
+          '';
+
+          data = pkgs.symlinkJoin { name = "dimos-sim-data"; paths = map lfsData dataNames; };
+        in
+        pkgs.writeShellApplication {
+          name = "dimos-sim";
+          runtimeInputs = aggregation.getAll { attrPath = [ "simTool" ]; };
+          text = (''
+          # a writable project root (dimos looks for .git) whose dimos/ and data/ link into the store
+          root="''${DIMOS_SIM_ROOT:-''${XDG_CACHE_HOME:-$HOME/.cache}/dimos-sim-root}"
+          mkdir -p "$root/.git" "$root/data"
+          ln -sfn ${env}/${python.sitePackages}/dimos "$root/dimos"
+          for entry in ${data}/*; do
+            ln -sfn "$entry" "$root/data/$(basename "$entry")"
+          done
+          export PYTHONPATH="$root''${PYTHONPATH:+:$PYTHONPATH}"
+          # pydantic's plugin lookup reads every package's entry points, downloading all of them on trynix
+          export PYDANTIC_DISABLE_PLUGINS="''${PYDANTIC_DISABLE_PLUGINS:-__all__}"
+        '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+          # mujoco viewer: nixpkgs' glfw, and libglvnd to load the GPU driver from /run/opengl-driver; nix's mesa last, for hosts without one (non-NixOS)
+          export PYGLFW_LIBRARY="''${PYGLFW_LIBRARY:-${pkgs.glfw}/lib/libglfw.so}"
+          export LD_LIBRARY_PATH="${pkgs.libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}:${pkgs.mesa}/lib"
+        '' + ''
+          if [ $# -eq 0 ] || [ "''${1#-}" != "$1" ]; then
+            echo "usage: dimos-sim <blueprint> [dimos run flags]" >&2
+            exit 2
+          fi
+          exec ${env}/bin/dimos run "$@"
+        '');
+        };
 
         # ------------------------------------------------------------
         # 1. Shared package list (tool-chain + project deps)
@@ -48,41 +239,10 @@
           { vals.pkg=pkgs.unixtools.ifconfig; flags={}; }
           { vals.pkg=pkgs.unixtools.netstat;  flags={}; }
 
-          # when pip packages call cc with -I/usr/include, that causes problems on some machines, this swaps that out for the nix cc headers
-          # this is only necessary for pip packages from venv, pip packages from nixpkgs.python314Packages.* already have "-I/usr/include" patched with the nix equivalent
-          {
-            vals.pkg=(pkgs.writeShellScriptBin
-              "cc-no-usr-include"
-              ''
-                #!${pkgs.bash}/bin/bash
-                set -euo pipefail
-
-                real_cc="${pkgs.stdenv.cc}/bin/gcc"
-
-                args=()
-                for a in "$@"; do
-                case "$a" in
-                    -I/usr/include|-I/usr/local/include)
-                    # drop these
-                    ;;
-                    *)
-                    args+=("$a")
-                    ;;
-                esac
-                done
-
-                exec "$real_cc" "''${args[@]}"
-              ''
-            );
-            flags={};
-          }
 
           ### Python + static analysis
-          { vals.pkg=pkgs.python314;                    flags={}; vals.pythonMinorVersion="14";}
-          { vals.pkg=pkgs.python314Packages.pip;        flags={}; }
-          { vals.pkg=pkgs.python314Packages.setuptools; flags={}; }
-          { vals.pkg=pkgs.python314Packages.virtualenv; flags={}; }
-          { vals.pkg=pkgs.uv;                             flags={}; }
+          # python comes from devEnvs (built from uv.lock); uv is only for editing the lock
+          { vals.pkg=pkgs.uv;                           flags={}; }
           { vals.pkg=pkgs.pre-commit;                   flags={}; }
 
           { vals.pkg=pkgs.cargo;                        flags={}; }
@@ -145,13 +305,70 @@
           { vals.pkg=diagon.legacyPackages.${system}.diagon;   flags={}; }
 
           ### LCM (Lightweight Communications and Marshalling)
-          # Only darwin took lcm's own python bindings before, and linux still
-          # gets them from the venv.
-          {
-            vals.pkg=lcm-extended.packages.${system}.lcm;
-            flags={ ldLibraryGroup=true; manualPythonPackages=pkgs.stdenv.hostPlatform.isDarwin; };
-          }
+          # the python `lcm` module comes from uv.lock like every other python package
+          { vals.pkg=lcm-extended.packages.${system}.lcm; flags.ldLibraryGroup=true; }
           { vals.pkg=pkgs.cyclonedds; flags.ldLibraryGroup=true; flags.packageConfGroup=true; }
+
+          ### Python packages: what uv.lock doesn't record (forPython: the packages it's for)
+          # the aarch64 wheel links libgfortran
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.gfortran.cc.lib ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64; }
+          # the x86_64 wheel ships an optional TBB threading layer
+          { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.forPython=[ "nvidia-cufile-cu12" ];    vals.pythonLib=pkgs.rdma-core;   onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          # its sdist compiles against it
+          { vals.forPython=[ "pyaudio" ];               vals.pythonLib=pkgs.portaudio; }
+          # optional parts that link libraries from elsewhere: the machine's CUDA driver, open3d's torch ops
+          { vals.forPython=[ "torch" ];  vals.ignoreMissingLibs=[ "libcuda.so.1" ]; }
+          { vals.forPython=[ "open3d" ]; vals.ignoreMissingLibs=[ "libtorch.so" "libtorch_cpu.so" "libtorch_cuda.so" "libc10.so" "libc10_cuda.so" "libcudart.so.12" ]; }
+          # its py3-none-any wheel lacks the native library, so take this platform's wheel from the lock
+          { vals.forPython=[ "wasmtime" ]; vals.platformWheel=true; }
+          # setup.py otherwise expects web assets that a deno build makes outside nix
+          { vals.forPython=[ "dimos" ]; vals.buildEnv.DIMOS_ALLOW_MISSING_COCKPIT="1"; }
+          # libraries loaded by name (ctypes), which nix can't see
+          {
+            vals.forPython=[ "soundfile" ];
+            onlyIf=pkgs.stdenv.hostPlatform.isLinux;
+            vals.postInstall=''
+              substituteInPlace $out/${py.python.sitePackages}/soundfile.py --replace-fail \
+                "_explicit_libname = 'libsndfile.so'" \
+                "_explicit_libname = '${pkgs.libsndfile.out}/lib/libsndfile.so'"
+            '';
+          }
+          {
+            vals.forPython=[ "sounddevice" ];
+            onlyIf=pkgs.stdenv.hostPlatform.isLinux;
+            vals.postInstall=''
+              substituteInPlace $out/${py.python.sitePackages}/sounddevice.py --replace-fail \
+                "from ctypes.util import find_library as _find_library" \
+                "from ctypes.util import find_library as _ctypes_find_library
+              _find_library = lambda name: '${pkgs.portaudio}/lib/libportaudio${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}' if name == 'portaudio' else _ctypes_find_library(name)"
+            '';
+          }
+          # its include/ copy keeps the store's read-only modes, so a later rmtree fails
+          {
+            vals.forPython=[ "dimos-cdrgen" ];
+            vals.postInstall=''
+              substituteInPlace $out/${py.python.sitePackages}/dimos_cdrgen/cpp.py --replace-fail \
+                'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True)' \
+                'shutil.copytree(Path(__file__).parent / "include", output / "include", dirs_exist_ok=True, copy_function=shutil.copyfile); [p.chmod(p.stat().st_mode | 0o200) for p in [output / "include", *(output / "include").rglob("*")]]'
+            '';
+          }
+
+          ### On the sim app's PATH: git for GitPython at import; prlimit, sysctl and ip for dimos's system configurators
+          { vals.simTool=pkgs.coreutils; }
+          { vals.simTool=pkgs.gitMinimal; }
+          { vals.simTool=pkgs.util-linux; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.simTool=pkgs.procps;     onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.simTool=pkgs.iproute2;   onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+
+          ### On the tests app's PATH, since some tests shell out to them (cc for uv-made envs that build dimos from source)
+          { vals.testTool=pkgs.uv; }
+          { vals.testTool=pkgs.procps; }
+          { vals.testTool=pkgs.git; }
+          { vals.testTool=pkgs.git-lfs; }
+          { vals.testTool=pkgs.deno; }
+          { vals.testTool=pkgs.stdenv.cc; }
         ];
 
         # ------------------------------------------------------------
@@ -171,20 +388,28 @@
             strAppend="/lib/pkgconfig";
             strJoin=":";
         });
-        manualPythonPackages = (aggregation.getAll {
-            hasAllFlags=[ "manualPythonPackages" ];
-            attrPath=[ "pkg" ];
-            strAppend="/lib/python3.${aggregation.mergedVals.pythonMinorVersion}/site-packages";
-            strJoin=":";
-        });
 
         # ------------------------------------------------------------
         # 3. Host interactive shell  →  `nix develop`
         # ------------------------------------------------------------
-        shellHook = ''
+        # the env-specific part of every dev shell
+        pythonHook = env: ''
+          PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
+          # the editable env imports dimos from this checkout
+          export DIMOS_REPO_ROOT="$PROJECT_ROOT"
+          unset PYTHONPATH
+          # uv may edit uv.lock, but never builds or syncs an env of its own
+          export UV_NO_SYNC=1
+          export UV_PYTHON="${py.python}/bin/python"
+          export UV_PYTHON_DOWNLOADS=never
+          # `uv run` uses the nix env instead of making an empty .venv
+          export UV_PROJECT_ENVIRONMENT="${env}"
+          # nix's glibc can't find the system's zoneinfo, so a named TZ would fall back to UTC
+          export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
+        '';
+        shellHook = env: (pythonHook env) + ''
           shopt -s nullglob 2>/dev/null || setopt +o nomatch 2>/dev/null || true # allow globs to be empty without throwing an error
           if [ "$OSTYPE" = "linux-gnu" ]; then
-            export CC="cc-no-usr-include" # basically patching for nix
             # Create nvidia-only lib symlinks to avoid glibc conflicts
             NVIDIA_LIBS_DIR="/tmp/nix-nvidia-libs"
             mkdir -p "$NVIDIA_LIBS_DIR"
@@ -193,29 +418,11 @@
             done
           fi
           export LD_LIBRARY_PATH="$NVIDIA_LIBS_DIR:${pkgs.lib.makeLibraryPath ldLibraryPackages}:$LD_LIBRARY_PATH"
-          export LIBRARY_PATH="$LD_LIBRARY_PATH" # fixes python find_library for pyaudio
           export DISPLAY=:0
           export GI_TYPELIB_PATH="${giTypelibPackagesString}:$GI_TYPELIB_PATH"
           export PKG_CONFIG_PATH=${lib.escapeShellArg packageConfPackagesString}
-          export PYTHONPATH="$PYTHONPATH:"${lib.escapeShellArg manualPythonPackages}
-          # Strip 3.13 site-packages leaked by setup hooks of py-built tools
-          # (pre-commit etc). They shadow the uv-managed 3.14's _sysconfigdata,
-          # making sysconfig report SOABI=cpython-313, which trips setuptools
-          # wheel-tag validation.
-          export PYTHONPATH="$(printf '%s' "$PYTHONPATH" | tr ':' '\n' | grep -v '/python3\.13/' | paste -sd:)"
           export CYCLONEDDS_HOME="${pkgs.cyclonedds}"
           export CMAKE_PREFIX_PATH="${pkgs.cyclonedds}:$CMAKE_PREFIX_PATH"
-          # CC, CFLAGS, and LDFLAGS are bascially all for `pip install pyaudio`
-          export CFLAGS="$(pkg-config --cflags portaudio-2.0) $CFLAGS"
-          export LDFLAGS="-L$(pkg-config --variable=libdir portaudio-2.0) $LDFLAGS"
-
-          # without this alias, the pytest uses the non-venv python and fails
-          alias pytest="python -m pytest"
-
-          PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")
-          if [ -f "$PROJECT_ROOT/env/bin/activate" ]; then
-            . "$PROJECT_ROOT/env/bin/activate"
-          fi
 
           [ -f "$PROJECT_ROOT/motd" ] && cat "$PROJECT_ROOT/motd"
           # Resolve the real hooks dir (shared across worktrees, where .git is a
@@ -224,12 +431,21 @@
           HOOKS_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-path hooks 2>/dev/null)
           [ -f "$PROJECT_ROOT/.pre-commit-config.yaml" ] && [ -n "$HOOKS_DIR" ] && [ ! -f "$HOOKS_DIR/pre-commit" ] && pre-commit install --install-hooks
         '';
+        devShell = env: pkgs.mkShell {
+          # first, so its python wins over any a tool brings along
+          buildInputs = [ env ] ++ devPackages;
+          shellHook = shellHook env;
+        };
         devShells = {
           # basic shell (blends with your current environment)
-          default = pkgs.mkShell {
-            buildInputs = devPackages;
-            shellHook = shellHook;
+          default = devShell devEnvs.default;
+          # dimos with no extras, and nothing else but uv and git
+          core = pkgs.mkShell {
+            buildInputs = [ devEnvs.core pkgs.uv pkgs.git ];
+            shellHook = pythonHook devEnvs.core;
           };
+          sim = devShell devEnvs.sim;
+          go2 = devShell devEnvs.go2;
           # strict shell (creates a fake home, only select exteral commands (e.g. sudo) from your system are available)
           isolated = (xome.simpleMakeHomeFor {
             inherit pkgs;
@@ -244,7 +460,7 @@
               # https://nix-community.github.io/home-manager/options.xhtml
               home.homeDirectory = "/tmp/virtual_homes/dimos";
               home.stateVersion = "25.11";
-              home.packages = devPackages;
+              home.packages = devPackages ++ [ devEnvs.default ];
 
               programs = {
                 home-manager = {
@@ -263,7 +479,7 @@
                     setopt interactivecomments
                     # fix emoji prompt offset issues (this shouldn't lock people into English b/c LANG can be non-english)
                     export LC_CTYPE=en_US.UTF-8
-                    ${shellHook}
+                    ${shellHook devEnvs.default}
                   '';
                 };
                 starship = {
@@ -286,13 +502,46 @@
         # ------------------------------------------------------------
         imageRoot = pkgs.buildEnv {
           name = "dimos-image-root";
-          paths = devPackages;
+          paths = devPackages ++ [ devEnvs.default ];
           pathsToLink = [ "/bin" ];
         };
 
       in {
         ## Local dev shell
         devShells = devShells;
+
+        ## dimos and its python deps, all from nix (`nix run .#dimos -- run <blueprint>`)
+        packages.dimos = py.env;
+        ## pytest against this checkout (run from its root): `nix run .#tests -- -n auto`
+        apps.tests = {
+          type = "app";
+          program = "${pkgs.writeShellApplication {
+            name = "dimos-tests";
+            runtimeInputs = [ devEnvs.default ] ++ aggregation.getAll { attrPath = [ "testTool" ]; };
+            # some tests set TZ to a named zone
+            text = ''
+              export TZDIR="''${TZDIR:-${pkgs.tzdata}/share/zoneinfo}"
+              export DIMOS_REPO_ROOT="''${DIMOS_REPO_ROOT:-$(git rev-parse --show-toplevel)}"
+              # uv-made envs (isolated_python) use nix's python; a downloaded one can't run here
+              export UV_PYTHON="${py.python}/bin/python"
+              export UV_PYTHON_DOWNLOADS=never
+            '' + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              # the system libraries pip wheels (numpy, opencv, ...) expect, same set as the dev shell
+              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath ldLibraryPackages}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            '' + ''
+              exec pytest "$@"
+            '';
+          }}/bin/dimos-tests";
+        };
+        ## a sim blueprint (`nix run .#sim -- go2-sim --viewer none`)
+        packages.sim = simApp { env = py.env; dataNames = [ "go2_sim" ]; };
+        ## the go2 sim with the `.#go2` shell's packages (no rerun): `SIMULATION=mujoco nix run .#go2 -- unitree-go2`
+        packages.go2 = simApp { env = py.pythonSet.mkVirtualEnv "dimos-go2-env" go2Spec; dataNames = [ "mujoco_sim" "mujoco_menagerie" "mujoco_office_555" ]; };
+        apps.go2 = { type = "app"; program = "${self.packages.${system}.go2}/bin/dimos-sim"; };
+        apps.sim = { type = "app"; program = "${self.packages.${system}.sim}/bin/dimos-sim"; };
+        ## `nix run . -- <blueprint>`
+        packages.default = self.packages.${system}.sim;
+        apps.default = self.apps.${system}.sim;
 
         ## Layered docker image with DockerTools
         packages.devcontainer = pkgs.dockerTools.buildLayeredImage {

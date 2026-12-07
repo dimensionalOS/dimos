@@ -674,7 +674,6 @@ def _module(runtime: Client, **arguments: Any) -> tuple[str, dict[str, Any]]:
     return message, outcome
 
 
-@pytest.mark.skipif_no_turbojpeg
 def test_agent_module_lifecycle_and_events(
     runtime: Client, state_home: Path, tmp_path: Path, watcher_source: str
 ) -> None:
@@ -926,7 +925,6 @@ class Divider(AgentModule):
     runtime.call("agent_module", op="delete", name="divider")
 
 
-@pytest.mark.skipif_no_turbojpeg
 def test_live_notices_resume_across_a_harness_reload(
     runtime: Client, state_home: Path, port: int, tmp_path: Path, watcher_source: str
 ) -> None:

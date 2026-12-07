@@ -111,7 +111,6 @@ dependencies = [
     "dimos-lcm>=0.1.6",
     "lcm>=1.5.3", # the `lcm` module itself (protocol/service/lcmservice.py)
     "eclipse-zenoh==1.10.2",
-    "PyTurboJPEG==1.8.2",
     "imagecodecs>=2024.6.1", # JPEG-XL for CompressedImage
     "jsonlines>=4,<5",
     # Core
@@ -176,6 +175,7 @@ dependencies = [
     # at module load; DimSim is a non-extra-gated robot connection backend.
     "websocket-client>=1.8",
     "websockets>=16.0", # Rerun viewer bridge (visualization/rerun/websocket_server.py)
+    "simplejpeg==1.10.1",
 ]
 
 
@@ -243,8 +243,6 @@ agents = [
 web = [
     "fastapi>=0.115.6",
     "python-socketio>=5.16.1",  # WebsocketVisModule, also imported by Quest visualization
-    "python-multipart>=0.0.27",
-    "sse-starlette>=2.2.1",
     "starlette>=0.52",  # McpServer request/response types
     "uvicorn>=0.34.0",
     "watchfiles>=1.0",  # the dimos gateway's file watchers
@@ -594,18 +592,27 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-# CUDA builds are not published for macOS or non-x86_64 Linux. Those platforms
-# fall back to PyPI.
+# CUDA 12.8 builds are not published for macOS or non-x86_64 Linux. macOS falls
+# back to PyPI. Linux arm64 takes the CPU builds: PyPI's aarch64 torch wheels are
+# CUDA 13 builds that pull in the NVIDIA aarch64 wheels, and the Thor AppImage
+# ships CPU torch next to JetPack's CUDA (packaging/appimage/README.md).
 torch = [
     { index = "pytorch-cu128", marker = "(sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'win32'" },
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux' and platform_machine == 'aarch64'" },
 ]
 torchvision = [
     { index = "pytorch-cu128", marker = "(sys_platform == 'linux' and platform_machine == 'x86_64') or sys_platform == 'win32'" },
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux' and platform_machine == 'aarch64'" },
 ]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.deptry]
@@ -691,7 +698,6 @@ pygame-ce = "pygame"
 python-can = "can"
 python-dotenv = "dotenv"
 python-socketio = "socketio"
-PyTurboJPEG = "turbojpeg"
 pyyaml = "yaml"
 rerun-sdk = "rerun"
 unitree-sdk2py-dimos = "unitree_sdk2py"
@@ -824,12 +830,12 @@ module = [
     "scservo_sdk",
     "scservo_sdk.*",
     "sensor_msgs.*",
+    "simplejpeg",
     "sqlite_vec",
     "std_msgs.*",
     "tf2_msgs.*",
     "transformers",
     "transformers.*",
-    "turbojpeg",
     "ultralytics.*",
     "unitree_sdk2py.*",
     "viser",
