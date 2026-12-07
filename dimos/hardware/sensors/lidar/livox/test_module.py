@@ -40,7 +40,7 @@ def test_config_dict_is_the_wire_config() -> None:
     config = Mid360Config(host_ip=None, pcap=None, replay_rate=None, multicast_ip=None)
     # The launch line leaves out what the tf and hardware sections carry.
     wire = {
-        k: v for k, v in config.to_config_dict().items() if k not in Mid360.launch_section_fields
+        k: v for k, v in config.to_config_dict().items() if k not in Mid360._launch_section_fields()
     }
     assert set(wire) == _wire_fields()
     # Nones cross as nulls, never as missing keys.
