@@ -598,6 +598,8 @@ explicit = true
 # or development group.
 ignore = ["DEP002", "DEP004", "DEP005"]
 ignore_notebooks = true
+# Run by hand with Unitree's SDK to regenerate the G1 Rust test fixtures.
+extend_exclude = ["dimos/robot/unitree/g1/rust/tests/reference_samples.py"]
 known_first_party = ["dimos"]
 
 [tool.deptry.per_rule_ignores]
@@ -627,7 +629,6 @@ DEP001 = [
     "rclpy",
     "sensor_msgs",
     "std_msgs",
-    "unitree_sdk2py",
     "usb",
 ]
 DEP003 = [
@@ -652,7 +653,6 @@ DEP003 = [
     "rclpy",
     "sensor_msgs",
     "std_msgs",
-    "unitree_sdk2py",
     "usb",
 ]
 

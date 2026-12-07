@@ -35,8 +35,6 @@ OPTIONAL_ERROR_SUBSTRINGS = {
     "Descriptors cannot be created directly",
     # cockpit() blueprints without the [web] extra installed.
     "needs the web extra",
-    # Blueprints describing their hardware in USD, without usd-core (the sim or scene extra).
-    "Reading or writing USD needs usd-core",
 }
 
 

@@ -26,17 +26,23 @@ pub struct Dds {
     subscriber: Subscriber,
 }
 
+// At 500 Hz only the newest sample matters, and a write must never stall the control loop.
+const HISTORY_DEPTH: i32 = 1;
+const MAX_BLOCKING_MS: i64 = 0;
+
 fn qos(reliability: Reliability) -> QosPolicies {
     QosPolicyBuilder::new()
         .reliability(reliability)
-        .history(History::KeepLast { depth: 1 })
+        .history(History::KeepLast {
+            depth: HISTORY_DEPTH,
+        })
         .build()
 }
 
 // Unitree's writers are reliable and its readers best effort; these match both.
 fn writer_qos() -> QosPolicies {
     qos(Reliability::Reliable {
-        max_blocking_time: rustdds::Duration::from_millis(0),
+        max_blocking_time: rustdds::Duration::from_millis(MAX_BLOCKING_MS),
     })
 }
 
