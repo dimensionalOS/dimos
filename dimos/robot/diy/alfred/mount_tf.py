@@ -85,6 +85,8 @@ def mount_transforms(root_frame: str) -> list[Transform]:
 
 class AlfredMountTfConfig(StaticTfPublisherConfig):
     root_frame: str = "base_link"
+    # urdf link -> the tf frame it is published as, for a sensor that names its own root frame.
+    renamed_links: dict[str, str] = {}
 
 
 class AlfredMountTf(StaticTfPublisher):
@@ -93,4 +95,13 @@ class AlfredMountTf(StaticTfPublisher):
     config: AlfredMountTfConfig
 
     def transforms(self) -> list[Transform]:
-        return mount_transforms(self.config.root_frame)
+        renamed = self.config.renamed_links
+        return [
+            Transform(
+                translation=transform.translation,
+                rotation=transform.rotation,
+                frame_id=renamed.get(transform.frame_id, transform.frame_id),
+                child_frame_id=renamed.get(transform.child_frame_id, transform.child_frame_id),
+            )
+            for transform in mount_transforms(self.config.root_frame)
+        ]

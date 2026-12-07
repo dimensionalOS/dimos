@@ -102,6 +102,17 @@ class Mid360Config(NativeModuleConfig, HardwareModuleConfig):
     host_point_data_port: int = SDK_HOST_POINT_DATA_PORT
     host_imu_data_port: int = SDK_HOST_IMU_DATA_PORT
 
+    @field_validator("frame_id")
+    @classmethod
+    def _refuse_frame_id(cls, value: str | None) -> str | None:
+        if value:
+            raise ValueError(
+                "the Mid360 stamps its clouds and imu samples with its USD's frames "
+                "(tf_frames_local), so frame_id (which nothing reads) is refused; namespace "
+                "the blueprint or name its USD frames in tf_frames_local instead"
+            )
+        return value
+
     @field_validator("pcap")
     @classmethod
     def _pcap_path_present(cls, value: str | None) -> str | None:

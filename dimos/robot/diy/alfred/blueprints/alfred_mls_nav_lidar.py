@@ -26,20 +26,27 @@ from __future__ import annotations
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.hardware.sensors.camera.realsense.constants import IMU_BMI055
-from dimos.hardware.sensors.lidar.livox.module import Mid360
+from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 from dimos.mapping.dim_slam.dim_slam import ImuConfig
 from dimos.robot.diy.alfred.blueprints.alfred_mls_nav import alfred_mls_nav
 from dimos.robot.diy.alfred.blueprints.alfred_nav import MID360_MAX_RANGE_METERS
 from dimos.robot.diy.alfred.blueprints.vis_nav import vis_nav
 from dimos.robot.diy.alfred.config import ALFRED_HARDWARE
+from dimos.robot.diy.alfred.mount_tf import AlfredMountTf
 
 _mid360 = Mid360.blueprint(lidar_ip=ALFRED_HARDWARE.mid360_ip)
-# The frame the Mid-360 stamps its imu samples with, named by its USD.
-_mid360_imu_frame = Mid360.frame_ids_of(_mid360.blueprints[0])["imu_link"]
+_mid360_atom = _mid360.blueprints[0]
+# The Mid-360's tf frames, named by its USD.
+_mid360_frames = Mid360.frame_ids_of(_mid360_atom)
+_mid360_imu_frame = _mid360_frames["imu_link"]
+# The Mid-360's USD root, which the urdf's mid360_link mount holds it by.
+_mid360_root_frame = _mid360_frames[Mid360Config.model_validate(_mid360_atom.kwargs).usd.top_frame]
 
 alfred_mls_nav_lidar = autoconnect(
     alfred_mls_nav,
     _mid360,
+    # Replaces alfred_mls_nav's mount tree, joining base_link to the Mid-360's own frames.
+    AlfredMountTf.blueprint(renamed_links={"mid360_link": _mid360_root_frame}),
     # Same modules as alfred_mls_nav's vis_nav, so this replaces it: both IMUs fused, and
     # free space carved from the lidar instead of the depth cloud.
     vis_nav(

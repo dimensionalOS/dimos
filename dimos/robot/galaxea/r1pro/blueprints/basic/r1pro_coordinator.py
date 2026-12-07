@@ -341,7 +341,7 @@ def r1pro_lidar_odometry() -> MetaBlueprint:
     lidar_frame = R1ProLioConfig.model_fields["lidar_frame"].default
     return autoconnect(
         mid360_for_pointlio(
-            frame_id=lidar_frame,
+            sensor_frame_id=lidar_frame,
             lidar_ip=R1PRO_CHASSIS_LIDAR_IP,
             host_ip=R1PRO_CHASSIS_LIDAR_HOST_IP,
         ),

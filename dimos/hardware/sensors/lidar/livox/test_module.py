@@ -65,6 +65,11 @@ def test_empty_pcap_is_rejected() -> None:
         Mid360Config(pcap="")
 
 
+def test_frame_id_is_refused() -> None:
+    with pytest.raises(ValidationError, match="tf_frames_local"):
+        Mid360Config(frame_id="mid360_link")
+
+
 def test_pcap_mode_skips_host_ip_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "dimos.hardware.sensors.lidar.livox.module.resolve_host_ip",
