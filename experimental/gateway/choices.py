@@ -249,7 +249,9 @@ def with_choice_notes(text: str, notes: Mapping[str, dict[str, Any]]) -> str:
             while after < len(body) and indent(body[after]) > key_indent:
                 after += 1
             body = body[:at] + body[after:]
-        dumped = yaml.safe_dump(notes[name], sort_keys=False, default_flow_style=None, width=1000)
+        dumped = yaml.safe_dump(
+            notes[name], sort_keys=False, default_flow_style=None, width=float("inf")
+        )
         if dumped in anchors:
             block = [" " * key_indent + f"choices: *{anchors[dumped]}"]
         else:
