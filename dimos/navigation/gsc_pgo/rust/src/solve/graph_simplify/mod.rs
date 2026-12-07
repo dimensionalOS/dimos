@@ -12,11 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Graph simplification (`Config::graph_simplify`) for very long runs: a pose graph whose size follows the mapped area.
-//! A keyframe past the frontier is kept (its own node) or removed: within `graph_simplify_place_radius_m` of an older
-//! kept keyframe on a localized stretch, it rides that one rigidly at its adopted offset and frees its cloud.
-//! Odometry folds between kept keyframes (variances summed, up to `graph_simplify_chain_fold_max_m`), closures ride
-//! their nodes with offset variance added, capped per pair of places (`graph_simplify_closures_per_pair`).
+//! Graph simplification (`Config::graph_simplify`): past the frontier, a keyframe near an older kept one on a localized stretch rides it rigidly, odometry folds between kept keyframes and closures ride their nodes, so the graph grows with the mapped area.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
