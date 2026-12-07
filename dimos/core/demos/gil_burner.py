@@ -1,0 +1,66 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""A bad neighbor: a module that holds the GIL of its worker."""
+
+from __future__ import annotations
+
+import ctypes
+import threading
+
+from dimos.core.core import rpc
+from dimos.core.module import Module, ModuleConfig
+
+
+class GilBurnerConfig(ModuleConfig):
+    # Share of the time the GIL is held, between 0 and 1.
+    share: float = 0.3
+    # Length of one hold. Nothing interrupts a hold. Python code is different: it
+    # gives the GIL up after the switch interval, which is 5 ms.
+    hold_ms: float = 5.0
+
+
+class GilBurner(Module):
+    """Holds the GIL for a set share of the time, in holds of a set length.
+
+    Put it in the worker of a module under test (``--n-workers 1`` puts every
+    shared module in one worker) and watch that module's output. It shows how the
+    module copes with a busy neighbor.
+    """
+
+    config: GilBurnerConfig
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        self._stopping = threading.Event()
+        self._thread = threading.Thread(target=self._burn, name="gil-burner", daemon=True)
+        self._thread.start()
+
+    @rpc
+    def stop(self) -> None:
+        self._stopping.set()
+        self._thread.join()
+        super().stop()
+
+    def _burn(self) -> None:
+        # A PyDLL call keeps the GIL until it returns, and usleep uses no CPU while it does.
+        hold_gil = ctypes.PyDLL(None).usleep
+        hold = self.config.hold_ms / 1000
+        idle = hold / self.config.share - hold
+        while not self._stopping.wait(idle):
+            hold_gil(int(hold * 1_000_000))
+
+
+demo_gil_burner = GilBurner.blueprint()

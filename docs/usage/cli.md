@@ -516,6 +516,14 @@ Each worker also reports its requested CPU and how promptly a thread in its inte
 
 The monitor logs a warning if a live worker's probe falls silent for ten seconds.
 
+### `dimos profile`
+
+Measures a stack started with `--dtop` and suggests a `cpu_request` for each module. See [Measuring CPU requests](/docs/development/profiling_dimos.md#measuring-cpu-requests).
+
+```bash
+dimos profile --seconds 60
+```
+
 ### `dimos rerun-bridge`
 
 Launch the Rerun visualization bridge as a standalone process (outside of a blueprint). It takes the bridge module's settings as flags or as `RERUNBRIDGEMODULE__*` environment variables, and serves the web viewer by default. Global options such as `--transport` are accepted after the command as well.

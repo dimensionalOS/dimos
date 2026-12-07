@@ -1,5 +1,7 @@
 # Profiling dimos
 
+## Where the time goes
+
 You can use py-spy to profile a particular blueprint:
 
 ```bash
@@ -7,3 +9,67 @@ uv run py-spy record --format speedscope --subprocesses -o profile.speedscope.js
 ```
 
 Hit `Ctrl+C` when you're done. It will write a `profile.speedscope.json` file which you can upload to [speedscope.app](https://www.speedscope.app/) to visualize it.
+
+## Measuring CPU requests
+
+`dimos profile` measures a running stack and suggests a `cpu_request` for each module. A request is the share of time the module's Python code holds the GIL of its worker (see [Workers](/docs/usage/modules.md#workers)). CPU percent does not show that share, because work that releases the GIL counts as CPU too.
+
+Start the stack with `--dtop` and one module per worker. `--n-workers 500` gives every shared module a worker of its own:
+
+```bash
+dimos --dtop --n-workers 500 --replay run unitree-go2 --replay-loop true
+```
+
+Let it settle and make it busy (robot moving, planner planning, agent calling skills). Then measure from another terminal:
+
+```bash
+dimos profile --seconds 60 --json go2-replay.json
+```
+
+```
+Modules                       GIL  CPU mean  CPU p95     PSS  Wake-up p99     max  Request  Suggested
+Go2Replay                   0.016        5%       8%  493 MB       1.5 ms  2.0 ms     0.10       0.05
+PGOVoxelMapper (dedicated)  0.016       14%      25%  439 MB       1.5 ms  3.9 ms     0.10       0.05
+CostMapper                  0.007        1%       3%  439 MB       1.2 ms  1.2 ms     0.10       0.05
+```
+
+| Column | Meaning |
+|--------|---------|
+| `GIL` | Share of the time a thread of the worker held the GIL. py-spy samples it 100 times a second, from outside the process. |
+| `CPU mean`, `CPU p95` | CPU percent of the worker and its child processes, from one-second samples. |
+| `PSS` | Highest memory use. |
+| `Wake-up p99`, `max` | The worst wake-up delays the worker reported (the same numbers as in [dtop](/docs/usage/cli.md#dtop)). They are long when something holds the GIL for long stretches. |
+| `Request` | Sum of the `cpu_request` of the worker's modules. |
+| `Suggested` | The request this measurement supports. Empty for a worker with several modules, because its share cannot be split between them. |
+
+The suggestion is the GIL share times `--scale`, rounded up to 0.05, 0.1, 0.25 or 0.5. It is `dedicated` when the result is above 0.5, or when the wake-up p99 is above 20 ms.
+
+`--scale` is how much slower the slowest supported machine is than the one that measures. Declared requests are for a Jetson, and the default of 3 is for a dev desktop. Use `--scale 1` on a Jetson.
+
+py-spy needs permission to read the workers. If it reports `Permission Denied`, run `sudo sysctl kernel.yama.ptrace_scope=0` (it lasts until the next reboot).
+
+### Checking the declared requests
+
+`--compare` measures nothing. It reads a report saved with `--json` and lists the modules whose `cpu_request` in the checkout is more than 2x off what the report measured:
+
+```bash
+dimos profile --compare go2-replay.json
+```
+
+### A busy neighbor
+
+A loop with a fixed rate can have a small request and still suffer in a shared worker. To test it, run it in one worker with `GilBurner`, a module that holds the GIL for a set share of the time in holds of a set length. `--n-workers 1` puts all shared modules in one worker:
+
+```bash
+dimos --n-workers 1 run coordinator-mock demo-gil-burner --gilburner.share 0.3 --gilburner.hold-ms 5
+```
+
+Watch the period of one output stream of the module under test. If the jitter is not acceptable, the module needs `dedicated_worker = True`, whatever its own share is.
+
+### Higher input rates
+
+A module driven by its input streams has a rate where it stops keeping up. Replays have a `speed` setting to find it:
+
+```bash
+dimos --dtop --n-workers 500 --replay run unitree-go2 --go2connection.speed 2
+```

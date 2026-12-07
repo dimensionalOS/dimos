@@ -74,6 +74,7 @@ from dimos.cli.commands.tuis import agentspy, humancli, lcmspy, spy, top
 from dimos.cli.hardware_cli import app as hardware_app
 from dimos.cli.shell import shell
 from dimos.cli.vqa import app as vqa_app
+from dimos.core.resource_monitor.profile import profile
 from dimos.robot.unitree.go2.cli.go2tool import app as go2tool_app
 
 main = typer.Typer(
@@ -135,6 +136,7 @@ main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(agentspy)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(humancli)
 main.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})(top)
+main.command()(profile)
 main.add_typer(topic_app, name="topic")
 main.add_typer(map_app, name="map")
 
