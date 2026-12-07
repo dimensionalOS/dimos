@@ -41,6 +41,7 @@ Example usage::
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
 import enum
 import functools
 import json
@@ -51,7 +52,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO, Any
+from typing import IO, Any, ClassVar
 
 from pydantic import Field, model_validator
 
@@ -59,7 +60,6 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.core.transport_factory import session_config
 from dimos.protocol.service.lcmservice import LCMConfig
 from dimos.protocol.service.spec import SessionConfig
@@ -232,17 +232,12 @@ class NativeModuleConfig(ModuleConfig):
             )
         return self
 
-    def _ignore_fields(self) -> set[str]:
-        # A tf module's frames and edges, and any fields a base sends in its own launch section, stay out of its config.
-        section_fields = (
-            set(TfModuleConfig.model_fields) if isinstance(self, TfModuleConfig) else set()
-        )
-        section_fields |= getattr(self, "_launch_section_fields", set)()
-        return (set(NativeModuleConfig.model_fields) | section_fields) - self.base_fields
+    def _ignore_fields(self, exclude: Collection[str] = ()) -> set[str]:
+        return (set(NativeModuleConfig.model_fields) | set(exclude)) - self.base_fields
 
-    def to_config_dict(self) -> dict[str, Any]:
-        """Module-specific config fields as a plain dict, for the stdin JSON."""
-        ignore_fields = self._ignore_fields()
+    def to_config_dict(self, exclude: Collection[str] = ()) -> dict[str, Any]:
+        """Module-specific config fields as a plain dict, for the stdin JSON; ``exclude`` names fields sent elsewhere."""
+        ignore_fields = self._ignore_fields(exclude)
         # An opted-in base field is sent even when None, so the native struct
         # reports a null it can name rather than a field that looks unset.
         return {
@@ -251,9 +246,9 @@ class NativeModuleConfig(ModuleConfig):
             if k not in ignore_fields and (v is not None or k in self.base_fields)
         }
 
-    def to_cli_args(self) -> list[str]:
-        """Convert subclass config fields to CLI args (--name value)."""
-        ignore_fields = self._ignore_fields()
+    def to_cli_args(self, exclude: Collection[str] = ()) -> list[str]:
+        """Convert subclass config fields to CLI args (--name value); ``exclude`` names fields sent elsewhere."""
+        ignore_fields = self._ignore_fields(exclude)
         args: list[str] = []
         for f in self.__class__.model_fields:
             if f in ignore_fields:
@@ -271,6 +266,25 @@ class NativeModuleConfig(ModuleConfig):
             else:
                 args.extend([f"--{cli_name}", str(val)])
         return args
+
+
+_NativeModuleClass = TypeVar("_NativeModuleClass", bound=type["NativeModule"])
+
+
+def with_launch_section(
+    cls: _NativeModuleClass,
+    name: str,
+    build: Callable[[Any], Any],
+    fields: Collection[str] = (),
+) -> _NativeModuleClass:
+    """Give a NativeModule class a launch-line section ``name`` (listed in ``traits``, which its Rust ``#[module(traits(...))]`` must match), built per launch by ``build(module)``; ``fields`` leave its config."""
+    if not (isinstance(cls, type) and issubclass(cls, NativeModule)):
+        raise TypeError(
+            f"{cls!r} is not a NativeModule, so it has no launch line for a {name!r} section"
+        )
+    cls.launch_sections = {**cls.launch_sections, name: build}
+    cls.launch_section_fields = cls.launch_section_fields | frozenset(fields)
+    return cls
 
 
 _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=NativeModuleConfig)
@@ -297,6 +311,9 @@ class NativeModule(Module):
 
     config: NativeModuleConfig
     warm_up_inputs = False  # the native process subscribes and decodes itself
+    # Extra launch-line sections (name -> builder) and the config fields they carry instead; with_launch_section adds them.
+    launch_sections: ClassVar[dict[str, Callable[[Any], Any]]] = {}
+    launch_section_fields: ClassVar[frozenset[str]] = frozenset()
 
     _process: subprocess.Popen[bytes] | None = None
     _watchdog: threading.Thread | None = None
@@ -361,17 +378,17 @@ class NativeModule(Module):
         cmd = [self._executable]
         for name, topic_str in topics.items():
             cmd.extend([f"--{name}", topic_str])
-        cmd.extend(self.config.to_cli_args())
+        cmd.extend(self.config.to_cli_args(self.launch_section_fields))
         cmd.extend(self.config.extra_args)
         return cmd
 
     def _stdin_blob(self, topics: dict[str, str]) -> bytes:
         """The JSON line the native process reads its launch from."""
-        config_dict = self.config.to_config_dict()
+        config_dict = self.config.to_config_dict(self.launch_section_fields)
         if "frame_id_prefix" in self.config.base_fields:
             # The namespace lives in the instance name, so send the resolved prefix.
             config_dict["frame_id_prefix"] = self.frame_id_prefix or None
-        sections = self._launch_sections()
+        sections = {name: build(self) for name, build in self.launch_sections.items()}
         blob: dict[str, Any] = {
             "traits": list(sections),
             "topics": topics,
@@ -384,24 +401,10 @@ class NativeModule(Module):
             blob["qos"] = qos
         return json.dumps(blob).encode() + b"\n"
 
-    def _launch_sections(self) -> dict[str, Any]:
-        """Each base wrapping the process beyond NativeModule (tf, and any that defines `_launch_section`) -> its launch-line section; its Rust `#[module(traits(...))]` must match."""
-        sections: dict[str, Any] = {}
-        if isinstance(self, TfModule):
-            sections["tf"] = {
-                "frames": self.tf_frames,
-                "edges": sorted(self.tf_edge_ids),
-                "skip_tf_checks": self.config.skip_tf_checks,
-            }
-        add_section = getattr(self, "_launch_section", None)
-        if add_section is not None:
-            sections.update(add_section())
-        return sections
-
     @property
     def _sends_the_launch_line(self) -> bool:
-        """Whether the process gets the stdin launch line: when asked, and always for a module with a launch section, whose frames reach it no other way."""
-        return self.config.stdin_config or bool(self._launch_sections())
+        """Whether the process gets the stdin launch line: when asked, and always for a module with a launch section, which reaches it no other way."""
+        return self.config.stdin_config or bool(self.launch_sections)
 
     @rpc
     def start(self) -> None:
