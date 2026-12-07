@@ -8,7 +8,7 @@
     crate2nix.url = "github:nix-community/crate2nix";
     crate2nix.inputs.nixpkgs.follows = "nixpkgs";
     # The dimos messages these crates and their tests name, and what they include: one pin per file.
-    lcm-control_msgs-ControlValues = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/control_msgs/ControlValues.lcm"; flake = false; };
+    lcm-control_msgs-ControlValues = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/1e85f4214d5abaf0f5b331b5d80b88e72ad4dbba/dimos/messages/control_msgs/ControlValues.lcm"; flake = false; };
     lcm-geometry_msgs-Point = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Point.lcm"; flake = false; };
     lcm-geometry_msgs-Pose = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/Pose.lcm"; flake = false; };
     lcm-geometry_msgs-PoseStamped = { url = "file+https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/geometry_msgs/PoseStamped.lcm"; flake = false; };

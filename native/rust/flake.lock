@@ -202,13 +202,13 @@
     "lcm-control_msgs-ControlValues": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-AxqUtiaZ8shMi+zI//jgX56eOlKrfDckBYOA3huRkBM=",
+        "narHash": "sha256-8CXjl9RH+bZ6ZglKKDpptP1kz8y0nq97kuzKLUVxZUY=",
         "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/control_msgs/ControlValues.lcm"
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/1e85f4214d5abaf0f5b331b5d80b88e72ad4dbba/dimos/messages/control_msgs/ControlValues.lcm"
       },
       "original": {
         "type": "file",
-        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/e11c6ac8074506da532dd5159964014dfbbf5c71/dimos/messages/control_msgs/ControlValues.lcm"
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/1e85f4214d5abaf0f5b331b5d80b88e72ad4dbba/dimos/messages/control_msgs/ControlValues.lcm"
       }
     },
     "lcm-geometry_msgs-Point": {
