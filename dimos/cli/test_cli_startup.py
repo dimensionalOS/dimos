@@ -128,6 +128,35 @@ def _leaked_modules(
     return result.stdout.split()
 
 
+@pytest.mark.parametrize(
+    ("command", "ui_module"),
+    [
+        ("top", "dimos.cli.dtop"),
+        ("agentspy", "dimos.cli.agentspy.agentspy"),
+        ("humancli", "dimos.cli.human.humanclianim"),
+    ],
+)
+def test_tui_transport_can_correct_the_environment(command: str, ui_module: str) -> None:
+    code = """
+import sys
+from unittest.mock import patch
+from dimos.cli.dimos import cli_main
+from dimos.core.global_config import global_config
+
+with patch(sys.argv.pop(1) + ".main", lambda: print(global_config.transport, global_config.n_workers)):
+    cli_main()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, ui_module, "--n-workers", "3", command, "--transport", "lcm"],
+        env={**os.environ, "DIMOS_TRANSPORT": "invalid", "N_WORKERS": "invalid"},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "lcm 3"
+
+
 def test_entry_module_does_not_import_the_cli() -> None:
     """Forkserver workers re-run the console script as __mp_main__; it must stay free."""
     assert _leaked_modules("import dimos.cli.entry", ("dimos.cli.dimos", "typer")) == []
