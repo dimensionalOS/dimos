@@ -55,6 +55,11 @@ DROID_GRIPPER_SWEEP_VOLUME = {
     "offset_half_open": (0.0, 0.0, 0.1301),
     "fingertip_depth": 0.1491,
 }
+# With panda_joint2 near zero the upper arm stands on the base's axis, and joints 1
+# and 3 turn about one line. In RoboLab joint 1 then does not hold its target: within
+# 0.05 rad of zero it ended over 0.05 rad off in 11 of 21 motions, against 9 of 331
+# elsewhere, and coasted up to 1.5 rad past. No motion should end in this band (rad).
+DROID_SHOULDER_KEEP_OUT = {"panda_joint2": (-0.1, 0.1)}
 # That origin -> grasp_frame, the planning tip: out the 0.1301 m to the pad midpoint, and
 # the quarter turn from GraspGenX's X onto grasp_frame's y.
 DROID_GRASP_FRAME_TO_TCP = (

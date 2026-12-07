@@ -36,6 +36,7 @@ from dimos.manipulation.grasping.heuristic_grasp import HeuristicGraspModule
 from dimos.manipulation.manipulation_localize import ManipulationLocalize
 from dimos.manipulation.manipulation_module import ManipulationModule
 from dimos.manipulation.manipulation_skills import ManipulationSkills
+from dimos.manipulation.planning.kinematics.config import PinkKinematicsConfig
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.perception.localize.types import LocalizeParams
 from dimos.robot.manipulators.droid.config import (
@@ -43,6 +44,7 @@ from dimos.robot.manipulators.droid.config import (
     DROID_GRIPPER_SWEEP_VOLUME,
     DROID_GRIPPER_TASK,
     DROID_JOINTS,
+    DROID_SHOULDER_KEEP_OUT,
     droid_coordinator_connection,
     make_droid_model_config,
 )
@@ -102,6 +104,7 @@ droid_robolab_sim = autoconnect(
     ManipulationModule.blueprint(
         gripper_tasks={"manipulator": DROID_GRIPPER_TASK},
         model=make_droid_model_config(robot="arm"),
+        kinematics=PinkKinematicsConfig(joint_keep_out=DROID_SHOULDER_KEEP_OUT),
         planning_timeout=10.0,
         visualization={"backend": "viser"},
         # Isaac runs slower than the wall clock: execute returns once the arm is there.
