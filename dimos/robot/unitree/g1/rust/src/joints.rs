@@ -126,9 +126,9 @@ impl G1Joints {
 /// Per-joint position, velocity and torque targets, in motor order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Targets {
-    pub q: [f32; 29],
-    pub dq: [f32; 29],
-    pub tau: [f32; 29],
+    pub q: [f32; JOINT_NAMES.len()],
+    pub dq: [f32; JOINT_NAMES.len()],
+    pub tau: [f32; JOINT_NAMES.len()],
 }
 
 impl Targets {
@@ -259,8 +259,8 @@ mod tests {
     fn config() -> Config {
         Config {
             domain_id: 0,
-            kp: (0..29).map(|i| 40.0 + i as f32).collect(),
-            kd: vec![1.0; 29],
+            kp: (0..JOINT_NAMES.len()).map(|i| 40.0 + i as f32).collect(),
+            kd: vec![1.0; JOINT_NAMES.len()],
             damping_kd: 2.0,
             command_timeout_s: 0.1,
             switch_recheck_s: 1.0,
@@ -297,14 +297,14 @@ mod tests {
         assert_eq!(cmd.motor_cmd[18].q, 1.25);
         assert_eq!(cmd.motor_cmd[18].kp, 58.0);
         assert_eq!(cmd.motor_cmd[18].mode, MOTOR_ENABLED);
-        assert_eq!(cmd.motor_cmd[29], MotorCmd::default());
+        assert_eq!(cmd.motor_cmd[JOINT_NAMES.len()], MotorCmd::default());
         assert_eq!(crc::sign(LowCmd { crc: 0, ..cmd }).crc, cmd.crc);
     }
 
     #[test]
     fn without_targets_every_motor_only_damps() {
         let cmd = low_cmd(&config(), 5, None);
-        for motor in &cmd.motor_cmd[..29] {
+        for motor in &cmd.motor_cmd[..JOINT_NAMES.len()] {
             assert_eq!(
                 (motor.kp, motor.kd, motor.q, motor.tau),
                 (0.0, 2.0, 0.0, 0.0)

@@ -190,7 +190,9 @@ async fn run(
                     sport.command(SET_VELOCITY, velocity_request(command, config.command_timeout_s), false);
                 }
             }
-            Some(id) = fsm.recv() => sport.command(SET_FSM_ID, json!({ "data": id }).to_string(), true),
+            Some(id) = fsm.recv() => {
+                sport.command(SET_FSM_ID, json!({ "data": id }).to_string(), true);
+            }
             Some(Ok(sample)) = sport.responses.next() => {
                 if let Some(reply) = sport.accept(sample.into_value()) {
                     on_sport_reply(&mut sport, &outputs, reply).await;
@@ -215,7 +217,9 @@ async fn on_sport_reply(sport: &mut ServiceClient, outputs: &Outputs, reply: Rep
         return;
     }
     match reply.api_id {
-        SET_FSM_ID => sport.query(GET_FSM_ID, "{}".into()),
+        SET_FSM_ID => {
+            sport.query(GET_FSM_ID, "{}".into());
+        }
         GET_FSM_ID => {
             match motion_switcher::json_field(&reply.data, "data").and_then(|v| v.as_i64()) {
                 Some(id) => {

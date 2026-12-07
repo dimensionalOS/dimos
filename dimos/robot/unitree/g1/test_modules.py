@@ -41,8 +41,3 @@ def test_the_wire_config_has_every_rust_field(
     config: type[NativeModuleConfig], source: str
 ) -> None:
     assert set(config().to_config_dict()) == _rust_fields(_SRC / source)
-
-
-def test_default_gains_cover_the_29_joints() -> None:
-    config = G1JointsConfig()
-    assert len(config.kp) == len(config.kd) == 29

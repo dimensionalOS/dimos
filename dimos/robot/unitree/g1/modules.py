@@ -74,7 +74,9 @@ class G1JointsConfig(NativeModuleConfig):
     executable: str = "result/bin/g1_joints"
     kp: list[float] = Field(default_factory=lambda: list(UNITREE_KP))
     kd: list[float] = Field(default_factory=lambda: list(UNITREE_KD))
+    # Every joint's damping once joint_command goes stale (Unitree's example gives most joints kd 1.0).
     damping_kd: float = Field(default=1.0, ge=0.0)
+    # How long a joint_command holds before the joints only damp; a source publishing slower than 10 Hz needs more.
     command_timeout_s: float = Field(default=0.1, gt=0.0)
 
 

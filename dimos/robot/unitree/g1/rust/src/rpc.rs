@@ -56,33 +56,40 @@ impl ServiceClient {
         })
     }
 
-    /// Asks `api_id` (answered through `accept`), waiting for the service's reader if it is not matched yet.
-    pub fn query(&mut self, api_id: i64, parameter: String) {
+    /// Asks `api_id` (answered through `accept`) once its service is matched; its id, or None if already waiting.
+    pub fn query(&mut self, api_id: i64, parameter: String) -> Option<i64> {
         let waiting = self
             .queued
             .iter()
             .any(|queued| queued.header.identity.api_id == api_id && queued.parameter == parameter);
         if waiting {
-            return;
+            return None;
         }
         let request = self.request(api_id, parameter, true);
+        let id = request.header.identity.id;
         self.queued.push(request);
         self.flush();
+        Some(id)
     }
 
-    /// Sends an action to `api_id` now, or drops it while the service is not matched, so it never runs late.
-    pub fn command(&mut self, api_id: i64, parameter: String, reply: bool) {
+    /// Sends an action to `api_id` now; its id, or None when dropped because the service is down (never runs late).
+    pub fn command(&mut self, api_id: i64, parameter: String, reply: bool) -> Option<i64> {
         if self.matched.is_empty() {
             warn!(service = %self.service, api_id, "the service is not up; command dropped");
-            return;
+            return None;
         }
         let request = self.request(api_id, parameter, reply);
+        let id = request.header.identity.id;
         self.write(request);
+        Some(id)
     }
 
     fn request(&mut self, api_id: i64, parameter: String, reply: bool) -> Request {
         let id = self.next_id;
         self.next_id += 1;
+        if reply {
+            self.pending.insert(id, api_id);
+        }
         Request {
             header: RequestHeader {
                 identity: RequestIdentity { id, api_id },
@@ -96,15 +103,9 @@ impl ServiceClient {
 
     fn write(&mut self, request: Request) {
         let identity = request.header.identity;
-        let reply = !request.header.noreply;
-        match self.writer.write(request, None) {
-            Ok(()) if reply => {
-                self.pending.insert(identity.id, identity.api_id);
-            }
-            Ok(()) => {}
-            Err(error) => {
-                warn!(service = %self.service, api_id = identity.api_id, ?error, "cannot send a request")
-            }
+        if let Err(error) = self.writer.write(request, None) {
+            self.pending.remove(&identity.id);
+            warn!(service = %self.service, api_id = identity.api_id, ?error, "cannot send a request");
         }
     }
 
@@ -181,22 +182,17 @@ mod tests {
     fn commands_are_dropped_while_the_service_is_down() {
         let dds = Dds::open(232).unwrap();
         let mut client = ServiceClient::open(&dds, "test_service").unwrap();
-        client.command(7105, "{}".into(), false);
-        assert!(client.queued.is_empty() && client.pending.is_empty());
+        assert_eq!(client.command(7105, "{}".into(), false), None);
     }
 
     #[test]
     fn accepts_only_its_own_replies_once() {
         let dds = Dds::open(232).unwrap();
         let mut client = ServiceClient::open(&dds, "test_service").unwrap();
-        client.query(7001, "{}".into());
-        let id = client.next_id - 1;
         // no service is up, so the query waits rather than being lost
-        assert_eq!(client.queued.len(), 1);
+        let id = client.query(7001, "{}".into()).unwrap();
         // asking again while it waits does not queue a second copy
-        client.query(7001, "{}".into());
-        assert_eq!(client.queued.len(), 1);
-        client.pending.insert(id, 7001);
+        assert_eq!(client.query(7001, "{}".into()), None);
         assert_eq!(client.accept(response(id + 100, 7001)), None);
         assert_eq!(
             client.accept(response(id, 7001)).map(|reply| reply.api_id),

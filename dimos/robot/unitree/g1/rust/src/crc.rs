@@ -22,8 +22,8 @@ const POLYNOMIAL: u32 = 0x04c1_1db7;
 pub fn crc32(words: &[u32]) -> u32 {
     let mut crc = u32::MAX;
     for &word in words {
-        for bit in (0..32).rev() {
-            let carry = crc >> 31 == 1;
+        for bit in (0..u32::BITS).rev() {
+            let carry = crc >> (u32::BITS - 1) == 1;
             crc <<= 1;
             if carry {
                 crc ^= POLYNOMIAL;

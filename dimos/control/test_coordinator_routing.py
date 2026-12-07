@@ -353,7 +353,11 @@ class TestTwistRouting:
         coordinator, taps = make_coordinator(
             tasks=[
                 TaskConfig(
-                    name="input", type="twist_velocity", joint_names=joints, params={"axes": axes}
+                    name="input",
+                    type="twist_velocity",
+                    joint_names=joints,
+                    # timeout 0 turns the stale-command check off, so a slow machine can't zero the output
+                    params={"axes": axes, "timeout": 0},
                 )
             ]
         )

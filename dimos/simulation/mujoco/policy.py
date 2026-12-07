@@ -82,9 +82,6 @@ class OnnxController(ABC):
 
 
 class Go1OnnxController(OnnxController):
-    # The physics step the Go1 policy was trained at.
-    SIM_DT = 0.005
-
     def get_obs(self, model: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray[Any, Any]:
         linvel = data.sensor("local_linvel").data
         gyro = data.sensor("gyro").data
