@@ -11,18 +11,7 @@ A Rust module outside this repo can define its own messages too: put e.g. `packa
 
 Our LCM implementation [outperformed ROS for most payload sizes in earlier local benchmarks](/docs/usage/transports/index.md#benchmarks).
 
-## Supported languages
-
-Apart from python, we have examples of LCM integrations for:
-- [**C++**](/examples/language-interop/cpp/README.md)
-- [**TypeScript**](/examples/language-interop/ts/README.md)
-- [**Lua**](/examples/language-interop/lua/README.md)
-
-In our [/examples/language-interop/](/examples/language-interop/) dir
-
-`lcm-gen` also generates C# and Java from the same `.lcm` files (no examples yet).
-
-### Native Modules
+## Native Modules
 
 Given LCM is so portable, we can easily run dimos [Modules](/docs/usage/modules.md) written in [third party languages](/docs/usage/native_modules.md)
 
