@@ -19,6 +19,8 @@ publishes one camera's RGB-D frame and the robot's state, and steps with the lat
 and gripper target dimos sent. The sim only advances while the robot has somewhere to go:
 when the arm has reached its target and settled, the client blocks until a new target
 arrives, so time spent thinking on the dimos side does not count against the episode.
+An arm that carries a load does not reach its target: the joint drive needs the error
+to hold the load up. So an arm that has stopped moving has nowhere left to go either.
 
 Wire format: msgpack over zenoh, under ``<prefix>/``:
     state   RoboLab -> dimos, one per step (and repeated while paused): joints, gripper
@@ -33,6 +35,7 @@ success is checked every step, so it can only have come by then.
 
 from __future__ import annotations
 
+from collections import deque
 import json
 import threading
 import time
@@ -80,6 +83,7 @@ class DimosClient(InferenceClient):  # type: ignore[misc]
         control_hz: float = 15.0,
         settle_steps: int = 15,
         joint_tolerance: float = 0.01,
+        rest_travel: float = 0.002,
         paused_publish_s: float = 0.2,
         release_settle_steps: int = 30,
     ) -> None:
@@ -88,6 +92,7 @@ class DimosClient(InferenceClient):  # type: ignore[misc]
         self._period = 1.0 / control_hz
         self._settle_steps = settle_steps
         self._joint_tolerance = joint_tolerance
+        self._rest_travel = rest_travel
         self._paused_publish_s = paused_publish_s
         self._release_settle_steps = release_settle_steps
         self._state_pub = session.declare_publisher(f"{prefix}/state")
@@ -105,6 +110,8 @@ class DimosClient(InferenceClient):  # type: ignore[misc]
         self._seq = -1
         self._step = 0
         self._steps_since_change = 0
+        # The arm joints at each of the last settle_steps steps, to see it at rest in.
+        self._recent: deque[np.ndarray] = deque(maxlen=self._settle_steps + 1)
         self._released = False
         self._steps_since_release = 0
         self._last_step_wall = 0.0
@@ -187,12 +194,18 @@ class DimosClient(InferenceClient):  # type: ignore[misc]
 
     def _settled(self, q: np.ndarray) -> bool:
         assert self._target is not None
-        at_target = float(np.max(np.abs(q[:ARM_DOF] - self._target))) < self._joint_tolerance
-        return at_target and self._steps_since_change >= self._settle_steps
+        if self._steps_since_change < self._settle_steps:
+            return False
+        if float(np.max(np.abs(q[:ARM_DOF] - self._target))) < self._joint_tolerance:
+            return True
+        # Short of its target, and no joint has moved since the target last changed.
+        travel = float(np.max(np.abs(q[:ARM_DOF] - self._recent[0])))
+        return len(self._recent) == self._recent.maxlen and travel < self._rest_travel
 
     def infer(self, obs: Any, instruction: Any, *, env_id: int = 0) -> dict[str, Any]:
         extracted = self._extract_observation(obs, env_id=env_id)
         q = extracted["q"].reshape(-1)
+        self._recent.append(q[:ARM_DOF].copy())
         if self._target is None:
             self._target = q[:ARM_DOF].copy()
         if self._take_cmd():
