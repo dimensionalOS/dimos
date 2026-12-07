@@ -63,8 +63,14 @@ pub(crate) fn usd_joints(stage: &usd::Stage) -> Result<Vec<Joint>> {
     let world = default_prim(stage)?;
     // Every name the layer already uses: a frame or joint this reader adds must not take one.
     let mut taken: BTreeSet<String> = links.iter().map(frame_path).collect();
+    // A joint excluded from articulation closes a loop (UsdPhysics), so it is no tf edge.
+    let tree_joints: Vec<_> = parsed
+        .joints
+        .iter()
+        .filter(|joint| !joint.exclude_from_articulation)
+        .collect();
     let mut joint_prims = Vec::new();
-    for joint in &parsed.joints {
+    for joint in &tree_joints {
         let prim = stage
             .prim(joint.path.clone())
             .map_err(failed("reading a joint"))?;
@@ -72,7 +78,7 @@ pub(crate) fn usd_joints(stage: &usd::Stage) -> Result<Vec<Joint>> {
         joint_prims.push(prim);
     }
     let mut joints = Vec::new();
-    for (joint, prim) in parsed.joints.iter().zip(&joint_prims) {
+    for (joint, prim) in tree_joints.iter().zip(&joint_prims) {
         joints.extend(joints_of(joint, prim, &mut taken, world.as_ref())?);
     }
     let nested = nested_fixed_joints(&links, &joints, &mut taken)?;
@@ -293,4 +299,46 @@ fn rotation_of(q: &gf::Quatf) -> UnitQuaternion<f64> {
 
 fn vector_of(v: &gf::Vec3f) -> Vector3<f64> {
     Vector3::new(v.x as f64, v.y as f64, v.z as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::model::HardwareUsd;
+    use super::usd_joints;
+
+    #[test]
+    fn a_joint_excluded_from_articulation_closes_a_loop_and_is_no_edge() {
+        let usd = HardwareUsd::from_layer(
+            r#"#usda 1.0
+(defaultPrim = "rig")
+def Xform "rig" {
+    def Xform "base" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "mast" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        }
+    }
+    def Xform "arm" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def PhysicsRevoluteJoint "elbow" {
+            uniform token physics:axis = "X"
+            rel physics:body0 = </rig/base>
+            rel physics:body1 = </rig/arm>
+        }
+        def PhysicsFixedJoint "closer" {
+            bool physics:excludeFromArticulation = 1
+            rel physics:body0 = </rig/base/mast>
+            rel physics:body1 = </rig/arm>
+        }
+    }
+}
+"#,
+            None,
+        )
+        .unwrap();
+        let joints = usd_joints(&usd.stage().unwrap()).unwrap();
+        let parents: Vec<_> = joints
+            .iter()
+            .filter(|joint| joint.child == "rig/arm")
+            .map(|joint| joint.parent.as_str())
+            .collect();
+        assert_eq!(parents, ["rig/base"]);
+    }
 }
