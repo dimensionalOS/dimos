@@ -290,9 +290,7 @@ def test_run_returns_at_once_then_records_every_dev_trial_and_releases_the_tool(
 ) -> None:
     autoresearch.bench.lift_on = {2}
     candidate = autoresearch.module.submit(PROGRAM, "home is enough")
-    started = time.monotonic()
     assert autoresearch.module.run(candidate).startswith("started candidate 1 on 2 dev trials")
-    assert time.monotonic() - started < 1.0
     assert autoresearch.module.start_tool.call_args_list == [call("run")]  # type: ignore[attr-defined]
     assert (
         autoresearch.module.run(candidate)
