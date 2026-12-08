@@ -29,6 +29,7 @@ The vendor driver can keep running: the sockets share the ports and multicast de
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+import urllib.request
 
 from pydantic import Field
 
@@ -40,6 +41,9 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.spec import perception
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 
 class AiryConfig(NativeModuleConfig):
@@ -52,7 +56,7 @@ class AiryConfig(NativeModuleConfig):
     group: str | None = None
     # Address of the local NIC on the lidar's network. None derives it from lidar_ip.
     host_ip: str | None = None
-    # Only used to find host_ip.
+    # The lidar's address: finds host_ip, and is where reboot() and the no-scan watchdog send the lidar's reset.
     lidar_ip: str | None = None
     # rs_driver's defaults; the Airy's DIFOP lists what a unit is set to.
     msop_port: int = 6699
@@ -90,6 +94,14 @@ class AiryConfig(NativeModuleConfig):
     imu_queue: int = Field(default=8, ge=1)
     # SO_RCVBUF for the point socket in bytes. None keeps the OS default.
     recv_buffer_bytes: int | None = None
+    # Seconds without a sweep before the lidar at lidar_ip is rebooted (0 = off); 10 s = 100 missed sweeps, past any hiccup.
+    no_scan_reboot_s: float = Field(default=10.0, ge=0)
+    # Before the first sweep: room for a lidar still booting with the robot (Airy boot time unmeasured; ~30 s guessed).
+    startup_grace_s: float = Field(default=60.0, ge=0)
+    # Wait after a reboot before the next, doubling each attempt (60, 120 s): longer than the lidar's reboot.
+    reboot_backoff_s: float = Field(default=60.0, ge=0)
+    # Reboots per outage; sweeps coming back reset the count.
+    reboot_max_attempts: int = Field(default=3, ge=0)
 
     def to_config_dict(self) -> dict[str, Any]:
         config = super().to_config_dict()
@@ -106,6 +118,22 @@ class AiryConfig(NativeModuleConfig):
         for key in ("mount_xyz", "mount_rpy"):
             config[key] = list(getattr(self, key))
         return config
+
+
+def soft_reset(lidar_ip: str, timeout_s: float = 3.0) -> None:
+    """Reboot one Airy through its web server: the POST its Firmware_Update page sends (no power rail is touched)."""
+    request = urllib.request.Request(
+        f"http://{lidar_ip}/soft_reset",
+        data=b"",
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_s):
+            pass
+    except ConnectionError:
+        # the lidar can reset before it answers; the request was taken
+        pass
 
 
 def _resolved_host_ip(config: AiryConfig) -> str | None:
@@ -130,6 +158,17 @@ class Airy(NativeModule, perception.Lidar, perception.IMU):
     @rpc
     def stop(self) -> None:
         super().stop()
+
+    @rpc
+    def reboot(self) -> str:
+        """Reboot this Airy (POST /soft_reset to lidar_ip); its sweeps come back once it has booted."""
+        if not self.config.lidar_ip:
+            raise ValueError("Airy.reboot needs lidar_ip")
+        logger.warning(
+            "rebooting Airy %s (%s) on request", self.config.frame_id, self.config.lidar_ip
+        )
+        soft_reset(self.config.lidar_ip)
+        return f"reboot sent to {self.config.lidar_ip}"
 
 
 # Verify protocol port compliance (mypy will flag missing ports)
