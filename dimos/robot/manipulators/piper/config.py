@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from dimos.manipulation.planning.groups.models import PlanningGroupDefinition
@@ -24,6 +25,12 @@ from dimos.robot.assets.model import RobotModel
 from dimos.robot.assets.source import RobotDescriptionSource
 from dimos.robot.manipulators._modeling import (
     joint_names,
+)
+from dimos.robot.manipulators.damiao.robot import (
+    DamiaoBus,
+    DamiaoMotor,
+    DamiaoProfile,
+    DamiaoRobot,
 )
 from dimos.utils.data import LfsPath
 
@@ -126,3 +133,66 @@ def make_piper_model_config(
         collision_exclusion_pairs=PIPER_GRIPPER_COLLISION_EXCLUSIONS,
         home_joints=model_home_joints,
     )
+
+
+#: JointMitCtrl as piper_sdk 0.6.1 encodes it: torque is +-8 N m in 8 bits, not the +-18 its
+#: docstring says, and nothing is clamped. ``rated_nm`` is not measured on the arm.
+PIPER_MIT_PROFILE_LARGE = DamiaoProfile(
+    code=0, p_max=12.5, v_max=45.0, t_max=8.0, t_bits=8, rated_nm=6.0
+)
+PIPER_MIT_PROFILE_SMALL = DamiaoProfile(
+    code=0, p_max=12.5, v_max=45.0, t_max=8.0, t_bits=8, rated_nm=3.0
+)
+_PIPER_MIT_SEND_ID = 0x15A
+_PIPER_HIGH_SPEED_REPLY_ID = 0x251
+PIPER_MIT_KP = (20.0, 20.0, 20.0, 10.0, 10.0, 10.0)
+PIPER_MIT_KD = (1.0, 1.0, 1.0, 0.8, 0.8, 0.8)
+#: -1 where the firmware (S-V1.5-8) reads a JointMitCtrl frame negated; joint 4's is inferred.
+PIPER_MIT_SIGNS = (-1.0, -1.0, 1.0, -1.0, 1.0, -1.0)
+
+#: The wrist roll motor's wire only reaches about +-120 deg.
+PIPER_MIT_JOINT6_LIMIT_RAD = math.pi / 2
+#: Folded at rest, joints 2 and 3 sit on stops a few degrees past their URDF limits of 0.
+PIPER_MIT_JOINT2_LOWER_RAD = math.radians(-3.5)
+PIPER_MIT_JOINT3_UPPER_RAD = math.radians(6.0)
+
+
+def _piper_mit_model(gripper: bool) -> RobotModel:
+    return (
+        piper_model(gripper)
+        .with_joint_position_limits("joint2", lower=PIPER_MIT_JOINT2_LOWER_RAD, upper=3.1415926)
+        .with_joint_position_limits("joint3", lower=-2.9670597, upper=PIPER_MIT_JOINT3_UPPER_RAD)
+        .with_joint_position_limits(
+            "joint6", lower=-PIPER_MIT_JOINT6_LIMIT_RAD, upper=PIPER_MIT_JOINT6_LIMIT_RAD
+        )
+    )
+
+
+#: The Piper in MIT mode as a Damiao-style robot. Its gravity model carries the gripper's
+#: mass; the gripper is not driven.
+PIPER_MIT = DamiaoRobot(
+    buses=[
+        DamiaoBus(
+            arm=[
+                DamiaoMotor(
+                    name=f"joint{index + 1}",
+                    type="profile",
+                    send_id=_PIPER_MIT_SEND_ID + index,
+                    reply_id=_PIPER_HIGH_SPEED_REPLY_ID + index,
+                    profile=PIPER_MIT_PROFILE_LARGE if index < 3 else PIPER_MIT_PROFILE_SMALL,
+                )
+                for index in range(PIPER_DOF)
+            ],
+            kp=list(PIPER_MIT_KP),
+            kd=list(PIPER_MIT_KD),
+            name="arm",
+        )
+    ],
+    model=_piper_mit_model(gripper=False),
+    gravity_model=_piper_mit_model(gripper=True),
+    base_link="base_link",
+    joint_names=joint_names(PIPER_DOF),
+    gravity=True,
+    home_joints=[0.0] * PIPER_DOF,
+    name="piper",
+)

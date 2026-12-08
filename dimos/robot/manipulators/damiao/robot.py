@@ -33,12 +33,28 @@ OpenAt = Literal["lower", "upper"]
 
 @dataclass(frozen=True, slots=True)
 class DamiaoProfile:
-    """A custom Damiao firmware profile, for motors whose stock scaling is wrong."""
+    """A custom MIT frame, for motors whose stock Damiao scaling is wrong.
+
+    Also describes MIT frames that are not Damiao's own, such as the AgileX
+    Piper's ``JointMitCtrl``, so the calibration math sees their real ranges.
+
+    Attributes:
+        code: The Damiao firmware profile code.
+        p_max: Position range of the frame, +-rad.
+        v_max: Velocity range of the frame, +-rad/s.
+        t_max: Torque range of the frame, +-N m.
+        t_bits: Width of the frame's torque field; its resolution is
+            ``2 t_max / (2**t_bits - 1)``. Damiao's is 12.
+        rated_nm: The torque a pose may hold, N m; ``None`` when unknown
+            (calibration then takes the joint's URDF effort).
+    """
 
     code: int
     p_max: float
     v_max: float
     t_max: float
+    t_bits: int = 12
+    rated_nm: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

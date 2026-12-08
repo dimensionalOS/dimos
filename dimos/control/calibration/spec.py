@@ -364,6 +364,13 @@ def specs_from_damiao_robot(
             if motor.type in DAMIAO_CONTINUOUS_TORQUE_NM
         }
         caps.update(
+            {
+                motor.name: motor.profile.rated_nm
+                for motor in bus.arm
+                if motor.profile is not None and motor.profile.rated_nm is not None
+            }
+        )
+        caps.update(
             {name: value for name, value in (max_torque_nm or {}).items() if name in joints}
         )
         specs.append(
@@ -379,8 +386,7 @@ def specs_from_damiao_robot(
                 joint_ranges={k: v for k, v in (joint_ranges or {}).items() if k in joints},
                 max_torque_nm=caps,
                 torque_resolution_nm={
-                    motor.name: 2.0 * motor_torque_limit_nm(motor) / (2**MIT_TORQUE_BITS - 1)
-                    for motor in bus.arm
+                    motor.name: motor_torque_resolution_nm(motor) for motor in bus.arm
                 },
                 workspace=guard,
                 gains={
@@ -433,8 +439,19 @@ def motor_torque_limit_nm(motor: DamiaoMotor) -> float:
 
 
 def motor_rated_torque_nm(motor: DamiaoMotor) -> float | None:
-    """The stock MIT torque range of a motor's type; None for a custom profile, which names no type."""
+    """The stock MIT torque range of a motor's type, or a custom profile's ``rated_nm``.
+
+    None for a custom profile that gives no rating: it names no type.
+    """
+    if motor.profile is not None:
+        return motor.profile.rated_nm
     return DAMIAO_STOCK_TORQUE_LIMIT_NM.get(motor.type)
+
+
+def motor_torque_resolution_nm(motor: DamiaoMotor) -> float:
+    """The smallest torque step a motor's MIT frames encode, N m."""
+    bits = motor.profile.t_bits if motor.profile is not None else MIT_TORQUE_BITS
+    return 2.0 * motor_torque_limit_nm(motor) / ((1 << bits) - 1)
 
 
 def urdf_limits(joint: JointDescription) -> tuple[float, float]:

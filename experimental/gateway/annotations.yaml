@@ -832,6 +832,12 @@ robots:
           description: Move a real Piper's end and its gripper from the Desktop Manipulation app, through PiperConnection.
           recommended_config:
           - {module: piperconnection, field: can_port, label: CAN port, placeholder: can0, required: true}
+        piper-calibrate:
+          title: Piper calibration
+          description: Gravity and gain calibration on the real arm, in MIT mode.
+          hidden: true
+          recommended_config:
+          - {module: pipermitconnection, field: can_port, label: CAN port, placeholder: can0, required: true}
     makermods_metal:
       name: MakerMods Metal
       description: The six-joint Metal arm and gripper, over CAN.

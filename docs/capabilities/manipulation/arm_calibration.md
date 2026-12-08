@@ -1,7 +1,7 @@
 # Calibrate a Damiao arm
 
 The calibration walks one Damiao arm through fitting its link masses and its kp/kd gains, and saves them to one file per arm that the arm loads every time it starts. `dimos run <robot>-calibrate` runs it and `dimos shell` drives it.
-It works with every robot that has a `<robot>-calibrate` blueprint: `openyam`, `dual-openyam`, `metal`, `dual-metal`, `b601-dm` and `openarm`.
+It works with every robot that has a `<robot>-calibrate` blueprint: `openyam`, `dual-openyam`, `metal`, `dual-metal`, `b601-dm`, `openarm` and the AgileX `piper` (see [The AgileX Piper](#the-agilex-piper)).
 
 ## Before you start
 
@@ -43,7 +43,7 @@ cal.abort()              # the arm stops and holds where it is; you are asked wh
 
 `print(cal.status())` starts with where the run is, e.g. `dual_openyam/right: waiting at gravity_poses · step 2/8 · pose 4/12 · 03:12`: the step among those that run, where the step is, and the time since the run began.
 
-Stop `dimos run` with Ctrl-C in its terminal and start it again with `--calibrationmodule.arm left` for the left arm. `cal.run(["gravity_poses", "gravity_fit"])` runs only those steps after check. The other robots take `--openyamconnection.can-port`, `--metalconnection.can-port`, `--b601dmconnection.can-port`, or `--dualmetalconnection.` / `--openarmconnection.` with `left-can-port` and `right-can-port`.
+Stop `dimos run` with Ctrl-C in its terminal and start it again with `--calibrationmodule.arm left` for the left arm. `cal.run(["gravity_poses", "gravity_fit"])` runs only those steps after check. The other robots take `--openyamconnection.can-port`, `--metalconnection.can-port`, `--b601dmconnection.can-port`, `--pipermitconnection.can-port`, or `--dualmetalconnection.` / `--openarmconnection.` with `left-can-port` and `right-can-port`.
 
 | Answer | When |
 |--------|------|
@@ -53,6 +53,25 @@ Stop `dimos run` with Ctrl-C in its terminal and start it again with `--calibrat
 | `home`, `stay` | After a failure or an abort: go home, or hold where it is |
 
 `cal.answer` and `cal.abort` return at once: `"ok"` or `"aborting"`, or why not. The calibration asks before every move; with `--calibrationmodule.confirm-each false` it asks only at the start of each step. A question waits until it is answered, and the arm holds meanwhile. `cal.status().log` keeps the last 50 messages, questions and answers. If the arm is not home when the calibration ends, the last message says so: support it before you stop `dimos run`, because stopping turns the motors off.
+
+## The AgileX Piper
+
+The Piper is not a Damiao arm, but its firmware takes the same kind of per-joint MIT frame (`JointMitCtrl`, firmware V1.5-2 or later), so `piper-calibrate` drives it with the same calibration through `PiperMitConnection`. That connection puts the arm in MIT mode (MOVE M) and compensates gravity from the URDF with the standard gripper's mass; `PiperConnection`, which the other Piper blueprints use, is unchanged and keeps driving the arm with its own position controller.
+
+```bash
+dimos run piper-calibrate --pipermitconnection.can-port can0 \
+    --calibrationmodule.floor-z-m 0 --calibrationmodule.min-x-m -0.2
+```
+
+- Folded at home the Piper's fingertip is only 61 mm in front of its base, so `min-x-m` must be below 0.06 or no pose can be reached from home; -0.2 needs 20 cm clear behind the base.
+- Joint 6 is limited to ±90 deg for calibration: the roll motor's wire only reaches about ±120 deg. Check it is slack at 0 before you start, since the gripper rolls freely while unpowered.
+- Start with the arm resting folded at its zero pose. Bringing it up resets it unless it already takes CAN commands, which turns its motors off for half a second.
+- `can_setup.sh` brings `can0` up first and asks for sudo: a CANable with slcan firmware (`/dev/ttyACM*`) is made into `can0` with `slcand`.
+- Stopping `dimos run`, or a fault, puts the arm in its emergency stop, where it sinks slowly. The Piper has no brakes.
+- The MIT torque field is ±8 N m in 8 bits (about 0.06 N m a step); the SDK clamps nothing, so the connection does. A pose may load joints 1–3 up to 6 N m and joints 4–6 up to 3 N m. The starting gains are kp 20/10 and kd 1/0.8.
+- The gain sweep keeps every kd at or below its starting value: on joint 1, kd 3 made the arm stop reporting and screech. Why is unknown and the capped sweep is not yet run on the arm, so skip `step_sweep` or stand by the power switch.
+- `float_check` may refuse joint 5: its pose is too close to the table for the float margin.
+- The calibration file is `~/.local/state/dimos/arms/piper/calibration.json`, applied by `PiperMitConnection` at every start.
 
 ## What each step does
 
