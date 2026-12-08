@@ -80,7 +80,7 @@ impl TraitRuntime for HardwareLaunch {
 /// The ports Python's HardwareModule declares, claimed for the library so the module's own struct does not name them.
 struct HardwarePorts {
     tf: Tf,
-    tf_static: Output<lcm_msgs::tf2_msgs::TFMessage>,
+    tf_static: Output<dimos_module::lcm_msgs::tf2_msgs::TFMessage>,
     request: Input<String>,
     response: Output<File>,
 }
@@ -101,7 +101,7 @@ struct HardwareRunning {
     tasks: Vec<JoinHandle<()>>,
     // Held until teardown: dropping an output ends its publish worker, which stops the whole module.
     _tf: Tf,
-    _tf_static: Output<lcm_msgs::tf2_msgs::TFMessage>,
+    _tf_static: Output<dimos_module::lcm_msgs::tf2_msgs::TFMessage>,
 }
 
 impl Drop for HardwareRunning {
@@ -147,7 +147,7 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
     if !static_edges.is_empty() {
         let stamped = stamp(&static_edges, now_secs());
         tf_static
-            .publish(&lcm_msgs::tf2_msgs::TFMessage {
+            .publish(&dimos_module::lcm_msgs::tf2_msgs::TFMessage {
                 transforms: stamped.iter().map(dimos_module::tf::to_stamped).collect(),
             })
             .await?;
@@ -272,7 +272,7 @@ fn stamp(edges: &[TfEdge], ts: f64) -> Vec<Transform> {
         .collect()
 }
 
-fn encode_tf(msg: &lcm_msgs::tf2_msgs::TFMessage) -> Vec<u8> {
+fn encode_tf(msg: &dimos_module::lcm_msgs::tf2_msgs::TFMessage) -> Vec<u8> {
     msg.encode()
 }
 

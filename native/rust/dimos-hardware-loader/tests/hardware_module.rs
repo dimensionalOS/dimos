@@ -125,7 +125,7 @@ async fn a_hardware_module_keeps_running_after_publishing_its_static_tf() {
         shutdown,
     ));
     let edges = |bytes: Vec<u8>| -> Vec<(String, String)> {
-        let msg = lcm_msgs::tf2_msgs::TFMessage::decode(&bytes).unwrap();
+        let msg = dimos_module::lcm_msgs::tf2_msgs::TFMessage::decode(&bytes).unwrap();
         msg.transforms
             .into_iter()
             .map(|t| (t.header.frame_id, t.child_frame_id))

@@ -1584,7 +1584,7 @@ mod tests {
                 nalgebra::Isometry3::identity(),
             );
             builder.routes["/tf"][0].dispatch(
-                &lcm_msgs::tf2_msgs::TFMessage {
+                &crate::lcm_msgs::tf2_msgs::TFMessage {
                     transforms: vec![crate::tf::to_stamped(&body)],
                 }
                 .encode(),

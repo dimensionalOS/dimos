@@ -81,7 +81,7 @@ fn fill(template: &str, namespace: &str) -> String {
 
 /// A request for `uri`, as dimos encodes a `std_msgs.String`.
 pub fn encode_request(uri: &str) -> Vec<u8> {
-    lcm_msgs::std_msgs::String {
+    dimos_module::lcm_msgs::std_msgs::String {
         data: uri.to_string(),
     }
     .encode()
@@ -89,7 +89,7 @@ pub fn encode_request(uri: &str) -> Vec<u8> {
 
 /// The uri a request asks for, or None when the bytes are not a `std_msgs.String`.
 pub fn decode_request(bytes: &[u8]) -> Option<String> {
-    lcm_msgs::std_msgs::String::decode(bytes)
+    dimos_module::lcm_msgs::std_msgs::String::decode(bytes)
         .ok()
         .map(|request| request.data)
 }
