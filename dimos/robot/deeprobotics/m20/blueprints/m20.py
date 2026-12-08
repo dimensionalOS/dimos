@@ -270,6 +270,11 @@ def _airy(
                 "max_distance": 60.0,
                 "use_lidar_clock": True,
                 "cpus": list(constants.NOS_LIDAR_CPUS),
+                # reboot an Airy silent for 10 s (on 12-08 the rear one kept its IMU and DIFOP but stopped lasing)
+                "no_scan_reboot_s": 10.0,
+                "startup_grace_s": 60.0,
+                "reboot_backoff_s": 60.0,
+                "reboot_max_attempts": 3,
                 **settings,
             },
         )

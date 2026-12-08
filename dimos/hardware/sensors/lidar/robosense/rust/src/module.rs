@@ -14,6 +14,7 @@
 
 //! RoboSense Airy native module: one raw PointCloud2 per sweep (x, y, z, intensity, offset_time, ring) and its IMU.
 
+use crate::watchdog::{self, HttpReboot, Policy};
 use dimos_module::nalgebra::{Isometry3, Translation3, UnitQuaternion};
 use dimos_module::{native_config, Builder, Module, Output, Tf, Transform};
 use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
@@ -51,7 +52,7 @@ pub struct Config {
     group: Nullable<String>,
     /// Address of the local NIC on the lidar's network (joins the group there); null = any.
     host_ip: Nullable<String>,
-    /// Only logged here; the Python side derives host_ip from it.
+    /// The Python side derives host_ip from it; the no-scan watchdog reboots the lidar there (null = no watchdog).
     lidar_ip: Nullable<String>,
     msop_port: u16,
     difop_port: u16,
@@ -86,6 +87,17 @@ pub struct Config {
     #[validate(range(min = 1))]
     imu_queue: usize,
     recv_buffer_bytes: Nullable<usize>,
+    /// Seconds without a sweep before the lidar is rebooted (POST /soft_reset); 0 = off.
+    #[validate(range(min = 0.0))]
+    no_scan_reboot_s: f64,
+    /// Before the first sweep, the seconds allowed instead of no_scan_reboot_s.
+    #[validate(range(min = 0.0))]
+    startup_grace_s: f64,
+    /// Seconds after a reboot before the next one, doubling each attempt.
+    #[validate(range(min = 0.0))]
+    reboot_backoff_s: f64,
+    /// Reboots per outage; sweeps coming back reset the count.
+    reboot_max_attempts: u32,
 }
 
 impl Config {
@@ -148,6 +160,8 @@ pub struct Airy {
     stopper: Option<StopHandle>,
     ended: std::sync::Arc<tokio::sync::Notify>,
     threads: Vec<std::thread::JoinHandle<()>>,
+    /// Dropped to stop the watchdog thread.
+    watchdog_stop: Option<std::sync::mpsc::Sender<()>>,
 }
 
 // Written out rather than derived: the module ends when the sensor ends.
@@ -165,6 +179,7 @@ impl Module for Airy {
             stopper: None,
             ended: Default::default(),
             threads: Vec::new(),
+            watchdog_stop: None,
         }
     }
 
@@ -197,6 +212,7 @@ impl Airy {
         );
         tracing::info!(group = ?self.config.group.0, host_ip = ?self.config.host_ip.0, lidar_ip = ?self.config.lidar_ip.0, msop = self.config.msop_port,
             frame_id = %self.config.frame_id, "airy listening");
+        self.start_watchdog(sensor.stats_handle());
         let handle = Handle::current();
         let imu_rx = sensor.take_imu();
         {
@@ -248,7 +264,43 @@ impl Airy {
         }));
     }
 
+    /// The no-scan watchdog on its own thread, when no_scan_reboot_s and lidar_ip are both set.
+    fn start_watchdog(&mut self, stats: std::sync::Arc<robosense_airy::Stats>) {
+        let c = &self.config;
+        if c.no_scan_reboot_s <= 0.0 {
+            return;
+        }
+        let Some(ip) = c.lidar_ip.0.as_deref() else {
+            tracing::warn!("no_scan_reboot_s is set but lidar_ip is null: no watchdog");
+            return;
+        };
+        let lidar_ip: Ipv4Addr = ip
+            .parse()
+            .unwrap_or_else(|err| fatal(&format!("invalid lidar_ip {ip:?}: {err}")));
+        let policy = Policy {
+            no_scan_s: c.no_scan_reboot_s,
+            startup_grace_s: c.startup_grace_s,
+            backoff_s: c.reboot_backoff_s,
+            max_attempts: c.reboot_max_attempts,
+        };
+        tracing::info!(%lidar_ip, ?policy, "airy no-scan watchdog on");
+        let scans = move || stats.scans.load(Ordering::Relaxed);
+        // checked 20 times per no_scan_reboot_s, so a reboot is at most 5% late; one check is the request's timeout too
+        let period = std::time::Duration::from_secs_f64(c.no_scan_reboot_s / 20.0);
+        let reboot = Box::new(HttpReboot {
+            lidar_ip,
+            timeout: period,
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.watchdog_stop = Some(tx);
+        let label = format!("{} {lidar_ip}", c.frame_id);
+        self.threads.push(std::thread::spawn(move || {
+            watchdog::run(policy, scans, reboot, label, period, rx)
+        }));
+    }
+
     async fn stop(&mut self) {
+        self.watchdog_stop = None;
         if let Some(stopper) = self.stopper.take() {
             stopper.stop();
         }
@@ -502,7 +554,8 @@ mod tests {
             "imu_frame_id": "front_lidar", "imu_in_lidar_frame": true, "min_distance": 0.2, "max_distance": 60.0,
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
-            "mount_parent_frame_id": null, "mount_xyz": [0.0, 0.0, 0.0], "mount_rpy": [0.0, 0.0, 0.0]
+            "mount_parent_frame_id": null, "mount_xyz": [0.0, 0.0, 0.0], "mount_rpy": [0.0, 0.0, 0.0],
+            "no_scan_reboot_s": 10.0, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3
         });
         let config: Config = serde_json::from_value(json.clone()).unwrap();
         let sensor = config.sensor_config().unwrap();
@@ -529,7 +582,8 @@ mod tests {
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": "base_link", "mount_xyz": [0.32028, 0.0, -0.013],
-            "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::PI]
+            "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::PI],
+            "no_scan_reboot_s": 0.0, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0
         }))
         .unwrap();
         let mount = mount_transform(&config, 12.5).unwrap();
