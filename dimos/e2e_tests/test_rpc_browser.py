@@ -83,12 +83,12 @@ ROBOT_KEY = "robot-key-e2e-0123456789abcdef"
 VIEWER_TOKEN = "viewer-token-e2e-0123456789abcdef"
 WIDTH, HEIGHT = 1920, 1080
 PIXEL_BYTES = WIDTH * HEIGHT * 3
-DECLARED = ("Camera.echo", "Camera.frame", "Camera.darkest_row", "Camera.fail")
+DECLARED = ("RpcCamera.echo", "RpcCamera.frame", "RpcCamera.darkest_row", "RpcCamera.fail")
 PUBLIC_RELAY = os.environ.get("DIMOS_TEST_PUBLIC_RELAY", "")
 STACKS = ["local", "lan", "hosted", *(["public"] if PUBLIC_RELAY else [])]
 
 
-class Camera(Module):
+class RpcCamera(Module):
     @rpc
     def frame(self, shade: int) -> Image:
         """A 1080p RGB image whose every byte is `shade`."""
@@ -134,7 +134,7 @@ def _lan_address() -> str:
 
 def _start(bridge_config: dict[str, Any], *, rpc_local: bool) -> ModuleCoordinator:
     bridge = RelayBridgeModule.blueprint(open_browser=False, robot_id=ROBOT_ID, **bridge_config)
-    blueprint = autoconnect(Camera.blueprint(), bridge).solidify()
+    blueprint = autoconnect(RpcCamera.blueprint(), bridge).solidify()
     coordinator = ModuleCoordinator.build(
         blueprint.global_config(n_workers=2, viewer="none", rpc_local=rpc_local)
     )
@@ -253,10 +253,10 @@ def test_calls_return_and_errors_say_if_the_method_ran(page: Page) -> None:
         f"""async () => {{
           {OUTCOME}
           return {{
-            named: await session.call("Camera.echo", {{ value: {{ x: 1.5, list: [1, "a", null] }} }}),
-            positional: await session.call("Camera.echo", [7]),
-            rejected: await outcome(session.call("Camera.darkest_row", {{ image: 5 }})),
-            failed: await outcome(session.call("Camera.fail")),
+            named: await session.call("RpcCamera.echo", {{ value: {{ x: 1.5, list: [1, "a", null] }} }}),
+            positional: await session.call("RpcCamera.echo", [7]),
+            rejected: await outcome(session.call("RpcCamera.darkest_row", {{ image: 5 }})),
+            failed: await outcome(session.call("RpcCamera.fail")),
           }};
         }}"""
     )
@@ -278,7 +278,7 @@ def test_access_follows_the_relay(page: Page, stack: Stack) -> None:
         f"""async () => {{
           {OUTCOME}
           return {{
-            lifecycle: await outcome(session.call("Camera.build")),
+            lifecycle: await outcome(session.call("RpcCamera.build")),
             other: await outcome(session.call("RelayBridgeModule.relay_endpoint")),
             missing: (await outcome(session.call("Lidar.scan"))).slice(1, 3),
           }};
@@ -303,7 +303,7 @@ def test_access_follows_the_relay(page: Page, stack: Stack) -> None:
 def test_an_image_is_bytes_in_the_page_and_goes_into_the_next_call(page: Page) -> None:
     result = page.evaluate(
         """async () => {
-          const image = await session.call("Camera.frame", { shade: 9 });
+          const image = await session.call("RpcCamera.frame", { shade: 9 });
           const seen = {
             bytes: image.data instanceof Uint8Array,
             length: image.data.length,
@@ -312,7 +312,7 @@ def test_an_image_is_bytes_in_the_page_and_goes_into_the_next_call(page: Page) -
           };
           // Darken row 3 in place, then hand the same object to another call.
           image.data.subarray(3 * image.step, 4 * image.step).fill(0);
-          return { ...seen, darkest: await session.call("Camera.darkest_row", { image }) };
+          return { ...seen, darkest: await session.call("RpcCamera.darkest_row", { image }) };
         }"""
     )
     assert result == {
@@ -329,14 +329,14 @@ def test_hundreds_of_calls_and_the_largest_body(page: Page) -> None:
         """async () => {
           let inOrder = 0;
           for (let i = 0; i < 300; i++) {
-            if ((await session.call("Camera.echo", [i])) === i) inOrder++;
+            if ((await session.call("RpcCamera.echo", [i])) === i) inOrder++;
           }
           const burst = await Promise.all(
-            Array.from({ length: 200 }, (_, i) => session.call("Camera.echo", [i])),
+            Array.from({ length: 200 }, (_, i) => session.call("RpcCamera.echo", [i])),
           );
           // 16 MiB less the few bytes of CBOR around it, there and back.
           const big = new Uint8Array(16 * 1024 * 1024 - 32).fill(5);
-          const back = await session.call("Camera.echo", { value: big });
+          const back = await session.call("RpcCamera.echo", { value: big });
           return {
             inOrder,
             burst: burst.filter((value, i) => value === i).length,
@@ -360,7 +360,7 @@ def test_the_example_page_calls_a_method(stack: Stack, playwright_browsers: None
             page = browser.new_page()
             page.goto(stack.url)
             page.locator("#status").get_by_text(ROBOT_ID).wait_for(timeout=120_000)
-            page.fill("#method", "Camera.echo")
+            page.fill("#method", "RpcCamera.echo")
             page.fill("#args", '{"value": [1, 2.5, "three"]}')
             page.click("#call")
             page.locator("#log").get_by_text('"three"').wait_for(timeout=15_000)
