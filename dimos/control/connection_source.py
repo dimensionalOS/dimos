@@ -379,6 +379,11 @@ class ConnectionSource:
         snapshot = JointStateSnapshot(
             timestamp=self._received_at,
             joint_command_interfaces=self.joint_command_interfaces,
+            joint_position_limits={
+                joint.name: joint.position_limit
+                for joint in self._joints
+                if Interface.POSITION in joint.command_keys
+            },
         )
         for joint in self._joints:
             for interface, into in (

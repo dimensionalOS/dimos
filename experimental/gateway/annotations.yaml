@@ -942,6 +942,12 @@ robots:
         dual-openyam-quest-collection:
           title: Dual OpenYAM demonstration recording
           description: Teleoperate two OpenYAM arms in VR and record demonstrations.
+        dual-openyam-lerobot-rollout:
+          title: Dual OpenYAM policy rollout
+          description: Run a trained three-camera LeRobot policy on both OpenYAM arms.
+        dual-openyam-lerobot-quest-rollout:
+          title: Dual OpenYAM VR policy rollout
+          description: Run a trained three-camera policy with Quest controls and manual takeover.
         dual-openyam-planner-coordinator:
           title: Dual OpenYAM motion planning
           description: Motion planning for the two-arm OpenYAM.

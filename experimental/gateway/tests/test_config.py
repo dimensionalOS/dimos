@@ -111,6 +111,15 @@ def test_server_routes(client: TestClient, checkout: Path) -> None:
     assert info["server"]["zenohNamespace"] == "ns"
 
 
+def test_recordings_routes_default_to_home_recordings(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = str(tmp_path / ".dimos" / "recordings")
+    assert client.get("/history/recordings").json() == {"path": path}
+    assert client.get("/info").json()["paths"]["recordingsDir"] == path
+
+
 def test_openapi_lists_the_routes(client: TestClient) -> None:
     routes = client.get("/openapi.json").json()["paths"]
     assert {"/active", "/active/modules", "/catalog/rpcs", "/catalog", "/catalog/config"} <= set(

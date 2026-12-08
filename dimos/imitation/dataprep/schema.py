@@ -116,7 +116,7 @@ class QualityConfig(BaseConfig):
     mode: Literal["strict", "fill"] = "strict"
     min_source_rate_ratio: float = 0.95
     max_camera_gap_ms: float = 100.0
-    max_alignment_error_ms: float = 20.0
+    max_alignment_error_ms: float = 50.0
 
 
 class OutputConfig(BaseConfig):

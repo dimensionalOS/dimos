@@ -68,6 +68,8 @@ _KD = (3, 4, 3, 2, 1, 0.8)
 _JAW = "joint7"
 # Same-host monotonic timestamps; ingress must not refresh the reference lifetime.
 REFERENCE_TIMEOUT = 0.10
+# Feedback-only tolerance (radians); commanded positions still use the model limits.
+OPENYAM_MEASURED_LIMIT_TOLERANCE = 0.10
 # Keep accepting the pre-URDF base label for existing typed publishers.
 _LEGACY_TCP_REFERENCE_FRAME = "openyam_base"
 
@@ -75,10 +77,10 @@ _LEGACY_TCP_REFERENCE_FRAME = "openyam_base"
 class OpenYamPolicyArm(DamiaoArm):
     """Stock lifecycle and measured halt, with separate active arm/jaw writes."""
 
-    def command_jaw(self, position: float) -> None:
+    def command_jaw(self, position: float, *, joint: str = _JAW) -> None:
         if not self.active:
             raise RuntimeError("Damiao robot is inactive")
-        (jaw,) = self.robot.grippers
+        jaw = next(gripper for gripper in self.robot.grippers if gripper.joint == joint)
         closed, opened = self._travel[jaw.joint]
         opening = (position - closed) / (opened - closed)
         if not 0 <= opening <= 1:
@@ -86,10 +88,10 @@ class OpenYamPolicyArm(DamiaoArm):
         self._grippers[jaw.name].set_opening(opening)
         self._targets[jaw.joint] = position
 
-    def submit_policy(self, q: Vector) -> None:
+    def submit_policy(self, q: Vector, *, bus: str = "arm") -> None:
         if not self.active:
             raise RuntimeError("Damiao robot is inactive")
-        self._arms["arm"].mit_control(np.column_stack((_KP, _KD, q, (0.0,) * 6, (0.0,) * 6)))
+        self._arms[bus].mit_control(np.column_stack((_KP, _KD, q, (0.0,) * 6, (0.0,) * 6)))
 
 
 class OpenYamConnectionConfig(DamiaoConnectionConfig):
@@ -182,6 +184,7 @@ class OpenYamConnection(DamiaoConnection):
                 fk=lambda q: fk.xyz_wxyz(q, OPENYAM_POLICY_TCP),
                 model_uri=self.config.model_uri,
                 expected_sha256=self.config.model_sha256,
+                measured_limit_tolerance=OPENYAM_MEASURED_LIMIT_TOLERANCE,
             ),
             self._prepare_policy,
             self._submit_policy,

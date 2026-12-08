@@ -140,8 +140,10 @@ def test_profile_persists_fixed_alignment_for_offline_preparation(profile):
     assert schema.sync.model_dump() == {
         "anchor": "camera",
         "rate_hz": 30.0,
-        "tolerance_ms": 20.0,
+        "tolerance_ms": 50.0,
     }
+    assert schema.quality.mode == "strict"
+    assert schema.quality.max_alignment_error_ms == 50.0
 
 
 @pytest.mark.parametrize("field", ["sync", "quality", "robot_type", "name"])

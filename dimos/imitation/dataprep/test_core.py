@@ -1076,6 +1076,8 @@ def test_example_config_names_match_the_webxr_xarm7_recording(tmp_path: Path) ->
 
 def test_example_config_builds_the_webxr_xarm7_recording(mocker, tmp_path: Path) -> None:
     config = _example_config(tmp_path)
+    # Set a tight cap explicitly to exercise fill on the 25 ms jitter fixture.
+    config.recording_schema.quality = QualityConfig(mode="fill", max_alignment_error_ms=20.0)
     mocker.patch(
         "dimos.imitation.dataprep.build._open_recording",
         return_value=_webxr_xarm7_recording(jitter_s=0.025),
@@ -1094,16 +1096,31 @@ def test_example_config_builds_the_webxr_xarm7_recording(mocker, tmp_path: Path)
     assert any(bool(sample.complementary_info["is_filled"][0]) for sample in received)
 
 
-def test_example_config_in_strict_mode_rejects_one_late_image(mocker, tmp_path: Path) -> None:
+@pytest.mark.parametrize("alignment_cap_ms", [None, 20.0])
+def test_example_config_strict_alignment_cap(mocker, tmp_path: Path, alignment_cap_ms) -> None:
     config = _example_config(tmp_path)
-    config.recording_schema.quality = QualityConfig(mode="strict")
+    config.recording_schema.quality = (
+        QualityConfig()
+        if alignment_cap_ms is None
+        else QualityConfig(max_alignment_error_ms=alignment_cap_ms)
+    )
     mocker.patch(
         "dimos.imitation.dataprep.build._open_recording",
         return_value=_webxr_xarm7_recording(jitter_s=0.025),
     )
 
-    with pytest.raises(RuntimeError, match="failed dataset validation"):
-        run_dataprep(config, writer=mocker.Mock(return_value=tmp_path))
+    if alignment_cap_ms is not None:
+        with pytest.raises(RuntimeError, match="failed dataset validation"):
+            run_dataprep(config, writer=mocker.Mock(return_value=tmp_path))
+    else:
+
+        def writer(samples: Iterator[Sample], _output: OutputConfig) -> Path:
+            received = list(samples)
+            assert len(received) == 29
+            assert not any(bool(sample.complementary_info["is_filled"][0]) for sample in received)
+            return tmp_path
+
+        run_dataprep(config, writer=writer)
 
 
 @pytest.mark.parametrize(

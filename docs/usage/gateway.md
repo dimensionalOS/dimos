@@ -88,7 +88,7 @@ const twist = geometry_msgs.Twist.encode({ linear: { x: 0.3 }, angular: { z: 0.5
 - Settings come from `DIMOS_APP` (`socket`, `recordingsDir`, `zenohNamespace`, `zenohConnect`), else `<home>/config.yaml`
   (`home` from `DIMOS_APP`, else `~/.dimos`): `dimos-gateway.socket`, `zenoh.namespace`, `zenoh.connect`,
   `zenoh.gossip`, `topics.enabled` and `recordings.dir`, read once at start: Desktop writes that file and restarts the
-  gateway when they change.
+  gateway when they change. Recording discovery defaults to `~/.dimos/recordings` when `recordings.dir` is unset.
 - Its tuning numbers are in `experimental/gateway/constants.py`; robot and blueprint descriptions in
   `experimental/gateway/annotations.yaml`.
 - Anything that imports a blueprint runs in a child process, so a blueprint that hangs or crashes can't take it down.

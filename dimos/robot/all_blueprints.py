@@ -73,6 +73,8 @@ all_blueprints = {
     "dual-openyam-calibrate": "dimos.robot.manipulators.dual_openyam.blueprints.calibrate:dual_openyam_calibrate",
     "dual-openyam-joycon-leader-teleop": "dimos.robot.manipulators.dual_openyam.blueprints.leader_teleop:dual_openyam_joycon_leader_teleop",
     "dual-openyam-leader-teleop": "dimos.robot.manipulators.dual_openyam.blueprints.leader_teleop:dual_openyam_leader_teleop",
+    "dual-openyam-lerobot-quest-rollout": "dimos.robot.manipulators.dual_openyam.blueprints.learning_rollout:dual_openyam_lerobot_quest_rollout",
+    "dual-openyam-lerobot-rollout": "dimos.robot.manipulators.dual_openyam.blueprints.learning_rollout:dual_openyam_lerobot_rollout",
     "dual-openyam-planner-coordinator": "dimos.robot.manipulators.dual_openyam.blueprints.basic:dual_openyam_planner_coordinator",
     "dual-openyam-quest-collection": "dimos.robot.manipulators.dual_openyam.blueprints.learning_collection:dual_openyam_quest_collection",
     "dual-xarm6-planner-coordinator": "dimos.robot.manipulators.xarm.blueprints.basic:dual_xarm6_planner_coordinator",

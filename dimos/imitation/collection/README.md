@@ -65,10 +65,9 @@ The collection API has no action-mode enumeration.
 ## Compose the platform
 
 ```python session=profile no-result
-from pathlib import Path
 from dimos.imitation.collection.recorder import collect
 
-recorder = collect(profile=profile, recording=Path("recordings/session-001"))
+recorder = collect(profile=profile)
 ```
 
 Include `recorder`, your robot, camera producers, and an
@@ -82,8 +81,10 @@ explicitly when names differ. The recorder requires every declared input and sta
 before recording. Message classes must be importable at module level and support
 native LCM encoding. Missing or ambiguous producers are wiring errors.
 
-You can supply the directory through `--recorder.recording` instead of Python.
-The directory must be new; existing directories are errors. Recording creates
+By default, each launch writes to `~/.dimos/recordings/recording-YYYYMMDD-HHMMSS`.
+Use `--recording` (or `--recorder.recording`) on the CLI, or pass `recording=Path(...)`
+in Python, to choose another directory. The directory must be new; existing directories
+are errors. Recording creates
 `schema.json` and `recording.mcap`, or `recording.db` with `format="sqlite"`.
 The profile's metadata name is not a filesystem path.
 

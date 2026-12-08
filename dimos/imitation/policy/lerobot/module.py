@@ -17,9 +17,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import Literal, Protocol, Self, TypedDict
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryCancellationResult,
@@ -41,7 +41,9 @@ from dimos.teleop.webxr.controller_types import BUTTON_ALIASES, Buttons
 class PolicyControlSpec(Spec, Protocol):
     """Coordinator operations used by policy rollout."""
 
-    def execute_trajectory(self, trajectory: JointTrajectory) -> TrajectoryExecutionResult: ...
+    def execute_trajectory(
+        self, trajectory: JointTrajectory, *, advance_first_tick: bool = False
+    ) -> TrajectoryExecutionResult: ...
 
     def cancel_trajectory(self) -> TrajectoryCancellationResult: ...
 
@@ -70,6 +72,9 @@ class RolloutControlSpec(Spec, Protocol):
     def rollout_status(self) -> RolloutStatus: ...
 
 
+ImagePort = Literal["color_image", "left_wrist_image", "right_wrist_image", "overhead_image"]
+
+
 class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
     """Configuration for one checkpoint shared with the isolated runtime."""
 
@@ -78,11 +83,22 @@ class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
     device: str | None = None
     joint_names: list[str] = Field(min_length=1)
     fps: float = Field(default=30.0, gt=0)
+    temporal_ensemble_coeff: float | None = Field(
+        default=None,
+        ge=0,
+        allow_inf_nan=False,
+        description="Override the ACT checkpoint temporal ensemble coefficient (one action per inference).",
+    )
     robot_type: str = ""
+    image_features: dict[ImagePort, str] = Field(
+        default_factory=lambda: {"color_image": "observation.images.wrist"}, min_length=1
+    )
     image_width: int = Field(default=640, gt=0)
     image_height: int = Field(default=480, gt=0)
     max_observation_age_s: float = Field(default=0.5, gt=0)
     rollout_button: str = "A"
+    stop_buttons: list[str] = Field(default_factory=list)
+    auto_preflight_on_button: bool = False
 
     @field_validator("policy_path")
     @classmethod
@@ -99,12 +115,41 @@ class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
             raise ValueError("joint_names must not contain duplicates")
         return joint_names
 
+    @field_validator("image_features")
+    @classmethod
+    def image_features_must_be_unique(cls, features: dict[ImagePort, str]) -> dict[ImagePort, str]:
+        prefix = "observation.images."
+        if any(
+            not key.startswith(prefix) or not key[len(prefix) :].strip()
+            for key in features.values()
+        ):
+            raise ValueError(
+                "camera feature names must start with observation.images. and name a camera"
+            )
+        if len(set(features.values())) != len(features):
+            raise ValueError("camera feature names must not contain duplicates")
+        return features
+
     @field_validator("rollout_button")
     @classmethod
     def rollout_button_must_be_digital(cls, name: str) -> str:
         if BUTTON_ALIASES.get(name, name) not in Buttons.BITS:
             raise ValueError(f"unknown Quest button {name!r}")
         return name
+
+    @field_validator("stop_buttons")
+    @classmethod
+    def stop_buttons_must_be_digital(cls, names: list[str]) -> list[str]:
+        for name in names:
+            cls.rollout_button_must_be_digital(name)
+        return names
+
+    @model_validator(mode="after")
+    def rollout_and_stop_buttons_must_be_distinct(self) -> Self:
+        rollout = BUTTON_ALIASES.get(self.rollout_button, self.rollout_button)
+        if any(BUTTON_ALIASES.get(name, name) == rollout for name in self.stop_buttons):
+            raise ValueError("stop_buttons must not contain the rollout_button")
+        return self
 
 
 class LeRobotPolicyModule(IsolatedPythonModule):
@@ -115,6 +160,9 @@ class LeRobotPolicyModule(IsolatedPythonModule):
     config: LeRobotPolicyModuleConfig
 
     color_image: In[Image]
+    left_wrist_image: In[Image]
+    right_wrist_image: In[Image]
+    overhead_image: In[Image]
     coordinator_joint_state: In[JointState]
     button_pressed: In[Buttons]
     teleop_buttons: In[Buttons]

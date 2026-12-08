@@ -57,6 +57,12 @@ LOG_DIR = WRITE_ROOT / "logs"
 RECORDINGS_DIR = WRITE_ROOT / "recordings"
 DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
+
+def collection_recordings_dir() -> Path:
+    """Default location shared by collection blueprints and recording discovery."""
+    return Path.home() / ".dimos" / "recordings"
+
+
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"
 
 # From https://github.com/lcm-proj/lcm.git

@@ -102,7 +102,7 @@ config = DataPrepConfig(
                 source_kind="joint_position_updates",
             ),
         },
-        sync=SyncConfig(anchor="observation.state", rate_hz=30, tolerance_ms=20),
+        sync=SyncConfig(anchor="observation.state", rate_hz=30, tolerance_ms=50.0),
     ),
     source="data/recordings/session.db",
     output=OutputConfig(format="hdf5", path="data/datasets/session.hdf5"),
@@ -145,7 +145,7 @@ For recordings without status events, `extractor="ranges"` accepts explicit
 fixed-rate target cannot be aligned, a selected feature fails validation, or a
 camera fails the configured source-rate/gap checks. Defaults are
 `min_source_rate_ratio=0.95`, `max_camera_gap_ms=100`, and
-`max_alignment_error_ms=20`. Camera checks use the requested dataset rate.
+`max_alignment_error_ms=50`. Camera checks use the requested dataset rate.
 
 In `fill` mode, an out-of-tolerance snapshot can reuse its latest sample at or
 before the target. Targets without an eligible source candidate are omitted
