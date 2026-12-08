@@ -65,6 +65,17 @@ fn path_of(assets_dir: &Path, uri: &str) -> Option<PathBuf> {
     MESHES.contains(&mesh).then(|| assets_dir.join(uri))
 }
 
+/// A viewer's render_file_request: any .usd / .usda name gets hardware.usda, a file it references that file, else None.
+pub fn render_reply(assets_dir: &Path, uri: &str, ts: f64) -> Option<File> {
+    let usd = uri.ends_with(".usd") || uri.ends_with(".usda");
+    let path = if usd { HARDWARE_USD } else { uri };
+    path_of(assets_dir, path)?;
+    Some(File {
+        uri: uri.to_string(),
+        ..reply(assets_dir, path, ts)
+    })
+}
+
 /// The whole file asked for by `uri` from `assets_dir`, empty for one not provided or unreadable.
 pub fn reply(assets_dir: &Path, uri: &str, ts: f64) -> File {
     let data = path_of(assets_dir, uri).map_or_else(Vec::new, |path| {
@@ -100,6 +111,23 @@ mod tests {
             );
         }
         assert!(reply(&assets, "meshes/nope.usdc", 0.0).data.is_empty());
+    }
+
+    #[test]
+    fn a_render_request_gets_the_usd_its_meshes_and_nothing_else() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        if !assets.exists() {
+            return;
+        }
+        let usd = render_reply(&assets, "*.usd", 0.0).unwrap();
+        assert_eq!(usd.uri, "*.usd");
+        assert!(usd.data.starts_with(b"#usda"));
+        assert!(!render_reply(&assets, "meshes/fl_knee.usdc", 0.0)
+            .unwrap()
+            .data
+            .is_empty());
+        assert!(render_reply(&assets, "*.urdf", 0.0).is_none());
+        assert!(render_reply(&assets, "/etc/passwd", 0.0).is_none());
     }
 
     #[test]

@@ -38,6 +38,7 @@ use dimos_module::{native_config, Input, Module, Output};
 use lcm_msgs::geometry_msgs::{PoseStamped, Twist, Vector3};
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
 use lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32, UInt8MultiArray};
+use lcm_msgs::tf2_msgs::TFMessage;
 use m20_ecan::tap::{TapRecord, TapSocket};
 use m20_ecan::Direction;
 use tokio::sync::watch;
@@ -139,6 +140,9 @@ pub struct M20Controller {
     /// a file of the M20's USD by uri (hardware.usda or a mesh it references), as a HardwareModule is asked
     #[input(decode = std_msgs::String::decode, handler = on_hardware_file_request)]
     hardware_file_request: Input<std_msgs::String>,
+    /// a viewer's: `*.usd` gets hardware.usda, a file it references that file, on file_info (UrdfManager's protocol)
+    #[input(decode = std_msgs::String::decode, handler = on_render_file_request)]
+    render_file_request: Input<std_msgs::String>,
 
     #[output(encode = JointState::encode)]
     joint_state: Output<JointState>,
@@ -174,6 +178,12 @@ pub struct M20Controller {
     /// the requested file whole (empty for one not provided), and hardware.usda once at start
     #[output(encode = crate::hardware_files::encode)]
     hardware_file_response: Output<crate::hardware_files::File>,
+    /// render_file_request's replies, named as asked
+    #[output(encode = crate::hardware_files::encode)]
+    file_info: Output<crate::hardware_files::File>,
+    /// each link of the USD on its parent link at every joint state (base_link -> fl_hipx -> ... -> fl_wheel)
+    #[output(encode = TFMessage::encode)]
+    tf: Output<TFMessage>,
     /// policy, [led]: basic_server's /LED/STATUS for the m20_ctrlmcu module (6 bytes per entry), on change
     #[output(encode = UInt8MultiArray::encode)]
     led_status: Output<UInt8MultiArray>,
@@ -300,6 +310,28 @@ fn forward<T: Clone + Send + Sync + 'static>(
     });
 }
 
+/// Each joint state the channel holds as the USD's links on tf, as often as the output keeps up (newest wins).
+fn forward_links(
+    links: crate::links::Links,
+    mut latest: watch::Receiver<Option<JointState>>,
+    output: Output<TFMessage>,
+) {
+    tokio::spawn(async move {
+        while latest.changed().await.is_ok() {
+            let state = latest.borrow_and_update().clone();
+            let Some(state) = state else { continue };
+            match links.tf(&state) {
+                Ok(message) => {
+                    if let Err(error) = output.publish(&message).await {
+                        warn!(%error, stream = "tf", "cannot publish");
+                    }
+                }
+                Err(error) => warn!(%error, "cannot pose the links at this joint state"),
+            }
+        }
+    });
+}
+
 /// The latest message per output, handed to the publishing tasks.
 struct Latest {
     joint_state: watch::Sender<Option<JointState>>,
@@ -368,6 +400,17 @@ impl M20Controller {
         );
         let (status, status_rx) = watch::channel(None::<Status>);
         forward(joint_state_rx, self.joint_state.clone(), "joint_state");
+        let usd = crate::hardware_files::reply(
+            std::path::Path::new(&config.hardware_dir),
+            crate::hardware_files::HARDWARE_USD,
+            0.0,
+        );
+        match crate::links::Links::from_usd(&String::from_utf8_lossy(&usd.data)) {
+            Ok(links) => forward_links(links, joint_state.subscribe(), self.tf.clone()),
+            Err(error) => {
+                warn!(%error, hardware_dir = %config.hardware_dir, "no links on tf: cannot read the USD")
+            }
+        }
         forward(
             joint_command_rx,
             self.joint_command.clone(),
@@ -613,6 +656,19 @@ impl M20Controller {
 
     async fn on_hardware_file_request(&mut self, msg: std_msgs::String) {
         self.provide_hardware_file(&msg.data).await;
+    }
+
+    async fn on_render_file_request(&mut self, msg: std_msgs::String) {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        let dir = std::path::Path::new(&self.config.hardware_dir);
+        let Some(file) = crate::hardware_files::render_reply(dir, &msg.data, ts) else {
+            return;
+        };
+        if let Err(error) = self.file_info.publish(&file).await {
+            warn!(%error, uri = %msg.data, "cannot publish file_info");
+        }
     }
 
     async fn provide_hardware_file(&self, uri: &str) {

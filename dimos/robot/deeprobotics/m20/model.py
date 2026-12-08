@@ -47,7 +47,7 @@ M20_SDK_SOURCE = SparseDescriptionSource(
 )
 M20_MJCF = M20_SDK_SOURCE / _MJCF_DIR / "mjcf" / "M20.xml"
 M20_POLICY = M20_SDK_SOURCE / _SDK / "policy" / "policy.onnx"
-# The vendor SDK's standing pose (front knees fold back, hind forward), wheels too: the body filter needs every movable joint.
+# The vendor SDK's standing pose (front knees fold back, hind forward), wheels too: dimSLAM's body mask needs every movable joint.
 STAND_JOINT_POSITIONS = {
     **{f"{leg}_hipx_joint": 0.0 for leg in ("fl", "fr", "hl", "hr")},
     **{f"{leg}_hipy_joint": -0.3 for leg in ("fl", "fr")},
@@ -56,12 +56,8 @@ STAND_JOINT_POSITIONS = {
     **{f"{leg}_knee_joint": -0.6 for leg in ("hl", "hr")},
     **{f"{leg}_wheel_joint": 0.0 for leg in ("fl", "fr", "hl", "hr")},
 }
-# Placeholder for the body filter: rl_deploy's wheel clamp on every joint, as the MJCF has no limits and RoboPlan needs one.
-JOINT_VELOCITY_LIMIT_RAD_S = 79.3
-# The URDF the real robot and the sim show, derived from the same MJCF the sim steps.
-M20_MODEL = mjcf_to_urdf(mujoco.MjSpec.from_file(str(M20_MJCF))).with_joint_velocity_limits(
-    dict.fromkeys(STAND_JOINT_POSITIONS, JOINT_VELOCITY_LIMIT_RAD_S)
-)
+# The URDF the sim's viewers show, derived from the MJCF it steps (the real robot's controller serves the USD).
+M20_MODEL = mjcf_to_urdf(mujoco.MjSpec.from_file(str(M20_MJCF)))
 
 # The M20's USD as its hardware provides it (the controller serves the same files from its binary).
 M20_USD_DIR = Path(__file__).parent / "assets"
@@ -76,7 +72,7 @@ class M20StandingJointStateConfig(ModuleConfig):
 
 
 class M20StandingJointState(Module):
-    """Publishes the standing pose as the joint state, and the M20's USD as the controller does when it is the joint source."""
+    """The standing pose as the joint state and the M20's USD, as the controller does, but no links on tf (legs at rest)."""
 
     config: M20StandingJointStateConfig
 
@@ -85,6 +81,9 @@ class M20StandingJointState(Module):
     hardware_file_request: In[String]
     # the requested file whole (empty for one not provided), and hardware.usda once at start
     hardware_file_response: Out[File]
+    # a viewer's, as the controller answers it: "*.usd" gets hardware.usda, a file it references that file, on file_info
+    render_file_request: In[String]
+    file_info: Out[File]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -95,6 +94,7 @@ class M20StandingJointState(Module):
     def start(self) -> None:
         super().start()
         self.register_disposable(Disposable(self.hardware_file_request.subscribe(self._provide)))
+        self.register_disposable(Disposable(self.render_file_request.subscribe(self._render)))
         self._provide(String("hardware.usda"))
         self._stop_event.clear()
         self._thread = threading.Thread(
@@ -105,6 +105,13 @@ class M20StandingJointState(Module):
     def _provide(self, request: String) -> None:
         path = M20_USD_FILES.get(request.data)
         self.hardware_file_response.publish(File(request.data, path.read_bytes() if path else b""))
+
+    def _render(self, request: String) -> None:
+        name = request.data
+        path = M20_USD_FILES.get("hardware.usda" if name.endswith((".usd", ".usda")) else name)
+        # another module's file: it answers, this stays silent
+        if path is not None:
+            self.file_info.publish(File(name, path.read_bytes()))
 
     def _publish(self) -> None:
         while not self._stop_event.is_set():

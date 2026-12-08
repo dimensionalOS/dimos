@@ -65,6 +65,7 @@ from dimos.msgs.std_msgs.Float32 import Float32
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.std_msgs.UInt32 import UInt32
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.spec import cancel_goal
 from dimos.robot.deeprobotics.m20.basic_server import (
     CHARGE_CHARGING,
@@ -242,6 +243,8 @@ class M20ControllerApi(CompositeResource):
     charge_manager_config: In[String]
     # a file of the M20's USD by uri (hardware.usda or a mesh it references)
     hardware_file_request: In[String]
+    # a viewer's (UrdfManager's protocol): "*.usd" gets hardware.usda, a file it references that file, on file_info
+    render_file_request: In[String]
     joint_state: Out[JointState]
     joint_command: Out[JointState]
     battery: Out[BatteryState]
@@ -258,6 +261,10 @@ class M20ControllerApi(CompositeResource):
     hardware_estop: Out[Bool]
     # the requested file whole (empty for one not provided), and hardware.usda once at start
     hardware_file_response: Out[File]
+    # render_file_request's replies, named as asked
+    file_info: Out[File]
+    # each link of the USD on its parent link at every joint state (base_link -> fl_hipx -> ... -> fl_wheel)
+    tf: Out[TFMessage]
     # basic_server's /LED/STATUS (its LED thread's rules) for the m20_ctrlmcu module: 6 bytes per entry, on change
     led_status: Out[UInt8MultiArray]
     # nav goal cancels around docking (M20Connection's)

@@ -185,6 +185,19 @@ def test_both_lidars_publish_raw_sweeps_onto_one_stream(joints: str) -> None:
     assert not any(name.startswith(("front_lidar", "rear_lidar")) for name, _ in streams)
 
 
+@pytest.mark.parametrize("joints", ["standing", "controller", "service"])
+def test_the_joint_source_serves_viewers_the_usd_with_no_urdf(joints: str) -> None:
+    blueprint = _solid(M20Joints=joints)
+    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
+    assert "urdfmanager" not in atoms
+    servers = [
+        atom.name
+        for atom in blueprint.active_blueprints
+        if {"render_file_request", "file_info"} <= {stream.name for stream in atom.streams}
+    ]
+    assert len(servers) == 1, servers
+
+
 def test_each_airys_power_cycle_reaches_the_ctrlmcu_on_aos() -> None:
     blueprint = _solid()
     atoms = {atom.name: atom for atom in blueprint.active_blueprints}
