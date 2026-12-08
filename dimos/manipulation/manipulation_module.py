@@ -1105,12 +1105,15 @@ class ManipulationModule(Module):
         )
 
     def _hand_links(self, tip: str) -> list[str]:
-        """The links past the last joint of the group with this tip: its hand."""
+        """The links past the last group joint above this tip: the group's hand."""
         assert self._world_monitor is not None
         joints = self._world_monitor.get_prepared_model().description.joints
+        above = {j.child_link: j for j in joints}
         for group in self._world_monitor.planning_groups.list():
-            last = next((j for j in joints if j.name == group.joint_names[-1]), None)
-            if group.tip_link != tip or last is None:
+            last = above.get(tip) if group.tip_link == tip else None
+            while last is not None and last.name not in group.joint_names:
+                last = above.get(last.parent_link)
+            if last is None:
                 continue
             links = [last.child_link]
             for parent in links:

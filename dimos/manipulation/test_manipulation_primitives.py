@@ -15,6 +15,7 @@
 """Behavior tests for the primitive manipulation RPCs and skill adapter."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, call
 
@@ -191,6 +192,9 @@ def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factor
 def test_attach_at_a_group_tip_allows_that_groups_hand(module_factory) -> None:
     module = module_factory()
     model = make_xarm7_model_config(add_gripper=True)
+    model.planning_groups = [
+        replace(group, joint_names=group.joint_names[::-1]) for group in model.planning_groups
+    ]
     _set_groups(module, model)
     module._world_monitor.get_prepared_model.return_value = prepare_robot_model(model)
 

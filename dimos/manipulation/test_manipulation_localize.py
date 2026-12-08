@@ -504,6 +504,10 @@ def test_the_cut_reaches_a_tilted_surface_under_the_object(localizer, mocker):
 
     assert centre[2] - size[2] / 2.0 == pytest.approx(-0.004)
 
+    centre, size = localizer._object_box(localizer._objects["b1"][1], 0.0, 0.01)
+
+    assert centre[2] - size[2] / 2.0 == pytest.approx(0.014)
+
 
 def test_ignore_object_cuts_one_box_round_the_target(localizer, mocker):
     _block_on_table(localizer, mocker)

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
@@ -485,18 +486,20 @@ class ManipulationLocalize(PerceptionLocalize):
         high = points.max(axis=0).astype(np.float64) + margin
         # The surface it stands on: of those under it, the highest below its top.
         if under := self._surfaces_under(low, high):
-            low[2] = min(low[2], max(under))
+            low[2] = min(low[2], max(_height_under(s, low, high) for s in under))
             if above_surface > 0.0:
-                low[2] = min(max(under) + above_surface, high[2])
+                top = max(_height_under(s, low, high, max) for s in under)
+                low[2] = min(top + above_surface, high[2])
         return (low + high) / 2.0, [float(v) for v in high - low]
 
-    def _surfaces_under(self, low: NDArray[np.float64], high: NDArray[np.float64]) -> list[float]:
+    def _surfaces_under(
+        self, low: NDArray[np.float64], high: NDArray[np.float64]
+    ) -> list[dict[str, Any]]:
         middle = (low + high) / 2.0
         return [
-            height
+            surface
             for surface in self._surfaces.values()
-            if _over_outline(surface, middle)
-            and (height := _height_under(surface, low, high)) <= high[2]
+            if _over_outline(surface, middle) and _height_under(surface, low, high) <= high[2]
         ]
 
     def _line_of_sight(self) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
@@ -628,12 +631,15 @@ def surface_boxes(
 
 
 def _height_under(
-    surface: dict[str, Any], low: NDArray[np.float64], high: NDArray[np.float64]
+    surface: dict[str, Any],
+    low: NDArray[np.float64],
+    high: NDArray[np.float64],
+    corner: Callable[..., float] = min,
 ) -> float:
-    """A surface's height under a box, at its lowest corner: a tilted surface is not
-    at its ``height`` everywhere."""
+    """A surface's height under a box, at its lowest corner or with ``max`` its highest:
+    a tilted surface is not at its ``height`` everywhere."""
     a, b, c, d = (float(v) for v in surface["coefficients"])
-    return min(
+    return corner(
         -(a * float(x) + b * float(y) + d) / c for x in (low[0], high[0]) for y in (low[1], high[1])
     )
 
