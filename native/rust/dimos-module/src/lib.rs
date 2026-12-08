@@ -39,7 +39,7 @@ pub use workers::worker_pool;
 pub use zenoh::ZenohTransport;
 
 pub use nalgebra;
-// The launch line a module trait reads, as `Module::trait_runtimes` takes it.
+// The launch line a module trait reads, as `ModuleTrait::from_launch` takes it.
 pub use serde_json;
 
 // Re-export LcmOptions so callers don't need to depend on dimos-lcm directly.

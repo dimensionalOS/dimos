@@ -31,7 +31,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 use tracing::{debug, warn};
 
-use crate::module::Route;
+use crate::module::{Builder, ModuleTrait, Route, TraitRuntime};
 use crate::time::now_secs;
 
 /// How many seconds of history each edge keeps.
@@ -52,6 +52,28 @@ pub(crate) struct TfDecl {
     pub(crate) edges: Vec<(String, String)>,
     /// The module opted out: its tf publishes any edge and looks up any frame.
     pub(crate) skip_tf_checks: bool,
+}
+
+/// Python's `TfModule`: its launch's `tf` section declares the module's frames and edges.
+pub const TF_TRAIT: ModuleTrait = ModuleTrait {
+    name: "tf",
+    from_launch: tf_launch,
+};
+
+fn tf_launch(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let tf = launch
+        .get("tf")
+        .ok_or_else(|| invalid("a tf module's launch has no 'tf' section".to_string()))?;
+    let decl: TfDecl = serde_json::from_value(tf.clone())
+        .map_err(|e| invalid(format!("bad 'tf' section: {e}")))?;
+    Ok(Box::new(decl))
+}
+
+impl TraitRuntime for TfDecl {
+    fn prepare(&mut self, builder: &mut Builder) {
+        builder.tf_decl = Some(std::mem::take(self));
+    }
 }
 
 /// Frame ids by role, local and global together, like Python's `self.frame`: `frames["body"]`.

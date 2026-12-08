@@ -321,28 +321,16 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
             ));
         }
     }
-    let trait_variants = traits.iter().map(|t| match t.to_string().as_str() {
-        "tf" => quote!(::dimos_module::ModuleTrait::Tf),
-        _ => quote!(::dimos_module::ModuleTrait::Hardware),
+    // Each trait is defined by the crate that provides it; dimos-module only runs them.
+    let trait_consts = traits.iter().map(|t| match t.to_string().as_str() {
+        "tf" => quote!(::dimos_module::tf::TF_TRAIT),
+        _ => quote!(::dimos_hardware_loader::HARDWARE_TRAIT),
     });
     let tf_impl =
         has_trait("tf").then(|| quote!(impl ::dimos_module::TfModule for #struct_name {}));
-    // A hardware module's runtime (static tf, files) lives in dimos-hardware-loader, which the module's crate depends on.
+    // A hardware module's crate depends on dimos-hardware-loader, which runs its static tf and files.
     let hardware_impl = has_trait("hardware")
         .then(|| quote!(impl ::dimos_hardware_loader::HardwareModule for #struct_name {}));
-    let trait_runtimes_impl = has_trait("hardware").then(|| {
-        quote! {
-            fn trait_runtimes(
-                launch: &::dimos_module::serde_json::Value,
-            ) -> ::std::io::Result<
-                ::std::vec::Vec<::std::boxed::Box<dyn ::dimos_module::TraitRuntime>>,
-            > {
-                ::std::result::Result::Ok(::std::vec![
-                    <Self as ::dimos_hardware_loader::HardwareModule>::hardware_runtime(launch)?,
-                ])
-            }
-        }
-    });
 
     let config_type: Type = classified
         .iter()
@@ -438,9 +426,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl ::dimos_module::Module for #struct_name {
             type Config = #config_type;
 
-            const TRAITS: &'static [::dimos_module::ModuleTrait] = &[#(#trait_variants),*];
-
-            #trait_runtimes_impl
+            const TRAITS: &'static [::dimos_module::ModuleTrait] = &[#(#trait_consts),*];
 
             fn build(
                 builder: &mut ::dimos_module::Builder,

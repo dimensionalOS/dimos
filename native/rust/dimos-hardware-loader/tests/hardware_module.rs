@@ -307,5 +307,7 @@ async fn a_fetcher_started_later_is_answered_its_one_ask() {
 fn a_hardware_launch_without_its_section_is_refused() {
     let mut json = launch(&[]);
     json.as_object_mut().unwrap().remove("hardware");
-    assert!(Camera::trait_runtimes(&json).is_err());
+    assert!(Camera::TRAITS
+        .iter()
+        .any(|t| (t.from_launch)(&json).is_err()));
 }

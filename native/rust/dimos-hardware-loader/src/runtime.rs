@@ -28,7 +28,7 @@ use tracing::{error, warn};
 
 use dimos_module::tf::{Tf, Transform};
 use dimos_module::time;
-use dimos_module::{Builder, Input, Output, TfModule, TraitRuntime, TraitStart};
+use dimos_module::{Builder, Input, ModuleTrait, Output, TfModule, TraitRuntime, TraitStart};
 
 use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
 use crate::{Hardware, HardwareFiles, HardwareUsd, TfEdge};
@@ -49,12 +49,13 @@ struct HardwareLaunch {
 }
 
 /// A module whose Python wrapper is a `HardwareModule`: besides its own work it publishes its USD's static tf and serves its files, from the launch's `hardware` section.
-pub trait HardwareModule: TfModule {
-    /// The hardware work, read from the launch before anything starts.
-    fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
-        hardware_runtime(launch)
-    }
-}
+pub trait HardwareModule: TfModule {}
+
+/// Python's `HardwareModule`, as `#[module(traits(tf, hardware))]` names it.
+pub const HARDWARE_TRAIT: ModuleTrait = ModuleTrait {
+    name: "hardware",
+    from_launch: hardware_runtime,
+};
 
 fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
