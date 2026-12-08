@@ -171,7 +171,7 @@ fn config() -> Config {
         "gripper_closed_rad": 0.85,
         "read_hz": 200.0,
         "gripper_read_hz": 100.0,
-        "reading_max_age_s": NEVER_S,
+        "stale_after_readings": u32::MAX,
         "jump_limit_s": 0.1,
         "max_joint_speed": 3.0,
         "velocity_hold_s": 0.2,

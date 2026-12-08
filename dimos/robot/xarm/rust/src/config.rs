@@ -39,9 +39,9 @@ pub struct Config {
     /// How often the gripper is read (at most read_hz).
     #[validate(range(exclusive_min = 0.0))]
     pub gripper_read_hz: f64,
-    /// Joint targets are refused once the latest joint reading is older than this.
-    #[validate(range(exclusive_min = 0.0))]
-    pub reading_max_age_s: f64,
+    /// Joint targets are refused once this many readings in a row are missed.
+    #[validate(range(min = 1))]
+    pub stale_after_readings: u32,
     /// The gripper's drive_joint angle when closed (rad), from the USD's joint limit.
     #[validate(range(exclusive_min = 0.0))]
     pub gripper_closed_rad: f64,

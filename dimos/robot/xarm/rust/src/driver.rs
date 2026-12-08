@@ -275,10 +275,10 @@ impl Driver {
     fn position(&mut self, targets: &[Option<f64>], gripper: Option<f64>) -> Result<(), ArmError> {
         if targets.iter().any(Option::is_some) {
             let age = self.measured_at.elapsed().as_secs_f64();
-            if age > self.config.reading_max_age_s {
+            let max_age = f64::from(self.config.stale_after_readings) / self.config.read_hz;
+            if age > max_age {
                 return Err(ArmError::Refused(format!(
-                    "the joints were last read {age:.2} s ago; joint targets need a reading at most {} s old",
-                    self.config.reading_max_age_s
+                    "the joints were last read {age:.2} s ago; joint targets need a reading at most {max_age} s old"
                 )));
             }
             // A joint left out stays where it is.

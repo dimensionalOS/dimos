@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+from functools import cache
 from pathlib import Path
+from typing import ClassVar
 
 from pydantic import Field, model_validator
 from typing_extensions import Self
@@ -27,6 +29,7 @@ from dimos.hardware.hardware_module import HardwareModuleConfig, native_hardware
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.robot.assets.model import UsdModel
+from dimos.robot.manipulators.xarm.config import XArmType, xarm_model
 
 _ASSETS = Path(__file__).parent / "assets"
 
@@ -37,6 +40,8 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     stdin_config: bool = True
     # The frame the joint names sit beside: joint1 is named beside link_base's frame id.
     tf_frames_local: dict[str, str] = Field(default_factory=lambda: {"link_base": "xarm/link_base"})
+    # Which arm: its URDF gives the joints' speed limits.
+    arm: ClassVar[XArmType]
     # The arm's controller.
     ip: str
     # How long to wait for the controller to accept the connection; raise it on a slow link.
@@ -49,19 +54,19 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     read_hz: float = 100.0
     # How often the gripper is read; each read costs one request on the arm's link.
     gripper_read_hz: float = 10.0
-    # Joint targets are refused once the latest joint reading is older than this: ten missed readings.
-    reading_max_age_s: float = 0.1
+    # Joint targets are refused once this many readings in a row are missed.
+    stale_after_readings: int = 10
     # The gripper's drive_joint angle when closed (rad); None reads it from the USD's joint limit.
     gripper_closed_rad: float | None = None
     # How far a joint target may be from where the joint is, in seconds at max_joint_speed.
     jump_limit_s: float = 0.1
-    # The arm joints' top speed (rad/s): every arm joint's velocity limit in UFACTORY's URDF; lower it to tighten the jump check.
-    max_joint_speed: float = 3.14
+    # The arm joints' top speed (rad/s); None reads the slowest arm joint's limit from UFACTORY's URDF. Lower it to tighten the jump check.
+    max_joint_speed: float | None = None
     # How long the arm keeps a joint speed without a newer one before it stops by itself.
     velocity_hold_s: float = 0.2
 
     @model_validator(mode="after")
-    def _gripper_from_usd(self) -> Self:
+    def _limits_from_models(self) -> Self:
         if self.gripper_closed_rad is None:
             drive = next((j for j in self.usd.joints if j.name == "drive_joint"), None)
             if drive is None or drive.upper is None:
@@ -69,15 +74,26 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
                     "the xArm USD has no drive_joint with an upper limit to close the gripper to"
                 )
             self.gripper_closed_rad = drive.upper
+        if self.max_joint_speed is None:
+            self.max_joint_speed = _arm_joint_speed(self.arm)
         return self
 
 
+@cache
+def _arm_joint_speed(arm: XArmType) -> float:
+    """The slowest arm joint's velocity limit (rad/s) in UFACTORY's URDF."""
+    loaded = xarm_model(arm).load()
+    return min(j.velocity for j in loaded.joints if j.name.startswith("joint") and j.velocity)
+
+
 class XArm6Config(XArmConfig):
+    arm: ClassVar[XArmType] = "xarm6"
     executable: str = "result/bin/xarm6_native"
     usd: UsdModel = UsdModel.from_file(_ASSETS / "xarm6.usda")
 
 
 class XArm7Config(XArmConfig):
+    arm: ClassVar[XArmType] = "xarm7"
     executable: str = "result/bin/xarm7_native"
     usd: UsdModel = UsdModel.from_file(_ASSETS / "xarm7.usda")
 
