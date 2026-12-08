@@ -369,6 +369,11 @@ drone = [
     "pymavlink"
 ]
 
+# Luxonis OAK cameras (dimos/hardware/sensors/camera/oak/).
+oak = [
+    "depthai>=3.11,<4",
+]
+
 dds = [
     "cyclonedds>=11.1.0",
 ]
@@ -404,7 +409,7 @@ scene = [
 ]
 
 all = [
-    "dimos[apriltag,cuda,drone,manipulation,misc,scene,unitree,webrtc]",
+    "dimos[apriltag,cuda,drone,manipulation,misc,oak,scene,unitree,webrtc]",
 ]
 
 [dependency-groups]
@@ -788,6 +793,8 @@ module = [
     "cel_expr_python.*",
     "cyclonedds",
     "cyclonedds.*",
+    "depthai",
+    "depthai.*",
     "lz4",
     "lz4.*",
     "dimos_mls_planner",
