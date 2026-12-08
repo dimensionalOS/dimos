@@ -49,6 +49,7 @@ from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.json import JsonCodec
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.codecs.lz4 import Lz4Codec
+from dimos.memory.errors import InvalidDatasetError
 from dimos.memory.notifier.subject import SubjectNotifier
 from dimos.memory.observationstore.base import ObservationStore, ObservationStoreConfig
 from dimos.memory.store.base import Store, StoreConfig
@@ -229,7 +230,7 @@ def _slug(topic: str) -> str:
     return topic.removeprefix("rt/").strip("/").replace("/", "_")
 
 
-class InvalidMcapError(Exception):
+class InvalidMcapError(InvalidDatasetError):
     """The file exists and cannot be opened as an mcap store."""
 
 
@@ -238,6 +239,10 @@ def read_summary(path: str) -> tuple[Summary, Statistics]:
     from mcap.reader import FOOTER_SIZE, make_reader  # optional mcap dependency
     from mcap.writer import MCAP0_MAGIC
 
+    recover = (
+        "rebuild it with the mcap CLI (https://mcap.dev/guides/cli):\n"
+        f"mcap recover {path} -o recovered.mcap"
+    )
     magic_size = len(MCAP0_MAGIC)
     with open(path, "rb") as f:
         size = f.seek(0, os.SEEK_END)
@@ -254,11 +259,14 @@ def read_summary(path: str) -> tuple[Summary, Statistics]:
         if not closed:
             raise InvalidMcapError(
                 f"{path} has no index: it is still being recorded, or its recorder was killed "
-                "before closing it. If the recorder is gone, rebuild the index with:\n"
-                f"mcap recover {path} -o recovered.mcap"
+                f"before closing it. If the recorder is gone, {recover}"
             )
         f.seek(0)
-        summary = make_reader(f).get_summary()
+        try:
+            summary = make_reader(f).get_summary()
+        # Damaged records fail as mcap errors, bad strings, bad lengths and bad seeks
+        except Exception as exc:
+            raise InvalidMcapError(f"{path} has a damaged index. To repair it, {recover}") from exc
     if summary is None or summary.statistics is None:
         raise InvalidMcapError(
             f"{path} was written without an index (no summary section or no statistics)"

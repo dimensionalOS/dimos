@@ -70,18 +70,12 @@ def main(
 ) -> None:
     """Print per-stream counts, time ranges, and payload sizes for a recorded dataset."""
     from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
-    from dimos.memory.registry import InvalidRecordingError
-    from dimos.memory.store.mcap import InvalidMcapError
+    from dimos.memory.errors import InvalidDatasetError
 
     try:
         path = resolve_dataset(dataset)
         store = open_store(path, read_only=True)
-    except (
-        FileNotFoundError,
-        AmbiguousDatasetError,
-        InvalidRecordingError,
-        InvalidMcapError,
-    ) as exc:
+    except (FileNotFoundError, AmbiguousDatasetError, InvalidDatasetError) as exc:
         raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
 
     from rich.console import Console
