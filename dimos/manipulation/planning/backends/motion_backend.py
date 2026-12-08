@@ -37,11 +37,12 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 class MotionBackend(Protocol):
     """Plan arm motion for one robot among obstacles and return timed joint trajectories.
 
-    Joint positions are radians, or metres for sliding joints; poses are in the
-    world frame. A plan's status says how planning went, and a failed plan has an
-    empty trajectory: no path is NO_SOLUTION, TIMEOUT or COLLISION_AT_START/GOAL,
-    a bad request is INVALID_START/GOAL, and a goal kind this backend cannot plan
-    is UNSUPPORTED.
+    Joint positions are radians, or metres for sliding joints. Poses are in the
+    world frame the backend is built with: link poses carry it, and a pose target
+    in another frame is a bad request. A plan's status says how planning went,
+    and a failed plan has an empty trajectory: no path is NO_SOLUTION, TIMEOUT or
+    COLLISION_AT_START/GOAL, a bad request is INVALID_START/GOAL, and a goal kind
+    this backend cannot plan is UNSUPPORTED.
     """
 
     @abstractmethod
@@ -112,6 +113,8 @@ class MotionBackend(Protocol):
     ) -> IKResult:
         """Find joint positions that put each targeted group's tip at its pose.
 
+        A pose target outside the world frame comes back as NO_SOLUTION.
+
         Args:
             selection: Groups that may move; those without a target help the others.
             seed: The selection's joints in selection order, to start the search from.
@@ -176,3 +179,18 @@ class MotionBackend(Protocol):
             speed_scale: Fraction of each joint's top speed and acceleration, in (0, 1].
             check_collision: Refuse paths where the robot touches itself or an obstacle.
         """
+
+
+def find_wrong_frame(
+    world_frame: str,
+    targets: Mapping[PlanningGroupID, PoseStamped] | Mapping[PlanningGroupID, CartesianTarget],
+) -> str | None:
+    """Describe the first pose target that is not in world_frame; None when all are."""
+    for group_id, target in targets.items():
+        for pose in [target] if isinstance(target, PoseStamped) else target:
+            if isinstance(pose, PoseStamped) and pose.frame_id != world_frame:
+                return (
+                    f"Target for {group_id} is in frame {pose.frame_id!r}, "
+                    f"not the world frame {world_frame!r}"
+                )
+    return None

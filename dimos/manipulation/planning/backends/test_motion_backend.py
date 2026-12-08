@@ -59,15 +59,17 @@ _URDF = """
 """
 _JOINTS = ["joint1", "joint2"]
 _TIP = "tool0"
+# Not "world", so a backend that ignores its world frame fails.
+_WORLD = "map"
 
 
 def _mock_without_cartesian() -> MockMotionBackend:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend(_WORLD)
     backend.supports_cartesian = False
     return backend
 
 
-BACKENDS = [pytest.param(MockMotionBackend, id="mock")]
+BACKENDS = [pytest.param(lambda: MockMotionBackend(_WORLD), id="mock")]
 BACKENDS_WITHOUT_CARTESIAN = [pytest.param(_mock_without_cartesian, id="mock-no-cartesian")]
 
 
@@ -107,7 +109,7 @@ def _box(name: str, x: float, size: float = 0.2) -> Obstacle:
     return Obstacle(
         name=name,
         obstacle_type=ObstacleType.BOX,
-        pose=PoseStamped(frame_id="world", position=[x, 0.0, 0.0], orientation=[0, 0, 0, 1]),
+        pose=PoseStamped(frame_id=_WORLD, position=[x, 0.0, 0.0], orientation=[0, 0, 0, 1]),
         dimensions=(size, size, size),
     )
 
@@ -152,6 +154,27 @@ def test_ik_answer_puts_the_tip_on_the_target(
     assert reached.position.distance(target.position) == pytest.approx(0.0, abs=2e-3)
     # joint2 turns the tip in place, so position alone would accept the wrong joint2.
     assert reached.orientation.angle_to(target.orientation) == pytest.approx(0.0, abs=2e-2)
+
+
+def test_link_pose_is_in_the_world_frame(backend: MotionBackend) -> None:
+    assert backend.get_link_pose(_TIP).frame_id == _WORLD
+    assert backend.get_link_pose(_TIP, _state(0.4, 0.6)).frame_id == _WORLD
+
+
+def test_pose_target_outside_the_world_frame_is_refused(
+    backend: MotionBackend, selection: PlanningGroupSelection
+) -> None:
+    start = _state(0.0, 0.0)
+    target = backend.get_link_pose(_TIP, _state(0.4, 0.6))
+    target.frame_id = "odom"
+
+    assert not backend.solve_ik(selection, start, {"arm": target}).is_success()
+    plan = backend.plan_to_poses(selection, start, {"arm": target})
+    assert plan.status is PlanningStatus.INVALID_GOAL
+    assert plan.trajectory.points == []
+    plan = backend.plan_cartesian(selection, start, {"arm": [target]}, CartesianPathConfig())
+    assert plan.status is PlanningStatus.INVALID_GOAL
+    assert plan.trajectory.points == []
 
 
 def test_obstacles_are_kept_one_per_name(backend: MotionBackend) -> None:
