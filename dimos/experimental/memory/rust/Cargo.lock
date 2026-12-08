@@ -566,6 +566,7 @@ name = "dimos-memory-recorder"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "crc32fast",
  "crossbeam-channel",
  "crossbeam-utils",
  "dimos-module",
@@ -573,6 +574,7 @@ dependencies = [
  "mcap",
  "rayon",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
