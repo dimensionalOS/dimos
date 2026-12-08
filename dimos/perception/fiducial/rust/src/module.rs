@@ -16,7 +16,8 @@
 //!
 //! Frames come from `image` (raw) or `video` (H.264, every packet decoded in order on its own
 //! thread). A detect thread takes the newest frame, so one that falls behind drops stale frames
-//! instead of queueing them. Frames pass at most `max_rate_hz` by their capture stamps.
+//! instead of queueing them. Frames pass at `search_rate_hz` by their capture stamps until a tag is
+//! seen, then at `track_rate_hz` with a window around the tags searched (see [`crate::tracking`]).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
@@ -39,6 +40,7 @@ use tracing::{info, warn};
 use crate::camera::intrinsics;
 use crate::detect::{Observation, Rejected, Settings, TagDetector};
 use crate::frames::{from_image, Gray, VideoDecoder};
+use crate::tracking::{Region, Tracker};
 
 const STATS_EVERY: Duration = Duration::from_secs(10);
 const THROTTLE: Duration = Duration::from_secs(5);
@@ -51,9 +53,12 @@ pub struct Config {
     /// Side of the tags' black square, meters.
     #[validate(range(exclusive_min = 0.0))]
     tag_size_m: f64,
-    /// Frames detected per second at most, by capture time.
+    /// Frames searched whole per second while no tag is in view, by capture time.
     #[validate(range(exclusive_min = 0.0, max = 1000.0))]
-    max_rate_hz: f64,
+    search_rate_hz: f64,
+    /// Frames detected per second while tags are tracked, by capture time.
+    #[validate(range(exclusive_min = 0.0, max = 1000.0))]
+    track_rate_hz: f64,
     /// The quad search runs on the frame shrunk by this factor.
     #[validate(range(min = 1, max = 8))]
     decimation: i64,
@@ -134,10 +139,9 @@ pub struct Pipeline {
     threads: Vec<JoinHandle<()>>,
 }
 
-#[derive(Default)]
 struct Shared {
     frames_received: AtomicUsize,
-    image_gate: Mutex<RateGate>,
+    tracker: Mutex<Tracker>,
     camera: Mutex<Option<Camera>>,
     dropped_packets: AtomicUsize,
 }
@@ -155,10 +159,11 @@ impl Pipeline {
         output: Output<Detection3DArray>,
         runtime: tokio::runtime::Handle,
     ) -> Self {
-        let min_interval_s = 1.0 / config.max_rate_hz;
         let shared = Arc::new(Shared {
-            image_gate: Mutex::new(RateGate::new(min_interval_s)),
-            ..Default::default()
+            frames_received: AtomicUsize::new(0),
+            tracker: Mutex::new(Tracker::new(config.search_rate_hz, config.track_rate_hz)),
+            camera: Mutex::new(None),
+            dropped_packets: AtomicUsize::new(0),
         });
         let settings = Settings {
             tag_size_m: config.tag_size_m,
@@ -178,10 +183,11 @@ impl Pipeline {
                 .name("fiducial-decode".into())
                 .spawn(move || {
                     let mut decoder = VideoDecoder::new();
-                    let mut gate = RateGate::new(min_interval_s);
                     for packet in packets {
                         match decoder.decode(&packet) {
-                            Ok(Some(frame)) if gate.pass(frame.stamp) => {
+                            Ok(Some(frame))
+                                if decode_shared.tracker.lock().unwrap().pass(frame.stamp) =>
+                            {
                                 decode_frames.send_replace(Some(Arc::new(frame)));
                                 decode_shared
                                     .frames_received
@@ -210,7 +216,7 @@ impl Pipeline {
 
     pub fn on_image(&self, msg: &Image) {
         let stamp = msg.header.stamp.sec as f64 + msg.header.stamp.nsec as f64 * 1e-9;
-        if !self.shared.image_gate.lock().unwrap().pass(stamp) {
+        if !self.shared.tracker.lock().unwrap().pass(stamp) {
             return;
         }
         match from_image(msg) {
@@ -281,6 +287,7 @@ fn same_calibration(a: &CameraInfo, b: &CameraInfo) -> bool {
 #[derive(Default)]
 struct Stats {
     frames: usize,
+    whole_frames: usize,
     tags: usize,
     rejected: Rejected,
     detect_s: f64,
@@ -318,14 +325,25 @@ fn run_detector(
             );
             continue;
         }
+        let region = shared
+            .tracker
+            .lock()
+            .unwrap()
+            .region(frame.stamp, frame.width, frame.height);
         let started = Instant::now();
-        let (observations, rejected) = match detector.detect(
-            &frame.pixels,
-            frame.width,
-            frame.height,
-            frame.width,
-            intrinsics,
-        ) {
+        let found = match region {
+            Region::Full => detector.detect(
+                &frame.pixels,
+                frame.width,
+                frame.height,
+                frame.width,
+                intrinsics,
+            ),
+            Region::Window(window) => {
+                detector.detect_window(&frame.pixels, frame.width, window, intrinsics)
+            }
+        };
+        let (observations, rejected) = match found {
             Ok(found) => found,
             Err(error) => {
                 warn_throttled!(THROTTLE, %error, "detection failed");
@@ -333,7 +351,13 @@ fn run_detector(
             }
         };
         stats.detect_s += started.elapsed().as_secs_f64();
+        shared
+            .tracker
+            .lock()
+            .unwrap()
+            .record(frame.stamp, region, &observations);
         stats.frames += 1;
+        stats.whole_frames += usize::from(region == Region::Full);
         stats.tags += observations.len();
         stats.rejected.hamming += rejected.hamming;
         stats.rejected.small += rejected.small;
@@ -352,6 +376,7 @@ fn run_detector(
             info!(
                 frames_received = shared.frames_received.swap(0, Ordering::Relaxed),
                 frames = stats.frames,
+                whole_frames = stats.whole_frames,
                 tags = stats.tags,
                 rejected = ?stats.rejected,
                 packets_dropped = shared.dropped_packets.swap(0, Ordering::Relaxed),
@@ -428,37 +453,6 @@ pub fn detections_message(
         })
         .collect();
     Detection3DArray { header, detections }
-}
-
-/// Passes a stamp at least `min_interval_s` after the last one passed, or one earlier than it (a restarted replay).
-struct RateGate {
-    min_interval_s: f64,
-    last: Option<f64>,
-}
-
-impl RateGate {
-    fn new(min_interval_s: f64) -> Self {
-        Self {
-            min_interval_s,
-            last: None,
-        }
-    }
-
-    fn pass(&mut self, stamp: f64) -> bool {
-        let pass = self
-            .last
-            .is_none_or(|last| stamp - last >= self.min_interval_s || stamp < last);
-        if pass {
-            self.last = Some(stamp);
-        }
-        pass
-    }
-}
-
-impl Default for RateGate {
-    fn default() -> Self {
-        Self::new(0.0)
-    }
 }
 
 #[cfg(test)]

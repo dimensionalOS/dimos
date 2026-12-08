@@ -59,6 +59,15 @@ pub struct Rejected {
     pub reprojection: usize,
 }
 
+/// A rectangle of a frame, pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
 pub struct TagDetector {
     detector: Detector,
     settings: Settings,
@@ -137,6 +146,39 @@ impl TagDetector {
                 reprojection_px,
                 side_px,
             });
+        }
+        Ok((observations, rejected))
+    }
+
+    /// Tags inside `window` of a row-major frame `width` pixels wide, corners in frame pixels.
+    pub fn detect_window(
+        &mut self,
+        pixels: &[u8],
+        width: usize,
+        window: Window,
+        intrinsics: &CameraIntrinsics,
+    ) -> Result<(Vec<Observation>, Rejected), String> {
+        if window.x + window.width > width {
+            return Err(format!("{window:?} is outside a frame {width} pixels wide"));
+        }
+        let shifted = CameraIntrinsics {
+            cx: intrinsics.cx - window.x as f64,
+            cy: intrinsics.cy - window.y as f64,
+            ..*intrinsics
+        };
+        let start = window.y * width + window.x;
+        let (mut observations, rejected) = self.detect(
+            pixels.get(start..).unwrap_or_default(),
+            window.width,
+            window.height,
+            width,
+            &shifted,
+        )?;
+        for tag in &mut observations {
+            for corner in &mut tag.corners_px {
+                corner[0] += window.x as f64;
+                corner[1] += window.y as f64;
+            }
         }
         Ok((observations, rejected))
     }
@@ -324,6 +366,34 @@ pub(crate) mod tests {
                 "{:?} {top_left:?}",
                 tag.corners_px
             );
+
+            // the same tag and pose from a window around it
+            let (xs, ys) = (tag.corners_px.map(|c| c[0]), tag.corners_px.map(|c| c[1]));
+            let x = xs.iter().copied().fold(f64::MAX, f64::min) as usize - 64;
+            let y = ys.iter().copied().fold(f64::MAX, f64::min) as usize - 64;
+            let window = Window {
+                x,
+                y,
+                width: xs.iter().copied().fold(0.0, f64::max) as usize + 64 - x,
+                height: ys.iter().copied().fold(0.0, f64::max) as usize + 64 - y,
+            };
+            let (windowed, _) = detector
+                .detect_window(&image, WIDTH, window, &intrinsics(&info).unwrap())
+                .unwrap();
+            assert_eq!(windowed.len(), 1, "{}", info.distortion_model);
+            assert_eq!(windowed[0].id, 7);
+            for (a, b) in windowed[0].corners_px.iter().zip(&tag.corners_px) {
+                assert!(
+                    distance(*a, *b) < 0.05,
+                    "{:?} {:?}",
+                    windowed[0].corners_px,
+                    tag.corners_px
+                );
+            }
+            let shift = (windowed[0].camera_from_tag.translation.vector
+                - tag.camera_from_tag.translation.vector)
+                .norm();
+            assert!(shift < 0.001, "{}: {shift} m", info.distortion_model);
         }
     }
 }

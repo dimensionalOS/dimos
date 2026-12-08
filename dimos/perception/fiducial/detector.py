@@ -37,8 +37,10 @@ class FiducialDetectorConfig(NativeModuleConfig):
 
     # Side of the tags' black square
     tag_size_m: float = Field(gt=0.0)
-    # Frames detected per second at most, by capture time
-    max_rate_hz: float = Field(default=10.0, gt=0.0, le=1000.0)
+    # Frames searched whole per second while no tag is in view, by capture time
+    search_rate_hz: float = Field(default=2.0, gt=0.0, le=1000.0)
+    # Frames detected per second while tags are tracked, by capture time, each in a window around them
+    track_rate_hz: float = Field(default=30.0, gt=0.0, le=1000.0)
     # The quad search runs on the frame shrunk by this factor, 1 keeps full resolution
     decimation: int = Field(default=1, ge=1, le=8)
     # Threads per frame, 0 uses one per core
