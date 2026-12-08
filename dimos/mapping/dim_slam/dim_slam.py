@@ -17,7 +17,7 @@ number of odometry sources by an error-state Kalman filter, in one process."""
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -125,6 +125,7 @@ class DimSlamConfig(NativeModuleConfig):
     # A literal so bin/native-modules can read it: CI builds `default`, which needs
     # no GPU. The variant this machine needs is chosen in model_post_init.
     build_command: str | None = "nix build -L path:."
+    alternate_builds: ClassVar[tuple[str, ...]] = ("nix build -L path:.#thor",)
     stdin_config: bool = True
     extra_env: dict[str, str] = Field(default_factory=driver_env)
 

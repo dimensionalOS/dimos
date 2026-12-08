@@ -205,6 +205,8 @@ class FakeScene:
         self.geometry: dict[str, np.ndarray] = {}
         self.geometry_shapes: dict[str, object] = {}
         self.collision_settings: dict[tuple[str, str], bool] = {}
+        self.attached: dict[str, tuple[str, list[str]]] = {}
+        self.attached_at: dict[str, np.ndarray] = {}
         self.groups: dict[str, list[str]] = {}
         self.native_joint_names = self._read_joint_names(urdf)
         self.current_positions = np.zeros(len(self.native_joint_names), dtype=np.float64)
@@ -355,8 +357,23 @@ class FakeScene:
         del self.geometry[obstacle_id]
         self.geometry_shapes.pop(obstacle_id, None)
 
-    def setCollisions(self, body1: str, body2: str, enable: bool) -> None:
-        self.collision_settings[(body1, body2)] = enable
+    def setCollisions(self, *args: Any) -> None:
+        if len(args) == 2:
+            pairs, enable = args
+        else:
+            pairs, enable = [(args[0], args[1])], args[2]
+        for body1, body2 in pairs:
+            self.collision_settings[(body1, body2)] = enable
+
+    def attachObject(self, object_name: str, parent_frame: str, allowed: list[str]) -> None:
+        self._require_frame(parent_frame)
+        if object_name not in self.geometry:
+            raise RuntimeError(f"No geometry '{object_name}'")
+        self.attached[object_name] = (parent_frame, list(allowed))
+        self.attached_at[object_name] = self.current_positions.copy()
+
+    def detachObject(self, object_name: str) -> None:
+        del self.attached[object_name]
 
     def forwardKinematics(self, q: np.ndarray, frame_name: str, base_frame: str = "") -> np.ndarray:
         mat = np.eye(4)
@@ -775,6 +792,145 @@ def test_obstacle_mutation_updates_scene_and_stored_pose(
     assert world.add_obstacle(obstacle) is None
     assert world.remove_obstacle("box")
     assert world.get_obstacles() == []
+
+
+def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    for name in ("table", "held"):
+        world.add_obstacle(
+            Obstacle(
+                name=name, obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1)
+            )
+        )
+    scene = world._scene
+    assert scene.collision_settings[("held", "table")] is False
+    link = "tcp"
+
+    assert world.attach_obstacle("held", link, ["link3"])
+    assert scene.attached["held"] == (link, ["link3"])
+    assert scene.collision_settings[("held", "table")] is True
+    assert not world.attach_obstacle("held", link)
+    assert not world.attach_obstacle("missing", link)
+
+    world.add_obstacle(
+        Obstacle(name="map", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+    assert ("map", "held") not in scene.collision_settings
+    assert scene.collision_settings[("map", "table")] is False
+
+    assert world.remove_obstacle("held")
+    assert "held" not in scene.attached
+
+
+def test_attach_rejects_an_unknown_link_and_leaves_the_world_usable(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+
+    with pytest.raises(ValueError, match="no_such_link"):
+        world.attach_obstacle("held", "no_such_link")
+    with pytest.raises(ValueError, match="no_such_finger"):
+        world.attach_obstacle("held", "tcp", ["no_such_finger"])
+    assert "held" not in world._scene.attached
+    assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]
+
+
+def test_a_carried_obstacle_reports_where_the_link_has_it(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    names = list(robot_config.joint_names)
+    link = "tcp"
+    start = PoseStamped(frame_id="world", position=[0.5, 0.0, 0.0])
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=start, dimensions=(0.1,) * 3)
+    )
+
+    def x_of(obstacle_pose: PoseStamped | None) -> float:
+        assert obstacle_pose is not None
+        return float(obstacle_pose.position.x)
+
+    def scene_x() -> float:
+        with world.scratch_context() as ctx:
+            return float(np.sum(world._full_scene_q(ctx)))
+
+    world.sync_from_joint_state(JointState(name=names, position=[0.2, 0.3]))
+    before = scene_x()
+    assert world.attach_obstacle("held", link)
+    assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5)
+
+    world.sync_from_joint_state(JointState(name=names, position=[0.4, 0.5]))
+    moved = scene_x() - before
+    assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5 + moved)
+    assert x_of(world.get_obstacles()[0].pose) == pytest.approx(0.5 + moved)
+    assert not world.update_obstacle_pose("held", start)
+    assert not world.update_obstacle(world.get_obstacles()[0])
+
+    assert world.get_obstacle_pose("missing") is None
+
+
+def test_attach_places_the_obstacle_at_the_live_state(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    names = list(robot_config.joint_names)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+    scene = world._scene
+    elsewhere = JointState(name=names, position=[-0.5] * len(names))
+
+    def live_scene_q(position: list[float]) -> np.ndarray:
+        world.sync_from_joint_state(JointState(name=names, position=position))
+        world.check_edge_collision_free(elsewhere, elsewhere)
+        with world.scratch_context() as ctx:
+            live = np.asarray(world._full_scene_q(ctx), dtype=np.float64)
+            assert not np.allclose(scene.getCurrentJointPositions(), live)
+            return live
+
+    live = live_scene_q([0.2, 0.3])
+    assert world.attach_obstacle("held", "tcp")
+    np.testing.assert_allclose(scene.attached_at["held"], live)
+
+
+def test_attach_needs_a_live_joint_state(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _import_roboplan_world(fake_roboplan).RoboPlanWorld()
+    world.load_model(prepare_robot_model(robot_config))
+    world.finalize()
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+
+    with pytest.raises(RuntimeError, match="No live joint state"):
+        world.attach_obstacle("held", "tcp")
+    assert "held" not in world._scene.attached
+    assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]
 
 
 def test_octree_obstacle_reaches_the_scene_as_occupied_cells(
@@ -1986,6 +2142,30 @@ def test_cartesian_postvalidation_checks_between_waypoints(
     assert result.status == PlanningStatus.NO_SOLUTION
     assert result.path == []
     assert "collision post-validation" in result.message
+
+
+def test_cartesian_path_from_a_start_in_collision_says_how_to_back_out(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    mocker: MockerFixture,
+) -> None:
+    world = _make_world(fake_roboplan, robot_config)
+    selection = _selection(robot_config, "manipulator")
+    mocker.patch.object(FakeScene, "hasCollisions", autospec=True, return_value=True)
+    start = JointState(name=list(selection.joint_names), position=[0.0, 0.0])
+    target = {"manipulator": _relative_target(Transform(translation=Vector3(0.05, 0.0, 0.0)))}
+    planner = _planner_for(world)
+
+    result = planner.plan_cartesian_path(
+        world, selection, start, target, RoboPlanCartesianPathConfig()
+    )
+
+    assert result.status == PlanningStatus.COLLISION_AT_START
+    assert "check_collision=False" in result.message
+    unchecked = planner.plan_cartesian_path(
+        world, selection, start, target, RoboPlanCartesianPathConfig(), check_collision=False
+    )
+    assert unchecked.status == PlanningStatus.SUCCESS
 
 
 def test_native_planner_rejects_empty_path(

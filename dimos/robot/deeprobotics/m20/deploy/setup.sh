@@ -13,10 +13,6 @@ if ! systemctl cat rsdriver.service >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ -z "${DIMOS_LCM_DIR:-}" && -d /var/opt/robot/data/m20-deps/dimos-lcm ]]; then
-  export DIMOS_LCM_DIR=/var/opt/robot/data/m20-deps/dimos-lcm
-fi
-
 echo "Building the M20 DrDDS/Zenoh bridge on GOS..."
 "$bridge_dir/build.sh"
 
