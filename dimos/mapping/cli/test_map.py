@@ -14,6 +14,7 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -174,3 +175,56 @@ def test_map_exports_identify_compatible_blueprints(
     assert len(Premap.load(tmp_path / "source.map.db")) == 1
     with SqliteStore(path=tmp_path / "source_map.db", read_only=True) as store:
         assert store.list_streams() == ["map_v1_cloud"]
+
+
+@pytest.mark.parametrize("pgo_tol", ["0", "0.3"])
+def test_map_keeps_world_frame_clouds_recorded_without_poses(
+    tmp_path: Path, map_app: typer.Typer, pgo_tol: str
+) -> None:
+    source, output = tmp_path / "recording.db", tmp_path / "map.rrd"
+    # `--record` attaches no per-frame pose, yet its world-frame clouds are
+    # already registered. Only a stored pose puts a frame on the path; a
+    # placeholder pose keeps its frame out, as PGO leaves it out.
+    scans = [
+        (0.025, None),
+        (1.025, None),
+        (2.025, Transform(translation=Vector3(5.0, 0.0, 0.0))),
+        (3.025, Transform()),
+    ]
+    with SqliteStore(path=source) as store:
+        for ts, (x, pose) in enumerate(scans, start=10):
+            cloud = PointCloud2.from_numpy(
+                np.array([[x, 0.025, 0.025]]), frame_id="world", timestamp=float(ts)
+            )
+            store.stream("lidar", PointCloud2).append(cloud, ts=float(ts), pose=pose)
+
+    result = CliRunner().invoke(
+        map_app,
+        [
+            str(source),
+            "--out",
+            str(output),
+            "--pgo-tol",
+            pgo_tol,
+            "--device",
+            "CPU:0",
+            "--block-count",
+            "16",
+            "--no-gui",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+
+    def logged(entity: str, component: str) -> list[Any]:
+        chunks = RrdReader(output).stream().filter(content=entity, components=component)
+        return [row for chunk in chunks for row in chunk.to_record_batch()[component].to_pylist()]
+
+    (points,) = logged("/world/raw_map/pointcloud", "Points3D:positions")
+    np.testing.assert_allclose(
+        sorted(points),
+        [[0.025, 0.025, 0.025], [1.025, 0.025, 0.025], [2.025, 0.025, 0.025]],
+        atol=1e-6,
+    )
+    (strips,) = logged("/world/raw_map/path", "LineStrips3D:strips")
+    assert strips == [[[5.0, 0.0, 0.0]]]
