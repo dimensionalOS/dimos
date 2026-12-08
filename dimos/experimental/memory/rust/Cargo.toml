@@ -13,6 +13,7 @@ crossbeam-utils = "0.8"
 dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "64d4d3364bea1f61e1a24f92fcb44b17c8e22b06" }
 lz4_flex = "0.14.0"
 mcap = { version = "0.25.0", default-features = false, features = ["zstd"] }
+memmap2 = "0.9"
 rayon = "1"
 rusqlite = "0.40.2"
 serde = { version = "1", features = ["derive"] }
