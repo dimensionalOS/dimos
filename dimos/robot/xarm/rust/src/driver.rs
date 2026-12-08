@@ -22,9 +22,11 @@ use crate::arm::{
 };
 use crate::config::Config;
 
-/// The xArm Gripper's drive_joint: 0 rad open, 0.85 rad closed; the arm counts 850 open to 0 closed.
-const GRIPPER_CLOSED_RAD: f64 = 0.85;
+/// The xArm Gripper counts 850 open to 0 closed.
 const GRIPPER_OPEN_PULSES: f64 = 850.0;
+/// GET_VERSION's device types of the other six-joint UFACTORY arms: the Lite 6 and the 850.
+const LITE6_DEVICE_TYPE: u32 = 9;
+const UF850_DEVICE_TYPE: u32 = 12;
 
 /// The oldest firmware that reports joint speeds (get_joint_states) and takes a jog duration.
 const MIN_FIRMWARE: (u32, u32, u32) = (1, 9, 0);
@@ -54,12 +56,13 @@ pub trait Sink {
     fn reading(&mut self, reading: &Reading) -> bool;
 }
 
-pub fn gripper_rad(pulses: i32) -> f64 {
-    GRIPPER_CLOSED_RAD * (1.0 - pulses as f64 / GRIPPER_OPEN_PULSES)
+/// The drive_joint angle (0 open, `closed_rad` closed) of a gripper at `pulses`.
+pub fn gripper_rad(pulses: i32, closed_rad: f64) -> f64 {
+    closed_rad * (1.0 - pulses as f64 / GRIPPER_OPEN_PULSES)
 }
 
-pub fn gripper_pulses(rad: f64) -> i32 {
-    (GRIPPER_OPEN_PULSES * (1.0 - rad / GRIPPER_CLOSED_RAD)).round() as i32
+pub fn gripper_pulses(rad: f64, closed_rad: f64) -> i32 {
+    (GRIPPER_OPEN_PULSES * (1.0 - rad / closed_rad)).round() as i32
 }
 
 /// The connected arm, enabled and checked to be the one the config names.
@@ -95,8 +98,9 @@ impl Driver {
             measured_at: Instant::now(),
         };
         let version = driver.arm.version()?;
-        // A Lite 6 (device type 9) or an 850 (12) also has six joints.
-        if version.axis as usize != dof || matches!(version.device_type, 9 | 12) {
+        if version.axis as usize != dof
+            || matches!(version.device_type, LITE6_DEVICE_TYPE | UF850_DEVICE_TYPE)
+        {
             return Err(ArmError::Refused(format!(
                 "this module drives an xArm{dof}, but the arm at {} has {} joints (device type {})",
                 driver.config.ip, version.axis, version.device_type
@@ -166,7 +170,10 @@ impl Driver {
         let joints = self.measure()?;
         self.check_flags()?;
         let gripper = if with_gripper {
-            Some(gripper_rad(self.arm.gripper_position()?))
+            Some(gripper_rad(
+                self.arm.gripper_position()?,
+                self.config.gripper_closed_rad,
+            ))
         } else {
             None
         };
@@ -295,7 +302,7 @@ impl Driver {
             self.arm.servo_j(&angles)?;
         }
         if let Some(rad) = gripper {
-            let pulses = gripper_pulses(rad);
+            let pulses = gripper_pulses(rad, self.config.gripper_closed_rad);
             if self.gripper_sent != Some(pulses) {
                 self.arm.gripper_move(pulses)?;
                 self.gripper_sent = Some(pulses);
@@ -319,10 +326,11 @@ mod tests {
 
     #[test]
     fn gripper_conversion_matches_the_python_driver() {
-        assert_eq!(gripper_pulses(0.0), 850);
-        assert_eq!(gripper_pulses(0.85), 0);
-        assert!((gripper_rad(850) - 0.0).abs() < 1e-12);
-        assert!((gripper_rad(0) - 0.85).abs() < 1e-12);
-        assert_eq!(gripper_pulses(gripper_rad(425)), 425);
+        let closed = 0.85;
+        assert_eq!(gripper_pulses(0.0, closed), 850);
+        assert_eq!(gripper_pulses(closed, closed), 0);
+        assert!((gripper_rad(850, closed) - 0.0).abs() < 1e-12);
+        assert!((gripper_rad(0, closed) - closed).abs() < 1e-12);
+        assert_eq!(gripper_pulses(gripper_rad(425, closed), closed), 425);
     }
 }

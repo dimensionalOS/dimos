@@ -18,7 +18,6 @@ use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use dimos_xarm::arm::Arm;
 use dimos_xarm::config::Config;
@@ -167,6 +166,9 @@ fn config() -> Config {
     serde_json::from_value(serde_json::json!({
         "ip": "127.0.0.1",
         "connect_timeout_s": NEVER_S,
+        "reply_timeout_s": NEVER_S,
+        "enable_timeout_s": NEVER_S,
+        "gripper_closed_rad": 0.85,
         "read_hz": 200.0,
         "gripper_read_hz": 100.0,
         "reading_max_age_s": NEVER_S,
@@ -179,8 +181,7 @@ fn config() -> Config {
 
 fn connect(arm: &Arc<Mutex<FakeArm>>, dof: usize) -> Result<Driver, String> {
     let addr = serve(arm.clone());
-    let client =
-        Arm::connect_addr(addr, Duration::from_secs_f64(NEVER_S)).map_err(|e| e.to_string())?;
+    let client = Arm::connect_addr(addr, config().timeouts()).map_err(|e| e.to_string())?;
     Driver::connect(config(), dof, client).map_err(|e| e.to_string())
 }
 
@@ -246,7 +247,7 @@ fn readings_carry_this_arms_joints_and_the_gripper() {
         .map(|&p| p as f32)
         .collect();
     assert_eq!(positions, vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]);
-    assert_eq!(readings[0].gripper, Some(gripper_rad(425)));
+    assert_eq!(readings[0].gripper, Some(gripper_rad(425, 0.85)));
     // gripper_read_hz is half of read_hz.
     assert_eq!(readings[1].gripper, None);
 }

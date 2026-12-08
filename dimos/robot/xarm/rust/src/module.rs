@@ -17,7 +17,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::runtime::Handle;
 
@@ -114,10 +114,7 @@ impl State {
         let joints = Joints::new(&frames[BASE_ROLE], dof);
         let connecting = config.clone();
         let driver = tokio::task::spawn_blocking(move || {
-            let arm = Arm::connect(
-                &connecting.ip,
-                Duration::from_secs_f64(connecting.connect_timeout_s),
-            )?;
+            let arm = Arm::connect(&connecting.ip, connecting.timeouts())?;
             Driver::connect(connecting, dof, arm)
         })
         .await

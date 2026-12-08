@@ -18,7 +18,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
+from typing_extensions import Self
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
@@ -38,17 +39,37 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     tf_frames_local: dict[str, str] = Field(default_factory=lambda: {"link_base": "xarm/link_base"})
     # The arm's controller.
     ip: str
+    # How long to wait for the controller to accept the connection; raise it on a slow link.
     connect_timeout_s: float = 5.0
+    # How long to wait for the controller to answer a request: UFACTORY's SDK waits 2 s.
+    reply_timeout_s: float = 2.0
+    # Turning the motors on answers slower: the SDK waits 5 s for it.
+    enable_timeout_s: float = 5.0
+    # How often the joints are read and joint_state goes out; lower it to load a slow link less.
     read_hz: float = 100.0
+    # How often the gripper is read; each read costs one request on the arm's link.
     gripper_read_hz: float = 10.0
     # Joint targets are refused once the latest joint reading is older than this: ten missed readings.
     reading_max_age_s: float = 0.1
+    # The gripper's drive_joint angle when closed (rad); None reads it from the USD's joint limit.
+    gripper_closed_rad: float | None = None
     # How far a joint target may be from where the joint is, in seconds at max_joint_speed.
     jump_limit_s: float = 0.1
-    # The arm joints' top speed (rad/s): every arm joint's velocity limit in UFACTORY's URDF.
+    # The arm joints' top speed (rad/s): every arm joint's velocity limit in UFACTORY's URDF; lower it to tighten the jump check.
     max_joint_speed: float = 3.14
     # How long the arm keeps a joint speed without a newer one before it stops by itself.
     velocity_hold_s: float = 0.2
+
+    @model_validator(mode="after")
+    def _gripper_from_usd(self) -> Self:
+        if self.gripper_closed_rad is None:
+            drive = next((j for j in self.usd.joints if j.name == "drive_joint"), None)
+            if drive is None or drive.upper is None:
+                raise ValueError(
+                    "the xArm USD has no drive_joint with an upper limit to close the gripper to"
+                )
+            self.gripper_closed_rad = drive.upper
+        return self
 
 
 class XArm6Config(XArmConfig):

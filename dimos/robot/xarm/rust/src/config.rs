@@ -14,7 +14,11 @@
 
 //! XArmConfig's fields (dimos/robot/xarm/module.py), as the launch line carries them.
 
+use std::time::Duration;
+
 use dimos_module::native_config;
+
+use crate::arm::Timeouts;
 
 #[native_config]
 #[derive(Clone)]
@@ -23,6 +27,12 @@ pub struct Config {
     pub ip: String,
     #[validate(range(exclusive_min = 0.0))]
     pub connect_timeout_s: f64,
+    /// How long to wait for the controller to answer a request.
+    #[validate(range(exclusive_min = 0.0))]
+    pub reply_timeout_s: f64,
+    /// How long to wait for the motors to turn on.
+    #[validate(range(exclusive_min = 0.0))]
+    pub enable_timeout_s: f64,
     /// How often the joints are read and joint_state goes out.
     #[validate(range(exclusive_min = 0.0))]
     pub read_hz: f64,
@@ -32,6 +42,9 @@ pub struct Config {
     /// Joint targets are refused once the latest joint reading is older than this.
     #[validate(range(exclusive_min = 0.0))]
     pub reading_max_age_s: f64,
+    /// The gripper's drive_joint angle when closed (rad), from the USD's joint limit.
+    #[validate(range(exclusive_min = 0.0))]
+    pub gripper_closed_rad: f64,
     /// How far a joint target may be from where the joint is, in seconds at max_joint_speed.
     #[validate(range(exclusive_min = 0.0))]
     pub jump_limit_s: f64,
@@ -41,4 +54,14 @@ pub struct Config {
     /// How long the arm keeps a joint speed without a newer one before it stops by itself.
     #[validate(range(exclusive_min = 0.0))]
     pub velocity_hold_s: f64,
+}
+
+impl Config {
+    pub fn timeouts(&self) -> Timeouts {
+        Timeouts {
+            connect: Duration::from_secs_f64(self.connect_timeout_s),
+            reply: Duration::from_secs_f64(self.reply_timeout_s),
+            enable: Duration::from_secs_f64(self.enable_timeout_s),
+        }
+    }
 }

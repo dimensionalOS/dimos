@@ -21,10 +21,6 @@ use std::time::Duration;
 
 use crate::protocol::{self, reg, Reply, Version};
 
-/// The SDK's reply timeout for a get or a set (UxbusConf), and for motion_enable, which takes longer.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
-const ENABLE_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// The SDK's set_servo_angle_j defaults: 20 deg/s, 500 deg/s^2, no move time.
 const SERVO_SPEED: f64 = 0.349_065_850_398_865_9;
 const SERVO_ACC: f64 = 8.726_646_259_971_648;
@@ -90,32 +86,42 @@ pub struct JointStates {
     pub effort: Vec<f64>,
 }
 
+/// How long to wait for the controller: to connect, to answer, and to turn the motors on.
+#[derive(Debug, Clone, Copy)]
+pub struct Timeouts {
+    pub connect: Duration,
+    pub reply: Duration,
+    pub enable: Duration,
+}
+
 pub struct Arm {
     stream: TcpStream,
+    timeouts: Timeouts,
     transaction: u16,
     flags: Flags,
 }
 
 impl Arm {
     /// Connect to the controller at `host` (its command port).
-    pub fn connect(host: &str, timeout: Duration) -> Result<Arm, ArmError> {
+    pub fn connect(host: &str, timeouts: Timeouts) -> Result<Arm, ArmError> {
         let addr: SocketAddr = (host, protocol::PORT)
             .to_socket_addrs()
             .map_err(|e| ArmError::Io(format!("resolve {host}"), e))?
             .next()
             .ok_or_else(|| ArmError::Refused(format!("{host} resolves to no address")))?;
-        Arm::connect_addr(addr, timeout)
+        Arm::connect_addr(addr, timeouts)
     }
 
     /// Connect to `addr` itself, for a controller on another port.
-    pub fn connect_addr(addr: SocketAddr, timeout: Duration) -> Result<Arm, ArmError> {
-        let stream = TcpStream::connect_timeout(&addr, timeout)
+    pub fn connect_addr(addr: SocketAddr, timeouts: Timeouts) -> Result<Arm, ArmError> {
+        let stream = TcpStream::connect_timeout(&addr, timeouts.connect)
             .map_err(|e| ArmError::Io(format!("connect to {addr}"), e))?;
         stream
             .set_nodelay(true)
             .map_err(|e| ArmError::Io("set_nodelay".into(), e))?;
         Ok(Arm {
             stream,
+            timeouts,
             transaction: 1,
             flags: Flags::default(),
         })
@@ -167,7 +173,7 @@ impl Arm {
 
     /// A call that moves the arm: refused while the arm is stopped or has an error, as the SDK's move commands are.
     fn motion(&mut self, name: &str, register: u8, params: &[u8]) -> Result<(), ArmError> {
-        let reply = self.call(name, register, params, REPLY_TIMEOUT)?;
+        let reply = self.call(name, register, params, self.timeouts.reply)?;
         if reply.has_error() {
             return Err(ArmError::NotReady(format!("{name}: the arm has an error")));
         }
@@ -178,7 +184,7 @@ impl Arm {
     }
 
     pub fn version(&mut self) -> Result<Version, ArmError> {
-        let reply = self.call("get_version", reg::GET_VERSION, &[], REPLY_TIMEOUT)?;
+        let reply = self.call("get_version", reg::GET_VERSION, &[], self.timeouts.reply)?;
         let end = reply
             .data
             .iter()
@@ -191,7 +197,7 @@ impl Arm {
 
     /// The controller's error and warning codes (0 for none).
     pub fn error_codes(&mut self) -> Result<(u8, u8), ArmError> {
-        let reply = self.call("get_err_code", reg::GET_ERROR, &[], REPLY_TIMEOUT)?;
+        let reply = self.call("get_err_code", reg::GET_ERROR, &[], self.timeouts.reply)?;
         match reply.data[..] {
             [error, warning, ..] => Ok((error, warning)),
             _ => Err(ArmError::Refused("get_err_code: short reply".into())),
@@ -199,12 +205,12 @@ impl Arm {
     }
 
     pub fn clean_error(&mut self) -> Result<(), ArmError> {
-        self.call("clean_error", reg::CLEAN_ERR, &[], REPLY_TIMEOUT)
+        self.call("clean_error", reg::CLEAN_ERR, &[], self.timeouts.reply)
             .map(drop)
     }
 
     pub fn clean_warning(&mut self) -> Result<(), ArmError> {
-        self.call("clean_warn", reg::CLEAN_WAR, &[], REPLY_TIMEOUT)
+        self.call("clean_warn", reg::CLEAN_WAR, &[], self.timeouts.reply)
             .map(drop)
     }
 
@@ -214,18 +220,18 @@ impl Arm {
             "motion_enable",
             reg::MOTION_EN,
             &[ALL_AXES, 1],
-            ENABLE_TIMEOUT,
+            self.timeouts.enable,
         )
         .map(drop)
     }
 
     pub fn set_mode(&mut self, mode: u8) -> Result<(), ArmError> {
-        self.call("set_mode", reg::SET_MODE, &[mode], REPLY_TIMEOUT)
+        self.call("set_mode", reg::SET_MODE, &[mode], self.timeouts.reply)
             .map(drop)
     }
 
     pub fn set_state(&mut self, state: u8) -> Result<(), ArmError> {
-        self.call("set_state", reg::SET_STATE, &[state], REPLY_TIMEOUT)
+        self.call("set_state", reg::SET_STATE, &[state], self.timeouts.reply)
             .map(drop)
     }
 
@@ -246,7 +252,12 @@ impl Arm {
 
     /// Every joint's position, speed and torque: get_joint_states.
     pub fn joint_states(&mut self) -> Result<JointStates, ArmError> {
-        let reply = self.call("get_joint_states", reg::GET_JOINT_POS, &[3], REPLY_TIMEOUT)?;
+        let reply = self.call(
+            "get_joint_states",
+            reg::GET_JOINT_POS,
+            &[3],
+            self.timeouts.reply,
+        )?;
         let values = protocol::read_f32s(&reply.data);
         if values.len() < 21 {
             return Err(ArmError::Refused(format!(
@@ -269,7 +280,7 @@ impl Arm {
             "get_tgpio_modbus_baudrate",
             reg::TGPIO_R16B,
             &params,
-            REPLY_TIMEOUT,
+            self.timeouts.reply,
         )?;
         let index = match reply.data[..] {
             [a, b, c, d, ..] => i32::from_be_bytes([a, b, c, d]),
@@ -346,7 +357,7 @@ impl Arm {
         let mut params = vec![TOOL_RS485];
         params.extend_from_slice(frame);
         Ok(self
-            .call(name, reg::RS485_RTU, &params, REPLY_TIMEOUT)?
+            .call(name, reg::RS485_RTU, &params, self.timeouts.reply)?
             .data)
     }
 }
