@@ -22,9 +22,6 @@ use dimos_usd::layers;
 use openusd::{gf, sdf, usd};
 use openusd_schemas::physics::{self, desc, JointAxis};
 
-/// The attribute a hardware part's top prim names its namespace with (DimosFramesAPI).
-const NAMESPACE_ATTRIBUTE: &str = "dimos:namespace";
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Motion {
     Revolute,
@@ -92,10 +89,6 @@ impl Kinematics {
             self.joints.insert(joint.name.clone(), joint);
         }
         Ok(count)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.joints.is_empty()
     }
 
     /// The edges of the joints `positions` names, and of the joints that follow them.
@@ -196,7 +189,7 @@ fn namespace_of(stage: &usd::Stage, path: &sdf::Path) -> Result<String, String> 
         let prim = stage
             .prim(prim_path.clone())
             .map_err(|e| format!("reading {prim_path}: {e}"))?;
-        if let Ok(Some(namespace)) = prim.attribute(NAMESPACE_ATTRIBUTE).get::<String>() {
+        if let Ok(Some(namespace)) = prim.attribute(layers::NAMESPACE_ATTR).get::<String>() {
             return Ok(namespace);
         }
         at = prim_path.parent();
