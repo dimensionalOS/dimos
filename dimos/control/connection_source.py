@@ -32,8 +32,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.control_msgs import DynamicJointState
-
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.contract.convert import (
     IMU_INTERFACES,
@@ -46,6 +44,7 @@ from dimos.control.contract.convert import (
 from dimos.control.contract.keys import SEPARATOR, Interface, Key
 from dimos.control.contract.limits import PD_INTERFACES, Limits, limits as limits_of
 from dimos.control.task import ControlMode, JointStateSnapshot, MotorCommand
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.utils.logging_config import setup_logger

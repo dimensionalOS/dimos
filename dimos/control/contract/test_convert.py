@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-from dimos_lcm.control_msgs import DynamicJointState
 import pytest
 
 from dimos.control._control_test_helpers import fake_arm_model
@@ -31,6 +30,7 @@ from dimos.control.contract.convert import (
 from dimos.control.contract.keys import Interface
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.control_msgs.DynamicJointState import DynamicJointState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 
@@ -95,6 +95,18 @@ def test_a_dynamic_joint_state_round_trips_whichever_numbers_each_joint_has() ->
     assert (decoded.header.stamp.sec, decoded.header.stamp.nsec) == (5, 250_000_000)
     assert decoded.joint_names == ["arm/j1", "arm/j2"]
     assert dynamic_joint_state_to_values(decoded) == values
+
+
+def test_a_malformed_dynamic_joint_state_raises() -> None:
+    msg = dynamic_joint_state_from_values(
+        {"arm/j1/position": 0.1, "arm/j1/stiffness": 30.0}, ["arm/j1"]
+    )
+    msg.interface_values[0].values = [0.1]
+    with pytest.raises(ValueError, match="arm/j1 has 2 names but 1 numbers"):
+        dynamic_joint_state_to_values(msg)
+    msg.interface_values = []
+    with pytest.raises(ValueError, match="1 names but 0 sets of numbers"):
+        dynamic_joint_state_to_values(msg)
 
 
 def test_motor_joints_are_the_models_moving_joints_named_in_full() -> None:
