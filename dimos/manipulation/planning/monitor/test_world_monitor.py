@@ -61,6 +61,7 @@ class FakeWorld:
         self.calls: list[tuple[Any, ...]] = []
         self.config: RobotModelConfig | None = None
         self.attached: set[str] = set()
+        self.carried_x = 0.0
 
     def load_model(self, config):
         self.calls.append(("load_model", config))
@@ -96,7 +97,7 @@ class FakeWorld:
 
     def get_obstacle_pose(self, obstacle_id):
         self.calls.append(("get_obstacle_pose", obstacle_id))
-        return PoseStamped(frame_id="world", position=[float(len(self.calls)), 0.0, 0.0])
+        return PoseStamped(frame_id="world", position=[self.carried_x, 0.0, 0.0])
 
     def get_obstacles(self):
         return []
@@ -331,22 +332,30 @@ def test_world_monitor_forwards_successful_native_obstacle_id() -> None:
 
 def test_world_monitor_draws_a_carried_obstacle_where_the_robot_has_it() -> None:
     visualization = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(world=FakeWorld(), visualization=visualization)  # type: ignore[arg-type]
+    world = FakeWorld()
+    monitor = world_monitor_module.WorldMonitor(world=world, visualization=visualization)  # type: ignore[arg-type]
     monitor.get_current_joint_state = lambda: None  # type: ignore[method-assign]
 
-    def drawn() -> list[str]:
-        return [call[1] for call in visualization.calls if call[0] == "update_vis_obstacle_pose"]
+    def drawn() -> list[tuple[str, float]]:
+        return [
+            (call[1], call[2].position.x)
+            for call in visualization.calls
+            if call[0] == "update_vis_obstacle_pose"
+        ]
 
     monitor.update_visualization_state()
     assert drawn() == []
 
     assert monitor.attach_obstacle("held", "ee")
+    world.carried_x = 0.3
     monitor.update_visualization_state()
-    assert drawn() == ["held"]
+    world.carried_x = 0.5
+    monitor.update_visualization_state()
+    assert drawn() == [("held", 0.3), ("held", 0.5)]
 
     assert monitor.remove_obstacle("held")
     monitor.update_visualization_state()
-    assert drawn() == ["held"]
+    assert drawn() == [("held", 0.3), ("held", 0.5)]
 
 
 def test_obstacle_monitor_routes_mutations_through_parent_world_monitor(
