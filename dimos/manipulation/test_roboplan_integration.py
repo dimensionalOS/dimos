@@ -544,14 +544,11 @@ def test_real_xarm7_carries_a_held_box_clear_of_the_table(roboplan_types):
             pose=PoseStamped(frame_id="world", position=position),
         )
 
-    # The gripper points down, its tip 5 cm over a table.
     world.sync_from_joint_state(at(1.2))
     with world.scratch_context() as ctx:
         x, y, z = (float(v) for v in world.get_link_pose(ctx, "link_tcp")[:3, 3])
     table_top = z - 0.05
     world.add_obstacle(box("table", [x, y, table_top - 0.015], (0.6, 0.6, 0.03)))
-    # A 4 cm block in the fingers, as hold_object adds it: 1 cm off the table,
-    # attached to the tip, the hand allowed to touch it.
     world.add_obstacle(box("held", [x, y, table_top + 0.03], (0.04, 0.04, 0.04)))
     hand = [
         "link_eef",
@@ -566,9 +563,7 @@ def test_real_xarm7_carries_a_held_box_clear_of_the_table(roboplan_types):
     ]
     assert world.attach_obstacle("held", "link_tcp", hand)
 
-    # The grasp pose is free, so plans can start from it.
     assert world.check_config_collision_free(at(1.2))
-    # 2 cm lower the block is in the table; the arm alone is not.
     assert not world.check_config_collision_free(at(1.14))
     assert world.remove_obstacle("held")
     assert world.check_config_collision_free(at(1.14))

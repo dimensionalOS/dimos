@@ -543,8 +543,6 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
         "holding object b1: it rides on link_tcp, out of the map; "
         "the planner keeps it clear of obstacles"
     )
-    # In the planner: the points' own bounds, 1 cm off the table at z 0.12, attached
-    # to the tip, with the hand allowed to touch it.
     name, box_pose, shape, box_size = localizer._obstacles.add_obstacle.call_args.args
     assert (name, shape) == (HELD, "box")
     assert box_pose.position.z == pytest.approx(0.145)
@@ -584,7 +582,6 @@ def test_an_object_the_planner_cannot_attach_is_not_left_as_a_static_box(localiz
 
     assert answer.endswith("the planner does not check it, so lift it clear before moving sideways")
     localizer._obstacles.remove_obstacle.assert_called_once_with(HELD)
-    # It still rides out of the map.
     localizer._riding.ride_box.assert_called_once()
 
     localizer._obstacles.remove_obstacle.reset_mock()

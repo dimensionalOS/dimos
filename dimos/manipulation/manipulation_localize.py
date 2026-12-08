@@ -74,8 +74,7 @@ class ManipulationLocalizeConfig(PerceptionLocalizeConfig):
     # held, since the grasp can shift it
     object_cut_margin_m: float = 0.02
     object_hold_margin_m: float = 0.03
-    # hold_object: the held object's box in the planner starts this far above the
-    # surface it stands on, so the box does not touch the surface when it is attached
+    # hold_object: the planner's box starts this far above the surface, not touching it
     object_hold_clearance_m: float = 0.01
 
 
@@ -87,8 +86,7 @@ class ManipulationLocalize(PerceptionLocalize):
     label only one object has. A forgotten object's older sightings are left out
     of later answers. ``find_surface`` measures the surfaces in view and ``add_surface``
     puts one, such as the table, into the planner as one flat box. ``ignore_object``,
-    ``hold_object`` and ``release_object`` keep the object being picked out of the voxel map;
-    while it is held the planner carries it as a box on the tool tip.
+    ``hold_object`` and ``release_object`` keep the object being picked out of the voxel map.
     """
 
     config: ManipulationLocalizeConfig
@@ -102,7 +100,6 @@ class ManipulationLocalize(PerceptionLocalize):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._objects: dict[str, tuple[str, Localization]] = {}
-        # The held object's box in the planner, by its obstacle id.
         self._carried: str | None = None
         # Forgotten objects: label, id, box low and high corners, newest frame time then.
         self._gone: list[tuple[str, str, np.ndarray, np.ndarray, float]] = []
@@ -405,9 +402,7 @@ class ManipulationLocalize(PerceptionLocalize):
         """Tell the planner the gripper now holds this object, after closing on it.
 
         The object rides on the tool tip, out of the map, and its old place stays cut
-        until ``release_object``. The planner carries the object as a box on the tool
-        tip and keeps it clear of the map and the surfaces, so a move that would
-        sweep it through something is refused. Localize forgets it.
+        until ``release_object``. The planner carries it as a box. Localize forgets it.
         """
         if self._obstacles is None or self._box_filter is None or self._riding is None:
             return (
@@ -442,11 +437,8 @@ class ManipulationLocalize(PerceptionLocalize):
         return f"holding object {hit.instance_id}: it rides on {tip}, out of the map; {carried}"
 
     def _carry(self, hit: Localization, tip: str) -> str:
-        """Put the held object into the planner as a box on the tool tip; what came of it."""
         assert self._obstacles is not None
         self._drop_carried()
-        # Its points' bounds, off the surface: a box touching the surface would put
-        # every plan's start in collision.
         center, size = self._object_box(hit, 0.0, self.config.object_hold_clearance_m)
         name = ""
         try:
@@ -456,13 +448,11 @@ class ManipulationLocalize(PerceptionLocalize):
                 return "the planner keeps it clear of obstacles"
         except (ValueError, RuntimeError) as error:
             logger.warning("hold_object could not attach the object: %s", error)
-        # A box left behind unattached would block the place the object was picked from.
         if name:
             self._obstacles.remove_obstacle(name)
         return "the planner does not check it, so lift it clear before moving sideways"
 
     def _drop_carried(self) -> bool:
-        """Take the held object's box out of the planner."""
         name, self._carried = self._carried, None
         return bool(name and self._obstacles is not None and self._obstacles.remove_obstacle(name))
 
@@ -483,9 +473,8 @@ class ManipulationLocalize(PerceptionLocalize):
     def _object_box(
         self, hit: Localization, margin: float, above_surface: float = 0.0
     ) -> tuple[NDArray[np.float64], list[float]]:
-        """An object's box, centre and edge lengths: its points' bounds plus ``margin``,
-        down to ``above_surface`` over the surface, since from above the points are
-        mostly its top face."""
+        """An object's cut, centre and edge lengths: its points' bounds plus ``margin``,
+        down to the surface, since from above the points are mostly its top face."""
         points = hit.point_cloud.points_f32()
         if not len(points):
             points = np.asarray([hit.position_world_xyz], dtype=np.float32)
