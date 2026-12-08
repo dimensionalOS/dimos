@@ -30,8 +30,8 @@ Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto `
 (front_lidar, rear_lidar). dimSLAM tells the lidars apart by frame_id, deskews each sweep, cuts the robot's body out
 of it and publishes it on ``deskewed_cloud`` in that lidar's frame: the ray tracer traces each from its own lidar's
 origin and relocalization places each by tf at its stamp. dimSLAM runs on the rear lidar's IMU alone (two IMUs ran
-under real time on the RK3588). ``--choice M20Cameras=off`` runs no cameras; the body IMU (``imu``) is sniffed off the vendor
-yesense_node by default; ``--choice M20BodyImu=serial`` reads the UART instead, with yesense_node stopped. Nothing commands the legs
+under real time on the RK3588). ``--choice M20Cameras=off`` runs no cameras; the body IMU (``imu``) is off by default;
+``--choice M20BodyImu=serial`` reads its UART, with yesense_node stopped (rl_deploy needs yesense_node, so never under it). Nothing commands the legs
 unless ``--choice M20Walker=rl_deploy|controller`` gives cmd_vel a walker.
 """
 
@@ -65,7 +65,6 @@ from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.robot.deeprobotics.m20 import constants
-from dimos.robot.deeprobotics.m20.body_imu_sniff.module import M20BodyImuSniff
 from dimos.robot.deeprobotics.m20.cmd_vel.module import M20CmdVel
 from dimos.robot.deeprobotics.m20.constants import (
     MAP_FRAME,
@@ -369,12 +368,11 @@ _m20_real = autoconnect(
             ),
         },
     ),
-    # sniff: yesense_node's samples copied off its DDS traffic (needs it running); serial: the UART (needs it stopped)
+    # serial: the UART (needs yesense_node stopped, so never with rl_deploy walking); off by default: only our controller reads it
     ChoiceAtom(
         name="M20BodyImu",
-        default="sniff",
+        default="off",
         choices={
-            "sniff": M20BodyImuSniff.blueprint().hosted(tags=AOS),
             # the Yesense on AOS's 16550 UART, at its mount on the M20
             "serial": YesenseImu.blueprint(
                 device="/dev/ttyS9",
