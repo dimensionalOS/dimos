@@ -48,7 +48,7 @@ def test_pose_plan_matches_the_pieces_called_in_turn() -> None:
     joints = list(config.joint_names)
     home = JointState(name=joints, position=[0.0] * len(joints))
     reach = JointState(name=joints, position=[0.3, -0.2, -0.5, 0.0, 0.7, 0.0])
-    backend = DrakeBackend()
+    backend = DrakeBackend("world")
     backend.load_model(prepare_robot_model(config))
     backend.set_joint_state(home)
     world = create_world("drake")

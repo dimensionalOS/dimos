@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 import threading
 
-from dimos.manipulation.planning.backends.motion_backend import MotionBackend
+from dimos.manipulation.planning.backends.motion_backend import MotionBackend, find_wrong_frame
 from dimos.manipulation.planning.factory import (
     create_kinematics,
     create_planner,
@@ -65,6 +65,7 @@ class DrakeBackend(MotionBackend):
     voxel-map (OCTREE) obstacles.
 
     Args:
+        world_frame: Frame that link poses carry and pose targets must be in.
         planner: Joint planner settings; RRT-Connect is the only planner. None uses it.
         kinematics: Which IK solver, Pink, Jacobian or Drake optimization, and its
             settings. None uses Pink with its defaults.
@@ -75,11 +76,13 @@ class DrakeBackend(MotionBackend):
 
     def __init__(
         self,
+        world_frame: str,
         planner: RRTConnectPlannerConfig | None = None,
         kinematics: ManipulationKinematicsConfig | None = None,
         trajectory_parametrization: SimpleTrapezoidParametrizationConfig | None = None,
         planning_timeout: float = 10.0,
     ) -> None:
+        self._world_frame = world_frame
         self._world = DrakeWorld()
         self._ik = create_kinematics(config=kinematics)
         self._planner = create_planner(
@@ -128,7 +131,7 @@ class DrakeBackend(MotionBackend):
             pose = matrix_to_pose(self._world.get_link_pose(ctx, link_name))
         return PoseStamped(
             ts=None if joint_state is None else joint_state.ts,
-            frame_id="world",
+            frame_id=self._world_frame,
             position=pose.position,
             orientation=pose.orientation,
         )
@@ -143,6 +146,9 @@ class DrakeBackend(MotionBackend):
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         check_collision: bool = True,
     ) -> IKResult:
+        wrong_frame = find_wrong_frame(self._world_frame, pose_targets)
+        if wrong_frame is not None:
+            return IKResult(status=IKStatus.NO_SOLUTION, message=wrong_frame)
         groups = {group.id: group for group in selection.groups}
         with self._ik_lock:
             ik = self._ik.solve_pose_targets(
@@ -183,6 +189,9 @@ class DrakeBackend(MotionBackend):
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         speed_scale: float = 1.0,
     ) -> GeneratedPlan:
+        wrong_frame = find_wrong_frame(self._world_frame, pose_targets)
+        if wrong_frame is not None:
+            return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
         ik = self.solve_ik(selection, start, pose_targets)
         if not ik.is_success() or ik.joint_state is None:
             status = _IK_FAILURES.get(ik.status, PlanningStatus.NO_SOLUTION)
@@ -198,6 +207,9 @@ class DrakeBackend(MotionBackend):
         speed_scale: float = 1.0,
         check_collision: bool = True,
     ) -> GeneratedPlan:
+        wrong_frame = find_wrong_frame(self._world_frame, targets)
+        if wrong_frame is not None:
+            return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
         scaled = config.model_copy(
             update={
                 "velocity_scale": config.velocity_scale * speed_scale,
