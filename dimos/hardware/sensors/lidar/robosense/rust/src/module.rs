@@ -241,16 +241,28 @@ impl Airy {
         self.start_watchdog(sensor.stats_handle());
         let handle = Handle::current();
         let imu_rx = sensor.take_imu();
+        // set once a sweep has carried the mount; until then the IMU samples carry it
+        let swept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         {
-            let (imu, frame_id, handle) = (
+            let (imu, tf, config, swept, handle) = (
                 self.imu.clone(),
-                self.config.imu_frame_id.clone(),
+                self.tf.clone(),
+                self.config.clone(),
+                swept.clone(),
                 handle.clone(),
             );
             self.threads.push(std::thread::spawn(move || {
                 for sample in imu_rx.iter() {
+                    // a lidar sending IMU but no sweeps (laser fault) still needs its mount, or its IMU can't be placed
+                    if let Some(mount) =
+                        imu_mount(&config, swept.load(Ordering::Relaxed), sample.timestamp)
+                    {
+                        if let Err(error) = handle.block_on(tf.publish(&[mount])) {
+                            tracing::warn!(%error, "cannot publish the mount transform");
+                        }
+                    }
                     if let Err(error) =
-                        handle.block_on(imu.publish(&imu_message(&frame_id, &sample)))
+                        handle.block_on(imu.publish(&imu_message(&config.imu_frame_id, &sample)))
                     {
                         tracing::warn!(%error, "cannot publish the IMU sample");
                     }
@@ -271,6 +283,7 @@ impl Airy {
                     if let Err(error) = handle.block_on(tf.publish(&[mount])) {
                         tracing::warn!(%error, "cannot publish the mount transform");
                     }
+                    swept.store(true, Ordering::Relaxed);
                 }
                 let msg = cloud_message(&config.frame_id, &framed.scan);
                 if let Err(error) = handle.block_on(lidar.publish(&msg)) {
@@ -373,6 +386,14 @@ fn mount_transform(config: &Config, seconds: f64) -> Option<Transform> {
         seconds,
         pose,
     ))
+}
+
+/// The mount at an IMU sample's stamp, while no sweep has carried it yet and the IMU is in the lidar's frame.
+fn imu_mount(config: &Config, swept: bool, seconds: f64) -> Option<Transform> {
+    if swept || config.imu_frame_id != config.frame_id {
+        return None;
+    }
+    mount_transform(config, seconds)
 }
 
 fn stamp(seconds: f64) -> Time {
@@ -642,5 +663,35 @@ mod tests {
         }
         config.mount_parent_frame_id = Nullable(None);
         assert!(mount_transform(&config, 12.5).is_none());
+    }
+
+    #[test]
+    fn imu_carries_the_mount_until_a_sweep_does() {
+        let mut config: Config = serde_json::from_value(serde_json::json!({
+            "group": null, "host_ip": null, "lidar_ip": null, "msop_port": 6692, "difop_port": 7782,
+            "imu_port": 6682, "enable_imu": true, "frame_id": "rear_lidar",
+            "imu_frame_id": "rear_lidar", "imu_in_lidar_frame": true, "min_distance": 0.0, "max_distance": 0.0,
+            "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
+            "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
+            "mount_parent_frame_id": "base_link", "mount_xyz": [-0.32028, 0.0, -0.013], "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, 0.0],
+            "no_scan_reboot_s": 0.0, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
+            "power_cycle_backoff_s": 0.0, "power_cycle_max_attempts": 0
+        }))
+        .unwrap();
+        // no sweep yet (a laser fault sends IMU and no sweeps): the sample carries the mount at its stamp
+        let mount = imu_mount(&config, false, 3.25).unwrap();
+        assert_eq!(
+            (mount.parent.as_str(), mount.child.as_str(), mount.ts),
+            ("base_link", "rear_lidar", 3.25)
+        );
+        assert!((mount.translation().x + 0.32028).abs() < 1e-12);
+        // once sweeps carry it, IMU samples add nothing
+        assert!(imu_mount(&config, true, 3.25).is_none());
+        // an IMU in a frame of its own: the lidar's mount doesn't place it
+        config.imu_frame_id = "rear_imu".into();
+        assert!(imu_mount(&config, false, 3.25).is_none());
+        config.imu_frame_id = "rear_lidar".into();
+        config.mount_parent_frame_id = Nullable(None);
+        assert!(imu_mount(&config, false, 3.25).is_none());
     }
 }
