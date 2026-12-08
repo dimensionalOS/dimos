@@ -54,8 +54,8 @@ pub(crate) struct TfDecl {
     pub(crate) skip_tf_checks: bool,
 }
 
-/// Python's `TfModule`: its launch's `tf` section declares the module's frames and edges.
-pub const TF_TRAIT: ModuleTrait = ModuleTrait {
+/// Python's `TfModule`: its launch's `tf` section declares the module's frames and edges; list it as `#[module(traits(dimos_module::tf::TF_MODULE))]`.
+pub const TF_MODULE: ModuleTrait = ModuleTrait {
     name: "tf",
     from_launch: tf_launch,
 };

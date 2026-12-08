@@ -339,7 +339,7 @@ class HardwareModule(TfModule):
         self.publish_static_tf()
 
     def native_launch_section(self) -> dict[str, Any]:
-        """A native process's hardware section (Rust ``#[module(traits(tf, hardware))]``): what it reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
+        """A native process's hardware section (Rust ``HARDWARE_MODULE`` beside ``TF_MODULE`` in ``#[module(traits(...))]``): what it reads its USD from, and how it publishes and checks it; its frame ids are in the tf section."""
         config = self.config
         return {
             "hardware": {
@@ -520,7 +520,7 @@ _NativeClass = TypeVar("_NativeClass", bound=type[NativeModule])
 
 
 def native_hardware_module(cls: _NativeClass) -> _NativeClass:
-    """Make a NativeModule a HardwareModule: its process reads its USD, serves its files and publishes its static tf (Rust ``#[module(traits(tf, hardware))]``)."""
+    """Make a NativeModule a HardwareModule: its process reads its USD, serves its files and publishes its static tf (Rust ``HARDWARE_MODULE`` beside ``TF_MODULE`` in ``#[module(traits(...))]``)."""
     return mixed_in(cls, HardwareModule, HardwareModuleConfig)
 
 

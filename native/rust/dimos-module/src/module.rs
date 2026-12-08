@@ -318,7 +318,7 @@ fn validate_config<C: Validate>(config: &C) -> io::Result<()> {
 pub trait Module: Sized + Send + 'static {
     type Config: ModuleConfig;
 
-    /// The Python bases that wrap it beyond NativeModule; `#[module(traits(...))]` sets them, and launch refuses a mismatch.
+    /// The Python bases that wrap it beyond NativeModule, each a `ModuleTrait` its own crate defines; `#[module(traits(...))]` lists them, and launch refuses a mismatch with the Python wrapper.
     const TRAITS: &'static [ModuleTrait] = &[];
 
     fn build(builder: &mut Builder, config: Self::Config) -> Self;
@@ -342,9 +342,6 @@ pub struct ModuleTrait {
     /// Reads the base's own launch section before anything is built.
     pub from_launch: fn(&serde_json::Value) -> io::Result<Box<dyn TraitRuntime>>,
 }
-
-/// A module whose Python wrapper is a `TfModule`: it gets the launch's `tf` section, and its `#[frames]` and tf check against it.
-pub trait TfModule: Module {}
 
 /// What a module trait does besides the module itself, read from its launch section.
 pub trait TraitRuntime: Send {
@@ -1516,7 +1513,7 @@ mod tests {
         use crate::tf::{Frames, Tf, Transform};
 
         #[derive(crate::Module)]
-        #[module(traits(tf))]
+        #[module(traits(crate::tf::TF_MODULE))]
         struct Odom {
             #[tf(handler = handle_tf)]
             tf: Tf,

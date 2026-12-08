@@ -41,7 +41,7 @@ point3f physics:localPos0 = (0.02, 0, 0)
 "#;
 
 #[derive(dimos_module::Module)]
-#[module(traits(tf, hardware))]
+#[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE))]
 struct Camera {}
 
 /// The camera's launch line, its ports on `topics`.

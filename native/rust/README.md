@@ -2,7 +2,7 @@
 
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
-- **`dimos-hardware-loader`**: the `HardwareModule` trait (`#[module(traits(tf, hardware))]`): its runtime (static tf and files from the module's USD), and fetching other hardware's USDs over a transport. A hardware module's crate depends on it.
+- **`dimos-hardware-loader`**: `HARDWARE_MODULE`, the module trait a Rust hardware module lists (`#[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE))]`): its runtime (static tf and files from the module's USD), and fetching other hardware's USDs over a transport. A hardware module's crate depends on it.
 - **`dimos-usd`**: USD layer work on files only: namespacing, tf frame names, composing hardware USDs.
 - **`usd-body-mask`**: cut or label a robot's body (from its UsdPhysics USD) out of point clouds; depends on no dimos crate.
 

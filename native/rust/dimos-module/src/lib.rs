@@ -29,7 +29,7 @@ pub use dimos_module_macros::{messages, native_config, Module};
 pub use lcm::LcmTransport;
 pub use module::{
     run, run_until, Builder, Input, Io, Module, ModuleConfig, ModuleTrait, NativeConfig, NoConfig,
-    Output, TfModule, TraitRuntime, TraitStart,
+    Output, TraitRuntime, TraitStart,
 };
 pub use tf::{Frames, Lookup, Tf, Transform};
 pub use transport::Transport;
