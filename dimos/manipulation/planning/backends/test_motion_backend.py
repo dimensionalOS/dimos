@@ -60,10 +60,12 @@ _URDF = """
 """
 _JOINTS = ["joint1", "joint2"]
 _TIP = "tool0"
+# Not "world", so a backend that ignores its world frame fails.
+_WORLD = "map"
 
 
 def _mock_without_cartesian() -> MockMotionBackend:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend(_WORLD)
     backend.supports_cartesian = False
     return backend
 
@@ -71,12 +73,12 @@ def _mock_without_cartesian() -> MockMotionBackend:
 def _roboplan() -> MotionBackend:
     # RoboPlan's planners ship in the planning extra, which only the self-hosted runner installs.
     roboplan = pytest.importorskip("dimos.manipulation.planning.backends.roboplan")
-    backend: MotionBackend = roboplan.RoboPlanBackend()
+    backend: MotionBackend = roboplan.RoboPlanBackend(_WORLD)
     return backend
 
 
 ROBOPLAN = pytest.param(_roboplan, id="roboplan", marks=pytest.mark.self_hosted)
-BACKENDS = [pytest.param(MockMotionBackend, id="mock"), ROBOPLAN]
+BACKENDS = [pytest.param(lambda: MockMotionBackend(_WORLD), id="mock"), ROBOPLAN]
 BACKENDS_WITHOUT_CARTESIAN = [pytest.param(_mock_without_cartesian, id="mock-no-cartesian")]
 
 
@@ -116,7 +118,7 @@ def _box(name: str, x: float, size: float = 0.2) -> Obstacle:
     return Obstacle(
         name=name,
         obstacle_type=ObstacleType.BOX,
-        pose=PoseStamped(frame_id="world", position=[x, 0.0, 0.0], orientation=[0, 0, 0, 1]),
+        pose=PoseStamped(frame_id=_WORLD, position=[x, 0.0, 0.0], orientation=[0, 0, 0, 1]),
         dimensions=(size, size, size),
     )
 
@@ -139,12 +141,20 @@ def test_joint_plan_runs_from_start_to_goal_in_selection_order(
     assert all(later > earlier for earlier, later in pairwise(times))
 
 
+# The mock has no kinematics: every link sits at the origin and IK answers with the seed.
+BACKENDS_WITH_KINEMATICS = [param for param in BACKENDS if param.id != "mock"]
+
+
+@pytest.mark.parametrize("backend", BACKENDS_WITH_KINEMATICS, indirect=True)
 def test_ik_answer_puts_the_tip_on_the_target(
     backend: MotionBackend, selection: PlanningGroupSelection
 ) -> None:
+    seed = _state(0.0, 0.1)
     target = backend.get_link_pose(_TIP, _state(0.4, 0.6))
+    # A backend that answered with the seed must not pass.
+    assert backend.get_link_pose(_TIP, seed).position.distance(target.position) > 0.1
 
-    ik = backend.solve_ik(selection, _state(0.0, 0.1), {"arm": target})
+    ik = backend.solve_ik(selection, seed, {"arm": target})
 
     assert ik.is_success()
     assert ik.joint_state is not None
@@ -153,6 +163,27 @@ def test_ik_answer_puts_the_tip_on_the_target(
     assert reached.position.distance(target.position) == pytest.approx(0.0, abs=2e-3)
     # joint2 turns the tip in place, so position alone would accept the wrong joint2.
     assert reached.orientation.angle_to(target.orientation) == pytest.approx(0.0, abs=2e-2)
+
+
+def test_link_pose_is_in_the_world_frame(backend: MotionBackend) -> None:
+    assert backend.get_link_pose(_TIP).frame_id == _WORLD
+    assert backend.get_link_pose(_TIP, _state(0.4, 0.6)).frame_id == _WORLD
+
+
+def test_pose_target_outside_the_world_frame_is_refused(
+    backend: MotionBackend, selection: PlanningGroupSelection
+) -> None:
+    start = _state(0.0, 0.0)
+    target = backend.get_link_pose(_TIP, _state(0.4, 0.6))
+    target.frame_id = "odom"
+
+    assert not backend.solve_ik(selection, start, {"arm": target}).is_success()
+    plan = backend.plan_to_poses(selection, start, {"arm": target})
+    assert plan.status is PlanningStatus.INVALID_GOAL
+    assert plan.trajectory.points == []
+    plan = backend.plan_cartesian(selection, start, {"arm": [target]}, CartesianPathConfig())
+    assert plan.status is PlanningStatus.INVALID_GOAL
+    assert plan.trajectory.points == []
 
 
 def test_obstacles_are_kept_one_per_name(backend: MotionBackend) -> None:
