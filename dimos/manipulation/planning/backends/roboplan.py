@@ -22,7 +22,7 @@ import threading
 
 import numpy as np
 
-from dimos.manipulation.planning.backends.motion_backend import MotionBackend
+from dimos.manipulation.planning.backends.motion_backend import MotionBackend, find_wrong_frame
 from dimos.manipulation.planning.factory import create_trajectory_parametrizer
 from dimos.manipulation.planning.groups.models import PlanningGroupSelection
 from dimos.manipulation.planning.groups.utils import filter_joint_state_to_selected_joints
@@ -66,6 +66,7 @@ class RoboPlanBackend(MotionBackend):
     Every method may be called from several threads at once.
 
     Args:
+        world_frame: Frame that link poses carry and pose targets must be in.
         planner: RRT path shortcutting settings. None uses the defaults.
         kinematics: Pink IK solver settings. None uses the defaults.
         trajectory_parametrization: How plans are timed, TOPP-RA or a simple
@@ -75,11 +76,13 @@ class RoboPlanBackend(MotionBackend):
 
     def __init__(
         self,
+        world_frame: str,
         planner: RoboPlanPlannerConfig | None = None,
         kinematics: PinkKinematicsConfig | None = None,
         trajectory_parametrization: TrajectoryParametrizationConfig | None = None,
         planning_timeout: float = 10.0,
     ) -> None:
+        self._world_frame = world_frame
         self._world = RoboPlanWorld()
         self._ik = PinkIK(kinematics)
         self._planner = RoboPlanPlanner(self._world, planner or RoboPlanPlannerConfig())
@@ -131,7 +134,7 @@ class RoboPlanBackend(MotionBackend):
             pose = matrix_to_pose(self._world.get_link_pose(ctx, link_name))
         return PoseStamped(
             ts=None if joint_state is None else joint_state.ts,
-            frame_id="world",
+            frame_id=self._world_frame,
             position=pose.position,
             orientation=pose.orientation,
         )
@@ -146,6 +149,9 @@ class RoboPlanBackend(MotionBackend):
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         check_collision: bool = True,
     ) -> IKResult:
+        wrong_frame = find_wrong_frame(self._world_frame, pose_targets)
+        if wrong_frame is not None:
+            return IKResult(status=IKStatus.NO_SOLUTION, message=wrong_frame)
         groups = {group.id: group for group in selection.groups}
         with self._ik_lock:
             ik = self._ik.solve_pose_targets(
@@ -200,6 +206,9 @@ class RoboPlanBackend(MotionBackend):
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         speed_scale: float = 1.0,
     ) -> GeneratedPlan:
+        wrong_frame = find_wrong_frame(self._world_frame, pose_targets)
+        if wrong_frame is not None:
+            return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
         ik = self.solve_ik(selection, start, pose_targets)
         if not ik.is_success() or ik.joint_state is None:
             status = _IK_FAILURES.get(ik.status, PlanningStatus.NO_SOLUTION)
@@ -215,6 +224,21 @@ class RoboPlanBackend(MotionBackend):
         speed_scale: float = 1.0,
         check_collision: bool = True,
     ) -> GeneratedPlan:
+        wrong_frame = find_wrong_frame(self._world_frame, targets)
+        if wrong_frame is not None:
+            return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
+        # RoboPlan's planner takes poses only in its own frame, named "world".
+        roboplan_targets: dict[PlanningGroupID, CartesianTarget] = {
+            group_id: [
+                PoseStamped(
+                    frame_id="world", position=waypoint.position, orientation=waypoint.orientation
+                )
+                if isinstance(waypoint, PoseStamped)
+                else waypoint
+                for waypoint in target
+            ]
+            for group_id, target in targets.items()
+        }
         scaled = config.model_copy(
             update={
                 "velocity_scale": config.velocity_scale * speed_scale,
@@ -225,7 +249,7 @@ class RoboPlanBackend(MotionBackend):
             world=self._world,
             selection=selection,
             start=start,
-            targets=targets,
+            targets=roboplan_targets,
             config=scaled,
             auxiliary_groups=tuple(g.id for g in selection.groups if g.id not in targets),
             check_collision=check_collision,
