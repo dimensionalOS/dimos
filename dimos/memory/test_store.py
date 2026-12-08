@@ -479,21 +479,22 @@ class TestStandaloneComponents:
             assert results[0][0] == 1  # closest to emb1 is itself
 
     def test_conn_and_path_mutually_exclusive(self, tmp_path) -> None:
+        from contextlib import closing
         import sqlite3
 
         from dimos.memory.blobstore.sqlite import SqliteBlobStore
         from dimos.memory.observationstore.sqlite import SqliteObservationStore
         from dimos.memory.vectorstore.sqlite import SqliteVectorStore
 
-        conn = sqlite3.connect(":memory:")
         db = str(tmp_path / "test.db")
 
-        with pytest.raises(ValueError, match="either conn or path"):
-            SqliteBlobStore(conn=conn, path=db)
-        with pytest.raises(ValueError, match="either conn or path"):
-            SqliteVectorStore(conn=conn, path=db)
-        with pytest.raises(ValueError, match="either conn or path"):
-            SqliteObservationStore(conn=conn, name="x", path=db)
+        with closing(sqlite3.connect(":memory:")) as conn:
+            with pytest.raises(ValueError, match="either conn or path"):
+                SqliteBlobStore(conn=conn, path=db)
+            with pytest.raises(ValueError, match="either conn or path"):
+                SqliteVectorStore(conn=conn, path=db)
+            with pytest.raises(ValueError, match="either conn or path"):
+                SqliteObservationStore(conn=conn, name="x", path=db)
         with pytest.raises(ValueError, match="either conn or path"):
             SqliteBlobStore()
         with pytest.raises(ValueError, match="either conn or path"):

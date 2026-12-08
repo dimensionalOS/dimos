@@ -31,7 +31,7 @@ pub use fetch::{
 };
 pub use files::{HardwareFiles, FILES};
 pub use model::{Hardware, HardwareUsd, TfEdge};
-pub use runtime::HardwareModule;
+pub use runtime::HARDWARE_MODULE;
 pub use wire::HardwareFileChannels;
 
 use std::fmt;

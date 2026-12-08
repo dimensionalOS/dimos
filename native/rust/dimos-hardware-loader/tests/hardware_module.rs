@@ -41,7 +41,7 @@ point3f physics:localPos0 = (0.02, 0, 0)
 "#;
 
 #[derive(dimos_module::Module)]
-#[module(traits(tf, hardware))]
+#[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE))]
 struct Camera {}
 
 /// The camera's launch line, its ports on `topics`.
@@ -125,7 +125,7 @@ async fn a_hardware_module_keeps_running_after_publishing_its_static_tf() {
         shutdown,
     ));
     let edges = |bytes: Vec<u8>| -> Vec<(String, String)> {
-        let msg = lcm_msgs::tf2_msgs::TFMessage::decode(&bytes).unwrap();
+        let msg = dimos_module::lcm_msgs::tf2_msgs::TFMessage::decode(&bytes).unwrap();
         msg.transforms
             .into_iter()
             .map(|t| (t.header.frame_id, t.child_frame_id))
@@ -307,5 +307,7 @@ async fn a_fetcher_started_later_is_answered_its_one_ask() {
 fn a_hardware_launch_without_its_section_is_refused() {
     let mut json = launch(&[]);
     json.as_object_mut().unwrap().remove("hardware");
-    assert!(Camera::trait_runtimes(&json).is_err());
+    assert!(Camera::TRAITS
+        .iter()
+        .any(|t| (t.from_launch)(&json).is_err()));
 }

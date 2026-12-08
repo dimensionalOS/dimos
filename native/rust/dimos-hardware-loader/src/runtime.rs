@@ -28,7 +28,7 @@ use tracing::{error, warn};
 
 use dimos_module::tf::{Tf, Transform};
 use dimos_module::time;
-use dimos_module::{Builder, Input, Output, TfModule, TraitRuntime, TraitStart};
+use dimos_module::{Builder, Input, ModuleTrait, Output, TraitRuntime, TraitStart};
 
 use crate::wire::{decode_request, encode_file, File, REQUEST_STREAM, RESPONSE_STREAM};
 use crate::{Hardware, HardwareFiles, HardwareUsd, TfEdge};
@@ -48,13 +48,11 @@ struct HardwareLaunch {
     mounts: Vec<(String, String)>,
 }
 
-/// A module whose Python wrapper is a `HardwareModule`: besides its own work it publishes its USD's static tf and serves its files, from the launch's `hardware` section.
-pub trait HardwareModule: TfModule {
-    /// The hardware work, read from the launch before anything starts.
-    fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
-        hardware_runtime(launch)
-    }
-}
+/// Python's `HardwareModule` (publishes the USD's static tf and serves its files); list it after `dimos_module::tf::TF_MODULE` in `#[module(traits(...))]`.
+pub const HARDWARE_MODULE: ModuleTrait = ModuleTrait {
+    name: "hardware",
+    from_launch: hardware_runtime,
+};
 
 fn hardware_runtime(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
@@ -79,7 +77,7 @@ impl TraitRuntime for HardwareLaunch {
 /// The ports Python's HardwareModule declares, claimed for the library so the module's own struct does not name them.
 struct HardwarePorts {
     tf: Tf,
-    tf_static: Output<lcm_msgs::tf2_msgs::TFMessage>,
+    tf_static: Output<dimos_module::lcm_msgs::tf2_msgs::TFMessage>,
     request: Input<String>,
     response: Output<File>,
 }
@@ -100,7 +98,7 @@ struct HardwareRunning {
     tasks: Vec<JoinHandle<()>>,
     // Held until teardown: dropping an output ends its publish worker, which stops the whole module.
     _tf: Tf,
-    _tf_static: Output<lcm_msgs::tf2_msgs::TFMessage>,
+    _tf_static: Output<dimos_module::lcm_msgs::tf2_msgs::TFMessage>,
 }
 
 impl Drop for HardwareRunning {
@@ -146,7 +144,7 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
     if !static_edges.is_empty() {
         let stamped = stamp(&static_edges, now_secs());
         tf_static
-            .publish(&lcm_msgs::tf2_msgs::TFMessage {
+            .publish(&dimos_module::lcm_msgs::tf2_msgs::TFMessage {
                 transforms: stamped.iter().map(dimos_module::tf::to_stamped).collect(),
             })
             .await?;
@@ -271,7 +269,7 @@ fn stamp(edges: &[TfEdge], ts: f64) -> Vec<Transform> {
         .collect()
 }
 
-fn encode_tf(msg: &lcm_msgs::tf2_msgs::TFMessage) -> Vec<u8> {
+fn encode_tf(msg: &dimos_module::lcm_msgs::tf2_msgs::TFMessage) -> Vec<u8> {
     msg.encode()
 }
 

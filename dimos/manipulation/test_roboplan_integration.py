@@ -312,6 +312,46 @@ def test_real_touch_links_and_overlapping_obstacles(scalar_world):
         world.add_obstacle(cube("held", 1.05, touch_links=("hand",)))
 
 
+def test_real_attach_uses_the_live_state_not_the_last_checked_one(scalar_world):
+    world = scalar_world
+
+    def at(x: float) -> JointState:
+        return JointState(name=["slide"], position=[x])
+
+    def cube(name: str, x: float) -> Obstacle:
+        return Obstacle(
+            name=name,
+            obstacle_type=ObstacleType.BOX,
+            dimensions=(0.1, 0.1, 0.1),
+            pose=PoseStamped(frame_id="world", position=[x, 0, 0]),
+        )
+
+    def scene_q() -> np.ndarray:
+        with world.parametrization_model() as model:
+            return np.asarray(model.scene.getCurrentJointPositions())
+
+    world.add_obstacle(cube("held", 1.2))
+    world.check_edge_collision_free(at(0.5), at(0.6))
+    np.testing.assert_allclose(scene_q(), [0.5])
+    with pytest.raises(ValueError, match="no_such_link"):
+        world.attach_obstacle("held", "no_such_link")
+    assert world.attach_obstacle("held", "arm")
+
+    world.add_obstacle(cube("probe", 1.6))
+    assert world.check_config_collision_free(at(0.0))
+    assert not world.check_config_collision_free(at(0.4))
+    assert world.remove_obstacle("probe")
+
+    world.sync_from_joint_state(at(0.3))
+    world.check_edge_collision_free(at(-0.5), at(-0.4))
+    np.testing.assert_allclose(scene_q(), [-0.5])
+    assert world.get_obstacle_pose("held").position.x == pytest.approx(1.5)
+    world.add_obstacle(cube("probe", 1.9))
+    assert not world.check_config_collision_free(at(0.7))
+    assert world.remove_obstacle("held")
+    assert world.check_config_collision_free(at(0.7))
+
+
 def test_real_rrt_and_toppra_use_finite_prepared_limits(scalar_world, roboplan_types, monkeypatch):
     world = scalar_world
     group = world.all_planning_group()

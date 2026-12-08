@@ -10,7 +10,6 @@ license = "Apache-2.0"
 [dependencies]
 dimos-module = { version = "=0.1.0", path = "../dimos-module" }
 dimos-usd = { version = "=0.1.0", path = "../dimos-usd" }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
 openusd = "0.9"
 openusd-schemas = { version = "0.9", default-features = false, features = ["geom", "physics", "skel"] }
 serde = { version = "1", features = ["derive"] }

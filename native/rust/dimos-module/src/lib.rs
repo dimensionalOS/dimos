@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// #[derive(Module)] emits ::dimos_module paths, so tests in this crate that
-// derive Module need the crate to be nameable from inside itself.
-#[cfg(test)]
+// #[derive(Module)] and messages! emit ::dimos_module paths, which must resolve in here too.
 extern crate self as dimos_module;
 
 pub mod lcm;
@@ -27,11 +25,11 @@ pub mod transport;
 pub mod workers;
 pub mod zenoh;
 
-pub use dimos_module_macros::{native_config, Module};
+pub use dimos_module_macros::{messages, native_config, Module};
 pub use lcm::LcmTransport;
 pub use module::{
     run, run_until, Builder, Input, Io, Module, ModuleConfig, ModuleTrait, NativeConfig, NoConfig,
-    Output, TfModule, TraitRuntime, TraitStart,
+    Output, TraitRuntime, TraitStart,
 };
 pub use tf::{Frames, Lookup, Tf, Transform};
 pub use transport::Transport;
@@ -39,11 +37,24 @@ pub use workers::worker_pool;
 pub use zenoh::ZenohTransport;
 
 pub use nalgebra;
-// The launch line a module trait reads, as `Module::trait_runtimes` takes it.
+// The launch line a module trait reads, as `ModuleTrait::from_launch` takes it.
 pub use serde_json;
 
-// Re-export LcmOptions so callers don't need to depend on dimos-lcm directly.
-pub use dimos_lcm::LcmOptions;
+// `lcm_msgs`: the messages dimos-module's APIs take (tf, point clouds, stamps, hardware file requests); module crates re-export these.
+dimos_module_macros::__dimos_module_messages!(
+    sensor_msgs::PointCloud2,
+    std_msgs::String,
+    std_msgs::Time,
+    tf2_msgs::TFMessage
+);
+
+/// For code `messages!` generates.
+#[doc(hidden)]
+pub mod __private {
+    pub use byteorder;
+}
+
+pub use lcm::LcmOptions;
 
 /// Run module `M` over the transport named by the `DIMOS_TRANSPORT` env var.
 ///

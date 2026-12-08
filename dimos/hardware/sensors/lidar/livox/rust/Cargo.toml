@@ -13,9 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 livox-wire = { git = "https://github.com/dimensionalOS/livox-wire", rev = "441c4a16dbe2adb0683ece976cc800c6d7fbc790" }
-dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "643970492ea3b9a06075e0201112fbc57f8a17ea" }
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "643970492ea3b9a06075e0201112fbc57f8a17ea" }
-lcm-msgs = { git = "https://github.com/dimensionalOS/dimos-lcm.git", branch = "rust-codegen" }
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "5136d424eec319358aa1563499c386874abacce5" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5136d424eec319358aa1563499c386874abacce5" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 socket2 = "0.6"

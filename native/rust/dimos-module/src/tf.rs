@@ -31,7 +31,7 @@ use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 use tracing::{debug, warn};
 
-use crate::module::Route;
+use crate::module::{Builder, ModuleTrait, Route, TraitRuntime};
 use crate::time::now_secs;
 
 /// How many seconds of history each edge keeps.
@@ -52,6 +52,28 @@ pub(crate) struct TfDecl {
     pub(crate) edges: Vec<(String, String)>,
     /// The module opted out: its tf publishes any edge and looks up any frame.
     pub(crate) skip_tf_checks: bool,
+}
+
+/// Python's `TfModule`: its launch's `tf` section declares the module's frames and edges; list it as `#[module(traits(dimos_module::tf::TF_MODULE))]`.
+pub const TF_MODULE: ModuleTrait = ModuleTrait {
+    name: "tf",
+    from_launch: tf_launch,
+};
+
+fn tf_launch(launch: &serde_json::Value) -> io::Result<Box<dyn TraitRuntime>> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let tf = launch
+        .get("tf")
+        .ok_or_else(|| invalid("a tf module's launch has no 'tf' section".to_string()))?;
+    let decl: TfDecl = serde_json::from_value(tf.clone())
+        .map_err(|e| invalid(format!("bad 'tf' section: {e}")))?;
+    Ok(Box::new(decl))
+}
+
+impl TraitRuntime for TfDecl {
+    fn prepare(&mut self, builder: &mut Builder) {
+        builder.tf_decl = Some(std::mem::take(self));
+    }
 }
 
 /// Frame ids by role, local and global together, like Python's `self.frame`: `frames["body"]`.
@@ -505,7 +527,7 @@ impl Tf {
                 buffer.receive(&t.parent, &t.child, t.ts, t.iso);
             }
         });
-        let msg = lcm_msgs::tf2_msgs::TFMessage {
+        let msg = crate::lcm_msgs::tf2_msgs::TFMessage {
             transforms: transforms.iter().map(to_stamped).collect(),
         };
         crate::module::publish_encoded(&self.sender, msg.encode()).await
@@ -604,7 +626,7 @@ impl Lookup<'_> {
 }
 
 /// The lcm message for one transform.
-pub fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
+pub fn to_stamped(t: &Transform) -> crate::lcm_msgs::geometry_msgs::TransformStamped {
     let mut sec = t.ts.floor();
     let mut nsec = ((t.ts - sec) * 1e9).round();
     if nsec >= 1e9 {
@@ -613,23 +635,23 @@ pub fn to_stamped(t: &Transform) -> lcm_msgs::geometry_msgs::TransformStamped {
     }
     let p = t.iso.translation.vector;
     let q = t.iso.rotation;
-    lcm_msgs::geometry_msgs::TransformStamped {
-        header: lcm_msgs::std_msgs::Header {
+    crate::lcm_msgs::geometry_msgs::TransformStamped {
+        header: crate::lcm_msgs::std_msgs::Header {
             seq: 0,
-            stamp: lcm_msgs::std_msgs::Time {
+            stamp: crate::lcm_msgs::std_msgs::Time {
                 sec: sec as i32,
                 nsec: nsec as i32,
             },
             frame_id: t.parent.clone(),
         },
         child_frame_id: t.child.clone(),
-        transform: lcm_msgs::geometry_msgs::Transform {
-            translation: lcm_msgs::geometry_msgs::Vector3 {
+        transform: crate::lcm_msgs::geometry_msgs::Transform {
+            translation: crate::lcm_msgs::geometry_msgs::Vector3 {
                 x: p.x,
                 y: p.y,
                 z: p.z,
             },
-            rotation: lcm_msgs::geometry_msgs::Quaternion {
+            rotation: crate::lcm_msgs::geometry_msgs::Quaternion {
                 x: q.i,
                 y: q.j,
                 z: q.k,
@@ -650,7 +672,7 @@ struct TfRoute {
 impl TfRoute {
     // Fills the graph, and returns the transforms only for a declared handler, so a plain port skips the copy.
     fn receive(&self, data: &[u8]) -> Option<Vec<Transform>> {
-        let msg = match lcm_msgs::tf2_msgs::TFMessage::decode(data) {
+        let msg = match crate::lcm_msgs::tf2_msgs::TFMessage::decode(data) {
             Ok(msg) => msg,
             Err(e) => {
                 crate::error_throttled!(
@@ -1051,12 +1073,12 @@ mod tests {
         x: f64,
         quat: (f64, f64, f64, f64),
     ) -> Vec<u8> {
-        use lcm_msgs::geometry_msgs::{
+        use crate::lcm_msgs::geometry_msgs::{
             Quaternion as LQuat, Transform as LTransform, TransformStamped, Vector3 as LVec3,
         };
-        use lcm_msgs::std_msgs::{Header, Time};
+        use crate::lcm_msgs::std_msgs::{Header, Time};
         let (x_q, y_q, z_q, w_q) = quat;
-        lcm_msgs::tf2_msgs::TFMessage {
+        crate::lcm_msgs::tf2_msgs::TFMessage {
             transforms: vec![TransformStamped {
                 header: Header {
                     seq: 0,
@@ -1238,16 +1260,16 @@ mod tests {
 
     #[test]
     fn tf_route_decodes_into_graph() {
-        use lcm_msgs::geometry_msgs::{
+        use crate::lcm_msgs::geometry_msgs::{
             Quaternion as LQuat, Transform as LTransform, Vector3 as LVec3,
         };
-        use lcm_msgs::std_msgs::{Header, Time};
-        use lcm_msgs::tf2_msgs::TFMessage;
+        use crate::lcm_msgs::std_msgs::{Header, Time};
+        use crate::lcm_msgs::tf2_msgs::TFMessage;
 
         let (tx, _rx) = mpsc::channel(8);
         let (tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
         let msg = TFMessage {
-            transforms: vec![lcm_msgs::geometry_msgs::TransformStamped {
+            transforms: vec![crate::lcm_msgs::geometry_msgs::TransformStamped {
                 header: Header {
                     seq: 0,
                     stamp: Time {
@@ -1456,7 +1478,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(8);
         let (mut tf, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
         tf.enable_handler();
-        route.dispatch(&lcm_msgs::tf2_msgs::TFMessage { transforms: vec![] }.encode());
+        route.dispatch(&crate::lcm_msgs::tf2_msgs::TFMessage { transforms: vec![] }.encode());
         let got = tf
             .recv()
             .await
