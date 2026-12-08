@@ -323,12 +323,7 @@ class ManipulationModule(Module):
         self._planner = planning_specs.planner
         self._kinematics = planning_specs.kinematics
         self._trajectory_parametrizer = planning_specs.trajectory_parametrizer
-        visualization = create_manipulation_visualization(
-            self.config.visualization,
-            world=world,
-            world_monitor=self._world_monitor,
-            manipulation_module=self,
-        )
+        visualization = create_manipulation_visualization(self.config.visualization)
 
         self._world_monitor.load_model(self.config.model)
 
@@ -1464,6 +1459,15 @@ class ManipulationModule(Module):
             name,
             PoseStamped(position=pose.position, orientation=pose.orientation),
         )
+
+    @rpc
+    def attach_obstacle(
+        self, obstacle_id: str, link: str, touch_links: list[str] | None = None
+    ) -> bool:
+        """Carry an obstacle on a robot link. Attach only after lifting it clear."""
+        if self._world_monitor is None:
+            return False
+        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])
 
     @rpc
     def remove_obstacle(self, obstacle_id: str) -> bool:
