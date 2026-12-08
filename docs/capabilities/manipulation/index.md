@@ -122,28 +122,27 @@ Manipulation planning separates the world backend from the planner algorithm:
 dimos run xarm7-planner-coordinator
 ```
 
-Select the legacy Drake world and generic RRT planner explicitly when needed:
+Select the legacy Drake world when needed. It plans with the generic RRT
+planner, so `planner.backend` can be omitted:
 
 ```bash
 dimos run xarm7-planner-coordinator \
-  --world-backend=drake \
-  --planner.backend=rrt_connect
+  --world-backend=drake
 ```
 
 Valid combinations:
 
 | `world_backend` | `planner.backend` | `kinematics.backend` | Status |
 |-----------------|----------------|-------------------|--------|
-| `roboplan` | `roboplan` | `pink` or `jacobian` | Default path; RoboPlan-native planner |
+| `roboplan` | `roboplan` | `pink` | Default path; RoboPlan-native planner |
 | `drake` | `rrt_connect` | `pink` | Legacy Drake world |
 | `drake` | `rrt_connect` | `jacobian` | Legacy Jacobian IK |
 | `drake` | `rrt_connect` | `drake_optimization` | Drake-only IK |
-| `roboplan` | `rrt_connect` | `pink` or `jacobian` | Generic RRT over RoboPlan collision checks |
 
 Invalid combinations fail during startup instead of waiting for the first plan
-request. For example, `planner.backend=roboplan` requires
-`world_backend=roboplan`, and `kinematics.backend=drake_optimization` requires
-`world_backend=drake`.
+request. For example, `world_backend=roboplan` plans only with
+`planner.backend=roboplan` and `kinematics.backend=pink`, and
+`world_backend=drake` plans only with `planner.backend=rrt_connect`.
 
 Trajectory parametrization is a separate startup choice. Joint-space planners
 normally return an untimed geometric path; dimOS accepts the plan only after
@@ -164,15 +163,12 @@ dimos run xarm7-planner-coordinator \
 
 # DrakeWorld selects simple_trapezoid when no parametrizer is specified
 dimos run xarm7-planner-coordinator \
-  --world-backend=drake \
-  --planner.backend=rrt_connect
+  --world-backend=drake
 ```
 
 Exactly one backend is constructed for the stack lifetime. There is no
-cross-backend fallback. `roboplan_toppra` may parametrize paths from either
-RoboPlan's planner or the generic RRT planner, but it requires
-`world_backend=roboplan` because it reuses that world's model, groups, and URDF
-motion limits. A planner-native result that already has timestamps and
+cross-backend fallback. `roboplan_toppra` requires `world_backend=roboplan`
+because it reuses that world's model, groups, and URDF motion limits. A planner-native result that already has timestamps and
 velocities bypasses path parametrization and retains its existing timing after
 canonical validation. TOPP-RA follows the collision-checked geometric path
 without corner blending; collision checking remains the planner's concern.
