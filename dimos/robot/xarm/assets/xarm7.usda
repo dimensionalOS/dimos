@@ -355,6 +355,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = -178.2
         float physics:upperLimit = 178.2
+        float physxJoint:maxJointVelocity = 179.90875
     }
 
     def PhysicsRevoluteJoint "joint2"
@@ -367,6 +368,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = -124.9048
         float physics:upperLimit = 124.9048
+        float physxJoint:maxJointVelocity = 179.90875
     }
 
     def PhysicsRevoluteJoint "joint3"
@@ -379,6 +381,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = -178.2
         float physics:upperLimit = 178.2
+        float physxJoint:maxJointVelocity = 179.90875
     }
 
     def PhysicsRevoluteJoint "joint4"
@@ -391,6 +394,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = -6.3025355
         float physics:upperLimit = 178.2
+        float physxJoint:maxJointVelocity = 179.90875
     }
 
     def PhysicsRevoluteJoint "joint5"
@@ -403,6 +407,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = -178.2
         float physics:upperLimit = 178.2
+        float physxJoint:maxJointVelocity = 179.90875
     }
 
     def PhysicsRevoluteJoint "joint6"
@@ -415,6 +420,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = -100.26762
         float physics:upperLimit = 178.2
+        float physxJoint:maxJointVelocity = 179.90875
     }
 
     def PhysicsRevoluteJoint "joint7"
@@ -427,6 +433,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = -178.2
         float physics:upperLimit = 178.2
+        float physxJoint:maxJointVelocity = 179.90875
     }
 
     def PhysicsFixedJoint "joint_eef"
@@ -455,6 +462,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
+        float physxJoint:maxJointVelocity = 114.59156
     }
 
     def PhysicsRevoluteJoint "left_finger_joint"
@@ -467,6 +475,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (6.123234e-17, 0, 0, 1)
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
+        float physxJoint:maxJointVelocity = 114.59156
     }
 
     def PhysicsRevoluteJoint "left_inner_knuckle_joint"
@@ -479,6 +488,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
+        float physxJoint:maxJointVelocity = 114.59156
     }
 
     def PhysicsRevoluteJoint "right_outer_knuckle_joint"
@@ -491,6 +501,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (6.123234e-17, 0, 0, 1)
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
+        float physxJoint:maxJointVelocity = 114.59156
     }
 
     def PhysicsRevoluteJoint "right_finger_joint"
@@ -503,6 +514,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (1, 0, 0, 0)
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
+        float physxJoint:maxJointVelocity = 114.59156
     }
 
     def PhysicsRevoluteJoint "right_inner_knuckle_joint"
@@ -515,6 +527,7 @@ def Xform "xarm"
         quatf physics:localRot1 = (6.123234e-17, 0, 0, 1)
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
+        float physxJoint:maxJointVelocity = 114.59156
     }
 
     def PhysicsFixedJoint "joint_tcp"

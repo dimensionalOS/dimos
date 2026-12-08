@@ -176,6 +176,11 @@ def make_usd(arm: XArmType, out_dir: Path) -> Path:
             f"        quatf physics:localRot1 = {_quat(turn)}",
             f"        float physics:lowerLimit = {np.degrees(joint.lower):.9g}",
             f"        float physics:upperLimit = {np.degrees(joint.upper):.9g}",
+            *(
+                [f"        float physxJoint:maxJointVelocity = {np.degrees(joint.velocity):.9g}"]
+                if joint.velocity
+                else []
+            ),
             "    }",
         ]
     lines.append("}")
