@@ -1,0 +1,44 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! XArmConfig's fields (dimos/robot/xarm/module.py), as the launch line carries them.
+
+use dimos_module::native_config;
+
+#[native_config]
+#[derive(Clone)]
+pub struct Config {
+    /// The arm's controller, e.g. "192.168.1.185".
+    pub ip: String,
+    #[validate(range(exclusive_min = 0.0))]
+    pub connect_timeout_s: f64,
+    /// How often the joints are read and joint_state goes out.
+    #[validate(range(exclusive_min = 0.0))]
+    pub read_hz: f64,
+    /// How often the gripper is read (at most read_hz).
+    #[validate(range(exclusive_min = 0.0))]
+    pub gripper_read_hz: f64,
+    /// Joint targets are refused once the latest joint reading is older than this.
+    #[validate(range(exclusive_min = 0.0))]
+    pub reading_max_age_s: f64,
+    /// How far a joint target may be from where the joint is, in seconds at max_joint_speed.
+    #[validate(range(exclusive_min = 0.0))]
+    pub jump_limit_s: f64,
+    /// The arm joints' top speed (rad/s).
+    #[validate(range(exclusive_min = 0.0))]
+    pub max_joint_speed: f64,
+    /// How long the arm keeps a joint speed without a newer one before it stops by itself.
+    #[validate(range(exclusive_min = 0.0))]
+    pub velocity_hold_s: f64,
+}

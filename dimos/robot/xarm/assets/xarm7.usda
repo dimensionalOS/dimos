@@ -1,0 +1,527 @@
+#usda 1.0
+(
+    defaultPrim = "xarm"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "xarm"
+{
+    def Xform "link_base" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (1, 0, 0, 0)
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:2f39eff34aafcbcfef35a1f2e5479454cf378ee299e0d89b95c2325f741573e0"
+            }
+            prepend references = @./meshes/xarm7/link_base.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link1" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (1, 0, 0, 0)
+        double3 xformOp:translate = (0, 0, 0.267)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:12ad6368a14b50f307759ef5a7f1fcaabfa01b70fc5c757dc4b26a4202940e5e"
+            }
+            prepend references = @./meshes/xarm7/link1.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link2" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.707105483, 0.70710808, 0, 0)
+        double3 xformOp:translate = (0, 0, 0.267)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:59da65355149f043f165f658658b0ca566fb1576f15b763184f18c53a025e639"
+            }
+            prepend references = @./meshes/xarm7/link2.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link3" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (1, 0, 0, 0)
+        double3 xformOp:translate = (0, 0.0000010762491, 0.56)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:bac6250d76efa77bc5b8e3042bdf46653a73a78e5d6a0c0e65a5f3d36477fec7"
+            }
+            prepend references = @./meshes/xarm7/link3.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link4" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (0.707105483, 0.70710808, 0, 0)
+        double3 xformOp:translate = (0.0525, 0.0000010762491, 0.56)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:15d3c4402a0197ac989b3825a3e154fd4059e23126d749d2781bc6458a4083b3"
+            }
+            prepend references = @./meshes/xarm7/link4.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link5" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.13, 0.00000233432184, 0.2175)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:b4e61ae5b8ab1fb50d587e8561379daeef4781a8e47c83ea2af2685859957e6a"
+            }
+            prepend references = @./meshes/xarm7/link5.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link6" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (0.707110677, -0.707102885, 0, 0)
+        double3 xformOp:translate = (0.13, 0.00000233432184, 0.2175)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:5f6d7d1fb29121ddc66b942a03ae41c03edd1cbf0fc7ee286b4135ee96afd257"
+            }
+            prepend references = @./meshes/xarm7/link6.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link7" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, 0.00000340322453, 0.1205)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:ce8b035a9e280cd6bd494a4fec2d50a04666bcd586891a34fb70decc7523d5f0"
+            }
+            prepend references = @./meshes/xarm7/link7.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link_eef" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, 0.00000340322453, 0.1205)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+    }
+
+    def Xform "xarm_gripper_base_link" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, 0.00000340322453, 0.1205)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:49174ce0faed0027c403929c3ac5a45de290325ba985c64935e39310423e5589"
+            }
+            prepend references = @./meshes/xarm7/xarm_gripper_base_link.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "left_outer_knuckle" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, -0.0349961626, 0.0614017429)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:3627e2f4166e386d34daab41a60ae8bbab82f261e9bee9539a526cf5b643dd82"
+            }
+            prepend references = @./meshes/xarm7/left_outer_knuckle.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "left_finger" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, -0.0704608538, 0.0193624823)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:3f792275d5700ba0fbd5541d7359d5808aa2a4ff72d08c2e0bb6cbc8a686530a"
+            }
+            prepend references = @./meshes/xarm7/left_finger.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "left_inner_knuckle" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, -0.0199960524, 0.0464018531)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:e4aee380ae7ef9ef3870cb0d4dbac5a1839e83033604e6ca6f73d16f2300dee8"
+            }
+            prepend references = @./meshes/xarm7/left_inner_knuckle.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "right_outer_knuckle" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, 0.0350038374, 0.0614022571)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:d4f0c65380da3703424f7b43ee0e0b617e3361978bc61189b402ff4755c43d59"
+            }
+            prepend references = @./meshes/xarm7/right_outer_knuckle.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "right_finger" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, 0.0704691462, 0.0193635177)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:37102b57a0bcab087af3a2c088dfb843bf75c53aad5a677a713dc3dec08ea21d"
+            }
+            prepend references = @./meshes/xarm7/right_finger.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "right_inner_knuckle" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, 0.0200039476, 0.0464021469)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        def Xform "visual" (
+            assetInfo = {
+                string version = "sha256:0724c64bdd377c94ca962a2b90d74d1550ecd661cc2b82ee52ec4c9c6e3a4cf7"
+            }
+            prepend references = @./meshes/xarm7/right_inner_knuckle.usdc@
+        )
+        {
+            quatd xformOp:orient = (1, 0, 0, 0)
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+
+    def Xform "link_tcp" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        quatd xformOp:orient = (-0.0000036732051, 1, 0, 0)
+        double3 xformOp:translate = (0.206, 0.00000466680708, -0.0515)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+    }
+
+    def PhysicsFixedJoint "world_joint"
+    {
+        rel physics:body1 = </xarm/link_base>
+    }
+
+    def PhysicsRevoluteJoint "joint1"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </xarm/link_base>
+        rel physics:body1 = </xarm/link1>
+        point3f physics:localPos0 = (0, 0, 0.267)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -178.2
+        float physics:upperLimit = 178.2
+    }
+
+    def PhysicsRevoluteJoint "joint2"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </xarm/link1>
+        rel physics:body1 = </xarm/link2>
+        point3f physics:localPos0 = (0, 0, 0)
+        quatf physics:localRot0 = (0.70710546, -0.7071081, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -124.9048
+        float physics:upperLimit = 124.9048
+    }
+
+    def PhysicsRevoluteJoint "joint3"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </xarm/link2>
+        rel physics:body1 = </xarm/link3>
+        point3f physics:localPos0 = (0, -0.293, 0)
+        quatf physics:localRot0 = (0.70710546, 0.7071081, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -178.2
+        float physics:upperLimit = 178.2
+    }
+
+    def PhysicsRevoluteJoint "joint4"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </xarm/link3>
+        rel physics:body1 = </xarm/link4>
+        point3f physics:localPos0 = (0.0525, 0, 0)
+        quatf physics:localRot0 = (0.70710546, 0.7071081, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -6.3025355
+        float physics:upperLimit = 178.2
+    }
+
+    def PhysicsRevoluteJoint "joint5"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </xarm/link4>
+        rel physics:body1 = </xarm/link5>
+        point3f physics:localPos0 = (0.0775, -0.3425, 0)
+        quatf physics:localRot0 = (0.70710546, 0.7071081, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -178.2
+        float physics:upperLimit = 178.2
+    }
+
+    def PhysicsRevoluteJoint "joint6"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </xarm/link5>
+        rel physics:body1 = </xarm/link6>
+        point3f physics:localPos0 = (0, 0, 0)
+        quatf physics:localRot0 = (0.70710546, 0.7071081, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -100.26762
+        float physics:upperLimit = 178.2
+    }
+
+    def PhysicsRevoluteJoint "joint7"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </xarm/link6>
+        rel physics:body1 = </xarm/link7>
+        point3f physics:localPos0 = (0.076, 0.097, 0)
+        quatf physics:localRot0 = (0.70710546, -0.7071081, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -178.2
+        float physics:upperLimit = 178.2
+    }
+
+    def PhysicsFixedJoint "joint_eef"
+    {
+        rel physics:body0 = </xarm/link7>
+        rel physics:body1 = </xarm/link_eef>
+        point3f physics:localPos0 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+    }
+
+    def PhysicsFixedJoint "gripper_fix"
+    {
+        rel physics:body0 = </xarm/link_eef>
+        rel physics:body1 = </xarm/xarm_gripper_base_link>
+        point3f physics:localPos0 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+    }
+
+    def PhysicsRevoluteJoint "drive_joint"
+    {
+        uniform token physics:axis = "X"
+        rel physics:body0 = </xarm/xarm_gripper_base_link>
+        rel physics:body1 = </xarm/left_outer_knuckle>
+        point3f physics:localPos0 = (0, 0.035, 0.059098)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = 0
+        float physics:upperLimit = 48.701412
+    }
+
+    def PhysicsRevoluteJoint "left_finger_joint"
+    {
+        uniform token physics:axis = "X"
+        rel physics:body0 = </xarm/left_outer_knuckle>
+        rel physics:body1 = </xarm/left_finger>
+        point3f physics:localPos0 = (0, 0.035465, 0.042039)
+        quatf physics:localRot0 = (6.123234e-17, 0, 0, 1)
+        quatf physics:localRot1 = (6.123234e-17, 0, 0, 1)
+        float physics:lowerLimit = 0
+        float physics:upperLimit = 48.701412
+    }
+
+    def PhysicsRevoluteJoint "left_inner_knuckle_joint"
+    {
+        uniform token physics:axis = "X"
+        rel physics:body0 = </xarm/xarm_gripper_base_link>
+        rel physics:body1 = </xarm/left_inner_knuckle>
+        point3f physics:localPos0 = (0, 0.02, 0.074098)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = 0
+        float physics:upperLimit = 48.701412
+    }
+
+    def PhysicsRevoluteJoint "right_outer_knuckle_joint"
+    {
+        uniform token physics:axis = "X"
+        rel physics:body0 = </xarm/xarm_gripper_base_link>
+        rel physics:body1 = </xarm/right_outer_knuckle>
+        point3f physics:localPos0 = (0, -0.035, 0.059098)
+        quatf physics:localRot0 = (6.123234e-17, 0, 0, 1)
+        quatf physics:localRot1 = (6.123234e-17, 0, 0, 1)
+        float physics:lowerLimit = 0
+        float physics:upperLimit = 48.701412
+    }
+
+    def PhysicsRevoluteJoint "right_finger_joint"
+    {
+        uniform token physics:axis = "X"
+        rel physics:body0 = </xarm/right_outer_knuckle>
+        rel physics:body1 = </xarm/right_finger>
+        point3f physics:localPos0 = (0, -0.035465, 0.042039)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = 0
+        float physics:upperLimit = 48.701412
+    }
+
+    def PhysicsRevoluteJoint "right_inner_knuckle_joint"
+    {
+        uniform token physics:axis = "X"
+        rel physics:body0 = </xarm/xarm_gripper_base_link>
+        rel physics:body1 = </xarm/right_inner_knuckle>
+        point3f physics:localPos0 = (0, -0.02, 0.074098)
+        quatf physics:localRot0 = (6.123234e-17, 0, 0, 1)
+        quatf physics:localRot1 = (6.123234e-17, 0, 0, 1)
+        float physics:lowerLimit = 0
+        float physics:upperLimit = 48.701412
+    }
+
+    def PhysicsFixedJoint "joint_tcp"
+    {
+        rel physics:body0 = </xarm/xarm_gripper_base_link>
+        rel physics:body1 = </xarm/link_tcp>
+        point3f physics:localPos0 = (0, 0, 0.172)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+    }
+}

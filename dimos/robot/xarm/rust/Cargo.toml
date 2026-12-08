@@ -1,0 +1,37 @@
+[package]
+name = "dimos-xarm"
+version = "0.1.0"
+edition = "2021"
+description = "UFACTORY xArm 6 and 7 (with the xArm Gripper) as dimos hardware modules, over the arm's own TCP protocol"
+license = "Apache-2.0"
+
+[lib]
+
+[[bin]]
+name = "xarm6_native"
+path = "src/bin/xarm6_native.rs"
+
+[[bin]]
+name = "xarm7_native"
+path = "src/bin/xarm7_native.rs"
+
+[dependencies]
+dimos-hardware-loader = { git = "https://github.com/dimensionalOS/dimos", rev = "5136d424eec319358aa1563499c386874abacce5" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "5136d424eec319358aa1563499c386874abacce5" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+tracing = "0.1"
+validator = { version = "0.21", features = ["derive"] }
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

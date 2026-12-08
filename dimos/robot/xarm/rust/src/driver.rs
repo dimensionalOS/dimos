@@ -1,0 +1,328 @@
+// Copyright 2026 Dimensional Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The thread that owns the arm: it reads the joints at `read_hz` and carries out each command between readings, so every call on the socket is answered before the next is sent.
+
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use crate::arm::{
+    Arm, ArmError, JointStates, MODE_SERVO, MODE_VELOCITY, STATE_READY, STATE_STOPPED,
+};
+use crate::config::Config;
+
+/// The xArm Gripper's drive_joint: 0 rad open, 0.85 rad closed; the arm counts 850 open to 0 closed.
+const GRIPPER_CLOSED_RAD: f64 = 0.85;
+const GRIPPER_OPEN_PULSES: f64 = 850.0;
+
+/// The oldest firmware that reports joint speeds (get_joint_states) and takes a jog duration.
+const MIN_FIRMWARE: (u32, u32, u32) = (1, 9, 0);
+
+/// One command, its joints in the arm's order (None leaves a joint where it is).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Position {
+        arm: Vec<Option<f64>>,
+        gripper: Option<f64>,
+    },
+    Velocity {
+        arm: Vec<Option<f64>>,
+    },
+    ClearErrors,
+}
+
+/// One reading: the arm joints, and the gripper (rad) when it was read this time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    pub joints: JointStates,
+    pub gripper: Option<f64>,
+}
+
+/// Where readings and refusals go.
+pub trait Sink {
+    fn reading(&mut self, reading: &Reading) -> bool;
+}
+
+pub fn gripper_rad(pulses: i32) -> f64 {
+    GRIPPER_CLOSED_RAD * (1.0 - pulses as f64 / GRIPPER_OPEN_PULSES)
+}
+
+pub fn gripper_pulses(rad: f64) -> i32 {
+    (GRIPPER_OPEN_PULSES * (1.0 - rad / GRIPPER_CLOSED_RAD)).round() as i32
+}
+
+/// The connected arm, enabled and checked to be the one the config names.
+pub struct Driver {
+    arm: Arm,
+    config: Config,
+    dof: usize,
+    mode: Option<u8>,
+    /// Set when the arm reports an error or is stopped; only a clear_errors command clears it.
+    fault: Option<String>,
+    /// Logged once per fault: a command refused because of it.
+    refusal_logged: bool,
+    warning: u8,
+    gripper_sent: Option<i32>,
+    /// The latest measured joint positions (rad), and when.
+    measured: Vec<f64>,
+    measured_at: Instant,
+}
+
+impl Driver {
+    /// Connect, check it is an xArm with `dof` joints on new enough firmware, and enable it.
+    pub fn connect(config: Config, dof: usize, arm: Arm) -> Result<Driver, ArmError> {
+        let mut driver = Driver {
+            arm,
+            config,
+            dof,
+            mode: None,
+            fault: None,
+            refusal_logged: false,
+            warning: 0,
+            gripper_sent: None,
+            measured: Vec::new(),
+            measured_at: Instant::now(),
+        };
+        let version = driver.arm.version()?;
+        // A Lite 6 (device type 9) or an 850 (12) also has six joints.
+        if version.axis as usize != dof || matches!(version.device_type, 9 | 12) {
+            return Err(ArmError::Refused(format!(
+                "this module drives an xArm{dof}, but the arm at {} has {} joints (device type {})",
+                driver.config.ip, version.axis, version.device_type
+            )));
+        }
+        if version.firmware < MIN_FIRMWARE {
+            let (a, b, c) = version.firmware;
+            let (x, y, z) = MIN_FIRMWARE;
+            return Err(ArmError::Refused(format!(
+                "the arm at {} runs firmware {a}.{b}.{c}; this module needs {x}.{y}.{z} or newer",
+                driver.config.ip
+            )));
+        }
+        driver.arm.check_gripper_baud()?;
+        driver.measure()?;
+        driver.check_flags()?;
+        if driver.fault.is_none() {
+            driver.enable()?;
+        }
+        Ok(driver)
+    }
+
+    /// Read at `read_hz` and carry out commands until `commands` closes or `sink` refuses a reading.
+    pub fn run(&mut self, commands: &Receiver<Command>, sink: &mut impl Sink) {
+        let period = Duration::from_secs_f64(1.0 / self.config.read_hz);
+        let gripper_every = (self.config.read_hz / self.config.gripper_read_hz)
+            .round()
+            .max(1.0) as u64;
+        let mut due = Instant::now();
+        let mut count: u64 = 0;
+        loop {
+            match commands.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(command) => {
+                    if let Err(err) = self.command(command) {
+                        tracing::warn!(%err, "xArm command refused");
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            due = (due + period).max(Instant::now());
+            match self.read(count % gripper_every == 0) {
+                Ok(reading) => {
+                    if !sink.reading(&reading) {
+                        return;
+                    }
+                }
+                Err(err @ ArmError::Io(..)) => {
+                    tracing::error!(%err, "lost the xArm; joint_state stops");
+                    return;
+                }
+                Err(err) => tracing::warn!(%err, "reading the xArm failed"),
+            }
+            count += 1;
+        }
+    }
+
+    /// Stop the arm (a stopped arm holds still with its brakes on).
+    pub fn stop(&mut self) {
+        if let Err(err) = self.arm.set_state(STATE_STOPPED) {
+            tracing::warn!(%err, "set_state(stopped) failed");
+        }
+    }
+
+    fn read(&mut self, with_gripper: bool) -> Result<Reading, ArmError> {
+        let joints = self.measure()?;
+        self.check_flags()?;
+        let gripper = if with_gripper {
+            Some(gripper_rad(self.arm.gripper_position()?))
+        } else {
+            None
+        };
+        Ok(Reading { joints, gripper })
+    }
+
+    /// Read the joints, cut to this arm's.
+    fn measure(&mut self) -> Result<JointStates, ArmError> {
+        let mut joints = self.arm.joint_states()?;
+        joints.position.truncate(self.dof);
+        joints.velocity.truncate(self.dof);
+        joints.effort.truncate(self.dof);
+        self.measured.clone_from(&joints.position);
+        self.measured_at = Instant::now();
+        Ok(joints)
+    }
+
+    /// Turn an error the last reply flagged into a fault, and log a new warning.
+    fn check_flags(&mut self) -> Result<(), ArmError> {
+        let flags = self.arm.flags();
+        if !flags.error && !flags.warning {
+            self.warning = 0;
+            return Ok(());
+        }
+        let (error, warning) = self.arm.error_codes()?;
+        if error != 0 && self.fault.is_none() {
+            self.set_fault(format!(
+                "the arm reports error {error}; send true on clear_errors once it is safe"
+            ));
+        }
+        if warning != 0 && warning != self.warning {
+            tracing::warn!(warning, "the xArm reports a warning");
+        }
+        self.warning = warning;
+        Ok(())
+    }
+
+    fn set_fault(&mut self, fault: String) {
+        tracing::error!(%fault, "xArm stopped taking commands");
+        self.fault = Some(fault);
+        self.refusal_logged = false;
+    }
+
+    /// Turn the motors and the gripper on, ready for joint targets.
+    fn enable(&mut self) -> Result<(), ArmError> {
+        self.arm.motion_enable()?;
+        self.mode = None;
+        self.use_mode(MODE_SERVO)?;
+        self.arm.gripper_enable()?;
+        self.gripper_sent = None;
+        Ok(())
+    }
+
+    fn use_mode(&mut self, mode: u8) -> Result<(), ArmError> {
+        if self.mode != Some(mode) {
+            self.arm.set_mode(mode)?;
+            self.arm.set_state(STATE_READY)?;
+            self.mode = Some(mode);
+        }
+        Ok(())
+    }
+
+    pub fn command(&mut self, command: Command) -> Result<(), ArmError> {
+        if command == Command::ClearErrors {
+            return self.clear_errors();
+        }
+        if let Some(fault) = &self.fault {
+            if self.refusal_logged {
+                return Ok(());
+            }
+            self.refusal_logged = true;
+            return Err(ArmError::NotReady(format!(
+                "{fault} (further commands are dropped quietly)"
+            )));
+        }
+        let result = match command {
+            Command::Position { arm, gripper } => self.position(&arm, gripper),
+            Command::Velocity { arm } => self.velocity(&arm),
+            Command::ClearErrors => unreachable!(),
+        };
+        if let Err(ArmError::NotReady(why)) = &result {
+            self.set_fault(format!(
+                "{why}; send true on clear_errors once it is safe to move"
+            ));
+        }
+        result
+    }
+
+    fn clear_errors(&mut self) -> Result<(), ArmError> {
+        // The arm refuses to clear a warning while an error is still set.
+        self.arm.clean_error()?;
+        self.arm.clean_warning()?;
+        self.enable()?;
+        self.fault = None;
+        tracing::info!("xArm errors cleared; taking commands again");
+        Ok(())
+    }
+
+    fn position(&mut self, targets: &[Option<f64>], gripper: Option<f64>) -> Result<(), ArmError> {
+        if targets.iter().any(Option::is_some) {
+            let age = self.measured_at.elapsed().as_secs_f64();
+            if age > self.config.reading_max_age_s {
+                return Err(ArmError::Refused(format!(
+                    "the joints were last read {age:.2} s ago; joint targets need a reading at most {} s old",
+                    self.config.reading_max_age_s
+                )));
+            }
+            // A joint left out stays where it is.
+            let angles: Vec<f64> = targets
+                .iter()
+                .zip(&self.measured)
+                .map(|(target, now)| target.unwrap_or(*now))
+                .collect();
+            let reach = self.config.jump_limit_s * self.config.max_joint_speed;
+            for (i, (target, now)) in angles.iter().zip(&self.measured).enumerate() {
+                if (target - now).abs() > reach {
+                    return Err(ArmError::Refused(format!(
+                        "joint{} told {target:.3} rad, {:.3} rad from where it is; at most {reach:.3} rad away \
+                         is taken",
+                        i + 1,
+                        (target - now).abs()
+                    )));
+                }
+            }
+            self.use_mode(MODE_SERVO)?;
+            self.arm.servo_j(&angles)?;
+        }
+        if let Some(rad) = gripper {
+            let pulses = gripper_pulses(rad);
+            if self.gripper_sent != Some(pulses) {
+                self.arm.gripper_move(pulses)?;
+                self.gripper_sent = Some(pulses);
+            }
+        }
+        Ok(())
+    }
+
+    fn velocity(&mut self, speeds: &[Option<f64>]) -> Result<(), ArmError> {
+        let speeds: Vec<f64> = speeds.iter().map(|s| s.unwrap_or(0.0)).collect();
+        self.use_mode(MODE_VELOCITY)?;
+        // The arm stops by itself if no newer speed arrives in time.
+        self.arm
+            .joint_velocity(&speeds, self.config.velocity_hold_s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gripper_conversion_matches_the_python_driver() {
+        assert_eq!(gripper_pulses(0.0), 850);
+        assert_eq!(gripper_pulses(0.85), 0);
+        assert!((gripper_rad(850) - 0.0).abs() < 1e-12);
+        assert!((gripper_rad(0) - 0.85).abs() < 1e-12);
+        assert_eq!(gripper_pulses(gripper_rad(425)), 425);
+    }
+}
