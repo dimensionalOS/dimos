@@ -57,9 +57,7 @@ def test_pose_plan_matches_the_pieces_called_in_turn() -> None:
     plan = backend.plan_to_poses(selection, home, {group.id: target}, speed_scale=0.5)
 
     # The order ManipulationModule.generate_plan_to_pose_targets calls them in.
-    start = filter_joint_state_to_selected_joints(
-        monitor.current_model_joint_state(), selection.joint_names
-    )
+    start = filter_joint_state_to_selected_joints(home, selection.joint_names)
     ik = pieces.kinematics.solve_pose_targets(world=world, pose_targets={group: target}, seed=start)
     assert ik.joint_state is not None
     path = pieces.planner.plan_selected_joint_path(
