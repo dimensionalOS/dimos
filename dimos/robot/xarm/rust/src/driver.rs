@@ -139,7 +139,7 @@ impl Driver {
                 Err(RecvTimeoutError::Timeout) => {}
             }
             due = (due + period).max(Instant::now());
-            match self.read(count % gripper_every == 0) {
+            match self.read(count.is_multiple_of(gripper_every)) {
                 Ok(reading) => {
                     if !sink.reading(&reading) {
                         return;

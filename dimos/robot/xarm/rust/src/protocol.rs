@@ -117,8 +117,10 @@ pub fn f32s(values: impl IntoIterator<Item = f64>) -> Vec<u8> {
 
 /// Little-endian f32s out of `data`, as f64s.
 pub fn read_f32s(data: &[u8]) -> Vec<f64> {
-    data.chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f64)
+    data.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c) as f64)
         .collect()
 }
 
@@ -155,7 +157,7 @@ pub fn parse_version(text: &str) -> Option<Version> {
                 .ok()?;
             (parts.len() == 3).then(|| (parts[0], parts[1], parts[2]))
         })
-        .last()?;
+        .next_back()?;
     Some(Version {
         axis,
         device_type,

@@ -14,6 +14,7 @@
 
 //! XArm6 and XArm7 on the graph: joint targets in on `position_command`, joint speeds on `velocity_command`, a true on `clear_errors` lets a stopped arm move again; `joint_state` out at `read_hz`, the gripper's drive_joint in a message of its own. Joints are named beside link_base's frame id, e.g. "arm/joint1" under the namespace "arm".
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -97,6 +98,8 @@ pub struct State {
     joints: Option<Joints>,
     commands: Option<Sender<Command>>,
     thread: Option<JoinHandle<()>>,
+    /// Logged once: commands dropped because the arm's thread has ended.
+    ended_logged: AtomicBool,
 }
 
 impl State {
@@ -141,16 +144,21 @@ impl State {
             return;
         };
         match joints.command(msg, velocity) {
-            Ok(command) => {
-                let _ = commands.send(command);
-            }
+            Ok(command) => self.deliver(commands, command),
             Err(why) => tracing::warn!(%why, "xArm command dropped"),
         }
     }
 
     pub fn clear_errors(&self, msg: &Bool) {
         if let (true, Some(commands)) = (msg.data, &self.commands) {
-            let _ = commands.send(Command::ClearErrors);
+            self.deliver(commands, Command::ClearErrors);
+        }
+    }
+
+    /// Hand `command` to the arm's thread; once that thread has ended (the arm was lost) nothing can carry it out.
+    fn deliver(&self, commands: &Sender<Command>, command: Command) {
+        if commands.send(command).is_err() && !self.ended_logged.swap(true, Ordering::Relaxed) {
+            tracing::warn!("xArm commands are dropped: the connection to the arm has ended");
         }
     }
 
@@ -158,7 +166,11 @@ impl State {
     pub async fn stop(&mut self) {
         self.commands = None;
         if let Some(thread) = self.thread.take() {
-            let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+            match tokio::task::spawn_blocking(move || thread.join()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => tracing::error!("the xArm thread panicked"),
+                Err(err) => tracing::error!(%err, "joining the xArm thread failed"),
+            }
         }
     }
 }
@@ -179,7 +191,6 @@ impl Sink for JointStateSink {
             position: reading.joints.position.clone(),
             velocity: reading.joints.velocity.clone(),
             effort: reading.joints.effort.clone(),
-            ..Default::default()
         }];
         if let Some(gripper) = reading.gripper {
             messages.push(JointState {

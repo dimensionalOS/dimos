@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+from typing import cast
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -25,9 +26,12 @@ from scipy.spatial.transform import Rotation
 import trimesh
 
 from dimos.robot.assets.model import JointDescription, UsdModel
-from dimos.robot.manipulators.xarm.config import XArmType, xarm_model
+from dimos.robot.manipulators.xarm.config import XARM_ARMS, XArmType, xarm_model
+from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.pxr import load_pxr
 from dimos.utils.usd_utils.skeleton import usd_with_hashes
+
+logger = setup_logger()
 
 # The prim every frame sits under; the blueprint's namespace goes in front of it.
 ROOT = "xarm"
@@ -81,6 +85,8 @@ def _visuals(xml: str) -> dict[str, list[tuple[Path, np.ndarray, np.ndarray]]]:
 def _write_mesh(stl: Path, out: Path) -> None:
     pxr = load_pxr()
     mesh = trimesh.load(stl, force="mesh")
+    if not isinstance(mesh, trimesh.Trimesh):
+        raise ValueError(f"{stl} is not a single triangle mesh")
     stage = pxr.Usd.Stage.CreateNew(str(out))
     prim = pxr.UsdGeom.Mesh.Define(stage, "/mesh")
     stage.SetDefaultPrim(prim.GetPrim())
@@ -96,7 +102,10 @@ def make_usd(arm: XArmType, out_dir: Path) -> Path:
     """Write <out_dir>/<arm>.usda (with the xArm Gripper) and its meshes under <out_dir>/meshes/<arm>/; returns the .usda."""
     loaded = xarm_model(arm, "xarm").load()
     joints = [j for j in loaded.joints if j.parent_link != loaded.root_link]
-    links = [loaded.get_joint("world_joint").child_link] + [j.child_link for j in joints]  # type: ignore[union-attr]
+    world = loaded.get_joint("world_joint")
+    if world is None:
+        raise ValueError(f"the {arm} URDF has no world_joint to hang the arm from")
+    links = [world.child_link] + [j.child_link for j in joints]
 
     # Each link's pose at every joint's zero, as the flat prims need it.
     pose = {links[0]: np.eye(4)}
@@ -134,7 +143,7 @@ def make_usd(arm: XArmType, out_dir: Path) -> Path:
             ]
         lines.append("    }")
     lines += [
-        f'    def PhysicsFixedJoint "{loaded.get_joint("world_joint").name}"',  # type: ignore[union-attr]
+        f'    def PhysicsFixedJoint "{world.name}"',
         "    {",
         f"        rel physics:body1 = </{ROOT}/{links[0]}>",
         "    }",
@@ -154,6 +163,10 @@ def make_usd(arm: XArmType, out_dir: Path) -> Path:
             ]
             continue
         token, turn = _axis(joint)
+        if joint.lower is None or joint.upper is None:
+            raise ValueError(
+                f"{joint.name} has no limits; make_usd reads the URDF with limited:=true"
+            )
         lines += [
             f'    def PhysicsRevoluteJoint "{joint.name}"',
             "    {",
@@ -174,4 +187,6 @@ def make_usd(arm: XArmType, out_dir: Path) -> Path:
 
 if __name__ == "__main__":
     for name in sys.argv[2:]:
-        print(make_usd(name, Path(sys.argv[1])))  # type: ignore[arg-type]
+        if name not in XARM_ARMS:
+            raise SystemExit(f"{name} is not an xArm; one of {sorted(XARM_ARMS)}")
+        logger.info(f"wrote {make_usd(cast('XArmType', name), Path(sys.argv[1]))}")

@@ -168,7 +168,7 @@ fn config() -> Config {
         "gripper_read_hz": 100.0,
         "reading_max_age_s": 1.0,
         "jump_limit_s": 0.1,
-        "max_joint_speed": 3.14,
+        "max_joint_speed": 3.0,
         "velocity_hold_s": 0.2,
     }))
     .unwrap()
