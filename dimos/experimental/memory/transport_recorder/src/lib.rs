@@ -16,14 +16,26 @@
 //!
 //! The file has one channel per key, created on the key's first message. Nothing is decoded,
 //! so anything a query needs beyond the bytes and their times is built when the file is read.
+//!
+//! # Memory
+//!
+//! `record` never waits for the disk. A message is queued while the payload bytes in flight
+//! (queued and not yet written) fit `Options::byte_budget`, and is dropped and counted otherwise.
+//! So the recorder holds at most:
+//!
+//! - the byte budget, or one message when a single message is larger than it;
+//! - one open chunk, 8 MiB plus the message that filled it;
+//! - the MCAP index, which grows with the file: an entry per chunk for each channel in it;
+//! - whatever the caller's transport buffers before it calls `record`.
 
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use mcap::records::MessageHeader;
@@ -39,6 +51,24 @@ const TOPIC_PREFIX: &str = "dimos/";
 pub struct Options {
     /// The prefix of the run's keys, `dimos/` or `dimos-domains/<domain>/`.
     pub key_prefix: String,
+    /// The most payload bytes held between `record` and the file.
+    pub byte_budget: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stats {
+    /// Payload bytes queued and not yet written.
+    pub bytes_in_flight: usize,
+    /// When the newest written message was received, in Unix nanoseconds. Zero before the first.
+    pub newest_written_ns: u64,
+    pub keys: BTreeMap<String, KeyStats>,
+}
+
+/// Message counts of one key since the recording started.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct KeyStats {
+    pub written: u64,
+    pub dropped: u64,
 }
 
 #[derive(Debug)]
@@ -69,8 +99,49 @@ impl std::error::Error for Error {
     }
 }
 
+struct Key {
+    name: String,
+    written: AtomicU64,
+    dropped: AtomicU64,
+}
+
+/// What the callers of `record` and the writer thread both touch.
+struct Shared {
+    byte_budget: usize,
+    bytes_in_flight: AtomicUsize,
+    newest_written_ns: AtomicU64,
+    keys: Mutex<HashMap<String, Arc<Key>>>,
+}
+
+impl Shared {
+    fn key(&self, name: &str) -> Arc<Key> {
+        let mut keys = self.keys.lock().unwrap();
+        if let Some(key) = keys.get(name) {
+            return key.clone();
+        }
+        let key = Arc::new(Key {
+            name: name.to_owned(),
+            written: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+        });
+        keys.insert(name.to_owned(), key.clone());
+        key
+    }
+
+    /// Count `bytes` as in flight if the budget has room for them.
+    fn admit(&self, bytes: usize) -> bool {
+        self.bytes_in_flight
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |in_flight| {
+                // A message larger than the whole budget still goes through, alone.
+                let fits = in_flight == 0 || in_flight + bytes <= self.byte_budget;
+                fits.then_some(in_flight + bytes)
+            })
+            .is_ok()
+    }
+}
+
 struct Sample {
-    key: String,
+    key: Arc<Key>,
     payload: Vec<u8>,
     reception_ns: u64,
 }
@@ -82,6 +153,7 @@ struct Channel {
 }
 
 pub struct Recorder {
+    shared: Arc<Shared>,
     samples: Sender<Sample>,
     writer: JoinHandle<Result<(), Error>>,
 }
@@ -89,6 +161,15 @@ pub struct Recorder {
 impl Recorder {
     /// Create the file at `path` and start the thread that writes it.
     pub fn create(path: impl AsRef<Path>, options: Options) -> Result<Self, Error> {
+        Self::create_with(path, options, || {})
+    }
+
+    /// `create`, with `before_write` run on the writer thread ahead of each message.
+    fn create_with(
+        path: impl AsRef<Path>,
+        options: Options,
+        before_write: impl FnMut() + Send + 'static,
+    ) -> Result<Self, Error> {
         let path = path.as_ref();
         let file = File::create(path).map_err(|error| Error::Create(path.to_owned(), error))?;
         let writer = WriteOptions::new()
@@ -101,23 +182,62 @@ impl Recorder {
             .chunk_size(Some(CHUNK_BYTES))
             .create(BufWriter::new(file))
             .map_err(Error::Write)?;
+        let shared = Arc::new(Shared {
+            byte_budget: options.byte_budget,
+            bytes_in_flight: AtomicUsize::new(0),
+            newest_written_ns: AtomicU64::new(0),
+            keys: Mutex::new(HashMap::new()),
+        });
         let (samples, received) = mpsc::channel();
-        let writer = thread::Builder::new()
-            .name("transport-recorder-writer".into())
-            .spawn(move || write_samples(writer, &options, received))
-            .expect("failed to spawn the writer thread");
-        Ok(Self { samples, writer })
+        let writer = {
+            let shared = shared.clone();
+            thread::Builder::new()
+                .name("transport-recorder-writer".into())
+                .spawn(move || write_samples(writer, &options, &shared, received, before_write))
+                .expect("failed to spawn the writer thread")
+        };
+        Ok(Self {
+            shared,
+            samples,
+            writer,
+        })
     }
 
     /// Queue one message published on `key`, received at `reception_ns` (Unix nanoseconds).
-    pub fn record(&self, key: &str, payload: Vec<u8>, reception_ns: u64) -> Result<(), Error> {
+    ///
+    /// False when the message was dropped, because the byte budget had no room for it.
+    pub fn record(&self, key: &str, payload: Vec<u8>, reception_ns: u64) -> Result<bool, Error> {
+        let key = self.shared.key(key);
+        if !self.shared.admit(payload.len()) {
+            key.dropped.fetch_add(1, Ordering::Relaxed);
+            return Ok(false);
+        }
         self.samples
             .send(Sample {
-                key: key.to_owned(),
+                key,
                 payload,
                 reception_ns,
             })
-            .map_err(|_| Error::WriterStopped)
+            .map_err(|_| Error::WriterStopped)?;
+        Ok(true)
+    }
+
+    pub fn stats(&self) -> Stats {
+        let keys = self.shared.keys.lock().unwrap();
+        Stats {
+            bytes_in_flight: self.shared.bytes_in_flight.load(Ordering::Relaxed),
+            newest_written_ns: self.shared.newest_written_ns.load(Ordering::Relaxed),
+            keys: keys
+                .values()
+                .map(|key| {
+                    let counts = KeyStats {
+                        written: key.written.load(Ordering::Relaxed),
+                        dropped: key.dropped.load(Ordering::Relaxed),
+                    };
+                    (key.name.clone(), counts)
+                })
+                .collect(),
+        }
     }
 
     /// Write everything queued, then the file's index.
@@ -130,17 +250,19 @@ impl Recorder {
 fn write_samples(
     mut writer: Writer<BufWriter<File>>,
     options: &Options,
+    shared: &Shared,
     samples: Receiver<Sample>,
+    mut before_write: impl FnMut(),
 ) -> Result<(), Error> {
     let mut channels: HashMap<String, Channel> = HashMap::new();
     for sample in samples {
-        let channel = match channels.entry(sample.key) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let channel = add_channel(&mut writer, entry.key(), &options.key_prefix)?;
-                entry.insert(channel)
-            }
-        };
+        before_write();
+        let key = &sample.key;
+        if !channels.contains_key(&key.name) {
+            let channel = add_channel(&mut writer, &key.name, &options.key_prefix)?;
+            channels.insert(key.name.clone(), channel);
+        }
+        let channel = channels.get_mut(&key.name).unwrap();
         let publish_time = channel
             .stamp
             .and_then(|at| stamp::read(&sample.payload, at))
@@ -157,6 +279,13 @@ fn write_samples(
             )
             .map_err(Error::Write)?;
         channel.sequence = channel.sequence.wrapping_add(1);
+        key.written.fetch_add(1, Ordering::Relaxed);
+        shared
+            .newest_written_ns
+            .store(sample.reception_ns, Ordering::Relaxed);
+        shared
+            .bytes_in_flight
+            .fetch_sub(sample.payload.len(), Ordering::Relaxed);
     }
     writer.finish().map_err(Error::Write)?;
     Ok(())
@@ -213,6 +342,7 @@ mod tests {
         let path = dir.path().join("memory.mcap");
         let options = Options {
             key_prefix: "dimos-domains/run-1/".into(),
+            byte_budget: 1024,
         };
         let recorder = Recorder::create(&path, options).unwrap();
 
@@ -279,5 +409,43 @@ mod tests {
             },
         );
         assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn drops_over_the_byte_budget_and_counts_them_per_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let options = Options {
+            key_prefix: "dimos/".into(),
+            byte_budget: 25,
+        };
+        // The writer waits for a release before each message.
+        let (release, released) = mpsc::channel::<()>();
+        let recorder = Recorder::create_with(dir.path().join("memory.mcap"), options, move || {
+            let _ = released.recv();
+        })
+        .unwrap();
+
+        let (odom, scan) = ("dimos/odom", "dimos/scan");
+        assert!(recorder.record(odom, vec![0; 10], 1).unwrap());
+        assert!(recorder.record(scan, vec![0; 10], 2).unwrap());
+        assert!(!recorder.record(odom, vec![0; 10], 3).unwrap());
+        assert!(!recorder.record(scan, vec![0; 10], 4).unwrap());
+        assert!(!recorder.record(scan, vec![0; 10], 5).unwrap());
+        assert_eq!(recorder.stats().bytes_in_flight, 20);
+
+        release.send(()).unwrap();
+        while recorder.stats().bytes_in_flight != 10 {
+            thread::yield_now();
+        }
+        assert!(recorder.record(odom, vec![0; 10], 6).unwrap());
+
+        let counts = |written, dropped| KeyStats { written, dropped };
+        let stats = recorder.stats();
+        assert_eq!(stats.newest_written_ns, 1);
+        assert_eq!(stats.keys[odom], counts(1, 1));
+        assert_eq!(stats.keys[scan], counts(0, 2));
+
+        drop(release);
+        recorder.finish().unwrap();
     }
 }

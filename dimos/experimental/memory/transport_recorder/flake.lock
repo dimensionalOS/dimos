@@ -95,11 +95,11 @@
       "flake": false,
       "locked": {
         "dir": "native/rust/dimos-module-macros",
-        "lastModified": 1796762857,
-        "narHash": "sha256-EuWC4UVpto9UXCedAV4pHgInr+EPjvH8AX2Sl0nMd20=",
+        "lastModified": 1796764351,
+        "narHash": "sha256-qIg2Z0acoy328DmksB5f+nU+8GTlxuTxSHSzEDaBPHU=",
         "owner": "dimensionalOS",
         "repo": "dimos",
-        "rev": "a21532ed9606284162bfa7737feb1222723195b6",
+        "rev": "14e4ea3f31c1b7726a644951ce34051f66f19734",
         "type": "github"
       },
       "original": {
