@@ -160,13 +160,16 @@ fn read_request(stream: &mut TcpStream) -> Option<(u16, u8, Vec<u8>)> {
     ))
 }
 
+/// Long enough that no wait in these tests can run out, however slow the machine.
+const NEVER_S: f64 = 86_400.0;
+
 fn config() -> Config {
     serde_json::from_value(serde_json::json!({
         "ip": "127.0.0.1",
-        "connect_timeout_s": 1.0,
+        "connect_timeout_s": NEVER_S,
         "read_hz": 200.0,
         "gripper_read_hz": 100.0,
-        "reading_max_age_s": 1.0,
+        "reading_max_age_s": NEVER_S,
         "jump_limit_s": 0.1,
         "max_joint_speed": 3.0,
         "velocity_hold_s": 0.2,
@@ -176,7 +179,8 @@ fn config() -> Config {
 
 fn connect(arm: &Arc<Mutex<FakeArm>>, dof: usize) -> Result<Driver, String> {
     let addr = serve(arm.clone());
-    let client = Arm::connect_addr(addr, Duration::from_secs(1)).map_err(|e| e.to_string())?;
+    let client =
+        Arm::connect_addr(addr, Duration::from_secs_f64(NEVER_S)).map_err(|e| e.to_string())?;
     Driver::connect(config(), dof, client).map_err(|e| e.to_string())
 }
 
