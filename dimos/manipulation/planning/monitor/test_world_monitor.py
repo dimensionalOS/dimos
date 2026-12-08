@@ -440,13 +440,13 @@ def test_obstacle_changes_reach_the_viewer_only_after_the_backend_accepts_them()
     with pytest.raises(ValueError, match="positive"):
         monitor.update_obstacle(replace(box, dimensions=(-1.0, 1.0, 1.0)))
     [kept] = monitor.get_obstacles()
-    assert kept is box
+    assert kept == box
     assert viz.calls == []
 
     pose = PoseStamped(position=Vector3(2, 0, 0))
     assert monitor.update_obstacle_pose("box", pose) is True
     [moved] = monitor.get_obstacles()
-    assert moved.pose is pose
+    assert moved.pose == pose
     assert moved.dimensions == box.dimensions
     assert backend.obstacles["box"] == moved
     assert viz.calls == [("update_vis_obstacle_pose", "box", pose)]

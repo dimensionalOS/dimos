@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 import threading
 from typing import TYPE_CHECKING, Any
@@ -130,7 +131,7 @@ class WorldMonitor:
     def get_obstacles(self) -> list[Obstacle]:
         """Return every obstacle the backend holds, as it was handed over."""
         with self._lock:
-            return list(self._obstacles.values())
+            return deepcopy(list(self._obstacles.values()))
 
     def add_obstacle(self, obstacle: Obstacle) -> str:
         """Add an obstacle and show it; return its name, or "" if that name is taken.
@@ -141,7 +142,7 @@ class WorldMonitor:
         with self._lock:
             if not self._backend.add_obstacle(obstacle):
                 return ""
-            self._obstacles[obstacle.name] = obstacle
+            self._obstacles[obstacle.name] = deepcopy(obstacle)
             if self._visualization is not None:
                 try:
                     self._visualization.add_vis_obstacle(obstacle.name, obstacle)
@@ -195,7 +196,7 @@ class WorldMonitor:
             moved = replace(current, pose=pose)
             if not self._backend.replace_obstacle(moved):
                 return False
-            self._obstacles[obstacle_id] = moved
+            self._obstacles[obstacle_id] = deepcopy(moved)
             if self._visualization is not None:
                 try:
                     self._visualization.update_vis_obstacle_pose(obstacle_id, pose)
@@ -212,7 +213,7 @@ class WorldMonitor:
         with self._lock:
             if not self._backend.replace_obstacle(obstacle):
                 return False
-            self._obstacles[obstacle.name] = obstacle
+            self._obstacles[obstacle.name] = deepcopy(obstacle)
             if self._visualization is not None:
                 try:
                     self._visualization.update_vis_obstacle(obstacle)
