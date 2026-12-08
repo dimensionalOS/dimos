@@ -81,7 +81,7 @@ def _roboplan() -> MotionBackend:
 def _drake() -> MotionBackend:
     # Drake ships in the planning extra, which only the self-hosted runner installs.
     pytest.importorskip("pydrake")
-    return DrakeBackend()
+    return DrakeBackend(_WORLD)
 
 
 ROBOPLAN = pytest.param(_roboplan, id="roboplan", marks=pytest.mark.self_hosted)
