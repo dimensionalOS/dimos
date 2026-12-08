@@ -232,8 +232,8 @@ class FlowBaseConnection(ConnectionModule):
         self.odometry.publish(
             Odometry(
                 ts=ts,
-                frame_id=self.frame(self.config.odom_frame),
-                child_frame_id=self.frame("base_link"),
+                frame_id=self.reading_frame(self.config.odom_frame),
+                child_frame_id=self.reading_frame("base_link"),
                 pose=Pose(
                     position=Vector3(x, y, 0.0),
                     orientation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw)),
