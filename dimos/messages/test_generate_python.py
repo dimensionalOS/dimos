@@ -31,3 +31,21 @@ def test_regenerating_keeps_unchanged_modules_and_drops_stale_ones(tmp_path: Pat
     # Same file, never deleted and rewritten, so a running process importing it during a reinstall finds it.
     assert time_module.stat().st_ino == before
     assert not stale.exists()
+
+
+def test_a_changed_message_is_swapped_in_whole(tmp_path: Path) -> None:
+    lcm = tmp_path / "messages" / "demo_msgs" / "Tick.lcm"
+    lcm.parent.mkdir(parents=True)
+    lcm.write_text("package demo_msgs;\nstruct Tick {\n    int32_t value;\n}\n")
+    out = tmp_path / "raw"
+    generate(out, lcm.parent.parent)
+    module = out / "demo_msgs" / "Tick.py"
+    before = module.stat().st_ino
+
+    lcm.write_text("package demo_msgs;\nstruct Tick {\n    int64_t value;\n}\n")
+    generate(out, lcm.parent.parent)
+
+    # A new file renamed over the old one, never the old one rewritten in place, so no reader sees half of it.
+    assert module.stat().st_ino != before
+    assert ">q" in module.read_text()
+    assert list(out.rglob("*.tmp")) == []
