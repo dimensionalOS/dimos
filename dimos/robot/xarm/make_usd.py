@@ -168,7 +168,7 @@ def make_usd(arm: XArmType, out_dir: Path) -> Path:
     lines.append("}")
     path = out_dir / f"{arm}.usda"
     path.write_text("\n".join(lines) + "\n")
-    path.write_text(usd_with_hashes(UsdModel.from_file(path), {}))
+    path.write_text(usd_with_hashes(UsdModel.from_file(path), {}).rstrip("\n") + "\n")
     return path
 
 
