@@ -14,7 +14,7 @@
 
 //! RoboSense Airy native module: one raw PointCloud2 per sweep (x, y, z, intensity, offset_time, ring) and its IMU.
 
-use crate::watchdog::{self, HttpReboot, Policy};
+use crate::watchdog::{self, HttpReboot, Policy, PowerCycle};
 use dimos_module::nalgebra::{Isometry3, Translation3, UnitQuaternion};
 use dimos_module::{native_config, Builder, Module, Output, Tf, Transform};
 use lcm_msgs::geometry_msgs::{Quaternion, Vector3};
@@ -98,6 +98,11 @@ pub struct Config {
     reboot_backoff_s: f64,
     /// Reboots per outage; sweeps coming back reset the count.
     reboot_max_attempts: u32,
+    /// After the last reboot: seconds before the first power cycle, doubling each one.
+    #[validate(range(min = 0.0))]
+    power_cycle_backoff_s: f64,
+    /// Power cycles ("<frame_id> cycle" on lidar_command) per outage once the reboots are spent; 0 = none.
+    power_cycle_max_attempts: u32,
 }
 
 impl Config {
@@ -152,9 +157,29 @@ impl Config {
     }
 }
 
+/// Asks for the lidar's power cycle on `lidar_command` (the M20's ctrlmcu module switches it).
+struct PublishPowerCycle {
+    output: Output<lcm_msgs::std_msgs::String>,
+    frame_id: String,
+    handle: Handle,
+}
+
+impl PowerCycle for PublishPowerCycle {
+    fn power_cycle(&self) -> Result<(), String> {
+        let message = lcm_msgs::std_msgs::String {
+            data: format!("{} cycle", self.frame_id),
+        };
+        self.handle
+            .block_on(self.output.publish(&message))
+            .map_err(|error| error.to_string())
+    }
+}
+
 pub struct Airy {
     lidar: Output<PointCloud2>,
     imu: Output<Imu>,
+    /// "<frame_id> cycle" when the no-scan watchdog wants the lidar's power cycled.
+    lidar_command: Output<lcm_msgs::std_msgs::String>,
     tf: Tf,
     config: Config,
     stopper: Option<StopHandle>,
@@ -174,6 +199,7 @@ impl Module for Airy {
         Airy {
             lidar: builder.output("lidar", PointCloud2::encode),
             imu: builder.output("imu", Imu::encode),
+            lidar_command: builder.output("lidar_command", lcm_msgs::std_msgs::String::encode),
             tf: builder.tf(),
             config,
             stopper: None,
@@ -282,6 +308,8 @@ impl Airy {
             startup_grace_s: c.startup_grace_s,
             backoff_s: c.reboot_backoff_s,
             max_attempts: c.reboot_max_attempts,
+            power_cycle_backoff_s: c.power_cycle_backoff_s,
+            power_cycle_max_attempts: c.power_cycle_max_attempts,
         };
         tracing::info!(%lidar_ip, ?policy, "airy no-scan watchdog on");
         let scans = move || stats.scans.load(Ordering::Relaxed);
@@ -294,8 +322,13 @@ impl Airy {
         let (tx, rx) = std::sync::mpsc::channel();
         self.watchdog_stop = Some(tx);
         let label = format!("{} {lidar_ip}", c.frame_id);
+        let power_cycle = Box::new(PublishPowerCycle {
+            output: self.lidar_command.clone(),
+            frame_id: c.frame_id.clone(),
+            handle: Handle::current(),
+        });
         self.threads.push(std::thread::spawn(move || {
-            watchdog::run(policy, scans, reboot, label, period, rx)
+            watchdog::run(policy, scans, reboot, power_cycle, label, period, rx)
         }));
     }
 
@@ -555,7 +588,8 @@ mod tests {
             "use_lidar_clock": true, "cpus": [], "fused_multiply_add": false, "start_angle": 0.0, "end_angle": 360.0, "split_angle": 0.0,
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": null, "mount_xyz": [0.0, 0.0, 0.0], "mount_rpy": [0.0, 0.0, 0.0],
-            "no_scan_reboot_s": 10.0, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3
+            "no_scan_reboot_s": 10.0, "startup_grace_s": 60.0, "reboot_backoff_s": 60.0, "reboot_max_attempts": 3,
+            "power_cycle_backoff_s": 60.0, "power_cycle_max_attempts": 2
         });
         let config: Config = serde_json::from_value(json.clone()).unwrap();
         let sensor = config.sensor_config().unwrap();
@@ -583,7 +617,8 @@ mod tests {
             "decimate_points": 1, "decimate_scans": 1, "scan_queue": 1, "imu_queue": 1, "recv_buffer_bytes": null,
             "mount_parent_frame_id": "base_link", "mount_xyz": [0.32028, 0.0, -0.013],
             "mount_rpy": [0.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::PI],
-            "no_scan_reboot_s": 0.0, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0
+            "no_scan_reboot_s": 0.0, "startup_grace_s": 0.0, "reboot_backoff_s": 0.0, "reboot_max_attempts": 0,
+            "power_cycle_backoff_s": 0.0, "power_cycle_max_attempts": 0
         }))
         .unwrap();
         let mount = mount_transform(&config, 12.5).unwrap();

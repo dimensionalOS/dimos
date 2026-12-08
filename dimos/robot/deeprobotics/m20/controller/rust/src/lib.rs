@@ -33,6 +33,7 @@ pub mod hardware;
 #[cfg(feature = "module")]
 pub mod hardware_files;
 pub mod joint_zero;
+pub mod led;
 #[cfg(feature = "module")]
 pub mod module;
 pub mod operator;

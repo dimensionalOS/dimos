@@ -14,7 +14,7 @@
 //! The M20's body control MCU (LEDs, fill lights, fans, lidar / camera / external-load / FP / GPS power) on the AOS
 //! board's UART, in place of the vendor `ctrlmcu_node`. Each input is one vendor DDS topic with the vendor's int32
 //! meaning; each request waits for the MCU's reply and is reported on `status`. Like the vendor, nothing is sent
-//! unless an input (or `startup_commands`) asks, and there is no heartbeat.
+//! unless an input (or `startup_commands`) asks, and there is no heartbeat. `lidar_command` switches one lidar alone.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
@@ -26,7 +26,8 @@ use dimos_module::{native_config, Input, Module, Output};
 use lcm_msgs::std_msgs::{self, Int32, UInt32, UInt32MultiArray, UInt8MultiArray};
 use m20_ctrlmcu::serial::{Access, ReadStopper, SerialPort};
 use m20_ctrlmcu::{
-    hex, Command, Decoder, FanSpeeds, Frame, Func, LedEntry, Policy, Received, Reply, Sequence,
+    hex, Command, Decoder, FanSpeeds, Frame, FrontBack, Func, LedEntry, Policy, Received, Reply,
+    Sequence,
 };
 use serde_json::{json, Value};
 use tokio::runtime::Handle;
@@ -60,6 +61,13 @@ pub struct Config {
     startup_commands: Vec<(String, i64)>,
     /// Do not open the port while a process with one of these names runs (two readers would split the replies).
     exclusive_with: Vec<String>,
+    /// The MCU's switch state before any request (input name -> int32); one-lidar requests keep the other half from it.
+    power_on_state: BTreeMap<String, i64>,
+    /// Which half of lidar_power each lidar is: frame_id (or any name) -> "front" or "rear".
+    lidar_frames: BTreeMap<String, String>,
+    /// Seconds a power-cycled lidar is left off before it is switched back on.
+    #[validate(range(min = 0.0))]
+    lidar_power_cycle_off_s: f64,
 }
 
 /// The cross-field checks, so a bad config fails validation at startup instead of panicking in setup.
@@ -74,11 +82,19 @@ fn check_config(config: &Config) -> Result<(), ValidationError> {
     }
     startup_jobs(config).map_err(fail)?;
     timeouts(config).map_err(fail)?;
+    power_on_state(config).map_err(fail)?;
+    for (name, side) in &config.lidar_frames {
+        Side::parse(side).ok_or_else(|| {
+            fail(format!(
+                "lidar_frames: {name} is {side:?}, not \"front\" or \"rear\""
+            ))
+        })?;
+    }
     Ok(())
 }
 
 #[derive(Module)]
-#[module(name = "m20_ctrlmcu", setup = start, teardown = stop)]
+#[module(setup = start, teardown = stop)]
 pub struct M20CtrlMcu {
     #[input(decode = UInt8MultiArray::decode, handler = on_led_status)]
     led_status: Input<UInt8MultiArray>,
@@ -104,6 +120,9 @@ pub struct M20CtrlMcu {
     gps_power: Input<Int32>,
     #[input(decode = Int32::decode, handler = on_video_power)]
     video_power: Input<Int32>,
+    /// "<lidar> on|off|cycle" (a lidar_frames key or front / rear): that lidar alone, e.g. an Airy's watchdog.
+    #[input(decode = std_msgs::String::decode, handler = on_lidar_command)]
+    lidar_command: Input<std_msgs::String>,
 
     /// One JSON object per event: a reply, a timeout, a refusal, an unsolicited frame, a port error.
     #[output(encode = std_msgs::String::encode)]
@@ -122,11 +141,86 @@ pub struct M20CtrlMcu {
     worker: Option<JoinHandle<()>>,
 }
 
-/// One request: the command and the int32 it came from (for the report).
+/// One request: what to send and the int32 it came from (for the report).
 #[derive(Debug)]
 struct Job {
-    command: Command,
+    request: Request,
     value: i64,
+}
+
+#[derive(Debug)]
+enum Request {
+    Command(Command),
+    /// One lidar on or off; the other keeps its state (resolved when it is sent).
+    Lidar {
+        side: Side,
+        on: bool,
+    },
+}
+
+/// A half of a front/back int32 (lidar_power, video_power).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Front,
+    Rear,
+}
+
+impl Side {
+    pub fn parse(name: &str) -> Option<Side> {
+        match name {
+            "front" => Some(Side::Front),
+            "rear" | "back" => Some(Side::Rear),
+            _ => None,
+        }
+    }
+
+    /// `state` (back | front << 16) with this side's half set to on/off.
+    pub fn set(self, state: i32, on: bool) -> i32 {
+        let mut pair = FrontBack::from_vendor(state);
+        match self {
+            Side::Front => pair.front = u16::from(on),
+            Side::Rear => pair.back = u16::from(on),
+        }
+        pair.to_vendor()
+    }
+}
+
+/// What a lidar_command asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LidarAction {
+    On,
+    Off,
+    Cycle,
+}
+
+/// "<lidar> on|off|cycle" -> the lidar's side and the action, with `frames` naming the lidars.
+pub fn parse_lidar_command(
+    text: &str,
+    frames: &BTreeMap<String, String>,
+) -> Result<(Side, LidarAction), String> {
+    let mut words = text.split_whitespace();
+    let (Some(lidar), Some(action), None) = (words.next(), words.next(), words.next()) else {
+        return Err(format!(
+            "lidar_command {text:?}: want \"<lidar> on|off|cycle\""
+        ));
+    };
+    let side = frames
+        .get(lidar)
+        .and_then(|side| Side::parse(side))
+        .or_else(|| Side::parse(lidar))
+        .ok_or_else(|| {
+            format!(
+                "lidar_command: no lidar {lidar:?} (lidar_frames has {:?})",
+                frames.keys().collect::<Vec<_>>()
+            )
+        })?;
+    let action = match action {
+        "on" => LidarAction::On,
+        "off" => LidarAction::Off,
+        "cycle" => LidarAction::Cycle,
+        other => return Err(format!("lidar_command: {other:?} is not on, off or cycle")),
+    };
+    Ok((side, action))
 }
 
 /// What the worker waits on. Frames and read failures carry the number of the port opening they came from, so ones
@@ -161,9 +255,11 @@ impl M20CtrlMcu {
         for job in jobs {
             let _ = sender.send(Event::Job(job));
         }
+        let power = power_on_state(&config).unwrap_or_default();
         let worker = Worker {
             config,
             timeouts,
+            power,
             events_in: sender.clone(),
             sink: Outputs {
                 status: self.status.clone(),
@@ -201,7 +297,7 @@ impl M20CtrlMcu {
     fn vendor(&self, func: Func, value: i32) {
         match Command::from_vendor(func, value) {
             Some(command) => self.submit(Job {
-                command,
+                request: Request::Command(command),
                 value: i64::from(value),
             }),
             None => warn!(%func, "not an int32 command"),
@@ -211,13 +307,43 @@ impl M20CtrlMcu {
     async fn on_led_status(&mut self, msg: UInt8MultiArray) {
         match led_entries(&msg.data) {
             Some(entries) => self.submit(Job {
-                command: Command::LedStatus(entries),
+                request: Request::Command(Command::LedStatus(entries)),
                 value: 0,
             }),
             None => warn!(
                 len = msg.data.len(),
                 "led_status wants 6 bytes per entry (type, dir, num, cycle, color0, color1)"
             ),
+        }
+    }
+
+    async fn on_lidar_command(&mut self, msg: std_msgs::String) {
+        let (side, action) = match parse_lidar_command(&msg.data, &self.config.lidar_frames) {
+            Ok(parsed) => parsed,
+            Err(problem) => {
+                warn!(%problem, "lidar_command ignored");
+                return;
+            }
+        };
+        warn!(command = %msg.data, ?side, ?action, "lidar power request");
+        let lidar = move |on: bool| Job {
+            request: Request::Lidar { side, on },
+            value: i64::from(on),
+        };
+        match action {
+            LidarAction::On => self.submit(lidar(true)),
+            LidarAction::Off => self.submit(lidar(false)),
+            LidarAction::Cycle => {
+                self.submit(lidar(false));
+                // the on request queues behind whatever else arrives meanwhile, as any request does
+                if let Some(events) = self.events.clone() {
+                    let off = Duration::from_secs_f64(self.config.lidar_power_cycle_off_s);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(off);
+                        let _ = events.send(Event::Job(lidar(true)));
+                    });
+                }
+            }
         }
     }
 
@@ -254,6 +380,27 @@ pub fn led_entries(data: &[u8]) -> Option<Vec<LedEntry>> {
     )
 }
 
+/// power_on_state by function code; every switch the vendor reports (all but the LEDs' status and the two queries).
+fn power_on_state(config: &Config) -> Result<BTreeMap<u8, i32>, String> {
+    config
+        .power_on_state
+        .iter()
+        .map(|(name, value)| {
+            let func = Func::from_name(name)
+                .filter(|func| {
+                    !matches!(
+                        func,
+                        Func::LedStatus | Func::FanSpeedQuery | Func::ExtLoadCurrentQuery
+                    )
+                })
+                .ok_or_else(|| format!("power_on_state: {name:?} is not a switch input"))?;
+            let int32 = i32::try_from(*value)
+                .map_err(|_| format!("power_on_state: {name} value {value} is not an int32"))?;
+            Ok((func as u8, int32))
+        })
+        .collect()
+}
+
 fn startup_jobs(config: &Config) -> Result<Vec<Job>, String> {
     config
         .startup_commands
@@ -266,7 +413,7 @@ fn startup_jobs(config: &Config) -> Result<Vec<Job>, String> {
             let command = Command::from_vendor(func, int32)
                 .ok_or_else(|| format!("startup_commands: {name} takes no int32"))?;
             Ok(Job {
-                command,
+                request: Request::Command(command),
                 value: *value,
             })
         })
@@ -394,6 +541,8 @@ impl Sink for Outputs {
 struct Worker<S: Sink> {
     config: Config,
     timeouts: BTreeMap<u8, Duration>,
+    /// Each switch's int32 as the MCU holds it: power_on_state, then every request the MCU answered.
+    power: BTreeMap<u8, i32>,
     events_in: Sender<Event>,
     sink: S,
     /// How many times the port has been opened (the number of the current opening).
@@ -433,10 +582,11 @@ impl<S: Sink> Worker<S> {
                     Err(_) => return,
                 },
             };
-            let func = job.command.func();
-            let base = json!({"func": func.name(), "command": job.value, "effect": format!("{:?}", job.command.effect())});
-            if !policy.allows(job.command.effect()) {
-                warn!(%func, value = job.value, "refused: not allowed by config");
+            let (command, value) = self.resolve(job);
+            let func = command.func();
+            let base = json!({"func": func.name(), "command": value, "effect": format!("{:?}", command.effect())});
+            if !policy.allows(command.effect()) {
+                warn!(%func, value, "refused: not allowed by config");
                 self.report(merge(base, json!({"event": "refused", "result": -1})));
                 continue;
             }
@@ -461,7 +611,7 @@ impl<S: Sink> Worker<S> {
                 continue;
             };
             let opening = open.opening;
-            let request = job.command.frame(sequence.take());
+            let request = command.frame(sequence.take());
             let encoded = request.encode();
             let started = Instant::now();
             if let Err(error) = open
@@ -476,7 +626,7 @@ impl<S: Sink> Worker<S> {
                 ));
                 continue;
             }
-            info!(%func, value = job.value, request = %hex(&encoded), "sent");
+            info!(%func, value, request = %hex(&encoded), "sent");
             let timeout = self
                 .timeouts
                 .get(&(func as u8))
@@ -503,6 +653,12 @@ impl<S: Sink> Worker<S> {
                     let round_trip_ms = started.elapsed().as_secs_f64() * 1e3;
                     let reply = Reply::read(func, &received.frame);
                     self.publish_reading(&reply);
+                    // a switch the MCU answered now holds the value (the vendor treats any reply as done)
+                    if let (Some(held), Ok(value)) =
+                        (self.power.get_mut(&(func as u8)), i32::try_from(value))
+                    {
+                        *held = value;
+                    }
                     self.report(merge(
                         base,
                         json!({"event": "reply", "result": 0, "round_trip_ms": round_trip_ms,
@@ -514,13 +670,32 @@ impl<S: Sink> Worker<S> {
                         port = None;
                     }
                     let event = if code == 3 { "timeout" } else { "read_failed" };
-                    warn!(%func, value = job.value, event, "no reply");
+                    warn!(%func, value, event, "no reply");
                     self.report(merge(
                         base,
                         json!({"event": event, "result": code,
                         "error": error.map(|e| e.to_string())}),
                     ));
                 }
+            }
+        }
+    }
+
+    /// The command a job sends now, and its int32: a one-lidar request takes the other lidar from the held state.
+    fn resolve(&self, job: Job) -> (Command, i64) {
+        match job.request {
+            Request::Command(command) => (command, job.value),
+            Request::Lidar { side, on } => {
+                let held = self
+                    .power
+                    .get(&(Func::LidarPower as u8))
+                    .copied()
+                    .unwrap_or(FrontBack::BOTH_ON.to_vendor());
+                let value = side.set(held, on);
+                (
+                    Command::LidarPower(FrontBack::from_vendor(value)),
+                    i64::from(value),
+                )
             }
         }
     }
@@ -707,7 +882,96 @@ mod tests {
             allow_power: false,
             startup_commands: Vec::new(),
             exclusive_with: Vec::new(),
+            power_on_state: [("lidar_power".to_string(), 0x0001_0001)].into(),
+            lidar_frames: [
+                ("front_lidar".to_string(), "front".to_string()),
+                ("rear_lidar".to_string(), "rear".to_string()),
+            ]
+            .into(),
+            lidar_power_cycle_off_s: 0.01,
         }
+    }
+
+    /// A fake MCU on a pty answering as the real one (`EE EF seq 01 21 func 00 00 FF FF`); each request's bytes out.
+    fn fake_mcu() -> (String, Receiver<Vec<u8>>) {
+        let (mut controller, path) = pty();
+        let (frames_tx, frames_rx) = channel();
+        std::thread::spawn(move || {
+            let mut decoder = Decoder::new(256, 4096);
+            let mut chunk = [0u8; 64];
+            while let Ok(count) = controller.read(&mut chunk) {
+                if count == 0 {
+                    return;
+                }
+                decoder.push(&chunk[..count]);
+                while let Some(frame) = decoder.next_frame() {
+                    let reply = [
+                        0xee,
+                        0xef,
+                        frame.sequence,
+                        0x01,
+                        0x21,
+                        frame.func,
+                        0,
+                        0,
+                        0xff,
+                        0xff,
+                    ];
+                    if controller.write_all(&reply).is_err()
+                        || frames_tx.send(frame.encode()).is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+        });
+        (path, frames_rx)
+    }
+
+    /// Runs `jobs` through a worker on the fake MCU with `config`; the bytes the MCU got and every status event.
+    fn exchange(mut config: Config, jobs: Vec<Job>) -> (Vec<Vec<u8>>, Vec<String>) {
+        let (path, frames) = fake_mcu();
+        config.device = path;
+        let count = jobs.len();
+        let (events_in, events) = channel();
+        for job in jobs {
+            events_in.send(Event::Job(job)).unwrap();
+        }
+        let (status_tx, status_rx) = channel();
+        let worker = Worker {
+            timeouts: timeouts(&config).unwrap(),
+            power: power_on_state(&config).unwrap(),
+            config,
+            events_in: events_in.clone(),
+            sink: Recorder(status_tx),
+            openings: 0,
+        };
+        let thread = std::thread::spawn(move || worker.run(events));
+        let mut seen = Vec::new();
+        while seen
+            .iter()
+            .filter(|e: &&String| e.contains("\"result\""))
+            .count()
+            < count
+        {
+            seen.push(status_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        }
+        events_in.send(Event::Stop).unwrap();
+        thread.join().unwrap();
+        (frames.try_iter().collect(), seen)
+    }
+
+    fn lidar(side: Side, on: bool) -> Job {
+        Job {
+            request: Request::Lidar { side, on },
+            value: i64::from(on),
+        }
+    }
+
+    fn hex_bytes(text: &str) -> Vec<u8> {
+        text.split_whitespace()
+            .map(|b| u8::from_str_radix(b, 16).unwrap())
+            .collect()
     }
 
     #[test]
@@ -770,6 +1034,7 @@ mod tests {
         let (status_tx, status_rx) = channel();
         let worker = Worker {
             timeouts: timeouts(&config).unwrap(),
+            power: power_on_state(&config).unwrap(),
             config,
             events_in: events_in.clone(),
             sink: Recorder(status_tx),
@@ -790,7 +1055,7 @@ mod tests {
 
     fn host_led_job() -> Event {
         Event::Job(Job {
-            command: Command::HostLed(true),
+            request: Request::Command(Command::HostLed(true)),
             value: 1,
         })
     }
@@ -821,5 +1086,101 @@ mod tests {
         let seen = run_worker(vec![failed, host_led_job(), late], "\"timeout\"");
         assert_eq!(seen.len(), 2, "{seen:?}");
         assert!(seen[0].contains("port_open"), "{seen:?}");
+    }
+
+    fn power_config() -> Config {
+        Config {
+            allow_power: true,
+            ..config("")
+        }
+    }
+
+    #[test]
+    fn one_lidar_requests_keep_the_other_lidar_and_both_on_is_the_vendors_frame() {
+        let (frames, seen) = exchange(
+            power_config(),
+            vec![
+                lidar(Side::Rear, false),
+                lidar(Side::Rear, true),
+                lidar(Side::Front, false),
+            ],
+        );
+        // lidar_power's int32 is back | front << 16, on the wire back_lo back_hi front_lo front_hi
+        assert_eq!(frames[0][10..], [0, 0, 1, 0], "rear off, front kept on");
+        // the second frame is byte for byte what ctrlmcu_node logged sending for basic_server's "both on"
+        // (vendor_sent_frames.tsv, 2026-11-06 04:21:03, also sequence 2)
+        assert_eq!(
+            frames[1],
+            hex_bytes("ee ef 02 01 17 49 04 00 00 48 01 00 01 00")
+        );
+        assert_eq!(frames[2][10..], [1, 0, 0, 0], "front off, rear kept on");
+        assert!(
+            seen.iter().filter(|e| e.contains("\"reply\"")).count() == 3,
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_lidar_left_off_by_an_answered_raw_request_stays_off() {
+        let raw = Job {
+            request: Request::Command(Command::LidarPower(FrontBack { front: 0, back: 1 })),
+            value: 0x0000_0001,
+        };
+        let (frames, _) = exchange(power_config(), vec![raw, lidar(Side::Rear, false)]);
+        assert_eq!(
+            frames[1][10..],
+            [0, 0, 0, 0],
+            "front was switched off by the raw request"
+        );
+    }
+
+    #[test]
+    fn lidar_power_is_refused_without_allow_power() {
+        let (frames, seen) = exchange(config(""), vec![lidar(Side::Rear, false)]);
+        assert!(frames.is_empty());
+        assert!(seen.iter().any(|e| e.contains("refused")), "{seen:?}");
+    }
+
+    #[test]
+    fn startup_lidar_power_matches_the_vendor_frame() {
+        let mut config = power_config();
+        config.startup_commands = vec![("lidar_power".into(), 0x0001_0001)];
+        let jobs = startup_jobs(&config).unwrap();
+        let (frames, _) = exchange(config, jobs);
+        assert_eq!(
+            frames[0],
+            hex_bytes("ee ef 01 01 17 49 04 00 00 48 01 00 01 00")
+        );
+    }
+
+    #[test]
+    fn lidar_commands_parse() {
+        let frames = config("").lidar_frames;
+        assert_eq!(
+            parse_lidar_command("rear_lidar cycle", &frames),
+            Ok((Side::Rear, LidarAction::Cycle))
+        );
+        assert_eq!(
+            parse_lidar_command("front off", &frames),
+            Ok((Side::Front, LidarAction::Off))
+        );
+        assert_eq!(
+            parse_lidar_command(" front_lidar  on ", &frames),
+            Ok((Side::Front, LidarAction::On))
+        );
+        assert!(parse_lidar_command("left_lidar on", &frames).is_err());
+        assert!(parse_lidar_command("rear_lidar reboot", &frames).is_err());
+        assert!(parse_lidar_command("rear_lidar", &frames).is_err());
+    }
+
+    #[test]
+    fn power_on_state_takes_switches_only() {
+        let mut bad = config("");
+        bad.power_on_state.insert("fan_speed_query".into(), 0);
+        assert!(power_on_state(&bad).is_err());
+        let mut side = config("");
+        side.lidar_frames.insert("x".into(), "left".into());
+        use validator::Validate;
+        assert!(side.validate().is_err());
     }
 }

@@ -45,6 +45,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from dimos_lcm.std_msgs import UInt8MultiArray
 from pydantic import Field
 from reactivex.disposable import Disposable
 
@@ -257,6 +258,8 @@ class M20ControllerApi(CompositeResource):
     hardware_estop: Out[Bool]
     # the requested file whole (empty for one not provided), and hardware.usda once at start
     hardware_file_response: Out[File]
+    # basic_server's /LED/STATUS (its LED thread's rules) for the m20_ctrlmcu module: 6 bytes per entry, on change
+    led_status: Out[UInt8MultiArray]
     # nav goal cancels around docking (M20Connection's)
     goal: Out[PoseStamped]
 

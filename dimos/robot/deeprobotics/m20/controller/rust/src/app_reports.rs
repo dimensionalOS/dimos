@@ -58,6 +58,8 @@ pub struct PackView {
     pub level_percent: u8,
     pub temperature_c: f64,
     pub charging: bool,
+    /// BatteryDataValue mos_state bit 0 (the charge MOS), as basic_server's LED thread reads it
+    pub charge_mos_on: bool,
     pub serial: String,
 }
 
@@ -68,6 +70,8 @@ pub struct Snapshots {
     pub packs: Mutex<Option<[PackView; 2]>>,
     tick: std::sync::mpsc::SyncSender<()>,
     ticks: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// an app packet was ever parsed (basic_server's ParseData flag: the LEDs leave their "no app" pattern)
+    pub app_talked: std::sync::atomic::AtomicBool,
 }
 
 impl Default for Snapshots {
@@ -78,6 +82,7 @@ impl Default for Snapshots {
             packs: Mutex::default(),
             tick,
             ticks: Mutex::new(Some(ticks)),
+            app_talked: Default::default(),
         }
     }
 }
@@ -603,6 +608,7 @@ mod tests {
                 level_percent: 90,
                 temperature_c: 31.5,
                 charging: true,
+                charge_mos_on: true,
                 serial: "L1".into(),
             },
             PackView::default(),
