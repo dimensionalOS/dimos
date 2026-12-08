@@ -1,0 +1,24 @@
+[package]
+name = "dimos-transport-recorder"
+version = "0.1.0"
+edition = "2021"
+description = "Records what a dimos transport carried, per key and unchanged, into one MCAP"
+license = "Apache-2.0"
+
+[dependencies]
+mcap = { version = "0.25.0", default-features = false, features = ["zstd"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
