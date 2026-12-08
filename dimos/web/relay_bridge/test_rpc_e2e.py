@@ -124,7 +124,7 @@ def start(
         web_build=False,  # tests must never trigger the npm-downloading build
         robot_id=ROBOT_ID,
         rpc_name="web" if hosted else None,
-        rpcs=("Arm.move", "Gripper.grip"),
+        rpcs=("Arm.move", "Gripper.grip", "Coordinator.list_modules"),
     )
     blueprint = autoconnect(module.blueprint(), bridge).solidify()
     coordinator = ModuleCoordinator.build(
@@ -196,6 +196,10 @@ class TestDeclaredAccess:
             "rejected", "bad_argument", "x: expected a number, got a string"
         )
 
+    async def test_the_module_listing_is_declared_like_a_method(self, declared_page: Page) -> None:
+        modules = await declared_page.call("Coordinator.list_modules")
+        assert "move" in modules["Arm"]
+
     async def test_only_declared_methods_are_callable(self, declared_page: Page) -> None:
         for method in (
             "Arm.fail",
@@ -237,6 +241,10 @@ class TestLocalAccess:
         assert move["return_type"] == "float"
         assert "return_annotation" not in move and "annotation" not in move["params"][0]
         assert (await local_page.call("RelayBridgeModule.relay_endpoint"))["robot"] == ROBOT_ID
+        # The bridge lists the modules, so a page needs no name in advance.
+        modules = await local_page.call("Coordinator.list_modules")
+        assert sorted(modules) == ["Arm", "RelayBridgeModule"]
+        assert {"move", "get_rpc_signatures"} <= set(modules["Arm"])
         with pytest.raises(RefusedError) as refused:
             await local_page.call("Arm.fail")
         assert refused.value == RefusedError("failed", "exception", "ValueError: joint limit")
@@ -245,6 +253,9 @@ class TestLocalAccess:
         assert await refusal(local_page.call("Gripper.grip", [1])) == ("rejected", "unknown_module")
         await asyncio.to_thread(local.load_blueprint, Gripper.blueprint())
         assert await local_page.call("Gripper.grip", [1.5]) == "gripping at 1.5 N"
+        modules = await local_page.call("Coordinator.list_modules")
+        assert sorted(modules) == ["Arm", "Gripper", "RelayBridgeModule"]
+        assert "grip" in modules["Gripper"]
 
     async def test_messages_and_images_round_trip(self, local_page: Page) -> None:
         goal = rpc_codec.to_wire(PoseStamped(ts=3.0, frame_id="map", position=[1, 2, 3]))

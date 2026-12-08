@@ -183,6 +183,31 @@ async def test_unknown_names_and_other_runs_are_refused(bus: FakeRpc) -> None:
     assert bus.calls == []
 
 
+async def test_the_bridge_lists_the_modules_of_its_run(bus: FakeRpc) -> None:
+    assert bus.modules is not None
+    bus.modules.append(descriptor("Foreign", namespace="runs/2/modules/"))
+    calls = handler(bus, allow_all=True)
+    rpcs = ["blob", "boom", "handle", "move", "stop"]
+    meta, payload = await answer(ask(calls, "Coordinator.list_modules"))
+    assert (meta, rpc_codec.loads(payload)) == ({"id": "7/c-1"}, {"Arm": rpcs})
+    # A module that started since is in the next listing, with no wait.
+    bus.modules.append(descriptor("Late"))
+    _, payload = await answer(ask(calls, "Coordinator.list_modules"))
+    assert rpc_codec.loads(payload) == {"Arm": rpcs, "Late": rpcs}
+    # The bridge answered both itself. Nothing else of the Coordinator is callable.
+    assert bus.calls == []
+    assert await refusal(ask(calls, "Coordinator.shutdown")) == ("rejected", "unknown_module")
+
+
+async def test_the_listing_is_declared_like_a_method(bus: FakeRpc) -> None:
+    refused = ask(handler(bus, methods=("Arm.move",)), "Coordinator.list_modules")
+    assert await refusal(refused) == ("rejected", "not_allowed")
+    assert bus.listings == 0
+    declared = handler(bus, methods=("Coordinator.list_modules",))
+    _, payload = await answer(ask(declared, "Coordinator.list_modules"))
+    assert list(rpc_codec.loads(payload)) == ["Arm"]
+
+
 async def test_a_module_started_later_is_found(bus: FakeRpc) -> None:
     calls = handler(bus, methods=("Late.move",))
     assert await refusal(ask(calls, "Late.move", {"x": 1})) == ("rejected", "unknown_module")
@@ -310,10 +335,9 @@ async def test_without_a_coordinator_a_call_is_refused(
 ) -> None:
     monkeypatch.setattr(rpc, "_LISTING_TIMEOUT_S", 0.05)
     bus.modules = None
-    assert await refusal(ask(handler(bus, allow_all=True), "Arm.move")) == (
-        "rejected",
-        "unavailable",
-    )
+    calls = handler(bus, allow_all=True)
+    for method in ("Arm.move", "Coordinator.list_modules"):
+        assert await refusal(ask(calls, method)) == ("rejected", "unavailable")
 
 
 async def test_a_frame_without_an_id_is_dropped_and_close_ends_the_rest(bus: FakeRpc) -> None:
