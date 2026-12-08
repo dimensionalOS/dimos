@@ -40,6 +40,7 @@ from functools import cached_property, partial
 import io
 import os
 import re
+import shlex
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
@@ -241,7 +242,7 @@ def read_summary(path: str) -> tuple[Summary, Statistics]:
 
     recover = (
         "rebuild it with the mcap CLI (https://mcap.dev/guides/cli):\n"
-        f"mcap recover {path} -o recovered.mcap"
+        f"mcap recover {shlex.quote(path)} -o recovered.mcap"
     )
     magic_size = len(MCAP0_MAGIC)
     with open(path, "rb") as f:
