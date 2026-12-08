@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
 import numpy as np
@@ -38,7 +38,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
-from dimos.utils.transform_utils import pose_to_matrix
+from dimos.utils.transform_utils import matrix_to_pose, pose_to_matrix
 
 # With no collision answer set, the robot is a ball of this radius (metres) at the
 # world origin.
@@ -70,6 +70,8 @@ class MockMotionBackend(MotionBackend):
         self.model: PreparedRobotModel | None = None
         self.joint_state: JointState | None = None
         self.obstacles: dict[str, Obstacle] = {}
+        # Carried obstacles: the link and the obstacle's pose relative to it.
+        self.attached: dict[str, tuple[str, np.ndarray]] = {}
 
     def load_model(self, model: PreparedRobotModel) -> None:
         if self.model is not None:
@@ -88,24 +90,43 @@ class MockMotionBackend(MotionBackend):
 
     def replace_obstacle(self, obstacle: Obstacle) -> bool:
         validate_obstacle(obstacle, pose_to_matrix(obstacle.pose))
-        if obstacle.name not in self.obstacles:
+        if obstacle.name not in self.obstacles or obstacle.name in self.attached:
             return False
         self.obstacles[obstacle.name] = deepcopy(obstacle)
         return True
 
     def remove_obstacle(self, name: str) -> bool:
+        self.attached.pop(name, None)
         return self.obstacles.pop(name, None) is not None
 
     def clear_obstacles(self) -> None:
         self.obstacles.clear()
+        self.attached.clear()
+
+    def attach_obstacle(self, name: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        if unknown := sorted({link, *touch_links} - self._links()):
+            raise ValueError(f"attach_obstacle names links the robot does not have: {unknown}")
+        if name not in self.obstacles or name in self.attached:
+            return False
+        link_matrix = pose_to_matrix(self.get_link_pose(link))
+        in_link = np.linalg.inv(link_matrix) @ pose_to_matrix(self.obstacles[name].pose)
+        self.attached[name] = (link, in_link)
+        return True
+
+    def get_obstacle_pose(self, name: str) -> PoseStamped | None:
+        obstacle = self.obstacles.get(name)
+        if obstacle is None:
+            return None
+        if name not in self.attached:
+            return deepcopy(obstacle.pose)
+        link, in_link = self.attached[name]
+        pose = matrix_to_pose(pose_to_matrix(self.get_link_pose(link)) @ in_link)
+        return PoseStamped(
+            frame_id=obstacle.pose.frame_id, position=pose.position, orientation=pose.orientation
+        )
 
     def get_link_pose(self, link_name: str, joint_state: JointState | None = None) -> PoseStamped:
-        description = self._require_model().description
-        links = {description.root_link}
-        links.update(
-            link for joint in description.joints for link in (joint.parent_link, joint.child_link)
-        )
-        if link_name not in links:
+        if link_name not in self._links():
             raise KeyError(f"Unknown link: {link_name}")
         if joint_state is None and self.joint_state is None:
             raise ValueError("No joint state has been set")
@@ -220,6 +241,14 @@ class MockMotionBackend(MotionBackend):
             return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
         # The mock's IK ignores targets, so the last waypoint resolves to the IK answer.
         return self.plan_to_poses(selection, start, {}, speed_scale)
+
+    def _links(self) -> set[str]:
+        description = self._require_model().description
+        links = {description.root_link}
+        links.update(
+            link for joint in description.joints for link in (joint.parent_link, joint.child_link)
+        )
+        return links
 
     def _require_model(self) -> PreparedRobotModel:
         if self.model is None:
