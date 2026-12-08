@@ -124,7 +124,7 @@ Pass:
 Known issues:
 
 - The `EP Error` lines of 10.1, in `start.log`. Not a failure.
-- `Relative asset not found in (PosixPath('/opt/dimos/<version>/opt/python/lib/python3.12/site-packages/dimos/robot/unitree/g1'),): meshes/<name>.STL` in the log of every G1 simulation, 236 lines, also in 10.1 and 10.2b. The viewer draws the robot all the same. Not a failure.
+- `Relative asset not found in (PosixPath('/opt/dimos/<version>/opt/python/lib/python3.14/site-packages/dimos/robot/unitree/g1'),): meshes/<name>.STL` in the log of every G1 simulation, 236 lines, also in 10.1 and 10.2b. The viewer draws the robot all the same. Not a failure.
 - The viewer runs behind: its top bar shows `Software rasterizer` and a `Latency` of tens of seconds. The VM renders on the CPU. Not a failure.
 - `--scene-package office`, which the release check uses, does not work on the image. See the top of this chapter.
 

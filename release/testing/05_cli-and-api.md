@@ -158,15 +158,14 @@ Expected result: `doctor` prints `OK` for every check but four. Reachability war
 
 ## 5.11 Native module examples
 
-Needs nix with flakes. The first run of each example builds its binaries. Run the examples separately, stopping each with Ctrl+C before starting the next. The C++ command below uses LCM, so it also needs the privileged multicast setup described in [2.3](02_replay-and-simulation.md#23-dimsim-browser-simulation). Arrange administrator access before running that command if setup was skipped during installation.
+Needs nix with flakes. The first run of each example builds its binaries. Run the examples separately, stopping each with Ctrl+C before starting the next.
 
 ```bash
 uv run python examples/native-modules/rust_ping_pong.py --transport zenoh
-uv run python examples/native-modules/cpp_ping_pong.py --transport lcm
 uv run python examples/native-modules/rust_tf.py
 ```
 
-Expected result: both ping-pong examples log "echo received" lines with a rising seq, and the tf example logs "tf lookup" lines.
+Expected result: the ping-pong example logs "echo received" lines with a rising seq, and the tf example logs "tf lookup" lines.
 
 ## 5.12 External blueprint packages
 

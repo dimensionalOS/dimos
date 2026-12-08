@@ -199,6 +199,18 @@
         "type": "github"
       }
     },
+    "lcm-sensor_msgs-Imu": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-NHjqbQnOo+ArgvATWhN+z+zXtkhm0FWnp+2S1eoR/c8=",
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Imu.lcm"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://raw.githubusercontent.com/dimensionalOS/dimos/67e25c770762120ffbdc0b279273a22a2eec704f/dimos/messages/sensor_msgs/Imu.lcm"
+      }
+    },
     "nix-filter": {
       "locked": {
         "lastModified": 1757882181,
@@ -292,6 +304,7 @@
       "inputs": {
         "crate2nix": "crate2nix",
         "flake-utils": "flake-utils",
+        "lcm-sensor_msgs-Imu": "lcm-sensor_msgs-Imu",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
       }
