@@ -94,7 +94,8 @@ class MotionBackend(Protocol):
         carry obstacles. A carried obstacle cannot be replaced.
 
         Raises:
-            ValueError: link or touch_links name links the robot does not have.
+            ValueError: A backend that can carry obstacles was given link or
+                touch_links the robot does not have.
         """
 
     @abstractmethod
