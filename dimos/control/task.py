@@ -35,6 +35,8 @@ from dimos.control.components import JointName
 from dimos.control.contract.keys import Interface
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dimos.msgs.geometry_msgs.Pose import Pose
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
@@ -172,6 +174,14 @@ class MotorCommand(NamedTuple):
     damping: float | None = None  # damper strength, Nm·s/rad
 
 
+@dataclass(frozen=True)
+class PostArbitrationAction:
+    """Tick-local publication requiring ownership of every listed joint."""
+
+    required_joints: tuple[JointName, ...]
+    publish: Callable[[], None]
+
+
 @dataclass
 class JointCommandOutput:
     """Joint-centric command output from a task.
@@ -193,6 +203,7 @@ class JointCommandOutput:
             takes any of the five arrays; see MotorCommand for an unset one.
         stiffness: Spring strength per joint (Nm/rad), or None. MOTOR_COMMAND only.
         damping: Damper strength per joint (Nm·s/rad), or None. MOTOR_COMMAND only.
+        post_arbitration: Optional publication to run only if its required joints win
     """
 
     joint_names: list[JointName]
@@ -202,6 +213,7 @@ class JointCommandOutput:
     mode: ControlMode = ControlMode.POSITION
     stiffness: list[float] | None = None
     damping: list[float] | None = None
+    post_arbitration: PostArbitrationAction | None = None
 
     def __post_init__(self) -> None:
         """Validate that lengths match, a MOTOR_COMMAND output sets at least one

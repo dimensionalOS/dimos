@@ -44,16 +44,28 @@ class RegistryStoreConfig(BaseConfig):
     conn: sqlite3.Connection = Field(exclude=True)
 
 
+class InvalidRecordingError(sqlite3.DatabaseError):
+    """The database has no DimOS stream registry."""
+
+
 class RegistryStore(Configurable):
     """SQLite persistence for stream name -> config JSON."""
 
     config: RegistryStoreConfig
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, *, read_only_path: str | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._conn: sqlite3.Connection = self.config.conn
         self._lock = conn_lock(self._conn)
         with self._lock:
+            if read_only_path is not None:
+                if not self._conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_streams'"
+                ).fetchone():
+                    raise InvalidRecordingError(
+                        f"{read_only_path} is not a DimOS recording (missing _streams table)"
+                    )
+                return
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS _streams ("
                 "    name   TEXT PRIMARY KEY,"

@@ -108,7 +108,7 @@ Slash completion lists available skills alongside terminal commands. The harness
 
 Bundled skills live in `dimos/agents/harness/skills/`. Add your own at `~/.local/share/dimos/agent/skills/NAME/SKILL.md`, with `name` and `description` in YAML frontmatter. A skill directory can also contain `scripts/`, `references/`, and `assets/`; the agent resolves their relative paths from that directory. When `XDG_DATA_HOME` is set, the user skills directory is `$XDG_DATA_HOME/dimos/agent/skills/`. Your skill replaces a bundled skill with the same name.
 
-The gateway loads the skill catalog at startup. Restart it after adding skills or changing their catalog metadata. Skill contents are read for each new explicit invocation. To restart, run `dimos agent stop`, then `dimos agent`, or restart `dimos-agent.service` if you use the service.
+The gateway watches both skill directories. When you add, remove, or rename a skill, or edit its description, slash completion updates in connected terminals and the next model call uses the refreshed list. Each explicit invocation reads the current skill instructions.
 
 ## Run the gateway as a service
 
