@@ -98,7 +98,7 @@ CPUAffinity=$cpus
 Nice=10
 # The memlock a fragment's system check asks for (it cannot sudo prlimit itself).
 LimitMEMLOCK=67108864
-# CAP_NET_RAW for M20BodyImuSniff's capture, CAP_SYS_NICE for the M20 controller's SCHED_FIFO pinning; fragments inherit both.
+# CAP_NET_RAW for the M20 controller's motor bus (AF_PACKET), CAP_SYS_NICE for its SCHED_FIFO pinning; fragments inherit both.
 AmbientCapabilities=CAP_NET_RAW CAP_SYS_NICE
 LimitRTPRIO=99
 # The serial ports' group (dialout) for YesenseImu on /dev/ttyS9, and video for the Rockchip encoder/cameras

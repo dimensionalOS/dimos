@@ -59,7 +59,7 @@ _HOSTS = (
         host_id="nos", name="nos", tags={"board": "nos"}, revision=_REVISION, active_run_ids=()
     ),
 )
-_AOS_DRIVERS = {"m20bodyimusniff", "rockchiph264cameras", "m20ctrlmcu"}
+_AOS_DRIVERS = {"rockchiph264cameras", "m20ctrlmcu"}
 # one driver per Airy reads the multicast on NOS, dimSLAM beside them
 _NOS_LIDARS = {"front_lidar/airy", "rear_lidar/airy"}
 _NOS_SLAM = {"dimslam"}
@@ -97,9 +97,9 @@ def test_no_vendor_bridge() -> None:
         ({"M20Cameras": "off"}, _AOS_DRIVERS - {"rockchiph264cameras"}),
         (
             {"M20Cameras": "off", "M20BodyImu": "serial"},
-            _AOS_DRIVERS - {"rockchiph264cameras", "m20bodyimusniff"} | {"yesenseimu"},
+            _AOS_DRIVERS - {"rockchiph264cameras"} | {"yesenseimu"},
         ),
-        ({"M20BodyImu": "off"}, _AOS_DRIVERS - {"m20bodyimusniff"}),
+        ({"M20BodyImu": "serial"}, _AOS_DRIVERS | {"yesenseimu"}),
         ({"M20Walker": "rl_deploy"}, _AOS_DRIVERS | {"m20cmdvel"}),
         ({"M20Walker": "controller"}, _AOS_DRIVERS | {"m20controller"}),
         ({"M20Joints": "controller", "M20Walker": "controller"}, _AOS_DRIVERS | {"m20controller"}),
