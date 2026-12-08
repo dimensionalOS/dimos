@@ -198,8 +198,6 @@ def test_obstacle_pose_is_where_it_was_put(backend: MotionBackend) -> None:
     assert pose.position.x == pytest.approx(2.0)
     assert backend.get_obstacle_pose("missing") is None
     assert not backend.attach_obstacle("missing", _TIP)
-    with pytest.raises(ValueError):
-        backend.attach_obstacle("box", "no_such_link")
 
 
 @pytest.mark.parametrize("backend", BACKENDS_THAT_CARRY, indirect=True)
@@ -209,6 +207,8 @@ def test_carried_obstacle_moves_with_its_link(backend: MotionBackend) -> None:
         _box("box", 2.5).pose
     )
 
+    with pytest.raises(ValueError):
+        backend.attach_obstacle("box", "no_such_link")
     assert backend.attach_obstacle("box", _TIP)
     assert not backend.attach_obstacle("box", _TIP)
     assert not backend.replace_obstacle(_box("box", 3.0))
