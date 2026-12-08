@@ -65,6 +65,23 @@ pub fn gripper_pulses(rad: f64, closed_rad: f64) -> i32 {
     (GRIPPER_OPEN_PULSES * (1.0 - rad / closed_rad)).round() as i32
 }
 
+/// `first` and whatever queued behind it, cut to what still matters: a clear_errors if any, then the newest motion command.
+fn latest(first: Command, queued: &Receiver<Command>) -> Vec<Command> {
+    let mut clear = false;
+    let mut motion = None;
+    for command in std::iter::once(first).chain(queued.try_iter()) {
+        match command {
+            Command::ClearErrors => clear = true,
+            other => motion = Some(other),
+        }
+    }
+    clear
+        .then_some(Command::ClearErrors)
+        .into_iter()
+        .chain(motion)
+        .collect()
+}
+
 /// The connected arm, enabled and checked to be the one the config names.
 pub struct Driver {
     arm: Arm,
@@ -132,15 +149,21 @@ impl Driver {
         let mut due = Instant::now();
         let mut count: u64 = 0;
         loop {
-            match commands.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                Ok(command) => {
-                    if let Err(err) = self.command(command) {
-                        tracing::warn!(%err, "xArm command refused");
+            // Commands only until the next reading is due, so a flood of them never holds readings back.
+            let now = Instant::now();
+            if now < due {
+                match commands.recv_timeout(due - now) {
+                    Ok(first) => {
+                        for command in latest(first, commands) {
+                            if let Err(err) = self.command(command) {
+                                tracing::warn!(%err, "xArm command refused");
+                            }
+                        }
+                        continue;
                     }
-                    continue;
+                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Timeout) => {}
                 }
-                Err(RecvTimeoutError::Disconnected) => return,
-                Err(RecvTimeoutError::Timeout) => {}
             }
             due = (due + period).max(Instant::now());
             match self.read(count.is_multiple_of(gripper_every)) {
@@ -249,6 +272,7 @@ impl Driver {
                 "{fault} (further commands are dropped quietly)"
             )));
         }
+        self.check_values(&command)?;
         let result = match command {
             Command::Position { arm, gripper } => self.position(&arm, gripper),
             Command::Velocity { arm } => self.velocity(&arm),
@@ -260,6 +284,36 @@ impl Driver {
             ));
         }
         result
+    }
+
+    /// Refuse a NaN or infinite value, a gripper angle outside open..closed, and a joint speed over max_joint_speed.
+    fn check_values(&self, command: &Command) -> Result<(), ArmError> {
+        let (arm, gripper, top_speed) = match command {
+            Command::Position { arm, gripper } => (arm, *gripper, None),
+            Command::Velocity { arm } => (arm, None, Some(self.config.max_joint_speed)),
+            Command::ClearErrors => return Ok(()),
+        };
+        for (i, value) in arm.iter().enumerate() {
+            let Some(value) = value else { continue };
+            if !value.is_finite() {
+                return Err(ArmError::Refused(format!("joint{} told {value}", i + 1)));
+            }
+            if let Some(top) = top_speed.filter(|top| value.abs() > *top) {
+                return Err(ArmError::Refused(format!(
+                    "joint{} told {value:.3} rad/s; at most {top:.3} is taken",
+                    i + 1
+                )));
+            }
+        }
+        if let Some(rad) =
+            gripper.filter(|rad| !(0.0..=self.config.gripper_closed_rad).contains(rad))
+        {
+            return Err(ArmError::Refused(format!(
+                "the gripper told {rad} rad; it takes 0 (open) to {:.3} (closed)",
+                self.config.gripper_closed_rad
+            )));
+        }
+        Ok(())
     }
 
     fn clear_errors(&mut self) -> Result<(), ArmError> {
@@ -323,6 +377,26 @@ impl Driver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_commands_collapse_to_the_newest_motion() {
+        let (send, queued) = std::sync::mpsc::channel();
+        let target = |q: f64| Command::Position {
+            arm: vec![Some(q)],
+            gripper: None,
+        };
+        send.send(Command::ClearErrors).unwrap();
+        send.send(target(0.2)).unwrap();
+        send.send(Command::Velocity {
+            arm: vec![Some(0.1)],
+        })
+        .unwrap();
+        send.send(target(0.3)).unwrap();
+        assert_eq!(
+            latest(target(0.1), &queued),
+            vec![Command::ClearErrors, target(0.3)]
+        );
+    }
 
     #[test]
     fn gripper_conversion_matches_the_python_driver() {

@@ -121,12 +121,40 @@ impl FakeArm {
     }
 }
 
-/// A controller on a local port, answering from `arm`.
-fn serve(arm: Arc<Mutex<FakeArm>>) -> std::net::SocketAddr {
+/// A controller on a local port, answering from `arm`; dropping it closes its socket and joins its thread.
+struct FakeController {
+    addr: std::net::SocketAddr,
+    accepted: Arc<Mutex<Option<TcpStream>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for FakeController {
+    fn drop(&mut self) {
+        match self.accepted.lock().unwrap().take() {
+            Some(stream) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            // Never connected to: connect once so accept returns, then it reads the close.
+            None => drop(TcpStream::connect(self.addr)),
+        }
+        if let Some(thread) = self.thread.take() {
+            let joined = thread.join();
+            if !std::thread::panicking() {
+                joined.expect("the fake controller panicked");
+            }
+        }
+    }
+}
+
+fn serve(arm: Arc<Mutex<FakeArm>>) -> FakeController {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || {
+    let accepted = Arc::new(Mutex::new(None));
+    let shared = accepted.clone();
+    let thread = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
+        stream.set_nodelay(true).unwrap();
+        *shared.lock().unwrap() = Some(stream.try_clone().unwrap());
         loop {
             let Some((transaction, register, params)) = read_request(&mut stream) else {
                 return;
@@ -139,10 +167,16 @@ fn serve(arm: Arc<Mutex<FakeArm>>) -> std::net::SocketAddr {
             frame.push(register);
             frame.push(arm.status());
             frame.extend(data);
-            stream.write_all(&frame).unwrap();
+            if stream.write_all(&frame).is_err() {
+                return;
+            }
         }
     });
-    addr
+    FakeController {
+        addr,
+        accepted,
+        thread: Some(thread),
+    }
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<(u16, u8, Vec<u8>)> {
@@ -179,10 +213,12 @@ fn config() -> Config {
     .unwrap()
 }
 
-fn connect(arm: &Arc<Mutex<FakeArm>>, dof: usize) -> Result<Driver, String> {
-    let addr = serve(arm.clone());
-    let client = Arm::connect_addr(addr, config().timeouts()).map_err(|e| e.to_string())?;
-    Driver::connect(config(), dof, client).map_err(|e| e.to_string())
+fn connect(arm: &Arc<Mutex<FakeArm>>, dof: usize) -> Result<(Driver, FakeController), String> {
+    let controller = serve(arm.clone());
+    let client =
+        Arm::connect_addr(controller.addr, config().timeouts()).map_err(|e| e.to_string())?;
+    let driver = Driver::connect(config(), dof, client).map_err(|e| e.to_string())?;
+    Ok((driver, controller))
 }
 
 fn fake(axis: u32) -> Arc<Mutex<FakeArm>> {
@@ -219,7 +255,7 @@ fn read(driver: &mut Driver, wanted: usize) -> Vec<Reading> {
 #[test]
 fn connect_enables_the_arm_and_the_gripper() {
     let arm = fake(6);
-    connect(&arm, 6).unwrap();
+    let _connected = connect(&arm, 6).unwrap();
     let arm = arm.lock().unwrap();
     assert!(arm.ready);
     assert_eq!(arm.mode, 1);
@@ -237,7 +273,7 @@ fn readings_carry_this_arms_joints_and_the_gripper() {
     let arm = fake(7);
     arm.lock().unwrap().positions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7];
     arm.lock().unwrap().gripper_pulses = 425;
-    let mut driver = connect(&arm, 7).unwrap();
+    let (mut driver, _controller) = connect(&arm, 7).unwrap();
     let readings = read(&mut driver, 4);
     assert_eq!(readings.len(), 4);
     let positions: Vec<f32> = readings[0]
@@ -255,7 +291,7 @@ fn readings_carry_this_arms_joints_and_the_gripper() {
 #[test]
 fn position_targets_move_the_arm_and_a_jump_is_refused() {
     let arm = fake(6);
-    let mut driver = connect(&arm, 6).unwrap();
+    let (mut driver, _controller) = connect(&arm, 6).unwrap();
     driver
         .command(Command::Position {
             arm: vec![Some(0.2), None, None, None, None, None],
@@ -283,7 +319,7 @@ fn position_targets_move_the_arm_and_a_jump_is_refused() {
 #[test]
 fn speeds_go_out_with_the_hold_time() {
     let arm = fake(6);
-    let mut driver = connect(&arm, 6).unwrap();
+    let (mut driver, _controller) = connect(&arm, 6).unwrap();
     driver
         .command(Command::Velocity {
             arm: vec![Some(0.5), None, None, None, None, None],
@@ -299,7 +335,7 @@ fn speeds_go_out_with_the_hold_time() {
 #[test]
 fn an_error_stops_commands_until_clear_errors() {
     let arm = fake(6);
-    let mut driver = connect(&arm, 6).unwrap();
+    let (mut driver, _controller) = connect(&arm, 6).unwrap();
     arm.lock().unwrap().error = 22;
     read(&mut driver, 1);
     let target = Command::Position {
@@ -316,4 +352,26 @@ fn an_error_stops_commands_until_clear_errors() {
     read(&mut driver, 1);
     driver.command(target).unwrap();
     assert_eq!(arm.lock().unwrap().servo_targets.len(), 1);
+}
+
+#[test]
+fn nan_and_out_of_range_values_are_refused() {
+    let arm = fake(6);
+    let (mut driver, _controller) = connect(&arm, 6).unwrap();
+    let nan = Command::Position {
+        arm: vec![Some(f64::NAN), None, None, None, None, None],
+        gripper: None,
+    };
+    assert!(driver.command(nan).is_err());
+    let wide_gripper = Command::Position {
+        arm: vec![None; 6],
+        gripper: Some(1.5),
+    };
+    assert!(driver.command(wide_gripper).is_err());
+    let fast = Command::Velocity {
+        arm: vec![Some(10.0), None, None, None, None, None],
+    };
+    assert!(driver.command(fast).is_err());
+    let arm = arm.lock().unwrap();
+    assert!(arm.servo_targets.is_empty() && arm.speeds.is_empty());
 }
