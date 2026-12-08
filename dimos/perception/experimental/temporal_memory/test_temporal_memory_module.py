@@ -343,12 +343,10 @@ class TestPersistence:
             db.upsert_entity("E1", "person", "previous observation", 0.0)
             db.commit()
 
+        kwargs = {"vlm": model()} if model else {}
         with pytest.raises(ValidationError, match=key_env):
             TemporalMemory(
-                vlm=model() if model else None,
-                db_dir=tmp_path,
-                new_memory=True,
-                use_clip_filtering=False,
+                db_dir=tmp_path, new_memory=True, use_clip_filtering=False, **kwargs
             ).stop()
 
         assert log.read_text() == '{"caption":"previous run"}\n'

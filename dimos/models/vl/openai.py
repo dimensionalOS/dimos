@@ -30,7 +30,8 @@ logger = setup_logger()
 
 
 def _client_type() -> type[OpenAI]:
-    # Keep blueprint discovery independent of the optional SDK.
+    # Imported here because temporal memory imports this file, and it must still run a
+    # local model when the optional SDK is not installed.
     from openai import OpenAI
 
     return OpenAI
@@ -45,7 +46,10 @@ class OpenAIVlModelConfig(HostedVlModelConfig):
         try:
             _client_type()
         except ImportError as exc:
-            raise ValueError("The OpenAI vision model requires the openai SDK") from exc
+            raise ValueError(
+                "The OpenAI vision model requires the openai SDK. "
+                "Install it with: uv sync --extra agents --inexact"
+            ) from exc
 
 
 class OpenAIVlModel(VlModel):

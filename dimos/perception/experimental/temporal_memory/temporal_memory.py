@@ -29,7 +29,7 @@ import threading
 import time
 from typing import Any
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from reactivex import Subject, interval
 from reactivex.disposable import Disposable
 from typing_extensions import Self
@@ -40,7 +40,7 @@ from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.models.vl.base import HostedVlModelConfig, VlModel
-from dimos.models.vl.openai import OpenAIVlModel, OpenAIVlModelConfig
+from dimos.models.vl.openai import OpenAIVlModel
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.Image import Image, sharpness_barrier
 from dimos.msgs.visualization_msgs.EntityMarkers import EntityMarkers, Marker
@@ -78,7 +78,7 @@ class TemporalMemoryConfig(ModuleConfig):
     tune cost / latency / accuracy without touching code.
     """
 
-    vlm: VlModel | None = None
+    vlm: VlModel = Field(default_factory=OpenAIVlModel)
 
     # Frame processing
     fps: float = 1.0
@@ -116,7 +116,7 @@ class TemporalMemoryConfig(ModuleConfig):
 
     @model_validator(mode="after")
     def _validate_model_runtime(self) -> Self:
-        config = OpenAIVlModelConfig() if self.vlm is None else getattr(self.vlm, "config", None)
+        config = getattr(self.vlm, "config", None)
         if isinstance(config, HostedVlModelConfig):
             config.validate_runtime()
         return self
@@ -137,8 +137,6 @@ class TemporalMemory(Module):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-
-        self._vlm_raw = self.config.vlm
 
         # Components
         self._accumulator = FrameWindowAccumulator(
@@ -215,18 +213,11 @@ class TemporalMemory(Module):
         )
 
     @property
-    def vlm(self) -> VlModel:
-        if self._vlm_raw is None:
-            self._vlm_raw = OpenAIVlModel()
-            logger.info("Created OpenAIVlModel from OPENAI_API_KEY")
-        return self._vlm_raw
-
-    @property
     def _analyzer(self) -> WindowAnalyzer:
-        """Lazy WindowAnalyzer — avoids instantiating VLM at __init__ time."""
+        """Lazy WindowAnalyzer."""
         if not hasattr(self, "__analyzer"):
             self.__analyzer = WindowAnalyzer(
-                self.vlm,
+                self.config.vlm,
                 max_tokens=self.config.max_tokens,
                 temperature=self.config.temperature,
             )
@@ -447,7 +438,7 @@ class TemporalMemory(Module):
                     args=(
                         parsed,
                         mid_frame.image,
-                        self.vlm,
+                        self.config.vlm,
                         w_end,
                         self.config.max_distance_pairs,
                     ),
