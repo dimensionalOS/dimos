@@ -23,6 +23,10 @@ the arguments to bind against its live signature. Every call gets one result:
 - unknown: no answer within the timeout, or the module went away before it
   answered. It may have run.
 
+One name is not a module's: `Coordinator.list_modules`. The bridge answers it
+itself with the running modules and their RPC names, so a page can find a
+module without knowing any name.
+
 A call reaches its module at most once. The module RPC client on the Zenoh bus
 asks again when a query ends without a reply, which would run a call a second
 time in a module that died and came back, so the bridge sends that one query
@@ -66,6 +70,10 @@ MAX_CALLS = 256
 # a new one at once: a module may have started after the blueprint.
 _LISTING_TTL_S = 2.0
 _LISTING_TIMEOUT_S = 2.0
+# The one name that is not a module's: the bridge answers it itself. A page
+# needs no module name to ask it, and the bridge's own name is not fixed
+# (cockpit() can generate its class).
+_LIST_MODULES = f"{CoordinatorRPC.NAME}.list_modules"
 _MAX_MESSAGE_LEN = 1000
 
 Outcome = Literal["rejected", "failed", "unknown"]
@@ -218,6 +226,9 @@ class RpcHandler:
                 raise RpcRefusedError(
                     "not_allowed", "this robot does not let pages call the method"
                 )
+            if method == _LIST_MODULES:
+                self._on_result(call, self._listing())
+                return
             address = self._resolve(method)
             arguments: Args = ([WebRpcCall(payload, call.deadline)], {})
             answered = functools.partial(self._on_result, call)
@@ -266,6 +277,12 @@ class RpcHandler:
                 raise RpcRefusedError("unknown_method", f"{instance} has no RPC named {name!r}")
         return f"{address}/{name}"
 
+    def _listing(self) -> dict[str, list[str]]:
+        """What a page gets for the listing: instance name -> RPC names, asked anew."""
+        with self._lock:
+            self._list_modules()
+            return {name: sorted(rpcs) for name, (_, rpcs) in self._modules.items()}
+
     def _list_modules(self) -> None:
         try:
             descriptors, _ = self._rpc.call_sync(
@@ -281,7 +298,7 @@ class RpcHandler:
         self._listed_at = time.monotonic()
 
     def _on_result(self, call: _Call, result: Any) -> None:
-        """RPC transport thread: the module answered with a value or an exception."""
+        """Off the loop: the call was answered with a value or an exception."""
         if not call.pending():
             return
         if isinstance(result, rpc_codec.RefusedCall):

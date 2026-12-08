@@ -65,6 +65,21 @@ Such a relay only forwards the declared methods. With a certificate from a publi
 
 The name is `Instance.method`. The instance is the module's name in the running blueprint: its class name (`Navigator`), or the instance name when the blueprint gave one (`fleet/robot0/arm`). `dimos shell` lists the same names. The method is one of the module's `@rpc` or `@skill` methods. Names beginning with `_` are never callable.
 
+## Listing the modules
+
+A page does not need the names in advance. `Coordinator.list_modules` returns the running modules with the names of their methods, and every module describes its own methods:
+
+```js
+const modules = await session.call("Coordinator.list_modules");
+// { Arm: ["get_config", "get_rpc_signatures", "move", "stop", ...], ... }
+const signatures = await session.call("Arm.get_rpc_signatures");
+// [{ name: "move", params: [{ name: "x", type_name: "float", ... }], return_type: "float", ... }, ...]
+```
+
+The bridge answers the listing itself. It is the one name that is not a module's, and nothing else of the coordinator is callable. A module that starts later is in the next listing, so a page that waits for one asks again.
+
+Both calls follow the access rules above. `--rpc-local` opens them. For any other relay the blueprint declares them: `Rpc("Coordinator.list_modules")`, and `Rpc("Arm.get_rpc_signatures")` for each module a page may ask.
+
 ## Arguments and results
 
 `session.call(method, args)` takes an object that names the parameters, or an array in parameter order. A parameter you leave out takes its default.

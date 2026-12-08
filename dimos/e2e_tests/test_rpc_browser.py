@@ -280,6 +280,7 @@ def test_access_follows_the_relay(page: Page, stack: Stack) -> None:
           return {{
             lifecycle: await outcome(session.call("RpcCamera.build")),
             other: await outcome(session.call("RelayBridgeModule.relay_endpoint")),
+            listing: await outcome(session.call("Coordinator.list_modules")),
             missing: (await outcome(session.call("Lidar.scan"))).slice(1, 3),
           }};
         }}"""
@@ -289,6 +290,7 @@ def test_access_follows_the_relay(page: Page, stack: Stack) -> None:
         assert result == {
             "lifecycle": "resolved",
             "other": "resolved",
+            "listing": "resolved",
             "missing": ["rejected", "unknown_module"],
         }
     else:
@@ -297,6 +299,7 @@ def test_access_follows_the_relay(page: Page, stack: Stack) -> None:
         assert result["lifecycle"][:3] == ["RpcError", "rejected", "not_allowed"]
         assert refused in result["lifecycle"][3]
         assert result["other"][:3] == ["RpcError", "rejected", "not_allowed"]
+        assert result["listing"][:3] == ["RpcError", "rejected", "not_allowed"]
         assert result["missing"] == ["rejected", "not_allowed"]
 
 
