@@ -16,10 +16,11 @@
 
 Some recorders store raw sensor streams (``lidar``, images) without baking the
 trajectory into each frame — the pose lives in a separate odometry stream
-(``odom``, ``fastlio_odometry``). PGO and the voxel rebuild skip pose-less
-frames, so such a recording yields an empty map. :func:`pose_fill` re-attaches
-poses by nearest-in-time match (via :meth:`Stream.align`) so those tools work
-again. Frames stay in whatever coordinate frame they were stored in — only the
+(``odom``, ``fastlio_odometry``). PGO skips pose-less frames, and the voxel
+rebuild of world-frame clouds then has no path and no spatial dedup.
+:func:`pose_fill` re-attaches poses by nearest-in-time match (via
+:meth:`Stream.align`) so PGO runs and the rebuild gets its trajectory back.
+Frames stay in whatever coordinate frame they were stored in — only the
 pose *metadata* is added.
 
 :func:`pose_fill_db` runs the same fill while copying a whole SQLite dataset to
