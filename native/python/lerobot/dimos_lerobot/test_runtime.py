@@ -38,6 +38,7 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionResult,
     TrajectoryExecutionStatus,
 )
+from dimos.imitation.policy.lerobot.guard import ChainLink, ChunkGuardConfig
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.rpc.pubsubrpc import LCMRPC
@@ -132,6 +133,7 @@ class RuntimeFactory(Protocol):
         policy: FakePolicy,
         *,
         device: str | None = None,
+        guard: ChunkGuardConfig | None = None,
     ) -> tuple[LeRobotPolicyRuntime, Any]: ...
 
 
@@ -148,6 +150,7 @@ def make_runtime(mocker: pytest_mock.MockerFixture) -> Iterator[RuntimeFactory]:
         policy: FakePolicy,
         *,
         device: str | None = None,
+        guard: ChunkGuardConfig | None = None,
     ) -> tuple[LeRobotPolicyRuntime, Any]:
         def load_config(_path: str) -> FakeUpstreamConfig:
             policy.config_load_count += 1
@@ -196,6 +199,7 @@ def make_runtime(mocker: pytest_mock.MockerFixture) -> Iterator[RuntimeFactory]:
             robot_type="test_arm",
             image_width=5,
             image_height=4,
+            guard=guard,
         )
         control = mocker.MagicMock()
         control.execute_trajectory.return_value = TrajectoryExecutionResult(
@@ -784,3 +788,256 @@ def test_stopping_inactive_policy_leaves_planner_trajectory_alone(
     held.right_grip = True
     module._on_teleop_buttons(held)
     control.cancel_trajectory.assert_not_called()
+
+
+def _planar_guard(**limits: Any) -> ChunkGuardConfig:
+    """Three 0.1 m links turning about z by the first three joints; the last joint is free."""
+    return ChunkGuardConfig(
+        chain=[
+            ChainLink(joint=JOINTS[0]),
+            ChainLink(xyz=(0.1, 0.0, 0.0), joint=JOINTS[1]),
+            ChainLink(xyz=(0.1, 0.0, 0.0), joint=JOINTS[2]),
+            ChainLink(xyz=(0.1, 0.0, 0.0)),
+        ],
+        **{
+            "max_start_jump_m": 0.04,
+            "max_step_m": 0.03,
+            "workspace_min": (0.0, -0.5, -0.1),
+            "workspace_max": (0.5, 0.5, 0.1),
+            **limits,
+        },
+    )
+
+
+def _near(positions: list[float], steps: int = 3) -> NDArray[np.float32]:
+    """A chunk that drifts the joints by 0.01 rad per step from ``positions``."""
+    return np.asarray(
+        [[value + 0.01 * (step + 1) for value in positions] for step in range(steps)],
+        dtype=np.float32,
+    )
+
+
+def test_guard_passes_a_chunk_near_the_tool(make_runtime: RuntimeFactory) -> None:
+    positions = [0.0, 0.1, 0.2, 0.3]
+    module, control = make_runtime(
+        FakePolicy(_near(positions), n_action_steps=2), guard=_planar_guard()
+    )
+    _provide_observation(module, positions=positions)
+
+    _preflight(module)
+    module.start_rollout()
+    wait_until(lambda: control.execute_trajectory.call_count >= 1, timeout=1.0)
+    module.stop_rollout()
+
+    assert module.rollout_status()["last_error"] is None
+
+
+@pytest.mark.parametrize(
+    ("actions", "message"),
+    [
+        # joint1 swings the whole chain 1.5 rad: the first target is far away
+        (np.asarray([[1.5, 0.1, 0.2, 0.3]] * 3, dtype=np.float32), "first target"),
+        # the second executed action swings it 0.5 rad
+        (
+            np.asarray(
+                [[0.01, 0.1, 0.2, 0.3], [0.51, 0.1, 0.2, 0.3], [0.52, 0.1, 0.2, 0.3]],
+                dtype=np.float32,
+            ),
+            "step 1",
+        ),
+    ],
+)
+def test_guard_refuses_a_jumping_chunk_before_sending_it(
+    make_runtime: RuntimeFactory, actions: NDArray[np.float32], message: str
+) -> None:
+    module, control = make_runtime(FakePolicy(actions), guard=_planar_guard())
+    _provide_observation(module, positions=[0.0, 0.1, 0.2, 0.3])
+
+    _preflight(module)
+    module.start_rollout()
+
+    wait_until(lambda: module.rollout_status()["active"] is False, timeout=1.0)
+    error = module.rollout_status()["last_error"] or ""
+    assert "refused an unsafe action chunk" in error
+    assert message in error
+    control.execute_trajectory.assert_not_called()
+    control.cancel_trajectory.assert_called_with()
+
+
+def test_guard_refuses_a_chunk_leaving_the_box(make_runtime: RuntimeFactory) -> None:
+    positions = [0.0, 0.1, 0.2, 0.3]
+    # the tool starts near y = 0.05 m; the box ends at y = 0.06 m
+    guard = _planar_guard(workspace_max=(0.5, 0.06, 0.1), max_step_m=0.5, max_start_jump_m=0.5)
+    actions = np.asarray([[0.0, 0.1, 0.2, 0.3], [0.2, 0.1, 0.2, 0.3]], dtype=np.float32)
+    module, control = make_runtime(FakePolicy(actions, n_action_steps=2), guard=guard)
+    _provide_observation(module, positions=positions)
+
+    _preflight(module)
+    module.start_rollout()
+
+    wait_until(lambda: module.rollout_status()["active"] is False, timeout=1.0)
+    assert "outside the workspace box" in (module.rollout_status()["last_error"] or "")
+    control.execute_trajectory.assert_not_called()
+
+
+def test_preflight_and_start_refuse_a_tool_outside_the_box(make_runtime: RuntimeFactory) -> None:
+    positions = [0.0, 0.1, 0.2, 0.3]
+    module, control = make_runtime(
+        FakePolicy(_near(positions)), guard=_planar_guard(workspace_min=(0.35, -0.5, -0.1))
+    )
+    _provide_observation(module, positions=positions)
+
+    status = module.preflight_rollout()
+
+    assert status["policy_ready"] is False
+    assert "outside the guard's workspace box" in (status["last_error"] or "")
+    assert module.start_rollout()["active"] is False
+    control.execute_trajectory.assert_not_called()
+
+
+def test_preview_predicts_clips_and_guards_without_sending(make_runtime: RuntimeFactory) -> None:
+    actions = np.asarray([[1.5, 0.1, 0.2, 2.0]] * 3, dtype=np.float32)
+    policy = FakePolicy(actions, action_lower=[-10.0] * 4, action_upper=[10.0, 10.0, 10.0, 1.0])
+    module, control = make_runtime(policy, guard=_planar_guard())
+    _provide_observation(module, positions=[0.0, 0.1, 0.2, 0.3])
+    _preflight(module)
+
+    preview = module.preview_rollout()
+
+    np.testing.assert_allclose(preview["state"], [0.0, 0.1, 0.2, 0.3], atol=1e-6)
+    np.testing.assert_allclose(preview["actions"], [[1.5, 0.1, 0.2, 1.0]] * 2, atol=1e-6)
+    assert preview["clipped_joints"] == [JOINTS[3]]
+    assert "first target" in (preview["guard_problem"] or "")
+    assert preview["inference_s"] >= 0.0
+    control.execute_trajectory.assert_not_called()
+    control.cancel_trajectory.assert_not_called()
+    assert module.rollout_status()["active"] is False
+
+
+def test_preview_requires_a_passed_preflight(make_runtime: RuntimeFactory) -> None:
+    module, control = make_runtime(FakePolicy(_action_chunk()))
+    _provide_observation(module)
+
+    with pytest.raises(RuntimeError, match="preflight"):
+        module.preview_rollout()
+    control.execute_trajectory.assert_not_called()
+
+
+def test_max_chunks_runs_that_many_full_chunks_then_stops(make_runtime: RuntimeFactory) -> None:
+    policy = FakePolicy(_action_chunk(), n_action_steps=2)
+    module, control = make_runtime(policy)
+    _provide_observation(module)
+    _preflight(module)
+
+    started = time.monotonic()
+    assert module.start_rollout(max_chunks=2)["active"] is True
+    wait_until(lambda: not module.rollout_status()["active"], timeout=2.0)
+
+    # two chunks of 2 steps at 50 Hz, each executed for its full 0.04 s
+    assert time.monotonic() - started >= 0.08
+    status = module.rollout_status()
+    assert control.execute_trajectory.call_count == 2
+    assert status["chunks_accepted"] == 2
+    assert status["last_error"] is None
+    control.cancel_trajectory.assert_called_once()
+
+
+@pytest.mark.parametrize("max_chunks", [0, -1, True, 1.5])
+def test_start_refuses_a_bad_max_chunks(make_runtime: RuntimeFactory, max_chunks: Any) -> None:
+    module, control = make_runtime(FakePolicy(_action_chunk(), n_action_steps=2))
+    _provide_observation(module)
+    _preflight(module)
+
+    status = module.start_rollout(max_chunks=max_chunks)
+
+    assert status["active"] is False
+    assert "max_chunks must be a positive integer" in (status["last_error"] or "")
+    control.execute_trajectory.assert_not_called()
+
+
+_START = [0.0, 0.1, 0.2, 0.3]
+
+
+def _sweep(steps: int) -> NDArray[np.float32]:
+    """A chunk that turns joint1 by 0.02 rad per step: about 6 mm of tool per step."""
+    return np.asarray([[0.02 * (step + 1), *_START[1:]] for step in range(steps)], dtype=np.float32)
+
+
+class _Arm:
+    """Publishes joint states from a thread: still at the start, or following the chunk."""
+
+    def __init__(self, module: LeRobotPolicyRuntime, chunk: NDArray[np.float32] | None) -> None:
+        self.module = module
+        self.chunk = chunk
+        self.started: float | None = None
+        self.done = Event()
+        self.thread = Thread(target=self._run, daemon=True)
+
+    def accept(self, *_args: object) -> TrajectoryExecutionResult:
+        self.started = time.monotonic()
+        return TrajectoryExecutionResult(TrajectoryExecutionStatus.ACCEPTED)
+
+    def _run(self) -> None:
+        while not self.done.wait(0.005):
+            position = list(_START)
+            if self.chunk is not None and self.started is not None:
+                knots = np.vstack([_START, self.chunk])
+                step = (time.monotonic() - self.started) * 50.0  # the runtime's fps
+                position = [float(np.interp(step, np.arange(len(knots)), c)) for c in knots.T]
+            self.module._on_joint_state(JointState(ts=time.time(), name=JOINTS, position=position))
+
+    def __enter__(self) -> "_Arm":
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.done.set()
+        self.thread.join(timeout=1.0)
+
+
+def _tracking_guard() -> ChunkGuardConfig:
+    return _planar_guard(max_tracking_error_m=0.01, tracking_lag_s=0.02)
+
+
+def test_tracking_stops_an_arm_that_stays_behind(make_runtime: RuntimeFactory) -> None:
+    chunk = _sweep(20)  # 0.4 s, 12 cm of tool travel
+    module, control = make_runtime(FakePolicy(chunk, n_action_steps=20), guard=_tracking_guard())
+    _provide_observation(module, positions=_START)
+    with _Arm(module, chunk=None) as arm:  # blocked: never leaves the start
+        control.execute_trajectory.side_effect = arm.accept
+        _preflight(module)
+        module.start_rollout()
+        wait_until(lambda: module.rollout_status()["active"] is False, timeout=2.0)
+
+    status = module.rollout_status()
+    assert "off the chunk's path" in (status["last_error"] or "")
+    assert control.execute_trajectory.call_count == 1
+    control.cancel_trajectory.assert_called_with()
+
+
+def test_tracking_lets_an_arm_that_follows_finish(make_runtime: RuntimeFactory) -> None:
+    chunk = _sweep(20)
+    module, control = make_runtime(FakePolicy(chunk, n_action_steps=20), guard=_tracking_guard())
+    _provide_observation(module, positions=_START)
+    with _Arm(module, chunk=chunk) as arm:
+        control.execute_trajectory.side_effect = arm.accept
+        _preflight(module)
+        module.start_rollout(max_chunks=1)
+        wait_until(lambda: module.rollout_status()["active"] is False, timeout=2.0)
+
+    status = module.rollout_status()
+    assert status["last_error"] is None
+    assert status["chunks_accepted"] == 1
+
+
+def test_tracking_stops_when_joint_states_go_stale(make_runtime: RuntimeFactory) -> None:
+    still = np.asarray([_START] * 40, dtype=np.float32)  # 0.8 s, longer than the 0.5 s age limit
+    module, control = make_runtime(FakePolicy(still, n_action_steps=40), guard=_tracking_guard())
+    _provide_observation(module, positions=_START)  # and then no more joint states
+
+    _preflight(module)
+    module.start_rollout()
+    wait_until(lambda: module.rollout_status()["active"] is False, timeout=2.0)
+
+    assert "went stale" in (module.rollout_status()["last_error"] or "")
+    control.cancel_trajectory.assert_called_with()

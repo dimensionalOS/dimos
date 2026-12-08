@@ -367,6 +367,12 @@ class MujocoEngine(SimulationEngine):
     def _init_cameras(self) -> dict[str, _CameraRendererState]:
         """Create renderers for all configured cameras"""
         cam_renderers: dict[str, _CameraRendererState] = {}
+        # A renderer refuses an image larger than the model's offscreen
+        # framebuffer (640x480 unless the MJCF says otherwise).
+        framebuffer = self._model.vis.global_
+        for cfg in self._camera_configs:
+            framebuffer.offwidth = max(framebuffer.offwidth, cfg.width)
+            framebuffer.offheight = max(framebuffer.offheight, cfg.height)
         for cfg in self._camera_configs:
             cam_id = self._camera_id(cfg.name)
             if cam_id < 0:

@@ -492,3 +492,27 @@ def test_camera_renders_at_its_fps_when_sim_steps_do_not_divide_the_interval(
         engine._render_cameras(step * step_s, {"cam": state})
 
     assert rgb.render.call_count == pytest.approx(30 * duration_s, abs=1)
+
+
+def test_offscreen_framebuffer_grows_to_fit_a_wide_camera(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MuJoCo's default framebuffer is 640x480; an 848x480 renderer would refuse it.
+    scene_xml = tmp_path / "camera.xml"
+    scene_xml.write_text('<mujoco><worldbody><camera name="cam" pos="0 0 1"/></worldbody></mujoco>')
+    engine = MujocoEngine(
+        config_path=scene_xml,
+        headless=True,
+        cameras=[CameraConfig(name="cam", width=848, height=480)],
+    )
+    framebuffers: list[tuple[int, int]] = []
+
+    def _renderer(model: Any, *, height: int, width: int, **_: Any) -> MagicMock:
+        framebuffers.append((model.vis.global_.offwidth, model.vis.global_.offheight))
+        assert (width, height) == (848, 480)
+        return MagicMock()
+
+    monkeypatch.setattr("dimos.simulation.engines.mujoco_engine.mujoco.Renderer", _renderer)
+
+    assert "cam" in engine._init_cameras()
+    assert framebuffers == [(848, 480), (848, 480)]

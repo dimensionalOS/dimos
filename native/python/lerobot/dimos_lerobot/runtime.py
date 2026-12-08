@@ -40,8 +40,16 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryExecutionStatus,
 )
 from dimos.core.core import rpc
+from dimos.imitation.policy.lerobot.guard import (
+    chunk_problem,
+    outside_workspace,
+    planned_path,
+    tool_positions,
+    tracking_error,
+)
 from dimos.imitation.policy.lerobot.module import (
     LeRobotPolicyModule,
+    RolloutPreview,
     RolloutStatus,
 )
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -56,6 +64,8 @@ logger = setup_logger()
 _IMAGE_FEATURE = "observation.images.wrist"
 _STATE_FEATURE = "observation.state"
 _ACTION_FEATURE = "action"
+# How often a running chunk's tool is compared with its plan.
+_TRACKING_PERIOD_S = 0.05
 
 RawObservation = dict[str, NDArray[np.uint8] | NDArray[np.float32]]
 
@@ -84,6 +94,7 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
     _stop_event: Event
     _thread: Thread | None
     _chunks_accepted: int
+    _max_chunks: int | None
     _last_error: str | None
     _active: bool
 
@@ -97,9 +108,11 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
         self._stop_event = Event()
         self._thread = None
         self._chunks_accepted = 0
+        self._max_chunks = None
         self._last_error = None
         self._active = False
         self._manual_control = False
+        self._previewing = False
 
     @rpc
     def start(self) -> None:
@@ -148,8 +161,9 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                     n_action_steps=loaded_policy.n_action_steps,
                 )
             with self._lock:
+                _, state, _ = self._snapshot_observation(time.time())
+                self._check_guard_start(state)
                 self._loaded_policy = loaded_policy
-                self._snapshot_observation(time.time())
                 self._last_error = None
                 return self._status_locked()
         except Exception as exc:
@@ -159,25 +173,35 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                 return self._status_locked()
 
     @rpc
-    def start_rollout(self) -> RolloutStatus:
+    def start_rollout(self, max_chunks: int | None = None) -> RolloutStatus:
         with self._lock:
+            if max_chunks is not None and (
+                isinstance(max_chunks, bool) or not isinstance(max_chunks, int) or max_chunks < 1
+            ):
+                self._last_error = f"max_chunks must be a positive integer, not {max_chunks!r}"
+                return self._status_locked()
             if self._manual_control:
                 self._last_error = "release the controller grips before starting rollout"
                 return self._status_locked()
             if self._thread is not None and self._thread.is_alive():
                 self._last_error = "a policy rollout is already active"
                 return self._status_locked()
+            if self._previewing:
+                self._last_error = "a preview is running"
+                return self._status_locked()
             if self._loaded_policy is None:
                 self._last_error = "policy preflight has not passed"
                 return self._status_locked()
             try:
-                self._snapshot_observation(time.time())
+                _, state, _ = self._snapshot_observation(time.time())
+                self._check_guard_start(state)
             except Exception as exc:
                 self._last_error = str(exc)
                 return self._status_locked()
 
             self._stop_event.clear()
             self._chunks_accepted = 0
+            self._max_chunks = max_chunks
             self._last_error = None
             self._active = True
             self._thread = Thread(
@@ -352,6 +376,32 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                 f"Policy action dimension {action_shape} does not match {joint_count} configured joints"
             )
 
+    def _guard_columns(self) -> list[int]:
+        assert self.config.guard is not None
+        return [self.config.joint_names.index(name) for name in self.config.guard.joints]
+
+    def _check_guard_start(self, state: NDArray[np.float32]) -> None:
+        """Refuse to start with the tool already outside the guard's box."""
+        guard = self.config.guard
+        if guard is None:
+            return
+        tool = tool_positions(guard.chain, state[self._guard_columns()])
+        if outside_workspace(guard, tool):
+            where = ", ".join(f"{100 * value:.1f}" for value in tool)
+            raise RuntimeError(
+                f"the tool is at ({where}) cm, outside the guard's workspace box; "
+                "move the arm to the policy's start pose"
+            )
+
+    def _guard_problem(
+        self, state: NDArray[np.float32], actions: NDArray[np.float32]
+    ) -> str | None:
+        guard = self.config.guard
+        if guard is None:
+            return None
+        columns = self._guard_columns()
+        return chunk_problem(guard, state[columns], actions[:, columns])
+
     def _predict(
         self,
         loaded_policy: _LoadedPolicy,
@@ -383,6 +433,72 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             action_chunk = loaded_policy.postprocessor(predict(prepared))
         return np.asarray(action_chunk.to("cpu").numpy(), dtype=np.float32)
 
+    def _executable_actions(
+        self, loaded_policy: _LoadedPolicy, action_chunk: NDArray[np.float32]
+    ) -> tuple[NDArray[np.float32], list[str]]:
+        """The chunk's first ``n_action_steps`` actions clipped to the checkpoint's
+        range, and the joints that clipping changed."""
+        expected_width = len(self.config.joint_names)
+        if action_chunk.ndim != 3 or action_chunk.shape[0] != 1:
+            raise RuntimeError(
+                f"policy returned action chunk shape {action_chunk.shape}, expected "
+                f"(1, steps, {expected_width})"
+            )
+        if action_chunk.shape[2] != expected_width:
+            raise RuntimeError(
+                f"policy returned action width {action_chunk.shape[2]}, expected {expected_width}"
+            )
+        if action_chunk.shape[1] < loaded_policy.n_action_steps:
+            raise RuntimeError(
+                f"policy returned {action_chunk.shape[1]} action steps, but n_action_steps "
+                f"is {loaded_policy.n_action_steps}"
+            )
+        actions = action_chunk[0, : loaded_policy.n_action_steps]
+        if not np.all(np.isfinite(actions)):
+            raise RuntimeError("policy returned non-finite joint targets")
+        bounded_actions = np.clip(actions, loaded_policy.action_lower, loaded_policy.action_upper)
+        clipped = np.any(actions != bounded_actions, axis=0)
+        names = [
+            name
+            for name, was_clipped in zip(self.config.joint_names, clipped, strict=True)
+            if was_clipped
+        ]
+        return bounded_actions, names
+
+    @rpc
+    def preview_rollout(self) -> RolloutPreview:
+        """Predict one chunk from the live observations and return it, sending nothing."""
+        with self._lock:
+            if self._active or self._previewing:
+                raise RuntimeError("cannot preview while a policy rollout or preview is running")
+            loaded_policy = self._loaded_policy
+            if loaded_policy is None:
+                raise RuntimeError("policy preflight has not passed")
+            now = time.time()
+            image, state, state_ts = self._snapshot_observation(now)
+            image_ts = self._latest_image[1] if self._latest_image is not None else now
+            self._previewing = True
+        try:
+            started = time.perf_counter()
+            self._reset_policy(loaded_policy)
+            action_chunk = self._predict(loaded_policy, image, state, task=self.config.task)
+            seconds = time.perf_counter() - started
+            actions, clipped = self._executable_actions(loaded_policy, action_chunk)
+            problem = self._guard_problem(state, actions)
+        finally:
+            self._reset_policy(loaded_policy)
+            with self._lock:
+                self._previewing = False
+        return {
+            "state": [float(value) for value in state],
+            "actions": [[float(value) for value in action] for action in actions],
+            "clipped_joints": clipped,
+            "guard_problem": problem,
+            "inference_s": seconds,
+            "image_age_s": now - image_ts,
+            "state_age_s": now - state_ts,
+        }
+
     def _run_rollout(self) -> None:
         loaded_policy: _LoadedPolicy | None = None
         try:
@@ -398,42 +514,12 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                 with self._lock:
                     image, state, state_ts = self._snapshot_observation(time.time())
                 action_chunk = self._predict(loaded_policy, image, state, task=self.config.task)
-                expected_width = len(self.config.joint_names)
-                if action_chunk.ndim != 3 or action_chunk.shape[0] != 1:
-                    raise RuntimeError(
-                        f"policy returned action chunk shape {action_chunk.shape}, expected "
-                        f"(1, steps, {expected_width})"
-                    )
-                if action_chunk.shape[2] != expected_width:
-                    raise RuntimeError(
-                        f"policy returned action width {action_chunk.shape[2]}, expected {expected_width}"
-                    )
-                if action_chunk.shape[1] < loaded_policy.n_action_steps:
-                    raise RuntimeError(
-                        f"policy returned {action_chunk.shape[1]} action steps, but n_action_steps "
-                        f"is {loaded_policy.n_action_steps}"
-                    )
-                actions = action_chunk[0, : loaded_policy.n_action_steps]
-                if not np.all(np.isfinite(actions)):
-                    raise RuntimeError("policy returned non-finite joint targets")
-                bounded_actions = np.clip(
-                    actions,
-                    loaded_policy.action_lower,
-                    loaded_policy.action_upper,
-                )
-                clipped = np.any(actions != bounded_actions, axis=0)
-                if np.any(clipped):
-                    logger.warning(
-                        "Clipped policy actions to checkpoint range",
-                        joints=[
-                            name
-                            for name, was_clipped in zip(
-                                self.config.joint_names, clipped, strict=True
-                            )
-                            if was_clipped
-                        ],
-                    )
-                actions = bounded_actions
+                actions, clipped = self._executable_actions(loaded_policy, action_chunk)
+                if clipped:
+                    logger.warning("Clipped policy actions to checkpoint range", joints=clipped)
+                problem = self._guard_problem(state, actions)
+                if problem is not None:
+                    raise RuntimeError(f"refused an unsafe action chunk: {problem}")
                 if self._stop_event.is_set():
                     break
                 result = self._control.execute_trajectory(
@@ -446,9 +532,15 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                     raise RuntimeError(
                         result.message or f"trajectory rejected: {result.status.name}"
                     )
+                started = time.monotonic()
                 with self._lock:
                     self._chunks_accepted += 1
-                self._stop_event.wait(loaded_policy.n_action_steps / self.config.fps)
+                    last_chunk = self._chunks_accepted == self._max_chunks
+                self._follow_chunk(
+                    state, actions, started, loaded_policy.n_action_steps / self.config.fps
+                )
+                if last_chunk:
+                    break
         except Exception as exc:
             with self._lock:
                 self._last_error = str(exc)
@@ -466,6 +558,65 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
                         else cancellation_error
                     )
                 self._active = False
+
+    def _follow_chunk(
+        self,
+        state: NDArray[np.float32],
+        actions: NDArray[np.float32],
+        started: float,
+        duration: float,
+    ) -> None:
+        """Wait while an accepted chunk runs. With the guard's tracking limit, raise
+        once the tool falls off the chunk's path or the joint state goes stale."""
+        guard = self.config.guard
+        limit = None if guard is None else guard.max_tracking_error_m
+        if guard is None or limit is None:
+            self._stop_event.wait(duration)
+            return
+        columns = self._guard_columns()
+        times, planned = planned_path(
+            guard, state[columns], actions[:, columns], 1.0 / self.config.fps
+        )
+        names = [self.config.joint_names[column] for column in columns]
+        worst = 0.0
+        while True:
+            remaining = started + duration - time.monotonic()
+            if self._stop_event.wait(max(0.0, min(_TRACKING_PERIOD_S, remaining))):
+                return
+            with self._lock:
+                joint_state = self._latest_joint_state
+            assert joint_state is not None
+            age = time.time() - joint_state.ts
+            if age > self.config.max_observation_age_s:
+                raise RuntimeError(
+                    f"joint state went stale by {age:.2f}s during a chunk; the arm may be faulted"
+                )
+            positions = dict(zip(joint_state.name, joint_state.position, strict=False))
+            missing = [name for name in names if name not in positions]
+            if missing:
+                raise RuntimeError(f"joint state is missing guard joints: {missing}")
+            error = tracking_error(
+                guard,
+                times,
+                planned,
+                time.monotonic() - started,
+                [positions[name] for name in names],
+            )
+            worst = max(worst, error)
+            if error > limit:
+                elapsed = time.monotonic() - started
+                q = [positions[name] for name in names]
+                tool = tool_positions(guard.chain, q)
+                plan = planned[int(np.abs(times - elapsed).argmin())]
+                raise RuntimeError(
+                    f"the tool is {100 * error:.1f} cm off the chunk's path "
+                    f"(limit {100 * limit:.1f} cm) {elapsed:.1f}s into the chunk, at "
+                    f"({_cm(tool)}) cm with the plan at ({_cm(plan)}) cm; "
+                    "the arm may be blocked or faulted"
+                )
+            if remaining <= 0:
+                logger.info("Chunk followed its path", max_tracking_error_cm=round(100 * worst, 2))
+                return
 
     @staticmethod
     def _reset_policy(loaded_policy: _LoadedPolicy) -> None:
@@ -541,6 +692,10 @@ class LeRobotPolicyRuntime(LeRobotPolicyModule):
             error=message,
         )
         return message
+
+
+def _cm(position: NDArray[np.floating]) -> str:
+    return ", ".join(f"{100 * float(value):.1f}" for value in position)
 
 
 def _checkpoint_action_bounds(

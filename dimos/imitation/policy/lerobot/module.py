@@ -19,7 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol, TypedDict
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     TrajectoryCancellationResult,
@@ -31,6 +31,7 @@ from dimos.experimental.isolated_python.module import (
     IsolatedPythonModule,
     IsolatedPythonModuleConfig,
 )
+from dimos.imitation.policy.lerobot.guard import ChunkGuardConfig
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
@@ -61,11 +62,30 @@ class RolloutStatus(TypedDict):
     last_error: str | None
 
 
+class RolloutPreview(TypedDict):
+    """One predicted chunk that was not sent: what the robot would have been told."""
+
+    state: list[float]
+    actions: list[list[float]]  # the executed steps, clipped, in joint_names order
+    clipped_joints: list[str]
+    guard_problem: str | None  # why the guard would refuse the chunk, if it would
+    inference_s: float
+    image_age_s: float
+    state_age_s: float
+
+
+class RolloutPreviewSpec(Spec, Protocol):
+    """Predict without moving: for checking a policy on the real robot first."""
+
+    def preflight_rollout(self) -> RolloutStatus: ...
+    def preview_rollout(self) -> RolloutPreview: ...
+
+
 class RolloutControlSpec(Spec, Protocol):
     """The existing policy's operator controls, discoverable by attached clients."""
 
     def preflight_rollout(self) -> RolloutStatus: ...
-    def start_rollout(self) -> RolloutStatus: ...
+    def start_rollout(self, max_chunks: int | None = None) -> RolloutStatus: ...
     def stop_rollout(self) -> RolloutStatus: ...
     def rollout_status(self) -> RolloutStatus: ...
 
@@ -83,6 +103,16 @@ class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):
     image_height: int = Field(default=480, gt=0)
     max_observation_age_s: float = Field(default=0.5, gt=0)
     rollout_button: str = "A"
+    # Refuse chunks that jump, rush, or leave a box; the rollout stops on the first.
+    guard: ChunkGuardConfig | None = None
+
+    @model_validator(mode="after")
+    def guard_joints_must_be_configured(self) -> LeRobotPolicyModuleConfig:
+        if self.guard is not None:
+            missing = [name for name in self.guard.joints if name not in self.joint_names]
+            if missing:
+                raise ValueError(f"guard chain joints are not configured joints: {missing}")
+        return self
 
     @field_validator("policy_path")
     @classmethod
@@ -127,8 +157,17 @@ class LeRobotPolicyModule(IsolatedPythonModule):
         raise NotImplementedError
 
     @rpc
-    def start_rollout(self) -> RolloutStatus:
-        """Start the configured policy until explicitly stopped or it fails."""
+    def preview_rollout(self) -> RolloutPreview:
+        """Predict one chunk from the live observations and return it, sending nothing."""
+        raise NotImplementedError
+
+    @rpc
+    def start_rollout(self, max_chunks: int | None = None) -> RolloutStatus:
+        """Start the configured policy until stopped, it fails, or ``max_chunks`` have run.
+
+        With ``max_chunks``, the rollout stops by itself once that many chunks have
+        been executed for their full duration.
+        """
         raise NotImplementedError
 
     @rpc

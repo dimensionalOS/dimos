@@ -29,6 +29,7 @@ def test_contract_imports_without_runtime_dependencies() -> None:
     assert LeRobotPolicyModule.implementation == "dimos_lerobot.runtime:LeRobotPolicyRuntime"
     assert contract_rpc_names(LeRobotPolicyModule) == {
         "preflight_rollout",
+        "preview_rollout",
         "rollout_status",
         "start_rollout",
         "stop_rollout",
