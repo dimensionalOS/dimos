@@ -37,7 +37,7 @@ use std::time::Duration;
 use dimos_module::{native_config, Input, Module, Output};
 use lcm_msgs::geometry_msgs::{PoseStamped, Twist, Vector3};
 use lcm_msgs::sensor_msgs::{BatteryState, Imu, JointState};
-use lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32};
+use lcm_msgs::std_msgs::{self, Bool, Float32, Int32, UInt32, UInt8MultiArray};
 use m20_ecan::tap::{TapRecord, TapSocket};
 use m20_ecan::Direction;
 use tokio::sync::watch;
@@ -174,6 +174,9 @@ pub struct M20Controller {
     /// the requested file whole (empty for one not provided), and hardware.usda once at start
     #[output(encode = crate::hardware_files::encode)]
     hardware_file_response: Output<crate::hardware_files::File>,
+    /// policy, [led]: basic_server's /LED/STATUS for the m20_ctrlmcu module (6 bytes per entry), on change
+    #[output(encode = UInt8MultiArray::encode)]
+    led_status: Output<UInt8MultiArray>,
 
     #[config]
     config: Config,
@@ -388,6 +391,8 @@ impl M20Controller {
             self.controller_report.clone(),
             "controller_report",
         );
+        let (led_status, led_status_rx) = watch::channel(None::<UInt8MultiArray>);
+        forward(led_status_rx, self.led_status.clone(), "led_status");
         if config.policy && !config.charge_manager_toml.is_empty() {
             match ChargeManagerToml::load(&config.charge_manager_toml) {
                 Ok((t, _)) => {
@@ -434,6 +439,7 @@ impl M20Controller {
                             dock_status,
                             body_height,
                             full_status,
+                            led_status,
                         },
                     )
                 })
@@ -686,6 +692,7 @@ struct Publishers {
     dock_status: watch::Sender<Option<std_msgs::String>>,
     body_height: watch::Sender<Option<Float32>>,
     full_status: watch::Sender<Option<std_msgs::String>>,
+    led_status: watch::Sender<Option<UInt8MultiArray>>,
 }
 
 #[cfg(target_os = "linux")]
@@ -695,6 +702,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
         dock_status,
         body_height,
         full_status,
+        led_status,
     } = publish;
     use crate::dock::docking::{Docking, DockingCommands};
     use crate::dock::obstacle;
@@ -835,6 +843,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let usage = shared.usage.clone();
     let imu_seen = shared.clone();
     let app_server = start_app_server(&cfg, config, &shared);
+    let led_thread = start_led_thread(&cfg.led, &shared, led_status);
     let app_every =
         ((cfg.timing.control_hz * cfg.app_server.report_period_s).round() as u64).max(1);
     let mut controller = Controller::new(cfg.clone());
@@ -891,7 +900,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             }
             let dock = dock_latest.lock().ok().and_then(|d| d.clone());
             let mode = usage.current.load(Ordering::Relaxed);
-            if app_server.is_some() && tick.stats.ticks % app_every == 0 {
+            if (app_server.is_some() || led_thread.is_some()) && tick.stats.ticks % app_every == 0 {
                 imu_seen.app.offer_robot(crate::app_reports::RobotView::of(
                     &cfg,
                     tick,
@@ -1000,9 +1009,72 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     if let Some(server) = app_server {
         server.stop();
     }
+    if let Some(led) = led_thread {
+        // it watches shared.stop, which the loop's end set
+        shared.stop.store(true, Ordering::Relaxed);
+        if led.join().is_err() {
+            warn!("the LED thread panicked");
+        }
+    }
     match result {
         Ok(stats) => info!(?stats, "policy loop stopped"),
         Err(error) => warn!(error = format!("{error:#}"), "policy loop failed"),
+    }
+}
+
+/// basic_server's LED thread ([led]): after start_delay_s, every period_s the LEDs for the newest snapshot, sent on change.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn start_led_thread(
+    cfg: &crate::config::LedConfig,
+    shared: &Arc<Shared>,
+    out: watch::Sender<Option<UInt8MultiArray>>,
+) -> Option<std::thread::JoinHandle<()>> {
+    if !cfg.enabled {
+        return None;
+    }
+    let (shared, cfg) = (shared.clone(), cfg.clone());
+    let spawned = std::thread::Builder::new()
+        .name("m20-led".into())
+        .spawn(move || {
+            let wait = |s: f64| {
+                let until = std::time::Instant::now() + Duration::from_secs_f64(s);
+                while std::time::Instant::now() < until {
+                    if shared.stop.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(50).min(Duration::from_secs_f64(s)));
+                }
+                true
+            };
+            if !wait(cfg.start_delay_s) {
+                return;
+            }
+            let mut changes = crate::led::LedChanges::default();
+            loop {
+                let robot = shared.app.robot().unwrap_or_default();
+                let inputs = crate::led::LedInputs::of(
+                    &robot,
+                    shared.app.packs().as_ref(),
+                    shared.app.app_talked.load(Ordering::Relaxed),
+                );
+                if let Some(status) = changes.next(&inputs) {
+                    info!(led_status = ?status, "status LEDs");
+                    out.send_replace(Some(UInt8MultiArray {
+                        data: status.to_vec(),
+                        ..UInt8MultiArray::default()
+                    }));
+                }
+                if !wait(cfg.period_s) {
+                    return;
+                }
+            }
+        });
+    match spawned {
+        Ok(thread) => Some(thread),
+        Err(error) => {
+            warn!(%error, "cannot start the LED thread");
+            None
+        }
     }
 }
 
@@ -1057,6 +1129,7 @@ pub fn app_packs_of(
                 .reduce(f64::max)
                 .unwrap_or(0.0),
             charging: p.is_charging(),
+            charge_mos_on: p.charge_mos_on(),
             serial: p.serial_number.clone(),
         }
     }))

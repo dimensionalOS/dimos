@@ -59,7 +59,7 @@ _HOSTS = (
         host_id="nos", name="nos", tags={"board": "nos"}, revision=_REVISION, active_run_ids=()
     ),
 )
-_AOS_DRIVERS = {"m20bodyimusniff", "rockchiph264cameras"}
+_AOS_DRIVERS = {"m20bodyimusniff", "rockchiph264cameras", "m20ctrlmcu"}
 # one driver per Airy reads the multicast on NOS, dimSLAM beside them
 _NOS_LIDARS = {"front_lidar/airy", "rear_lidar/airy"}
 _NOS_SLAM = {"dimslam"}
@@ -183,6 +183,29 @@ def test_both_lidars_publish_raw_sweeps_onto_one_stream(joints: str) -> None:
     streams = stream_name_types(blueprint)
     assert {("lidar", PointCloud2), ("lidar_imu", Imu), ("tf", TFMessage)} <= streams
     assert not any(name.startswith(("front_lidar", "rear_lidar")) for name, _ in streams)
+
+
+def test_each_airys_power_cycle_reaches_the_ctrlmcu_on_aos() -> None:
+    blueprint = _solid()
+    atoms = {atom.name: atom for atom in blueprint.active_blueprints}
+    for lidar in _NOS_LIDARS:
+        assert _topic(blueprint, lidar, "lidar_command") == "lidar_command"
+        assert atoms[lidar].kwargs["power_cycle_max_attempts"] > 0
+    assert _topic(blueprint, "m20ctrlmcu", "lidar_command") == "lidar_command"
+    ctrlmcu = atoms["m20ctrlmcu"].kwargs
+    assert ctrlmcu["allow_power"] is True
+    # the vendor's "both lidars on" (basic_server, entering navigation), and nothing else at startup
+    assert ctrlmcu["startup_commands"] == [("lidar_power", 0x0001_0001)]
+    assert _placement(blueprint)["m20ctrlmcu"] == "aos"
+
+
+def test_the_controllers_status_leds_reach_the_ctrlmcu() -> None:
+    blueprint = _solid(M20Joints="controller", M20Walker="controller")
+    assert (
+        _topic(blueprint, "m20controller", "led_status")
+        == _topic(blueprint, "m20ctrlmcu", "led_status")
+        == "led_status"
+    )
 
 
 def test_the_ray_tracer_subsamples_as_m20() -> None:

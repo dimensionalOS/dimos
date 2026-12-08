@@ -170,6 +170,10 @@ impl App {
     /// One frame from `from`; the reply, if any (ParseData's, with its message id, client class and format).
     pub fn handle(&self, frame: &Frame, from: SocketAddr, clients: &Clients) -> Option<Frame> {
         clients.activity();
+        self.links
+            .snapshots
+            .app_talked
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         let plain = |text: &str| Some(Frame::answering(frame, frame.message_id, text));
         if frame.format != FORMAT_JSON {
             // basic_server converts XML to JSON (tinyxml2); ours serves JSON only

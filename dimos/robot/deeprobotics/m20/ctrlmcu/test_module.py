@@ -53,7 +53,8 @@ def test_config_dict_is_the_vendor_setup() -> None:
 
 
 def test_every_command_input_has_a_reply_timeout() -> None:
-    commands = set(_registry()["inputs"])
+    # lidar_command goes out as lidar_power
+    commands = set(_registry()["inputs"]) - {"lidar_command"}
     assert set(VENDOR_REPLY_TIMEOUT_MS) == commands
 
 

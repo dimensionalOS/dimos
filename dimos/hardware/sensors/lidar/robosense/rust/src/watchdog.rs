@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! No-scan watchdog: an Airy that stops sending sweeps is rebooted through its own web server (`POST /soft_reset`).
+//! No-scan watchdog: a silent Airy is rebooted (`POST /soft_reset`), then power-cycled by whoever switches its power.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -22,6 +22,11 @@ use std::time::{Duration, Instant};
 /// Reboots one lidar; the module's is [`HttpReboot`], the tests' a fake.
 pub trait Reboot: Send {
     fn reboot(&self) -> Result<(), String>;
+}
+
+/// Power-cycles one lidar: the module's publishes "<frame_id> cycle" on `lidar_command`, the tests' a fake.
+pub trait PowerCycle: Send {
+    fn power_cycle(&self) -> Result<(), String>;
 }
 
 /// The Airy web UI's reset (the request its Firmware_Update page sends after an upload): one lidar, no power rail.
@@ -70,6 +75,9 @@ pub struct Policy {
     pub startup_grace_s: f64,
     pub backoff_s: f64,
     pub max_attempts: u32,
+    /// After the last reboot: power cycles, the first power_cycle_backoff_s after it, doubling.
+    pub power_cycle_backoff_s: f64,
+    pub power_cycle_max_attempts: u32,
 }
 
 /// The watchdog's decisions, separate from the clock and the lidar so the tests can drive it.
@@ -87,9 +95,11 @@ pub struct Watchdog {
 pub enum Event {
     /// Reboot now; `quiet_s` since the last scan (or since start).
     Reboot { attempt: u32, quiet_s: f64 },
-    /// Scans came back after `attempts` reboots.
+    /// The reboots didn't help: power-cycle now (`attempt` counts power cycles alone).
+    PowerCycle { attempt: u32, quiet_s: f64 },
+    /// Scans came back after `attempts` reboots and power cycles.
     Recovered { attempts: u32 },
-    /// The last allowed reboot went by without scans.
+    /// The last allowed reboot or power cycle went by without scans.
     GiveUp { attempts: u32 },
 }
 
@@ -124,15 +134,21 @@ impl Watchdog {
             Some(t) => t + secs(self.policy.no_scan_s),
             None => self.started + secs(self.policy.startup_grace_s.max(self.policy.no_scan_s)),
         };
+        let reboots = self.policy.max_attempts;
         if let Some(t) = self.last_reboot {
-            // doubles each attempt: 1x, 2x, 4x backoff_s
-            let wait = self.policy.backoff_s * f64::from(1u32 << (self.attempts - 1).min(16));
+            // doubles each attempt: 1x, 2x, 4x backoff_s (then the same for power cycles)
+            let (base, nth) = if self.attempts <= reboots {
+                (self.policy.backoff_s, self.attempts)
+            } else {
+                (self.policy.power_cycle_backoff_s, self.attempts - reboots)
+            };
+            let wait = base * f64::from(1u32 << (nth - 1).min(16));
             due = due.max(t + secs(wait));
         }
         if now < due || self.gave_up {
             return None;
         }
-        if self.attempts >= self.policy.max_attempts {
+        if self.attempts >= reboots.saturating_add(self.policy.power_cycle_max_attempts) {
             self.gave_up = true;
             return Some(Event::GiveUp {
                 attempts: self.attempts,
@@ -143,18 +159,26 @@ impl Watchdog {
         let quiet_s = now
             .duration_since(self.last_scan.unwrap_or(self.started))
             .as_secs_f64();
-        Some(Event::Reboot {
-            attempt: self.attempts,
-            quiet_s,
+        Some(if self.attempts <= reboots {
+            Event::Reboot {
+                attempt: self.attempts,
+                quiet_s,
+            }
+        } else {
+            Event::PowerCycle {
+                attempt: self.attempts - reboots,
+                quiet_s,
+            }
         })
     }
 }
 
-/// Polls the `scans` count until `stop` disconnects, rebooting through `reboot` when the policy says so; logs every step.
+/// Polls `scans` until `stop` disconnects, rebooting then power-cycling as the policy says; logs every step.
 pub fn run(
     policy: Policy,
     scans: impl Fn() -> u64,
     reboot: Box<dyn Reboot>,
+    power_cycle: Box<dyn PowerCycle>,
     label: String,
     period: Duration,
     stop: Receiver<()>,
@@ -169,12 +193,19 @@ pub fn run(
                     tracing::error!(lidar = %label, attempt, %error, "airy reboot request failed");
                 }
             }
+            Some(Event::PowerCycle { attempt, quiet_s }) => {
+                tracing::warn!(lidar = %label, attempt, max = policy.power_cycle_max_attempts, quiet_s = format!("{quiet_s:.1}"),
+                    "no airy scans after its reboots: power-cycling the lidar");
+                if let Err(error) = power_cycle.power_cycle() {
+                    tracing::error!(lidar = %label, attempt, %error, "airy power-cycle request failed");
+                }
+            }
             Some(Event::Recovered { attempts }) => {
-                tracing::info!(lidar = %label, attempts, "airy scans are back after reboot");
+                tracing::info!(lidar = %label, attempts, "airy scans are back after reboot / power cycle");
             }
             Some(Event::GiveUp { attempts }) => {
                 tracing::error!(lidar = %label, attempts,
-                    "airy still sends no scans after the last allowed reboot; the watchdog waits for scans before trying again");
+                    "airy still sends no scans after the last allowed reboot / power cycle; the watchdog waits for scans before trying again");
             }
             None => {}
         }
@@ -195,6 +226,8 @@ mod tests {
         startup_grace_s: 60.0,
         backoff_s: 60.0,
         max_attempts: 3,
+        power_cycle_backoff_s: 0.0,
+        power_cycle_max_attempts: 0,
     };
 
     fn at(start: Instant, s: f64) -> Instant {
@@ -315,13 +348,18 @@ mod tests {
             startup_grace_s: 0.02,
             backoff_s: 0.02,
             max_attempts: 2,
+            power_cycle_backoff_s: 0.02,
+            power_cycle_max_attempts: 1,
         };
         let fake = Box::new(Fake(calls.clone()));
+        let cycles = Arc::new(Mutex::new(0));
+        let fake_cycle = Box::new(FakeCycle(cycles.clone()));
         let thread = std::thread::spawn(move || {
             run(
                 policy,
                 || 0,
                 fake,
+                fake_cycle,
                 "test".into(),
                 Duration::from_millis(5),
                 rx,
@@ -330,8 +368,77 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         drop(tx);
         thread.join().unwrap();
-        // a failed request still counts as an attempt, so it stops at max_attempts
+        // a failed request still counts as an attempt, so it stops at max_attempts, then one power cycle
         assert_eq!(*calls.lock().unwrap(), 2);
+        assert_eq!(*cycles.lock().unwrap(), 1);
+    }
+
+    struct FakeCycle(Arc<Mutex<u32>>);
+    impl PowerCycle for FakeCycle {
+        fn power_cycle(&self) -> Result<(), String> {
+            *self.0.lock().unwrap() += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn reboots_then_power_cycles_with_their_own_backoff_then_gives_up() {
+        let t0 = Instant::now();
+        let policy = Policy {
+            max_attempts: 2,
+            power_cycle_backoff_s: 30.0,
+            power_cycle_max_attempts: 2,
+            ..POLICY
+        };
+        let mut w = Watchdog::new(policy, t0);
+        assert_eq!(w.poll(at(t0, 1.0), 1), None);
+        assert!(matches!(
+            w.poll(at(t0, 11.0), 1),
+            Some(Event::Reboot { attempt: 1, .. })
+        ));
+        assert!(matches!(
+            w.poll(at(t0, 71.0), 1),
+            Some(Event::Reboot { attempt: 2, .. })
+        ));
+        // the first power cycle waits out the last reboot's backoff (2 x 60 s)
+        assert_eq!(w.poll(at(t0, 190.9), 1), None);
+        assert!(matches!(
+            w.poll(at(t0, 191.0), 1),
+            Some(Event::PowerCycle { attempt: 1, .. })
+        ));
+        assert_eq!(w.poll(at(t0, 220.9), 1), None);
+        assert!(matches!(
+            w.poll(at(t0, 221.0), 1),
+            Some(Event::PowerCycle { attempt: 2, .. })
+        ));
+        assert_eq!(w.poll(at(t0, 280.9), 1), None);
+        assert_eq!(
+            w.poll(at(t0, 281.0), 1),
+            Some(Event::GiveUp { attempts: 4 })
+        );
+        // sweeps back: counted over both kinds
+        assert_eq!(
+            w.poll(at(t0, 300.0), 2),
+            Some(Event::Recovered { attempts: 4 })
+        );
+    }
+
+    #[test]
+    fn no_power_cycles_without_power_cycle_max_attempts() {
+        let t0 = Instant::now();
+        let mut w = Watchdog::new(
+            Policy {
+                max_attempts: 1,
+                ..POLICY
+            },
+            t0,
+        );
+        assert_eq!(w.poll(at(t0, 1.0), 1), None);
+        assert!(matches!(
+            w.poll(at(t0, 11.0), 1),
+            Some(Event::Reboot { attempt: 1, .. })
+        ));
+        assert_eq!(w.poll(at(t0, 71.0), 1), Some(Event::GiveUp { attempts: 1 }));
     }
 
     #[test]

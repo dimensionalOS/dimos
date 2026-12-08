@@ -39,6 +39,7 @@ from dimos.core.stream import Out
 from dimos.hardware.sensors.lidar.livox.net import resolve_host_ip
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.spec import perception
 from dimos.utils.logging_config import setup_logger
@@ -102,6 +103,9 @@ class AiryConfig(NativeModuleConfig):
     reboot_backoff_s: float = Field(default=60.0, ge=0)
     # Reboots per outage; sweeps coming back reset the count.
     reboot_max_attempts: int = Field(default=3, ge=0)
+    # Power cycles per outage once the reboots are spent ("<frame_id> cycle" on lidar_command), backoff doubling; 0 = none
+    power_cycle_max_attempts: int = Field(default=0, ge=0)
+    power_cycle_backoff_s: float = Field(default=60.0, ge=0)
 
     def to_config_dict(self) -> dict[str, Any]:
         config = super().to_config_dict()
@@ -149,6 +153,8 @@ class Airy(NativeModule, perception.Lidar, perception.IMU):
     lidar: Out[PointCloud2]
     imu: Out[Imu]
     tf: Out[TFMessage]
+    # "<frame_id> cycle": the no-scan watchdog asking for a power cycle once its reboots are spent
+    lidar_command: Out[String]
 
     @rpc
     def start(self) -> None:

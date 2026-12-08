@@ -22,6 +22,7 @@ tf = "tf2_msgs.TFMessage"
 [package.metadata.dimos.module.airy.outputs]
 lidar = "sensor_msgs.PointCloud2"
 imu = "sensor_msgs.Imu"
+lidar_command = "std_msgs.String"
 
 [dependencies]
 robosense-airy = "0.1.3"

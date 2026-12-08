@@ -79,6 +79,7 @@ from dimos.robot.deeprobotics.m20.constants import (
 from dimos.robot.deeprobotics.m20.controller.dock_detector import M20DockDetector
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller
 from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClient
+from dimos.robot.deeprobotics.m20.ctrlmcu.module import M20CtrlMcu
 from dimos.robot.deeprobotics.m20.model import (
     M20_MODEL,
     M20StandingJointState,
@@ -275,11 +276,14 @@ def _airy(
                 "startup_grace_s": 60.0,
                 "reboot_backoff_s": 60.0,
                 "reboot_max_attempts": 3,
+                # a lidar the reboots didn't bring back: its power rail off and on through the ctrlmcu (that lidar alone)
+                "power_cycle_max_attempts": 2,
+                "power_cycle_backoff_s": 60.0,
                 **settings,
             },
         )
         .remappings([(Airy, "imu", "lidar_imu")])
-        .namespace(frame, shared={"lidar", "lidar_imu"})
+        .namespace(frame, shared={"lidar", "lidar_imu", "lidar_command"})
     )
 
 
@@ -400,6 +404,12 @@ _m20_real = autoconnect(
             "off": autoconnect(),
         },
     ),
+    # the body MCU (power, fans, lights) on AOS's /dev/ttyS3 in ctrlmcu_node's place, and the Airys' power cycles
+    M20CtrlMcu.blueprint(
+        allow_power=True,
+        # what basic_server sends on entering navigation (usage mode 1), the mode this stack always drives in
+        startup_commands=[("lidar_power", 0x0001_0001)],
+    ).hosted(tags=AOS),
     # dimSLAM beside the lidar drivers on NOS (their NIC, its free A76 cores), reading the raw sweeps on lidar / lidar_imu
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # the robot's links on tf and its model for viewers, from whichever joint state the run has, as m20
