@@ -24,8 +24,7 @@ from dimos.hardware.sensors.lidar.robosense.module import Airy, AiryConfig
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.robot.deeprobotics.m20.blueprints.m20 import m20
-from dimos.robot.deeprobotics.m20.constants import FRONT_LIDAR_XYZ_M, REAR_LIDAR_XYZ_M
-from dimos.robot.deeprobotics.m20.model import M20_MODEL
+from dimos.robot.deeprobotics.m20.constants import BASE_FRAME, FRONT_LIDAR_XYZ_M, REAR_LIDAR_XYZ_M
 
 FRONT, REAR = "front_lidar/airy", "rear_lidar/airy"
 
@@ -89,14 +88,14 @@ def test_both_namespaced_lidars_land_on_lidar_and_the_global_tf() -> None:
         assert blueprint.remapping_map.get((name, "tf"), "tf") == "tf"
 
 
-def test_the_lidars_send_raw_full_sweeps_mounted_on_the_urdfs_root() -> None:
+def test_the_lidars_send_raw_full_sweeps_mounted_on_base_link() -> None:
     for name in (FRONT, REAR):
         wire = _wire(name)
         assert not any(key.startswith("body_filter") for key in wire)
         # rounded as the vendor driver's build rounds, for the dock detector
         assert wire["fused_multiply_add"] is True
         assert wire["enable_imu"] is True
-        assert wire["mount_parent_frame_id"] == M20_MODEL.load().root_link
+        assert wire["mount_parent_frame_id"] == BASE_FRAME
 
 
 def test_frames_come_from_the_blueprint_not_the_namespace() -> None:

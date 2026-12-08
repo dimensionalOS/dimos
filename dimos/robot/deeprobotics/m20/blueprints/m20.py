@@ -412,8 +412,6 @@ _m20_real = autoconnect(
     ).hosted(tags=AOS),
     # dimSLAM beside the lidar drivers on NOS (their NIC, its free A76 cores), reading the raw sweeps on lidar / lidar_imu
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
-    # the robot's links on tf and its model for viewers, from whichever joint state the run has, as m20
-    UrdfManager.blueprint(model=M20_MODEL),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
     m20_nav_stack(lidar="deskewed_cloud", emit_every=1),
     # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
@@ -440,6 +438,7 @@ _m20_sim = autoconnect(
             (SimM20World, "joint_state", "coordinator_joint_state"),
         ]
     ),
+    # the sim steps the vendor MJCF, so its viewers get the URDF made from it (the real robot's controller serves the USD)
     UrdfManager.blueprint(model=M20_MODEL),
     m20_nav_stack(SIM_M20),
     # gossip off: with it on, zenoh's pending-connection bug keeps native modules spawned together from linking
