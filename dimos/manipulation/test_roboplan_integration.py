@@ -68,10 +68,7 @@ pytestmark = pytest.mark.self_hosted
 
 @pytest.fixture
 def roboplan_types() -> tuple[type[Any], type[Any]]:
-    """Reload real bindings after any fake-binding tests in the same pytest process."""
-    world_type = importlib.reload(roboplan_world_module).RoboPlanWorld
-    planner_type = importlib.reload(roboplan_planner_module).RoboPlanPlanner
-    return world_type, planner_type
+    return roboplan_world_module.RoboPlanWorld, roboplan_planner_module.RoboPlanPlanner
 
 
 def _sync_zero_state(
