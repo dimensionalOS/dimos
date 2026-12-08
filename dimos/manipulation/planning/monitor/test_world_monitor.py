@@ -149,7 +149,7 @@ def _box(name: str = "box") -> Obstacle:
 
 
 def test_world_monitor_load_model_records_scene_without_visualization_probe() -> None:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     fake_viz = FakeViz()
 
     monitor = world_monitor_module.WorldMonitor(backend, visualization=fake_viz)  # type: ignore[arg-type]
@@ -165,7 +165,7 @@ def test_world_monitor_load_model_records_scene_without_visualization_probe() ->
 def test_world_monitor_syncs_planning_scene_to_visualization() -> None:
     fake_viz = FakeViz()
 
-    monitor = world_monitor_module.WorldMonitor(MockMotionBackend(), visualization=fake_viz)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"), visualization=fake_viz)  # type: ignore[arg-type]
     config = _robot_config()
     monitor.load_model(config)
     operator = object()
@@ -182,7 +182,7 @@ def test_world_monitor_syncs_planning_scene_to_visualization() -> None:
 
 def test_world_monitor_forwards_raw_trajectory_preview_protocol() -> None:
     fake_viz = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(MockMotionBackend(), visualization=fake_viz)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"), visualization=fake_viz)  # type: ignore[arg-type]
     trajectory = JointTrajectory(joint_names=["j1"], points=[])
 
     assert isinstance(fake_viz, VisualizationSpec)
@@ -199,7 +199,7 @@ def test_world_monitor_forwards_raw_trajectory_preview_protocol() -> None:
 def test_obstacle_monitor_routes_mutations_through_parent_world_monitor(
     mocker: MockerFixture,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(MockMotionBackend())
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     add_obstacle = mocker.patch.object(parent, "add_obstacle", return_value="parent-id")
     update_obstacle_pose = mocker.patch.object(parent, "update_obstacle_pose", return_value=True)
     remove_obstacle = mocker.patch.object(parent, "remove_obstacle", return_value=True)
@@ -229,7 +229,7 @@ def test_obstacle_monitor_routes_mutations_through_parent_world_monitor(
 
 
 def test_world_monitor_exposes_planning_groups_and_duplicate_names_do_not_mutate() -> None:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     monitor = world_monitor_module.WorldMonitor(backend)
     config = _robot_config()
     monitor.load_model(config)
@@ -242,7 +242,7 @@ def test_world_monitor_exposes_planning_groups_and_duplicate_names_do_not_mutate
 
 
 def test_world_monitor_invalid_duplicate_group_config_does_not_mutate_backend() -> None:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     monitor = world_monitor_module.WorldMonitor(backend)
     invalid_config = _robot_config_with_groups(
         [
@@ -262,7 +262,7 @@ def test_world_monitor_invalid_duplicate_group_config_does_not_mutate_backend() 
 
 
 def test_world_monitor_invalid_group_joint_name_does_not_mutate_backend() -> None:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     monitor = world_monitor_module.WorldMonitor(backend)
     invalid_config = _robot_config_with_groups(
         [
@@ -282,7 +282,7 @@ def test_world_monitor_invalid_group_joint_name_does_not_mutate_backend() -> Non
 
 
 def test_current_group_joint_state_uses_public_names_in_group_order() -> None:
-    monitor = world_monitor_module.WorldMonitor(MockMotionBackend())
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     monitor.load_model(_three_joint_reordered_group_config())
     monitor.start_state_monitor()
     monitor.on_joint_state(JointState(name=["j1", "j2", "j3"], position=[0.1, 0.2, 0.3]))
@@ -294,7 +294,7 @@ def test_current_group_joint_state_uses_public_names_in_group_order() -> None:
 
 
 def test_current_model_joint_state_rejects_stale_state(mocker) -> None:
-    monitor = world_monitor_module.WorldMonitor(MockMotionBackend())
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     monitor.load_model(_three_joint_reordered_group_config())
     monitor.start_state_monitor()
     monitor.on_joint_state(JointState(name=["j1", "j2", "j3"], position=[1.0, 2.0, 3.0]))
@@ -307,7 +307,7 @@ def test_current_model_joint_state_rejects_stale_state(mocker) -> None:
 
 
 def test_current_group_joint_state_rejects_stale_state(mocker) -> None:
-    stale_monitor = world_monitor_module.WorldMonitor(MockMotionBackend())
+    stale_monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     stale_monitor.load_model(_three_joint_reordered_group_config())
     stale_monitor.start_state_monitor()
     stale_monitor.on_joint_state(JointState(name=["j1", "j2", "j3"], position=[0.1, 0.2, 0.3]))
@@ -320,7 +320,7 @@ def test_current_group_joint_state_rejects_stale_state(mocker) -> None:
 def test_group_ee_pose_uses_current_state_when_no_joint_state_is_provided(
     mocker: MockerFixture,
 ) -> None:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     backend.link_poses["ee"] = PoseStamped(position=Vector3(1, 2, 3))
     monitor = world_monitor_module.WorldMonitor(backend)
     monitor.load_model(_three_joint_reordered_group_config())
@@ -347,7 +347,7 @@ def test_group_ee_pose_uses_current_state_when_no_joint_state_is_provided(
 
 
 def test_group_ee_pose_without_joint_state_rejects_stale_state(mocker) -> None:
-    stale_monitor = world_monitor_module.WorldMonitor(MockMotionBackend())
+    stale_monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     stale_monitor.load_model(_three_joint_reordered_group_config())
     stale_monitor.start_state_monitor()
     stale_monitor.on_joint_state(JointState(name=["j1", "j2", "j3"], position=[0.1, 0.2, 0.3]))
@@ -360,7 +360,7 @@ def test_group_ee_pose_without_joint_state_rejects_stale_state(mocker) -> None:
 def test_group_kinematics_with_full_state_does_not_require_current_state(
     mocker: MockerFixture,
 ) -> None:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     backend.link_poses["ee"] = PoseStamped(position=Vector3(1, 2, 3))
     monitor = world_monitor_module.WorldMonitor(backend)
     monitor.load_model(_three_joint_reordered_group_config())
@@ -381,7 +381,7 @@ def test_world_monitor_obstacle_mutations_cover_failure_and_visualization_errors
     mocker: MockerFixture,
 ) -> None:
     viz = FakeViz()
-    monitor = world_monitor_module.WorldMonitor(MockMotionBackend(), visualization=viz)  # type: ignore[arg-type]
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"), visualization=viz)  # type: ignore[arg-type]
     obstacle = _box()
 
     mocker.patch.object(viz, "add_vis_obstacle", side_effect=RuntimeError("renderer unavailable"))
@@ -397,7 +397,7 @@ def test_world_monitor_obstacle_mutations_cover_failure_and_visualization_errors
 
 
 def test_obstacle_changes_reach_the_viewer_only_after_the_backend_accepts_them() -> None:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     viz = FakeViz()
     monitor = world_monitor_module.WorldMonitor(backend, visualization=viz)  # type: ignore[arg-type]
     monitor.load_model(_robot_config())
@@ -426,7 +426,7 @@ def test_obstacle_changes_reach_the_viewer_only_after_the_backend_accepts_them()
 def test_obstacle_monitor_routes_complete_and_rejects_incomplete_updates(
     mocker: MockerFixture,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(MockMotionBackend())
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     add = mocker.patch.object(parent, "add_obstacle", return_value="world-id")
     full_update = mocker.patch.object(parent, "update_obstacle", return_value=True)
     pose_update = mocker.patch.object(parent, "update_obstacle_pose", return_value=True)
@@ -475,7 +475,7 @@ def test_obstacle_monitor_routes_complete_and_rejects_incomplete_updates(
 def test_obstacle_monitor_adds_complete_unknown_update_and_stops_on_failed_updates(
     mocker: MockerFixture,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(MockMotionBackend())
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     add = mocker.patch.object(parent, "add_obstacle", return_value="world-id")
     full_update = mocker.patch.object(parent, "update_obstacle", return_value=False)
     pose_update = mocker.patch.object(parent, "update_obstacle_pose", return_value=False)
@@ -515,7 +515,7 @@ def test_obstacle_monitor_adds_complete_unknown_update_and_stops_on_failed_updat
 def test_world_monitor_clear_updates_world_tracking_and_survives_visualization_error(
     mocker: MockerFixture,
 ) -> None:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     viz = FakeViz()
     monitor = world_monitor_module.WorldMonitor(backend, visualization=viz)  # type: ignore[arg-type]
     monitor.start_obstacle_monitor()
@@ -554,7 +554,7 @@ def test_world_monitor_clear_updates_world_tracking_and_survives_visualization_e
 def test_world_monitor_routes_obstacle_sources_and_empty_monitor_operations(
     mocker: MockerFixture,
 ) -> None:
-    monitor = world_monitor_module.WorldMonitor(MockMotionBackend())
+    monitor = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     detections = [object()]
     objects = [object()]
 
@@ -589,7 +589,7 @@ def test_world_monitor_routes_obstacle_sources_and_empty_monitor_operations(
 def test_world_obstacle_monitor_rejects_invalid_add_and_handles_update_and_callbacks(
     mocker: MockerFixture,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(MockMotionBackend())
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     parent.start_obstacle_monitor()
     obstacle_monitor = parent.obstacle_monitor
     assert obstacle_monitor is not None
@@ -626,7 +626,7 @@ def test_world_obstacle_monitor_detection_add_update_and_stale_cleanup(
     mocker: MockerFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    parent = world_monitor_module.WorldMonitor(MockMotionBackend())
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     parent.start_obstacle_monitor()
     obstacle_monitor = parent.obstacle_monitor
     assert obstacle_monitor is not None
@@ -678,7 +678,7 @@ def test_mesh_obstacle_is_placed_at_the_hull_centroid_without_the_bbox_rotation(
     mocker: MockerFixture,
 ) -> None:
     monkeypatch.setattr(mesh_utils, "_CACHE_DIR", tmp_path / "derived" / "drake_meshes")
-    parent = world_monitor_module.WorldMonitor(MockMotionBackend())
+    parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     add_obstacle = mocker.patch.object(parent, "add_obstacle", return_value="parent-id")
 
     points = _tilted_box_cloud()

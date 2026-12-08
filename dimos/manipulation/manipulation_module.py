@@ -324,6 +324,7 @@ class ManipulationModule(Module):
         """Build the motion backend and the world monitor that feeds it, and start both."""
         self._backend = create_motion_backend(
             world_backend=self.config.world_backend,
+            world_frame=self.config.world_frame,
             planner=self.config.planner,
             kinematics=self.config.kinematics,
             trajectory_parametrization=self.config.trajectory_parametrization,
@@ -902,7 +903,7 @@ class ManipulationModule(Module):
             return None
         stamped_targets = {
             group_id: PoseStamped(
-                frame_id="world",
+                frame_id=self.config.world_frame,
                 position=pose.position,
                 orientation=pose.orientation,
             )

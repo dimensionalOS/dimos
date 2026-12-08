@@ -141,7 +141,7 @@ def _make_trajectory(*points: tuple[float, list[float]]) -> JointTrajectory:
 
 
 def _make_world_monitor_with_viz(viz: VisualizationSpec | None) -> WorldMonitor:
-    return WorldMonitor(MockMotionBackend(), visualization=viz)
+    return WorldMonitor(MockMotionBackend("world"), visualization=viz)
 
 
 class FakeVisualization:

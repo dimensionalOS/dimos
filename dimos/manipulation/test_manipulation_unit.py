@@ -263,7 +263,7 @@ def _make_trajectory(*points: tuple[float, list[float]]) -> JointTrajectory:
 
 
 def _mock_backend(config: RobotModelConfig) -> MockMotionBackend:
-    backend = MockMotionBackend()
+    backend = MockMotionBackend("world")
     backend.load_model(_prepared_model(config))
     return backend
 

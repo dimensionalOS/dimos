@@ -66,6 +66,7 @@ DEFAULT_KINEMATICS_NAME: KinematicsName = "pink"
 
 def create_motion_backend(
     world_backend: WorldBackend,
+    world_frame: str,
     planner: ManipulationPlannerConfig,
     kinematics: ManipulationKinematicsConfig,
     trajectory_parametrization: TrajectoryParametrizationConfig | None,
@@ -75,6 +76,7 @@ def create_motion_backend(
 
     Args:
         world_backend: "roboplan" or "drake".
+        world_frame: Frame that link poses carry and pose targets must be in.
         planner: Joint planner settings. RoboPlan plans only with "roboplan",
             Drake only with "rrt_connect".
         kinematics: IK solver settings. RoboPlan solves IK only with "pink".
@@ -96,7 +98,9 @@ def create_motion_backend(
                 f'world_backend="roboplan" solves IK only with kinematics.backend="pink", '
                 f'not "{kinematics.backend}"'
             )
-        return RoboPlanBackend(planner, kinematics, trajectory_parametrization, planning_timeout)
+        return RoboPlanBackend(
+            world_frame, planner, kinematics, trajectory_parametrization, planning_timeout
+        )
     if world_backend == "drake":
         from dimos.manipulation.planning.backends.drake import DrakeBackend
 
@@ -113,7 +117,9 @@ def create_motion_backend(
                 'trajectory_parametrization.backend="simple_trapezoid", '
                 f'not "{trajectory_parametrization.backend}"'
             )
-        return DrakeBackend(planner, kinematics, trajectory_parametrization, planning_timeout)
+        return DrakeBackend(
+            world_frame, planner, kinematics, trajectory_parametrization, planning_timeout
+        )
     raise ValueError(
         f"Unknown backend: {world_backend}. Available: {list(SUPPORTED_WORLD_BACKENDS)}"
     )
