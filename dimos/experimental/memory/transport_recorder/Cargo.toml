@@ -6,6 +6,8 @@ description = "Records what a dimos transport carried, per key and unchanged, in
 license = "Apache-2.0"
 
 [dependencies]
+# For stamp_offsets! alone: compile-time, nothing of it is linked in.
+dimos-module-macros = { path = "../../../../native/rust/dimos-module-macros" }
 mcap = { version = "0.25.0", default-features = false, features = ["zstd"] }
 
 [dev-dependencies]

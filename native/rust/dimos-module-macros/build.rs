@@ -78,7 +78,7 @@ fn main() {
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(out_dir.join("lcm_files.rs"), out).unwrap();
 
-    // Every .lcm file, for the tests alone: Nix runs them where no checkout exists.
+    // Every .lcm file, for stamp_offsets! and the tests: Nix runs them where no checkout exists.
     let messages_dir = messages_dir.canonicalize().unwrap();
     println!("cargo:rerun-if-changed={}", messages_dir.display());
     let mut files = Vec::new();

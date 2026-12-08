@@ -22,10 +22,15 @@ use proc_macro2::{Span, TokenStream as TokenStream2};
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 
+pub mod stamp_offsets;
+
 include!("dimos_module_messages.rs");
 
 // DIMOS_MODULE_FILES: the <pkg>/<Type>.lcm files of DIMOS_MODULE_MESSAGES and what they include, embedded by build.rs.
 include!(concat!(env!("OUT_DIR"), "/lcm_files.rs"));
+
+// ALL_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
+include!(concat!(env!("OUT_DIR"), "/all_lcm_files.rs"));
 
 fn dimos_module_source(package: &str, name: &str) -> Option<&'static str> {
     let key = format!("{package}/{name}");
@@ -1191,9 +1196,6 @@ fn gen_encoded_size_array(
 mod tests {
     use super::*;
     use quote::quote;
-
-    // ALL_FILES: every <pkg>/<Type>.lcm under dimos/messages, embedded by build.rs.
-    include!(concat!(env!("OUT_DIR"), "/all_lcm_files.rs"));
 
     pub(super) fn all_source(package: &str, name: &str) -> Option<&'static str> {
         let key = format!("{package}/{name}");

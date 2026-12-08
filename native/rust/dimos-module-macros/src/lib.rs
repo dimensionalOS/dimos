@@ -38,6 +38,15 @@ pub fn __dimos_module_messages(input: TokenStream) -> TokenStream {
     }
 }
 
+/// `stamp_offsets!()`: `fn stamp_offset(message_name) -> Option<StampOffset>`, the byte offsets of the stamp in an LCM payload of each dimos message type, worked out from the dimos/messages of this crate's checkout.
+#[proc_macro]
+pub fn stamp_offsets(input: TokenStream) -> TokenStream {
+    match messages::stamp_offsets::expand(input.into()) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
 #[proc_macro_derive(Module, attributes(input, output, io, config, tf, frames, module))]
 pub fn derive_module(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

@@ -29,6 +29,8 @@ use std::thread::{self, JoinHandle};
 use mcap::records::MessageHeader;
 use mcap::{Compression, McapError, WriteOptions, Writer};
 
+mod stamp;
+
 const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 const ZSTD_LEVEL: u32 = 1;
 /// The prefix dimos readers expect on a dimos topic.
@@ -76,6 +78,7 @@ struct Sample {
 struct Channel {
     id: u16,
     sequence: u32,
+    stamp: Option<stamp::StampOffset>,
 }
 
 pub struct Recorder {
@@ -134,17 +137,21 @@ fn write_samples(
         let channel = match channels.entry(sample.key) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let id = add_channel(&mut writer, entry.key(), &options.key_prefix)?;
-                entry.insert(Channel { id, sequence: 0 })
+                let channel = add_channel(&mut writer, entry.key(), &options.key_prefix)?;
+                entry.insert(channel)
             }
         };
+        let publish_time = channel
+            .stamp
+            .and_then(|at| stamp::read(&sample.payload, at))
+            .unwrap_or(sample.reception_ns);
         writer
             .write_to_known_channel(
                 &MessageHeader {
                     channel_id: channel.id,
                     sequence: channel.sequence,
                     log_time: sample.reception_ns,
-                    publish_time: sample.reception_ns,
+                    publish_time,
                 },
                 &sample.payload,
             )
@@ -159,19 +166,21 @@ fn add_channel(
     writer: &mut Writer<BufWriter<File>>,
     key: &str,
     key_prefix: &str,
-) -> Result<u16, Error> {
-    let encoding = if lcm_message_name(key).is_some() {
-        "lcm"
-    } else {
-        ""
-    };
+) -> Result<Channel, Error> {
+    let message_name = lcm_message_name(key);
+    let encoding = if message_name.is_some() { "lcm" } else { "" };
     let metadata = BTreeMap::from([(
         "dimos.observation_time".to_string(),
         "publish_time".to_string(),
     )]);
-    writer
+    let id = writer
         .add_channel(0, &topic(key, key_prefix), encoding, &metadata)
-        .map_err(Error::Write)
+        .map_err(Error::Write)?;
+    Ok(Channel {
+        id,
+        sequence: 0,
+        stamp: message_name.and_then(stamp::offset),
+    })
 }
 
 /// The key with the run's prefix written as `dimos/`. Readers find the port and type from that.
@@ -210,10 +219,14 @@ mod tests {
         let image = "dimos-domains/run-1/color_image/sensor_msgs.Image";
         let odom = "dimos-domains/run-1/robot/odom/nav_msgs.Odometry";
         let untyped = "dimos-domains/run-1/agent_state";
+        // An Odometry's first bytes: fingerprint, header seq, stamp seconds, stamp nanoseconds.
+        let mut stamped = vec![0; 12];
+        stamped.extend(1_800_000_000_i32.to_be_bytes());
+        stamped.extend(5_i32.to_be_bytes());
         recorder.record(image, vec![1, 2, 3], 1_000).unwrap();
         recorder.record(untyped, vec![4], 2_000).unwrap();
         recorder.record(image, vec![5, 6], 3_000).unwrap();
-        recorder.record(odom, vec![7; 9], 4_000).unwrap();
+        recorder.record(odom, stamped.clone(), 4_000).unwrap();
         recorder.record(image, vec![8], 5_000).unwrap();
         recorder.finish().unwrap();
 
@@ -228,55 +241,43 @@ mod tests {
                 message.channel.metadata["dimos.observation_time"],
                 "publish_time"
             );
-            assert_eq!(message.publish_time, message.log_time);
             written.push((
                 message.channel.topic.clone(),
                 message.channel.message_encoding.clone(),
                 message.sequence,
                 message.log_time,
+                message.publish_time,
                 message.data.to_vec(),
             ));
         }
+        let image_topic = "dimos/color_image/sensor_msgs.Image";
+        let odom_topic = "dimos/robot/odom/nav_msgs.Odometry";
         let expected = [
+            (image_topic, "lcm", 0, 1_000, 1_000, vec![1, 2, 3]),
+            ("dimos/agent_state", "", 0, 2_000, 2_000, vec![4]),
+            (image_topic, "lcm", 1, 3_000, 3_000, vec![5, 6]),
             (
-                "dimos/color_image/sensor_msgs.Image",
-                "lcm",
-                0,
-                1_000,
-                vec![1, 2, 3],
-            ),
-            ("dimos/agent_state", "", 0, 2_000, vec![4]),
-            (
-                "dimos/color_image/sensor_msgs.Image",
-                "lcm",
-                1,
-                3_000,
-                vec![5, 6],
-            ),
-            (
-                "dimos/robot/odom/nav_msgs.Odometry",
+                odom_topic,
                 "lcm",
                 0,
                 4_000,
-                vec![7; 9],
+                1_800_000_000_000_000_005,
+                stamped,
             ),
-            (
-                "dimos/color_image/sensor_msgs.Image",
-                "lcm",
-                2,
-                5_000,
-                vec![8],
-            ),
+            (image_topic, "lcm", 2, 5_000, 5_000, vec![8]),
         ]
-        .map(|(topic, encoding, sequence, time, data)| {
-            (
-                topic.to_string(),
-                encoding.to_string(),
-                sequence,
-                time,
-                data,
-            )
-        });
+        .map(
+            |(topic, encoding, sequence, log_time, publish_time, data)| {
+                (
+                    topic.to_string(),
+                    encoding.to_string(),
+                    sequence,
+                    log_time,
+                    publish_time,
+                    data,
+                )
+            },
+        );
         assert_eq!(written, expected);
     }
 }

@@ -118,9 +118,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-module-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "dimos-transport-recorder"
 version = "0.1.0"
 dependencies = [
+ "dimos-module-macros",
  "mcap",
  "tempfile",
 ]

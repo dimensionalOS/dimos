@@ -73,6 +73,42 @@
         "type": "github"
       }
     },
+    "dimos-messages": {
+      "flake": false,
+      "locked": {
+        "dir": "dimos/messages",
+        "lastModified": 1796762857,
+        "narHash": "sha256-EuWC4UVpto9UXCedAV4pHgInr+EPjvH8AX2Sl0nMd20=",
+        "owner": "dimensionalOS",
+        "repo": "dimos",
+        "rev": "a21532ed9606284162bfa7737feb1222723195b6",
+        "type": "github"
+      },
+      "original": {
+        "dir": "dimos/messages",
+        "owner": "dimensionalOS",
+        "repo": "dimos",
+        "type": "github"
+      }
+    },
+    "dimos-module-macros": {
+      "flake": false,
+      "locked": {
+        "dir": "native/rust/dimos-module-macros",
+        "lastModified": 1796762857,
+        "narHash": "sha256-EuWC4UVpto9UXCedAV4pHgInr+EPjvH8AX2Sl0nMd20=",
+        "owner": "dimensionalOS",
+        "repo": "dimos",
+        "rev": "a21532ed9606284162bfa7737feb1222723195b6",
+        "type": "github"
+      },
+      "original": {
+        "dir": "native/rust/dimos-module-macros",
+        "owner": "dimensionalOS",
+        "repo": "dimos",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "locked": {
         "lastModified": 1733328505,
@@ -291,6 +327,8 @@
     "root": {
       "inputs": {
         "crate2nix": "crate2nix",
+        "dimos-messages": "dimos-messages",
+        "dimos-module-macros": "dimos-module-macros",
         "flake-utils": "flake-utils",
         "nix-filter": "nix-filter",
         "nixpkgs": "nixpkgs_2"
