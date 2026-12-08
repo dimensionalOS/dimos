@@ -1466,6 +1466,15 @@ class ManipulationModule(Module):
         )
 
     @rpc
+    def attach_obstacle(
+        self, obstacle_id: str, link: str, touch_links: list[str] | None = None
+    ) -> bool:
+        """Carry an obstacle on a robot link. Attach only after lifting it clear."""
+        if self._world_monitor is None:
+            return False
+        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])
+
+    @rpc
     def remove_obstacle(self, obstacle_id: str) -> bool:
         """Remove an obstacle from the planning world."""
         if self._world_monitor is None:
