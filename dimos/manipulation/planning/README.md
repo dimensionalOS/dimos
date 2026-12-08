@@ -101,7 +101,7 @@ config = RobotModelConfig(
 module = ManipulationModule(
     model=config,
     planning_timeout=10.0,
-    visualization={"backend": "meshcat"},  # or "viser"
+    visualization={"backend": "viser"},  # or "none"
     world_backend="drake",                # RoboPlan is the default
     planner={"backend": "rrt_connect"},    # RoboPlan is the default
     trajectory_parametrization={"backend": "simple_trapezoid"},
@@ -312,7 +312,7 @@ accepted.
 
 | Backend | Description |
 |---------|-------------|
-| `DrakeWorld` | Drake physics with Meshcat visualization |
+| `DrakeWorld` | Drake model, collision scene, and kinematics |
 | `RoboPlanWorld` | RoboPlan model, collision scene, native planner, and TOPP-RA support |
 
 ## Blueprints
