@@ -40,6 +40,8 @@ from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from dimos.manipulation.planning.backends.motion_backend import MotionBackend
     from dimos.manipulation.planning.spec.config import RobotModelConfig
     from dimos.manipulation.planning.spec.models import (
@@ -74,6 +76,8 @@ class WorldMonitor:
         self._planning_groups = PlanningGroupRegistry()
         # Every obstacle the backend holds, by name, as it was handed over.
         self._obstacles: dict[str, Obstacle] = {}
+        # Names of the obstacles a robot link carries.
+        self._attached: set[str] = set()
         self._state_monitor: RobotStateMonitor | None = None
         self._latest_joint_state: JointState | None = None
         self._obstacle_monitor: WorldObstacleMonitor | None = None
@@ -152,12 +156,31 @@ class WorldMonitor:
             if not removed:
                 return False
             self._obstacles.pop(obstacle_id, None)
+            self._attached.discard(obstacle_id)
             if self._visualization is not None:
                 try:
                     self._visualization.remove_vis_obstacle(obstacle_id)
                 except Exception:
                     logger.exception("Obstacle visualization remove failed for '%s'", obstacle_id)
             return True
+
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        with self._lock:
+            if not self._backend.attach_obstacle(obstacle_id, link, touch_links):
+                return False
+            self._attached.add(obstacle_id)
+            return True
+
+    def _show_obstacle_pose(self, obstacle_id: str) -> None:
+        """Call under ``self._lock``."""
+        if self._visualization is None:
+            return
+        try:
+            pose = self._backend.get_obstacle_pose(obstacle_id)
+            if pose is not None:
+                self._visualization.update_vis_obstacle_pose(obstacle_id, pose)
+        except Exception:
+            logger.exception("Obstacle visualization update failed for '%s'", obstacle_id)
 
     def update_obstacle_pose(self, obstacle_id: str, pose: PoseStamped) -> bool:
         """Move the named obstacle, keeping its shape; False if there is none.
@@ -202,6 +225,7 @@ class WorldMonitor:
         with self._lock:
             self._backend.clear_obstacles()
             self._obstacles.clear()
+            self._attached.clear()
             if self._obstacle_monitor is not None:
                 self._obstacle_monitor.clear_tracking()
             if self._visualization is not None:
@@ -516,6 +540,9 @@ class WorldMonitor:
         if self._visualization is not None:
             with self._visualization_lock:
                 self._visualization.update_state(self.visualization_state_frame())
+            with self._lock:
+                for obstacle_id in self._attached:
+                    self._show_obstacle_pose(obstacle_id)
 
     def cancel_preview_animation(self) -> None:
         """Cancel active visualization preview animation."""

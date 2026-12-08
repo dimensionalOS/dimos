@@ -196,6 +196,38 @@ def test_world_monitor_forwards_raw_trajectory_preview_protocol() -> None:
     ]
 
 
+def test_world_monitor_draws_a_carried_obstacle_where_the_robot_has_it() -> None:
+    visualization = FakeViz()
+    backend = MockMotionBackend("world")
+    monitor = world_monitor_module.WorldMonitor(backend, visualization=visualization)  # type: ignore[arg-type]
+    monitor.load_model(_robot_config())
+    backend.set_joint_state(JointState(name=["j1", "j2"], position=[0.0, 0.0]))
+    monitor.get_current_joint_state = lambda: None  # type: ignore[method-assign]
+    monitor.add_obstacle(_box("held"))
+
+    def drawn() -> list[tuple[str, float]]:
+        return [
+            (call[1], call[2].position.x)
+            for call in visualization.calls
+            if call[0] == "update_vis_obstacle_pose"
+        ]
+
+    monitor.update_visualization_state()
+    assert drawn() == []
+
+    assert monitor.attach_obstacle("held", "ee")
+    backend.link_poses["ee"] = PoseStamped(position=Vector3(0.3, 0, 0))
+    monitor.update_visualization_state()
+    backend.link_poses["ee"] = PoseStamped(position=Vector3(0.5, 0, 0))
+    monitor.update_visualization_state()
+    # The box sat 1 m ahead of the link when it was attached.
+    assert drawn() == [("held", 1.3), ("held", 1.5)]
+
+    assert monitor.remove_obstacle("held")
+    monitor.update_visualization_state()
+    assert drawn() == [("held", 1.3), ("held", 1.5)]
+
+
 def test_obstacle_monitor_routes_mutations_through_parent_world_monitor(
     mocker: MockerFixture,
 ) -> None:

@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 import threading
 
@@ -120,6 +120,12 @@ class DrakeBackend(MotionBackend):
 
     def clear_obstacles(self) -> None:
         self._world.clear_obstacles()
+
+    def attach_obstacle(self, name: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        return self._world.attach_obstacle(name, link, touch_links)
+
+    def get_obstacle_pose(self, name: str) -> PoseStamped | None:
+        return self._world.get_obstacle_pose(name)
 
     def get_link_pose(self, link_name: str, joint_state: JointState | None = None) -> PoseStamped:
         # The world starts at the model's home pose, which is not where the robot is.

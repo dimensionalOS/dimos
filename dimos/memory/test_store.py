@@ -30,6 +30,7 @@ from dimos.memory.vectorstore.base import VectorStore
 
 if TYPE_CHECKING:
     from dimos.memory.store.base import Store
+    from dimos.models.embedding.base import Embedding
 
 pytestmark = pytest.mark.self_hosted
 
@@ -313,13 +314,13 @@ class SpyBlobStore(BlobStore):
 
 
 class SpyVectorStore(VectorStore):
-    """VectorStore that records all calls for verification."""
+    """Index implementing the original put/search/delete interface."""
 
     def __init__(self) -> None:
         super().__init__()
         self.puts: list[tuple[str, int]] = []
         self.searches: list[tuple[str, int]] = []
-        self.vectors: dict[str, dict[int, Any]] = {}
+        self.vectors: dict[str, dict[int, Embedding]] = {}
 
     def start(self) -> None:
         pass
@@ -327,7 +328,7 @@ class SpyVectorStore(VectorStore):
     def stop(self) -> None:
         pass
 
-    def put(self, stream: str, key: int, embedding: Any) -> None:
+    def put(self, stream: str, key: int, embedding: Embedding) -> None:
         self.puts.append((stream, key))
         self.vectors.setdefault(stream, {})[key] = embedding
 
@@ -479,21 +480,22 @@ class TestStandaloneComponents:
             assert results[0][0] == 1  # closest to emb1 is itself
 
     def test_conn_and_path_mutually_exclusive(self, tmp_path) -> None:
+        from contextlib import closing
         import sqlite3
 
         from dimos.memory.blobstore.sqlite import SqliteBlobStore
         from dimos.memory.observationstore.sqlite import SqliteObservationStore
         from dimos.memory.vectorstore.sqlite import SqliteVectorStore
 
-        conn = sqlite3.connect(":memory:")
         db = str(tmp_path / "test.db")
 
-        with pytest.raises(ValueError, match="either conn or path"):
-            SqliteBlobStore(conn=conn, path=db)
-        with pytest.raises(ValueError, match="either conn or path"):
-            SqliteVectorStore(conn=conn, path=db)
-        with pytest.raises(ValueError, match="either conn or path"):
-            SqliteObservationStore(conn=conn, name="x", path=db)
+        with closing(sqlite3.connect(":memory:")) as conn:
+            with pytest.raises(ValueError, match="either conn or path"):
+                SqliteBlobStore(conn=conn, path=db)
+            with pytest.raises(ValueError, match="either conn or path"):
+                SqliteVectorStore(conn=conn, path=db)
+            with pytest.raises(ValueError, match="either conn or path"):
+                SqliteObservationStore(conn=conn, name="x", path=db)
         with pytest.raises(ValueError, match="either conn or path"):
             SqliteBlobStore()
         with pytest.raises(ValueError, match="either conn or path"):
