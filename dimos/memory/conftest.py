@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 import tempfile
 from typing import TYPE_CHECKING, cast
@@ -27,7 +28,6 @@ from dimos.memory.blobstore.memory import MemoryBlobStore
 from dimos.memory.blobstore.sqlite import SqliteBlobStore
 from dimos.memory.store.memory import MemoryStore
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.models.embedding.clip import CLIPModel
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -35,11 +35,6 @@ if TYPE_CHECKING:
 
     from dimos.memory.blobstore.base import BlobStore
     from dimos.memory.store.base import Store
-
-
-@pytest.fixture(scope="module")
-def clip() -> CLIPModel:
-    return CLIPModel()
 
 
 @pytest.fixture
@@ -86,8 +81,8 @@ def file_blob_store(tmp_path: Path) -> Iterator[FileBlobStore]:
 
 @pytest.fixture
 def sqlite_blob_store() -> Iterator[SqliteBlobStore]:
-    conn = sqlite3.connect(":memory:")
-    with SqliteBlobStore(conn=conn) as store:
+    # The store borrows the connection, so the fixture owns closing it.
+    with closing(sqlite3.connect(":memory:")) as conn, SqliteBlobStore(conn=conn) as store:
         yield store
 
 

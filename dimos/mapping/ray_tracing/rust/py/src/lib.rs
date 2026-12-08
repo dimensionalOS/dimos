@@ -62,7 +62,7 @@ fn points_to_array<'py>(py: Python<'py>, points: &[(f32, f32, f32)]) -> Bound<'p
         .into_pyarray(py)
 }
 
-/// Centers, normals, and smallest eigenvalues from the viz fit query.
+/// Points, normals, and smallest eigenvalues from the viz fit query.
 type NormalFitArrays<'py> = (
     Bound<'py, PyArray2<f32>>,
     Bound<'py, PyArray2<f32>>,
@@ -103,12 +103,14 @@ impl VoxelRayMapper {
         voxel_size,
         max_range,
         fine_divisor = 3,
+        pre_trace_subsample = 1,
         ray_subsample = 1,
         shadow_depth = 0.1,
         grace_depth = 0.2,
         min_health = -1,
         max_health = 5,
         graze_cos = 0.7,
+        graze_recent_frames = u32::MAX,
         support_min = 4,
         region_percentile = 95.0,
         worker_threads = 4,
@@ -120,12 +122,14 @@ impl VoxelRayMapper {
         voxel_size: f32,
         max_range: f32,
         fine_divisor: u32,
+        pre_trace_subsample: u32,
         ray_subsample: u32,
         shadow_depth: f32,
         grace_depth: f32,
         min_health: i32,
         max_health: i32,
         graze_cos: f32,
+        graze_recent_frames: u32,
         support_min: i32,
         region_percentile: f32,
         worker_threads: u32,
@@ -141,12 +145,14 @@ impl VoxelRayMapper {
             fine_divisor,
             emit_fine: false,
             max_range,
+            pre_trace_subsample,
             ray_subsample,
             shadow_depth,
             grace_depth,
             min_health,
             max_health,
             graze_cos,
+            graze_recent_frames,
             support_min,
             emit_every,
             global_emit_every: 1,
@@ -269,7 +275,7 @@ impl VoxelRayMapper {
         let mapper = &mut self.mapper;
         let points = py.allow_threads(|| {
             for tile in &region.tiles {
-                mapper.seed_tile(tile);
+                mapper.seed_tile(tile, &part.non_premap);
             }
             mapper.local_points(&region.cylinder.bounds())
         });
@@ -283,7 +289,7 @@ impl VoxelRayMapper {
         })
     }
 
-    /// Healthy voxel centers and their surface normals, both (M, 3) float32 in
+    /// Each healthy voxel's point and surface normal, both (M, 3) float32 in
     /// matching order. The normal is the zero vector where there is no plane.
     fn global_map_normals<'py>(
         &self,

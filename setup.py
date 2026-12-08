@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import fnmatch
+import importlib.util
 import os
 from pathlib import Path
 import struct
@@ -76,8 +77,26 @@ RELAY_DIST_SOURCES = (
     "sdk/deno.json",
     "sdk/package.json",
     "sdk/dist",
+    # the gateway's /msgs.js bundles its generated decoders against this one source (experimental/gateway/msgs.py)
+    "sdk/src/decoders/lcm.ts",
 )
 RELAY_DIST_TARGET = os.path.join("dimos", "web", "relay_bridge", "_relay_dist")
+
+
+def generate_lcm_messages():
+    """Write dimos.msgs.raw.<package>.<Type> from dimos/messages/<package>/<Type>.lcm (gitignored output)."""
+    # Loaded by path: importing dimos here would need its dependencies, which a build does not have.
+    here = Path(__file__).parent
+    spec = importlib.util.spec_from_file_location(
+        "generate_python", here / "dimos" / "messages" / "generate_python.py"
+    )
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    generator.generate(here / "dimos" / "msgs" / "raw")
+
+
+# Before find_packages(), so the generated packages ship in the wheel.
+generate_lcm_messages()
 
 
 class build_py(_build_py):

@@ -29,21 +29,28 @@ from pydantic import ValidationError
 import typer
 
 from dimos.constants import CONFIG_DIR, LOG_DIR
+from dimos.core.coordination.coordinator_rpc import CoordinatorAlreadyRunningError
 from dimos.core.daemon import (
+    DAEMON_STATUS_FD_ENV,
     fork_daemon,
-    install_signal_handlers,
     read_daemon_status,
     redirect_stdio_to_devnull,
+    run_coordinator,
     write_daemon_status,
 )
 from dimos.core.global_config import global_config
 from dimos.core.run_registry import get_most_recent, is_pid_alive, stop_entry
 from dimos.utils.cache import cache_usage_guard, cache_usage_locked
 from dimos.utils.logging_config import setup_logger
+from dimos.web.relay_bridge.topic_descriptors import with_topic_metadata
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from dimos.core.coordination.blueprint_config.parsed import ParsedBlueprintConfig
     from dimos.core.coordination.blueprints import Blueprint
     from dimos.core.coordination.module_coordinator import ModuleCoordinator
+    from dimos.core.run_registry import RunEntry
 
 logger = setup_logger()
 
@@ -62,8 +69,39 @@ def _reject_legacy_config() -> None:
         raise typer.Exit(2)
 
 
+def _run_registered(
+    blueprint: Blueprint,
+    config: ParsedBlueprintConfig,
+    entry: RunEntry,
+    *,
+    sigint: bool = True,
+    on_ready: Callable[[ModuleCoordinator], None] | None = None,
+) -> None:
+    """run_coordinator with ``entry`` in the registry from readiness until exit."""
+
+    def ready(coordinator: ModuleCoordinator) -> None:
+        entry.mcp_url = _mcp_url(blueprint, coordinator)
+        entry.save()
+        if on_ready is not None:
+            on_ready(coordinator)
+
+    try:
+        run_coordinator(
+            blueprint,
+            config,
+            run_id=entry.run_id,
+            log_dir=entry.log_dir,
+            sigint=sigint,
+            on_ready=ready,
+        )
+    finally:
+        entry.remove()
+
+
 def _with_relay_bridge(blueprint: Blueprint) -> Blueprint:
     """Append one relay bridge to an enabled CLI run after blueprint resolution."""
+    if global_config.topic_metadata:
+        blueprint = with_topic_metadata(blueprint)
     if not (global_config.local_relay or global_config.relay_url):
         return blueprint
 
@@ -77,6 +115,62 @@ def _with_relay_bridge(blueprint: Blueprint) -> Blueprint:
     return with_relay_bridge(blueprint)
 
 
+def _run_hosted(
+    blueprint: Blueprint,
+    entry: RunEntry,
+    overrides: Mapping[str, Any],
+    global_overrides: Mapping[str, Any],
+) -> None:
+    """Place the Blueprint on the live Hosts and stream their logs until Ctrl-C or SIGTERM."""
+    import threading
+
+    from dimos.hosted.client import root_rpc
+    from dimos.hosted.deploy import deployed, log_printer, wait_for_hosts
+    from dimos.hosted.machine import local_host
+    from dimos.protocol.service.zenohservice import split_csv
+
+    local = local_host()
+    connect = split_csv(global_config.zenoh_connect) or ([local.client_endpoint] if local else [])
+    if not connect:
+        typer.echo(
+            "Error: no local Host is running: `dimos host start`, or --zenoh-connect", err=True
+        )
+        raise typer.Exit(2)
+    named = {p.host for p in blueprint.hosted_placements if isinstance(p.host, str)}
+    if local is not None:
+        named.add(local.host_id)
+    tag_sets = [p.tags for p in blueprint.hosted_placements if p.tags]
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    try:
+        typer.echo("Waiting for Hosts...")
+        with root_rpc(connect) as rpc:
+            descriptors = wait_for_hosts(rpc, named, tag_sets=tag_sets)
+            with deployed(
+                blueprint,
+                rpc,
+                run_id=entry.run_id,
+                local_host_id=local.host_id if local else None,
+                descriptors=descriptors,
+                overrides=overrides,
+                global_overrides=global_overrides,
+                on_log=log_printer(),
+            ) as placement:
+                for module, host in sorted(placement.items()):
+                    typer.echo(f"{host:>16}  {module}")
+                typer.echo("Running; Ctrl-C stops every fragment")
+                entry.save()
+                try:
+                    stop.wait()
+                except KeyboardInterrupt:
+                    pass
+    except (RuntimeError, TimeoutError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        entry.remove()
+
+
 def _mcp_url(blueprint: Blueprint, coordinator: ModuleCoordinator) -> str | None:
     for atom in blueprint.active_blueprints:
         if "mcp_url" in atom.module.rpcs:
@@ -87,9 +181,12 @@ def _mcp_url(blueprint: Blueprint, coordinator: ModuleCoordinator) -> str | None
 @cache_usage_locked
 def run(
     ctx: typer.Context,
-    robot_types: list[str] = typer.Argument(..., help="Blueprints or modules to run"),
+    robot_types: list[str] | None = typer.Argument(None, help="Blueprints or modules to run"),
     daemon: bool = typer.Option(False, "--daemon", "-d", help="Run in background"),
     disable: list[str] = typer.Option([], "--disable", help="Module names to disable"),
+    choice: list[str] = typer.Option(
+        [], "--choice", help="Select a blueprint alternative as NAME=OPTION; may be repeated"
+    ),
     config_path: Path = typer.Option(
         DEFAULT_CONFIG_PATH, "--config", "-c", help="Path to config file"
     ),
@@ -108,6 +205,12 @@ def run(
 ) -> None:
     """Start a robot blueprint"""
 
+    if not robot_types:
+        if show_help:
+            typer.echo(ctx.get_help())
+            return
+        ctx.fail("Missing blueprint name.")
+
     # Log this at the start so that people get immediate feedback that the program has started.
     logger.info("Starting DimOS")
 
@@ -118,18 +221,14 @@ def run(
         BlueprintConfigParser,
         split_run_arguments,
     )
-    from dimos.core.coordination.blueprints import autoconnect
-    from dimos.core.coordination.module_coordinator import ModuleCoordinator, stream_name_types
-    from dimos.core.coordination.process_lifecycle import (
-        DIMOS_RUN_ID_ENV,
-        spawn_watchdog,
+    from dimos.core.coordination.blueprints import ChoiceResolutionError, autoconnect
+    from dimos.core.coordination.module_coordinator import (
+        check_module_dependencies,
+        stream_name_types,
     )
-    from dimos.core.run_registry import (
-        RunEntry,
-        cleanup_stale,
-        generate_run_id,
-    )
-    from dimos.memory.tap import check_topics, recording
+    from dimos.core.coordination.process_lifecycle import DIMOS_RUN_ID_ENV
+    from dimos.core.run_registry import RunEntry, cleanup_stale, generate_run_id
+    from dimos.memory.tap import check_topics
     from dimos.robot.get_all_blueprints import get_by_name_or_exit, get_module_by_name_or_exit
     from dimos.utils.logging_config import set_run_log_dir, setup_exception_handler
 
@@ -137,6 +236,14 @@ def run(
 
     try:
         blueprint_names, config_tokens = split_run_arguments(robot_types)
+        choices: dict[str, str] = {}
+        for selection in choice:
+            name, separator, option = selection.partition("=")
+            if not separator or not name or not option:
+                raise BlueprintConfigError(f"Invalid --choice {selection!r}: expected NAME=OPTION")
+            if name in choices:
+                raise BlueprintConfigError(f"Choice {name!r} was specified more than once")
+            choices[name] = option
     except BlueprintConfigError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
@@ -173,7 +280,13 @@ def run(
         typer.echo(f"Error: {error.errors()[0]['msg']}", err=True)
         raise typer.Exit(2) from error
 
-    blueprint = autoconnect(*map(get_by_name_or_exit, blueprint_names))
+    try:
+        blueprint = autoconnect(*map(get_by_name_or_exit, blueprint_names)).solidify(
+            choices=choices
+        )
+    except ChoiceResolutionError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(2) from error
 
     if disable:
         disabled_classes = tuple(
@@ -216,13 +329,26 @@ def run(
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
 
+    # Hosted fragments check on their executing host, where dependencies live.
+    if not blueprint.hosted_placements:
+        try:
+            check_module_dependencies(blueprint, parsed_config)
+        except ImportError as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(1) from error
+
     # Clean stale registry entries only after the full command has validated.
     stale = cleanup_stale()
     if stale:
         logger.info(f"Cleaned {stale} stale run entries")
 
     blueprint_name = "-".join(blueprint_names)
-    run_id = generate_run_id(blueprint_name)
+    # A daemon re-execs this command. Preserve the launcher's run/log
+    # identity rather than generating a second one in the fresh interpreter.
+    inherited_run_id = (
+        os.environ.get(DIMOS_RUN_ID_ENV) if daemon and DAEMON_STATUS_FD_ENV in os.environ else None
+    )
+    run_id = inherited_run_id or generate_run_id(blueprint_name)
     log_dir = LOG_DIR / run_id
 
     # Tag every descendant with the run id so the watchdog and stale-run
@@ -232,6 +358,28 @@ def run(
     # Route structured logs (main.jsonl) to the per-run directory.
     # Workers inherit DIMOS_RUN_LOG_DIR env var via forkserver.
     set_run_log_dir(log_dir)
+
+    entry = RunEntry(
+        run_id=run_id,
+        pid=os.getpid(),
+        blueprint=blueprint_name,
+        started_at=datetime.now(timezone.utc).isoformat(),
+        log_dir=str(log_dir),
+        cli_args=list(blueprint_names),
+        config_overrides=global_option_overrides,
+        original_argv=sys.argv,
+    )
+    if blueprint.hosted_placements:
+        if daemon:
+            typer.echo("Error: a hosted blueprint runs in the foreground", err=True)
+            raise typer.Exit(2)
+        _run_hosted(
+            blueprint,
+            entry,
+            parsed_config.file_and_cli,
+            global_option_overrides,
+        )
+        return
 
     if daemon:
         # Fork before building: zenoh's process-global runtime does not survive
@@ -264,86 +412,43 @@ def run(
             typer.echo("  Status:    dimos status")
             return
 
-        # Daemon grandchild — stdio still attached so build output streams.
-        coordinator = None
-        try:
-            coordinator = ModuleCoordinator.build(blueprint, parsed_config)
-            if not coordinator.health_check():
-                write_daemon_status(
-                    status_fd,
-                    {"ok": False, "error": "health check failed — a worker process died."},
-                )
-                coordinator.stop()
-                os._exit(1)
+        # Daemon grandchild: stdio still attached so build output streams.
+        started = False
+
+        def ready(coordinator: ModuleCoordinator) -> None:
+            nonlocal started
             # Workers dup2 /dev/null over the terminal fds they inherited.
             coordinator.suppress_console()
-            # Idempotent with loop(); serving now means the success status below
-            # guarantees Coordinator RPC is actually reachable.
-            coordinator.start_rpc_service()
-            entry = RunEntry(
-                run_id=run_id,
-                pid=os.getpid(),
-                blueprint=blueprint_name,
-                started_at=datetime.now(timezone.utc).isoformat(),
-                log_dir=str(log_dir),
-                cli_args=list(blueprint_names),
-                config_overrides=global_option_overrides,
-                original_argv=sys.argv,
-                mcp_url=_mcp_url(blueprint, coordinator),
-            )
-            entry.save()
-            spawn_watchdog(run_id, log_dir=log_dir)
-            install_signal_handlers(entry, coordinator)
+            write_daemon_status(status_fd, {"ok": True, "n_modules": coordinator.n_modules})
+            os.close(status_fd)
             redirect_stdio_to_devnull()
+            started = True
+
+        entry.pid = os.getpid()
+        try:
+            # The launcher's exit released the pre-fork cache-usage marker (shared
+            # flock); hold a fresh one for the daemon's lifetime.
+            with cache_usage_guard():
+                _run_registered(blueprint, parsed_config, entry, on_ready=ready)
         except Exception as exc:
-            traceback.print_exc()
-            write_daemon_status(status_fd, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
-            if coordinator is not None:
-                try:
-                    coordinator.stop()
-                except Exception:
-                    logger.error("Error stopping coordinator", exc_info=True)
+            if started:
+                raise
+            if isinstance(exc, CoordinatorAlreadyRunningError):
+                startup_error = str(exc)
+            else:
+                traceback.print_exc()
+                startup_error = f"{type(exc).__name__}: {exc}"
+            write_daemon_status(status_fd, {"ok": False, "error": startup_error})
             sys.stderr.flush()
             # os._exit: never unwind the launcher's typer/atexit state in a
             # forked image.
             os._exit(1)
-        write_daemon_status(status_fd, {"ok": True, "n_modules": coordinator.n_modules})
-        os.close(status_fd)
-        # The launcher's exit released the pre-fork cache-usage marker (shared
-        # flock); hold a fresh one for the daemon's lifetime.
-        try:
-            with cache_usage_guard(), recording(coordinator.transports):
-                coordinator.loop()
-        except Exception:
-            coordinator.stop()
-            raise
     else:
-        coordinator = ModuleCoordinator.build(blueprint, parsed_config)
-        entry = RunEntry(
-            run_id=run_id,
-            pid=os.getpid(),
-            blueprint=blueprint_name,
-            started_at=datetime.now(timezone.utc).isoformat(),
-            log_dir=str(log_dir),
-            cli_args=list(blueprint_names),
-            config_overrides=global_option_overrides,
-            original_argv=sys.argv,
-            mcp_url=_mcp_url(blueprint, coordinator),
-        )
-        entry.save()
-        spawn_watchdog(run_id, log_dir=log_dir)
-        # Foreground: only SIGTERM goes through the handler. SIGINT stays at
-        # default so Ctrl+C raises KeyboardInterrupt and the try/finally below
-        # runs with a visible traceback.
-        install_signal_handlers(entry, coordinator, sigint=False)
         try:
-            with recording(coordinator.transports):
-                coordinator.loop()
-        except Exception:
-            coordinator.stop()
-            raise
-        finally:
-            entry.remove()
+            _run_registered(blueprint, parsed_config, entry)
+        except CoordinatorAlreadyRunningError as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            raise typer.Exit(1) from exc
 
 
 def status() -> None:
@@ -387,7 +492,7 @@ def stop(
 
 def log_cmd(
     follow: bool = typer.Option(False, "--follow", "-f", help="Follow log output"),
-    lines: int = typer.Option(50, "--lines", "-n", help="Number of lines to show"),
+    lines: int = typer.Option(50, "--lines", "-n", min=0, help="Number of lines to show"),
     all_lines: bool = typer.Option(False, "--all", "-a", help="Show full log"),
     json_output: bool = typer.Option(False, "--json", help="Raw JSONL output"),
     run_id: str = typer.Option("", "--run", "-r", help="Specific run ID"),
@@ -400,6 +505,7 @@ def log_cmd(
         typer.echo("No log files found", err=True)
         raise typer.Exit(1)
 
+    count = None if all_lines else lines
     if follow:
         _stop = False
 
@@ -409,12 +515,11 @@ def log_cmd(
 
         prev = signal.signal(signal.SIGINT, _on_sigint)
         try:
-            for line in follow_log(path, stop=lambda: _stop):
+            for line in follow_log(path, stop=lambda: _stop, count=count):
                 typer.echo(format_line(line, json_output=json_output))
         finally:
             signal.signal(signal.SIGINT, prev)
     else:
-        count = None if all_lines else lines
         for line in read_log(path, count):
             typer.echo(format_line(line, json_output=json_output))
 
@@ -432,8 +537,18 @@ def restart(
         typer.echo("Cannot restart: run entry missing original command", err=True)
         raise typer.Exit(1)
 
-    # Save argv and pid before stopping (stop removes the entry)
-    argv = entry.original_argv
+    # Reuse the running console script, including user installs outside the venv.
+    # Switching a console script to python -m would let cwd shadow its package.
+    script = Path(sys.argv[0]).absolute()
+    if script.name == "dimos":
+        if not script.is_file():
+            typer.echo(f"Cannot restart: current CLI script is missing: {script}", err=True)
+            raise typer.Exit(1)
+        command = [sys.executable, str(script)]
+    else:
+        # A CLI started with python -m already uses module lookup.
+        command = [sys.executable, "-m", "dimos.cli.entry"]
+    argv = [*command, *entry.original_argv[1:]]
     old_pid = entry.pid
 
     typer.echo(f"Restarting {entry.run_id} ({entry.blueprint})...")
@@ -448,7 +563,7 @@ def restart(
 
     typer.echo(f"  Running: {' '.join(argv)}")
     try:
-        os.execvp(argv[0], argv)
+        os.execv(argv[0], argv)
     except OSError as exc:
         typer.echo(f"Error: failed to restart — {exc}", err=True)
         raise typer.Exit(1)

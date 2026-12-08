@@ -190,13 +190,13 @@ class Arm:
         dy: float = 0.0,
         dz: float = 0.0,
         *,
-        check_collision: bool = False,
+        check_collision: bool = True,
         speed_scale: float | None = None,
         timeout: float | None = None,
     ) -> MoveResult:
         """Execute the existing world-frame translation primitive, in metres.
 
-        Collision checking remains opt-in, matching the RPC's default.
+        Collision checking is on by default, matching the RPC.
         """
         delta = _vector((dx, dy, dz), 3, "delta")
         result = self.rpc.move_linear(
@@ -215,6 +215,17 @@ class Arm:
             or result.execution.status is not ExecutionStatus.COMPLETED
         ):
             raise MotionError("move_linear", result)
+        return result
+
+    def cancel(self) -> ExecutionResult:
+        """Cancel work, raising if the stop is not confirmed. Does not clear hardware errors."""
+        result = self.rpc.cancel()
+        if result.status not in {
+            ExecutionStatus.COMPLETED,
+            ExecutionStatus.ABORTED,
+            ExecutionStatus.NO_EXECUTION,
+        }:
+            raise MotionError("cancel", result)
         return result
 
     def set_gripper_position(self, position: float) -> CommandResult:

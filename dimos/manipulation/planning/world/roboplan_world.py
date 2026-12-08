@@ -104,6 +104,7 @@ class RoboPlanWorld:
         self._model_data: _RoboPlanRobotData | None = None
         self._planning_groups = PlanningGroupRegistry()
         self._obstacles: dict[str, Obstacle] = {}
+        self._attached: dict[str, tuple[str, NDArray[np.float64]]] = {}
         self._has_authoritative_state = False
         self._finalized = False
         self._usable = True
@@ -174,8 +175,36 @@ class RoboPlanWorld:
             self._require_finalized()
             if obstacle_id not in self._obstacles:
                 return False
-            self._require_scene().removeGeometry(obstacle_id)
+            scene = self._require_scene()
+            if self._attached.pop(obstacle_id, None) is not None:
+                scene.detachObject(obstacle_id)
+            scene.removeGeometry(obstacle_id)
             del self._obstacles[obstacle_id]
+            return True
+
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        with self._lock:
+            self._require_finalized()
+            if obstacle_id not in self._obstacles or obstacle_id in self._attached:
+                return False
+            links = self._robot_links()
+            if unknown := sorted({link, *touch_links} - links):
+                raise ValueError(f"attach_obstacle names links the robot does not have: {unknown}")
+            scene = self._require_scene()
+            with self._live_scratch_context() as ctx:
+                live_q = self._full_scene_q(ctx)
+                in_link = np.linalg.inv(self.get_link_pose(ctx, link)) @ pose_to_matrix(
+                    self._obstacles[obstacle_id].pose
+                )
+            try:
+                scene.setJointPositions(live_q)
+                scene.attachObject(obstacle_id, link, list(touch_links))
+                if others := self._static_pairs(obstacle_id):
+                    scene.setCollisions(others, True)
+            except Exception:
+                self._usable = False
+                raise
+            self._attached[obstacle_id] = (link, in_link)
             return True
 
     def update_obstacle(self, obstacle: Obstacle) -> bool:
@@ -185,7 +214,7 @@ class RoboPlanWorld:
             self._validate_obstacle(obstacle)
             snapshot = deepcopy(obstacle)
             obstacle_id = snapshot.name
-            if obstacle_id not in self._obstacles:
+            if obstacle_id not in self._obstacles or obstacle_id in self._attached:
                 return False
             scene = self._require_scene()
             try:
@@ -205,7 +234,7 @@ class RoboPlanWorld:
             matrix = pose_to_matrix(replacement_pose)
             if not np.isfinite(matrix).all():
                 raise ValueError("Obstacle pose must contain only finite values")
-            if obstacle_id not in self._obstacles:
+            if obstacle_id not in self._obstacles or obstacle_id in self._attached:
                 return False
             scene = self._require_scene()
             try:
@@ -230,7 +259,26 @@ class RoboPlanWorld:
         """Get all obstacles currently tracked by DimOS."""
         with self._lock:
             self._require_finalized()
-            return deepcopy(list(self._obstacles.values()))
+            obstacles = deepcopy(self._obstacles)
+            for obstacle_id in self._attached:
+                pose = self.get_obstacle_pose(obstacle_id)
+                assert pose is not None
+                obstacles[obstacle_id] = replace(obstacles[obstacle_id], pose=pose)
+            return list(obstacles.values())
+
+    def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
+        with self._lock:
+            self._require_finalized()
+            if obstacle_id not in self._obstacles:
+                return None
+            if obstacle_id not in self._attached:
+                return deepcopy(self._obstacles[obstacle_id].pose)
+            with self._live_scratch_context() as ctx:
+                return self._carried_pose(ctx, obstacle_id)
+
+    def attached_obstacles(self) -> set[str]:
+        with self._lock:
+            return set(self._attached)
 
     # Lifecycle
 
@@ -507,6 +555,33 @@ class RoboPlanWorld:
             self._query_context(ctx).toFullJointPositions(group.name, q), dtype=np.float64
         )
 
+    @contextmanager
+    def _live_scratch_context(self) -> Generator[RoboPlanContext, None, None]:
+        if not self._has_authoritative_state:
+            raise RuntimeError("No live joint state yet: the robot pose is unknown")
+        with self.scratch_context() as ctx:
+            yield ctx
+
+    def _carried_pose(self, ctx: RoboPlanContext, obstacle_id: str) -> PoseStamped:
+        link, in_link = self._attached[obstacle_id]
+        pose = matrix_to_pose(self.get_link_pose(ctx, link) @ in_link)
+        return PoseStamped(
+            frame_id=self._obstacles[obstacle_id].pose.frame_id,
+            position=pose.position,
+            orientation=pose.orientation,
+        )
+
+    def _static_pairs(self, obstacle_id: str) -> list[tuple[str, str]]:
+        return [
+            (obstacle_id, other)
+            for other in self._obstacles
+            if other != obstacle_id and other not in self._attached
+        ]
+
+    def _robot_links(self) -> set[str]:
+        joints = self.get_prepared_model().description.joints
+        return {link for joint in joints for link in (joint.parent_link, joint.child_link)}
+
     def _current_positions(
         self,
         ctx: RoboPlanContext | None = None,
@@ -553,6 +628,16 @@ class RoboPlanWorld:
 
     def _add_obstacle_to_scene(self, obstacle: Obstacle, obstacle_id: str) -> None:
         scene = self._require_scene()
+        self._add_geometry(scene, obstacle, obstacle_id)
+        # Obstacles are not checked against each other: they never move, and an
+        # overlap (the object and the scene at its edge) would put every robot pose
+        # in collision. The robot is still checked against every obstacle.
+        pairs = self._static_pairs(obstacle_id)
+        pairs += [(obstacle_id, link) for link in obstacle.touch_links]
+        if pairs:
+            scene.setCollisions(pairs, False)
+
+    def _add_geometry(self, scene: Any, obstacle: Obstacle, obstacle_id: str) -> None:
         matrix = pose_to_matrix(obstacle.pose)
         color = np.asarray(obstacle.color, dtype=np.float64)
         if obstacle.obstacle_type == ObstacleType.BOX:
@@ -610,6 +695,8 @@ class RoboPlanWorld:
         validate_obstacle(
             obstacle, pose_to_matrix(obstacle.pose), allow_empty_name=allow_empty_name
         )
+        if unknown := sorted(set(obstacle.touch_links) - self._robot_links()):
+            raise ValueError(f"Obstacle touch_links name links the robot does not have: {unknown}")
 
     def _require_dimensions(self, obstacle: Obstacle, n_dims: int) -> None:
         if len(obstacle.dimensions) != n_dims:
@@ -642,4 +729,7 @@ def _create_scene(
     scene = roboplan_core.Scene(name, description)
     scene.importSrdf(srdf)
     scene.importJointLimitsFromConfig(roboplan_core.loadJointLimitsConfig(joint_limits))
+    # Joints outside the planning groups retain this default. Zero can be
+    # outside their URDF limits, as with OpenYAM's prismatic gripper.
+    scene.setJointPositions(scene.clampToValidConfiguration(scene.getCurrentJointPositions()))
     return scene

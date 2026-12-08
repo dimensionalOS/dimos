@@ -14,6 +14,9 @@
 
 import os
 from pathlib import Path
+import sys
+
+from dimos import DIMOS_PROJECT_ROOT as DIMOS_PROJECT_ROOT, IS_CHECKOUT as IS_CHECKOUT
 
 try:
     # Not a dependency, just the best way to get config path if available.
@@ -27,18 +30,32 @@ else:
     STATE_DIR = Path(GLib.get_user_state_dir()) / "dimos"
     CACHE_DIR = Path(GLib.get_user_cache_dir()) / "dimos"
 
-DIMOS_PROJECT_ROOT = Path(__file__).parent.parent
-
-if (DIMOS_PROJECT_ROOT / ".git").exists():
-    # Running from Git repository
-    LOG_DIR = DIMOS_PROJECT_ROOT / "logs"
-    RECORDINGS_DIR = DIMOS_PROJECT_ROOT / "recordings"
-    DOWNLOADS_DIR = DIMOS_PROJECT_ROOT / "downloads"
+# Per-boot files of running daemons; a plain `ssh host cmd` has no XDG_RUNTIME_DIR.
+_USER_RUN = Path(f"/run/user/{os.getuid()}") if hasattr(os, "getuid") else None
+if os.environ.get("XDG_RUNTIME_DIR"):
+    RUNTIME_DIR = Path(os.environ["XDG_RUNTIME_DIR"]) / "dimos"
+elif sys.platform == "darwin":
+    # _CS_DARWIN_USER_TEMP_DIR from <unistd.h>. os.confstr_names doesn't list it.
+    RUNTIME_DIR = Path(os.confstr(65537)) / "dimos"
+elif _USER_RUN is not None and _USER_RUN.is_dir():
+    RUNTIME_DIR = _USER_RUN / "dimos"
 else:
-    # Running from an installed package - use XDG_STATE_HOME
-    LOG_DIR = STATE_DIR / "logs"
-    RECORDINGS_DIR = STATE_DIR / "recordings"
-    DOWNLOADS_DIR = STATE_DIR / "downloads"
+    RUNTIME_DIR = STATE_DIR
+
+# Python modules saved at runtime, e.g. by an agent. The coordinator and its workers
+# import from here, so a running system can load a module saved after it started.
+RUNTIME_MODULES_DIR = STATE_DIR / "modules"
+
+# The on-robot agent's runtime state: agent module metadata and exports.
+HARNESS_STATE_DIR = STATE_DIR / "harness"
+
+# Where DimOS writes its working files, and where a relative output path goes. A
+# checkout uses its own folder. An installed package cannot write next to its code.
+WRITE_ROOT = DIMOS_PROJECT_ROOT if IS_CHECKOUT else STATE_DIR
+
+LOG_DIR = WRITE_ROOT / "logs"
+RECORDINGS_DIR = WRITE_ROOT / "recordings"
+DOWNLOADS_DIR = WRITE_ROOT / "downloads"
 
 CREDENTIALS_PATH = CONFIG_DIR / "credentials"
 
@@ -47,6 +64,14 @@ LCM_MAX_CHANNEL_NAME_LENGTH = 63
 
 # Default timeout (seconds) for thread.join() during shutdown.
 DEFAULT_THREAD_JOIN_TIMEOUT = 2.0
+
+# Allow slow module cleanup, including recorder finalization, before terminating a worker.
+WORKER_SHUTDOWN_TIMEOUT = 10.0
+# Cover both worker waits plus escalation and coordinator cleanup before killing the run.
+RUN_SHUTDOWN_TIMEOUT = 2 * WORKER_SHUTDOWN_TIMEOUT + 10.0
+
+# When a test gives up waiting and fails. Well under pytest's 600 s timeout, which kills the whole worker.
+HUNG_TEST_TIMEOUT = 30.0
 
 DEFAULT_BUILD_NATIVE = False
 

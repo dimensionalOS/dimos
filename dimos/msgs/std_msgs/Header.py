@@ -17,8 +17,10 @@ from __future__ import annotations
 from datetime import datetime
 import time
 
-from dimos_lcm.std_msgs import Header as LCMHeader, Time as LCMTime
 from plum import dispatch
+
+from dimos.msgs.raw.std_msgs.Header import Header as LCMHeader
+from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
 
 
 class Header(LCMHeader):  # type: ignore[misc]
@@ -74,6 +76,12 @@ class Header(LCMHeader):  # type: ignore[misc]
             super().__init__(seq=header.seq, stamp=header.stamp, frame_id=header.frame_id)
         else:
             raise ValueError(f"Cannot create Header from {type(header)}")
+
+    @classmethod
+    def lcm_decode(cls, data: bytes) -> Header:
+        # The generated decoder resolves nested field types from the decoding class's
+        # own annotations, which here hold only ``ts``: decode as the LCM type and wrap.
+        return cls(LCMHeader.lcm_decode(data))
 
     @classmethod
     def now(cls, frame_id: str = "", seq: int = 1) -> Header:

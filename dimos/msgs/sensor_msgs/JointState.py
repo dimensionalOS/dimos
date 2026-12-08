@@ -17,8 +17,7 @@ from __future__ import annotations
 import time
 from typing import Any, TypeAlias
 
-from dimos_lcm.sensor_msgs import JointState as LCMJointState
-
+from dimos.msgs.raw.sensor_msgs.JointState import JointState as LCMJointState
 from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from JointState
@@ -122,7 +121,7 @@ class JointState(Timestamped):
         )
 
     def __str__(self) -> str:
-        return f"JointState({len(self.name)} joints, frame_id='{self.frame_id}')"
+        return repr(self)
 
     def __repr__(self) -> str:
         return (

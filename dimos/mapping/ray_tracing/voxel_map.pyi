@@ -36,12 +36,14 @@ class VoxelRayMapper:
         voxel_size: float,
         max_range: float,
         fine_divisor: int = 3,
+        pre_trace_subsample: int = 1,
         ray_subsample: int = 1,
         shadow_depth: float = 0.1,
         grace_depth: float = 0.2,
         min_health: int = -1,
         max_health: int = 5,
         graze_cos: float = 0.7,
+        graze_recent_frames: int = 4294967295,
         support_min: int = 4,
         region_percentile: float = 95.0,
         worker_threads: int = 4,
@@ -92,7 +94,7 @@ class VoxelRayMapper:
         ...
 
     def global_map(self) -> NDArray[np.float32]:
-        """Return the centers of all healthy voxels as (M, 3) float32."""
+        """Return one point per healthy voxel, the centroid of its returns, as (M, 3) float32."""
         ...
 
     def start_seed(
@@ -114,7 +116,7 @@ class VoxelRayMapper:
         ...
 
     def global_map_normals(self) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
-        """Return healthy voxel centers and their surface normals, both (M, 3) float32.
+        """Return each healthy voxel's point and surface normal, both (M, 3) float32.
 
         Matching order. The normal is the zero vector where the voxel has no plane.
         """

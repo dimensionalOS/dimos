@@ -323,7 +323,7 @@ def test_transport_timeout_is_preserved_without_retry(arm, rpc):
     rpc.cancel.assert_not_called()
 
 
-@pytest.mark.parametrize("options,checked", [({}, False), ({"check_collision": True}, True)])
+@pytest.mark.parametrize("options,checked", [({}, True), ({"check_collision": False}, False)])
 def test_linear_delegates_directly_and_preserves_collision_default(arm, rpc, options, checked):
     result = arm.move_linear(dz=0.01, speed_scale=0.2, timeout=10.0, **options)
 
@@ -369,6 +369,19 @@ def test_nonfinite_linear_delta_is_rejected_locally(arm, rpc):
         arm.move_linear(dz=np.nan)
 
     rpc.move_linear.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "status", [ExecutionStatus.UNCERTAIN, ExecutionStatus.FAULT, ExecutionStatus.TIMED_OUT]
+)
+def test_unconfirmed_cancel_raises_with_the_result(arm, rpc, status):
+    rpc.cancel.return_value = ExecutionResult(status, "stop not confirmed")
+
+    with pytest.raises(MotionError) as error:
+        arm.cancel()
+
+    assert error.value.operation == "cancel"
+    assert error.value.result is rpc.cancel.return_value
 
 
 @pytest.mark.parametrize("method,position", [("open_gripper", 1.0), ("close_gripper", 0.0)])
@@ -442,3 +455,12 @@ def test_missing_preset_lists_available_without_moving(arm, rpc):
 
     rpc.plan_to_joints.assert_not_called()
     rpc.execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "status", [ExecutionStatus.COMPLETED, ExecutionStatus.ABORTED, ExecutionStatus.NO_EXECUTION]
+)
+def test_cancel_returns_confirmed_result(arm, rpc, status):
+    rpc.cancel.return_value = ExecutionResult(status)
+    assert arm.cancel() is rpc.cancel.return_value
+    rpc.cancel.assert_called_once_with()

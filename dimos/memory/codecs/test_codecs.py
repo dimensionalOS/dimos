@@ -124,20 +124,7 @@ def _jpeg_eq(original: Any, decoded: Any) -> bool:
     return bool(np.mean(np.abs(decoded.data.astype(float) - expected.astype(float))) < 5)
 
 
-def _turbojpeg_available() -> bool:
-    try:
-        from turbojpeg import TurboJPEG
-
-        TurboJPEG()  # fail fast if native lib is missing
-    except (ImportError, RuntimeError):
-        return False
-    return True
-
-
 def _jpeg_case() -> Case | None:
-    if not _turbojpeg_available():
-        return None
-
     import numpy as np
 
     # smooth gradients survive lossy jpeg within the eq tolerance
@@ -165,9 +152,7 @@ _case_factories = {
     "jpeg": _jpeg_case,
 }
 
-case_params: list[Any] = ["pickle", "lcm", "lz4+pickle", "lz4+lcm"]
-if _turbojpeg_available():
-    case_params.append("jpeg")
+case_params: list[Any] = ["pickle", "lcm", "lz4+pickle", "lz4+lcm", "jpeg"]
 
 
 @pytest.fixture
@@ -213,13 +198,11 @@ class TestCodecFor:
         assert isinstance(codec_for(PoseStamped), LcmCodec)
 
     def test_image_type_returns_jpeg(self) -> None:
-        pytest.importorskip("turbojpeg")
         from dimos.memory.codecs.jpeg import JpegCodec
 
         assert isinstance(codec_for(Image), JpegCodec)
 
     def test_colour_image_sample_returns_jpeg(self) -> None:
-        pytest.importorskip("turbojpeg")
         rgb = Image(data=np.zeros((48, 64, 3), dtype=np.uint8), format=ImageFormat.RGB)
 
         assert isinstance(codec_for(Image, sample=rgb), JpegCodec)

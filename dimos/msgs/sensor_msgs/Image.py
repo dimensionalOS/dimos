@@ -21,16 +21,15 @@ import time
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 import warnings
 
-from dimos_lcm.sensor_msgs.Image import Image as LCMImage
-from dimos_lcm.std_msgs.Header import Header
 import numpy as np
 import reactivex as rx
 from reactivex import operators as ops
-from turbojpeg import TJPF_RGB
+import simplejpeg
 
+from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
+from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.types.timestamped import Timestamped, TimestampedBufferCollection, to_human_readable
 from dimos.utils.reactive import quality_barrier
-from dimos.utils.turbojpeg import get_turbojpeg
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -58,6 +57,10 @@ class AgentImageMessage(TypedDict):
     source_type: Literal["base64"]
     mime_type: Literal["image/jpeg", "image/png"]
     data: str  # Base64 encoded image data
+
+
+# Pixel layouts libjpeg-turbo encodes directly (to_jpeg_bytes); the rest convert.
+_JPEG_COLORSPACE_BY_FORMAT = {ImageFormat.BGR: "BGR", ImageFormat.RGB: "RGB"}
 
 
 @dataclass
@@ -109,6 +112,15 @@ class Image(Timestamped):
         self.format = state.get("format", ImageFormat.BGR)
         self.frame_id = state.get("frame_id", "")
         self.ts = state.get("ts", time.time())
+
+    def cbor_encode(self) -> dict[str, Any]:
+        # Not the LCM form: that fixes the dtype per format (a float RGB image would come
+        # back as uint8) and decodes into read-only arrays.
+        return self.__getstate__()
+
+    @classmethod
+    def cbor_decode(cls, state: dict[str, Any]) -> Image:
+        return cls(**state)
 
     @property
     def height(self) -> int:
@@ -212,10 +224,16 @@ class Image(Timestamped):
         raise ValueError(f"Unsupported format: {self.format}")
 
     def as_numpy(self) -> np.ndarray:
-        """Get image data as numpy array."""
+        """Return the stored array without changing its pixel format or color order."""
         return self.data
 
     def to_rgb(self) -> Image:
+        """Return a DimOS Image with supported color and grayscale formats in RGB.
+
+        Read the returned image's ``data`` or ``as_numpy()`` for its array.
+        Alpha is dropped. GRAY16 and DEPTH16 are scaled to 8-bit grayscale
+        before conversion; other unsupported formats are copied unchanged.
+        """
         import cv2
 
         if self.format == ImageFormat.RGB:
@@ -420,6 +438,10 @@ class Image(Timestamped):
         return float(np.clip((np.log10(lap_var + 1) - 1.0) / 3.0, 0.0, 1.0))
 
     def save(self, filepath: str) -> bool:
+        """Write the image using the filename's format and return the success flag.
+
+        Color images are converted to OpenCV's BGR order before encoding.
+        """
         import cv2
 
         arr = self.to_opencv()
@@ -536,7 +558,7 @@ class Image(Timestamped):
         )
 
     def to_jpeg_bytes(self, quality: int = 75) -> bytes:
-        """Encode this image as JPEG bytes using TurboJPEG.
+        """Encode this image as JPEG bytes using libjpeg-turbo.
 
         Args:
             quality: JPEG compression quality (0-100, default 75).
@@ -544,9 +566,19 @@ class Image(Timestamped):
         Returns:
             Raw JPEG bytes.
         """
-        # Canonicalize to RGB so JPEG bytes are deterministic regardless of input format.
-        rgb_array = self.to_rgb().data
-        return get_turbojpeg().encode(rgb_array, quality=quality, pixel_format=TJPF_RGB)  # type: ignore[no-any-return]
+        # BGR and RGB go to libjpeg-turbo as they are (it converts to YCbCr
+        # itself, so the bytes match whichever of the two holds the pixels);
+        # a to_rgb() round trip would copy or cvtColor every frame first.
+        colorspace = _JPEG_COLORSPACE_BY_FORMAT.get(self.format)
+        if colorspace is None:
+            colorspace = "RGB"
+            array = self.to_rgb().data
+        else:
+            array = np.ascontiguousarray(self.data)
+        # 4:2:2 matches the old PyTurboJPEG output; simplejpeg defaults to the slower, larger 4:4:4
+        return simplejpeg.encode_jpeg(  # type: ignore[no-any-return]
+            array, quality=quality, colorspace=colorspace, colorsubsampling="422"
+        )
 
     def lcm_jpeg_encode(self, quality: int = 75, frame_id: str | None = None) -> bytes:
         """Convert to LCM Image message with JPEG-compressed data.
@@ -603,7 +635,7 @@ class Image(Timestamped):
         if msg.encoding != "jpeg":
             raise ValueError(f"Expected JPEG encoding, got {msg.encoding}")
 
-        rgb_array = get_turbojpeg().decode(msg.data, pixel_format=TJPF_RGB)
+        rgb_array = simplejpeg.decode_jpeg(msg.data, colorspace="RGB")
 
         return cls(
             data=rgb_array,

@@ -24,33 +24,60 @@ from typer.testing import CliRunner
 
 from dimos.cli.dimos import main as app
 from dimos.evals import cli, runner as runner_module, suites
-from dimos.evals.agents.base import Agent
+from dimos.evals.agents.base import EvalSubject
+from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.agents.pi import PiAdapter
 from dimos.evals.cli import run_provenance
 from dimos.evals.environments.base import Environment
 from dimos.evals.runner import EvalRunner
 from dimos.evals.suites import examples
-from dimos.evals.types import EvalCase, RunningEnvironment
+from dimos.evals.types import EvalCase, RunningEnvironment, Trajectory
 
 SUITE_MODULE = "dimos.evals.suites.examples"
 AGENT_MODULE = "dimos.evals.agents.question_answer"
 
 
 class FailingEnvironment(Environment):
-    def preflight(self, agent: Agent) -> None:
+    def preflight(self, agent: EvalSubject) -> None:
         raise RuntimeError("offline preflight")
 
-    def start(self, modules: Sequence[str]) -> RunningEnvironment:
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         raise AssertionError("invalid test setup: execution reached")
 
 
+class StaticEnvironment(Environment):
+    """Starts nothing and produces no artifacts."""
+
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
+        return RunningEnvironment(mcp_url="", streams=(), artifacts={})
+
+
+class StaticAgent(EvalSubject):
+    """Replies with one canned answer."""
+
+    def run(
+        self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
+    ) -> Trajectory:
+        trajectory = TrajectoryBuilder(inputs, name="static", model="static")
+        trajectory.step(message="42", request=run_dir / "r", response=run_dir / "s")
+        return trajectory.build("answer")
+
+
 def _case(case_id: str, tag: str = "image") -> EvalCase:
+    """A case that errors in preflight and never runs."""
     return EvalCase(
         id=case_id,
         inputs="?",
         environment=FailingEnvironment(),
         grade=lambda outcome: 1.0,
         tags=frozenset({tag}),
+    )
+
+
+def _scored(case_id: str, score: float) -> EvalCase:
+    """A case the static agent completes, graded with a fixed score."""
+    return EvalCase(
+        id=case_id, inputs="?", environment=StaticEnvironment(), grade=lambda outcome: score
     )
 
 
@@ -130,7 +157,7 @@ def test_run_cli_records_exact_selection_and_agent_inputs(
         ],
     )
 
-    assert result.exit_code == 0
+    assert result.exit_code == 1, result.output  # every selected case errors in preflight
     run_dir = next(cli_out_dir.glob("run-*"))
     manifest = json.loads((run_dir / "manifest.json").read_text())
     assert manifest["source"] == {"kind": "suite_module", "value": SUITE_MODULE}
@@ -166,7 +193,7 @@ def test_provenance_retains_numeric_output_limit() -> None:
 def test_allow_cli_reaches_agent_and_manifest(
     allowed: str, expected: list[str], monkeypatch: pytest.MonkeyPatch, cli_out_dir: Path
 ) -> None:
-    seen: list[Agent] = []
+    seen: list[EvalSubject] = []
 
     class CapturedPi(PiAdapter):
         def __init__(self, **kwargs: Any) -> None:
@@ -187,7 +214,7 @@ def test_allow_cli_reaches_agent_and_manifest(
             allowed,
         ],
     )
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output  # the case errors in preflight
     assert seen[0].config.allowed_tools == tuple(expected)
     manifest = json.loads(next(cli_out_dir.glob("run-*/manifest.json")).read_text())
     assert manifest["agent"]["kwargs"]["allowed_tools"] == expected
@@ -220,7 +247,7 @@ def test_allow_cli_rejects_ambiguous_input(args: list[str], cli_out_dir: Path) -
 def test_exclude_cli_reaches_agent_lowercased(
     monkeypatch: pytest.MonkeyPatch, cli_out_dir: Path
 ) -> None:
-    seen: list[Agent] = []
+    seen: list[EvalSubject] = []
 
     class CapturedPi(PiAdapter):
         def __init__(self, **kwargs: Any) -> None:
@@ -241,7 +268,7 @@ def test_exclude_cli_reaches_agent_lowercased(
             "DimOS, dimensionalOS",
         ],
     )
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output  # the case errors in preflight
     assert seen[0].config.excluded_keywords == ("dimos", "dimensionalos")
     manifest = json.loads(next(cli_out_dir.glob("run-*/manifest.json")).read_text())
     assert manifest["agent"]["kwargs"]["excluded_keywords"] == ["DimOS", "dimensionalOS"]
@@ -256,3 +283,76 @@ def test_exclude_cli_rejects_bad_input(args: list[str], cli_out_dir: Path) -> No
         app, ["evals", "run", SUITE_MODULE, "--agent", "dimos.evals.agents.pi", *args]
     )
     assert result.exit_code != 0
+
+
+@pytest.mark.parametrize(
+    "cases,args,statuses,exit_code",
+    [
+        ([_scored("pass", 1.0)], [], ["PASS"], 0),
+        ([_scored("pass", 1.0), _scored("fail", 0.0)], [], ["PASS", "fail"], 0),
+        ([_scored("pass", 1.0), _case("error")], [], ["PASS", "ERROR"], 1),
+        ([_scored("pass", 1.0)], ["--tags", "nav"], [], 1),
+    ],
+    ids=["all-pass", "failed-case-is-a-measurement", "errored-case", "nothing-selected"],
+)
+def test_run_cli_exit_status(
+    cases: list[EvalCase],
+    args: list[str],
+    statuses: list[str],
+    exit_code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    cli_out_dir: Path,
+) -> None:
+    monkeypatch.setattr(cli, "agent_class", lambda _: StaticAgent)
+    monkeypatch.setattr(examples, "SUITE", cases)
+
+    result = CliRunner().invoke(app, ["evals", "run", SUITE_MODULE, "--agent", AGENT_MODULE, *args])
+
+    assert result.exit_code == exit_code, result.output
+    run_dir = next(cli_out_dir.glob("run-*"))
+    lines = result.output.splitlines()
+    assert [line.split()[0] for line in lines[: len(statuses)]] == statuses
+    assert lines[-1].endswith(str(run_dir)), "the summary is printed before the exit status"
+    assert json.loads((run_dir / "summary.json").read_text())["n"] == len(statuses)
+
+
+def test_docker_says_it_needs_a_checkout_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: Any
+) -> None:
+    # An installed package: there is no docker/evals/compose.yaml next to the code.
+    monkeypatch.delenv("COMPOSE_FILE", raising=False)
+    monkeypatch.setattr("dimos.constants.DIMOS_PROJECT_ROOT", tmp_path)
+    docker = mocker.patch.object(cli.subprocess, "run")
+
+    result = CliRunner().invoke(
+        app, ["evals", "run", SUITE_MODULE, "--agent", AGENT_MODULE, "--docker"]
+    )
+
+    assert result.exit_code == 2
+    assert "needs a DimOS source checkout" in result.output
+    assert list(tmp_path.iterdir()) == []
+    docker.assert_not_called()
+
+
+def test_docker_uses_the_first_explicit_compose_file_as_its_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: Any
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("dimos.constants.DIMOS_PROJECT_ROOT", tmp_path / "install")
+    project = tmp_path / "worker"
+    project.mkdir()
+    (project / "compose.yaml").write_text("services: {worker: {image: worker}}")
+    (project / "gpu.yaml").write_text("services: {}")
+    monkeypatch.setenv("COMPOSE_PATH_SEPARATOR", ",")
+    monkeypatch.setenv("COMPOSE_FILE", "worker/compose.yaml,worker/gpu.yaml")
+    monkeypatch.setenv("EVAL_RUNS_DIR", "./results")
+    docker = mocker.patch.object(cli.subprocess, "run")
+
+    result = CliRunner().invoke(
+        app, ["evals", "run", SUITE_MODULE, "--agent", AGENT_MODULE, "--docker"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert docker.call_args.args[0][:3] == ["docker", "compose", "run"]
+    assert (project / "results" / "dimos" / "runs").is_dir()
+    assert not (tmp_path / "install").exists()

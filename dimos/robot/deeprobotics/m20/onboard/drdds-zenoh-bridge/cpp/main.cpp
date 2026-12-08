@@ -167,7 +167,7 @@ static const z_loaned_publisher_t* get_pub(const std::string& key) {
     return z_loan(it->second);
 }
 
-// LCM-encode a dimos_lcm message and publish the raw bytes on the port's key.
+// LCM-encode a dimos message and publish the raw bytes on the port's key.
 template <class T>
 static void publish_zenoh(Port* p, const T& msg) {
     const z_loaned_publisher_t* pub = get_pub(p->key);
@@ -237,9 +237,9 @@ static bool declare_zenoh_subscriber(InputPort* port) {
     return true;
 }
 
-// ----------------------------------------------------- drdds -> dimos_lcm conv --
+// ----------------------------------------------------- drdds -> LCM msgs conv ----
 // (identical field-for-field copies to ../../dds/cpp/main.cpp; the drdds and
-// dimos_lcm ROS-message layouts match, so these are straight member copies.)
+// LCM ROS-message layouts match, so these are straight member copies.)
 
 static std_msgs::Header to_lcm_header(const std_msgs::msg::Header& h) {
     static std::atomic<int32_t> seq{0};
@@ -399,25 +399,22 @@ public:
     ~M20ControlBridge() { stop(); }
 
     void start() {
-        // Robot motion runs on AOS, so these topics cross to NOS over the
-        // vendor's UDP DDS transport. The LIO outputs below remain local SHM.
-        constexpr bool use_shm = false;
         hes_subscription_ = std::make_unique<
             DrDDSChannel<drdds::msg::StdMsgInt32PubSubType>>(
             [this](const drdds::msg::StdMsgInt32* msg) { on_hes_status(msg); },
-            kHesStatusTopic, kDomain, use_shm, "rt");
+            kHesStatusTopic, kDomain);
         motion_info_subscription_ = std::make_unique<
             DrDDSChannel<drdds::msg::MotionInfoPubSubType>>(
             [this](const drdds::msg::MotionInfo* msg) { on_motion_info(msg); },
-            kMotionInfoTopic, kDomain, use_shm, "rt");
+            kMotionInfoTopic, kDomain);
         nav_cmd_publisher_ =
             std::make_unique<DrDDSChannel<drdds::msg::NavCmdPubSubType>>(
-                kNavCmdTopic, kDomain, use_shm, "rt");
+                kNavCmdTopic, kDomain);
         motion_state_publisher_ =
             std::make_unique<DrDDSChannel<drdds::msg::MotionStatePubSubType>>(
-                kMotionStateTopic, kDomain, use_shm, "rt");
+                kMotionStateTopic, kDomain);
         gait_publisher_ = std::make_unique<DrDDSChannel<drdds::msg::GaitPubSubType>>(
-            kGaitTopic, kDomain, use_shm, "rt");
+            kGaitTopic, kDomain);
         command_ready_->matched = [this] { return nav_cmd_publisher_->GetMatchedCount(); };
         motion_state_->matched =
             [this] { return motion_info_subscription_->GetMatchedCount(); };
@@ -630,19 +627,18 @@ int main() {
         &body, &tf, &odometry, &command_ready, &motion_state, &gait_state,
     };
 
-    constexpr bool use_shm = true;
     auto body_channel =
         std::make_unique<DrDDSChannel<sensor_msgs::msg::PointCloud2PubSubType>>(
             [&body, &tf_gate](const sensor_msgs::msg::PointCloud2* message) {
                 on_pointcloud(message, &body, &tf_gate);
             },
-            kBodyTopic, kDomain, use_shm, "rt");
+            kBodyTopic, kDomain);
     auto odometry_channel =
         std::make_unique<DrDDSChannel<nav_msgs::msg::OdometryPubSubType>>(
             [&odometry, &tf, &tf_gate](const nav_msgs::msg::Odometry* message) {
                 on_odometry(message, &odometry, &tf, &tf_gate);
             },
-            kOdometryTopic, kDomain, use_shm, "rt");
+            kOdometryTopic, kDomain);
     body.matched = [&body_channel] { return body_channel->GetMatchedCount(); };
     odometry.matched = [&odometry_channel] {
         return odometry_channel->GetMatchedCount();

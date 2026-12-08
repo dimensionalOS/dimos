@@ -16,75 +16,36 @@
 
     dimos run relocalize-mid360
 
-Replays a mid360 walk's lidar and tf at wall-clock rate into the same mapper
-the Go2 stack runs, so the relocalizer sees exactly the streams it would on
-hardware, and has to find the walk inside a premap built from it. Watch it in
-Rerun: `loaded_map` appears only once a fix lands, and lands on top of
-`global_map` when the fix is right.
-
-The recording and the premap are the eval's dataset (``lidar/tune.py``,
-``lidar/tune.md``), so a demo that looks wrong and an eval that scores
-badly are the same bug.
+Replays a mid360 walk's lidar and tf at wall-clock rate into the Go2 mapper and
+relocalizer. In Rerun, `loaded_map` appears once a fix lands, on top of
+`global_map` when the fix is right. Same dataset as ``lidar/tune.py``.
 """
 
 from typing import Any
 
 from dimos.core.coordination.blueprints import autoconnect
-from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
+from dimos.core.global_config import global_config
 from dimos.core.stream import Out
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
-from dimos.mapping.relocalization.lidar.module import LocalMapRelocalization
-from dimos.memory.replay import ReplayStream
-from dimos.memory.store.sqlite import SqliteStore
+from dimos.mapping.relocalization.module import PremapModule
+from dimos.memory.replay_module import ReplayModule, ReplayModuleConfig
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.utils.data import resolve_named_path
-from dimos.utils.logging_config import setup_logger
 from dimos.visualization.vis_module import vis_module
 
-logger = setup_logger()
-
-# The walk, and a premap built from the same walk's second half. Overlapping
-# but not identical: the relocalizer has to place the live scans, not
 WORLD = "odom"
 
 
-class RecordingPlayerConfig(ModuleConfig):
+class RecordingPlayerConfig(ReplayModuleConfig):
     dataset: str = "go2_mid360_sf_office_outdoors_2026-05-29"  # recording stem or path; `.db`, LFS-fetched on miss
-    stream: str = "pointlio_lidar"
-    speed: float = 1.0
-    seek: float | None = None
-    duration: float | None = None
 
 
-class RecordingPlayer(Module):
+class RecordingPlayer(ReplayModule):
     """Replay a recording's lidar and tf exactly as the sensors published them."""
 
     config: RecordingPlayerConfig
-    lidar: Out[PointCloud2]
+    pointlio_lidar: Out[PointCloud2]
     tf: Out[TFMessage]
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-        path = resolve_named_path(self.config.dataset, ".db")
-        store = self.register_disposable(SqliteStore(path=str(path), must_exist=True))
-        store.start()
-        replay = store.replay(
-            speed=self.config.speed,
-            seek=self.config.seek,
-            duration=self.config.duration,
-        )
-        lidar: ReplayStream[PointCloud2] = replay.stream(self.config.stream)
-        logger.info(
-            f"Replaying {path.name}:{self.config.stream} "
-            f"({lidar.count()} frames at {self.config.speed}x)"
-        )
-        self.register_disposable(lidar.observable().subscribe(self.lidar.publish))
-
-        tf: ReplayStream[TFMessage] = replay.stream("tf")
-        self.register_disposable(tf.observable().subscribe(self.tf.publish))
 
 
 def _fine_points(cloud: Any) -> Any:
@@ -112,16 +73,14 @@ def _view() -> Any:
 
 
 relocalize_mid360 = autoconnect(
-    RecordingPlayer.blueprint(),
+    RecordingPlayer.blueprint().remappings([(RecordingPlayer, "pointlio_lidar", "lidar")]),
     RayTracingVoxelMap.blueprint(voxel_size=0.1, world_frame=WORLD, global_emit_every=5).remappings(
         [(RayTracingVoxelMap, "loaded_map", "loaded_map_unused")]
     ),
-    # LocalMapRelocalization and not LidarWindowRelocalization: these recordings
-    # carry the scans in the sensor frame, as the sensor published them, and the
-    # window one wants them registered. The mapper is what registers them here.
-    LocalMapRelocalization.blueprint(world_frame=WORLD),
+    # Scans are recorded in the sensor frame, so match the mapper's registered local map.
+    PremapModule.blueprint(world_frame=WORLD, live_cloud="local_map"),
     vis_module(
-        "rerun",
+        global_config.viewer,
         {"visual_override": {"world/loaded_map": _fine_points}, "blueprint": _view},
     ),
 ).global_config(n_workers=5, robot_model="relocalize_mid360")

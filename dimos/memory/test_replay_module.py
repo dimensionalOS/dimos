@@ -13,14 +13,23 @@
 # limitations under the License.
 
 from pathlib import Path
+import threading
 import time
 from typing import Any
+from unittest import mock
 
 import pytest
+from pytest_mock import MockerFixture
+from reactivex import interval
+from reactivex.disposable import Disposable
+from reactivex.testing import TestScheduler
 
+from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.stream import Out
 from dimos.memory.replay_module import replay_module
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.type.observation import Observation
+from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 
 
@@ -55,12 +64,58 @@ def test_module_publishes_recorded_messages(recording: str) -> None:
     module.outputs["odom"].subscribe(lambda m: got["odom"].append(m.ts))
     module.outputs["goal"].subscribe(lambda m: got["goal"].append(m.ts))
     module.start()
+    module.on_system_modules_ready([])
     deadline = time.time() + 5
     while time.time() < deadline and len(got["odom"]) < 3:
         time.sleep(0.01)
     module.stop()
     assert [round(t, 3) for t in got["odom"]] == [1.0, 1.1, 1.2]
     assert [round(t, 3) for t in got["goal"]] == [1.05]
+
+
+def test_stop_waits_for_in_flight_decode(recording: str, mocker: MockerFixture) -> None:
+    entered = threading.Event()
+    stop_waiting = threading.Event()
+    decoded = threading.Event()
+    decoded_at_dispose: list[bool] = []
+    reader: list[threading.Thread] = []
+    decode = Observation.data.fget
+    join = threading.Thread.join
+    calls = 0
+
+    def held_decode(obs: Observation[Any]) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:  # the frame start() buffers
+            return decode(obs)
+        reader.append(threading.current_thread())
+        entered.set()
+        assert stop_waiting.wait(HUNG_TEST_TIMEOUT), "stop did not wait for the decode"
+        data = decode(obs)
+        decoded.set()
+        return data
+
+    def tracked_join(thread: threading.Thread, timeout: float | None = None) -> None:
+        if thread in reader and threading.current_thread() is stopper:
+            stop_waiting.set()
+        join(thread, timeout)
+
+    mocker.patch.object(Observation, "data", property(held_decode))
+    mocker.patch.object(threading.Thread, "join", tracked_join)
+    module = replay_module(recording, topics="odom")(
+        dataset=recording, topics="odom", buffer_size=1
+    )
+    module.register_disposable(Disposable(lambda: decoded_at_dispose.append(decoded.is_set())))
+    stopper = threading.Thread(target=module.stop)
+    module.start()
+    assert entered.wait(HUNG_TEST_TIMEOUT), "the reader did not decode ahead of the buffer"
+    stopper.start()
+    join(stopper, HUNG_TEST_TIMEOUT)
+
+    assert not stopper.is_alive()
+    assert decoded_at_dispose == [True]
+    with SqliteStore(path=recording) as store:
+        assert [obs.data.ts for obs in store.stream("odom")] == pytest.approx([1.0, 1.1, 1.2])
 
 
 def test_portless_class_gets_ports_from_dataset(recording: str) -> None:
@@ -136,6 +191,7 @@ def test_single_timestamp_stream_is_republished_and_not_the_anchor(tmp_path: Pat
     for name in got:
         module.outputs[name].subscribe(count(name))
     module.start()
+    module.on_system_modules_ready([])
     deadline = time.time() + 5
     while time.time() < deadline and (got["camera_info"] < 2 or got["odom"] < 1):
         time.sleep(0.05)
@@ -144,30 +200,51 @@ def test_single_timestamp_stream_is_republished_and_not_the_anchor(tmp_path: Pat
     assert got["odom"] == 1  # arrived within the 5 s deadline, not 39 s later
 
 
-def test_slow_first_decode_does_not_skip_other_streams(
+def test_slow_decode_delays_later_frames_but_drops_none(
     recording: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Anchor is pinned after setup; a stream that is slow to prime must not make later streams late."""
-    from dimos.memory import replay as replay_mod
+    real = Observation.data.fget
 
-    real = replay_mod.ReplayStream._decode
-
-    def slow(self: Any, obs: Any) -> Any:
-        if obs.ts == 1.05:  # the goal frame, subscribed first (sorted order)
+    def slow(obs: Observation[Any]) -> Any:
+        if obs.ts == 1.05:  # the goal frame, before the last two odom frames
             time.sleep(0.2)
-        return real(self, obs)
+        return real(obs)
 
-    monkeypatch.setattr(replay_mod.ReplayStream, "_decode", slow)
+    monkeypatch.setattr(Observation, "data", property(slow))
     module = replay_module(recording)(dataset=recording)
     got: dict[str, list[float]] = {"odom": [], "goal": []}
     module.outputs["odom"].subscribe(lambda m: got["odom"].append(m.ts))
     module.outputs["goal"].subscribe(lambda m: got["goal"].append(m.ts))
     module.start()
+    module.on_system_modules_ready([])
     deadline = time.time() + 5
     while time.time() < deadline and (len(got["odom"]) < 3 or not got["goal"]):
         time.sleep(0.01)
     module.stop()
     assert [round(t, 3) for t in got["odom"]] == [1.0, 1.1, 1.2]
+
+
+def test_slow_stream_setup_does_not_skip_the_first_frames(recording: str) -> None:
+    """Setup slower than the recording's first frames loses none of them."""
+    real = RecordingWindow.apply
+
+    def slow(self: RecordingWindow, stream: Any) -> Any:
+        time.sleep(0.1)  # longer than the recording, on every query
+        return real(self, stream)
+
+    got: dict[str, list[float]] = {"odom": [], "goal": []}
+    with mock.patch.object(RecordingWindow, "apply", slow):
+        module = replay_module(recording)(dataset=recording)
+        module.outputs["odom"].subscribe(lambda m: got["odom"].append(m.ts))
+        module.outputs["goal"].subscribe(lambda m: got["goal"].append(m.ts))
+        module.start()
+        module.on_system_modules_ready([])
+    deadline = time.time() + 5
+    while time.time() < deadline and (len(got["odom"]) < 3 or not got["goal"]):
+        time.sleep(0.01)
+    module.stop()
+    assert [round(t, 3) for t in got["odom"]] == [1.0, 1.1, 1.2]
+    assert [round(t, 3) for t in got["goal"]] == [1.05]
 
 
 def test_recorded_rerun_config_from_run_dir(tmp_path: Path) -> None:
@@ -188,3 +265,87 @@ def test_dataset_path_resolves_names_and_skips_the_default(recording: str) -> No
     assert dataset_path(recording, explicit=False) == recording  # a real file always counts
     assert dataset_path("go2_short", explicit=False) == ""  # registry import: no LFS
     assert dataset_path("no-such-dataset-for-this-test") == ""
+
+
+@pytest.mark.parametrize("exit_on_end", [False, True])
+def test_exit_on_end_shuts_the_run_down_after_the_last_frame(recording, mocker, exit_on_end):
+    client = mocker.Mock()
+    connect = mocker.patch(
+        "dimos.core.coordination.coordinator_rpc.CoordinatorRPC.connect", return_value=client
+    )
+    shutdown = threading.Event()
+    client.stop.side_effect = shutdown.set
+    module = replay_module(recording)(
+        dataset=recording, exit_on_end=exit_on_end, rpc_name="replay-under-test"
+    )
+    try:
+        module.start()
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+        if exit_on_end:
+            assert shutdown.wait(HUNG_TEST_TIMEOUT)
+    finally:
+        module.stop()
+    if exit_on_end:
+        client.call.assert_called_once_with("shutdown", requesting_module="replay-under-test")
+    else:
+        connect.assert_not_called()
+
+
+@pytest.mark.parametrize("static", [False, True])
+def test_replay_logs_source_and_finishes_after_all_timed_streams(recording, mocker, static):
+    # Static metadata must not extend the reported duration or prevent completion.
+    with SqliteStore(path=recording) as store:
+        if static:
+            info = store.stream("camera_info", PoseStamped)
+            for _ in range(2):
+                info.append(PoseStamped(ts=0.0), ts=0.0)
+    log = mocker.patch("dimos.memory.replay_module.logger")
+    module = replay_module(recording)(dataset=recording)
+    odom: list[float] = []
+    module.outputs["odom"].subscribe(lambda m: odom.append(m.ts))
+    try:
+        module.start()
+        log.info.assert_called_once_with(
+            "Replay started",
+            source=recording,
+            path=recording,
+            duration_s=pytest.approx(0.2),
+            speed=1.0,
+            loop=False,
+        )
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+        assert len(odom) == 3  # goal ended first, with odom frames still to come
+        assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=recording)]
+    finally:
+        module.stop()
+
+
+def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
+    with SqliteStore(path=recording) as store:
+        for _ in range(2):
+            store.stream("camera_info", PoseStamped).append(PoseStamped(ts=0.0), ts=0.0)
+    scheduler = TestScheduler()
+    mocker.patch(
+        "dimos.memory.replay_module.interval",
+        side_effect=lambda period: interval(period, scheduler=scheduler),
+    )
+    log = mocker.patch("dimos.memory.replay_module.logger")
+    module = replay_module(recording, topics="camera_info")(dataset=recording, topics="camera_info")
+    received = []
+    with Disposable(module.outputs["camera_info"].subscribe(received.append)), module:
+        module.on_system_modules_ready([])
+        scheduler.advance_by(2)
+    assert [message.ts for message in received] == [0.0, 0.0]
+    assert log.info.call_args_list == [
+        mocker.call(
+            "Replay started",
+            source=recording,
+            path=recording,
+            duration_s=0.0,
+            speed=1.0,
+            loop=False,
+        ),
+        mocker.call("Replay finished", source=recording),
+    ]

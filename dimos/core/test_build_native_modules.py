@@ -196,6 +196,15 @@ def test_recorder_is_in_the_publish_manifest() -> None:
     assert _SCRIPT._flake_ref_of(recorder) == "path:."
 
 
+@pytest.mark.parametrize(
+    ("config", "variants"),
+    [("V4L2CameraConfig", ("l4t-r36", "l4t-r39")), ("DimSlamConfig", ("thor",))],
+)
+def test_jetson_builds_are_published(config: str, variants: tuple[str, ...]) -> None:
+    module = next(m for m in _SCRIPT.discover() if m.qualname.endswith(f".{config}"))
+    assert module.alternate_builds == tuple(f"nix build -L path:.#{v}" for v in variants)
+
+
 @pytest.mark.parametrize("override", [None, "build_command", "source_dir"])
 def test_inherited_build_coverage_tracks_overrides(override: str | None) -> None:
     owner = _ClassDef(
@@ -231,6 +240,18 @@ def test_ast_extraction_matches_runtime() -> None:
         assert source_dir is not None
         runtime_dir = DIMOS_PROJECT_ROOT / source_dir
         assert runtime_dir == (DIMOS_PROJECT_ROOT / module.build_dir).resolve()
+
+
+def test_no_two_modules_share_an_executable_name() -> None:
+    """An install keeps each module in a folder named after its executable (DIMOS_NATIVE_DIR)."""
+    owners: dict[str, str] = {}
+    for module in _SCRIPT.discover():
+        dotted, class_name = module.qualname.rsplit(".", 1)
+        config_class = getattr(importlib.import_module(dotted), class_name)
+        name = Path(config_class.model_fields["executable"].default).name
+        assert owners.setdefault(name, module.build_dir) == module.build_dir, (
+            f"{name} is built by both {owners[name]} and {module.build_dir}"
+        )
 
 
 def test_every_module_builds_from_its_own_directory() -> None:
@@ -463,24 +484,11 @@ def test_module_locks_pin_the_shared_code_as_it_is_now() -> None:
     while every module still builds against the revision before it. The revision is
     free to be older than HEAD; what must match is the content it pins.
     """
-    stale = {
-        _rel(lock): names
-        for lock in _RELOCK.flake_locks()
-        if (names := _RELOCK.stale_flake_inputs(lock))
-    }
-    stale |= {
-        _rel(manifest): why
-        for manifest in _RELOCK.cargo_manifests()
-        if (why := _RELOCK.stale_cargo_pins(manifest))
-    }
+    stale = _RELOCK.stale_pins()
     assert not stale, (
         "these modules pin shared code that is not the code in this commit, so they build "
         f"against the older version: {stale} -- push, run bin/relock-shared-flakes, commit"
     )
-
-
-def _rel(path: Path) -> str:
-    return path.relative_to(DIMOS_PROJECT_ROOT).as_posix()
 
 
 _BUILD_EDGES = ("nixpkgs", "dimos-native-rust", "dimos-native-cpp")
@@ -515,9 +523,9 @@ def test_every_module_flake_builds_against_one(input_name: str) -> None:
     devcontainer, and bumping it is an everyone-lives-here change.
     """
     by_rev: dict[str, list[str]] = {}
-    for lock in sorted(DIMOS_PROJECT_ROOT.rglob("flake.lock")):
-        if ".git" in lock.parts or lock.parent == DIMOS_PROJECT_ROOT:
-            continue
+    # Generated build directories can contain dependency checkouts with their own
+    # locks. Only compare the module flakes tracked by this repository.
+    for lock in sorted(_RELOCK.flake_locks()):
         rev = _root_input(lock, input_name)
         if rev:
             by_rev.setdefault(rev, []).append(

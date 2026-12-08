@@ -79,7 +79,9 @@ class Backend(CompositeResource, Generic[T]):
 
     def size_bytes(self) -> int | None:
         """Total stored payload bytes for this stream, or None if not cheaply knowable."""
-        return self.blob_store.size_bytes(self.name) if self.blob_store is not None else None
+        if self.blob_store is not None:
+            return self.blob_store.size_bytes(self.name)
+        return self.metadata_store.size_bytes()
 
     def _make_loader(self, row_id: int) -> Any:
         bs = self.blob_store
@@ -169,6 +171,7 @@ class Backend(CompositeResource, Generic[T]):
             yield obs
 
     def _iterate_snapshot(self, query: StreamQuery) -> Iterator[Observation[T]]:
+        self.metadata_store.warn_if_unposed(query)
         if query.search_vec is not None and self.vector_store is not None:
             yield from self._vector_search(query)
             return
@@ -214,7 +217,7 @@ class Backend(CompositeResource, Generic[T]):
                 continue
             if not all(f.matches(match) for f in query.filters):
                 continue
-            ranked.append(match.derive(data=match.data, embedding=query.search_vec, similarity=sim))
+            ranked.append(match.derive_lazy(embedding=query.search_vec, similarity=sim))
 
         # Apply remaining query ops (filters already applied; skip vector search)
         rest = replace(query, search_vec=None, search_k=None, filters=())
@@ -257,6 +260,7 @@ class Backend(CompositeResource, Generic[T]):
     def count(self, query: StreamQuery) -> int:
         if query.search_vec:
             return sum(1 for _ in self.iterate(query))
+        self.metadata_store.warn_if_unposed(query)
         return self.metadata_store.count(query)
 
     def serialize(self) -> dict[str, Any]:

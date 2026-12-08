@@ -22,9 +22,9 @@ import numpy as np
 from PIL import Image as PILImage
 import pytest
 
+from dimos.evals.agents.agent_adapter import AgentAdapter
 from dimos.evals.agents.lib.pi_config import RunPaths
 from dimos.evals.agents.lib.plain_recording import plain_recording
-from dimos.evals.agents.mcp_client_adapter import McpClientAdapter
 from dimos.evals.agents.pi import PiAdapter
 from dimos.evals.agents.question_answer import QuestionAnswer
 from dimos.evals.constants import NO_DIMOS_KEYWORDS, RAW_README
@@ -50,7 +50,7 @@ def test_no_dimos_defaults_the_excluded_keywords_but_keeps_explicit_ones() -> No
         QuestionAnswer(no_dimos=True).config.excluded_keywords == NO_DIMOS_KEYWORDS
     )  # no tools: vacuous
     with pytest.raises(ValueError, match="dimOS's own agent"):
-        McpClientAdapter(no_dimos=True)
+        AgentAdapter(no_dimos=True)
 
 
 def test_robot_environment_needs_raw_topics(tmp_path: Path) -> None:
@@ -132,12 +132,16 @@ def test_process_env_drops_dimos_paths_and_variables(
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "checkout"))
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "checkout" / ".venv"))
     monkeypatch.setenv("DIMOS_TRANSPORT", "lcm")
+    monkeypatch.setenv(
+        "LD_LIBRARY_PATH", os.pathsep.join(("/opt/native/lib", str(tmp_path / "dimos" / "lib")))
+    )
     paths = RunPaths.for_run(tmp_path / "run")
 
     env = PiAdapter(no_dimos=True)._build_process_env(paths)
     assert env["PATH"].split(os.pathsep) == [str(plain), "/usr/bin"]
     assert "PYTHONPATH" not in env and "VIRTUAL_ENV" not in env and "DIMOS_TRANSPORT" not in env
     assert env["DIMOS_EVAL_RUN_ID"] == str(paths.workspace)
+    assert env["LD_LIBRARY_PATH"] == "/opt/native/lib"
 
     kept = PiAdapter()._build_process_env(paths)
     assert str(venv_bin) in kept["PATH"] and kept["DIMOS_TRANSPORT"] == "lcm"

@@ -27,6 +27,7 @@ from typing import Any, ClassVar
 import xml.etree.ElementTree as ET
 
 import numpy as np
+from numpy.typing import NDArray
 import pytest
 from pytest_mock import MockerFixture
 
@@ -51,6 +52,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
+from dimos.utils.testing.cbor import roundtrip
 from dimos.utils.transform_utils import pose_to_matrix
 
 
@@ -109,8 +111,8 @@ class FakeCartesianPlannerOptions:
         self.max_angular_speed = 0.5
         self.max_linear_acceleration = 0.5
         self.max_angular_acceleration = 2.5
-        self.max_position_error = 0.005
-        self.max_orientation_error = 0.01
+        self.position_tolerance = 0.005
+        self.orientation_tolerance = 0.01
         self.position_cost = 1.0
         self.orientation_cost = 1.0
         self.task_gain = 1.0
@@ -203,6 +205,8 @@ class FakeScene:
         self.geometry: dict[str, np.ndarray] = {}
         self.geometry_shapes: dict[str, object] = {}
         self.collision_settings: dict[tuple[str, str], bool] = {}
+        self.attached: dict[str, tuple[str, list[str]]] = {}
+        self.attached_at: dict[str, np.ndarray] = {}
         self.groups: dict[str, list[str]] = {}
         self.native_joint_names = self._read_joint_names(urdf)
         self.current_positions = np.zeros(len(self.native_joint_names), dtype=np.float64)
@@ -263,6 +267,22 @@ class FakeScene:
 
     def setJointPositions(self, q: np.ndarray) -> None:
         self.current_positions = np.asarray(q, dtype=np.float64)
+
+    def getCurrentJointPositions(self) -> NDArray[np.float64]:
+        return self.current_positions.copy()
+
+    def clampToValidConfiguration(self, q: NDArray[np.float64]) -> NDArray[np.float64]:
+        result = q.copy()
+        root = ET.fromstring(self.constructor_kwargs["urdf"])
+        for index, name in enumerate(self.native_joint_names):
+            limit = root.find(f"joint[@name='{name}']/limit")
+            if limit is not None:
+                result[index] = np.clip(
+                    result[index],
+                    float(limit.get("lower", "-inf")),
+                    float(limit.get("upper", "inf")),
+                )
+        return result
 
     def getJointNames(self) -> list[str]:
         return list(self.native_joint_names)
@@ -337,8 +357,23 @@ class FakeScene:
         del self.geometry[obstacle_id]
         self.geometry_shapes.pop(obstacle_id, None)
 
-    def setCollisions(self, body1: str, body2: str, enable: bool) -> None:
-        self.collision_settings[(body1, body2)] = enable
+    def setCollisions(self, *args: Any) -> None:
+        if len(args) == 2:
+            pairs, enable = args
+        else:
+            pairs, enable = [(args[0], args[1])], args[2]
+        for body1, body2 in pairs:
+            self.collision_settings[(body1, body2)] = enable
+
+    def attachObject(self, object_name: str, parent_frame: str, allowed: list[str]) -> None:
+        self._require_frame(parent_frame)
+        if object_name not in self.geometry:
+            raise RuntimeError(f"No geometry '{object_name}'")
+        self.attached[object_name] = (parent_frame, list(allowed))
+        self.attached_at[object_name] = self.current_positions.copy()
+
+    def detachObject(self, object_name: str) -> None:
+        del self.attached[object_name]
 
     def forwardKinematics(self, q: np.ndarray, frame_name: str, base_frame: str = "") -> np.ndarray:
         mat = np.eye(4)
@@ -552,6 +587,20 @@ def _make_world(
     return world
 
 
+def test_omitted_joint_inherits_in_limit_scene_seed(
+    fake_roboplan: None, robot_config: RobotModelConfig
+) -> None:
+    config = robot_config.model_copy(
+        update={
+            "model": robot_config.model.with_joint_position_limits("joint3", lower=0.1, upper=0.2)
+        }
+    )
+    world = _make_world(fake_roboplan, config)
+    with world.scratch_context() as ctx:
+        world.set_joint_state(ctx, JointState(name=config.joint_names, position=[1.2, -0.25]))
+        np.testing.assert_allclose(world._full_scene_q(ctx), [1.2, -0.25, 0.1])
+
+
 def test_roboplan_loads_canonical_slash_names_natively(
     fake_roboplan: None,
     tmp_path: Path,
@@ -745,6 +794,145 @@ def test_obstacle_mutation_updates_scene_and_stored_pose(
     assert world.get_obstacles() == []
 
 
+def test_attached_obstacle_moves_with_a_link_and_is_checked_against_the_rest(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    for name in ("table", "held"):
+        world.add_obstacle(
+            Obstacle(
+                name=name, obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1)
+            )
+        )
+    scene = world._scene
+    assert scene.collision_settings[("held", "table")] is False
+    link = "tcp"
+
+    assert world.attach_obstacle("held", link, ["link3"])
+    assert scene.attached["held"] == (link, ["link3"])
+    assert scene.collision_settings[("held", "table")] is True
+    assert not world.attach_obstacle("held", link)
+    assert not world.attach_obstacle("missing", link)
+
+    world.add_obstacle(
+        Obstacle(name="map", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+    assert ("map", "held") not in scene.collision_settings
+    assert scene.collision_settings[("map", "table")] is False
+
+    assert world.remove_obstacle("held")
+    assert "held" not in scene.attached
+
+
+def test_attach_rejects_an_unknown_link_and_leaves_the_world_usable(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+
+    with pytest.raises(ValueError, match="no_such_link"):
+        world.attach_obstacle("held", "no_such_link")
+    with pytest.raises(ValueError, match="no_such_finger"):
+        world.attach_obstacle("held", "tcp", ["no_such_finger"])
+    assert "held" not in world._scene.attached
+    assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]
+
+
+def test_a_carried_obstacle_reports_where_the_link_has_it(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    names = list(robot_config.joint_names)
+    link = "tcp"
+    start = PoseStamped(frame_id="world", position=[0.5, 0.0, 0.0])
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=start, dimensions=(0.1,) * 3)
+    )
+
+    def x_of(obstacle_pose: PoseStamped | None) -> float:
+        assert obstacle_pose is not None
+        return float(obstacle_pose.position.x)
+
+    def scene_x() -> float:
+        with world.scratch_context() as ctx:
+            return float(np.sum(world._full_scene_q(ctx)))
+
+    world.sync_from_joint_state(JointState(name=names, position=[0.2, 0.3]))
+    before = scene_x()
+    assert world.attach_obstacle("held", link)
+    assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5)
+
+    world.sync_from_joint_state(JointState(name=names, position=[0.4, 0.5]))
+    moved = scene_x() - before
+    assert x_of(world.get_obstacle_pose("held")) == pytest.approx(0.5 + moved)
+    assert x_of(world.get_obstacles()[0].pose) == pytest.approx(0.5 + moved)
+    assert not world.update_obstacle_pose("held", start)
+    assert not world.update_obstacle(world.get_obstacles()[0])
+
+    assert world.get_obstacle_pose("missing") is None
+
+
+def test_attach_places_the_obstacle_at_the_live_state(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _make_world(fake_roboplan, robot_config)
+    names = list(robot_config.joint_names)
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+    scene = world._scene
+    elsewhere = JointState(name=names, position=[-0.5] * len(names))
+
+    def live_scene_q(position: list[float]) -> np.ndarray:
+        world.sync_from_joint_state(JointState(name=names, position=position))
+        world.check_edge_collision_free(elsewhere, elsewhere)
+        with world.scratch_context() as ctx:
+            live = np.asarray(world._full_scene_q(ctx), dtype=np.float64)
+            assert not np.allclose(scene.getCurrentJointPositions(), live)
+            return live
+
+    live = live_scene_q([0.2, 0.3])
+    assert world.attach_obstacle("held", "tcp")
+    np.testing.assert_allclose(scene.attached_at["held"], live)
+
+
+def test_attach_needs_a_live_joint_state(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FakeScene, "valid_frames", {"dimos_world", "tcp"})
+    world = _import_roboplan_world(fake_roboplan).RoboPlanWorld()
+    world.load_model(prepare_robot_model(robot_config))
+    world.finalize()
+    pose = PoseStamped(position=Vector3(), orientation=Quaternion())  # type: ignore[call-arg]
+    world.add_obstacle(
+        Obstacle(name="held", obstacle_type=ObstacleType.BOX, pose=pose, dimensions=(0.1, 0.1, 0.1))
+    )
+
+    with pytest.raises(RuntimeError, match="No live joint state"):
+        world.attach_obstacle("held", "tcp")
+    assert "held" not in world._scene.attached
+    assert [obstacle.name for obstacle in world.get_obstacles()] == ["held"]
+
+
 def test_octree_obstacle_reaches_the_scene_as_occupied_cells(
     fake_roboplan: None,
     robot_config: RobotModelConfig,
@@ -775,9 +963,8 @@ def test_octree_obstacle_survives_the_deepcopy_and_equality_the_world_does(
     fake_roboplan: None,
     robot_config: RobotModelConfig,
 ) -> None:
-    # The world snapshots obstacles with deepcopy and hands copies back out. A
-    # raw ndarray field would make that snapshot uncomparable, so the points
-    # stay plain tuples.
+    # The world snapshots obstacles with deepcopy and hands copies back out. The
+    # points are an ndarray, so Obstacle.__eq__ has to keep the snapshot comparable.
     world = _make_world(fake_roboplan, robot_config)
     obstacle = Obstacle(
         name="voxel-map",
@@ -790,8 +977,18 @@ def test_octree_obstacle_survives_the_deepcopy_and_equality_the_world_does(
 
     stored = world.get_obstacles()[0]
     assert stored == world.get_obstacles()[0]
-    assert stored.points == ((0.0, 0.0, 0.0),)
+    assert stored == obstacle
+    assert stored != Obstacle(
+        name="voxel-map",
+        obstacle_type=ObstacleType.OCTREE,
+        pose=PoseStamped(position=Vector3(), orientation=Quaternion()),
+        points=((0.0, 0.0, 1.0),),
+        octree_resolution=0.05,
+    )
+    np.testing.assert_array_equal(stored.points, [(0.0, 0.0, 0.0)])
     assert stored.octree_resolution == 0.05
+    # The reason for the array: the map crosses worker RPC as one ndarray tag.
+    assert roundtrip(stored) == stored
 
 
 def test_octree_obstacle_rejects_geometry_it_cannot_build(
@@ -1761,8 +1958,8 @@ def test_cartesian_planner_returns_timed_canonical_joint_states_and_options(
         "max_angular_speed": 0.6,
         "max_linear_acceleration": 0.7,
         "max_angular_acceleration": 2.0,
-        "max_position_error": 0.006,
-        "max_orientation_error": 0.02,
+        "position_tolerance": 0.006,
+        "orientation_tolerance": 0.02,
         "position_cost": 2.0,
         "orientation_cost": 3.0,
         "task_gain": 0.8,
@@ -1945,6 +2142,30 @@ def test_cartesian_postvalidation_checks_between_waypoints(
     assert result.status == PlanningStatus.NO_SOLUTION
     assert result.path == []
     assert "collision post-validation" in result.message
+
+
+def test_cartesian_path_from_a_start_in_collision_says_how_to_back_out(
+    fake_roboplan: None,
+    robot_config: RobotModelConfig,
+    mocker: MockerFixture,
+) -> None:
+    world = _make_world(fake_roboplan, robot_config)
+    selection = _selection(robot_config, "manipulator")
+    mocker.patch.object(FakeScene, "hasCollisions", autospec=True, return_value=True)
+    start = JointState(name=list(selection.joint_names), position=[0.0, 0.0])
+    target = {"manipulator": _relative_target(Transform(translation=Vector3(0.05, 0.0, 0.0)))}
+    planner = _planner_for(world)
+
+    result = planner.plan_cartesian_path(
+        world, selection, start, target, RoboPlanCartesianPathConfig()
+    )
+
+    assert result.status == PlanningStatus.COLLISION_AT_START
+    assert "check_collision=False" in result.message
+    unchecked = planner.plan_cartesian_path(
+        world, selection, start, target, RoboPlanCartesianPathConfig(), check_collision=False
+    )
+    assert unchecked.status == PlanningStatus.SUCCESS
 
 
 def test_native_planner_rejects_empty_path(

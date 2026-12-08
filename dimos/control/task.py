@@ -28,17 +28,31 @@ Use the t_now passed in CoordinatorState.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from enum import Enum
+from typing import TYPE_CHECKING, NamedTuple, Protocol, runtime_checkable
 
 from dimos.control.components import JointName
-from dimos.hardware.manipulators.spec import ControlMode as ControlMode
-from dimos.hardware.whole_body.spec import IMUState
+from dimos.control.contract.keys import Interface
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dimos.msgs.geometry_msgs.Pose import Pose
     from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
     from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
     from dimos.teleop.webxr.controller_types import Buttons
+
+
+class ControlMode(Enum):
+    """How a task's command values are meant: as positions, speeds or torques."""
+
+    POSITION = "position"  # Planned position control (slower, smoother)
+    SERVO_POSITION = "servo_position"  # High-freq joint position streaming (100Hz+)
+    VELOCITY = "velocity"
+    TORQUE = "torque"
+    CARTESIAN = "cartesian"
+    CARTESIAN_VELOCITY = "cartesian_velocity"
+    MOTOR_COMMAND = "motor_command"
 
 
 @dataclass(frozen=True)
@@ -77,12 +91,14 @@ class JointStateSnapshot:
         joint_velocities: Joint name -> velocity (rad/s)
         joint_efforts: Joint name -> effort (Nm)
         timestamp: Unix timestamp when state was read
+        joint_command_interfaces: Declared interfaces, available even when feedback is stale.
     """
 
     joint_positions: dict[JointName, float] = field(default_factory=dict)
     joint_velocities: dict[JointName, float] = field(default_factory=dict)
     joint_efforts: dict[JointName, float] = field(default_factory=dict)
     timestamp: float = 0.0
+    joint_command_interfaces: dict[JointName, frozenset[Interface]] = field(default_factory=dict)
 
     def get_position(self, joint_name: JointName) -> float | None:
         """Get position for a specific joint."""
@@ -98,6 +114,20 @@ class JointStateSnapshot:
 
 
 @dataclass
+class SensorStateSnapshot:
+    """The latest reading from every sensor a robot's connection module
+    reports, such as its IMU (from the ``Imu`` messages it publishes).
+
+    Looked up by sensor, then by reading: ``readings["g1/imu"]["qw"]``. A
+    sensor's name is its robot and part, e.g. "g1/imu"; a reading is one
+    number it reports, e.g. "qw". Cameras and lidar are not here; they have
+    their own streams.
+    """
+
+    readings: dict[str, dict[str, float]] = field(default_factory=dict)
+
+
+@dataclass
 class CoordinatorState:
     """Complete state snapshot for tasks to read.
 
@@ -107,17 +137,49 @@ class CoordinatorState:
     CRITICAL: Tasks should use t_now for timing, never time.time()!
 
     Attributes:
-        joints: Aggregated joint states from all hardware
-        imu: Per-whole-body IMU readings, keyed by hardware_id.
-            Empty dict when no whole-body hardware exposes IMU this tick.
+        joints: Aggregated joint states from all robots
         t_now: Current tick time (time.perf_counter())
         dt: Time since last tick (seconds)
+        sensors: Sensor readings from robots driven through connection
+            modules. Empty when none reports a sensor.
     """
 
     joints: JointStateSnapshot
-    imu: dict[str, IMUState] = field(default_factory=dict)
     t_now: float = 0.0  # Coordinator time (perf_counter) - USE THIS, NOT time.time()!
     dt: float = 0.0  # Time since last tick
+    sensors: SensorStateSnapshot = field(default_factory=SensorStateSnapshot)
+
+
+class MotorCommand(NamedTuple):
+    """One joint pulled toward a target by a spring and slowed by a damper, plus extra torque.
+
+    A field left as None means the same on every robot:
+
+    - position: hold where the joint is measured, so the spring adds no force.
+    - velocity: 0.
+    - effort: no extra torque.
+    - stiffness, damping: the robot's own configured values.
+
+    Effort is torque added on top of whatever the robot already applies to
+    hold up its own weight.
+    """
+
+    # Same order as contract.limits.PD_INTERFACES. The motor applies
+    # torque = stiffness * (position - measured position)
+    #        + damping * (velocity - measured velocity) + effort
+    position: float | None = None  # target angle, rad
+    velocity: float | None = None  # target speed, rad/s
+    effort: float | None = None  # extra torque, Nm
+    stiffness: float | None = None  # spring strength, Nm/rad
+    damping: float | None = None  # damper strength, Nm·s/rad
+
+
+@dataclass(frozen=True)
+class PostArbitrationAction:
+    """Tick-local publication requiring ownership of every listed joint."""
+
+    required_joints: tuple[JointName, ...]
+    publish: Callable[[], None]
 
 
 @dataclass
@@ -137,7 +199,11 @@ class JointCommandOutput:
         positions: Position commands (radians), or None
         velocities: Velocity commands (rad/s), or None
         efforts: Effort commands (Nm), or None
-        mode: Control mode - must match which field is populated
+        mode: Control mode - must match which field is populated. MOTOR_COMMAND
+            takes any of the five arrays; see MotorCommand for an unset one.
+        stiffness: Spring strength per joint (Nm/rad), or None. MOTOR_COMMAND only.
+        damping: Damper strength per joint (Nm·s/rad), or None. MOTOR_COMMAND only.
+        post_arbitration: Optional publication to run only if its required joints win
     """
 
     joint_names: list[JointName]
@@ -145,9 +211,13 @@ class JointCommandOutput:
     velocities: list[float] | None = None
     efforts: list[float] | None = None
     mode: ControlMode = ControlMode.POSITION
+    stiffness: list[float] | None = None
+    damping: list[float] | None = None
+    post_arbitration: PostArbitrationAction | None = None
 
     def __post_init__(self) -> None:
-        """Validate that lengths match and at least one value field is set."""
+        """Validate that lengths match, a MOTOR_COMMAND output sets at least one
+        array, and only a MOTOR_COMMAND output sets stiffness or damping."""
         n = len(self.joint_names)
 
         if self.positions is not None and len(self.positions) != n:
@@ -156,6 +226,31 @@ class JointCommandOutput:
             raise ValueError(f"velocities length {len(self.velocities)} != joint_names length {n}")
         if self.efforts is not None and len(self.efforts) != n:
             raise ValueError(f"efforts length {len(self.efforts)} != joint_names length {n}")
+        if self.stiffness is not None and len(self.stiffness) != n:
+            raise ValueError(f"stiffness length {len(self.stiffness)} != joint_names length {n}")
+        if self.damping is not None and len(self.damping) != n:
+            raise ValueError(f"damping length {len(self.damping)} != joint_names length {n}")
+        if self.mode is ControlMode.MOTOR_COMMAND:
+            if (
+                self.positions is None
+                and self.velocities is None
+                and self.efforts is None
+                and self.stiffness is None
+                and self.damping is None
+            ):
+                raise ValueError("a MOTOR_COMMAND output must set at least one array")
+        elif self.stiffness is not None or self.damping is not None:
+            raise ValueError(f"stiffness and damping are for MOTOR_COMMAND, not {self.mode.name}")
+
+    def motor_command(self, i: int) -> MotorCommand:
+        """The five numbers for ``joint_names[i]``, None where that array is unset."""
+        return MotorCommand(
+            self.positions[i] if self.positions is not None else None,
+            self.velocities[i] if self.velocities is not None else None,
+            self.efforts[i] if self.efforts is not None else None,
+            self.stiffness[i] if self.stiffness is not None else None,
+            self.damping[i] if self.damping is not None else None,
+        )
 
     def get_values(self) -> list[float] | None:
         """Get the active values based on mode."""
@@ -253,8 +348,10 @@ class ControlTask(Protocol):
         """
         ...
 
-    def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
-        """Compute output command given current state.
+    def compute(
+        self, state: CoordinatorState
+    ) -> JointCommandOutput | list[JointCommandOutput] | None:
+        """Compute output command(s) given current state.
 
         Called by coordinator for active tasks each tick.
 
@@ -268,8 +365,10 @@ class ControlTask(Protocol):
                    - dt: Time since last tick
 
         Returns:
-            JointCommandOutput with joint_names and values, or None if
-            no command should be sent this tick.
+            One JointCommandOutput, a list of outputs for distinct joint groups
+            using different modes, or None to send no command this tick.
+            Every output shares this task's claim priority; arbitration uses
+            each output's mode, not ResourceClaim.mode.
         """
         ...
 
@@ -316,6 +415,15 @@ class ControlTask(Protocol):
         without tearing down the coordinator. ``reactivate`` optionally
         re-engages a task that had stopped itself. Returns True if the task
         had state to reset.
+        """
+        ...
+
+    def set_estop(self, estopped: bool) -> None:
+        """Stop the task on an emergency stop, or let it run again when cleared.
+
+        The coordinator sends robots nothing while stopped, so a task only
+        needs to drop what it should not resume on clear, e.g. a half-done
+        trajectory.
         """
         ...
 
@@ -366,6 +474,9 @@ class BaseControlTask(ControlTask):
     def reset_runtime_state(self, reactivate: bool | None = None) -> bool:
         """No-op default."""
         return False
+
+    def set_estop(self, estopped: bool) -> None:
+        """No-op default: the task resumes as it was when the stop is cleared."""
 
     def measured_frame_poses(self, state: CoordinatorState) -> dict[str, PoseStamped]:
         """No-op default."""

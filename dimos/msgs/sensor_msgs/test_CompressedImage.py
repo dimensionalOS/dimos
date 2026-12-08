@@ -18,8 +18,6 @@ import pytest
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
-pytestmark = pytest.mark.skipif_no_turbojpeg
-
 
 @pytest.fixture()
 def rgb_image():
@@ -72,6 +70,17 @@ def test_png_decode_alpha_is_bgra() -> None:
     assert ok
     img = CompressedImage(data=buf.tobytes(), format="png").decode()
     assert img.format == ImageFormat.BGRA
+    assert np.array_equal(img.data, arr)
+
+
+def test_webp_decodes() -> None:
+    import cv2
+
+    arr = np.full((10, 10, 3), 90, dtype=np.uint8)
+    ok, buf = cv2.imencode(".webp", arr, [cv2.IMWRITE_WEBP_QUALITY, 101])
+    assert ok
+    img = CompressedImage(data=buf.tobytes(), format="webp").decode()
+    assert img.format == ImageFormat.BGR
     assert np.array_equal(img.data, arr)
 
 

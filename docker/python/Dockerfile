@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y \
     python-is-python3 \
     curl \
     libsndfile1 \
-    ffmpeg \
+    libusb-1.0-0 \
     gnupg2 \
     lsb-release \
     python3-pip \
@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y \
     git \
     mesa-utils \
     libgl1 \
+    libegl1 \
     libgl1-mesa-dri \
     software-properties-common \
     libxcb1-dev \
@@ -35,7 +36,6 @@ RUN apt-get update && apt-get install -y \
     # for LCM networking system config
     iproute2 \
     liblcm-dev \
-    libturbojpeg0-dev \
     # For unitree-sdk2py
     cyclonedds-dev
 
