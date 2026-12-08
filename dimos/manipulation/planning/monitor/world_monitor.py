@@ -41,7 +41,7 @@ from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
     import numpy as np
     from numpy.typing import NDArray
@@ -147,6 +147,21 @@ class WorldMonitor:
                 except Exception:
                     logger.exception("Obstacle visualization remove failed for '%s'", obstacle_id)
             return removed
+
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        with self._lock:
+            return self._world.attach_obstacle(obstacle_id, link, touch_links)
+
+    def _show_obstacle_pose(self, obstacle_id: str) -> None:
+        """Call under ``self._lock``."""
+        if self._visualization is None:
+            return
+        try:
+            pose = self._world.get_obstacle_pose(obstacle_id)
+            if pose is not None:
+                self._visualization.update_vis_obstacle_pose(obstacle_id, pose)
+        except Exception:
+            logger.exception("Obstacle visualization update failed for '%s'", obstacle_id)
 
     def update_obstacle_pose(self, obstacle_id: str, pose: PoseStamped) -> bool:
         """Update an obstacle through the authoritative planning-world mutation path."""
@@ -559,6 +574,9 @@ class WorldMonitor:
         if self._visualization is not None:
             with self._visualization_lock:
                 self._visualization.update_state(self.visualization_state_frame())
+            with self._lock:
+                for obstacle_id in self._world.attached_obstacles():
+                    self._show_obstacle_pose(obstacle_id)
 
     def cancel_preview_animation(self) -> None:
         """Cancel active visualization preview animation."""

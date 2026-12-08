@@ -286,7 +286,7 @@
           { vals.pkg=pkgs.gst_all_1.gst-plugins-good;   flags={}; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.pkg=pkgs.gst_all_1.gst-plugins-bad;    flags={}; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.pkg=pkgs.gst_all_1.gst-plugins-ugly;   flags={}; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
-          { vals.pkg=pkgs.python312Packages.gst-python; flags={}; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          { vals.pkg=pkgs.python314Packages.gst-python; flags={}; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
 
           ### Open3D & build-time
           { vals.pkg=pkgs.eigen;         flags={}; }
@@ -310,7 +310,8 @@
           { vals.pkg=pkgs.cyclonedds; flags.ldLibraryGroup=true; flags.packageConfGroup=true; }
 
           ### Python packages: what uv.lock doesn't record (forPython: the packages it's for)
-          { vals.forPython=[ "open3d-unofficial-arm" ]; vals.pythonLib=[ pkgs.gfortran.cc.lib pkgs.zstd ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
+          # the aarch64 wheel links libgfortran
+          { vals.forPython=[ "open3d" ];                vals.pythonLib=[ pkgs.gfortran.cc.lib ]; onlyIf=pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64; }
           # the x86_64 wheel ships an optional TBB threading layer
           { vals.forPython=[ "numba" ];                 vals.pythonLib=pkgs.tbb;         onlyIf=pkgs.stdenv.hostPlatform.isLinux; }
           { vals.forPython=[ "open3d" ];                vals.pythonLib=pkgs.systemdLibs; onlyIf=pkgs.stdenv.hostPlatform.isLinux; }

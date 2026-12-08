@@ -16,12 +16,12 @@
 
 import math
 
-from dimos_lcm.std_msgs import Bool
 import pytest
 
 from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.web.codecs import resolve_decoder, resolve_encoder
 from dimos.web.relay_bridge.builtin_codecs import decode_bool, decode_point, encode_path
 
