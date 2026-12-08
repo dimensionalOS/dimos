@@ -19,6 +19,7 @@ from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from dimos.manipulation.planning.backends.drake import DrakeBackend
@@ -38,6 +39,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
+from dimos.utils.transform_utils import pose_to_matrix
 
 # Two revolute joints turning about z, 1 m apart; only the base has collision geometry.
 _URDF = """
@@ -87,6 +89,8 @@ def _drake() -> MotionBackend:
 ROBOPLAN = pytest.param(_roboplan, id="roboplan", marks=pytest.mark.self_hosted)
 DRAKE = pytest.param(_drake, id="drake", marks=pytest.mark.self_hosted)
 BACKENDS = [pytest.param(lambda: MockMotionBackend(_WORLD), id="mock"), ROBOPLAN, DRAKE]
+# DrakeWorld cannot attach an obstacle to a link.
+BACKENDS_THAT_CARRY = [param for param in BACKENDS if param.id != "drake"]
 BACKENDS_WITHOUT_CARTESIAN = [
     pytest.param(_mock_without_cartesian, id="mock-no-cartesian"),
     DRAKE,
@@ -205,6 +209,38 @@ def test_obstacles_are_kept_one_per_name(backend: MotionBackend) -> None:
 
     assert backend.remove_obstacle("box")
     assert not backend.remove_obstacle("box")
+
+
+def test_obstacle_pose_is_where_it_was_put(backend: MotionBackend) -> None:
+    backend.add_obstacle(_box("box", 2.0))
+
+    pose = backend.get_obstacle_pose("box")
+    assert pose is not None
+    assert pose.position.x == pytest.approx(2.0)
+    assert backend.get_obstacle_pose("missing") is None
+    assert not backend.attach_obstacle("missing", _TIP)
+
+
+@pytest.mark.parametrize("backend", BACKENDS_THAT_CARRY, indirect=True)
+def test_carried_obstacle_moves_with_its_link(backend: MotionBackend) -> None:
+    backend.add_obstacle(_box("box", 2.5))
+    in_tip = np.linalg.inv(pose_to_matrix(backend.get_link_pose(_TIP))) @ pose_to_matrix(
+        _box("box", 2.5).pose
+    )
+
+    with pytest.raises(ValueError):
+        backend.attach_obstacle("box", "no_such_link")
+    assert backend.attach_obstacle("box", _TIP)
+    assert not backend.attach_obstacle("box", _TIP)
+    assert not backend.replace_obstacle(_box("box", 3.0))
+    backend.set_joint_state(_state(0.4, 0.6))
+
+    pose = backend.get_obstacle_pose("box")
+    assert pose is not None
+    expected = pose_to_matrix(backend.get_link_pose(_TIP)) @ in_tip
+    assert pose_to_matrix(pose) == pytest.approx(expected, abs=1e-6)
+    assert backend.remove_obstacle("box")
+    assert backend.get_obstacle_pose("box") is None
 
 
 def test_refused_obstacle_raises_and_keeps_the_scene(backend: MotionBackend) -> None:

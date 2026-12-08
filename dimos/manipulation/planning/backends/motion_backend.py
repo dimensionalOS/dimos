@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from dimos.manipulation.planning.groups.models import PlanningGroupSelection
@@ -84,6 +84,23 @@ class MotionBackend(Protocol):
     @abstractmethod
     def clear_obstacles(self) -> None:
         """Remove every obstacle."""
+
+    @abstractmethod
+    def attach_obstacle(self, name: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        """Carry the named obstacle on a robot link from where it is now.
+
+        It then moves with the link and may touch touch_links. False, changing
+        nothing, if there is none, it is already carried, or this backend cannot
+        carry obstacles. A carried obstacle cannot be replaced.
+
+        Raises:
+            ValueError: A backend that can carry obstacles was given link or
+                touch_links the robot does not have.
+        """
+
+    @abstractmethod
+    def get_obstacle_pose(self, name: str) -> PoseStamped | None:
+        """Find where the named obstacle is now; a carried one follows its link. None if there is none."""
 
     @abstractmethod
     def get_link_pose(self, link_name: str, joint_state: JointState | None = None) -> PoseStamped:
