@@ -186,7 +186,7 @@ def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factor
     coordinator.task_invoke.assert_called_once_with("openyam_gripper", "get_normalized", {})
 
 
-def test_planning_groups_list_the_links_past_the_last_joint_as_the_hand(module_factory) -> None:
+def test_attach_at_a_group_tip_allows_that_groups_hand(module_factory) -> None:
     from dimos.manipulation.planning.spec.validation import prepare_robot_model
     from dimos.robot.manipulators.xarm.config import make_xarm7_model_config
 
@@ -195,10 +195,16 @@ def test_planning_groups_list_the_links_past_the_last_joint_as_the_hand(module_f
     _set_groups(module, model)
     module._world_monitor.get_prepared_model.return_value = prepare_robot_model(model)
 
-    hand = module.list_planning_groups()[0].hand_links
+    module.attach_obstacle("held", "link_tcp")
+    module.attach_obstacle("held", "link7")
+    module.attach_obstacle("held", "link_tcp", [])
 
+    hand, not_a_tip, explicit = (
+        call.args[2] for call in module._world_monitor.attach_obstacle.call_args_list
+    )
     assert {"link_tcp", "left_finger", "right_finger"} <= set(hand)
     assert not {"link7", "link_base"} & set(hand)
+    assert not_a_tip == [] and explicit == []
 
 
 def test_multiple_grippers_route_commands_and_feedback_by_group(module_factory) -> None:

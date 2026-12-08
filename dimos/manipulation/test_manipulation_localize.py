@@ -523,7 +523,7 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
     localizer._riding = mocker.Mock()
     localizer._obstacles = mocker.Mock()
     localizer._obstacles.list_planning_groups.return_value = (
-        SimpleNamespace(tip_frame="link_tcp", has_gripper=True, hand_links=("finger", "link_tcp")),
+        SimpleNamespace(tip_frame="link_tcp", has_gripper=True),
     )
     localizer._obstacles.add_obstacle.return_value = HELD
     localizer._obstacles.attach_obstacle.return_value = True
@@ -549,9 +549,7 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
     assert (name, shape) == (HELD, "box")
     assert box_pose.position.z == pytest.approx(0.145)
     assert box_size == pytest.approx([0.04, 0.04, 0.03])
-    localizer._obstacles.attach_obstacle.assert_called_once_with(
-        HELD, "link_tcp", ["finger", "link_tcp"]
-    )
+    localizer._obstacles.attach_obstacle.assert_called_once_with(HELD, "link_tcp")
     # The tip as it is now, not at the last image's time.
     localizer.rig.tf.get.assert_called_once_with("world", "link_tcp")
     name, pose, size, frame = localizer._riding.ride_box.call_args.args
@@ -574,7 +572,7 @@ def test_an_object_the_planner_cannot_attach_is_not_left_as_a_static_box(localiz
     localizer._riding = mocker.Mock()
     localizer._obstacles = mocker.Mock()
     localizer._obstacles.list_planning_groups.return_value = (
-        SimpleNamespace(tip_frame="link_tcp", has_gripper=True, hand_links=()),
+        SimpleNamespace(tip_frame="link_tcp", has_gripper=True),
     )
     localizer._obstacles.add_obstacle.return_value = HELD
     localizer._obstacles.attach_obstacle.return_value = False

@@ -1100,22 +1100,23 @@ class ManipulationModule(Module):
                 base_frame=group.base_link,
                 tip_frame=group.tip_link,
                 has_gripper=self._group_gripper_task(group) is not None,
-                hand_links=self._group_hand_links(group),
             )
             for group in self._world_monitor.planning_groups.list()
         )
 
-    def _group_hand_links(self, group: PlanningGroup) -> tuple[str, ...]:
-        """The links past a group's last joint, e.g. the gripper's and the tool tip."""
+    def _hand_links(self, tip: str) -> list[str]:
+        """The links past the last joint of the group with this tip: its hand."""
         assert self._world_monitor is not None
         joints = self._world_monitor.get_prepared_model().description.joints
-        last = next((j for j in joints if j.name == group.joint_names[-1]), None)
-        if last is None:
-            return ()
-        links = [last.child_link]
-        for parent in links:
-            links += [j.child_link for j in joints if j.parent_link == parent]
-        return tuple(links[1:])
+        for group in self._world_monitor.planning_groups.list():
+            last = next((j for j in joints if j.name == group.joint_names[-1]), None)
+            if group.tip_link != tip or last is None:
+                continue
+            links = [last.child_link]
+            for parent in links:
+                links += [j.child_link for j in joints if j.parent_link == parent]
+            return links[1:]
+        return []
 
     def _group_joint_presets(self, group: PlanningGroup) -> dict[str, JointState]:
         config = self.config.model
@@ -1482,10 +1483,15 @@ class ManipulationModule(Module):
     def attach_obstacle(
         self, obstacle_id: str, link: str, touch_links: list[str] | None = None
     ) -> bool:
-        """Carry an obstacle on a robot link. Attach only after lifting it clear."""
+        """Carry an obstacle on a robot link. Attach only after lifting it clear.
+
+        Without ``touch_links``, a group's tip link allows that group's hand.
+        """
         if self._world_monitor is None:
             return False
-        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])
+        if touch_links is None:
+            touch_links = self._hand_links(link)
+        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links)
 
     @rpc
     def remove_obstacle(self, obstacle_id: str) -> bool:

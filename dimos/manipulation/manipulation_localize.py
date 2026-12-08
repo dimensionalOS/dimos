@@ -416,13 +416,13 @@ class ManipulationLocalize(PerceptionLocalize):
             )
         hit = self._resolve(target)
         tips = [
-            (group.tip_frame, list(group.hand_links))
+            group.tip_frame
             for group in self._obstacles.list_planning_groups()
             if group.has_gripper and group.tip_frame is not None
         ]
         if len(tips) != 1:
             return f"hold_object needs exactly one arm with a gripper, not {len(tips)}"
-        tip, hand_links = tips[0]
+        tip = tips[0]
         # The tip as it is now, closed on the object; the last image may predate the approach.
         transform = self.rig.tf.get(self.rig.world_frame, tip)
         if transform is None:
@@ -437,11 +437,11 @@ class ManipulationLocalize(PerceptionLocalize):
         )
         self._box_filter.set_box(TARGET, Pose(position=Vector3(*center)), Vector3(*size))
         self._riding.ride_box(HELD, pose, Vector3(*size), tip)
-        carried = self._carry(hit, tip, hand_links)
+        carried = self._carry(hit, tip)
         self.forget(hit.instance_id)
         return f"holding object {hit.instance_id}: it rides on {tip}, out of the map; {carried}"
 
-    def _carry(self, hit: Localization, tip: str, hand_links: list[str]) -> str:
+    def _carry(self, hit: Localization, tip: str) -> str:
         """Put the held object into the planner as a box on the tool tip; what came of it."""
         assert self._obstacles is not None
         self._drop_carried()
@@ -451,7 +451,7 @@ class ManipulationLocalize(PerceptionLocalize):
         name = ""
         try:
             name = self._obstacles.add_obstacle(HELD, Pose(position=Vector3(*center)), "box", size)
-            if name and self._obstacles.attach_obstacle(name, tip, hand_links):
+            if name and self._obstacles.attach_obstacle(name, tip):
                 self._carried = name
                 return "the planner keeps it clear of obstacles"
         except (ValueError, RuntimeError) as error:
