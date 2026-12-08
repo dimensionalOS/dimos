@@ -26,7 +26,9 @@ use crate::config::Config;
 use crate::driver::{Command, Driver, Reading, Sink};
 use crate::lcm_msgs::sensor_msgs::JointState;
 use crate::lcm_msgs::std_msgs::{Bool, Header, Time};
-use dimos_module::{Frames, Output};
+use dimos_module::{Frames, Output, Tf};
+
+use crate::estimate::TfAngles;
 
 /// The USD frame every joint name is put beside.
 const BASE_ROLE: &str = "link_base";
@@ -108,14 +110,21 @@ impl State {
         &mut self,
         config: &Config,
         frames: &Frames,
+        tf: &Tf,
         dof: usize,
         joint_state: Output<JointState>,
     ) {
         let joints = Joints::new(&frames[BASE_ROLE], dof);
         let connecting = config.clone();
+        let tf = tf.clone();
         let driver = tokio::task::spawn_blocking(move || {
             let arm = Arm::connect(&connecting.ip, connecting.timeouts())?;
-            Driver::connect(connecting, dof, arm)
+            let estimate = Box::new(TfAngles::new(
+                tf,
+                connecting.tf_joints.clone(),
+                connecting.stale_after_s(),
+            ));
+            Driver::connect(connecting, dof, arm, estimate)
         })
         .await
         .expect("the connect task panicked");
@@ -247,13 +256,17 @@ macro_rules! xarm_module {
             #[frames]
             frames: Frames,
 
+            // Where JointEstimator says the joints are, which joint targets go by.
+            #[tf]
+            tf: Tf,
+
             state: State,
         }
 
         impl $name {
             async fn start(&mut self) {
                 self.state
-                    .start(&self.config, &self.frames, $dof, self.joint_state.clone())
+                    .start(&self.config, &self.frames, &self.tf, $dof, self.joint_state.clone())
                     .await;
             }
 

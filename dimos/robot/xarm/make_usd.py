@@ -167,8 +167,23 @@ def make_usd(arm: XArmType, out_dir: Path) -> Path:
             raise ValueError(
                 f"{joint.name} has no limits; make_usd reads the URDF with limited:=true"
             )
+        # A joint that follows another (a gripper's fingers) as PhysX's mimic joint: it sits where position + gearing * leader + offset = 0.
+        mimic = (
+            [
+                f"        rel physxMimicJoint:rot{token}:referenceJoint = </{ROOT}/{joint.mimic[0]}>",
+                f"        float physxMimicJoint:rot{token}:gearing = {-joint.mimic[1]:.9g}",
+                f"        float physxMimicJoint:rot{token}:offset = {-joint.mimic[2] + 0.0:.9g}",
+            ]
+            if joint.mimic
+            else []
+        )
+        schemas = (
+            f' (\n        prepend apiSchemas = ["PhysxMimicJointAPI:rot{token}"]\n    )'
+            if joint.mimic
+            else ""
+        )
         lines += [
-            f'    def PhysicsRevoluteJoint "{joint.name}"',
+            f'    def PhysicsRevoluteJoint "{joint.name}"{schemas}',
             "    {",
             f'        uniform token physics:axis = "{token}"',
             body,
@@ -181,6 +196,7 @@ def make_usd(arm: XArmType, out_dir: Path) -> Path:
                 if joint.velocity
                 else []
             ),
+            *mimic,
             "    }",
         ]
     lines.append("}")

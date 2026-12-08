@@ -465,7 +465,9 @@ def Xform "xarm"
         float physxJoint:maxJointVelocity = 114.59156
     }
 
-    def PhysicsRevoluteJoint "left_finger_joint"
+    def PhysicsRevoluteJoint "left_finger_joint" (
+        prepend apiSchemas = ["PhysxMimicJointAPI:rotX"]
+    )
     {
         uniform token physics:axis = "X"
         rel physics:body0 = </xarm/left_outer_knuckle>
@@ -476,9 +478,14 @@ def Xform "xarm"
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
+        float physxMimicJoint:rotX:gearing = -1
+        float physxMimicJoint:rotX:offset = -0
+        rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
-    def PhysicsRevoluteJoint "left_inner_knuckle_joint"
+    def PhysicsRevoluteJoint "left_inner_knuckle_joint" (
+        prepend apiSchemas = ["PhysxMimicJointAPI:rotX"]
+    )
     {
         uniform token physics:axis = "X"
         rel physics:body0 = </xarm/xarm_gripper_base_link>
@@ -489,9 +496,14 @@ def Xform "xarm"
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
+        float physxMimicJoint:rotX:gearing = -1
+        float physxMimicJoint:rotX:offset = -0
+        rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
-    def PhysicsRevoluteJoint "right_outer_knuckle_joint"
+    def PhysicsRevoluteJoint "right_outer_knuckle_joint" (
+        prepend apiSchemas = ["PhysxMimicJointAPI:rotX"]
+    )
     {
         uniform token physics:axis = "X"
         rel physics:body0 = </xarm/xarm_gripper_base_link>
@@ -502,9 +514,14 @@ def Xform "xarm"
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
+        float physxMimicJoint:rotX:gearing = -1
+        float physxMimicJoint:rotX:offset = -0
+        rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
-    def PhysicsRevoluteJoint "right_finger_joint"
+    def PhysicsRevoluteJoint "right_finger_joint" (
+        prepend apiSchemas = ["PhysxMimicJointAPI:rotX"]
+    )
     {
         uniform token physics:axis = "X"
         rel physics:body0 = </xarm/right_outer_knuckle>
@@ -515,9 +532,14 @@ def Xform "xarm"
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
+        float physxMimicJoint:rotX:gearing = -1
+        float physxMimicJoint:rotX:offset = -0
+        rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
-    def PhysicsRevoluteJoint "right_inner_knuckle_joint"
+    def PhysicsRevoluteJoint "right_inner_knuckle_joint" (
+        prepend apiSchemas = ["PhysxMimicJointAPI:rotX"]
+    )
     {
         uniform token physics:axis = "X"
         rel physics:body0 = </xarm/xarm_gripper_base_link>
@@ -528,6 +550,9 @@ def Xform "xarm"
         float physics:lowerLimit = 0
         float physics:upperLimit = 48.701412
         float physxJoint:maxJointVelocity = 114.59156
+        float physxMimicJoint:rotX:gearing = -1
+        float physxMimicJoint:rotX:offset = -0
+        rel physxMimicJoint:rotX:referenceJoint = </xarm/drive_joint>
     }
 
     def PhysicsFixedJoint "joint_tcp"

@@ -21,6 +21,7 @@ use crate::arm::{
     Arm, ArmError, JointStates, MODE_SERVO, MODE_VELOCITY, STATE_READY, STATE_STOPPED,
 };
 use crate::config::Config;
+use crate::estimate::Estimate;
 
 /// The xArm Gripper counts 850 open to 0 closed.
 const GRIPPER_OPEN_PULSES: f64 = 850.0;
@@ -97,11 +98,20 @@ pub struct Driver {
     /// The latest measured joint positions (rad), and when.
     measured: Vec<f64>,
     measured_at: Instant,
+    /// Where the joints are by tf, which commands go by while it flows.
+    estimate: Box<dyn Estimate>,
+    /// Set while tf isn't flowing and commands go by the encoders; logged once each way.
+    on_encoders: bool,
 }
 
 impl Driver {
     /// Connect, check it is an xArm with `dof` joints on new enough firmware, and enable it.
-    pub fn connect(config: Config, dof: usize, arm: Arm) -> Result<Driver, ArmError> {
+    pub fn connect(
+        config: Config,
+        dof: usize,
+        arm: Arm,
+        estimate: Box<dyn Estimate>,
+    ) -> Result<Driver, ArmError> {
         let mut driver = Driver {
             arm,
             config,
@@ -113,6 +123,8 @@ impl Driver {
             gripper_sent: None,
             measured: Vec::new(),
             measured_at: Instant::now(),
+            estimate,
+            on_encoders: false,
         };
         let version = driver.arm.version()?;
         if version.axis as usize != dof
@@ -328,21 +340,15 @@ impl Driver {
 
     fn position(&mut self, targets: &[Option<f64>], gripper: Option<f64>) -> Result<(), ArmError> {
         if targets.iter().any(Option::is_some) {
-            let age = self.measured_at.elapsed().as_secs_f64();
-            let max_age = f64::from(self.config.stale_after_readings) / self.config.read_hz;
-            if age > max_age {
-                return Err(ArmError::Refused(format!(
-                    "the joints were last read {age:.2} s ago; joint targets need a reading at most {max_age} s old"
-                )));
-            }
+            let current = self.current()?;
             // A joint left out stays where it is.
             let angles: Vec<f64> = targets
                 .iter()
-                .zip(&self.measured)
+                .zip(&current)
                 .map(|(target, now)| target.unwrap_or(*now))
                 .collect();
             let reach = self.config.jump_limit_s * self.config.max_joint_speed;
-            for (i, (target, now)) in angles.iter().zip(&self.measured).enumerate() {
+            for (i, (target, now)) in angles.iter().zip(&current).enumerate() {
                 if (target - now).abs() > reach {
                     return Err(ArmError::Refused(format!(
                         "joint{} told {target:.3} rad, {:.3} rad from where it is; at most {reach:.3} rad away \
@@ -363,6 +369,29 @@ impl Driver {
             }
         }
         Ok(())
+    }
+
+    /// Where the arm joints are now: by tf while it flows, else (with a warning) by the latest encoder reading, if recent enough.
+    fn current(&mut self) -> Result<Vec<f64>, ArmError> {
+        if let Some(angles) = self.estimate.angles() {
+            if self.on_encoders {
+                tracing::info!("tf is flowing again; joint targets go by it");
+                self.on_encoders = false;
+            }
+            return Ok(angles);
+        }
+        if !self.on_encoders {
+            tracing::warn!("tf isn't flowing (no joint edge newer than stale_after_readings); joint targets go by the encoders");
+            self.on_encoders = true;
+        }
+        let age = self.measured_at.elapsed().as_secs_f64();
+        let max_age = self.config.stale_after_s();
+        if age > max_age {
+            return Err(ArmError::Refused(format!(
+                "the joints were last read {age:.2} s ago; joint targets need a reading at most {max_age} s old"
+            )));
+        }
+        Ok(self.measured.clone())
     }
 
     fn velocity(&mut self, speeds: &[Option<f64>]) -> Result<(), ArmError> {

@@ -19,6 +19,7 @@ use std::time::Duration;
 use dimos_module::native_config;
 
 use crate::arm::Timeouts;
+use crate::estimate::TfJoint;
 
 #[native_config]
 #[derive(Clone)]
@@ -42,6 +43,8 @@ pub struct Config {
     /// Joint targets are refused once this many readings in a row are missed.
     #[validate(range(min = 1))]
     pub stale_after_readings: u32,
+    /// Each arm joint's tf edge and placement, in the arm's order, to read where the joints are back from tf.
+    pub tf_joints: Vec<TfJoint>,
     /// The gripper's drive_joint angle when closed (rad), from the USD's joint limit.
     #[validate(range(exclusive_min = 0.0))]
     pub gripper_closed_rad: f64,
@@ -63,5 +66,10 @@ impl Config {
             reply: Duration::from_secs_f64(self.reply_timeout_s),
             enable: Duration::from_secs_f64(self.enable_timeout_s),
         }
+    }
+
+    /// How old a reading (or a joint's newest tf edge) may be before it goes stale.
+    pub fn stale_after_s(&self) -> f64 {
+        f64::from(self.stale_after_readings) / self.read_hz
     }
 }

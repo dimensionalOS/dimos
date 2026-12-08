@@ -25,5 +25,6 @@ dimos_module::messages!(
 pub mod arm;
 pub mod config;
 pub mod driver;
+pub mod estimate;
 pub mod module;
 pub mod protocol;

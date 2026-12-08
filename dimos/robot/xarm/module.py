@@ -19,13 +19,21 @@ from __future__ import annotations
 from functools import cache
 import math
 from pathlib import Path
+import re
+from typing import Any
 
 from pydantic import Field, model_validator
+from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
+from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
-from dimos.hardware.hardware_module import HardwareModuleConfig, native_hardware_module
+from dimos.hardware.hardware_module import (
+    HardwareModuleConfig,
+    hardware_frame_ids,
+    native_hardware_module,
+)
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.robot.assets.model import UsdModel
@@ -62,6 +70,8 @@ class XArmConfig(NativeModuleConfig, HardwareModuleConfig):
     jump_limit_s: float = 0.1
     # The arm joints' top speed (rad/s); None reads the slowest arm joint's limit from the USD. Lower it to tighten the jump check.
     max_joint_speed: float | None = None
+    # Each arm joint's tf edge and placement from the USD, which start() fills in once the namespace is known.
+    tf_joints: list[dict[str, Any]] = []
     # How long the arm keeps a joint speed without a newer one before it stops by itself.
     velocity_hold_s: float = 0.2
 
@@ -107,10 +117,38 @@ class XArm7Config(XArmConfig):
 
 
 class _XArm(NativeModule):
+    config: XArmConfig
+
     position_command: In[JointState]
     velocity_command: In[JointState]
     clear_errors: In[Bool]
     joint_state: Out[JointState]
+
+    @rpc
+    def start(self) -> None:
+        # Its frame ids follow its namespace, known only once deployed.
+        self.config.tf_joints = _tf_joints(
+            self.config.usd,
+            hardware_frame_ids(self.config.usd, self.config.tf_frames_local, self.namespace),
+        )
+        super().start()
+
+
+def _tf_joints(usd: UsdModel, frame_ids: dict[str, str]) -> list[dict[str, Any]]:
+    """Each arm joint (joint1, joint2, ...) in order: its tf edge and its placement, to read its angle back from tf."""
+    arm = sorted(
+        (j for j in usd.joints if re.fullmatch(r"joint\d+", j.name)), key=lambda j: int(j.name[5:])
+    )
+    return [
+        {
+            "parent": frame_ids[j.parent_link],
+            "child": frame_ids[j.child_link],
+            "xyz": list(j.origin_xyz),
+            "quat": Rotation.from_euler("xyz", j.origin_rpy).as_quat().tolist(),
+            "axis": list(j.axis),
+        }
+        for j in arm
+    ]
 
 
 @native_hardware_module

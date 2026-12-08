@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use dimos_xarm::arm::Arm;
 use dimos_xarm::config::Config;
 use dimos_xarm::driver::{gripper_rad, Command, Driver, Reading, Sink};
+use dimos_xarm::estimate::Encoders;
 use dimos_xarm::protocol::{self, reg};
 
 #[derive(Debug, Default)]
@@ -203,6 +204,7 @@ fn config() -> Config {
         "reply_timeout_s": NEVER_S,
         "enable_timeout_s": NEVER_S,
         "gripper_closed_rad": 0.85,
+        "tf_joints": [],
         "read_hz": 200.0,
         "gripper_read_hz": 100.0,
         "stale_after_readings": u32::MAX,
@@ -217,7 +219,8 @@ fn connect(arm: &Arc<Mutex<FakeArm>>, dof: usize) -> Result<(Driver, FakeControl
     let controller = serve(arm.clone());
     let client =
         Arm::connect_addr(controller.addr, config().timeouts()).map_err(|e| e.to_string())?;
-    let driver = Driver::connect(config(), dof, client).map_err(|e| e.to_string())?;
+    let driver =
+        Driver::connect(config(), dof, client, Box::new(Encoders)).map_err(|e| e.to_string())?;
     Ok((driver, controller))
 }
 
@@ -374,4 +377,34 @@ fn nan_and_out_of_range_values_are_refused() {
     assert!(driver.command(fast).is_err());
     let arm = arm.lock().unwrap();
     assert!(arm.servo_targets.is_empty() && arm.speeds.is_empty());
+}
+
+/// An estimator that says every joint is at `angles`.
+struct At(Vec<f64>);
+
+impl dimos_xarm::estimate::Estimate for At {
+    fn angles(&mut self) -> Option<Vec<f64>> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn joint_targets_go_by_the_estimate_while_it_flows() {
+    let arm = fake(6);
+    let controller = serve(arm.clone());
+    let client = Arm::connect_addr(controller.addr, config().timeouts()).unwrap();
+    // The encoders read 0; the estimate puts joint1 at 1.0 rad.
+    let estimate = Box::new(At(vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+    let mut driver = Driver::connect(config(), 6, client, estimate).unwrap();
+    let near_estimate = Command::Position {
+        arm: vec![Some(1.1), None, None, None, None, None],
+        gripper: None,
+    };
+    driver.command(near_estimate).unwrap();
+    let near_encoders = Command::Position {
+        arm: vec![Some(0.1), None, None, None, None, None],
+        gripper: None,
+    };
+    assert!(driver.command(near_encoders).is_err());
+    assert_eq!(arm.lock().unwrap().servo_targets.len(), 1);
 }

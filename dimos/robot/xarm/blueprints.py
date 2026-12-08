@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dimos.control.joint_estimator.module import JointEstimator
+from dimos.core.coordination.blueprints import autoconnect
 from dimos.robot.xarm.module import XArm6
 
 # The arm's address comes from the command line: `dimos run xarm6 --xarm6.ip=192.168.1.185`.
-xarm6 = XArm6.blueprint()
+# JointEstimator puts the arm's links on tf from its joint readings; the arm's joint targets go by that tf.
+xarm6 = autoconnect(XArm6.blueprint(), JointEstimator.blueprint())
