@@ -117,8 +117,8 @@ isolated Python modules under `native/python`.
 Both images ship the same data, models and robot descriptions. On x86_64 the
 build installs the `all` and `learning` extras. The ARM build omits the `scene`
 extra because USD has no ARM wheel. Drake-based manipulation planning is also
-unavailable. The ARM lock selects CPU torch 2.6.0 and `open3d-unofficial-arm`.
-Numba uses OpenMP on ARM.
+unavailable. On ARM the lock takes torch from the PyTorch CPU index and Open3D
+from its official aarch64 wheel. Numba uses OpenMP on ARM.
 
 On x86_64 dim_slam uses CUDA 12 from the NVIDIA wheels and the V4L2 camera
 uses software JPEG. On Thor dim_slam uses the Thor cuVSLAM SDK and JetPack's

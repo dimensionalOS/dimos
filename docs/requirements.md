@@ -2,7 +2,7 @@
 
 Install dimOS with the [official installer](/docs/installation/index.md). It provisions Python and system dependencies for the supported installation paths.
 
-Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), and 3.12.
+Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3.12, 3.13 and 3.14.
 
 ## Hardware
 
@@ -12,11 +12,11 @@ Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), a
 | CPU | 8-core Intel / AMD | 12+ cores |
 | RAM | 16 GB | 32 GB+ |
 | Disk | 10 GB SSD | 25 GB+ SSD |
-| OS | Ubuntu 22.04, macOS 14+ | Ubuntu 26.04 for most installs, Ubuntu 24.04 for ROS 2 binary packages |
+| OS | Ubuntu 22.04, macOS 15+ | Ubuntu 26.04 |
 
 > GPU is optional for basic robot control. Required for perception, VLMs, and AI features.
 
-For `ROSTransport`, use Ubuntu 24.04 with ROS 2 Jazzy. Its packaged `rclpy` extension targets CPython 3.12, the version the dimOS installer provisions. On Ubuntu 26.04, ROS 2 Lyrical's `rclpy` targets CPython 3.14, outside the supported dimOS Python range. See the [ROS 2 guidance on Python binary compatibility](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst).
+For `ROSTransport`, use Ubuntu 26.04 with ROS 2 Lyrical. Its packaged `rclpy` extension targets CPython 3.14, the version the dimOS installer provisions. On Ubuntu 24.04, ROS 2 Jazzy's `rclpy` targets CPython 3.12, so create the environment with that version there (`uv venv --python 3.12`). See the [ROS 2 guidance on Python binary compatibility](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst).
 
 ## Tested Configurations
 
@@ -31,7 +31,7 @@ For `ROSTransport`, use Ubuntu 24.04 with ROS 2 Jazzy. Its packaged `rclpy` exte
 
 ## Dependency Tiers
 
-The macOS 14 minimum follows the current developer dependencies, including ONNX Runtime and Drake. It does not mean that every older dimOS package requires macOS 14. See the [macOS installation guide](/docs/installation/osx.md).
+The macOS 15 minimum follows the current dependencies: Python 3.14 needs Drake 1.47 or newer, which only ships Apple Silicon wheels for macOS 15. See the [macOS installation guide](/docs/installation/osx.md).
 
 Choose extras with the installer's `--extras` option. The default is `all`, adjusted for the platform. For example:
 

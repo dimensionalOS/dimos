@@ -20,7 +20,7 @@ readonly WHEELS="$OUT/wheels"
 readonly PY="$APPDIR/opt/python/bin/python3"
 
 # The patch version is pinned: uv would otherwise take the newest one it knows.
-readonly PYTHON_VERSION="3.12.13"
+readonly PYTHON_VERSION="3.14.10"
 # Packages that the target must have. The library check installs exactly these.
 readonly TARGET_PACKAGES="libglib2.0-0t64 libgl1 libegl1 libxcb1 libx11-6 libxext6 libsm6 libice6 libgomp1 libasound2t64 libusb-1.0-0"
 
@@ -56,7 +56,8 @@ case "$ARCH" in
     readonly MAX_IMAGE_MB=2700
     readonly LDCONFIG_TAG="AArch64"
     readonly RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
-    # The same for a Thor. PortAudio links libjack, Open3D loads libatomic and libgfortran.
+    # The same for a Thor. PortAudio links libjack, Open3D loads libgfortran. libatomic was
+    # for the unofficial Open3D wheel; it stays until an ARM build shows nothing loads it.
     readonly SYSLIBS="libportaudio.so.2 libjack.so.0 libatomic.so.1 libgfortran.so.5"
     readonly SKIP_PACKAGES=""
     ;;
