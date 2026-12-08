@@ -1181,7 +1181,9 @@ jobs:
         # GPU/display-exclusive tests (see the `self_hosted_serial` marker in dimos/conftest.py).
         run: uv run pytest --cov=dimos/ --junitxml=junit-serial.xml -m '${{ matrix.serial-markers }}'
       - name: Run remaining tests in parallel
-        run: uv run pytest --numprocesses=logical --cov=dimos/ --cov-append --junitxml=junit.xml -m '(${{ matrix.markers }}) and not (${{ matrix.serial-markers }})'
+        # No worker replacement: in pytest-xdist 3.8.0 a replaced worker hangs
+        # --dist=loadfile until the job timeout (fixed upstream, unreleased).
+        run: uv run pytest --numprocesses=logical --max-worker-restart=0 --cov=dimos/ --cov-append --junitxml=junit.xml -m '(${{ matrix.markers }}) and not (${{ matrix.serial-markers }})'
       - name: Re-run the failing tests with maximum verbosity
         if: failure()
         env:
