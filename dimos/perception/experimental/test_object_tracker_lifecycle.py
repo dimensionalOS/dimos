@@ -17,12 +17,15 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import threading
 from unittest.mock import MagicMock
 
+import cv2
 import numpy as np
+from numpy.typing import NDArray
 import pytest
 from pytest_mock import MockerFixture
 
 from dimos.msgs.vision_msgs.Detection2DArray import Detection2DArray
 from dimos.perception.experimental.object_tracker import ObjectTracking
+from dimos.perception.experimental.object_tracker_2d import ObjectTracker2D
 from dimos.protocol.rpc.spec import RPCSpec
 
 pytestmark = pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
@@ -32,20 +35,21 @@ class MockRPC(MagicMock, RPCSpec):
     """A mock that satisfies the module config's RPC transport type check."""
 
 
-@pytest.fixture
-def tracker_module() -> Iterator[ObjectTracking]:
-    module = ObjectTracking(rpc_transport=MockRPC)
+@pytest.fixture(params=[ObjectTracker2D, ObjectTracking])
+def tracker_module(request: pytest.FixtureRequest) -> Iterator[ObjectTracker2D | ObjectTracking]:
+    module = request.param(rpc_transport=MockRPC)
     module._latest_rgb_frame = np.random.default_rng(0).integers(
         0, 256, (96, 96, 3), dtype=np.uint8
     )
-    module._latest_depth_frame = np.ones((96, 96), dtype=np.float32)
+    if isinstance(module, ObjectTracking):
+        module._latest_depth_frame = np.ones((96, 96), dtype=np.float32)
     yield module
     module.stop()
 
 
 @pytest.fixture
 def paused_worker(
-    tracker_module: ObjectTracking, mocker: MockerFixture
+    tracker_module: ObjectTracker2D | ObjectTracking, mocker: MockerFixture
 ) -> Iterator[tuple[threading.Thread, threading.Event]]:
     entered = threading.Event()
     release = threading.Event()
@@ -54,9 +58,19 @@ def paused_worker(
         entered.set()
         assert release.wait(timeout=10), "Worker was never released"
 
-    # The tracker updates RGB directly, so pause while obtaining the frame.
-    frame_lock = mocker.patch.object(tracker_module, "_frame_lock")
-    frame_lock.__enter__.side_effect = pause_frame
+    if isinstance(tracker_module, ObjectTracker2D):
+        cvt_color = cv2.cvtColor
+
+        def paused_conversion(frame: NDArray[np.uint8], code: int) -> NDArray[np.uint8]:
+            if threading.current_thread() is tracker_module.tracking_thread:
+                pause_frame()
+            return cvt_color(frame, code)
+
+        mocker.patch.object(cv2, "cvtColor", side_effect=paused_conversion)
+    else:
+        # This tracker updates RGB directly, so pause while obtaining the frame.
+        frame_lock = mocker.patch.object(tracker_module, "_frame_lock")
+        frame_lock.__enter__.side_effect = pause_frame
 
     worker = None
     try:
@@ -74,7 +88,7 @@ def paused_worker(
 
 @pytest.mark.parametrize("stop_method, expected", [("stop_track", True), ("stop", None)])
 def test_stop_waits_for_inflight_frame_before_clearing_state(
-    tracker_module: ObjectTracking,
+    tracker_module: ObjectTracker2D | ObjectTracking,
     paused_worker: tuple[threading.Thread, threading.Event],
     mocker: MockerFixture,
     stop_method: str,
@@ -100,7 +114,7 @@ def test_stop_waits_for_inflight_frame_before_clearing_state(
 
 
 def test_stop_from_worker_defers_reset_until_external_join(
-    tracker_module: ObjectTracking, mocker: MockerFixture
+    tracker_module: ObjectTracker2D | ObjectTracking, mocker: MockerFixture
 ) -> None:
     stop_requested = threading.Event()
     results = []
@@ -130,7 +144,7 @@ def test_stop_from_worker_defers_reset_until_external_join(
     [("stop_track", (), False), ("track", ([16, 16, 48, 48],), {"status": "stop_timeout"})],
 )
 def test_worker_lifecycle_callback_does_not_deadlock_external_stop(
-    tracker_module: ObjectTracking,
+    tracker_module: ObjectTracker2D | ObjectTracking,
     paused_worker: tuple[threading.Thread, threading.Event],
     mocker: MockerFixture,
     callback_method: str,
@@ -160,7 +174,7 @@ def test_worker_lifecycle_callback_does_not_deadlock_external_stop(
 
 
 def test_stop_without_worker_is_repeatable(
-    tracker_module: ObjectTracking,
+    tracker_module: ObjectTracker2D | ObjectTracking,
 ) -> None:
     assert tracker_module.stop_track() is True
     assert tracker_module.stop_track() is True
@@ -168,7 +182,7 @@ def test_stop_without_worker_is_repeatable(
 
 
 def test_stop_timeout_retains_state_until_worker_can_be_joined(
-    tracker_module: ObjectTracking,
+    tracker_module: ObjectTracker2D | ObjectTracking,
     paused_worker: tuple[threading.Thread, threading.Event],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -195,7 +209,7 @@ def test_stop_timeout_retains_state_until_worker_can_be_joined(
 
 
 def test_track_preserves_worker_retained_after_stop_timeout(
-    tracker_module: ObjectTracking,
+    tracker_module: ObjectTracker2D | ObjectTracking,
     paused_worker: tuple[threading.Thread, threading.Event],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -221,7 +235,7 @@ def test_track_preserves_worker_retained_after_stop_timeout(
 
 @pytest.fixture
 def paused_stop(
-    tracker_module: ObjectTracking,
+    tracker_module: ObjectTracker2D | ObjectTracking,
     paused_worker: tuple[threading.Thread, threading.Event],
     mocker: MockerFixture,
 ) -> Iterator[tuple[ThreadPoolExecutor, Future[bool], threading.Event]]:
@@ -249,7 +263,7 @@ def paused_stop(
 
 @pytest.mark.parametrize("stop_again", [False, True])
 def test_restart_waits_for_inflight_stop_to_finish(
-    tracker_module: ObjectTracking,
+    tracker_module: ObjectTracker2D | ObjectTracking,
     paused_stop: tuple[ThreadPoolExecutor, Future[bool], threading.Event],
     stop_again: bool,
 ) -> None:

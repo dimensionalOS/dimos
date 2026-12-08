@@ -157,6 +157,7 @@ modules:
   mujoco-sim-module: {abilities: [simulation]}
   navigation-skill-container: {abilities: [navigation]}
   object-db-module: {abilities: [object-detection]}
+  object-tracker2-d: {abilities: [object-tracking]}
   object-tracking: {abilities: [object-tracking]}
   osm-skill: {abilities: [outdoor-navigation]}
   patrolling-module: {abilities: [patrolling]}
