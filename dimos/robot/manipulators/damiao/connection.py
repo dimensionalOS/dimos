@@ -191,6 +191,9 @@ class DamiaoConnection(ConnectionModule):
     def can_ports(self) -> list[str]:
         """Return one explicitly configured CAN selector per robot bus, in order."""
 
+    def _make_arm(self, ports: list[str]) -> DamiaoArm:
+        return DamiaoArm(self.robot, ports, teach=self.config.teach)
+
     def connect(self) -> None:
         """Validate the deployed model and topology, open the buses and read the calibrations."""
         assert self.config.model is not None
@@ -202,7 +205,7 @@ class DamiaoConnection(ConnectionModule):
             raise ValueError("CAN selectors must cover exactly the robot buses")
         if len(set(ports)) != len(ports):
             raise ValueError("CAN selectors must be distinct")
-        arm = DamiaoArm(self.robot, ports, teach=self.config.teach)
+        arm = self._make_arm(ports)
         arm.connect()
         self._arm = arm
         self._read_state()

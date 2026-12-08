@@ -1005,7 +1005,7 @@ class ManipulationModule(Module):
         dy: float = 0.0,
         dz: float = 0.0,
         planning_group: PlanningGroupID | None = None,
-        check_collision: bool = False,
+        check_collision: bool = True,
         speed_scale: float | None = None,
         blocking: bool = True,
         timeout: float | None = None,
@@ -1483,6 +1483,15 @@ class ManipulationModule(Module):
             name,
             PoseStamped(position=pose.position, orientation=pose.orientation),
         )
+
+    @rpc
+    def attach_obstacle(
+        self, obstacle_id: str, link: str, touch_links: list[str] | None = None
+    ) -> bool:
+        """Carry an obstacle on a robot link. Attach only after lifting it clear."""
+        if self._world_monitor is None:
+            return False
+        return self._world_monitor.attach_obstacle(obstacle_id, link, touch_links or [])
 
     @rpc
     def remove_obstacle(self, obstacle_id: str) -> bool:
