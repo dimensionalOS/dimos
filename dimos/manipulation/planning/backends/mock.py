@@ -21,7 +21,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from dimos.manipulation.planning.backends.motion_backend import MotionBackend
+from dimos.manipulation.planning.backends.motion_backend import MotionBackend, find_wrong_frame
 from dimos.manipulation.planning.groups.models import PlanningGroupSelection
 from dimos.manipulation.planning.groups.utils import filter_joint_state_to_selected_joints
 from dimos.manipulation.planning.planners.config import CartesianPathConfig
@@ -44,7 +44,6 @@ from dimos.utils.transform_utils import pose_to_matrix
 # world origin.
 _ROBOT_RADIUS = 0.5
 _TRAJECTORY_STEPS = 10
-_MIN_DURATION = 0.01  # seconds
 
 
 class MockMotionBackend(MotionBackend):
@@ -57,9 +56,13 @@ class MockMotionBackend(MotionBackend):
             and collision-checked IK fail while it reports a collision.
         link_poses: Pose to report per link name; other model links are at the origin.
         supports_cartesian: False makes Cartesian plans come back UNSUPPORTED.
+
+    Args:
+        world_frame: Frame that link poses carry and pose targets must be in.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, world_frame: str) -> None:
+        self.world_frame = world_frame
         self.ik_result: IKResult | None = None
         self.collision_free: bool | None = None
         self.link_poses: dict[str, PoseStamped] = {}
@@ -106,7 +109,7 @@ class MockMotionBackend(MotionBackend):
             raise KeyError(f"Unknown link: {link_name}")
         if joint_state is None and self.joint_state is None:
             raise ValueError("No joint state has been set")
-        return deepcopy(self.link_poses.get(link_name, PoseStamped(frame_id="world")))
+        return deepcopy(self.link_poses.get(link_name, PoseStamped(frame_id=self.world_frame)))
 
     def is_collision_free(self, joint_state: JointState) -> bool:
         self._require_model()
@@ -122,6 +125,9 @@ class MockMotionBackend(MotionBackend):
         check_collision: bool = True,
     ) -> IKResult:
         self._require_model()
+        wrong_frame = find_wrong_frame(self.world_frame, pose_targets)
+        if wrong_frame is not None:
+            return IKResult(status=IKStatus.NO_SOLUTION, message=wrong_frame)
         if self.ik_result is not None:
             return deepcopy(self.ik_result)
         answer = filter_joint_state_to_selected_joints(seed, selection.joint_names)
@@ -152,17 +158,25 @@ class MockMotionBackend(MotionBackend):
         delta = space.delta(start_q, goal_q)
         # Constant speed: the slowest joint, at its scaled top speed, sets the duration.
         top_speeds = np.asarray(space.velocity_limits) * speed_scale
-        duration = max(float(np.max(np.abs(delta) / top_speeds)), _MIN_DURATION)
-        velocities = (delta / duration).tolist()
+        duration = float(np.max(np.abs(delta) / top_speeds))
         names = list(selection.joint_names)
-        points = [
-            TrajectoryPoint(
-                time_from_start=duration * step / _TRAJECTORY_STEPS,
-                positions=(start_q + delta * step / _TRAJECTORY_STEPS).tolist(),
-                velocities=velocities,
-            )
-            for step in range(_TRAJECTORY_STEPS + 1)
-        ]
+        if duration == 0.0:
+            # Already at the goal: one point, nothing moves.
+            points = [
+                TrajectoryPoint(
+                    time_from_start=0.0, positions=start_q.tolist(), velocities=[0.0] * len(names)
+                )
+            ]
+        else:
+            velocities = (delta / duration).tolist()
+            points = [
+                TrajectoryPoint(
+                    time_from_start=duration * step / _TRAJECTORY_STEPS,
+                    positions=(start_q + delta * step / _TRAJECTORY_STEPS).tolist(),
+                    velocities=velocities,
+                )
+                for step in range(_TRAJECTORY_STEPS + 1)
+            ]
         return GeneratedPlan(
             group_ids=selection.group_ids,
             trajectory=JointTrajectory(points=points, joint_names=names),
@@ -181,6 +195,9 @@ class MockMotionBackend(MotionBackend):
         pose_targets: Mapping[PlanningGroupID, PoseStamped],
         speed_scale: float = 1.0,
     ) -> GeneratedPlan:
+        wrong_frame = find_wrong_frame(self.world_frame, pose_targets)
+        if wrong_frame is not None:
+            return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
         # plan_to_joints reports a collision, as COLLISION_AT_START.
         ik = self.solve_ik(selection, start, pose_targets, check_collision=False)
         if not ik.is_success() or ik.joint_state is None:
@@ -198,6 +215,9 @@ class MockMotionBackend(MotionBackend):
     ) -> GeneratedPlan:
         if not self.supports_cartesian:
             return _failed(selection, PlanningStatus.UNSUPPORTED, "No Cartesian planning")
+        wrong_frame = find_wrong_frame(self.world_frame, targets)
+        if wrong_frame is not None:
+            return _failed(selection, PlanningStatus.INVALID_GOAL, wrong_frame)
         # The mock's IK ignores targets, so the last waypoint resolves to the IK answer.
         return self.plan_to_poses(selection, start, {}, speed_scale)
 
