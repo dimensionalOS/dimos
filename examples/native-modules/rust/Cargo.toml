@@ -24,7 +24,7 @@ name = "tf_broadcaster"
 path = "src/tf_broadcaster.rs"
 
 [dependencies]
-dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "64d4d3364bea1f61e1a24f92fcb44b17c8e22b06" }
+dimos-module = { git = "https://github.com/dimensionalOS/dimos", rev = "abf01775622b2e0e2baf0890dff81419bab85d68" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
