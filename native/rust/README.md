@@ -1,9 +1,10 @@
 # dimOS Rust module SDK
 
-Two crates:
-
 - **`dimos-module`**: runtime. `Module` trait, `Builder`, `Input`/`Output`, `Transport` (`LcmTransport`/`ZenohTransport`), `run_with_transport()`.
 - **`dimos-module-macros`**: `#[derive(Module)]` and `#[native_config]` proc-macros.
+- **`dimos-hardware-loader`**: `HARDWARE_MODULE`, the module trait a Rust hardware module lists (`#[module(traits(dimos_module::tf::TF_MODULE, dimos_hardware_loader::HARDWARE_MODULE))]`): its runtime (static tf and files from the module's USD), and fetching other hardware's USDs over a transport. A hardware module's crate depends on it.
+- **`dimos-usd`**: USD layer work on files only: namespacing, tf frame names, composing hardware USDs.
+- **`usd-body-mask`**: cut or label a robot's body (from its UsdPhysics USD) out of point clouds; depends on no dimos crate.
 
 Message types come from `dimos_module::messages!`, which generates the types a crate names (and everything they include) from `<dir>/<pkg>/<Type>.lcm` at compile time, where `dir` is the repo's `dimos/messages` relative to the crate's `Cargo.toml`. In a Nix build the module's flake lays out the crate and those files as in the repo, so the same path works: one `lcm-<pkg>-<Type>` input per file the crate uses (included types too), pinned to a raw GitHub URL that `bin/relock-shared-flakes` moves when the file changes. Call it once at the crate root; its packages land under `crate::lcm_msgs`, e.g. `crate::lcm_msgs::geometry_msgs`. Types dimos-module's own APIs take (tf, point clouds, stamps) are re-exported from `dimos_module::lcm_msgs`.
 

@@ -23,6 +23,7 @@ import importlib
 from io import BytesIO
 import json
 from pathlib import Path
+import pickle
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +40,7 @@ from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
 from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig
 from dimos.core.stream import IO, In, Out
+from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.core.transport import LCMTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport, rpc_backend, transport_topic
 from dimos.experimental.memory.rust_recorder import RustRecorderConfig
@@ -396,8 +398,8 @@ def test_install_runs_the_shipped_variant_of_a_module(
         assert config.resolve_paths() == (str(exe.parent), str(exe))
 
 
-def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> dict[str, Any]:
-    """The launch line the native subprocess would get, without spawning it."""
+def _offline(monkeypatch, transport: TransportBackend) -> None:
+    """Global config and RPC set so a module can be built and serialized without a network."""
 
     def unexpected_open(*args, **kwargs):
         raise AssertionError("Serializing native configuration must not open a Zenoh session")
@@ -416,7 +418,17 @@ def _launch(monkeypatch, transport: TransportBackend, **config_kwargs: Any) -> d
     monkeypatch.setattr(backend, "start", Mock())
     monkeypatch.setattr(backend, "serve_module_rpc", Mock())
     monkeypatch.setattr(backend, "stop", Mock())
-    module = StubBuildModule(executable=_ECHO, stdin_config=True, **config_kwargs)
+
+
+def _launch(
+    monkeypatch,
+    transport: TransportBackend,
+    module_cls: type[NativeModule] = StubBuildModule,
+    **config_kwargs: Any,
+) -> dict[str, Any]:
+    """The launch line the native subprocess would get, without spawning it."""
+    _offline(monkeypatch, transport)
+    module = module_cls(executable=_ECHO, stdin_config=True, **config_kwargs)
     try:
         return json.loads(module._stdin_blob({}))
     finally:
@@ -427,6 +439,175 @@ def test_the_launch_line_carries_the_session(monkeypatch) -> None:
     session = _launch(monkeypatch, "zenoh")["session"]
     assert session["mode"] == "peer"
     assert session["connect"] == ["tcp/192.0.2.10:7447"]
+
+
+class StubTfConfig(NativeModuleConfig, TfModuleConfig):
+    executable: str = _ECHO
+    some_param: float = 1.5
+
+
+@native_tf_module
+class StubTfModule(NativeModule):
+    config: StubTfConfig
+
+
+def test_a_decorated_module_is_still_found_by_its_name() -> None:
+    """Workers get a module class by pickling it, which looks it up by module and name."""
+    assert pickle.loads(pickle.dumps(StubTfModule)) is StubTfModule
+
+
+def test_a_decorator_refuses_a_config_without_the_fields_it_needs() -> None:
+    class PlainConfig(NativeModuleConfig):
+        executable: str = _ECHO
+
+    class Plain(NativeModule):
+        config: PlainConfig
+
+    with pytest.raises(TypeError, match="TfModuleConfig"):
+        native_tf_module(Plain)
+
+
+def test_a_plain_launch_has_no_traits_and_no_tf_section(monkeypatch) -> None:
+    launch = _launch(monkeypatch, "lcm")
+    assert launch["traits"] == []
+    assert "tf" not in launch
+
+
+def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> None:
+    launch = _launch(
+        monkeypatch,
+        "lcm",
+        StubTfModule,
+        instance_name="go2/odom",
+        tf_frames_local={"body": "base_link"},
+        tf_frames_global={"world": "world"},
+        tf_edges=[("world", "body")],
+    )
+    assert launch["traits"] == ["tf"]
+    assert launch["tf"] == {
+        "frames": {"world": "world", "body": "go2/base_link"},
+        "edges": [["world", "go2/base_link"]],
+        "skip_tf_checks": False,
+    }
+    # The Rust config struct never sees them.
+    assert launch["config"] == {"some_param": 1.5}
+
+
+class _ExitedProcess:
+    """A spawned process that keeps what was written to its stdin and has already exited."""
+
+    pid = 0
+    stdout = None
+    stderr = None
+
+    def __init__(self) -> None:
+        self.written = b""
+        self.stdin = self
+
+    def write(self, data: bytes) -> None:
+        self.written += data
+
+    def close(self) -> None:
+        pass
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
+def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mocker) -> None:
+    _offline(monkeypatch, "lcm")
+    mocker.patch.object(Module, "start")
+    spawned = _ExitedProcess()
+    mocker.patch("dimos.core.native_module.subprocess.Popen", return_value=spawned)
+    module = StubTfModule(
+        executable=_ECHO,
+        stdin_config=False,
+        tf_frames_local={"body": "base_link"},
+        tf_edges=[("world", "body")],
+        tf_frames_global={"world": "world"},
+    )
+    mocker.patch.object(module, "_prepare_native")
+    module._executable = _ECHO
+    try:
+        module.start()
+        launch = json.loads(spawned.written)
+        assert launch["traits"] == ["tf"]
+        assert launch["tf"]["edges"] == [["world", "base_link"]]
+    finally:
+        module.stop()
+
+
+_CAMERA_USD = """#usda 1.0
+(defaultPrim = "camera")
+def Xform "camera" {
+    def Xform "camera_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "optical" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+            double3 xformOp:translate = (0.02, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def PhysicsFixedJoint "optical_joint" {
+        rel physics:body0 = </camera/camera_link>
+        rel physics:body1 = </camera/camera_link/optical>
+        point3f physics:localPos0 = (0.02, 0, 0)
+    }
+}
+"""
+
+
+def test_a_hardware_launch_carries_its_usd(monkeypatch, mocker) -> None:
+    pytest.importorskip("pxr")
+    from dimos.hardware.hardware_module import (
+        HardwareModule,
+        HardwareModuleConfig,
+        native_hardware_module,
+    )
+    from dimos.robot.assets.model import UsdModel
+
+    class CameraConfig(NativeModuleConfig, HardwareModuleConfig):
+        executable: str = _ECHO
+        usd: UsdModel = UsdModel.from_layer(_CAMERA_USD)
+        some_param: float = 1.5
+
+    @native_hardware_module
+    class Camera(NativeModule):
+        config: CameraConfig
+
+    class BackwardsCamera(HardwareModule, NativeModule):
+        config: CameraConfig
+
+    # Any rate but the default proves the module's own rate reaches the launch line.
+    rate = HardwareModuleConfig.model_fields["static_tf_rate_hz"].default * 2
+    launch = _launch(monkeypatch, "lcm", Camera, instance_name="go2/camera", static_tf_rate_hz=rate)
+    # Mixing HardwareModule in by hand, in either order, launches the same.
+    backwards = _launch(
+        monkeypatch, "lcm", BackwardsCamera, instance_name="go2/camera", static_tf_rate_hz=rate
+    )
+    assert backwards == launch
+    assert launch["traits"] == ["tf", "hardware"]
+    assert launch["config"] == {"some_param": 1.5}
+    hardware = launch["hardware"]
+    assert hardware["usd"] == _CAMERA_USD
+    assert hardware["namespace"] == "go2"
+    assert hardware["static_tf_rate_hz"] == rate
+    assert hardware["tf_frames_local"] == [] and hardware["mounts"] == []
+    # Each USD frame path is a role, under the namespace on tf.
+    assert launch["tf"]["frames"]["camera/camera_link/optical"] == "go2/camera/camera_link/optical"
+
+    # The process publishes tf_static and answers file requests, so the Python wrapper does neither.
+    mocker.patch.object(Module, "start")
+    camera = Camera(executable=_ECHO, instance_name="go2/camera")
+    try:
+        publish = mocker.patch.object(camera, "publish_static_tf")
+        provide = mocker.patch.object(camera, "provide_hardware_files")
+        HardwareModule.start(camera)
+        publish.assert_not_called()
+        provide.assert_not_called()
+    finally:
+        camera.stop()
 
 
 def test_lcm_sends_no_session_settings(monkeypatch) -> None:
