@@ -336,7 +336,7 @@ def main(
     pgo_tol: float = typer.Option(
         0.3,
         "--pgo-tol",
-        help="Spatial dedup tolerance (meters); applies to both raw and --pgo maps. 0 disables dedup (keep every posed frame)",
+        help="Spatial dedup tolerance (meters); applies to both raw and --pgo maps. 0 disables dedup (keep every frame)",
     ),
     block_count: int = typer.Option(
         2_000_000, "--block-count", help="VoxelBlockGrid capacity (raw and PGO rebuilds)"
@@ -548,13 +548,15 @@ def main(
     # Spatial dedup: bucket frames by 3D cell using the trajectory position,
     # keep the latest per cell. Shared by raw and PGO rebuilds. Doesn't touch
     # obs.data so it stays cheap (no pointcloud loading). With pgo_tol<=0 the
-    # bucketing is disabled and every positioned frame is kept (keyed by index).
-    seen: dict[Any, tuple[Observation[Any], tuple[float, float, float]]] = {}
+    # bucketing is disabled (frames keyed by index). A world-frame cloud
+    # recorded without a pose is already registered, so it is kept too:
+    # unbucketed and off the path, as it has no position.
+    seen: dict[Any, tuple[Observation[Any], tuple[float, float, float] | None]] = {}
     for i, obs in enumerate(lidar or ()):
         pos = _position(obs)
-        if pos is None:
-            continue
-        if pgo_tol > 0:
+        if pos is None and (register is not None or obs.pose_tuple is not None):
+            continue  # no tf to register it, or a placeholder pose
+        if pos is not None and pgo_tol > 0:
             # math.floor so negative coords bucket consistently; int() truncates
             # toward zero and silently folds -0.5 and 0.5 into the same cell.
             key: Any = (
@@ -571,11 +573,11 @@ def main(
     if pgo_tol > 0:
         print(f"dedup: kept [{n_kept}/{total}] frames ({pct:.1f}%) at tol={pgo_tol}m")
     else:
-        print(f"dedup: disabled, kept all [{n_kept}/{total}] positioned frames")
+        print(f"dedup: disabled, kept [{n_kept}/{total}] frames")
 
     # Dict insertion order = lidar iteration order = chronological.
     kept = [obs for obs, _ in seen.values()]
-    path: list[tuple[float, float, float]] = [pos for _, pos in seen.values()]
+    path: list[tuple[float, float, float]] = [pos for _, pos in seen.values() if pos is not None]
 
     pgo_map = None
     pgo_path: list[tuple[float, float, float]] = []

@@ -27,8 +27,6 @@ import threading
 import time
 from typing import Any
 
-from dimos_lcm.geometry_msgs import TwistStamped as LCMTwistStamped
-from dimos_lcm.std_msgs import Bool as LCMBool
 from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -40,6 +38,8 @@ from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.geometry_msgs.TwistStamped import TwistStamped as LCMTwistStamped
+from dimos.msgs.raw.std_msgs.Bool import Bool as LCMBool
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.teleop.utils.web_server import TeleopWebServer
 from dimos.utils.logging_config import setup_logger
