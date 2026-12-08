@@ -37,6 +37,7 @@ from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.manipulation.planning.spec.enums import PlanningStatus
 from dimos.manipulation.planning.spec.models import GeneratedPlan
+from dimos.manipulation.planning.spec.validation import prepare_robot_model
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
@@ -44,6 +45,7 @@ from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
 from dimos.robot.assets.model import RobotModel
 from dimos.robot.manipulators.dual_openyam.config import dual_openyam_model_config
 from dimos.robot.manipulators.openyam.config import make_openyam_model_config
+from dimos.robot.manipulators.xarm.config import make_xarm7_model_config
 
 
 def _model(
@@ -187,9 +189,6 @@ def test_openyam_gripper_commands_and_feedback_use_registered_task(module_factor
 
 
 def test_attach_at_a_group_tip_allows_that_groups_hand(module_factory) -> None:
-    from dimos.manipulation.planning.spec.validation import prepare_robot_model
-    from dimos.robot.manipulators.xarm.config import make_xarm7_model_config
-
     module = module_factory()
     model = make_xarm7_model_config(add_gripper=True)
     _set_groups(module, model)

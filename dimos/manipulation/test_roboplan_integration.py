@@ -60,6 +60,7 @@ from dimos.robot.manipulators.seeed_b601_dm.blueprints.basic import (
 from dimos.robot.manipulators.xarm.config import (
     make_dual_xarm6_model_config,
     make_xarm6_model_config,
+    make_xarm7_model_config,
 )
 from dimos.utils.transform_utils import pose_to_matrix
 
@@ -524,8 +525,6 @@ def test_materialized_cartesian_plan_respects_reduced_joint_speeds(
 
 
 def test_real_xarm7_carries_a_held_box_clear_of_the_table(roboplan_types):
-    from dimos.robot.manipulators.xarm.config import make_xarm7_model_config
-
     config = make_xarm7_model_config(add_gripper=True)
     prepared = prepare_robot_model(config)
     world = roboplan_types[0]()

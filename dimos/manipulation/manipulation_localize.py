@@ -445,7 +445,10 @@ class ManipulationLocalize(PerceptionLocalize):
             name = self._obstacles.add_obstacle(HELD, Pose(position=Vector3(*center)), "box", size)
             if name and self._obstacles.attach_obstacle(name, tip):
                 self._carried = name
-                return "the planner keeps it clear of obstacles"
+                half = np.asarray(size) / 2.0
+                if self._surfaces_under(center - half, center + half):
+                    return "the planner keeps it clear of obstacles"
+                return "no surface under it, so the planner checks only its top"
         except (ValueError, RuntimeError) as error:
             logger.warning("hold_object could not attach the object: %s", error)
         if name:
@@ -481,18 +484,20 @@ class ManipulationLocalize(PerceptionLocalize):
         low = points.min(axis=0).astype(np.float64) - margin
         high = points.max(axis=0).astype(np.float64) + margin
         # The surface it stands on: of those under it, the highest below its top.
+        if under := self._surfaces_under(low, high):
+            low[2] = min(low[2], max(under))
+            if above_surface > 0.0:
+                low[2] = min(max(under) + above_surface, high[2])
+        return (low + high) / 2.0, [float(v) for v in high - low]
+
+    def _surfaces_under(self, low: NDArray[np.float64], high: NDArray[np.float64]) -> list[float]:
         middle = (low + high) / 2.0
-        under = [
+        return [
             height
             for surface in self._surfaces.values()
             if _over_outline(surface, middle)
             and (height := _height_under(surface, low, high)) <= high[2]
         ]
-        if under:
-            low[2] = min(low[2], max(under))
-            if above_surface > 0.0:
-                low[2] = min(max(under) + above_surface, high[2])
-        return (low + high) / 2.0, [float(v) for v in high - low]
 
     def _line_of_sight(self) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
         """The newest frame's camera position and viewing direction, in the world frame."""

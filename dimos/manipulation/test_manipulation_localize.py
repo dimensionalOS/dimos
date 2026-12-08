@@ -565,6 +565,24 @@ def test_hold_object_rides_the_object_on_the_tool_tip(localizer, mocker):
     forget.assert_called_once_with("b1")
 
 
+def test_hold_object_without_a_surface_says_only_the_top_is_checked(localizer, mocker):
+    _block_on_table(localizer, mocker)
+    localizer._riding = mocker.Mock()
+    localizer._obstacles = mocker.Mock()
+    localizer._obstacles.list_planning_groups.return_value = (
+        SimpleNamespace(tip_frame="link_tcp", has_gripper=True),
+    )
+    localizer._obstacles.add_obstacle.return_value = HELD
+    localizer._obstacles.attach_obstacle.return_value = True
+    localizer.rig.tf.get.return_value = Transform(
+        translation=Vector3(0.5, 0.1, 0.16), frame_id="world", child_frame_id="link_tcp"
+    )
+
+    answer = localizer.hold_object("b1")
+
+    assert answer.endswith("no surface under it, so the planner checks only its top")
+
+
 def test_an_object_the_planner_cannot_attach_is_not_left_as_a_static_box(localizer, mocker):
     _block_on_table(localizer, mocker)
     localizer._riding = mocker.Mock()
