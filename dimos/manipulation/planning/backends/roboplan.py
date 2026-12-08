@@ -42,6 +42,7 @@ from dimos.manipulation.planning.spec.models import (
     IKResult,
     Obstacle,
     PlanningGroupID,
+    PlanningResult,
 )
 from dimos.manipulation.planning.spec.validation import PreparedRobotModel
 from dimos.manipulation.planning.trajectory_generator.config import (
@@ -202,7 +203,7 @@ class RoboPlanBackend(MotionBackend):
         if not result.is_success():
             timed_out = result.planning_time >= self._planning_timeout
             status = PlanningStatus.TIMEOUT if timed_out else result.status
-            return _failed(selection, status, result.message)
+            return _failed(selection, status, result.message, result)
         return self._parametrizer.materialize_plan(self._world, selection, result, speed_scale)
 
     def plan_to_poses(
@@ -261,16 +262,22 @@ class RoboPlanBackend(MotionBackend):
             check_collision=check_collision,
         )
         if not result.is_success():
-            return _failed(selection, result.status, result.message)
+            return _failed(selection, result.status, result.message, result)
         return self._parametrizer.materialize_plan(self._world, selection, result, speed_scale)
 
 
 def _failed(
-    selection: PlanningGroupSelection, status: PlanningStatus, message: str
+    selection: PlanningGroupSelection,
+    status: PlanningStatus,
+    message: str,
+    search: PlanningResult | None = None,
 ) -> GeneratedPlan:
+    """A plan with no trajectory; search, when given, says how long the failed search ran."""
     return GeneratedPlan(
         group_ids=selection.group_ids,
         trajectory=JointTrajectory(joint_names=list(selection.joint_names)),
         status=status,
         message=message,
+        planning_time=0.0 if search is None else search.planning_time,
+        iterations=0 if search is None else search.iterations,
     )
