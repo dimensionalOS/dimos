@@ -43,7 +43,7 @@ from dimos.robot.assets.model import LoadedRobotModel
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
     from numpy.typing import NDArray
 
@@ -597,6 +597,10 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             source_id=self._obstacle_source_id,
         )
 
+    def attach_obstacle(self, obstacle_id: str, link: str, touch_links: Sequence[str] = ()) -> bool:
+        logger.warning("DrakeWorld cannot attach obstacle '%s' to a link", obstacle_id)
+        return False
+
     def remove_obstacle(self, obstacle_id: str) -> bool:
         """Remove an obstacle by ID."""
         with self._lock:
@@ -648,6 +652,14 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
             obstacle_ids = list(self._obstacles.keys())
             for obs_id in obstacle_ids:
                 self.remove_obstacle(obs_id)
+
+    def attached_obstacles(self) -> set[str]:
+        return set()
+
+    def get_obstacle_pose(self, obstacle_id: str) -> PoseStamped | None:
+        with self._lock:
+            data = self._obstacles.get(obstacle_id)
+            return None if data is None else deepcopy(data.obstacle.pose)
 
     def get_obstacles(self) -> list[Obstacle]:
         """Get all obstacles currently in the world."""
