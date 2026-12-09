@@ -34,7 +34,7 @@ import zenoh
 
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import RobotModel
-from dimos.simulation.robolab.protocol import CameraFrame, RobotState
+from dimos.simulation.robolab.protocol import DEFAULT_CAMERA, CameraFrame, RobotState
 from dimos.simulation.robolab.robolab_connection import RoboLabConnection
 from dimos.utils.testing.waiting import wait_until
 
@@ -93,8 +93,6 @@ class FakeRunner:
                         "paused": self.paused,
                         "seq": -1,
                         "q": self._arm(step),
-                        "ee_pos": [0.36, 0.0, 0.47],
-                        "ee_quat": [0.0, 1.0, 0.0, 0.0],
                         "gripper": 0.5,
                     }
                 )
@@ -411,7 +409,7 @@ def test_state_and_camera_frame_decode() -> None:
         {
             "step": 3,
             "sim_time": 0.2,
-            "camera": "over_shoulder_left_camera",
+            "camera": DEFAULT_CAMERA,
             "rgb": {"shape": rgb.shape, "data": rgb.tobytes()},
             "depth": {"shape": depth.shape, "data": depth.tobytes()},
             "K": [500.0, 0.0, 3.0, 0.0, 500.0, 2.0, 0.0, 0.0, 1.0],
@@ -428,9 +426,22 @@ def test_state_and_camera_frame_decode() -> None:
     assert frame.quat_xyzw.tolist() == [-0.393, -0.195, 0.399, 0.805]
 
 
-def test_start_waits_for_a_runner_that_starts_later(rig: Callable[..., Rig]) -> None:
+def test_start_waits_for_a_runner_that_starts_later(
+    rig: Callable[..., Rig], monkeypatch: pytest.MonkeyPatch
+) -> None:
     r = rig(runner=False)
     failures: list[BaseException] = []
+    refused = threading.Event()
+    zenoh_open = zenoh.open
+
+    def open_and_note_a_refusal(config: zenoh.Config) -> zenoh.Session:
+        try:
+            return zenoh_open(config)
+        except zenoh.ZError:
+            refused.set()
+            raise
+
+    monkeypatch.setattr(zenoh, "open", open_and_note_a_refusal)
 
     def start() -> None:
         try:
@@ -440,7 +451,8 @@ def test_start_waits_for_a_runner_that_starts_later(rig: Callable[..., Rig]) -> 
 
     thread = threading.Thread(target=start)
     thread.start()
-    time.sleep(3.0)
+    # No runner yet: the first try to connect is refused, and start keeps trying.
+    assert refused.wait(timeout=10.0)
     r.runner = FakeRunner(r.module.config.address)
     thread.join(timeout=15.0)
 

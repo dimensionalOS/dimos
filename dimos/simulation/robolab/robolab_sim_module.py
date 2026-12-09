@@ -34,7 +34,7 @@ import zenoh
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
-from dimos.hardware.sensors.camera.spec import DepthCameraConfig, DepthCameraHardware
+from dimos.hardware.sensors.camera.spec import DepthCameraHardware
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -42,11 +42,11 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.simulation.robolab.protocol import (
+    DEFAULT_CAMERA,
     DEFAULT_ENDPOINT,
     DEFAULT_PREFIX,
     CameraFrame,
     open_session,
-    pack_release,
     unpack,
 )
 from dimos.spec import perception
@@ -54,44 +54,23 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# OpenGL camera (looking down -z, y up) to optical (z forward, y down): a half turn about
-# x, as a quaternion (x, y, z, w).
-_OPENGL_TO_OPTICAL = np.array([1.0, 0.0, 0.0, 0.0])
+# OpenGL camera (looking down -z, y up) to optical (z forward, y down): a half turn about x.
+_OPENGL_TO_OPTICAL = Quaternion(1.0, 0.0, 0.0, 0.0)
 
 
-def _quat_multiply(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Hamilton product of two (x, y, z, w) quaternions: rotate by b, then by a."""
-    ax, ay, az, aw = a
-    bx, by, bz, bw = b
-    return np.array(
-        [
-            aw * bx + ax * bw + ay * bz - az * by,
-            aw * by - ax * bz + ay * bw + az * bx,
-            aw * bz + ax * by - ay * bx + az * bw,
-            aw * bw - ax * bx - ay * by - az * bz,
-        ]
-    )
-
-
-class RoboLabSimModuleConfig(ModuleConfig, DepthCameraConfig):
+class RoboLabSimModuleConfig(ModuleConfig):
     # Zenoh endpoint and key prefix of RoboLab's runner.
     address: str = DEFAULT_ENDPOINT
     prefix: str = DEFAULT_PREFIX
-    # RoboLab's name for the camera the runner sends (its depth-enabled camera).
-    camera_name: str = "over_shoulder_left_camera"
-    frame_id_prefix: str | None = None
-    width: int = 1280
-    height: int = 720
-    fps: int = 15
-    align_depth_to_color: bool = True
+    # The camera to publish, by RoboLab's name; its frame ids start with this name. The
+    # image size and rate are RoboLab's: one frame each sim step.
+    camera_name: str = DEFAULT_CAMERA
     enable_depth: bool = True
-    enable_pointcloud: bool = False
-    pointcloud_fps: float = 5.0
     camera_info_fps: float = 1.0
 
 
 class RoboLabSimModule(DepthCameraHardware, Module, perception.DepthCamera):
-    """Publishes RoboLab's camera frames as dimos streams and reports episode boundaries."""
+    """Publishes RoboLab's camera frames as dimos streams and logs episode boundaries."""
 
     config: RoboLabSimModuleConfig
     color_image: Out[Image]
@@ -103,14 +82,12 @@ class RoboLabSimModule(DepthCameraHardware, Module, perception.DepthCamera):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._session: zenoh.Session | None = None
-        self._release_pub: Any = None
         self._stop_event = threading.Event()
         self._connect_thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._camera_info_base: CameraInfo | None = None
         self._latest_ts: float | None = None
         self._frames = 0
-        self._episode: dict[str, Any] = {"episode": None, "running": False, "steps": 0}
 
     @property
     def _camera_link(self) -> str:
@@ -155,7 +132,6 @@ class RoboLabSimModule(DepthCameraHardware, Module, perception.DepthCamera):
         prefix = self.config.prefix
         session.declare_subscriber(f"{prefix}/camera", self._on_camera)
         session.declare_subscriber(f"{prefix}/status", self._on_status)
-        self._release_pub = session.declare_publisher(f"{prefix}/cmd")
         self._session = session
         logger.info("RoboLabSimModule connected", endpoint=self.config.address, prefix=prefix)
 
@@ -165,7 +141,6 @@ class RoboLabSimModule(DepthCameraHardware, Module, perception.DepthCamera):
         if self._connect_thread is not None:
             self._connect_thread.join(timeout=5.0)
         session, self._session = self._session, None
-        self._release_pub = None
         if session is not None:
             session.close()
         with self._lock:
@@ -187,31 +162,8 @@ class RoboLabSimModule(DepthCameraHardware, Module, perception.DepthCamera):
     def get_depth_scale(self) -> float:
         return 1.0
 
-    @rpc
-    def episode_status(self) -> dict[str, Any]:
-        """The current RoboLab episode: its index, whether it is running, and its sim steps."""
-        with self._lock:
-            return dict(self._episode)
-
-    @rpc
-    def finish_episode(self) -> bool:
-        """Stop holding the sim for dimos: RoboLab runs the episode to its time limit."""
-        if self._release_pub is None:
-            return False
-        self._release_pub.put(pack_release())
-        return True
-
     def _on_status(self, sample: zenoh.Sample) -> None:
         message = unpack(sample)
-        with self._lock:
-            if message.get("event") == "episode_start":
-                self._episode = {"episode": message.get("episode"), "running": True, "steps": 0}
-            elif message.get("event") == "episode_end":
-                self._episode = {
-                    "episode": message.get("episode"),
-                    "running": False,
-                    "steps": int(message.get("steps", 0)),
-                }
         logger.info(
             "RoboLab episode",
             robolab_event=message.get("event"),
@@ -228,10 +180,6 @@ class RoboLabSimModule(DepthCameraHardware, Module, perception.DepthCamera):
             self._latest_ts = ts
             if self._camera_info_base is None:
                 self._camera_info_base = self._camera_info_from(frame)
-            # Joined after RoboLab announced the episode: its frames say it is running.
-            if self._episode["episode"] is None:
-                self._episode["running"] = True
-            self._episode["steps"] = frame.step
         self.color_image.publish(
             Image(data=frame.rgb, format=ImageFormat.RGB, frame_id=self._color_optical_frame, ts=ts)
         )
@@ -270,22 +218,22 @@ class RoboLabSimModule(DepthCameraHardware, Module, perception.DepthCamera):
 
     def _publish_tf(self, frame: CameraFrame, ts: float) -> None:
         position = Vector3(*(float(v) for v in frame.position))
+        camera = Quaternion(*(float(v) for v in frame.quat_xyzw))
+        optical = camera * _OPENGL_TO_OPTICAL
 
-        def transform(quat_xyzw: np.ndarray, child: str) -> Transform:
-            x, y, z, w = quat_xyzw
+        def transform(rotation: Quaternion, child: str) -> Transform:
             return Transform(
                 translation=position,
-                rotation=Quaternion(float(x), float(y), float(z), float(w)),
+                rotation=rotation,
                 frame_id="world",
                 child_frame_id=child,
                 ts=ts,
             )
 
-        optical = _quat_multiply(frame.quat_xyzw, _OPENGL_TO_OPTICAL)
         self.tf.publish(
             TFMessage(
                 transform(optical, self._color_optical_frame),
                 transform(optical, self._depth_optical_frame),
-                transform(frame.quat_xyzw, self._camera_link),
+                transform(camera, self._camera_link),
             )
         )

@@ -41,6 +41,8 @@ import zenoh
 # Where RoboLab's runner listens; an eval sets ROBOLAB_ENDPOINT per run.
 DEFAULT_ENDPOINT = os.environ.get("ROBOLAB_ENDPOINT", "tcp/127.0.0.1:7448")
 DEFAULT_PREFIX = "robolab"
+# RoboLab's name for the camera its runner sends: the one with depth on.
+DEFAULT_CAMERA = "over_shoulder_left_camera"
 ARM_DOF = 7
 # RoboLab's Robotiq finger_joint: 0 open, pi/4 closed (rad).
 GRIPPER_CLOSED_RAD = float(np.pi / 4)

@@ -59,3 +59,14 @@ def test_grade_is_robolabs_success(tmp_path: Path, success: bool, score: float) 
 
 def test_grade_without_a_result_row_is_a_fail(tmp_path: Path) -> None:
     assert succeeded(_outcome(tmp_path, [])) == 0.0
+
+
+def test_grade_without_a_results_file_is_an_error_not_a_fail(tmp_path: Path) -> None:
+    # RoboLab ended before it judged the episode: that is not the agent's failure.
+    outcome = Outcome(
+        trajectory=None,  # type: ignore[arg-type]
+        artifacts={"robolab_results": tmp_path / "episode_results.jsonl"},
+    )
+
+    with pytest.raises(FileNotFoundError):
+        succeeded(outcome)

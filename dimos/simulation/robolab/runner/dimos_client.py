@@ -60,7 +60,12 @@ def open_session(listen: str | None, connect: str | None) -> zenoh.Session:
 
 
 def _end_episode_at_next_step() -> None:
-    """Run RoboLab's clock to its last step, so its time limit ends the episode."""
+    """Run RoboLab's clock to its last step, so its time limit ends the episode.
+
+    RoboLab has no public call for this: it reads the private
+    ``world_state._global_world``, as it is in RoboLab v0.3.3 (the version the eval
+    image is built on). Check it again when that version changes.
+    """
     from robolab.core.world import world_state  # type: ignore[import-not-found]
 
     world = getattr(world_state, "_global_world", None)
@@ -146,8 +151,6 @@ class DimosClient(InferenceClient):  # type: ignore[misc]
             "cam_quat": self._to_numpy(image[f"{cam}_quat"], env_id).astype(np.float64),
             "q": self._to_numpy(proprio["arm_joint_pos"], env_id).astype(np.float64),
             "gripper": float(self._to_numpy(proprio["gripper_pos"], env_id).reshape(-1)[0]),
-            "ee_pos": self._to_numpy(proprio["ee_pos"], env_id).astype(np.float64),
-            "ee_quat": self._to_numpy(proprio["ee_quat"], env_id).astype(np.float64),
         }
 
     def _publish_obs(self, obs: dict[str, Any], paused: bool) -> None:
@@ -155,7 +158,7 @@ class DimosClient(InferenceClient):  # type: ignore[misc]
         state = {
             **stamp,
             "seq": self._seq,
-            **{k: obs[k].reshape(-1).tolist() for k in ("q", "ee_pos", "ee_quat")},
+            "q": obs["q"].reshape(-1).tolist(),
             "gripper": obs["gripper"],
         }
         # The state goes first: the camera frame is the larger message.
