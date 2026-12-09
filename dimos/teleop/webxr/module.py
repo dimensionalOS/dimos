@@ -31,8 +31,6 @@ import threading
 import time
 from typing import Any, TypeVar
 
-from dimos_lcm.geometry_msgs import PoseStamped as LCMPoseStamped
-from dimos_lcm.sensor_msgs import Joy as LCMJoy
 from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -45,15 +43,17 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.imitation.collection.episode import EpisodeStatus
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
+from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
 from dimos.msgs.sensor_msgs.Joy import Joy
 from dimos.msgs.std_msgs.String import String
 from dimos.teleop.utils.teleop_transforms import webxr_to_robot
+from dimos.teleop.utils.web_server import TeleopWebServer
 from dimos.teleop.webxr.body_tracking import BodyTrackingMode, BodyTrackingSnapshot
 
 # Hand is re-exported for callers; it lives in controller_types.
 from dimos.teleop.webxr.controller_types import Buttons, Hand, WebXRControllerState
 from dimos.utils.logging_config import setup_logger
-from dimos.web.robot_web_interface import RobotWebInterface
 
 logger = setup_logger()
 
@@ -150,7 +150,7 @@ class WebXRTeleopModule(Module):
         self._stop_event = threading.Event()
 
         # Embedded web server, initialized during the module start lifecycle.
-        self._web_server: RobotWebInterface | None = None
+        self._web_server: TeleopWebServer | None = None
         self._web_server_thread: threading.Thread | None = None
 
         # Fingerprint-based message dispatch table
@@ -385,7 +385,7 @@ class WebXRTeleopModule(Module):
         self._body_report_started_at = None
         self._body_snapshots_since_report = 0
         self._body_tracking_acquired = False
-        self._web_server = RobotWebInterface(host="0.0.0.0", port=self.config.server_port)
+        self._web_server = TeleopWebServer(host="0.0.0.0", port=self.config.server_port)
         self._setup_routes()
         self._start_server()
         self._start_control_loop()

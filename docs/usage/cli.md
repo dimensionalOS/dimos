@@ -35,7 +35,7 @@ Values resolve in this order: schema defaults → blueprint values → JSON conf
 
 `dimos` reads two `.env` files: the one of the checkout it runs from, then the one in the working directory. An installed package has no checkout, so put its `.env` in the folder you start `dimos` from. A variable that is already set is kept, so the environment wins over both files and the checkout's file wins over the working directory's.
 
-Module settings go after the blueprint names, for example `dimos run unitree-go2 --go2connection.replay-exit true`. Use `dimos run <blueprint> --help` for that stack's options. See [Configuration](/docs/usage/configuration.md#migrating-former-global-settings) for the migration from global flags.
+Module settings go after the blueprint names, for example `dimos --replay run unitree-go2 --go2connection.replay-exit true`. Use `dimos run <blueprint> --help` for that stack's options. See [Configuration](/docs/usage/configuration.md#migrating-former-global-settings) for the migration from global flags.
 
 Module booleans require an explicit value (`--go2connection.replay-exit true` or `--go2connection.replay-exit=true`); they have no bare-flag or `--no-` form. Global booleans still accept paired flags such as `--replay` / `--no-replay`.
 
@@ -111,8 +111,8 @@ dimos --transport=zenoh --dtop --replay --replay-db=go2_bigoffice run unitree-go
 # Real robot
 dimos run unitree-go2-agentic --robot-ip 192.168.123.161
 
-# Blueprint configuration (both value forms are accepted)
-dimos --replay run unitree-go2 --map-file recording_go2
+# Set the map voxel size and exit at the end of replay (both value forms are accepted)
+dimos --replay run unitree-go2 --pgovoxelmapper.voxel-size 0.1 --go2connection.replay-exit=true
 
 # Compose modules dynamically
 dimos --replay run unitree-go2 keyboard-teleop
@@ -124,7 +124,7 @@ dimos run my-robot-stack.go2
 dimos --replay run unitree-go2 my-robot-stack.keyboard-teleop
 
 # Disable specific modules
-dimos --replay run unitree-go2-agentic --disable speak-skill --disable web-input
+dimos --replay run unitree-go2-agentic --disable agent --disable speak-skill
 ```
 
 External blueprint names are always fully qualified as
@@ -139,7 +139,7 @@ When `--daemon` is used, the process:
 1. Builds and starts all modules (foreground, so you see errors)
 2. Runs a health check (polls worker PIDs)
 3. Forks to background, writes a run registry entry
-4. Prints run ID, PID, log path, and MCP endpoint
+4. Prints the run ID, daemon PID, log path, and the MCP endpoint when the stack provides one.
 
 #### Adding a New Blueprint
 
@@ -240,7 +240,7 @@ Show the running dimOS instance.
 dimos status
 ```
 
-Reads the run registry, verifies the PID is alive, and displays: run ID, PID, blueprint name, uptime, log path, and MCP port.
+Reads the run registry, verifies the PID is alive, and displays the run ID, PID, blueprint name, uptime, and log path. If the stack provides an MCP server, its full endpoint URL is also shown.
 
 ### `dimos stop`
 
@@ -427,7 +427,7 @@ Returns JSON with tool names, descriptions, and parameter schemas.
 
 #### `dimos mcp call`
 
-Call a skill by name.
+Call a skill by name. When the server reports a failed tool call, this command and the `status`, `modules` and `agent-send` shortcuts print the diagnostic to stderr and exit with status 1.
 
 ```bash
 dimos mcp call <tool_name> [--arg key=value ...] [--json-args '{}'] [--timeout SECONDS]
@@ -495,7 +495,7 @@ agentspy
 Live resource monitor TUI: CPU, memory, and process stats. The cockpit shows the same data on its Stats tab (`Stats()` in `cockpit(pages=[...])`), which switches the monitor on by itself. For the TUI, start the run with `--dtop` so that it publishes the stats:
 
 ```bash
-dimos --dtop run unitree-go2
+dimos --dtop --replay run unitree-go2
 ```
 
 Then open the monitor in another terminal (`dimos top` is the same command, `q` quits):

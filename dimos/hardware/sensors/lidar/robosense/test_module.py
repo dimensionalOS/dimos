@@ -28,6 +28,7 @@ else:
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import threading
+from types import SimpleNamespace
 
 from dimos.core.native_module import NativeModuleConfig
 from dimos.hardware.sensors.lidar.robosense.module import (
@@ -137,7 +138,6 @@ def test_soft_reset_raises_on_an_error_status() -> None:
 
 
 def test_reboot_needs_lidar_ip() -> None:
-    airy = Airy.__new__(Airy)
-    airy.config = AiryConfig()
+    # reboot reads only self.config, so a stand-in holding a config is enough
     with pytest.raises(ValueError):
-        Airy.reboot(airy)
+        Airy.reboot(SimpleNamespace(config=AiryConfig()))  # type: ignore[arg-type]

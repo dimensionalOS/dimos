@@ -197,7 +197,7 @@ impl Mapper {
         bounds
     }
 
-    /// All healthy voxel centers plus this frame's live voxels, flat triples.
+    /// Every healthy voxel plus this frame's live voxels, one point each, flat triples.
     pub fn global_points(&self) -> Vec<f32> {
         self.pool
             .install(|| emit_points_ungated(&self.map, self.config.voxel_size, &self.live.coarse))
@@ -210,7 +210,7 @@ impl Mapper {
         })
     }
 
-    /// Support-gated healthy voxel centers within `bounds`, plus live voxels,
+    /// Support-gated healthy voxels within `bounds`, plus live voxels, one point each,
     /// flat triples.
     pub fn local_points(&self, bounds: &LocalBounds) -> Vec<f32> {
         self.pool.install(|| {
@@ -338,12 +338,15 @@ mod tests {
             position: (10.0, 0.0, 0.0),
             orientation: (0.0, 0.0, half, half),
         };
-        mapper.add_frame(vec![(3.5, 0.0, 0.5)], pose);
+        mapper.add_frame(vec![(3.5, -0.5, 0.5)], pose);
         let world = mapper.registered_points();
-        assert!((world[0].0 - 10.0).abs() < 1e-5);
+        assert!((world[0].0 - 10.5).abs() < 1e-5);
         assert!((world[0].1 - 3.5).abs() < 1e-5);
         let global = mapper.global_points();
-        assert_eq!(global, vec![10.5, 3.5, 0.5]);
+        assert_eq!(global.len(), 3);
+        for (got, want) in global.iter().zip([10.5, 3.5, 0.5]) {
+            assert!((got - want).abs() < 1e-5, "{global:?}");
+        }
     }
 
     #[test]
