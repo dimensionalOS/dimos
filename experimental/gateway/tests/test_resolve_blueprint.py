@@ -31,9 +31,10 @@ from dimos.core.stream import In, Out
 from dimos.core.transport import LCMTransport
 from dimos.robot.all_blueprints import all_blueprints
 from experimental.gateway import choices
+from experimental.gateway.composition import composition
 
 # the dimos-react release whose resolver this checks; DIMOS_REACT_DIR=<a checkout> checks that one instead
-DIMOS_REACT_TAG = "v0.3.19"
+DIMOS_REACT_TAG = "v0.3.21"
 # pick sets per blueprint: the defaults, then one option changed at a time, until this many
 MOST_PICK_SETS = 32
 
@@ -78,10 +79,10 @@ def resolved_in_typescript(cases: list[dict[str, Any]], tmp_path: Path) -> list[
 def cases(blueprint: Any, name: str) -> tuple[list[dict[str, Any]], list[Any]]:
     """Each pick set's composition and picks, and what Python resolves it to (or that it refuses)."""
     tree = choices.describe(name, blueprint)
-    composition = choices.composition(blueprint)
+    composed = composition(blueprint)
     asked, expected = [], []
     for picks in choices.every_pick_set(tree, MOST_PICK_SETS):
-        asked.append({"blueprint": name, "composition": composition, "picks": picks})
+        asked.append({"blueprint": name, "composition": composed, "picks": picks})
         try:
             expected.append(json.loads(json.dumps(choices.resolve(blueprint, picks)["modules"])))
         except ValueError as error:

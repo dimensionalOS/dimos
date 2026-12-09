@@ -409,7 +409,7 @@ def blueprint_detail(name: str) -> dict[str, Any]:
 def composition_of(composed: Any) -> dict[str, Any]:
     """The blueprint with no choice applied; nothing from a run's checkout whose gateway predates it."""
     try:
-        from experimental.gateway.choices import composition
+        from experimental.gateway.composition import composition
     except ImportError:
         return {}
     return {"composition": composition(composed)}
