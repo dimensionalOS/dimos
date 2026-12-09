@@ -256,7 +256,8 @@ class BlueprintDetail(BlueprintFields, total=False):
     file: str | None
     line: int | None
     modules: list[BlueprintModule]
-    # the blueprint as its code wrote it, no choice applied: `tree` and `classes` (it replaces `choices` here)
+    # the blueprint as its code wrote it, no choice applied, as YAML (the default) or, with ?format=json, as JSON
+    composition_yaml: str
     composition: dict[str, Any]
     # set while it runs from another checkout: the one it was read from, or why that failed
     checkout: str | None

@@ -31,19 +31,22 @@ from dimos.core.stream import In, Out
 from dimos.core.transport import LCMTransport
 from dimos.robot.all_blueprints import all_blueprints
 from experimental.gateway import choices
-from experimental.gateway.composition import composition
+from experimental.gateway.composition import composition, to_yaml
 
 # the dimos-react release whose resolver this checks; DIMOS_REACT_DIR=<a checkout> checks that one instead
-DIMOS_REACT_TAG = "v0.3.22"
+DIMOS_REACT_TAG = "v0.3.23"
+# the YAML reader Desktop and the app parse composition_yaml with
+YAML_VERSION = "2.9.1"
 # pick sets per blueprint: the defaults, then one option changed at a time, until this many
 MOST_PICK_SETS = 32
 
 RUNNER = """
+import { parse } from "npm:yaml@YAML_VERSION"
 import { resolveBlueprint } from "RESOLVER"
 const cases = JSON.parse(await new Response(Deno.stdin.readable).text())
 console.log(JSON.stringify(cases.map((each) => {
     try {
-        const { modules } = resolveBlueprint(each.composition, each.picks)
+        const { modules } = resolveBlueprint(parse(each.composition_yaml, { maxAliasCount: -1 }), each.picks)
         return modules.map(({ name, module, streams, ...rest }) => ({ name, class: rest.class, module, streams }))
     } catch (error) {
         return { refused: String(error?.message ?? error) }
@@ -52,11 +55,11 @@ console.log(JSON.stringify(cases.map((each) => {
 """
 
 
-def resolver() -> str:
+def dimos_react(path: str) -> str:
     local = os.environ.get("DIMOS_REACT_DIR")
     if local:
-        return Path(local, "src/graph/resolve.ts").resolve().as_uri()
-    return f"https://raw.githubusercontent.com/dimensionalOS/dimos-react/{DIMOS_REACT_TAG}/src/graph/resolve.ts"
+        return Path(local, path).resolve().as_uri()
+    return f"https://raw.githubusercontent.com/dimensionalOS/dimos-react/{DIMOS_REACT_TAG}/{path}"
 
 
 def resolved_in_typescript(cases: list[dict[str, Any]], tmp_path: Path) -> list[Any]:
@@ -64,9 +67,21 @@ def resolved_in_typescript(cases: list[dict[str, Any]], tmp_path: Path) -> list[
     if deno is None:
         pytest.skip("deno runs dimos-react's resolver; it isn't installed")
     script = tmp_path / "resolve.ts"
-    script.write_text(RUNNER.replace("RESOLVER", resolver()))
+    script.write_text(
+        RUNNER.replace("YAML_VERSION", YAML_VERSION).replace(
+            "RESOLVER", dimos_react("src/graph/resolve.ts")
+        )
+    )
     done = subprocess.run(
-        [deno, "run", "--allow-read", "--allow-net=raw.githubusercontent.com", str(script)],
+        [
+            deno,
+            "run",
+            "--no-config",
+            "--allow-read",
+            "--allow-net",
+            "--allow-env",
+            str(script),
+        ],
         input=json.dumps(cases),
         capture_output=True,
         text=True,
@@ -79,10 +94,11 @@ def resolved_in_typescript(cases: list[dict[str, Any]], tmp_path: Path) -> list[
 def cases(blueprint: Any, name: str) -> tuple[list[dict[str, Any]], list[Any]]:
     """Each pick set's composition and picks, and what Python resolves it to (or that it refuses)."""
     tree = choices.describe(name, blueprint)
-    composed = composition(blueprint)
+    # as the endpoint serves it: YAML, a repeated part written once
+    composed = to_yaml(json.loads(json.dumps(composition(blueprint))))
     asked, expected = [], []
     for picks in choices.every_pick_set(tree, MOST_PICK_SETS):
-        asked.append({"blueprint": name, "composition": composed, "picks": picks})
+        asked.append({"blueprint": name, "composition_yaml": composed, "picks": picks})
         try:
             expected.append(json.loads(json.dumps(choices.resolve(blueprint, picks)["modules"])))
         except ValueError as error:

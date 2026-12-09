@@ -22,6 +22,10 @@ import json
 from pathlib import Path
 from typing import Any, Protocol
 
+from fastapi.testclient import TestClient
+import pytest
+import yaml
+
 from dimos.core.coordination import blueprints
 from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.module import Module, ModuleConfig
@@ -30,7 +34,15 @@ from dimos.core.transport import LCMTransport
 from dimos.protocol.service.system_configurator.base import SystemConfigurator
 from dimos.spec.utils import Spec
 from experimental.gateway import constants
-from experimental.gateway.composition import FIELDS, NOT_SERIALIZED, OPERATIONS, composition, tagged
+from experimental.gateway.composition import (
+    FIELDS,
+    NOT_SERIALIZED,
+    OPERATIONS,
+    composition,
+    tagged,
+    to_yaml,
+)
+from experimental.gateway.state import State
 
 CLASSES = {
     **{name: getattr(blueprints, name) for name in FIELDS if hasattr(blueprints, name)},
@@ -134,17 +146,26 @@ for method, arguments in [
 
 
 def test_the_tree_reads_as_the_code_wrote_it() -> None:
-    served = composition(EVERYTHING, {})
-    assert json.loads(json.dumps(served, allow_nan=False)) == served
-    assert set(served) == {"tree", "classes"}
-    tree = served["tree"]
+    tree = composition(EVERYTHING, {})
+    assert json.loads(json.dumps(tree, allow_nan=False)) == tree
     viewer, camera, choice = tree["autoconnect"]
-    assert viewer == {"module": f"{__name__}.Viewer", "kwargs": {}}
-    # Camera.blueprint(...) and every call made on it, in the order the code makes them, nothing applied
-    assert camera["module"] == f"{__name__}.Camera"
+    assert (viewer["module"], viewer["name"], viewer["kwargs"]) == (
+        f"{__name__}.Viewer",
+        "viewer",
+        {},
+    )
+    assert viewer["module_refs"] == {"_snapper": {"spec": f"{__name__}.SnapSpec", "optional": True}}
+    # Camera.blueprint(...), its class's streams and config, and every call made on it in the order the code makes them
+    assert (camera["module"], camera["name"]) == (f"{__name__}.Camera", "camera")
     assert camera["kwargs"]["mode"] == "video"
     assert camera["kwargs"]["calibration"] == {"$type": "pathlib.PosixPath", "value": "front.yaml"}
     assert camera["kwargs"]["api_key"] == constants.HIDDEN
+    assert camera["streams"] == {
+        "image": {"direction": "out", "type": "int"},
+        "tf": {"direction": "out", "type": "str"},
+    }
+    assert camera["config"]["api_key"]["default"] == constants.HIDDEN
+    assert camera["config"]["mode"]["default"] == "photo"
     calls = camera["calls"]
     assert [next(iter(call)) for call in calls] == [
         "remappings",
@@ -187,30 +208,57 @@ def test_the_tree_reads_as_the_code_wrote_it() -> None:
         "prefix": "fleet",
         "shared": ["tf"],
     }
-    # what every instance of a class shares, once
-    classes = served["classes"]
-    assert classes[f"{__name__}.Camera"]["streams"] == {
-        "image": {"direction": "out", "type": "int"},
-        "tf": {"direction": "out", "type": "str"},
-    }
-    assert classes[f"{__name__}.Camera"]["config"]["api_key"]["default"] == constants.HIDDEN
-    assert classes[f"{__name__}.Camera"]["config"]["mode"]["default"] == "photo"
-    assert classes[f"{__name__}.Viewer"]["module_refs"] == {
-        "_snapper": {"spec": f"{__name__}.SnapSpec", "optional": True}
-    }
 
 
 def test_a_namespaced_module_shows_its_name_before_the_namespace_and_the_call() -> None:
-    served = composition(
+    tree = composition(
         Camera.blueprint(instance_name="cam").namespace("robot0", shared={"image"}), {}
     )
-    assert served["tree"] == {
-        "module": f"{__name__}.Camera",
-        "kwargs": {"instance_name": "cam"},
-        "calls": [{"namespace": {"prefix": "robot0", "shared": ["image"]}}],
-    }
+    assert (tree["name"], tree["kwargs"]) == ("cam", {"instance_name": "cam"})
+    assert tree["calls"] == [{"namespace": {"prefix": "robot0", "shared": ["image"]}}]
     unshared_tf = composition(Camera.blueprint().namespace("robot1", share_tf=False), {})
-    assert unshared_tf["tree"]["calls"] == [{"namespace": {"prefix": "robot1", "share_tf": False}}]
+    assert unshared_tf["calls"] == [{"namespace": {"prefix": "robot1", "share_tf": False}}]
+
+
+def test_the_yaml_writes_a_repeated_part_once_and_reads_back_as_the_tree() -> None:
+    twice = autoconnect(
+        ChoiceAtom(
+            name="mode", default="on", choices={"on": Camera.blueprint(), "off": autoconnect()}
+        ),
+        Camera.blueprint(mode="video").namespace("front"),
+        Camera.blueprint(mode="video").namespace("rear"),
+    )
+    tree = json.loads(json.dumps(composition(twice, {})))
+    text = to_yaml(tree)
+    assert yaml.safe_load(text) == tree
+    # the second Camera's streams and config are aliases of the first's, named for what they are
+    assert text.count("&Camera_streams") == 1 and text.count("*Camera_streams") == 2
+    assert text.count("&Camera_config") == 1 and text.count("*Camera_config") == 2
+    # an option named on/off stays a string to a YAML 1.1 reader
+    assert "'on':" in text and "'off':" in text
+
+
+def test_the_blueprint_answer_carries_its_composition_as_yaml_or_json(
+    client: TestClient, state: State, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = json.loads(json.dumps(composition(EVERYTHING, {})))
+
+    async def introspected(args: list[str], stdin: Any = None, source: Any = None) -> Any:
+        return {
+            "name": "everything",
+            "file": None,
+            "line": None,
+            "modules": [],
+            "composition": tree,
+        }
+
+    state.listed = [{"name": "everything", "kind": "builtin"}]
+    monkeypatch.setattr(state, "introspected", introspected)
+    shown = client.get("/catalog/blueprints/everything").json()
+    assert "composition" not in shown and "choices" not in shown
+    assert yaml.safe_load(shown["composition_yaml"]) == tree
+    plain = client.get("/catalog/blueprints/everything?format=json").json()
+    assert plain["composition"] == tree and "composition_yaml" not in plain
 
 
 def test_a_value_json_cant_hold_is_tagged_with_its_type_and_data() -> None:

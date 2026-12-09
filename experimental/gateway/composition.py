@@ -339,37 +339,15 @@ def _peel_namespaces(
     return names, remap, calls
 
 
-def _class_entry(atom: Any, registry_names: Mapping[str, str]) -> dict[str, Any]:
-    """What every instance of a module class shares: names, streams by their own names, references and config fields."""
-    path = _path(atom.module)
-    return {
-        "name": atom.module.name,
-        "registry": registry_names.get(path, atom.module.__name__),
-        "streams": {
-            stream.name: {"direction": stream.direction, "type": _path(stream.type)}
-            for stream in atom.streams
-        },
-        "module_refs": {
-            ref.name: {"spec": _path(ref.spec), "optional": ref.optional}
-            for ref in atom.module_refs
-        },
-        # its config class's fields, with their types and defaults
-        "config": _config_fields(atom.module),
-    }
-
-
 class _Tree:
-    """Builds one blueprint's tree, noting each module class it meets for `classes`."""
+    """Builds one blueprint's tree."""
 
     def __init__(self, registry_names: Mapping[str, str]) -> None:
         self.registry_names = registry_names
-        self.classes: dict[str, Any] = {}
 
     def module(self, atom: Any, name: str) -> dict[str, Any]:
-        """A module as Module.blueprint(**kwargs) wrote it: its class and the kwargs as given."""
+        """Module.blueprint(**kwargs) as written: class, name before any namespace, kwargs, and its class's streams and config."""
         path = _path(atom.module)
-        if path not in self.classes:
-            self.classes[path] = _class_entry(atom, self.registry_names)
         kwargs = dict(atom.kwargs)
         if "instance_name" in kwargs:
             # the name before any namespace: the author's, or none (the class's)
@@ -377,7 +355,22 @@ class _Tree:
                 del kwargs["instance_name"]
             else:
                 kwargs["instance_name"] = name
-        return {"module": path, "kwargs": tagged(kwargs)}
+        return {
+            "module": path,
+            "name": name,
+            "registry": self.registry_names.get(path, atom.module.__name__),
+            "kwargs": tagged(kwargs),
+            "streams": {
+                stream.name: {"direction": stream.direction, "type": _path(stream.type)}
+                for stream in atom.streams
+            },
+            "module_refs": {
+                ref.name: {"spec": _path(ref.spec), "optional": ref.optional}
+                for ref in atom.module_refs
+            },
+            # its config class's fields, with their types and defaults
+            "config": _config_fields(atom.module),
+        }
 
     def leaf(self, blueprint: Any) -> dict[str, Any]:
         """A concrete Blueprint: Module.blueprint(...) and the calls made on it, which it applied at once (recovered here)."""
@@ -452,46 +445,76 @@ class _Tree:
 
 
 def composition(blueprint: Any, registry_names: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """`tree`: the blueprint as its code wrote it, calls on each node in order, nothing applied; `classes`: module classes, once."""
+    """The blueprint as its code wrote it, one tree: autoconnect, choice and module nodes, the calls on each in order."""
     from experimental.gateway.choices import _registry_names
 
-    tree = _Tree(_registry_names() if registry_names is None else registry_names)
-    return {"tree": tree.node(blueprint), "classes": tree.classes}
-
-
-def shared_subtrees(tree: Any) -> Any:
-    """The tree with equal nodes made one object, so YAML writes a repeated one once (an anchor) and refers to it after."""
-    seen: dict[str, Any] = {}
-
-    def walk(item: Any) -> Any:
-        if isinstance(item, list):
-            return [walk(each) for each in item]
-        if not isinstance(item, dict):
-            return item
-        item = {key: walk(value) for key, value in item.items()}
-        if {"module", "autoconnect", "choice"} & set(item):
-            return seen.setdefault(json.dumps(item, sort_keys=True), item)
-        return item
-
-    return walk(tree)
+    return _Tree(_registry_names() if registry_names is None else registry_names).node(blueprint)
 
 
 def to_yaml(tree: Any) -> str:
-    """The tree as YAML, a repeated node written once (anchored by its module or choice) and referred to after."""
+    """The tree as YAML, each repeated dict or list written once (an anchor named for what it is) and aliased after."""
     import yaml
 
-    class Dumper(yaml.SafeDumper):
-        def generate_anchor(self, node: Any) -> str:
-            labels = {
-                key.value: value.value
-                for key, value in getattr(node, "value", [])
-                if isinstance(getattr(value, "value", None), str)
+    seen: dict[str, Any] = {}
+    labels: dict[int, str] = {}
+
+    def shared(value: Any, label: str | None) -> Any:
+        """`label`: the anchor name if this value repeats; None for a small part, written out each time."""
+        if isinstance(value, list):
+            value = [shared(item, None) for item in value]
+        elif isinstance(value, dict):
+            module, choice, kind = value.get("module"), value.get("choice"), value.get("$type")
+            if isinstance(module, str) and "kwargs" in value:
+                label = module.rsplit(".", 1)[-1]
+            elif isinstance(choice, str):
+                label = re.sub(r"[^A-Za-z0-9_-]", "_", choice)
+            elif "autoconnect" in value:
+                label = "autoconnect"
+            elif isinstance(kind, str):
+                # a tagged value (an Embodiment, a config object) repeated in several kwargs
+                label = re.sub(r"[^A-Za-z0-9_-]", "_", kind.rsplit(".", 1)[-1])
+            parts = ("streams", "module_refs", "config") if label and "kwargs" in value else ()
+            fields = label is not None and label.endswith("_config")
+            value = {
+                # a config field every module shares (rpc_timeouts) is written once, named for itself
+                key: shared(
+                    item,
+                    f"{label}_{key}"
+                    if key in parts
+                    else (re.sub(r"[^A-Za-z0-9_-]", "_", key) if fields else None),
+                )
+                for key, item in value.items()
             }
-            label = (labels.get("module") or labels.get("choice") or "autoconnect").rsplit(".", 1)[
-                -1
-            ]
-            used = sum(anchor.startswith(label) for anchor in self.anchors.values() if anchor)
-            return label if not used else f"{label}_{used + 1}"
+        else:
+            return value
+        # a whole node, a module's streams or config, or a tagged value; empty ones and small parts stay inline
+        if not value or label is None:
+            return value
+        kept = seen.setdefault(json.dumps(value, sort_keys=True), value)
+        labels.setdefault(id(kept), label)
+        return kept
+
+    class Dumper(yaml.SafeDumper):
+        # SafeDumper quotes strings YAML 1.1 reads as booleans ('on', 'off', 'yes', 'no')
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.node_labels: dict[int, str] = {}
+            self.used: set[str] = set()
+
+        def represent_data(self, data: Any) -> Any:
+            node = super().represent_data(data)
+            if id(data) in labels:
+                self.node_labels.setdefault(id(node), labels[id(data)])
+            return node
+
+        def generate_anchor(self, node: Any) -> str:
+            base = self.node_labels.get(id(node), "shared")
+            anchor, number = base, 1
+            while anchor in self.used:
+                number += 1
+                anchor = f"{base}{number}"
+            self.used.add(anchor)
+            return anchor
 
     def short_list(dumper: Any, items: list[Any]) -> Any:
         # a list of plain values on one line, as code writes (0.32, 0.0, -0.013)
@@ -499,12 +522,12 @@ def to_yaml(tree: Any) -> str:
         return dumper.represent_sequence("tag:yaml.org,2002:seq", items, flow_style=flat)
 
     def mapping(dumper: Any, items: dict[str, Any]) -> Any:
-        # a remapping on one line, as code writes (DimSlam, "imu", "lidar_imu")
-        flat = "stream" in items and all(
+        # a remapping or a stream on one line, as code writes (DimSlam, "imu", "lidar_imu")
+        flat = ("stream" in items or "direction" in items) and all(
             not isinstance(item, (dict, list)) for item in items.values()
         )
         return dumper.represent_mapping("tag:yaml.org,2002:map", items, flow_style=flat)
 
     Dumper.add_representer(list, short_list)
     Dumper.add_representer(dict, mapping)
-    return yaml.dump(shared_subtrees(tree), Dumper=Dumper, sort_keys=False, width=120)
+    return str(yaml.dump(shared(tree, None), Dumper=Dumper, sort_keys=False, width=120))

@@ -18,11 +18,11 @@ import asyncio
 from http import HTTPStatus
 import json
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 
-from experimental.gateway import catalog, constants, introspect, launches, responses
+from experimental.gateway import catalog, composition, constants, introspect, launches, responses
 from experimental.gateway.names import check_name
 from experimental.gateway.state import ApiError, GatewayState, State
 
@@ -161,7 +161,13 @@ async def blueprints(state: GatewayState, fields: str | None = None) -> dict[str
 @router.get(
     "/blueprints/{name}", response_model=responses.BlueprintDetail, openapi_extra={"x-slow": True}
 )
-async def blueprint(state: GatewayState, name: str, fields: str | None = None) -> dict[str, Any]:
+async def blueprint(
+    state: GatewayState,
+    name: str,
+    fields: str | None = None,
+    format: Literal["yaml", "json"] = "yaml",
+) -> dict[str, Any]:
+    """`composition_yaml`: the blueprint as its code wrote it, a repeated part written once; `?format=json`: `composition`."""
     found = await find_blueprint(state, name)
     wanted = {field.strip().split(".")[0] for field in fields.split(",")} if fields else None
     if wanted is None or wanted & {
@@ -169,6 +175,7 @@ async def blueprint(state: GatewayState, name: str, fields: str | None = None) -
         "line",
         "modules",
         "composition",
+        "composition_yaml",
         "checkout",
         "checkoutError",
     }:
@@ -176,9 +183,14 @@ async def blueprint(state: GatewayState, name: str, fields: str | None = None) -
             await from_run_checkout(state, ["blueprint", name], await has_locally(state, name))
         )
         found.pop("config", None)
-        # its choices are in the composition's tree, where they're written; the catalog list keeps the labelled ones
-        if "composition" in found:
+        tree = found.pop("composition", None)
+        if tree is not None:
+            # its choices are in the tree, where they're written; the catalog list keeps the labelled ones
             found.pop("choices", None)
+            if format == "json":
+                found["composition"] = tree
+            else:
+                found["composition_yaml"] = await asyncio.to_thread(composition.to_yaml, tree)
     return picked(found, fields)
 
 
