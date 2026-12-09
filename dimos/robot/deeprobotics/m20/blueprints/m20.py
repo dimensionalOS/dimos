@@ -16,7 +16,9 @@
 """The M20: one blueprint for the real robot and its simulation, picked with ``--choice M20Mode=...``.
 
 ``real`` (default) runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
-voxel map, MLS planning, local planner, follower and continuous relocalization. ``sim`` drives the simulated walking
+voxel map, MLS planning, local planner, follower, continuous relocalization and the patrol orchestrator
+(``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``, then patrols the premap's named
+locations and docks to charge; "stop" ends it). ``sim`` drives the simulated walking
 M20 with the same navigation stack to a clicked goal. ``sim-bench`` is ``sim`` with one nav-bench case driven against
 it (``dimos nav-bench`` runs it).
 
@@ -24,7 +26,7 @@ AOS (a ``dimos host`` tagged ``board=aos``) runs the M20 controller (the motor b
 that takes ``cmd_vel``; it refuses the bus while the vendor's rl_deploy runs), the Yesense body IMU on its UART, the
 cameras and the body MCU. NOS (``board=nos``) takes the Airys' multicast on its own lidar NIC and runs one driver per
 Airy, dimSLAM and the dock detector beside them. Everything else runs on the machine that starts the run (GOS): the
-ray tracer, planners and relocalization.
+ray tracer, planners, relocalization and the orchestrator.
 
 Both Airys publish their raw sweeps onto one ``lidar`` stream (their IMUs onto ``lidar_imu``), each in its own frame
 (front_lidar, rear_lidar). dimSLAM tells the lidars apart by frame_id, deskews each sweep, cuts the robot's body out
@@ -36,6 +38,7 @@ under real time on the RK3588).
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint, ChoiceAtom, MetaBlueprint, autoconnect
@@ -62,6 +65,7 @@ from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPl
 from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
+from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.constants import (
     MAP_FRAME,
@@ -359,6 +363,8 @@ _m20_real = autoconnect(
         attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
         attempt_every_sweeps=10,
     ),
+    # patrols the premap's named locations and docks to charge, idle until "patrol" arrives on orchestrator_request
+    Orchestrator.blueprint(file=Path(__file__).parent / "m20_patrol.toml"),
 ).global_config(
     n_workers=5,
     transport="zenoh",

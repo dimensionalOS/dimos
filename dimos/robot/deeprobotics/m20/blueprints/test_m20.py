@@ -24,6 +24,7 @@ import pytest
 
 from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom, autoconnect
 from dimos.core.coordination.module_coordinator import stream_name_types, verify_no_name_conflicts
+from dimos.core.introspection.module.info import extract_rpc_info
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.hardware.sensors.imu.yesense.module import YesenseImuConfig
@@ -36,6 +37,9 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.embodiment.m20 import M20
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
+from dimos.orchestration.binding import Deployed, bind, resolve
+from dimos.orchestration.loader import load_and_check
+from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.deeprobotics.m20.blueprints.m20 import (
     m20,
     m20_dim_slam,
@@ -387,3 +391,37 @@ def test_real_is_the_default_mode() -> None:
 
 def test_sim_bench_is_sim_with_an_episode_driver() -> None:
     assert _atoms(_SIM_BENCH).keys() == _atoms(_SIM).keys() | {"episodedriver"}
+
+
+def _patrol_file_checked_against(blueprint: Blueprint) -> tuple[str, ...]:
+    """The problems the Orchestrator would raise at startup binding its file to `blueprint`'s modules."""
+    atoms = blueprint.active_blueprints
+    (orchestrator,) = (atom for atom in atoms if atom.module is Orchestrator)
+    deployed = Deployed(
+        modules=frozenset(atom.name for atom in atoms),
+        rpcs={
+            f"{atom.name}.{name}": extract_rpc_info(fn)
+            for atom in atoms
+            for name, fn in atom.module.rpcs.items()
+        },
+        streams={
+            f"{atom.name}.{stream.name}": stream.type for atom in atoms for stream in atom.streams
+        },
+    )
+    definition = resolve(load_and_check(orchestrator.kwargs["file"]), "", deployed.modules)
+    return bind(definition, deployed).problems
+
+
+def test_the_patrol_file_binds_to_the_real_robots_modules() -> None:
+    assert _patrol_file_checked_against(_solid()) == ()
+
+
+def test_the_patrol_waits_idle_for_a_patrol_request() -> None:
+    """Launching m20 starts no activity: the orchestrator sits in Idle until "patrol" arrives."""
+    (orchestrator,) = (atom for atom in _solid().active_blueprints if atom.module is Orchestrator)
+    nodes = {node.name: node for node in load_and_check(orchestrator.kwargs["file"]).nodes}
+    idle = nodes[nodes["Robot"].initial]
+    assert idle.name == "Idle" and idle.activity is None and not idle.children
+    assert [(t.on, t.if_, t.goto) for t in idle.transitions] == [
+        ("Orchestrator.orchestrator_request", "request == 'patrol'", "Mission")
+    ]
